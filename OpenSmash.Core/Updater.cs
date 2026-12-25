@@ -104,8 +104,15 @@ namespace OpenSmash.Core
         public static bool LauncherOutdated(Release r) =>
             r != null && r.Launcher.ContainsKey(Releases.Platform) && r.Version > Current && !Off;
 
-        public static bool GameOutdated(Release r, string root) =>
-            r != null && root != null && !Off && !DevCopy(root) && (InstalledCommit(root) != r.Commit || File.Exists(PendingMarker(root)));
+        public static bool GameOutdated(Release r, string root, SemVer current = null) =>
+            r != null && root != null && !Off && !DevCopy(root) && !NewerThanRelease(r, root, current)
+            && (InstalledCommit(root) != r.Commit || File.Exists(PendingMarker(root)));
+
+        /// <summary>(0.6.0) never back to an older version: this copy's launcher (current: Current) is newer than the stable
+        /// channel's latest release - a build not released yet, or a release taken back. No update then, automatic or not:
+        /// the copy plays as it is and Settings > Update says it is newer. The testing channel goes by the commit, as before.</summary>
+        public static bool NewerThanRelease(Release r, string root, SemVer current = null) =>
+            r != null && r.Version != null && Channel(root) != "testing" && (current ?? Current) > r.Version;
 
         /// <summary>what the update check found and did: build\launcher_update.log (appended; trimmed past 256 KB)</summary>
         public static void Log(string root, string s)
@@ -146,6 +153,22 @@ namespace OpenSmash.Core
         public static void StartUpdated(string args = "--updated")
         {
             Process.Start(new ProcessStartInfo(ExePath, args) { UseShellExecute = false });
+        }
+
+        /// <summary>(0.6.2) the launcher of before the self-update back in place (ExePath.old), when the new one cannot be
+        /// started: Smart App Control refused it (Windows error 4551) and OpenSmash.exe stayed the blocked one, so every
+        /// later start failed too. The new one is kept as .new (CleanUp deletes it). true when the old one is back.</summary>
+        public static bool RestoreOld(string exe = null)
+        {
+            string me = exe ?? ExePath;
+            try
+            {
+                if (!File.Exists(me + ".old")) return false;
+                if (File.Exists(me)) File.Move(me, me + ".new", true);
+                File.Move(me + ".old", me);
+                return true;
+            }
+            catch { return false; }
         }
 
         /// <summary>first start of a downloaded launcher: the release commit's sources unpacked into root (the installer then

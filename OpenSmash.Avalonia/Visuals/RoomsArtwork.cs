@@ -96,7 +96,7 @@ public sealed partial class ClassicSurface
 
     void PaintRooms(Graphics g, int W, int H)
     {
-        PaintSectionHead(g, "03 / SETTINGS", "YUZU ROOM");
+        PaintSectionHead(g, "04 / SETTINGS", "YUZU ROOM");
         EnsureRooms();
         float s = _s, ox = Gutter * s, oy = 212 * s, pw = W - 2 * ox;
         float lw = pw / s * .57f, rx = lw + 28, rw = pw / s - rx;

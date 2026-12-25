@@ -510,6 +510,14 @@ public sealed partial class ClassicSurface
             return p;
         }
 
+        // "05 / SETTINGS": the number as is, the word through the catalog (a whole "NN / WORD" key wins when a catalog has one)
+        static string SectionEyebrow(string eyebrow)
+        {
+            string t = OpenSmash.Launcher.UiLocale.Text(eyebrow);
+            int i = eyebrow.IndexOf(" / ", StringComparison.Ordinal);
+            return t != eyebrow || i < 0 ? t : eyebrow.Substring(0, i + 3) + OpenSmash.Launcher.UiLocale.Text(eyebrow.Substring(i + 3));
+        }
+
         void PaintSectionHead(Graphics g, string eyebrow, string title)
         {
             float s = _s, t = (float)(Now - _viewAt), x = Gutter * s;
@@ -523,7 +531,7 @@ public sealed partial class ClassicSurface
                 float ex = x + bw + 18 * s;
                 using (var b = new SolidBrush(A(ArtworkTheme.Accent)))
                     g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
-                ArtworkTheme.Label(g, eyebrow, FM(13 * s), A(ArtworkTheme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                ArtworkTheme.Label(g, SectionEyebrow(eyebrow), FM(13 * s), A(ArtworkTheme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
                 PopFade(g, st);
             }
 

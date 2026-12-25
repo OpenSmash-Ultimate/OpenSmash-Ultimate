@@ -155,7 +155,7 @@ HLE(A64HookFunction) {
  * the address goes into hooks.txt as an inline point (tools/recomp.py inline_points), and the next
  * build calls rt_inline_hook there. */
 typedef void InlineNative(Cpu *c, u64 arg);
-static struct { u64 at, callback; InlineNative *native; u64 arg; } inline_hooks[512];
+static struct { u64 at, callback; InlineNative *native; u64 arg; } inline_hooks[4096];   /* (HewDraw Remix and its plugins: about 600) */
 static u32 inline_n;
 static void note_inline_point(u64 at);
 static u64 cave_site(u64 at);
@@ -165,6 +165,9 @@ static void add_inline_hook(u64 at, u64 callback, InlineNative *native, u64 arg)
         inline_hooks[inline_n].at = at; inline_hooks[inline_n].callback = callback;
         inline_hooks[inline_n].native = native; inline_hooks[inline_n].arg = arg;
         __atomic_store_n(&inline_n, inline_n + 1, __ATOMIC_RELEASE);
+    } else {
+        char a[96];
+        LOG("inline hook table full (%u): the hook at %s is DROPPED", inline_n, rt_describe(at, a, sizeof a));
     }
     note_inline_point(at);
 }

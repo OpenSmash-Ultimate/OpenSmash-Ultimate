@@ -96,6 +96,26 @@ namespace OpenSmash.Core
             return b.StartsWith(a, StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>the names dump\nro\bases.txt lists ("name base end build-id") whose .nro is not there or is empty</summary>
+        public static List<string> ListedWithoutFile(string nro)
+        {
+            var gone = new List<string>();
+            string bases = Path.Combine(nro, "bases.txt");
+            if (!File.Exists(bases)) return gone;
+            try
+            {
+                foreach (string line in File.ReadAllLines(bases))
+                {
+                    var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length != 4 || parts[0].IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+                    if (Size(Path.Combine(nro, parts[0] + ".nro")) <= 0) gone.Add(parts[0]);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return gone;
+        }
+
         /// <summary>the install in root checked: its problems (none: whole). Nothing is written or removed.</summary>
         public static List<FileProblem> Check(string root)
         {
@@ -122,6 +142,10 @@ namespace OpenSmash.Core
                 if (Size(Path.Combine(dump, "exefs", n)) <= 0) Add("Game program", "dump\\exefs\\" + n + " is missing", FileRepair.Build, "dump/exefs/" + n);
             string nro = Path.Combine(dump, "nro");
             if (!Directory.Exists(nro) || !Directory.EnumerateFiles(nro, "*.nro").Any()) Add("Fighters", "dump\\nro holds no fighter", FileRepair.Build);
+            // (0.6.2, BFDDE6B5) a module dump\nro\bases.txt lists whose .nro is gone (all of them, or some): the build step
+            // takes the fighters out again under their listed names (tools\nro_repair.py), without a set-up from scratch
+            foreach (string name in ListedWithoutFile(nro).Take(20))
+                Add(name.StartsWith("lua2cpp_", StringComparison.Ordinal) ? "Fighters" : "Plugins", "dump\\nro\\" + name + ".nro is missing", FileRepair.Build, "dump/nro/" + name + ".nro");
             string fonts = Path.Combine(dump, "fonts");
             if (!File.Exists(fonts + ".none") && (!Directory.Exists(fonts) || !Directory.EnumerateFiles(fonts).Any()))
                 Add("Fonts", "dump\\fonts is empty", FileRepair.Build);

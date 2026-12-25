@@ -77,7 +77,7 @@ namespace OpenSmash.Launcher
         readonly HashSet<string> _knownGroups = new();
         List<ModLine> _modLines = new();
         List<(string Name, string Version, bool Fetched, string Status, string Source)> _stdPlugins = new();
-        string _view = "home"; // home, mods, mods_browser, setup_modding, settings
+        string _view = "play"; // play (0.6.0: the first page), news, mods, mods_browser, setup_modding, presets, competitive (PROFILE), settings
         readonly Stack<string> _navBack = new();
         int _sel = 0;
         string _hover = "";
@@ -120,7 +120,7 @@ namespace OpenSmash.Launcher
         readonly List<string> _newMods = new();
 
         // A newer commit on GitHub's main. Checked when the window opens and from the Update tab.
-        bool _updateChecking, _updateApplying, _updatePromptPending, _updatePrompt, _updateDontShow;
+        bool _updateChecking, _updateApplying, _updatePromptPending;
         string _updateState = "idle";   // idle, checking, uptodate, available, error, updating
         string _updateMessage = "";
         string _updateDetail = "";
@@ -137,6 +137,7 @@ namespace OpenSmash.Launcher
 
         bool _rebuildPrompt;
         bool _sharePrompt;
+        string _shareKeyHot = "";   // (the mod list box's button chosen with the arrows)
         bool _checkModsPrompt;
         string _checkModsText = "";
         List<(string gb, string file, string title)> _checkModsUpdates = new();
@@ -289,6 +290,8 @@ namespace OpenSmash.Launcher
             FormClosing += (s, e) => 
             { 
                 if (_yuzuPage?.IsBusy == true) { e.Cancel = true; return; }
+                if (BootCloseRefused()) { e.Cancel = true; return; }   // (0.6.0: the start screen's update runs)
+                _bootChoice?.TrySetResult(false);
                 CommitEdit();
                 PersistSettings();
                 CommunityStop();
@@ -312,6 +315,7 @@ namespace OpenSmash.Launcher
             // read again, so the page and the renderer chip show what the game will use.
             Activated += (s, e) =>
             {
+                NewsReadReload();
                 if (_settingsLoaded) { ReloadSettingsIfChanged(); return; }
                 string before = _rendererIni;
                 ReadRendererIni();
@@ -321,17 +325,24 @@ namespace OpenSmash.Launcher
             {
                 if (preview) return; // UI tests render without startup tasks or network access.
                 if (TryResumePendingLauncherBuild()) return;
+                // (0.6.0) a release copy: the forced update's start screen first (LauncherForm.ForcedUpdate.cs), the rest after it
+                if (ForcedUpdate)
+                {
+                    await BootUpdateAsync();
+                    if (IsDisposed || _closingForUpdate) return;
+                }
                 AskShadersIfNeeded();
                 _ = EnsureOwnPythonAsync();   // (not awaited: the launcher does not wait for pip, nor stop if it fails)
                 UpdateMods();
                 ScanForNewMods();
-                _ = CheckUpdatesAtBootAsync();
+                if (_updateState == "idle") _ = CheckUpdatesAtBootAsync();   // (the start screen made the check already)
                 // (an online_server.txt without a line: the official lobby, the default - OpenSmash.Core.OnlineSettings)
                 OpenSmash.Core.OnlineSettings.EnsureLine(GameFolder.ConfigFile(_repo, "online_server.txt"));
                 DiscordInit();   // (LauncherForm.Discord.cs: the account, refreshed if it expired)
                 CommunityInit();   // (LauncherForm.Community.cs: the home page's right column, and Rich Presence)
                 ArenaInit();   // (LauncherForm.Arena.cs: the Play page's RANKED card, Settings > SSBU Arena)
-                _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: a notice from the team, shown once)
+                _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: the news, and the NEWS page of the header)
+            NewsPageWatchStart();     // (the same file: the game's news button asking for the RANKED card)
                 // The marketplace browser is heavy. Let the boot animation finish before it starts.
                 await Task.Delay(1100);
                 await InitializeMarketplaceWebView();
@@ -340,6 +351,8 @@ namespace OpenSmash.Launcher
             // Initial data
             RefreshInfo();
             LoadLaunchMode();
+            LoadLastMode();   // (LauncherForm.PlayMenu.cs: the card last played, marked)
+            PresetsReload();   // (LauncherForm.Presets.cs)
 
             _settingsTabs = new[]
             {
@@ -352,6 +365,7 @@ namespace OpenSmash.Launcher
                 new SettingTab { Name = "Update", SettingKeys = Array.Empty<string>() },
                 new SettingTab { Name = "DLC", SettingKeys = Array.Empty<string>() },   // (LauncherForm.Dlc.cs: add DLC after the install)
                 new SettingTab { Name = "Storage", SettingKeys = Array.Empty<string>() },
+                new SettingTab { Name = "Save", SettingKeys = new[] { "complete_save", "unlock_fighters" } },   // (0.6.0: OpenSmash.Core CompleteSave.cs)
                 new SettingTab { Name = "Advanced", SettingKeys = Array.Empty<string>() },
             };
 
@@ -383,6 +397,10 @@ namespace OpenSmash.Launcher
                 // (v0.5.5) a failed install, update or build, the launcher's own crash: OpenSmash.Core SetupReport.cs
                 new Setting { Key = "setup_reports", Label = "Send setup error reports", Values = new[] { "on", "off" }, Labels = new[] { "On", "Off" } },
                 new Setting { Key = "telemetry", Label = "Send performance summaries", Values = new[] { "on", "off" }, Labels = new[] { "On", "Off" } },
+                // (0.6.0) the save completed before each start: OpenSmash.Core CompleteSave.cs, config\complete_save.txt
+                new Setting { Key = "complete_save", Label = "Complete save", Values = new[] { "on", "off" }, Labels = new[] { "On: everything unlocked, no unlock announcements", "Off: unlock things by playing" }, Check = true },
+                // (0.6.0) the base-game fighters unlocked before each start, also with the complete save off (CompleteSave.cs, config\unlock_fighters.txt)
+                new Setting { Key = "unlock_fighters", Label = "Unlock all fighters", Values = new[] { "on", "off" }, Labels = new[] { "On: every base-game fighter selectable", "Off: unlock them by playing" }, Check = true },
                 new Setting { Key = "keyboard_player", Label = "Keyboard plays as", Values = new[] { "1", "2", "3", "4", "5", "6", "7", "8", "0" }, Labels = new[] { "Player 1", "Player 2", "Player 3", "Player 4", "Player 5", "Player 6", "Player 7", "Player 8", "Nobody (no keyboard)" } },
                 new Setting { Key = "background", Label = "Controllers in the background", Values = new[] { "1", "0" }, Labels = new[] { "Work while another window is in front", "Only while the game is in front" } },
                 new Setting { Key = "remap", Label = "Remap a controller", Values = new[] { "open" }, Labels = new[] { "Press a button for each of the game's" } },
@@ -461,14 +479,15 @@ namespace OpenSmash.Launcher
             string v = _settingsLoaded ? _iniValues.GetValueOrDefault("renderer", "") : _rendererIni;
             return SettingDefaults.Renderer(v);
         }
-
+        // (the old home page's chip, 0.6.0: in the status strip on PLAY)
         string RendererChip() => RendererAsked() switch { "vulkan" => "VULKAN RENDERER", "direct3d11" => "D3D11 RENDERER", _ => "AUTO RENDERER" };
+
 
         int _modsGen;
 
         void UpdateMods() { _ = RefreshMods(); }
 
-        Task RefreshMods()
+        Task<bool> RefreshMods()
         {
             var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int gen = System.Threading.Interlocked.Increment(ref _modsGen);
@@ -566,7 +585,8 @@ namespace OpenSmash.Launcher
                 if (!Directory.Exists(_modsDir)) return;
                 var present = Directory.GetDirectories(_modsDir)
                     .Select(Path.GetFileName)
-                    .Where(n => !string.IsNullOrEmpty(n) && !n!.StartsWith("."))
+                    .Where(n => !string.IsNullOrEmpty(n) && !n!.StartsWith(".")
+                        && !n.EndsWith(".hdr-old", StringComparison.OrdinalIgnoreCase))   // (tools/hdr.py's copy while it swaps HDR)
                     .Select(n => n!)
                     .ToList();
                 var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -687,7 +707,7 @@ namespace OpenSmash.Launcher
         static bool s_afterSelfUpdate = Environment.GetCommandLineArgs().Contains("--updated", StringComparer.OrdinalIgnoreCase);
         void MaybeShowBootPrompts()
         {
-            if (_shownAt < 0 || Now - _shownAt < 0.8) return;
+            if (_shownAt < 0 || Now - _shownAt < 0.8 || BootScreenOn) return;
             if (_updatePromptPending && s_afterSelfUpdate && ReleaseMode && !_newModsPrompt && !_rebuildPrompt)
             {   // (v0.5.0: this launcher just replaced the older one in the middle of an update the player asked
                 //  for: the game's part goes on by itself, once, before any other question)
@@ -697,7 +717,7 @@ namespace OpenSmash.Launcher
                 _ = ApplyUpdateAsync();
                 return;
             }
-            if (_newModsPrompt || _updatePrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt || _noticePrompt) return;
+            if (_newModsPrompt || _shaderPrompt || _pluginPrompt || _rebuildPrompt || _sharePrompt || _checkModsPrompt || _showSetupPrompt) return;
             if (_newModsPending)
             {
                 _newModsPending = false;
@@ -706,16 +726,10 @@ namespace OpenSmash.Launcher
                 Invalidate();
                 return;
             }
-            if (_updatePromptPending)
-            {
-                _updatePromptPending = false;
-                _updatePrompt = true;
-                _updateDontShow = false;
-                PlayPopup();
-                Invalidate();
-                return;
-            }
-            TryShowNotice();   // (last: a notice from the team, once - LauncherForm.Notices.cs)
+            // (0.6.0) no "update available" popup with "Remind later" / "Don't show this again" any more: a release copy updates
+            // on its start screen (LauncherForm.ForcedUpdate.cs); without it (the main channel, OPENSMASH_FORCED_UPDATE=0) the
+            // update is in Settings > Update.
+            _updatePromptPending = false;
         }
 
         static bool FileSaysOff(string f)
@@ -961,7 +975,7 @@ namespace OpenSmash.Launcher
             finally
             {
                 _updateChecking = false;
-                if (atBoot && _updateState == "available" && OpenSmash.Core.Updater.ResumeUpdate(s_afterSelfUpdate, ReleaseMode, UpdatePromptEnabled())) _updatePromptPending = true;
+                if (atBoot && _updateState == "available" && OpenSmash.Core.Updater.ResumeUpdate(s_afterSelfUpdate, ReleaseMode, false)) _updatePromptPending = true;
                 Invalidate();
             }
         }
@@ -1039,18 +1053,6 @@ namespace OpenSmash.Launcher
             }
             catch { }
             return "";
-        }
-
-        bool UpdatePromptEnabled()
-        {
-            try { string v = IniValue(GameFolder.ConfigFile(_repo, "launcher.ini"), "opensmash", "update_prompt"); return !string.Equals(v, "off", StringComparison.OrdinalIgnoreCase); }
-            catch { return true; }
-        }
-
-        void SaveUpdatePromptPreference(bool show)
-        {
-            try { SetIni(GameFolder.ConfigFile(_repo, "launcher.ini"), "opensmash", "update_prompt", show ? "on" : "off"); }
-            catch { }
         }
 
         // The launcher is rebuilt only where the .NET 8 SDK is (tools\build_launcher.ps1 needs it): most players have
@@ -1154,6 +1156,7 @@ namespace OpenSmash.Launcher
             string script = GameFolder.Installer(_repo);
             if (!File.Exists(script)) throw new FileNotFoundException("tools\\install_opensmash.ps1 is missing.");
             SetLoad("REBUILDING THE GAME", -1);
+            _gameBuildRecompiles = false;
             _reportLine = "";   // (the message after it names this rebuild's report, not an older one)
             bool shadersStopped = StopShadersForBuild();   // (OPENSMASH_BUILD_STOPS_SHADERS)
             try
@@ -1208,11 +1211,40 @@ namespace OpenSmash.Launcher
             return dialog.SelectedPath;
         }
 
+        // (0.5.10) An update that changes what the recompiler writes (0.5.10's mastery points in the game's own pages)
+        // writes the C of all 106 modules again and compiles what changed: about 10 minutes on a 6-core PC (the whole
+        // game, about 40, where the object cache cannot be used: a moved folder), against seconds for an update of the
+        // runtime only. The label said "BUILDING THE GAME — 27%" and dropped the build's own estimate, so a long bar
+        // looked stuck. Now the label keeps the time left (tools\progress.py time_left: "about 22 min left") and, once
+        // the build says it writes the game's C again, it says the game is recompiled and the update's message how long
+        // that takes.
+        bool _gameBuildRecompiles;
+
+        internal const string RecompileMessage =
+            "This update writes the game's code again and compiles what changed: about 10 minutes on a 6-core PC, longer on slower ones. Leave OpenSmash open until it says the game is current.";
+
+        /// <summary>The build writes the game's C again (tools\progress.py: "(writing the C code: main, 1 of 106 modules)").</summary>
+        internal static bool GameBuildWritesC(string line) => line.Contains("(writing the C code: ", StringComparison.Ordinal);
+
+        /// <summary>The load label for a build line with a percent: what is built, the percent and the build's time left.</summary>
+        internal static string GameBuildLabel(int pct, string line, bool recompiles)
+        {
+            var left = Regex.Match(line ?? "", @"about (?:\d+ h )?\d+ min left");
+            return (recompiles ? "Recompiling the game" : "Building the game") + " — " + pct + "%" + (left.Success ? " · " + left.Value : "");
+        }
+
         void NoteGameBuildLine(string line)
         {
             if (string.IsNullOrWhiteSpace(line)) return;
             string detail = line.Trim();
             float progress = -1;
+            if (!_gameBuildRecompiles && GameBuildWritesC(detail))
+            {
+                _gameBuildRecompiles = true;
+                try { BeginInvoke(new Action(() => { if (_updateApplying) { _updateMessage = RecompileMessage; Invalidate(); } })); }
+                catch (ObjectDisposedException) { }
+                catch (InvalidOperationException) { }
+            }
             var percent = Regex.Match(detail, @"(?:^LOG percent (\d{1,3})$)|(?:\]\s+(\d{1,3})%)|(?: — (\d{1,3})%,)");
             if (percent.Success)
             {
@@ -1220,7 +1252,7 @@ namespace OpenSmash.Launcher
                 if (int.TryParse(value, out int pct))
                 {
                     progress = Math.Clamp(pct / 100f, 0f, 1f);
-                    detail = "Building the game — " + pct + "%";
+                    detail = GameBuildLabel(pct, detail, _gameBuildRecompiles);
                 }
             }
             if (detail.Length > 100) detail = detail.Substring(0, 100);
@@ -1243,14 +1275,13 @@ namespace OpenSmash.Launcher
             if (_updateApplying || _updateChecking) return;
             if (ArenaPlayBusy || _arenaState.GameRunning || _arena?.Busy == true)
             {   // (never while SSBU Arena runs or installs: its game and its setup use OpenSmash's files and this launcher)
-                _updatePrompt = false;
-                UiLocale.Message(_arena?.Busy == true && !ArenaPlayBusy ? "SSBU Arena is being set up. Update OpenSmash when it has finished."
-                    : "Close SSBU Arena's game first: OpenSmash updates after it.", "OpenSmash update");
+                string busy = _arena?.Busy == true && !ArenaPlayBusy ? "SSBU Arena is being set up. Update OpenSmash when it has finished."
+                    : "Close SSBU Arena's game first: OpenSmash updates after it.";
+                _lastUpdateFailed = true; _lastUpdateWhy = busy;
+                if (!BootScreenOn) UiLocale.Message(busy, "OpenSmash update");
                 return;
             }
-            bool fromPrompt = _updatePrompt;
-            if (fromPrompt && _updateDontShow) SaveUpdatePromptPreference(false);
-            _updatePrompt = false;
+            _lastUpdateFailed = false; _lastUpdateWhy = "";
             _updateApplying = true;
             _updateState = "updating";
             _updateMessage = "Updating OpenSmash\u2026";
@@ -1272,7 +1303,7 @@ namespace OpenSmash.Launcher
                 if (ReleaseMode)   // (v0.5.0: the launcher first, by itself; then the sources to the release's commit)
                 {
                     if (_release == null) await CheckReleaseAsync();
-                    if (await SelfUpdateLauncherAsync()) { _updateApplying = false; Close(); return; }
+                    if (await SelfUpdateLauncherAsync()) { _updateApplying = false; CloseForNewLauncher(); return; }
                     if (_release == null) throw new InvalidOperationException("No release to update to.");
                     s_updateCommit = _release.Commit;
                     s_releaseTag = _release.Tag;
@@ -1282,9 +1313,12 @@ namespace OpenSmash.Launcher
                 beforeLauncherFingerprint = ReleaseMode ? "" : await Task.Run(() => LauncherBuildInputsFingerprint(_repo));   // (a release brings its launcher built: no sources needed)
                 string script = GameFolder.Installer(_repo);
                 if (!File.Exists(script)) throw new FileNotFoundException("tools\\install_opensmash.ps1 is missing.");
-                if (!InstallerTakesUpdateOnly(File.ReadAllText(script))) await RefreshOldInstallerAsync(script);
+                string installer = File.ReadAllText(script);
+                if (!InstallerTakesUpdateOnly(installer)) await RefreshOldInstallerAsync(script);
+                else await RefreshInstallerWithoutShortUnpackAsync(script, installer);
                 var result = await Task.Run(() => RunPowerShellUpdate(script));
                 output = result.Output;
+                SaveUpdateOutput(_repo, result.Code, output);   // (0.6.2, A014D85F: "OPEN THE LOG" had nothing of this)
                 launcherSwapped = output.Contains("The launcher was updated too");   // (the installer put the latest release's OpenSmash.exe here)
                 if (result.Code != 0) throw new InvalidOperationException(UiLocale.Text("The updater stopped (exit ") + result.Code + ").");
                 else await RunPythonStepAsync("UPDATING PYTHON PACKAGES");   // (an update can need a new package)
@@ -1371,6 +1405,8 @@ namespace OpenSmash.Launcher
             }
 
             _updateApplying = false;
+            _lastUpdateFailed = why.Length > 0; _lastUpdateWhy = why;
+            bool quiet = BootScreenOn;   // (0.6.0: the start screen says it, no message box)
             if (why.Length > 0)
             {
                 if (output.Contains("changes of its own")) why = "This copy has local changes, so it cannot be updated automatically. Update it with git, or use a clean download.";
@@ -1378,7 +1414,11 @@ namespace OpenSmash.Launcher
                 _updateState = "error";
                 _updateMessage = UiLocale.Text("Update failed: ") + ShortError(why);
                 _updateDetail = _reportLine;
-                UiLocale.Message(UiLocale.Text("The update or rebuild could not be completed.\n\n") + why + ReportSuffix(), "OpenSmash");
+                // (0.6.2) Smart App Control in the output (4551, 0xC0E90002): how to turn it off; and where the whole log is
+                if (OpenSmash.Core.SmartAppControl.Mentions(output) || (whyEx != null && OpenSmash.Core.SmartAppControl.Blocked(whyEx)))
+                    why += "\n\n" + UiLocale.Text(OpenSmash.Core.SmartAppControl.Advice);
+                why += UpdateLogLine();
+                if (!quiet) UiLocale.Message(UiLocale.Text("The update or rebuild could not be completed.\n\n") + why + ReportSuffix(), "OpenSmash");
             }
             else
             {
@@ -1390,16 +1430,32 @@ namespace OpenSmash.Launcher
                     // (GitHub not answering is not a failed update: what the updater did stays, and the next check tells)
                     _updateState = "error";
                     _updateMessage = UiLocale.Text("The updater finished, but GitHub could not confirm the version just now. ") + unverified;
-                    UiLocale.Message(UiLocale.Text("The updater finished. GitHub could not be asked which version is the latest just now, so the update could not be confirmed; check again later.\n\n") + unverified, "OpenSmash");
+                    if (!quiet) UiLocale.Message(UiLocale.Text("The updater finished. GitHub could not be asked which version is the latest just now, so the update could not be confirmed; check again later.\n\n") + unverified, "OpenSmash");
                 }
-                else UiLocale.Message(sourceChanged
+                else if (!quiet) UiLocale.Message(sourceChanged
                     ? "OpenSmash was updated. The game was rebuilt if its inputs changed."
                     : "OpenSmash is already up to date. No rebuild was needed.", "OpenSmash");
             }
-            if (launcherSwapped)
+            if (launcherSwapped && quiet && why.Length == 0)
+            {   // (0.6.0: the installer put the release's launcher here: it is started, as after a self-update)
+                OpenSmash.Core.Updater.Log(_repo, "the installer replaced the launcher: starting it");
+                try { OpenSmash.Core.Updater.StartUpdated("--updated"); CloseForNewLauncher(); return; } catch { }
+            }
+            if (launcherSwapped && !_closingForUpdate)
                 UiLocale.Message("The launcher was updated too: close OpenSmash and open it again to use the new one.", "OpenSmash");
             PlayDone();
             Invalidate();
+        }
+
+        /// <summary>(0.6.2) "Full log: <path>" for an update's error: the installer's transcript (install.log, every mode
+        /// of tools\install_opensmash.ps1 writes it) and the launcher's own update log, as full paths, those that exist</summary>
+        string UpdateLogLine() => UpdateLogLine(_repo);
+
+        internal static string UpdateLogLine(string repo)
+        {
+            var logs = new[] { Path.Combine(repo, "install.log"), Path.Combine(repo, "build", "launcher_update.log") }
+                .Where(File.Exists).Select(Path.GetFullPath).ToList();
+            return logs.Count == 0 ? "" : "\n\n" + UiLocale.Text("Full log: ") + string.Join("\n", logs);
         }
 
         // A copy from before WindowSmash became OpenSmash-Ultimate (2026-10-26) has an installer without -UpdateOnly, which
@@ -1409,10 +1465,59 @@ namespace OpenSmash.Launcher
         internal static bool InstallerTakesUpdateOnly(string text) =>
             Regex.IsMatch(text, @"\[switch\]\s*\$UpdateOnly\b", RegexOptions.IgnoreCase);
 
+        // (0.5.7's installer: -UpdateOnly, but the long unpack path - 0.5.8's Expand-ZipShort - not yet)
+        internal static bool InstallerLacksShortUnpack(string text) =>
+            !Regex.IsMatch(text, @"function\s+Expand-ZipShort\b", RegexOptions.IgnoreCase);
+
+        // The installer's own revision ($InstallerRevision in tools\install_opensmash.ps1; 0 when it names none, as up
+        // to 0.5.9's) and the one this launcher needs before it lets it run an update: 1 = the update leaves tests\ out.
+        // A fix to how the installer updates a copy raises both: the launcher then replaces an older one first, as for
+        // 0.5.7's, since a fix made in the installer otherwise only counts from the update after the one it came with.
+        internal const int MinInstallerRevision = 2;   // (0.6.2: 2 = bootstrap.ps1 left out, optional files warn, a stale update.lock)
+
+        internal static int InstallerRevision(string text)
+        {
+            var m = Regex.Match(text, @"^\s*\$InstallerRevision\s*=\s*(\d+)", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+            return m.Success && int.TryParse(m.Groups[1].Value, out int n) ? n : 0;
+        }
+
+        // Whether the installer in place is older than this launcher needs: 0.5.7's (no Expand-ZipShort) or, since
+        // 0.5.10, any below MinInstallerRevision - 0.5.8's and 0.5.9's, which unpack and compare tests\ (C3463E83,
+        // C0E454BC: "Could not replace tests/desktop/NativeWindowChecks.cs (... denied)", an antivirus, with the
+        // 0.5.9 launcher, whose test only looked for Expand-ZipShort, which 0.5.8's installer has).
+        internal static bool InstallerIsOutdated(string text) =>
+            InstallerLacksShortUnpack(text) || InstallerRevision(text) < MinInstallerRevision;
+
+        // (0.5.7's installer unpacks the update into a path past Windows' 260 characters and stops there, every time:
+        // copies stayed on 0.5.7 with the 0.5.8 launcher; 0.5.8's reads tests\ - see InstallerIsOutdated. Replaced
+        // first by the one of the commit the update goes to, as RefreshOldInstallerAsync does; a git checkout is git's
+        // to update. Not reachable - offline, GitHub down: the old one runs, as before. True when it was replaced.)
+        async Task<bool> RefreshInstallerWithoutShortUnpackAsync(string script, string installer)
+        {
+            if (!InstallerIsOutdated(installer) || IsGitCheckout(_repo)) return false;
+            try
+            {
+                await RefreshOldInstallerAsync(script);
+                OpenSmash.Core.Updater.Log(_repo, "update: the older installer (revision " + InstallerRevision(installer)
+                    + (InstallerLacksShortUnpack(installer) ? ", without Expand-ZipShort" : "") + ") was replaced first");
+                return true;
+            }
+            catch (Exception e)
+            {
+                OpenSmash.Core.Updater.Log(_repo, "update: the old installer kept (" + e.Message + ")");
+                return false;
+            }
+        }
+
+        static bool IsGitCheckout(string repo)
+        {
+            string dotGit = Path.Combine(repo, ".git");
+            return Directory.Exists(dotGit) || File.Exists(dotGit);
+        }
+
         async Task RefreshOldInstallerAsync(string script)
         {
-            string dotGit = Path.Combine(_repo, ".git");
-            if (Directory.Exists(dotGit) || File.Exists(dotGit))   // (git refuses a checkout with a changed file: git updates it)
+            if (IsGitCheckout(_repo))   // (git refuses a checkout with a changed file: git updates it)
                 throw new InvalidOperationException("This folder is a git checkout from before WindowSmash became OpenSmash-Ultimate. Update it with git: "
                     + "git remote set-url origin https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate.git, git fetch origin, then git reset --hard origin/main "
                     + "(WindowSmash's last commits are not in OpenSmash-Ultimate, so git pull cannot fast-forward; files git does not track, such as your game files, builds and save, stay).");
@@ -1424,6 +1529,24 @@ namespace OpenSmash.Launcher
             string tmp = script + ".new";
             await File.WriteAllBytesAsync(tmp, body);
             File.Move(tmp, script, true);
+        }
+
+        /// <summary>(0.6.2, A014D85F) The updater's whole output, kept in build\logs\source_update.log (the report sends
+        /// it; "OPEN THE LOG" opens it): "The updater stopped (exit 1)" came with build\launcher_update.log alone, which
+        /// holds the update check's lines and not the updater's error. Never a reason to stop.</summary>
+        internal static string UpdateOutputLog(string root) => Path.Combine(root, "build", "logs", "source_update.log");
+
+        internal static void SaveUpdateOutput(string root, int code, string output)
+        {
+            try
+            {
+                string path = UpdateOutputLog(root);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, "# tools\\install_opensmash.ps1 -UpdateOnly, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") +
+                                        ", exit " + code + "\r\n" + (output ?? ""));
+                OpenSmash.Core.Updater.Log(root, "updater exit " + code + ": its output is in " + path);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
         }
 
         static (int Code, string Output) RunPowerShellUpdate(string script, string only = "-UpdateOnly", Action<string>? onLine = null,
@@ -1449,6 +1572,9 @@ namespace OpenSmash.Launcher
             psi.ArgumentList.Add(script);
             psi.ArgumentList.Add(only);
             if (extra != null) foreach (string arg in extra) psi.ArgumentList.Add(arg);
+            // (BFDDE6B5: a name the pipe's code page cannot write - a DLC file's, a user folder's - stopped build_game.py's
+            // log() with UnicodeEncodeError. The encoding stays; what it cannot write is replaced.)
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PYTHONIOENCODING"))) psi.Environment["PYTHONIOENCODING"] = ":replace";
             if (s_followMain) psi.Environment["OPENSMASH_UPDATE_CHANNEL"] = "main";   // (the installer's Get-UpdateRef: the same channel as this launcher's)
             if (s_updateCommit != null) psi.Environment["OPENSMASH_UPDATE_COMMIT"] = s_updateCommit;   // (a release's commit: LauncherForm.Release.cs)
             if (s_releaseTag != null) psi.Environment["OPENSMASH_RELEASE_TAG"] = s_releaseTag;          // (its game DLL + prebuilt runtime)
@@ -1995,6 +2121,8 @@ namespace OpenSmash.Launcher
             _iniValues["reports"] = FileSaysOff(Path.Combine(_repo, "config", "crash_reports.txt")) ? "off" : "on";
             _iniValues["telemetry"] = OpenSmash.Core.PerfReport.Enabled(_repo) ? "on" : "off";
             _iniValues["setup_reports"] = OpenSmash.Core.SetupReport.SettingOn(_repo) ? "on" : "off";
+            _iniValues["complete_save"] = OpenSmash.Core.CompleteSave.SettingOn(_repo) ? "on" : "off";
+            _iniValues["unlock_fighters"] = OpenSmash.Core.CompleteSave.UnlockSettingOn(_repo) ? "on" : "off";
             _saveDisk = OpenSmash.Core.DiskSpace.Saving(_repo);   // (Storage page: config\save_disk.txt)
             var gpu = _settings.First(s => s.Key == "gpu");
             if (!gpu.Values.Contains(_iniValues["gpu"]))
@@ -2238,6 +2366,8 @@ namespace OpenSmash.Launcher
                 }
                 if (_changed.Contains("telemetry")) OpenSmash.Core.PerfReport.SetEnabled(_repo, _iniValues.GetValueOrDefault("telemetry", "on") != "off");
                 if (_changed.Contains("setup_reports")) OpenSmash.Core.SetupReport.SetSetting(_repo, _iniValues.GetValueOrDefault("setup_reports", "on") != "off");
+                if (_changed.Contains("complete_save")) OpenSmash.Core.CompleteSave.SetSetting(_repo, _iniValues.GetValueOrDefault("complete_save", "on") != "off");
+                if (_changed.Contains("unlock_fighters")) OpenSmash.Core.CompleteSave.SetUnlockSetting(_repo, _iniValues.GetValueOrDefault("unlock_fighters", "on") != "off");
                 if (_changed.Contains("region"))
                 {
                     OpenSmash.Core.ServerRegion.SetSetting(_repo, _iniValues.GetValueOrDefault("region", "auto"));
@@ -2287,9 +2417,11 @@ namespace OpenSmash.Launcher
         // View switching
         void GoView(string name, bool record = true)
         {
+            if (name == "home") name = "play";   // (0.6.0: no home page; PLAY is the first page)
+            _modBar = -1;
             if (record && name != _view)
             {
-                if (name == "home") _navBack.Clear();
+                if (name == "play") _navBack.Clear();
                 else _navBack.Push(_view);
             }
             if (_view == "settings" && name != "settings") CommitEdit();
@@ -2309,6 +2441,9 @@ namespace OpenSmash.Launcher
             if (name == "mods" || name == "setup_modding") UpdateMods();
             if (name == "settings") { if (!_settingsLoaded) ReadSettings(); else ReloadSettingsIfChanged(); }
             if (name == "competitive") _ = RankedRefresh();   // (LauncherForm.Competitive.cs)
+            if (name == "news") NewsEnter();   // (LauncherForm.Notices.cs)
+            if (name == "play") PlayEnter();   // (LauncherForm.PlayMenu.cs)
+            if (name != "play") _presetsOpen = false;
 
             // The marketplace caches what is installed (plugins, loaders, mods) so its
             // requirement chips stay accurate; refresh it whenever it is opened.
@@ -2319,7 +2454,7 @@ namespace OpenSmash.Launcher
 
         void GoBack()
         {
-            string prev = _navBack.Count > 0 ? _navBack.Pop() : "home";
+            string prev = _navBack.Count > 0 ? _navBack.Pop() : "play";
             GoView(prev, record: false);
         }
 
@@ -2527,6 +2662,8 @@ namespace OpenSmash.Launcher
 
         void OnMouseWheel(object sender, MouseEventArgs e)
         {
+            if (_view == "play" && _presetsOpen) { PresetsWheel(e.Delta); return; }   // (LauncherForm.Presets.cs)
+            if (_view == "presets") { PresetEditorWheel(e.Delta); return; }
             if (_view == "mods")
             {
                 if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:"))
@@ -2629,7 +2766,6 @@ namespace OpenSmash.Launcher
         {
             var nav = new[] { Keys.Up, Keys.Down, Keys.Left, Keys.Right };
             if (nav.Contains(e.KeyCode)) { _keys = true; _hover = ""; }
-            if (NoticeKey(e)) return;   // (a notice from the team on screen: LauncherForm.Notices.cs)
 
             if (_newModsPrompt)
             {
@@ -2637,16 +2773,10 @@ namespace OpenSmash.Launcher
                 return;
             }
 
-            if (_updatePrompt)
-            {
-                if (e.KeyCode == Keys.Escape)
-                {
-                    if (_updateDontShow) SaveUpdatePromptPreference(false);
-                    _updatePrompt = false;
-                    _updatePromptPending = false;
-                    Invalidate();
-                }
-                if (e.KeyCode == Keys.Enter && !_updateApplying) _ = ApplyUpdateAsync();
+            if (BootScreenOn)
+            {   // (0.6.0, the start screen: Enter = TRY AGAIN, Escape = CONTINUE when the update failed)
+                if (e.KeyCode == Keys.Enter) _bootChoice?.TrySetResult(true);
+                if (e.KeyCode == Keys.Escape) _bootChoice?.TrySetResult(false);
                 return;
             }
 
@@ -2659,8 +2789,23 @@ namespace OpenSmash.Launcher
 
             if (_sharePrompt)
             {
-                if (e.KeyCode == Keys.Escape) { _sharePrompt = false; Invalidate(); }
-                if (e.KeyCode == Keys.Enter) { _sharePrompt = false; Invalidate(); ShareModList(true); }
+                // (0.6.0: Left / Right pick CANCEL, SHARE MODS or INSTALL SHARED MODS; Enter alone still shares)
+                string[] sb = { "share_prompt:cancel", "share_prompt:share", "share_prompt:install" };
+                if (e.KeyCode is Keys.Left or Keys.Right)
+                {
+                    int i = Array.IndexOf(sb, _shareKeyHot);
+                    i = Math.Clamp((i < 0 ? 1 : i) + (e.KeyCode == Keys.Right ? 1 : -1), 0, sb.Length - 1);
+                    _shareKeyHot = _hover = sb[i];
+                    Invalidate();
+                }
+                if (e.KeyCode == Keys.Escape) { _sharePrompt = false; _shareKeyHot = ""; Invalidate(); }
+                if (e.KeyCode == Keys.Enter)
+                {
+                    string pick = _shareKeyHot;
+                    _shareKeyHot = "";
+                    if (Array.IndexOf(sb, pick) >= 0) ActivateHit(pick);
+                    else { _sharePrompt = false; Invalidate(); ShareModList(true); }
+                }
                 return;
             }
 
@@ -2693,14 +2838,11 @@ namespace OpenSmash.Launcher
                 if (e.KeyCode == Keys.Escape) { GoBack(); e.SuppressKeyPress = true; }
                 return;
             }
+            if (_openDropdownKey == null && HeaderPageKey(e.KeyCode)) return;   // (PageUp / PageDown: the header's pages)
             if (_view == "play") PlayKey(e);
-            else if (_view == "home")
-            {
-                if (e.KeyCode == Keys.Up) { _sel = (_sel + _menuItems.Length - 1) % _menuItems.Length; Invalidate(); }
-                if (e.KeyCode == Keys.Down) { _sel = (_sel + 1) % _menuItems.Length; Invalidate(); }
-                if (e.KeyCode == Keys.Enter) ActivateHit($"menu:{_sel}");
-                if (e.KeyCode == Keys.Escape) Close();
-            }
+            else if (_view is "competitive" or "setup_modding") ProfileKey(e);   // (MODS > PLUGINS too)   // (LauncherForm.PlayMenu.cs: PROFILE's controls by the arrows)
+            else if (_view == "news") NewsKey(e);   // (LauncherForm.Notices.cs)
+            else if (_view == "presets") PresetEditorKey(e);   // (LauncherForm.PresetEditor.cs)
             else if (_view == "mods")
             {
                 if (_showSetupPrompt)
@@ -2725,10 +2867,38 @@ namespace OpenSmash.Launcher
                 else
                 {
                     int rows = ModActionCount + _modLines.Count;
+                    if (_modBar >= 0)
+                    {   // (0.6.0: the buttons under the list - OPEN FOLDER, ADD MOD, REMOVE, REFRESH, REBUILD PLUGINS - by the keys / pad)
+                        if (e.KeyCode == Keys.Left) { _modBar = Math.Max(0, _modBar - 1); Invalidate(); }
+                        if (e.KeyCode == Keys.Right) { _modBar = Math.Min(ModBarKeys.Length - 1, _modBar + 1); Invalidate(); }
+                        if (e.KeyCode == Keys.Up) { _modBar = -1; Invalidate(); }
+                        if (e.KeyCode == Keys.Enter) ActivateHit("act:" + ModBarKeys[_modBar]);
+                        if (e.KeyCode == Keys.Escape) GoBack();
+                        return;
+                    }
                     if (e.KeyCode == Keys.Up && _sel > 0) { _sel--; EnsureModVisible(); Invalidate(); }
                     if (e.KeyCode == Keys.Down && _sel < rows - 1) { _sel++; EnsureModVisible(); Invalidate(); }
-                    if (e.KeyCode == Keys.Delete && _sel >= ModActionCount) RemoveMod();
+                    else if (e.KeyCode == Keys.Down) { _modBar = 0; Invalidate(); return; }   // (past the last row: the buttons)
+                    if (e.KeyCode is Keys.Left or Keys.Right && _sel < ModActionCount)
+                    { _sel = Math.Clamp(_sel + (e.KeyCode == Keys.Right ? 1 : -1), 0, ModActionCount - 1); Invalidate(); }
+                    if (e.KeyCode == Keys.Delete && _sel >= ModActionCount)
+                    {
+                        // (0.6.0, the pad's X: a pad cannot answer Windows' Yes / No box, so the remove asks for a second X
+                        // on the same mod within 4 s instead - the status strip says so)
+                        if (!_padPressing) RemoveMod();
+                        else if (_padRemoveSel == _sel && Now - _padRemoveAt < 4) { _padRemoveSel = -1; RemoveMod(confirmed: true); }
+                        else { _padRemoveSel = _sel; _padRemoveAt = Now; Invalidate(); }
+                    }
+                    if (e.KeyCode != Keys.Delete && _padRemoveSel >= 0) { _padRemoveSel = -1; Invalidate(); }
                     if (e.KeyCode == Keys.Enter && _sel < ModActionCount) ActivateHit(ModActionId(_sel));
+                    else if (e.KeyCode == Keys.Enter && _sel - ModActionCount < _modLines.Count)
+                    {   // (0.6.0: a mod's row by the keys / pad: a group opens or closes, a colors pick opens its list, a mod
+                        // goes ON / OFF - what a click on its row and its switch do)
+                        int index = _sel - ModActionCount;
+                        var line = _modLines[index];
+                        if (line.Header || line.Pick) ActivateHit("modrow:" + _sel);
+                        else ActivateHit("modtoggle:" + index);
+                    }
                     if (e.KeyCode == Keys.Escape) GoBack();
                 }
             }
@@ -2767,6 +2937,7 @@ namespace OpenSmash.Launcher
                         if (set != null && set.Key == "remap") OpenRemap();
                         else if (set != null && (ThemeAction(set) || ArenaSettingAction(set))) { }
                         else if (set != null && set.Text) BeginEdit(set);
+                        else if (set != null && set.Check) { if (SettingOn(set)) CycleSetting(Array.IndexOf(_settings, set), 1); }
                         else if (set == null || !set.Slider) ToggleDropdown(_sel);
                     }
                     else if (_settingsTab < _settingsTabs.Length && _settingsTabs[_settingsTab].Name == "Advanced")
@@ -2807,6 +2978,7 @@ namespace OpenSmash.Launcher
         {
             if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:") && !id.StartsWith("modpick:"))
                 _openDropdownKey = null;
+            if (ActivateBootHit(id)) return;   // (0.6.0: the start screen takes every click: LauncherForm.ForcedUpdate.cs)
             if (ActivateNoticeHit(id)) return;   // (LauncherForm.Notices.cs)
             if (ActivateCommunityHit(id)) return;
             if (ActivateCompetitiveHit(id)) return;   // (LauncherForm.Competitive.cs)
@@ -2816,20 +2988,13 @@ namespace OpenSmash.Launcher
             if (ActivatePlayHit(id)) return;   // (LauncherForm.PlayMenu.cs)
             if (ActivateArenaHit(id)) return;   // (LauncherForm.Arena.cs: the RANKED card's buttons)
             if (ActivateNavHit(id)) return;
-            if (id.StartsWith("menu:"))
-            {
-                int i = int.Parse(id.Substring(5));
-                if (i == 0) OpenPlayPage();
-                else if (i == 1) GoView("mods");
-                else if (i == 2) GoView("settings");
-                else Close();
-            }
-            else if (id == "back") GoBack();
+            if (id == "back") GoBack();
             else if (id == "close") Close();
             else if (id == "act:browse") GoView("mods_browser");
             else if (id == "act:setup") GoView("setup_modding");
             else if (id == "act:check") _ = CheckMods();
             else if (id == "act:share") { _sharePrompt = true; PlayPopup(); Invalidate(); }
+            else if (id == "act:presets") OpenPresetEditor(_presetSel);   // (LauncherForm.PresetEditor.cs)
             else if (id == "act:build") _ = BuildPlugins();
             else if (id == "act:open" && Directory.Exists(_modsDir))
                 Process.Start("explorer.exe", $"\"{_modsDir}\"");
@@ -2891,20 +3056,6 @@ namespace OpenSmash.Launcher
             else if (id == "plugin_prompt:block") { }
             else if (id == "newmods:build") _ = BuildNewModsAsync();
             else if (id == "newmods:block") { }
-            else if (id == "update_prompt:dont")
-            {
-                _updateDontShow = !_updateDontShow;
-                Invalidate();
-            }
-            else if (id == "update_prompt:update") _ = ApplyUpdateAsync();
-            else if (id == "update_prompt:later")
-            {
-                if (_updateDontShow) SaveUpdatePromptPreference(false);
-                _updatePrompt = false;
-                _updatePromptPending = false;
-                Invalidate();
-            }
-            else if (id == "update_prompt:block") { }
             else if (id == "update:check") _ = CheckForUpdatesAsync(false);
             else if (id == "update:build") StartMaintenanceBuild();
             else if (id == "storage:refresh") _ = StorageStatusAsync();
@@ -2936,7 +3087,7 @@ namespace OpenSmash.Launcher
             else if (id == "setup_prompt:cancel")
             {
                 _showSetupPrompt = false;
-                GoView("home");
+                GoView("play");
             }
             else if (id.StartsWith("modopen:"))
             {
@@ -3032,6 +3183,7 @@ namespace OpenSmash.Launcher
                     if (set.Text) { BeginEdit(set); return; }
                     if (set.Key == "remap") { OpenRemap(); return; }
                     if (ThemeAction(set) || ArenaSettingAction(set)) return;
+                    if (set.Check) { if (SettingOn(set)) CycleSetting(idx, 1); Invalidate(); return; }
                     if (set.Slider || set.Key == "pads" || !SettingOn(set)) return;
                     var visibleIdx = GetVisibleSettings().ToList().FindIndex(s => Array.IndexOf(_settings, s) == idx);
                     ToggleDropdown(visibleIdx);
@@ -3045,6 +3197,7 @@ namespace OpenSmash.Launcher
                     if (set.Key == "pads") { OpenPadsFile(); return; }
                     if (ThemeAction(set) || ArenaSettingAction(set)) return;
                     if (set.Slider) return;
+                    if (set.Check) { CycleSetting(idx, 1); Invalidate(); return; }
                     if (set.Text) { BeginEdit(set); return; }
                     var visibleIdx = GetVisibleSettings().ToList().FindIndex(s => Array.IndexOf(_settings, s) == idx);
                     ToggleDropdown(visibleIdx);
@@ -3145,7 +3298,7 @@ namespace OpenSmash.Launcher
         void ToggleDropdown(int visibleIdx)
         {
             var setting = GetVisibleSetting(visibleIdx);
-            if (setting == null || setting.Text || setting.Slider || setting.Values.Length == 0) return;
+            if (setting == null || setting.Text || setting.Slider || setting.Check || setting.Values.Length == 0) return;
             if (_openDropdownKey == setting.Key)
                 CloseDropdown();
             else
@@ -3456,9 +3609,11 @@ namespace OpenSmash.Launcher
             new("arcropolis", "ARCropolis", "Raytwo/ARCropolis", "4.1.1",
                 "https://github.com/Raytwo/ARCropolis/releases/download/v4.1.1/release.zip",
                 "08b98371f069bc54a326660bc828288c05dd9a4ac0e3c7c00aca557796e032c6", 16L << 20),
-            new("smashline", "Smashline", "HDR-Development/smashline", "1.6.8",
-                "https://github.com/HDR-Development/smashline/releases/download/v1.6.8/libsmashline_plugin.nro",
-                "a83636e565be0729271aa7c21817da9aa3b8b3e9b3abed7499c1eeae4cb57d5c", 8L << 20),
+            // (0.6.2: 2.0.0, tools/std_plugins.py's: a mod page's "install Smashline" put 1.6.8 over it, and HDR's plugin,
+            // built for 2.0, stopped the game - "plugin probe failed code 3", Discord 15/12)
+            new("smashline", "Smashline", "HDR-Development/smashline", "2.0.0",
+                "https://github.com/HDR-Development/smashline/releases/download/v2.0.0/libsmashline_plugin.nro",
+                "d57a437000d13a85192b79941880b4e3b671d0e4a0291951d426f0f6773e6b92", 8L << 20),
             new("nro_hook", "NRO Hook", "ultimate-research/nro-hook-plugin", "0.4.0",
                 "https://github.com/ultimate-research/nro-hook-plugin/releases/download/v0.4.0/libnro_hook.nro",
                 "ca7aec03aee49fea539dcb92569fea5bc5389f77377ba2a30e4d0b7ebd0255e6", 8L << 20),
@@ -3584,15 +3739,21 @@ namespace OpenSmash.Launcher
             if (why.Length > 0) UiLocale.Message(why, "OpenSmash");
         }
 
-        void RemoveMod()
+        int _padRemoveSel = -1;     // (the pad's first X on a mod: its row, and when)
+        double _padRemoveAt;
+
+        void RemoveMod(bool confirmed = false)
         {
             // _sel indexes the whole mods view (action tiles first), so map it back.
             int index = _sel - ModActionCount;
             if (index < 0 || index >= _modLines.Count || _modsBusy) return;
             var line = _modLines[index];
             string label = line.Header || line.Pick ? line.Title + (line.Pick ? " and its colors" : " and its parts") : line.Title;
-            var r = UiLocale.Message(UiLocale.Format("Delete \"{0}\"?", label), "OpenSmash", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (r != DialogResult.Yes) return;
+            if (!confirmed)
+            {
+                var r = UiLocale.Message(UiLocale.Format("Delete \"{0}\"?", label), "OpenSmash", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (r != DialogResult.Yes) return;
+            }
             var args = new List<string> { "remove" };
             args.AddRange(line.Names);
             _modsBusy = true;
@@ -3810,10 +3971,16 @@ namespace OpenSmash.Launcher
                     await Task.Run(() => OsMods(new[] { "vanilla" }));
                     _modsModded = false;
                 }
-                else if (!_modsModded && _mods.Any(m => m.Enabled))
+                else if (_presetNeedsApply || (!_modsModded && _mods.Any(m => m.Enabled)))
                 {
-                    SetLoad("APPLYING MODS", -1);
+                    // (a launch preset switched mods.json: applied here, whatever the last apply says, about 5 s with
+                    // ARCropolis; then the game's own apply at its start - os_mods.py switch's apply_pending - is not needed)
+                    SetLoad(_presetNeedsApply && _presetApplyLabel != "" ? _presetApplyLabel : "APPLYING MODS", -1);
                     await Task.Run(() => OsMods(new[] { "apply" }));
+                    if (_presetNeedsApply)
+                        try { File.Delete(Path.Combine(_repo, "dump", "mods", "apply_pending")); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    _presetNeedsApply = false;
+                    _presetApplyLabel = "";
                     _modsModded = true;
                 }
                 return true;
@@ -4141,7 +4308,8 @@ namespace OpenSmash.Launcher
             // so one waiting, to be refreshed or not linked in yet is not (needs_build_vanilla).
             bool vanilla = _launchMode == "vanilla";
             await RefreshMods();
-            var waiting = vanilla ? new List<string>() : _mods.Where(m => m.Enabled && m.Code == "waiting")
+            if (_hdrLaunch && _hdrPluginsChecked) return "play";   // (HdrPluginsReadyAsync checked HDR's and built them)
+            var waiting = vanilla || _hdrLaunch ? new List<string>() : _mods.Where(m => m.Enabled && m.Code == "waiting")   // (HDR: the user's mods aren't loaded)
                 .Select(m => string.IsNullOrEmpty(m.Title) ? m.Name : m.Title)
                 .Distinct()
                 .ToList();
@@ -4189,6 +4357,8 @@ namespace OpenSmash.Launcher
                     parts.Add("A mod hooks the middle of a function. The game has to be updated once so that hook can run.");
                 else if (reason.StartsWith("the plugin "))
                     parts.Add(reason.Substring("the plugin ".Length).Replace(" isn't in the game", "") + UiLocale.Text(" was added. The game has to be updated once so that plugin can run."));
+                else if (reason.Contains("an older release"))
+                    parts.Add("Smashline (a community plugin) is an older release than OpenSmash's. HDR and new movesets need the current one: UPDATE PLUGINS fetches it and builds it in.");
                 else if (reason.Contains("isn't in the game") || reason.Contains("isn't fetched"))
                     parts.Add("A community plugin the mods rely on isn't in the game yet.");
                 else if (reason.Contains("patches.txt"))
@@ -4375,7 +4545,8 @@ namespace OpenSmash.Launcher
             Invalidate();
         }
 
-        async void StartPlay()
+        // prepare (0.6.0, LauncherForm.Presets.cs): the MODDED card's preset switched on first; false: no start.
+        async void StartPlay(Func<Task<bool>>? prepare = null)
         {
             if (Busy) return;
             if (YuzuGameRunning()) { OpenYuzuRoom(); return; }
@@ -4383,7 +4554,7 @@ namespace OpenSmash.Launcher
             if (ArenaGameRunningNow()) { UiLocale.Message("Close SSBU Arena's game first.", "OpenSmash"); _ = ArenaLook(force: true); return; }
             _startingPlay = true;
             Invalidate();
-            try { await StartPlayCore(); }
+            try { if (prepare == null || await prepare()) await StartPlayCore(); }
             finally
             {
                 _startingPlay = false;
@@ -4436,6 +4607,10 @@ namespace OpenSmash.Launcher
                 UiLocale.Message("The game is not built yet. Run the installer first.", "OpenSmash");
                 return;
             }
+            // (the HDR card's start: ARCropolis' HDR workspace made active; every other start: the workspace from before HDR's
+            // back first, so nothing of HDR is in it - LauncherForm.Hdr.cs. Before the plugin check, which reads what's on)
+            if (!await (_hdrLaunch ? HdrEnterAsync() : HdrLeaveAsync())) return;
+            if (_hdrLaunch && !await HdrPluginsReadyAsync()) return;   // (0.6.2: HDR's plugins checked and updated first)
             string unbuilt = await UnbuiltPluginChoice();
             if (unbuilt == "cancel") return;
             if (unbuilt == "build")
@@ -4488,6 +4663,10 @@ namespace OpenSmash.Launcher
             {
                 string log = Path.Combine(_buildDir, "play.log");
                 string why = File.Exists(log) ? Tail(File.ReadAllText(log)) : "The game exited before its window opened.";
+                int? startExit = null;
+                try { startExit = _gameProcess.ExitCode; } catch (InvalidOperationException) { }
+                // (0.6.2, U1: 0xC0E90002 - Smart App Control stopped it in the loader, play.log empty: say how to turn it off)
+                if (OpenSmash.Core.SmartAppControl.BlockedExit(startExit)) why = UiLocale.Text(OpenSmash.Core.SmartAppControl.Advice);
                 UiLocale.Message(UiLocale.Text("The game stopped as it was starting.\n\n") + why + ReportGameStart(_gameProcess), "OpenSmash");
                 return;
             }
@@ -4497,12 +4676,22 @@ namespace OpenSmash.Launcher
                 return;
             }
             _waitingForGame = true;
-            if (_launchMode != "vanilla" && _gameProcess != null)
+            // (vanilla too, 2026-12-04: the launcher is what writes build\play.log - the game's output comes through its pipe -
+            // and closing it as a vanilla game started cut the log off at its first 77 KB, before any match)
+            if (_gameProcess != null)
             {
                 var proc = _gameProcess;
                 Hide();
                 ShowInTaskbar = false;
                 await GameFolder.Ended(proc);   // (and a game started again from its settings)
+                if (_shownForNews)
+                {   // (the game's news brought the launcher back on RANKED: it stays open for SSBU Arena)
+                    _shownForNews = false;
+                    _waitingForGame = false;
+                    OpenSmash.Core.Updater.Log(_repo, "news: the game closed; the launcher stays open (shown by the game's news)");
+                    Invalidate();
+                    return;
+                }
                 // (the report and the summary on their way: closing ends the launcher's process, and an upload with it)
                 await Task.WhenAny(_afterGame, Task.Delay(30000));
             }
@@ -4598,7 +4787,11 @@ namespace OpenSmash.Launcher
                 await Task.Run(EnsureOnlineFiles);
                 // Same start as Play SSBU.bat: build\ssbu.exe dump\modules --status 30 --online
                 string? pass = await AccountPassForGame();   // (v0.5.0: the lobby ticket, LauncherForm.Account.cs)
-                _gameProcess = GameFolder.StartGame(_repo, pass, _privatePlay);
+                // (0.6.2) PLAY HDR asks for netplay version 2 whatever the settings or the user's environment say: HDR's queue
+                // (hdr1/2/3) is a version 2 one, and a version 3 game met nobody there (Discord 15/12, E5; tools/hdr_queue.py
+                // protocol_enter writes online_protocol.txt for the game's own menu too)
+                var env = _hdrLaunch && _privatePlay == null ? new Dictionary<string, string> { ["SSBU_NET_PROTOCOL"] = "2" } : _privatePlay;
+                _gameProcess = GameFolder.StartGame(_repo, pass, env);
                 AccountWatchGame(_gameProcess);
                 _gameLaunched = true;
                 if (_gameProcess != null)
@@ -4619,7 +4812,8 @@ namespace OpenSmash.Launcher
             }
             catch (Exception ex)
             {
-                UiLocale.Message(UiLocale.Text("Could not start the game.\n\n") + ex.Message, "OpenSmash-Ultimate");
+                UiLocale.Message(UiLocale.Text("Could not start the game.\n\n") + ex.Message
+                    + (OpenSmash.Core.SmartAppControl.Blocked(ex) ? "\n\n" + UiLocale.Text(OpenSmash.Core.SmartAppControl.Advice) : ""), "OpenSmash-Ultimate");
             }
             finally
             {
@@ -5541,6 +5735,7 @@ namespace OpenSmash.Launcher
         public string[] Labels;
         public bool Text;
         public bool Slider;
+        public bool Check;   // (a checkbox: Values "off" / "on", a click or Enter flips it)
         public bool IsResolution = false; // when true, value is "WxH" from Values
     }
 

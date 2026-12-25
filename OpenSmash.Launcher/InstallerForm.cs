@@ -99,6 +99,7 @@ namespace OpenSmash.Launcher
         int _fallbackN;
         double _shownFrac;                    // the big percent: never backwards within a job
         string _errMsg = "", _errHint = "", _errAction = "", _doneMsg = "";
+        bool _sacAsked;   // (0.6.2: the Smart App Control warning was shown and the player chose to go on)
         bool? _doneOk;
         bool _stoppedByUser;                  // (v0.5.5: a stop the player asked for is not reported)
 
@@ -936,6 +937,13 @@ namespace OpenSmash.Launcher
             if (_keysOk != true) bad.Add("Keys");
             if (_fwOk != true) bad.Add("Firmware");
             if (_gameOk != true) bad.Add("Game files");
+            // (0.6.3) the game folder still being read (a large .nsp takes a while): not a folder to fix, and not a report
+            // (33 PCs sent "Game files: Checking…" on 0.6.2)
+            if (!dry && _gameOk == null && _gameStatus == "Checking…" && bad.Count == 1 && bad[0] == "Game files")
+            {
+                Alert("STILL READING YOUR GAME FILES", UiLocale.Text("The game folder is still being read: a large .nsp or .xci takes up to a minute.\n\nPress Install again when the line under Game files says what it found."));
+                return;
+            }
             if (!dry && bad.Count > 0)
             {
                 Alert("FIX THESE FOLDERS", UiLocale.Text("Please fix: ") + string.Join(", ", bad) + UiLocale.Text(".\n\nThe line under each folder says what is wrong. Press Check files after you change one."));
@@ -951,6 +959,14 @@ namespace OpenSmash.Launcher
             if (string.IsNullOrWhiteSpace(_onlineName))
             {
                 Alert("TYPE A USERNAME", "Type a username before the build can start.");
+                return;
+            }
+            // (0.6.2, U1) Smart App Control on: the game it builds cannot start, and the build's compiler can be blocked
+            // too (WinError 4551 after 40 minutes). Said before anything runs; the player may still go on.
+            if (!dry && !_sacAsked && SmartAppControl.On(SmartAppControl.State()))
+            {
+                Confirm("SMART APP CONTROL IS ON", SmartAppControl.Advice + "\n\nGo on anyway?", "GO ON ANYWAY",
+                    () => { _sacAsked = true; StartInstall(dry); });
                 return;
             }
             string root = PsQuote(_repo);
@@ -1056,6 +1072,15 @@ namespace OpenSmash.Launcher
                     _errHint = _jobKind == "install"
                         ? "Fix the problem, then press Resume: finished steps are not repeated."
                         : "Fix the problem, then press Retry.";
+                // (0.6.2, U1) Smart App Control in the log (WinError 4551, "Application Control policy"): the fix said first
+                if (_log.Skip(Math.Max(0, _log.Count - 400)).Any(SmartAppControl.Mentions))
+                {
+                    Log(SmartAppControl.Advice);
+                    _errHint = "Smart App Control blocked a file: Windows Security > App & browser control > Smart App Control: Off, then Resume.";
+                }
+                // (0.6.2) where the whole log is, as a full path (players looked for "build\bootstrap.log" in the wrong folder)
+                Log(UiLocale.Text("Full log: ") + Path.GetFullPath(_logFile));
+                _errHint += " " + UiLocale.Text("Full log: ") + Path.GetFullPath(_logFile);
                 SetStatus("Stopped.", Theme.Bad);
                 if (!_stoppedByUser && !_jobDry) ReportStop(code);
             }

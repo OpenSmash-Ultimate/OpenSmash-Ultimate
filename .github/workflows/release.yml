@@ -202,9 +202,11 @@ jobs:
           rm -f dist/*.sha256
           channel=stable; case "${{ needs.check.outputs.version }}" in *-*) channel=testing;; esac
           lobby=(); [ -n "${{ vars.OPENSMASH_LOBBY }}" ] && lobby=(--lobby "${{ vars.OPENSMASH_LOBBY }}")
+          # (0.6.0) what the game's update does, said at once by the launcher's start screen: tools/release/game_build.txt
+          gb=(); [ -f tools/release/game_build.txt ] && gb=(--game-build "$(head -1 tools/release/game_build.txt | tr -d '\r ')")
           python3 tools/release/make_release.py manifest dist --version "${{ needs.check.outputs.version }}" \
             --commit "$(git rev-parse HEAD)" --channel "$channel" "${lobby[@]}" \
-            --min-client-level "${{ vars.OPENSMASH_MIN_CLIENT_LEVEL || 1 }}"
+            --min-client-level "${{ vars.OPENSMASH_MIN_CLIENT_LEVEL || 2 }}" "${gb[@]}"
           echo "channel=$channel" >> "$GITHUB_ENV"
           # (the installers of 0.3.x take releases/latest/download/OpenSmash.exe with OpenSmash.exe.sha256 beside it)
           (cd dist && sha256sum OpenSmash.exe > OpenSmash.exe.sha256)

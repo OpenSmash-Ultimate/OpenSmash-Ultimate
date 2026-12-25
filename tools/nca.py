@@ -457,6 +457,9 @@ class RomfsImage:
 
 def pfs0_entries(sec):
     head = sec.read(0, 0x10)
+    if len(head) < 0x10:   # (0.6.3) the file ends before the section: a download or an unpacking cut short, not a key
+        raise SystemExit(f"section {sec.index}: the file ends before it - the .nsp/.xci/.nca is incomplete (a download or "
+                         "an unpacking cut short, or one part of a split archive). Get the whole file again.")
     if head[:4] != b"PFS0":
         raise SystemExit(f"section {sec.index}: not a PFS0 ({head[:4]!r}) - wrong key?")
     count, strsz = struct.unpack_from("<II", head, 4)

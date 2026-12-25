@@ -2193,12 +2193,10 @@ int rt_is_function(u64 addr) {
  * A function the build already gave a hook slot (tools/hooks.txt `hookable`) is swapped in
  * that slot instead. Returns the address that still reaches the function as it was, 0 if
  * `target` is not a function entry. */
-GuestFn **rt_hook_slot(u64 guest_addr);
-int rt_hook_install(GuestFn **slot, GuestFn *hook, GuestFn **next);
 u64 rt_hook_function(u64 target, u64 replace) {
     static SRWLOCK lock = SRWLOCK_INIT;
-    GuestFn *with = rt_lookup(replace);
     AcquireSRWLockExclusive(&lock);
+    GuestFn *with = rt_lookup(replace);
     u64 slot = (target - SLOT_BASE) >> SLOT_SHIFT;
     u16 slot_m = slot < SLOT_COUNT ? slot_module[slot] : 0;
     if (slot_m & CLONE_FLAG) slot_m = 0;   /* (a script module without an NRO: not hooked this way) */
@@ -2231,7 +2229,7 @@ u64 rt_hook_function(u64 target, u64 replace) {
         }
     }
     u64 original = rt_native(original_fn, "original of a hooked function");
-    __atomic_store_n(at, with, __ATOMIC_RELEASE);
+    if (!rt_hook_route(target, replace, at, hook_slot, with)) rt_fatal("out of memory recording a Skyline hook");
     memset((void *)lookup_cache, 0, sizeof lookup_cache);
     ReleaseSRWLockExclusive(&lock);
     return original;
@@ -2658,6 +2656,8 @@ int main(int argc, char **argv) {
 #ifndef __APPLE__
     void gfx_nv_cache_early(void);   /* (gpu_d3d11.c, #638: NVIDIA's driver cache path before SDL loads the Vulkan driver) */
     gfx_nv_cache_early();
+    void gfx_mesa_cache_early(void);   /* (the same for Mesa's drivers) */
+    gfx_mesa_cache_early();
 #endif
     rt_window_init();   /* (SDL wants its window and events on the main thread, which then runs them) */
 #endif

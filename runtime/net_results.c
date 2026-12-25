@@ -68,7 +68,13 @@ int results_fighter_key(uint64_t ui_chara, char *out, size_t cap) {
         const char *k = discord_fighter_key_at(i);
         char name[48];
         snprintf(name, sizeof name, "ui_chara_%s", k);
-        if (hash40(name) == want && strlen(k) < cap) { snprintf(out, cap, "%s", k); return 1; }
+        if (hash40(name) != want) continue;
+        /* (Pyra / Mythra: the fighter chosen, "element", whichever of the two the record names - the first fight's
+         * pick, a form switched in the match - so one account's points stay on one fighter, and every lobby takes
+         * it: "element" is a key of every one, flame_first / light_first only of the newer) */
+        if (discord_fighter_of_key(k) == 83 && discord_fighter_key(83)) k = discord_fighter_key(83);
+        if (strlen(k) < cap) { snprintf(out, cap, "%s", k); return 1; }
+        return 0;
     }
     return 0;
 }

@@ -199,6 +199,10 @@ The settings today (SSBU Arena 0.2.81): `input_delay`, `region`, `ping`, `crash_
 `repair_code`, `prepare_shaders`, `delete_shaders`, `make_stages`, `install_codecs`; the pages `replays_page`,
 `bench_page`, `help_page`. Do not hard-code this list: draw what `--settings-get` returns, and ignore a `type` you do not know.
 
+OpenSmash 0.6.0 does not show `input_delay`: Auto is the only input delay. A fixed value saved before (in SSBU Arena's own
+window, or an older OpenSmash) is written back to `auto` with `--settings-set` when OpenSmash reads the settings, and before a
+ranked start from OpenSmash (`ArenaShared.Fixed`).
+
 ### 3.5 `--settings-set` (v2)
 
 Standard input: one JSON object `{"<id>": <value>, ...}` (only the settings to change), then close standard input. Values

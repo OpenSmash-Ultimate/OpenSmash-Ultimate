@@ -9,6 +9,7 @@
 # two, at low priority; stop it with Ctrl+C and run it again: what is done stays done.
 # Needs the game built (bash install-opensmash.sh) and the game files where they were.
 root="$(dirname "$(dirname "$(readlink -f "$0")")")"   # (the folder above this one)
+[ -f "$root/tools/linux/container.sh" ] && . "$root/tools/linux/container.sh" && container_run "$root" bash "$root/launchers/prepare-shaders.sh" "$@"   # (set up in a container: on in it)
 py="$root/deps/venv/bin/python"
 if [ ! -x "$py" ] || [ ! -f "$root/dump/modules/romfs.cfg" ]; then
     echo "OpenSmash is not set up here yet: run  bash install-opensmash.sh  first."

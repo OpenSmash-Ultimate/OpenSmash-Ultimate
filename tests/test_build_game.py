@@ -54,6 +54,18 @@ class PickProgramTests(unittest.TestCase):
             pick_program([('a.nca', PROGRAM, UPDATE), ('b.nca', PROGRAM, UPDATE)])
 
 
+class LogEncodingTests(unittest.TestCase):
+    def test_a_name_the_code_page_cannot_write_does_not_stop_the_build(self):
+        # (BFDDE6B5: UnicodeEncodeError in log() on a cp1252 pipe, a DLC file's name)
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding='cp1252', errors='strict', newline='\n')
+        with mock.patch.object(sys, 'stdout', out):
+            BUILD['log']('dlc\\a\x84b š 中.nsp')
+            BUILD['log']('plain')
+        out.flush()
+        self.assertEqual(raw.getvalue().decode('cp1252'), 'dlc\\a?b š ?.nsp\nplain\n')
+
+
 class GameSourceTests(unittest.TestCase):
     def test_same_game(self):
         same_game, describe = BUILD['same_game'], BUILD['describe_identity']
@@ -721,6 +733,20 @@ class CompilerDownloadTests(unittest.TestCase):
         with mock.patch.object(cc, 'WINSYSROOT', None):
             self.ns['check_tools']()
         self.assertEqual(self.deps.accepted, [False])   # (never set up here: asked, as before)
+
+    def test_soft_check_after_a_release_update(self):
+        # (F2B74FAB: install_opensmash.ps1's Test-SoftCompilerCheck sets SSBU_COMPILER_CHECK_SOFT=1 after a release's
+        # update whose check failed: the build warns and goes on, nothing downloaded; with SSBU_CLANG it still stops)
+        self.problems = ['clang-cl.exe could not build a test program.']
+        with mock.patch.dict(os.environ, {'SSBU_COMPILER_CHECK_SOFT': '1'}):
+            os.environ.pop('SSBU_CLANG', None)
+            self.assertIsNone(self.ns['check_tools']())
+            self.assertTrue(any('compiler check failed; going on' in m for m in self.logged))
+            self.assertEqual(self.deps.accepted, [])
+            self.problems = ['clang-cl.exe could not build a test program.']
+            os.environ['SSBU_CLANG'] = 'C:\\x\\clang-cl.exe'
+            with self.assertRaisesRegex(self.ns['Failed'], 'could not build'):
+                self.ns['check_tools']()
 
     def test_downloaded(self):
         self.problems = ['No compiler (clang-cl.exe) was found.']

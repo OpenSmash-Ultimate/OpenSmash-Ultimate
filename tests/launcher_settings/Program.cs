@@ -48,6 +48,7 @@ static partial class Tests
         {
             Lobby();
             SetupReportChecks(Path.Combine(root, "setup reports"));   // (v0.5.5: SetupReportTests.cs)
+            SaveTabChecks(Path.Combine(root, "save tab"));   // (0.6.0: SaveTabTests.cs)
             OnlineRules(Path.Combine(root, "online"));
             FreshFolder(Path.Combine(root, "fresh"));
             GameChangesKept(Path.Combine(root, "game"));
@@ -56,14 +57,18 @@ static partial class Tests
             Remap(Path.Combine(root, "remap"));
             Feed().GetAwaiter().GetResult();
             NoticeChecks(Path.Combine(root, "notices"));   // (NoticeTests.cs: notices from the team)
+            NewsExportChecks(Path.Combine(root, "news-export"));   // (NoticeTests.cs: the posts written for the game)
             Presence(Path.Combine(root, "presence"));
             ShaderRebuild(Path.Combine(root, "shaders"));
             UpdateChannel().GetAwaiter().GetResult();
             GameRestart(Path.Combine(root, "restart"));
             GameClose();
-            ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED card and Settings > SSBU Arena)
+            PresetStoreChecks(Path.Combine(root, "presets"));   // (PresetTests.cs: 0.6.0's launch presets, the file)
+            ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED panel and Settings > SSBU Arena; PresetTests.cs: the PLAY page's list)
             GameFolderChecks(Path.Combine(root, "game folder"));   // (GameFolderTests.cs: the setup window's game folder)
             DlcChecks(Path.Combine(root, "dlc"));   // (DlcTests.cs: Settings > DLC)
+            UpdateBuildLabelChecks();   // (UpdateBuildLabelTests.cs: the build after an update)
+            ForcedUpdateChecks();   // (ForcedUpdateTests.cs: 0.6.0's start screen)
             // (a real SDL3.dll, when one is given: it loads and lists the pads, none needed)
             string? sdl = Environment.GetEnvironmentVariable("LAUNCHER_TEST_SDL_DIR");
             if (!string.IsNullOrEmpty(sdl))
@@ -625,11 +630,12 @@ static partial class Tests
         var serve = new Serve(); serve.Pages["/status.json"] = status; serve.Pages["/leaderboard.json"] = board;
         var up = await CommunityFeed.Fetch(new HttpClient(serve), CancellationToken.None);
         Check(up.Status?.Online == 5 && up.Board == board, "lobby up: both pages");
-        Check(CommunityFeed.Every == TimeSpan.FromSeconds(60), "the lobby's own pages asked again every 60 s");
+        Check(CommunityFeed.Every == TimeSpan.FromSeconds(60), "the lobby's own pages asked again every 60 s (the Avalonia launcher's)");
+        Check((TimeSpan)typeof(LauncherForm).GetField("LobbyEvery", Any)!.GetValue(null)! == TimeSpan.FromMinutes(5), "Windows: the lobby's own pages asked again every 5 minutes");
         Check(OpenSmash.Core.CommunityPoll.Parse(null) == TimeSpan.FromMinutes(5), "the accounts service asked again every 5 minutes");
     }
 
-    // (by hand: LAUNCHER_TEST_RENDER=<folder> draws the home page's column and the remap page off screen into PNGs)
+    // (by hand: LAUNCHER_TEST_RENDER=<folder> draws the PROFILE page's column - the home page's before 0.6.0 - and the remap page off screen into PNGs)
     static void Render(string repo, string outDir)
     {
         Directory.CreateDirectory(repo);
@@ -657,12 +663,13 @@ static partial class Tests
             using var bmp = new System.Drawing.Bitmap(1280, 720); form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 1280, 720));
             bmp.Save(Path.Combine(outDir, name));
         }
-        // (the server region: Auto with a pick kept, as after a start; the home page says whose numbers these are)
+        // (the server region: Auto with a pick kept, as after a start; the PROFILE page says whose numbers these are)
         Directory.CreateDirectory(Path.Combine(repo, "config"));
         File.WriteAllText(Path.Combine(repo, "config", "server_region_auto.txt"), "eu 24 1700000000\n");
         File.WriteAllText(Path.Combine(repo, "online_server.txt"), "auto\n");
         type.GetMethod("RegionView", flags)!.Invoke(form, null);
-        Shot("home.png", "home");
+        Set("_view", "competitive");
+        Shot("profile.png", "competitive");
         type.GetMethod("ReadSettings", flags)!.Invoke(form, null);
         Set("_view", "settings");
         Set("_settingsTab", Array.FindIndex((Array.ConvertAll((object[])type.GetField("_settingsTabs", flags)!.GetValue(form)!, t => (string)t.GetType().GetField("Name")!.GetValue(t)!)), n => n == "Online"));

@@ -18,6 +18,8 @@ static class ReferenceImages
         var a=expected.GetPixelSpan();var b=actual.GetPixelSpan();int differences=0,x0=int.MaxValue,y0=int.MaxValue,x1=-1,y1=-1;
         for(int y=0;y<expected.Height;y++)for(int x=0;x<expected.Width;x++)
         {
+            // (0.6.0) The section number in the eyebrow ("04 / SETTINGS") follows each launcher's own nav, renumbered when NEWS and PROFILE came.
+            if(reference!="build"&&x>=290&&x<316&&y>=94&&y<116)continue;
             // The < > mode arrows are gone (the Play page chooses): the header's links and the home button row move.
             if(reference!="build"&&x>=600&&x<1340&&y<72)continue;
             if(reference=="home"&&x>=100&&x<1340&&y>=550&&y<620)continue;
@@ -28,7 +30,7 @@ static class ReferenceImages
             // Update adds BUILD GAME + LAUNCHER at the left of the button row, moving CHECK FOR UPDATE beside it.
             if(reference=="settings-update"&&x>=136&&x<660&&y>=650&&y<712)continue;
             // The versions line (LAUNCHER / RECOMP / GAME: OpenSmash.Core.VersionInfo) above it, in the card's empty space.
-            if(reference=="settings-update"&&x>=136&&x<900&&y>=600&&y<650)continue;
+            if(reference=="settings-update"&&x>=136&&x<900&&y>=580&&y<650)continue;   // (0.6.0: 18 px higher, off the buttons)
             // Windows appends the Advanced tab (rooms: RoomsArtwork.cs) after them.
             if(reference.StartsWith("settings")&&x>=1024&&x<1340&&y>=202&&y<246)continue;
             // Display now appends Preload shaders below the original three rows.

@@ -58,7 +58,15 @@ GEN = os.path.join(OUT, "gen")
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "linux", "include"), "-I", os.path.join(DXVK_INCLUDE, "windows"),
                     "-I", os.path.join(DXVK_INCLUDE, "directx"), "-I", os.path.join(SYSROOT, "usr", "include", "SDL2"),
                     "-I", os.path.join(VKD3D_SRC, "include"), "-I", GEN]
-RUNTIME_DEFINES = ["-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL2"]
+# Newer compilers (clang 21+, GCC 14+) make some long-standing warnings errors: a 0.6.0 source that passed
+# CI's clang 18 stopped Steam Deck and CachyOS players' builds (0.6.1: hle_rb_state.c, long long * for
+# Linux's LONG64 *, which is long *). Kept warnings here (toolchain.py's -w hides them), so that a compiler
+# newer or older than CI's never stops a player's build again; CI's strict check (strict_c_check.py, in
+# runtime-compile.yml) makes them errors, so that they are fixed in the source.
+RUNTIME_LENIENT = ["-Wno-error=incompatible-pointer-types", "-Wno-error=int-conversion",
+                   "-Wno-error=implicit-function-declaration", "-Wno-error=incompatible-function-pointer-types",
+                   "-Wno-error=implicit-int", "-Wno-unknown-warning-option"]
+RUNTIME_DEFINES = ["-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL2"] + RUNTIME_LENIENT
 # --game-dll (tools/game_dll.py): the game's modules in LIBRARY, which the program's runtime, compiled to
 # (game_dll.DEFINE), loads; the library's objects of its own in LIBRARY_OBJ. A shared library's code is
 # position-independent (-fPIC, after toolchain.py's -fno-pic: the last one counts), and the game's
@@ -255,14 +263,8 @@ def overlay_font():
     return True
 
 
-def runtime_jobs():
-    os.makedirs(GEN, exist_ok=True)
-    rt_out = os.path.join(OUT, "rt")
-    font = os.path.join(GEN, "overlay_font.h")
-    headers = objcache.digest_files([os.path.join(RUNTIME, n) for n in os.listdir(RUNTIME) if n.endswith(".h")]
-                                    + [os.path.join(RUNTIME, "linux", "include", "windows.h")]
-                                    + ([font] if os.path.exists(font) else []))
-    record, why = objcache.Record(rt_out), Counter()
+def runtime_sources():
+    """The runtime's sources the program is built from (cpu_check.c and the generated ones aside)."""
     sources = [os.path.join(RUNTIME, n) for n in sorted(os.listdir(RUNTIME))
                if re.fullmatch(r"(host|kernel|gpu\w*|hle\w*|ipc\w*|net\w*|debug_watchdog|debug_perf_session)\.c", n)]
     sources += [os.path.join(RUNTIME, "linux", n) for n in sorted(os.listdir(os.path.join(RUNTIME, "linux")))
@@ -271,6 +273,18 @@ def runtime_jobs():
     decode = os.path.join(os.path.dirname(RUNTIME), "ssbu-recomp", "runtime", "tex_decode.c")
     if os.path.isfile(decode):
         sources.append(decode)
+    return sources
+
+
+def runtime_jobs():
+    os.makedirs(GEN, exist_ok=True)
+    rt_out = os.path.join(OUT, "rt")
+    font = os.path.join(GEN, "overlay_font.h")
+    headers = objcache.digest_files([os.path.join(RUNTIME, n) for n in os.listdir(RUNTIME) if n.endswith(".h")]
+                                    + [os.path.join(RUNTIME, "linux", "include", "windows.h")]
+                                    + ([font] if os.path.exists(font) else []))
+    record, why = objcache.Record(rt_out), Counter()
+    sources = runtime_sources()
     jobs = []
 
     def want(job):
@@ -372,8 +386,10 @@ def forget(jobs):
 
 
 def new_ladder():
-    """A build's compile ladder (tools/ladder.py), its compilers at the priority run() gives them."""
-    return ladder.Ladder(progress.clang_cost, "clang", popen=wrapped([])[1])
+    """A build's compile ladder (tools/ladder.py), its compilers at the priority run() gives them, and within the
+    memory budget the Windows build has: the files with very long functions take gigabytes each, and a few of them
+    at once put a 16 GB PC (a Steam Deck has 14.5 GB of it) into swap for hours. SSBU_COMPILE_MEMORY_MB=0: none."""
+    return ladder.Ladder(progress.clang_cost, "clang", popen=wrapped([])[1], memory=ladder.memory_setting())
 
 
 def compile_all(jobs, what, shown=None):
@@ -459,6 +475,9 @@ def link():
             if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(src):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy2(src, dst)
+    if HOST_LINUX:   # (the commit it is built from, for its log and reports, as tools/recomp.py's link does)
+        import build_commit
+        build_commit.record(exe)
     print(f"linked {len(objs)} objects into {exe} ({os.path.getsize(exe) / 1048576:,.0f} MB) in {time.time() - t0:,.0f}s")
     return library is None or link_library(library)
 

@@ -2156,6 +2156,15 @@ static void making_end(void) { if (making_at >= 0 && making_at < MAKING_SLOTS) I
 /* SSBU_VK_SKIP_PIPE: record sums (up to 8 hex digits) and program hashes (more), as the crash reports name them. */
 static u64 skip_pipes[64];
 static int nskip_pipes = -1;
+/* (0.6.3) vulkan_skip_auto.txt in the shader cache's folder: the pipelines (record sums; a compute program's hash) the
+ * graphics driver's own shader compiler crashed the game on, one a line, written by warm_crash_note when exactly one
+ * was being made at the time. Later starts leave them out as SSBU_VK_SKIP_PIPE does: a draw that needs one is skipped
+ * (an effect may not show) rather than the same crash at the same moment again - NVIDIA's nvgpucomp64.dll on Kirby's
+ * flaming hammer, pipeline 831aa03d, every time on one PC. Deleting the file tries them again; SSBU_VK_AUTO_SKIP=0
+ * neither reads nor writes it. */
+static const char *cache_dir(void);
+static char auto_skip_path[1100];
+static int auto_skip_off = -1;
 static volatile LONG64 vk_stat_skip_listed;
 static int pipe_skip_listed(u32 sum, u64 vs, u64 ps) {
     if (nskip_pipes < 0) {
@@ -2170,6 +2179,24 @@ static int pipe_skip_listed(u32 sum, u64 vs, u64 ps) {
             p = end;
         }
         if (n) fprintf(stderr, "[vulkan] SSBU_VK_SKIP_PIPE: %d pipelines or programs are not given to the driver (draws that need them are skipped)\n", n);
+        const char *off = getenv("SSBU_VK_AUTO_SKIP");
+        auto_skip_off = off && !strcmp(off, "0");
+        if (!auto_skip_off) {
+            snprintf(auto_skip_path, sizeof auto_skip_path, "%s/vulkan_skip_auto.txt", cache_dir());
+            FILE *f = fopen(auto_skip_path, "r");
+            int took = 0;
+            if (f) {
+                char ln[64];
+                while (n < 64 && fgets(ln, sizeof ln, f)) {
+                    unsigned long long v = strtoull(ln, NULL, 16);
+                    if (v) { skip_pipes[n++] = v; took++; }
+                }
+                fclose(f);
+            }
+            if (took)
+                fprintf(stderr, "[vulkan] %d pipelines the graphics driver crashed on before are left out (draws that need them are skipped; "
+                                "delete %s to try them again, SSBU_VK_AUTO_SKIP=0 ignores it)\n", took, auto_skip_path);
+        }
         nskip_pipes = n;
     }
     for (int i = 0; i < nskip_pipes; i++)
@@ -4497,6 +4524,26 @@ static WarmShader *warm_ready(const WarmKey *k) {
 /* "<list>.warming": there while the warm threads work. One found at a start means the last warm start did not
  * finish - the driver crashed on a record, or the game was closed in those seconds - so the list is started
  * again rather than given to the driver once more: one start without warmed pipelines, not a crash at each. */
+/* (the crash handler's report thread, from warm_crash_note: Win32 file calls and snprintf only) The one pipeline being
+ * made when the driver's compiler crashed, added to vulkan_skip_auto.txt. With several being made the guilty one is not
+ * known: nothing is written. */
+static void auto_skip_note(void) {
+    if (auto_skip_off != 0 || !auto_skip_path[0]) return;
+    int busy = 0;
+    u64 v = 0;
+    LONG n = making_n < MAKING_SLOTS ? making_n : MAKING_SLOTS;
+    for (LONG i = 0; i < n; i++)
+        if (making[i].busy) { busy++; v = making[i].sum ? making[i].sum : making[i].vs; }
+    if (busy != 1 || !v) return;
+    char text[40];
+    int len = snprintf(text, sizeof text, "%llx\n", (unsigned long long)v);
+    HANDLE f = CreateFileA(auto_skip_path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD put;
+    WriteFile(f, text, (DWORD)(len > 0 ? len : 0), &put, NULL);
+    CloseHandle(f);
+}
+
 static char warm_marker[1200];
 #define WARM_RETRIES 3   /* (unfinished warm starts in a row before the list is started again) */
 static char warm_capped[1200];   /* "<list>.capped": this card's driver crashed in a warm start; its budget is WARM_CAPPED_MB */
@@ -4516,6 +4563,7 @@ static void warm_crash_note(const char *module) {
     int match = 0;
     for (u32 i = 0; i < sizeof compilers / sizeof *compilers && !match; i++) match = !_stricmp(module, compilers[i]);
     if (!match) return;
+    auto_skip_note();   /* (the pipeline it crashed on, if one alone was being made: left out from the next start) */
     if (!warm_running || !warm_marker[0]) {   /* (outside the warm start: renderer = auto takes Direct3D 11 next time, lost_note) */
         char what[160];
         snprintf(what, sizeof what, "The graphics driver (%.60s) crashed the game outside the warm start", module);
@@ -6153,8 +6201,13 @@ static VkImage atlas_image;
 static Alloc atlas_alloc;
 static VkImageView atlas_view;
 static int compose_state;   /* 0 not tried, 1 ready, -1 failed (then the plain blit, as before) */
-static VkShaderModule full_vs, down_ps, ovl_vs, ovl_ps;
-static VkPipeline down_pipe, ovl_pipe;
+static VkShaderModule full_vs, down_ps, ovl_vs, ovl_ps, img_ps;
+static VkPipeline down_pipe, ovl_pipe, img_pipe;
+static int img_state;   /* ovl_image's picture: 0 not tried, 1 ready, -1 failed */
+static VkImage img_image;
+static Alloc img_alloc;
+static VkImageView img_view;
+static unsigned img_made;   /* the picture's version img_image holds */
 static VkFormat win_srgb_format;
 
 static const char FULL_VS[] =
@@ -6187,6 +6240,10 @@ static const char OVL_PS[] =
     "Texture2D t : register(t64); SamplerState s : register(s0);\n"
     "struct O { float4 p : SV_Position; float2 uv : TEXCOORD0; float4 c : COLOR0; };\n"
     "float4 main(O i) : SV_Target { return float4(i.c.rgb, i.c.a * t.Sample(s, i.uv).r); }\n";
+static const char IMG_PS[] =   /* (gpu_overlay.c's ips: ovl_image's picture) */
+    "Texture2D t : register(t64); SamplerState s : register(s0);\n"
+    "struct O { float4 p : SV_Position; float2 uv : TEXCOORD0; float4 c : COLOR0; };\n"
+    "float4 main(O i) : SV_Target { return t.Sample(s, i.uv) * i.c; }\n";
 
 static VkPipeline small_pipeline(VkShaderModule vs, VkShaderModule ps, VkFormat format, int blend) {
     VkPipelineShaderStageCreateInfo st[2] = {
@@ -6242,6 +6299,44 @@ static int compose_ready(VkCommandBuffer c) {
     sync_all(c);
     if (!(atlas_view = make_view(atlas_image, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, NULL))) return 0;
     compose_state = 1;
+    return 1;
+}
+
+/* ovl_image's picture as an image (recorded into c: its upload), made again when its version changes; 0 when it cannot be. */
+static int img_ready(VkCommandBuffer c, const unsigned char *rgba, unsigned w, unsigned h, unsigned version) {
+    if (img_state < 0) return 0;
+    if (!img_state) {
+        img_state = -1;
+        if (!(img_ps = small_module(IMG_PS, "ps_5_0", SHADER_PIXEL)) || !(img_pipe = small_pipeline(ovl_vs, img_ps, swap_format, 1))) {
+            fprintf(stderr, "[vulkan] the news picture's pipeline could not be made: no picture\n");
+            return 0;
+        }
+        img_state = 1;
+    }
+    if (img_image && img_made == version) return 1;
+    if (img_image) {
+        bury_view(img_view);
+        bury_grave((Grave){img_image, VK_NULL_HANDLE, VK_NULL_HANDLE, img_alloc});
+        img_image = VK_NULL_HANDLE; img_view = VK_NULL_HANDLE;
+    }
+    VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, {w, h, 1}, 1, 1,
+                             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                             VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
+    VkBuffer buf;
+    VkDeviceSize off;
+    u8 *p = arena((VkDeviceSize)w * h * 4, 16, &buf, &off);
+    if (!p || !(img_image = make_image(&ici, &img_alloc))) return 0;
+    memcpy(p, rgba, (size_t)w * h * 4);
+    image_layout(c, img_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    VkBufferImageCopy r = {off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {w, h, 1}};
+    vkCmdCopyBufferToImage(c, buf, img_image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    sync_all(c);
+    if (!(img_view = make_view(img_image, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, NULL))) {
+        bury_grave((Grave){img_image, VK_NULL_HANDLE, VK_NULL_HANDLE, img_alloc});
+        img_image = VK_NULL_HANDLE;
+        return 0;
+    }
+    img_made = version;
     return 1;
 }
 
@@ -6306,6 +6401,20 @@ static VkDescriptorSet win_set(VkBuffer pbuf, VkBufferView raw, VkImageView tex)
     return set;
 }
 
+/* Parts of ovl_image's picture (img_ready done): n vertices, over the picture's place. */
+static void img_pass(VkCommandBuffer c, VkBuffer pbuf, const uint32_t *offs, const OverlayVertex *iv, unsigned n, float x, float y, float w,
+                     float h) {
+    VkBuffer ibuf;
+    VkDeviceSize ioff, ibytes = ((VkDeviceSize)n * sizeof *iv + 15) & ~15ull;
+    u8 *ip = arena(ibytes, texel_align, &ibuf, &ioff);
+    VkBufferView iraw = ip ? texel_view(ibuf, ioff, ibytes) : VK_NULL_HANDLE;
+    VkDescriptorSet ivset = iraw ? win_set(pbuf, iraw, VK_NULL_HANDLE) : VK_NULL_HANDLE;
+    VkDescriptorSet ipset = ivset ? win_set(pbuf, VK_NULL_HANDLE, img_view) : VK_NULL_HANDLE;
+    if (!ipset) return;
+    memcpy(ip, iv, (size_t)n * sizeof *iv);
+    win_pass(c, win_unorm, img_pipe, ivset, ipset, offs, x, y, w, h, n);
+}
+
 static u64 vk_stat_downscaled;
 /* The window's picture, recorded into c: 1 when the window's image holds it (to be copied into the swap
  * chain image), 0 when it cannot be made (then the plain blit). */
@@ -6345,21 +6454,35 @@ static int compose(VkCommandBuffer c, Surface *src, int show_overlay, const char
     /* the overlay and the menu (gpu_overlay.c's quads), over the picture's place */
     const OverlayVertex *v;
     u32 nv = overlay_quads(fw, fh, show_overlay, detail, &v);
-    if (nv) {
-        VkBuffer vbuf, pbuf;
+    /* ovl_image's picture (the news post's card): drawn even with no quads (a 16:9 window has no bars once the fade ends);
+     * its parts under the quads, then the quads, then its parts over them (a button's words over its fill) */
+    OverlayVertex iv[OVL_IMAGE_PARTS * 6];
+    const unsigned char *rgba;
+    unsigned iw, ih, iver, iunder = 0, in = overlay_image(iv, &iunder, &rgba, &iw, &ih, &iver);
+    if (nv || in) {
+        VkBuffer vbuf = VK_NULL_HANDLE, pbuf;
         VkDeviceSize voff, poff;
         VkDeviceSize vbytes = ((VkDeviceSize)nv * sizeof *v + 15) & ~15ull;
-        u8 *vp = arena(vbytes, texel_align, &vbuf, &voff);
-        float *k = vp ? (float *)arena(256, ubo_align, &pbuf, &poff) : NULL;
-        VkBufferView raw = k ? texel_view(vbuf, voff, vbytes) : VK_NULL_HANDLE;
-        VkDescriptorSet vset = raw ? win_set(pbuf, raw, VK_NULL_HANDLE) : VK_NULL_HANDLE;
-        VkDescriptorSet pset = vset ? win_set(pbuf, VK_NULL_HANDLE, atlas_view) : VK_NULL_HANDLE;
-        if (pset) {
-            memcpy(vp, v, (size_t)nv * sizeof *v);
+        u8 *vp = nv ? arena(vbytes, texel_align, &vbuf, &voff) : NULL;
+        float *k = (vp || !nv) ? (float *)arena(256, ubo_align, &pbuf, &poff) : NULL;
+        if (k) {
             float inv[4] = {1.0f / (float)fw, 1.0f / (float)fh, 0, 0};
             memcpy(k, inv, sizeof inv);
             uint32_t offs[2] = {(uint32_t)poff, (uint32_t)poff};
-            win_pass(c, win_unorm, ovl_pipe, vset, pset, offs, (float)fx, (float)fy, (float)fw, (float)fh, nv);
+            int pic = in && img_ready(c, rgba, iw, ih, iver);
+            if (pic && iunder)
+                img_pass(c, pbuf, offs, iv, iunder, (float)fx, (float)fy, (float)fw, (float)fh);
+            if (nv) {
+                VkBufferView raw = texel_view(vbuf, voff, vbytes);
+                VkDescriptorSet vset = raw ? win_set(pbuf, raw, VK_NULL_HANDLE) : VK_NULL_HANDLE;
+                VkDescriptorSet pset = vset ? win_set(pbuf, VK_NULL_HANDLE, atlas_view) : VK_NULL_HANDLE;
+                if (pset) {
+                    memcpy(vp, v, (size_t)nv * sizeof *v);
+                    win_pass(c, win_unorm, ovl_pipe, vset, pset, offs, (float)fx, (float)fy, (float)fw, (float)fh, nv);
+                }
+            }
+            if (pic && in > iunder)
+                img_pass(c, pbuf, offs, iv + iunder, in - iunder, (float)fx, (float)fy, (float)fw, (float)fh);
         }
     }
     return 1;

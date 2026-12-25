@@ -202,6 +202,9 @@ namespace OpenSmash.Launcher
             string exe = Path.Combine(BuildDir(repo), "ssbu.exe");
             if (!File.Exists(exe)) return null;
             string log = Path.Combine(BuildDir(repo), "play.log");
+            // (0.6.0) the save completed first, while the game is still closed: everything unlocked and already shown, so the
+            // game announces nothing new (OpenSmash.Core CompleteSave.cs; Settings > Save, SSBU_COMPLETE_SAVE; build\complete_save.log)
+            OpenSmash.Core.CompleteSave.Apply(repo);
             // The last session's log kept as play.prev.log: a player who starts again before sending it still has it
             // (the settings' Experimental tab, "Open log folder"; docs/adr/0002).
             try { if (File.Exists(log) && new FileInfo(log).Length > 0) File.Copy(log, Path.Combine(BuildDir(repo), "play.prev.log"), true); } catch { }

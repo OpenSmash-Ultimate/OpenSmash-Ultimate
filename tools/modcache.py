@@ -18,6 +18,7 @@ import ast
 import hashlib
 import os
 import re
+import time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 NRO_BASE, NRO_LIMIT, SLOT = 0x7200000000, 0x7400000000, 0x1000000
@@ -30,7 +31,16 @@ def replace_file(path, text):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    os.replace(tmp, path)
+    # (0.6.3) An antivirus or the search indexer can hold the old file open for a moment (WinError 32): that stopped a
+    # build on 0.6.2. Try again for a few seconds before giving up.
+    for wait in (0.1, 0.25, 0.5, 1, 1, 2, 2, 0):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if not wait:
+                raise
+            time.sleep(wait)
 
 
 # ---- NRO load addresses -------------------------------------------------------------

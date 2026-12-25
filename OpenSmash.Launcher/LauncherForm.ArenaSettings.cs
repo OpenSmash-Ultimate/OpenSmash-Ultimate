@@ -4,7 +4,8 @@
 // release. A change is sent with --settings-set half a second later (several changes together). The tab is shown on Windows
 // only, while SSBU Arena is installed or installing.
 // Only three rows are the same in both games and shown once, in Online: the server region, the ping and the crash reports
-// (marked "also SSBU Arena"; written to both). The window, its size and the volume stay apart: each game's own menu rewrites
+// (marked "also SSBU Arena"; written to both). SSBU Arena's input delay is not shown: Auto is the only one (0.6.0), a fixed
+// value saved before is written back to auto (ArenaShared.Fixed: when the settings are read, and before a ranked start). The window, its size and the volume stay apart: each game's own menu rewrites
 // its own file. The rows that are pages (Controls and name tags, Replays, Benchmark, Help and logs) open SSBU Arena's window on
 // that page only; the actions (check and repair, shaders...) run SSBU-Arena.exe --action with the card's progress.
 // With SSBU Arena 0.2.80 (protocol 1) the tab offers only SSBU Arena's own settings window.
@@ -82,6 +83,9 @@ namespace OpenSmash.Launcher
                         try
                         {
                             var r = await _arena.SetSettingsAsync(want);
+                            foreach (var (id, value) in ArenaShared.Fixed)
+                                if (want.ContainsKey(id))
+                                    OpenSmash.Core.Updater.Log(_repo, "SSBU Arena: " + id + " " + got[id]?.ValueText + " -> " + value + (r.Ok && r.Applied.Contains(id) ? "" : " (not applied)") + " (Auto is the only input delay)");
                             if (r.Ok) foreach (var id in r.Applied) if (got[id] is { } row && want.TryGetValue(id, out var v)) row.Value = v;
                             if (r.Rev != null) got.Rev = r.Rev;
                         }
@@ -143,6 +147,7 @@ namespace OpenSmash.Launcher
                     foreach (var r in g.Items)
                     {
                         if (r.SharedWithOpenSmash != null || r.Type == ArenaSettingType.Unknown) continue;   // (shown once, in Online)
+                        if (ArenaShared.IsFixed(r.Id)) continue;   // (the input delay: Auto only since 0.6.0, ArenaShared.Fixed)
                         var row = ArenaRowOf(r);
                         if (row != null) Row(row, g.Title ?? g.Id ?? "", r.Type == ArenaSettingType.Path ? r.ValueText ?? "" : r.Help ?? "");
                     }

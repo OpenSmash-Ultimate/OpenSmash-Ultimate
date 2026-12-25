@@ -59,9 +59,17 @@ int main(int argc, char **argv) {
         uint32_t c = 0xffffffffu; size_t len = strlen(name);
         for (size_t j = 0; j < len; j++) { c ^= (uint8_t)name[j]; for (int b = 0; b < 8; b++) c = c >> 1 ^ (0xedb88320u & (0u - (c & 1))); }
         uint64_t id = 0xc100000000000000ull | (uint64_t)len << 32 | (uint32_t)~c;
-        if (!results_fighter_key(id, key, sizeof key) || strcmp(key, k)) { every = 0; printf("  %s -> %s\n", k, key); }
+        const char *want = discord_fighter_of_key(k) == 83 ? "element" : k;   /* (Pyra / Mythra's forms: the fighter chosen) */
+        if (!results_fighter_key(id, key, sizeof key) || strcmp(key, want)) { every = 0; printf("  %s -> %s\n", k, key); }
     }
     CHECK(every, "every key from its own id");
+    /* Pyra / Mythra as a match's records hold them (the players' logs: ui_chara_flame_first / ui_chara_light_first, with the
+     * game's index bits): a key, the fighter chosen - 0.5.8 had none, its report's fighter "" refused by the lobby */
+    CHECK(results_fighter_key(0xc10073143829f67eull, key, sizeof key) && !strcmp(key, "element"), "Pyra (flame_first): %s", key);
+    CHECK(results_fighter_key(0xc1007414c6fc852aull, key, sizeof key) && !strcmp(key, "element"), "Mythra (light_first): %s", key);
+    CHECK(results_fighter_key(0xc1000010e9e44d4cull, key, sizeof key) && !strcmp(key, "element"), "element itself: %s", key);
+    CHECK(results_fighter_key(0xc1000012915a4ff6ull, key, sizeof key) && !strcmp(key, "plizardon"), "the Pokemon Trainer's forms as before: %s", key);
+    CHECK(results_fighter_key(0xc100000e8369a909ull, key, sizeof key) && !strcmp(key, "daisy"), "Daisy: %s", key);
 
     /* the "mastery" object (both games of a match send the same fighters and places; the lobby computes the points) */
     MatchPlayed q = {0x00000000000000abull, 1, 14, 2, 95, 1};

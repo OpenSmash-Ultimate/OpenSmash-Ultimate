@@ -82,24 +82,41 @@ The setup installs the build's packages with `sudo`. With no terminal, `sudo` as
 in a dialog (`tools/linux/askpass.sh`: zenity, kdialog or ssh-askpass). The notes in
 [Installing on Linux](#installing-on-linux) apply as they are:
 
-- **Steam Deck (SteamOS):** run `sudo steamos-readonly disable` (and `passwd`, if the `deck` user
-  has no password) in Konsole first.
-- **Bazzite** and other image-based systems: the packages may only arrive after a restart. The log
-  says so. Restart, then press *Set up and build* again. See [Image-based systems](#image-based-systems)
-  if rpm-ostree cannot add them at all.
+- **Steam Deck (SteamOS), Bazzite, Bluefin, Aurora, Silverblue, Kinoite:** start the first setup from a terminal
+  instead (`bash install-opensmash.sh`). It sets OpenSmash up in a container and asks before it makes one. The
+  window has no place to ask in, so it stops and says this. See [Image-based systems](#image-based-systems).
 
 Run the setup in Desktop Mode. A password dialog may not show in Game Mode.
 
 ### Image-based systems
 
-On Fedora's image-based systems (Silverblue, Kinoite, Bazzite, Bluefin, Aurora and the like) the setup
-adds its packages with `rpm-ostree`. Some images leave out packages that the build's packages need: on
-Bazzite with Fedora 45, `SDL2-devel` comes from `sdl2-compat-devel`, which needs `mesa-libGLU-devel`,
-and Bazzite's own mesa means Fedora's is "filtered out by exclude filtering" (#464). rpm-ostree then
-says it "could not depsolve", and no restart or retry changes that. Set up and build inside a Fedora
-container where `dnf` works (a `toolbox` or `distrobox` of the same Fedora version), and start the game
-from that container too, since the game's libraries are the container's. This route is reported by
-players; it has not been checked by us yet.
+Some systems come as one image: Fedora Silverblue and Kinoite, Universal Blue's (Bazzite, Bluefin, Aurora) and
+SteamOS. Do not add OpenSmash's packages to the image. Packages layered with `rpm-ostree` can hold back or break the
+system's updates, and some can't be added at all (Bazzite: `SDL2-devel`, #464, #666). What `pacman` adds to SteamOS
+is gone after its next update. These systems come with a tool for this: **Toolbx** (`toolbox`) on Fedora's own,
+**distrobox** on Universal Blue's and SteamOS. OpenSmash is built in such a container and runs from it. The
+container sees your home folder, the screen, the sound, the graphics card and the game pads.
+
+Run the installer in a terminal, on the system itself:
+
+```bash
+bash install-opensmash.sh
+```
+
+1. If what the build needs is there already, it goes on without a container.
+2. Otherwise it says what it would make (a container named `opensmash`: Fedora of your version, or Arch on SteamOS;
+   about 500 MB to download, then 2 to 3 GB of packages) and asks. *No* changes nothing. `--container` answers yes.
+3. It then installs the packages in the container and builds there.
+
+`build/container.txt` names the container, so the applications menu's entries, Steam's shortcut, `play-ssbu.sh` and
+the launcher all go on in it by themselves. To use a distrobox or toolbox of your own, enter it and run the installer
+there: it is remembered the same way. Build, shader preparation and game must run in the same one, since the shaders
+are prepared for the graphics driver in it. Keep OpenSmash in your home folder, which the container sees. Remove the container with
+`distrobox rm --force opensmash` or `toolbox rm --force opensmash`; the next installer run offers a new one.
+
+`SSBU_CONTAINER=0` ignores the container. `--host-packages` adds the packages to the system itself after all, with
+the risks above (SteamOS also needs `sudo steamos-readonly disable`). This flow has been checked with stand-ins for the
+two tools only, not yet on one of these systems: please report how it goes.
 
 ### Steam Deck and Game Mode
 
@@ -141,7 +158,7 @@ The mod manager is the same as on Windows and macOS. These fixes make it work fu
   (`7zz`, `7z`, `7za`), `unrar` or `unar`, whichever is installed. The setup also adds `py7zr`,
   which opens .7z on its own. For .rar you need one of those programs. Arch and SteamOS usually have
   `bsdtar` already. On Fedora install `bsdtar` or `7zip`. On Bazzite and other image-based systems
-  use `rpm-ostree install bsdtar`. On Debian and Ubuntu install `libarchive-tools` or `7zip`.
+  install `bsdtar` in OpenSmash's container (`sudo dnf install bsdtar` there). On Debian and Ubuntu install `libarchive-tools` or `7zip`.
 - **The game being open is noticed.** The mod manager no longer applies mods under a running game
   on Linux.
 - **Its window opens** in a Flatpak Chrome, Chromium, Brave or Edge, too.
@@ -156,16 +173,10 @@ the build needs, finds your game files, and builds the game. It needs:
   more (16 GB builds faster).
 - **About 30 GB of free space**, and an internet connection.
 - **Your password for `sudo`**, to install packages. It knows the package managers of Ubuntu,
-  Debian, Linux Mint, Fedora, Arch, Manjaro and openSUSE, and the families built on them. On an
-  image-based Fedora (Silverblue, Kinoite, Bazzite, Bluefin, Aurora and the like), whose system
-  folders are read-only, it adds them with `rpm-ostree`, to the running system where it can. If
-  they can only come with the next start, it says so: restart the PC and run the installer again.
-  On SteamOS (a Steam Deck), make the system folders writable first with
-  `sudo steamos-readonly disable`, and give the `deck` user a password with `passwd` if it has
-  none. If pacman then says its keyring isn't set up, run `sudo pacman-key --init` and
-  `sudo pacman-key --populate archlinux holo`. SteamOS leaves every package's header files out;
-  the installer puts back the ones the build needs. A SteamOS update puts the system back as it
-  was, so if something is missing after one, run the installer again.
+  Debian, Linux Mint, Fedora, Arch, Manjaro and openSUSE, and the families built on them. It first looks at what is
+  there already (a compiler that works, each library with its headers), whatever package it came from, and installs
+  only the rest. On an image-based system (Silverblue, Kinoite, Bazzite, Bluefin, Aurora, SteamOS) it uses a
+  container instead, after asking: [Image-based systems](#image-based-systems).
 - **Your own game files**: the game (its `.nca` files, or an `.nsp` or `.xci`), with its 13.0.5
   update (unless your dump has 13.0.5 merged in) and your DLC if you have it; your keys
   (`prod.keys` and `title.keys`); and your firmware's `.nca` files. An emulator's own folders work
@@ -322,6 +333,21 @@ keeps the driver from trimming the game's folder, and `__GL_SHADER_DISK_CACHE_SI
 (8 GB by default, in bytes as the driver reads it; the driver's own default stopped a warm pass at about 1 GiB;
 `SSBU_NV_CACHE_GB=0`: not set). Setting `__GL_SHADER_DISK_CACHE_PATH` yourself, or `SSBU_NV_CACHE=0`, keeps the
 driver's own folder.
+
+On AMD and Intel (Mesa), the warm pass puts the compiled GPU code in `~/.cache/opensmash/mesa`, up to
+`SSBU_MESA_CACHE_GB` (4 by default), and the game uses that folder once it is there. Mesa's shared folder is kept under
+1 GB by every program that writes to it, and a full warm pass alone is 942 MB (#753). A game started from Steam did
+not see it either, since Steam points Mesa at a folder of its own. `MESA_SHADER_CACHE_DIR` of your own, or
+`SSBU_MESA_CACHE=0`, keeps Mesa's choice.
+
+DXVK keeps its converted shaders in `~/.cache/dxvk`. DXVK 3.1.1 throws the whole file away when its last entry is cut
+short, which a game or warm pass that is killed leaves behind. Before it starts DXVK, the game now cuts such a file
+back to its last whole entry, and only one copy of the game or warm pass uses the file at a time; a second one waits up
+to 15 seconds, then runs without it. `SSBU_DXVK_CACHE_GUARD=0` turns both off.
+
+A warm pass that is cut short (the launcher closed, the PC turned off) is taken up again at the launcher's next start;
+`python tools/shader_aot.py --warm-only` does it by hand. It saves what it drew every minute, and renews its device
+every 2,048 shaders, because a device keeps the memory of every pipeline it made (some 200 MB a thousand).
 
 The rest of this guide is about the package from Windows, apart from those sections.
 

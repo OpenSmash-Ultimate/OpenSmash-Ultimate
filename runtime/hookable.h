@@ -52,6 +52,9 @@ int rt_hook_install(GuestFn **slot, GuestFn *hook, GuestFn **next);
  * one put in: 1 if so, else 0 and nothing changes. A thread may still be running the hook, so
  * it stays callable. */
 int rt_hook_remove(GuestFn **slot, GuestFn *hook, GuestFn *next);
+/* Publish a Skyline hook's dispatch entry, then update the entries that use
+ * this guest address as their replacement. The caller serializes installs. */
+int rt_hook_route(u64 target, u64 replacement, GuestFn **entry, GuestFn **slot, GuestFn *hook);
 
 #ifdef __cplusplus
 }

@@ -117,7 +117,19 @@ def sha256(path):
     return h.hexdigest()
 
 
-def manifest(dist, ver, commit, channel="stable", lobby=None, min_level=0):
+GAME_BUILDS = ("none", "runtime", "recompile")
+
+
+def game_build_arg(text):
+    """--game-build KIND[:MINUTES] (0.6.0, optional): what the game's update from the release before does, said at once by the
+    launcher's start screen; MINUTES = a recompile's time on a 6-core PC (tools/release/game_build.txt in the workflow)"""
+    kind, _, minutes = (text or "").strip().partition(":")
+    if kind not in GAME_BUILDS or (minutes and not re.fullmatch(r"[1-9]\d{0,2}", minutes)):
+        raise SystemExit("--game-build: none, runtime or recompile[:MINUTES]")
+    return kind, int(minutes) if minutes else 0
+
+
+def manifest(dist, ver, commit, channel="stable", lobby=None, min_level=0, game_build=None):
     if not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
         raise SystemExit("--commit: the release's full commit (40 hex)")
     ver = version(ver)
@@ -132,6 +144,11 @@ def manifest(dist, ver, commit, channel="stable", lobby=None, min_level=0):
         m["lobby"] = lobby
     if min_level:
         m["min_client_level"] = int(min_level)
+    if game_build:
+        kind, minutes = game_build_arg(game_build)
+        m["game_build"] = kind
+        if minutes and kind == "recompile":
+            m["game_build_minutes"] = minutes
     sums = []
     for name in sorted(os.listdir(dist)):
         path = os.path.join(dist, name)
@@ -208,6 +225,7 @@ def main(argv=None):
     m.add_argument("--channel", choices=("stable", "testing"), default="stable")
     m.add_argument("--lobby")
     m.add_argument("--min-client-level", type=int, default=0)
+    m.add_argument("--game-build", help="none, runtime or recompile[:MINUTES] (optional)")
     o = a.parse_args(argv)
     if o.cmd == "version":
         print(version(o.tag))
@@ -222,7 +240,7 @@ def main(argv=None):
             return 1
         print(f"audit: {len(o.files)} file(s), no game data")
     elif o.cmd == "manifest":
-        r = manifest(o.dist, o.version, o.commit, o.channel, o.lobby, o.min_client_level)
+        r = manifest(o.dist, o.version, o.commit, o.channel, o.lobby, o.min_client_level, o.game_build)
         print(json.dumps(r, indent=2))
     return 0
 

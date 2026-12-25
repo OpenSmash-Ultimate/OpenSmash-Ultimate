@@ -16,6 +16,88 @@ static class Program
 {
     static int failed, passed;
 
+    // (0.6.0) a tiny HTTP server for the release check: path -> (status, location, body)
+    static (System.Net.Sockets.TcpListener, string) Serve(Func<string, (int, string, string)> answer)
+    {
+        var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                System.Net.Sockets.TcpClient c;
+                try { c = await l.AcceptTcpClientAsync(); } catch { return; }
+                _ = Task.Run(() =>
+                {
+                    using (c)
+                    {
+                        var s = c.GetStream();
+                        var rd = new StreamReader(s, Encoding.ASCII);
+                        string first = rd.ReadLine() ?? "";
+                        while (!string.IsNullOrEmpty(rd.ReadLine())) { }
+                        string path = first.Split(' ').Length > 1 ? first.Split(' ')[1] : "/";
+                        var (code, loc, body) = answer(path);
+                        byte[] b = Encoding.UTF8.GetBytes(body ?? "");
+                        string head = "HTTP/1.1 " + code + " X\r\nContent-Length: " + b.Length + "\r\nConnection: close\r\n" + (loc != null ? "Location: " + loc + "\r\n" : "") + "\r\n";
+                        s.Write(Encoding.ASCII.GetBytes(head)); s.Write(b); s.Flush();
+                    }
+                });
+            }
+        });
+        return (l, "http://127.0.0.1:" + ((IPEndPoint)l.LocalEndpoint).Port);
+    }
+
+    static async Task GitHubFallbackChecks(byte[] exe)
+    {
+        string commit = new string('c', 40), repo = Releases.Repo;
+        string man = "{\"schema\":1,\"version\":\"0.6.0\",\"commit\":\"" + commit + "\",\"channel\":\"stable\",\"game_build\":\"recompile\",\"game_build_minutes\":10," +
+                     "\"launcher\":{\"" + Releases.Platform + "\":{\"file\":\"OpenSmash.exe\",\"sha256\":\"" + Releases.Sha256(exe) + "\"}}}";
+        var parsed = Releases.ParseManifest(man, n => n);
+        Check(parsed.GameBuild == "recompile" && parsed.GameBuildMinutes == 10, "game_build and its minutes read");
+        var plain = Releases.ParseManifest(man.Replace("\"game_build\":\"recompile\",\"game_build_minutes\":10,", "\"game_build\":\"rebuild\","), n => n);
+        Check(plain.GameBuild == null && plain.GameBuildMinutes == 0, "game_build: an unknown kind or none at all is not said");
+        Check(Releases.TagOfRedirect("https://github.com/" + repo + "/releases/tag/v0.6.0") == "v0.6.0", "the tag of releases/latest's redirect");
+        Check(Releases.TagOfRedirect("https://github.com/" + repo + "/releases") == null && Releases.TagOfRedirect(null) == null, "no release: no tag");
+        Check(Releases.TagOfRedirect("https://github.com/" + repo + "/releases/tag/v0.6.0%2F..%2Fx") == null, "a tag with a path in it is refused");
+
+        int pageHits = 0; bool noRelease = false;
+        var (web, webBase) = Serve(path =>
+        {
+            if (path == "/" + repo + "/releases/latest") { pageHits++; return (302, noRelease ? "/" + repo + "/releases" : "/" + repo + "/releases/tag/v0.6.0", ""); }
+            if (path == "/" + repo + "/releases/download/v0.6.0/" + Releases.ManifestName) return (200, null, man);
+            return (404, null, "");
+        });
+        var (api, apiBase) = Serve(path => (403, null, "{\"message\":\"API rate limit exceeded\"}"));
+        int oldRetry = Releases.PageRetryMs;
+        Releases.PageRetryMs = 10;
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", apiBase);
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", webBase);
+            var r = await Releases.LatestAsync("stable");
+            Check(r != null && r.Tag == "v0.6.0" && r.Commit == commit && r.GameBuild == "recompile", "API at its limit (403): the release through github.com's page");
+            Check(r != null && r.Launcher[Releases.Platform].Url == webBase + "/" + repo + "/releases/download/v0.6.0/OpenSmash.exe", "the page's release: files from its download address");
+            Check(Releases.LastCheckError == null, "the page answered: no error");
+            r = await Releases.LatestAsync("testing");
+            Check(r != null && r.Tag == "v0.6.0", "testing channel: the page's latest release too");
+            noRelease = true;
+            Check(await Releases.LatestAsync("stable") == null, "the page says no release: none");
+            noRelease = false;
+            web.Stop();
+            string why = "";
+            try { await Releases.LatestAsync("stable"); } catch (HttpRequestException e) { why = e.Message; }
+            Check(why.Contains("HTTP 403 (the request limit)") && Releases.LastCheckError != null, "neither answers: it throws, and says why (" + why + ")");
+        }
+        finally
+        {
+            Releases.PageRetryMs = oldRetry;
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", null);
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", null);
+            try { web.Stop(); } catch { }
+            api.Stop();
+        }
+    }
+
     static void Check(bool ok, string what)
     {
         if (ok) passed++; else { failed++; Console.WriteLine("FAIL " + what); }
@@ -63,6 +145,65 @@ static class Program
         finally
         {
             Environment.SetEnvironmentVariable(BuildCommit.Variable, null);
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    // ---- (0.6.2) Smart App Control, and the first start's moves (InstallGuards.cs)
+    static void InstallGuardChecks()
+    {
+        int sac = unchecked((int)0xC0E90002);
+        Check(SmartAppControl.BlockedExit(sac) && !SmartAppControl.BlockedExit(unchecked((int)0xC0000005)) && !SmartAppControl.BlockedExit(null), "sac: the exit code");
+        Check(ExitCodeReport.Describe(sac, true) == "exit code 0xC0E90002 (STATUS_SYSTEM_INTEGRITY_POLICY_VIOLATION)" && ExitCodeReport.Abnormal(sac, true), "sac: named and reported");
+        Check(ExitCodeReport.Text(sac, true, false, null).Contains("Smart App Control"), "sac: the report says what it is");
+        Check(SmartAppControl.Blocked(new System.ComponentModel.Win32Exception(4551)) && !SmartAppControl.Blocked(new System.ComponentModel.Win32Exception(5)), "sac: Win32Exception 4551");
+        Check(SmartAppControl.Blocked(new InvalidOperationException("x", new IOException("An Application Control policy has blocked this file."))), "sac: the message, inside");
+        Check(SmartAppControl.Mentions("PermissionError: [WinError 4551] An Application Control policy has blocked this file: 'clang-cl.exe'") && !SmartAppControl.Mentions("error 455") && !SmartAppControl.Mentions(null), "sac: in a log");
+        Check(SmartAppControl.On(1) && !SmartAppControl.On(0) && !SmartAppControl.On(2) && !SmartAppControl.On(null), "sac: on is 1 only");
+        int? state = SmartAppControl.State();
+        Check(!OperatingSystem.IsWindows() || state == null || state is 0 or 1 or 2, "sac: the registry read (" + state + ")");
+
+        string root = Path.Combine(Path.GetTempPath(), "os-core-moves-" + Guid.NewGuid().ToString("N"));
+        int attempts = InstallFiles.Attempts, wait = InstallFiles.FirstWaitMs;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "x", "a", "b"));
+            File.WriteAllText(Path.Combine(root, "x", "a", "b", "f.txt"), "one");
+            File.WriteAllText(Path.Combine(root, "x", "a", "g.txt"), "two");
+            Check(InstallFiles.Move(Path.Combine(root, "x", "a"), Path.Combine(root, "a")) == "moved" && File.ReadAllText(Path.Combine(root, "a", "b", "f.txt")) == "one", "move: a folder");
+            InstallFiles.Attempts = 3; InstallFiles.FirstWaitMs = 10;
+            if (OperatingSystem.IsWindows())
+            {
+                // a file in the folder held open without delete sharing (an antivirus scanning it): the move is refused, the copy works
+                Directory.CreateDirectory(Path.Combine(root, "y", "c"));
+                File.WriteAllText(Path.Combine(root, "y", "c", "held.txt"), "held");
+                string how;
+                using (new FileStream(Path.Combine(root, "y", "c", "held.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+                    how = InstallFiles.Move(Path.Combine(root, "y", "c"), Path.Combine(root, "c"));
+                Check(how == "copied" && File.ReadAllText(Path.Combine(root, "c", "held.txt")) == "held", "move: refused, then copied (" + how + ")");
+                // a file held for a moment: moved on a later try
+                File.WriteAllText(Path.Combine(root, "late.txt"), "late");
+                var holder = new FileStream(Path.Combine(root, "late.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
+                InstallFiles.Attempts = 10; InstallFiles.FirstWaitMs = 100;
+                var free = Task.Run(async () => { await Task.Delay(150); holder.Dispose(); });
+                how = InstallFiles.Move(Path.Combine(root, "late.txt"), Path.Combine(root, "late2.txt"));
+                free.Wait();
+                Check(how.StartsWith("moved after") && File.Exists(Path.Combine(root, "late2.txt")), "move: tried again (" + how + ")");
+            }
+            Check(InstallFiles.CannotWrite(Path.Combine(root, "new", "deeper")) == null && !Directory.Exists(Path.Combine(root, "new")), "writable: a new folder, nothing left behind");
+            Check(Directory.GetFiles(root).All(f => !Path.GetFileName(f).StartsWith(".opensmash-write-test")), "writable: the test file removed");
+            if (OperatingSystem.IsWindows())
+            {
+                string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+                Check(InstallFiles.Protected(Path.Combine(pf, "OpenSmash")) && !InstallFiles.Protected(root), "writable: Program Files is protected");
+                string said = InstallFiles.CannotWrite(Path.Combine(pf, "OpenSmash-test-" + Guid.NewGuid().ToString("N")));
+                // (not administrator: refused with the sentence; an elevated test run can write there)
+                Check(said == null || (said.Contains("Program Files") && said.Contains("Choose a folder of your own")), "writable: Program Files refused plainly: " + said);
+            }
+        }
+        finally
+        {
+            InstallFiles.Attempts = attempts; InstallFiles.FirstWaitMs = wait;
             try { Directory.Delete(root, true); } catch { }
         }
     }
@@ -155,6 +296,15 @@ static class Program
             Check(FileCheck.Repairs(bad).SequenceEqual(new[] { FileRepair.Build }) && FileCheck.RemoveBroken(root, bad) == 0, "file check: the build step repairs it, nothing to remove");
             Put("dump/nro/lua2cpp_mario.nro", "a fighter's module");
             Check(FileCheck.Check(root).Count == 0, "file check: made again with the same size: whole");
+            // (0.6.2, BFDDE6B5) modules bases.txt lists without their file: each said, the build step repairs them
+            Put("dump/nro/bases.txt", "lua2cpp_mario 7200000000 7200100000 aa\nlua2cpp_bayonetta 7200100000 7200200000 bb\nsmashline_x 7200200000 7200300000 cc\n");
+            bad = FileCheck.Check(root);
+            Check(bad.Count == 2 && bad.All(p => p.Repair == FileRepair.Build) && bad.Any(p => p.Area == "Fighters" && p.Path == "dump/nro/lua2cpp_bayonetta.nro")
+                  && bad.Any(p => p.Area == "Plugins" && p.Path == "dump/nro/smashline_x.nro") && FileCheck.RemoveBroken(root, bad) == 0, "file check: listed modules without their file: " + FileCheck.Report(bad));
+            File.Delete(Path.Combine(root, "dump", "nro", "bases.txt"));
+            Check(OpenSmash.Core.Arena.ArenaHandoff.WithFullLogPaths("exit code 1; the last line of build\\bootstrap.log: x. See build\\bootstrap.log.", @"D:\Arena")
+                  == @"exit code 1; the last line of D:\Arena\build\bootstrap.log: x. See D:\Arena\build\bootstrap.log." || !OperatingSystem.IsWindows(), "arena: its log paths made absolute");
+            Check(OpenSmash.Core.Arena.ArenaHandoff.WithFullLogPaths("see C:\\A\\build\\x.log", @"D:\Arena") == "see C:\\A\\build\\x.log", "arena: an absolute log path stays");
             // a file cut short without being newer than the list: broken, removed before the repair
             string patch = Path.Combine(root, "dump", "modules", "romfs_patch.bin");
             File.WriteAllText(patch, "cut");
@@ -366,6 +516,9 @@ static class Program
             Check(refused, "a wrong SHA-256 is refused");
             Environment.SetEnvironmentVariable("OPENSMASH_RELEASE_DIR", null);
 
+            // ---- (0.6.0) game_build, and github.com's releases/latest page when the API does not answer
+            await GitHubFallbackChecks(exe);
+
             // ---- installed commit, channel, game outdated
             string root = Path.Combine(dir, "install");
             Directory.CreateDirectory(Path.Combine(root, "tools"));
@@ -374,6 +527,16 @@ static class Program
             Check(!Updater.GameOutdated(r, root), "same commit: up to date");
             File.WriteAllText(Path.Combine(root, "tools", "source_version.txt"), new string('b', 40) + "\n");
             Check(Updater.GameOutdated(r, root), "another commit: outdated");
+            // (0.6.0) never back to an older version (the release 0.5.0)
+            Check(!Updater.GameOutdated(r, root, SemVer.Parse("0.6.0")) && Updater.NewerThanRelease(r, root, SemVer.Parse("0.6.0")),
+                  "a launcher newer than the release: no update back to it");
+            Check(Updater.GameOutdated(r, root, SemVer.Parse("0.5.0")) && !Updater.NewerThanRelease(r, root, SemVer.Parse("0.5.0")),
+                  "the release's own version on another commit: outdated, as before");
+            Check(Updater.GameOutdated(r, root, SemVer.Parse("0.4.9")), "an older launcher: outdated");
+            Check(!Updater.NewerThanRelease(r, root, new SemVer()), "a local build (0.0.0): goes by the commit");
+            Updater.SetChannel(root, "testing");
+            Check(Updater.GameOutdated(r, root, SemVer.Parse("0.6.0")), "testing channel: by the commit, as before");
+            Updater.SetChannel(root, "stable");
             Directory.CreateDirectory(Path.Combine(root, ".git"));
             Check(!Updater.GameOutdated(r, root), "a git checkout is never changed");
             Check(Updater.Channel(root) == "stable", "stable by default");
@@ -1042,8 +1205,11 @@ static class Program
         finally { try { Directory.Delete(logDir, true); } catch { } }
 
         ExitCodeChecks();
+        InstallGuardChecks();
         FileChecks();
         BuildCommitChecks();
+        CompleteSaveChecks.Run(Check);   // (0.6.0: the complete save, CompleteSaveChecks.cs)
+        HdrQueueChecks.Run(Check);   // (0.6.0: the HDR card's Quickplay line, HdrQueueChecks.cs)
 
         // (OPENSMASH_RESUME_AFTER_SWAP) a launcher started by the one it replaced in the middle of an Update goes on with it,
         // the boot prompt on or off (stale_game 75F96337: "Don't show this again" left the sources at the old release)

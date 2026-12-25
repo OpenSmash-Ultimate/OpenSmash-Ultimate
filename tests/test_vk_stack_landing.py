@@ -167,6 +167,7 @@ class StackLandingTests(unittest.TestCase):
     def skip_program(self):
         skip = block('/* SSBU_VK_SKIP_PIPE: record sums', 'static DWORD WINAPI maker_main')
         return PRELUDE + skip + r'''
+static const char *cache_dir(void) { const char *d = getenv("TEST_CACHE_DIR"); return d ? d : "."; }
 int main(void) {
     int a = pipe_skip_listed(0x1a2b3c4d, 0, 0), b = pipe_skip_listed(5, 0x0123456789abcdefull, 0),
         c = pipe_skip_listed(5, 6, 0xfedcba9876543210ull), d = pipe_skip_listed(5, 6, 7), e = pipe_skip_listed(0, 0, 0);
@@ -176,7 +177,8 @@ int main(void) {
 '''
 
     def test_skip_list(self):
-        run = self.build_and_run(self.skip_program(), {'SSBU_VK_SKIP_PIPE': '1a2b3c4d, 0123456789abcdef;FEDCBA9876543210'})
+        run = self.build_and_run(self.skip_program(), {'SSBU_VK_SKIP_PIPE': '1a2b3c4d, 0123456789abcdef;FEDCBA9876543210',
+                                                       'SSBU_VK_AUTO_SKIP': '0'})
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(run.stdout.split()[:6], ['3', '1', '1', '1', '0', '0'])
 
@@ -184,6 +186,18 @@ int main(void) {
         run = self.build_and_run(self.skip_program(), {'SSBU_VK_SKIP_PIPE': ''})
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(run.stdout.split(), ['0', '0', '0', '0', '0', '0'])
+
+    def test_auto_skip_file(self):
+        # (0.6.3) vulkan_skip_auto.txt: the pipelines a driver's compiler crashed on, read with SSBU_VK_SKIP_PIPE's
+        with tempfile.TemporaryDirectory() as cache:
+            with open(os.path.join(cache, 'vulkan_skip_auto.txt'), 'w') as f:
+                f.write('1a2b3c4d\n\nnot hex\n')
+            run = self.build_and_run(self.skip_program(), {'SSBU_VK_SKIP_PIPE': '', 'TEST_CACHE_DIR': cache})
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.split(), ['1', '1', '0', '0', '0', '0'])
+            self.assertIn('crashed on before are left out', run.stderr)
+            run = self.build_and_run(self.skip_program(), {'SSBU_VK_SKIP_PIPE': '', 'TEST_CACHE_DIR': cache, 'SSBU_VK_AUTO_SKIP': '0'})
+            self.assertEqual(run.stdout.split(), ['0', '0', '0', '0', '0', '0'])
 
 
 if __name__ == '__main__':

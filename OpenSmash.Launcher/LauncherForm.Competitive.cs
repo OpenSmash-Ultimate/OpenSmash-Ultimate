@@ -121,10 +121,14 @@ namespace OpenSmash.Launcher
         }
 
         // ---- the page ------------------------------------------------------------------------------------------------
+        // (0.6.0: the PROFILE page, always in the header: this board on the left, the account, the players online and the top
+        // mastery - the old home page's column, LauncherForm.Community.cs - on the right)
         void PaintCompetitive(Graphics g, int W, int H)
         {
-            float s = _s, x = Gutter * s, cw = W - 2 * x;
-            PaintSectionHead(g, "03 / COMPETITIVE", "COMPETITIVE");
+            float s = _s, x = Gutter * s, colW = 340 * s, cw = W - 2 * x - colW - 28 * s;
+            PaintSectionHead(g, "04 / PROFILE", "PROFILE");
+            PaintCommunity(g, W, H, ContentTop * s, CompetitiveOn ? colW : W - 2 * x);   // (without SSBU Arena: the column alone, across)
+            if (!CompetitiveOn) return;
 
             // the SSBU Arena card: what it is, the main button and the full leaderboard
             float cy = ContentTop * s, ch = 108 * s, cut = 22 * s, pad = 24 * s;
@@ -142,8 +146,11 @@ namespace OpenSmash.Launcher
                 float titlePx = 30 * s, maxTitleW = bx - x - pad - 24 * s;
                 while (titlePx > 18 * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
                 Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, cy + 52 * s, 26 * s, 0.3f * s);
-                Theme.DrawText(g, "Tournament rules, one rating per account, tiers from Bronze to Grandmaster. Same account as OpenSmash.",
-                    FB(14 * s), A(Theme.Muted), x + pad, cy + 84 * s, maxTitleW, 20 * s);
+                // (ranked is per fighter since 20/11: each fighter has its own rating, tier and board place; the line shrinks to fit)
+                string blurb = "Tournament rules. Each fighter has its own rating and tier.";
+                float blurbPx = 14 * s;
+                while (blurbPx > 11 * s && Theme.TextWidth(g, blurb, FB(blurbPx)) > maxTitleW) blurbPx -= 0.5f * s;
+                Theme.DrawText(g, blurb, FB(blurbPx), A(Theme.Muted), x + pad, cy + 84 * s, maxTitleW, 20 * s);
                 string label = "PLAY RANKED";
                 Theme.ButtonAnimated(g, label, bx, cy + 16 * s, bw, 38 * s, s, primary: true, Hov("comp:arena", _hover == "comp:arena"), true, 13 * s, _alpha, press: Press("comp:arena"));
                 AddHit("comp:arena", bx, cy + 16 * s, bw, 38 * s);
@@ -153,9 +160,10 @@ namespace OpenSmash.Launcher
             }
 
             // the list's head: the region filter and the columns
-            float top = cy + ch + 54 * s;
+            float top = cy + ch + 76 * s;
             float cPos = x + 34 * s, cIcons = x + 52 * s, iconSz = 30 * s, cName = cIcons + 3 * (iconSz + 6 * s) + 14 * s;
-            float cRating = x + cw - 14 * s, cWl = cRating - 120 * s, cTier = cWl - 110 * s - 190 * s;
+            bool compact = cw < 900 * s;
+            float cRating = x + cw - 14 * s, cWl = cRating - (compact ? 86 : 120) * s, cTier = cWl - (compact ? 74 : 110) * s - (compact ? 140 : 190) * s;
             {
                 var st = PushReveal(g, 1);
                 var hf = FM(11 * s);

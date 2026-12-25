@@ -215,8 +215,7 @@ def build(target=None, jobs=16, force=False, log=print):
     if not ar:
         raise SystemExit("no llvm-lib.exe or lib.exe to make a static library with")
     rsp = LIB + ".rsp"
-    with open(rsp, "w") as out:
-        out.write("\n".join(f'"{o}"' for o in results))
+    codec_libs.write_archive_rsp(ar, rsp, results)
     r = subprocess.run([*ar, "/nologo", "/OUT:" + LIB + ".partial", "@" + rsp], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f"vkd3d-shader: making the library failed\n{(r.stdout + r.stderr)[:2000]}")

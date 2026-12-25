@@ -174,6 +174,11 @@ $TomlCheck = 'import sys, importlib.util as u; sys.exit(0 if sys.version_info >=
 # where updates come from: this repository's branch
 $RepoOwner = 'OpenSmash-Ultimate'
 $RepoName = 'OpenSmash-Ultimate'
+# How this installer updates a copy, as a number the launcher reads (LauncherForm.InstallerIsOutdated): one below its
+# MinInstallerRevision is replaced by the update's own before it runs. 1 (0.5.10): tests\ is left out of the update.
+# 2 (0.6.2): ssbu-recomp\scripts\bootstrap.ps1 left out too (Defender), a file there or in tests\ that cannot be written
+# only warns, and a deps\update.lock no running update holds is not waited for.
+$InstallerRevision = 2
 $UpdateBranch = 'main'
 # OpenSmash.exe built from main (.github/workflows/launcher-main.yml), with OpenSmash.exe.sha256 beside it: the
 # launcher a copy that follows main takes when it cannot rebuild its own (no .NET SDK). Without it such a copy kept the
@@ -605,6 +610,105 @@ function Get-UpdateDiskNeedGb {
     return [math]::Min($setup, (Get-DiskNeedGb $BuildGb $BuildFolderGb))
 }
 
+function Get-UpdateDiskVerdict {
+    <# (0.6.2, U5: 22 updates stopped at 1-6 GB short of the 17-26 GB asked) What the build after an update does with
+       $FreeGb free and $NeedGb asked: 'ok'; 'warn' when it is short by a small margin only (the figure is an upper
+       bound: a full build's size less the build folder, while most of the objects already there are only replaced) -
+       at most 6 GB or a third of the need, and never with less than 4 GB free; else 'stop'. #>
+    param([double]$FreeGb, [double]$NeedGb)
+    if ($FreeGb -ge $NeedGb) { return 'ok' }
+    $margin = [math]::Min([double]6, $NeedGb / 3)   # (a double: Min(int, int) would round the third)
+    if ($FreeGb -ge 4 -and $FreeGb + $margin -ge $NeedGb) { return 'warn' }
+    return 'stop'
+}
+
+function Get-FolderBytes {
+    <# (0.6.3) Bytes of every file under a folder. A plain loop, not Measure-Object: on some Windows builds (seen on
+       10.0.26300) "Measure-Object Length -Sum" gave back an object without Sum, and Set-StrictMode made that stop the setup
+       at "Check this PC" ("The property 'Sum' cannot be found"). A file whose size can't be read counts as 0. #>
+    param([string]$Path, [switch]$Force)
+    $sum = 0.0
+    foreach ($f in @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force:$Force -ErrorAction SilentlyContinue)) {
+        if ($null -ne $f -and $f.PSObject.Properties['Length']) { $sum += [double]$f.Length }
+    }
+    return $sum
+}
+
+function Remove-UpdateLeftovers {
+    <# (0.6.2) Disk an earlier update left that nothing uses: build\ssbu.exe.old* and build\ssbu_game.dll.old* (renamed
+       while in use: Unlock-GameBuild) and deps\update-<n> (Get-UpdateWorkFolder). GB given back. #>
+    param([string]$Dir)
+    $freed = 0.0
+    $items = @()
+    $build = Join-Path $Dir 'build'
+    if (Test-Path -LiteralPath $build) { $items += @(Get-ChildItem -LiteralPath $build -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(ssbu\.exe|ssbu_game\.dll)\.old\d*$' }) }
+    $deps = Join-Path $Dir 'deps'
+    if (Test-Path -LiteralPath $deps) { $items += @(Get-ChildItem -LiteralPath $deps -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^update-\d+$' }) }
+    foreach ($i in $items) {
+        $size = if ($i.PSIsContainer) { (Get-FolderBytes $i.FullName -Force) } else { [double]$i.Length }
+        try { Remove-Item -LiteralPath $i.FullName -Recurse -Force -ErrorAction Stop; $freed += $size / 1GB } catch { }
+    }
+    return $freed
+}
+
+function Get-SmartAppControlState {
+    <# (0.6.2, U1) Smart App Control: HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy VerifiedAndReputablePolicyState,
+       0 off, 1 on (blocks programs it does not know: the game, and the build's compiler - WinError 4551), 2 evaluation
+       (watches, blocks nothing yet). $null when not there (Windows 10, or not readable). #>
+    try {
+        $v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name 'VerifiedAndReputablePolicyState' -ErrorAction Stop).VerifiedAndReputablePolicyState
+        return [int]$v
+    } catch { return $null }
+}
+
+$SmartAppControlAdvice = 'Smart App Control is on: Windows blocks programs it does not know, and the game (and sometimes the compiler of its build) is one of them - the build or the game then stops with "An Application Control policy has blocked this file" (error 4551, exit code 0xC0E90002). It has no exception for one program: turn it off in Windows Security > App & browser control > Smart App Control settings > Off, then run this again.'
+
+function Get-RunningGame {
+    <# (0.6.2, U4) The ssbu.exe processes started from this build folder. #>
+    param([string]$BuildDir)
+    $exe = [IO.Path]::GetFullPath((Join-Path $BuildDir 'ssbu.exe'))
+    return @(Get-Process -Name 'ssbu' -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq $exe) } catch { $false } })
+}
+
+function Test-FileLocked {
+    <# Whether a file that exists cannot be opened for writing (in use, or read-only). #>
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try { $f = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'None'); $f.Dispose(); return $false } catch { return $true }
+}
+
+function Unlock-GameBuild {
+    <# (0.6.2, U4: "lld-link: failed to write output 'build\ssbu.exe': permission denied", the same on ssbu_game.dll,
+       5 PCs) Before the build after an update links: the game of this folder, if open, is asked to close (as its own
+       window's close: it saves) and waited for; build\ssbu.exe and build\ssbu_game.dll, if still in use (an antivirus,
+       a game closing), are renamed to .old - Windows lets a file in use be renamed - so the link writes new ones. The
+       .old files go at the next update (Remove-UpdateLeftovers). #>
+    param([string]$BuildDir = (Join-Path $Root 'build'), [int]$WaitSeconds = 20)
+    if (-not (Test-Path -LiteralPath $BuildDir)) { return }
+    $running = @(Get-RunningGame $BuildDir)
+    if ($running.Count) {
+        Write-Warn 'the game is open: it is asked to close before it is rebuilt'
+        foreach ($p in $running) { try { [void]$p.CloseMainWindow() } catch { } }
+        $deadline = (Get-Date).AddSeconds($WaitSeconds)
+        while ((Get-Date) -lt $deadline -and @(Get-RunningGame $BuildDir).Count) { Start-Sleep -Milliseconds 500 }
+        if (@(Get-RunningGame $BuildDir).Count) {
+            throw 'The game (build\ssbu.exe) is still open, and it cannot be rebuilt while it runs. Close it - or end ssbu.exe in Task Manager - then press Update again.'
+        }
+    }
+    foreach ($name in @('ssbu.exe', 'ssbu_game.dll')) {
+        $f = Join-Path $BuildDir $name
+        if (-not (Test-FileLocked $f)) { continue }
+        $done = $false
+        for ($n = 0; $n -lt 10 -and -not $done; $n++) {
+            $old = if ($n) { "$f.old$n" } else { "$f.old" }
+            if (Test-Path -LiteralPath $old) { try { Remove-Item -LiteralPath $old -Force -ErrorAction Stop } catch { continue } }
+            try { [IO.File]::Move($f, $old); $done = $true } catch { }
+            if ($done) { Write-Warn "build\$name was in use (an antivirus, or the game still closing): renamed to $(Split-Path -Leaf $old), the build writes a new one" }
+        }
+        if (-not $done) { throw "build\$name is in use by another program and cannot be replaced. Close the game, wait a minute (an antivirus may be scanning it), then press Update again." }
+    }
+}
+
 function Test-GamePrepared {
     <# The game files are set up in this folder (what build_game.py prepared() checks, by the files only): its build after
        an update writes nothing of the game's data again. #>
@@ -656,12 +760,20 @@ function Expand-Zip {
     [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Dest)
 }
 
+function Test-OptionalUpdatePath {
+    <# (0.6.2) Whether a path of the sources (tests/x.cs) is under one of $Optional's folders: files no player's copy runs
+       (the build, the launcher and this update read none of them), so one an antivirus blocks only warns. #>
+    param([string]$Rel, [string[]]$Optional)
+    $r = $Rel.Replace('\', '/')
+    return [bool]@($Optional | Where-Object { $_ -and $r.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count
+}
+
 function Expand-ZipShort {
     <# (S5, 0.5.7: "could not find a part of the path ...\deps\update\extract\OpenSmash-Ultimate-<40 hex>\third_party\
        vulkan-headers\...", past Windows' 260 characters) GitHub's ZIP of a commit, unpacked with its one top folder
        (OpenSmash-Ultimate-<sha>, 59 characters) named $Top instead: its files are then only a few characters longer than
-       where they go in this folder. Returns the unpacked folder. #>
-    param([string]$Zip, [string]$Dest, [string]$Top = 's')
+       where they go in this folder. Returns the unpacked folder. $Skip: folders of the ZIP ('tests/') not unpacked. #>
+    param([string]$Zip, [string]$Dest, [string]$Top = 's', [string[]]$Skip = @(), [string[]]$Optional = @())
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $out = Join-Path $Dest $Top
     New-Item -ItemType Directory -Path $out -Force | Out-Null
@@ -674,12 +786,19 @@ function Expand-ZipShort {
             if ($cut -lt 0) { continue }   # (the top folder itself, or a file beside it: GitHub's ZIP has none)
             $rel = $name.Substring($cut + 1)
             if (-not $rel) { continue }
+            if (@($Skip | Where-Object { $rel.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
             $to = [IO.Path]::GetFullPath((Join-Path $out $rel.Replace('/', '\')))
             if (-not $to.StartsWith($full, [StringComparison]::OrdinalIgnoreCase)) { throw "The downloaded ZIP names a file outside its folder ($name)." }
             if ($rel.EndsWith('/')) { New-Item -ItemType Directory -Path $to -Force | Out-Null; continue }
             $dir = Split-Path -Parent $to
             if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $to, $true)
+            try { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $to, $true) }
+            catch {
+                # (0.6.2, U2: "ExtractToFile ... the file contains a virus" - Defender on ssbu-recomp\scripts\bootstrap.ps1:
+                # a file no player's copy runs is left out with a warning instead of stopping the update)
+                if (-not (Test-OptionalUpdatePath $rel $Optional)) { throw }
+                Write-Warn "$rel was not unpacked ($($_.Exception.Message)): nothing the game or the launcher runs needs it"
+            }
         }
     } finally {
         $archive.Dispose()
@@ -741,6 +860,16 @@ function Invoke-Python {
     try { & $exe @pre @Arguments 2>&1 | ForEach-Object { "$_" } | Out-Host }   # (to the window and install.log, not into this function's result)
     finally { $ErrorActionPreference = $old }
     return $LASTEXITCODE
+}
+
+function ConvertTo-FolderArgument {
+    <# A folder as it can be passed to a program. Windows PowerShell 5.1 puts quotes around an argument with a space and
+       does not double a backslash at its end: "D:\my games\" then swallows the arguments after it (gamefiles.py: "the
+       following arguments are required: --keys"). Without that backslash it is the same folder; a drive's root (D:\) has
+       no space and stays. #>
+    param([string]$Folder)
+    if ($Folder -match '\s' -and $Folder.EndsWith('\')) { return $Folder.TrimEnd('\') }
+    return $Folder
 }
 
 function Get-PythonOutput {
@@ -857,24 +986,121 @@ function Update-FromZip {
     # each found the other's in use. The lock is let go when this ends, however it ends.
     $lockFile = Join-Path $Root 'deps\update.lock'
     New-Item -ItemType Directory -Path (Split-Path -Parent $lockFile) -Force | Out-Null
-    try { $lock = [IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None') }
-    catch { throw 'Another OpenSmash update is running in this folder (deps\update.lock is held). Wait for it to finish, then run this again.' }
+    $lock = Open-UpdateLock $lockFile
     try { return (Update-FromZipLocked $Old $New $NewDate) }
-    finally { $lock.Dispose(); Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue }
+    finally { if ($lock) { $lock.Dispose() }; Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue }
+}
+
+function Get-UpdateLockHolder {
+    <# (0.6.2) The process id of a running update that holds deps\update.lock, or $null: the id written in the lock (0.6.2
+       and later) when that process still runs, else another PowerShell running install_opensmash.ps1. #>
+    param([string]$LockFile)
+    $text = ''
+    try {
+        $fs = [IO.File]::Open($LockFile, 'Open', 'Read', 'ReadWrite, Delete')
+        try { $text = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+    } catch { }
+    $m = [regex]::Match($text, '^\s*(\d+)')
+    if ($m.Success) {
+        $id = [int]$m.Groups[1].Value
+        if ($id -ne $PID -and (Get-Process -Id $id -ErrorAction SilentlyContinue)) { return $id }
+        return $null
+    }
+    # (a lock of 0.6.1 or before: no id in it, and not readable while held) any other updater of OpenSmash running
+    try {
+        $others = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction Stop |
+            Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'install_opensmash\.ps1' })
+        if ($others.Count) { return [int]$others[0].ProcessId }
+    } catch { return 0 }   # (not known: counted as held, as before)
+    return $null
+}
+
+function Open-UpdateLock {
+    <# (S6) One updater at a time: deps\update.lock, open while this one runs, with this process's id and the time in it.
+       (0.6.2, U7: "update.lock is held" stopped every update of 3 PCs) A lock that cannot be opened is tried again for
+       $WaitSeconds (an antivirus reading it); one that is read-only or an administrator's is made again; one that stays
+       held while no update runs - the id in it is gone, or no install_opensmash.ps1 runs - is not waited for: a warning,
+       and the update goes on without it ($null). A live update holding it stops this one, as before. #>
+    param([string]$LockFile, [int]$WaitSeconds = 10)
+    $deadline = (Get-Date).AddSeconds($WaitSeconds)
+    $why = ''
+    for ($try = 1; ; $try++) {
+        try {
+            $fs = [IO.File]::Open($LockFile, 'OpenOrCreate', 'ReadWrite', 'Read')
+            $fs.SetLength(0)
+            $b = [Text.Encoding]::ASCII.GetBytes("$PID $((Get-Date).ToUniversalTime().ToString('o'))`n")
+            $fs.Write($b, 0, $b.Length)
+            $fs.Flush()
+            return $fs
+        } catch {
+            $e = $_.Exception
+            while ($e.InnerException) { $e = $e.InnerException }
+            $why = $e.Message
+            if ($e -is [UnauthorizedAccessException] -and $try -le 2) {
+                try { (Get-Item -LiteralPath $LockFile -Force -ErrorAction Stop).Attributes = 'Normal' } catch { }
+                try { Remove-Item -LiteralPath $LockFile -Force -ErrorAction Stop } catch { }
+                continue
+            }
+        }
+        if ((Get-Date) -ge $deadline) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    $holder = Get-UpdateLockHolder $LockFile
+    if ($null -ne $holder) {
+        $who = if ($holder -gt 0) { " by process $holder" } else { '' }
+        throw "Another OpenSmash update is running in this folder (deps\update.lock is held$who). Wait for it to finish, then run this again. If none is running, restart Windows and try again."
+    }
+    Write-Warn "deps\update.lock is left from an update that no longer runs ($why): going on without it"
+    return $null
+}
+
+function Get-UpdateWorkFolder {
+    <# (0.6.1) The update's own folder, empty: deps\update. When an earlier update's cannot be removed - an antivirus
+       holding or blocking a file in it (Defender, deps\update\x\s\ssbu-recomp\scripts\bootstrap.ps1, stopped every
+       update of one PC from 0.5.9 on) - a new deps\update-<n> instead of stopping the update. The deps\update-<n> of
+       earlier updates are removed when they can be, quietly (a later update tries again). #>
+    $deps = Join-Path $Root 'deps'
+    foreach ($left in @(Get-ChildItem -LiteralPath $deps -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^update-\d+$' })) {
+        try { Remove-Item -LiteralPath $left.FullName -Recurse -Force -ErrorAction Stop } catch { }
+    }
+    $work = Join-Path $deps 'update'
+    if (Test-Path -LiteralPath $work) {
+        try { Invoke-WithRetry { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop } }
+        catch {
+            $why = $_.Exception.Message
+            $fresh = $null
+            for ($n = 1; $n -le 50 -and -not $fresh; $n++) {
+                $try = Join-Path $deps "update-$n"
+                if (-not (Test-Path -LiteralPath $try)) { $fresh = $try }
+            }
+            if (-not $fresh) { throw }
+            Write-Warn "deps\update, left by an earlier update, could not be removed ($why): this update uses deps\$(Split-Path -Leaf $fresh). If an antivirus blocked a file in it, allow or restore it, then delete deps\update."
+            $work = $fresh
+        }
+    }
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    return $work
 }
 
 function Update-FromZipLocked {
     param([string]$Old, [string]$New, [string]$NewDate)
-    $work = Join-Path $Root 'deps\update'
-    if (Test-Path -LiteralPath $work) { Invoke-WithRetry { Remove-Item -LiteralPath $work -Recurse -Force } }
-    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    $work = Get-UpdateWorkFolder
     $zip = Join-Path $work "OpenSmash-$New.zip"
     Invoke-WithRetry { Invoke-Download "https://codeload.github.com/$RepoOwner/$RepoName/zip/$New" $zip "OpenSmash $($New.Substring(0, 7))" }
     # (S5) into deps\update\x\s rather than deps\update\extract\OpenSmash-Ultimate-<sha>: 60 characters shorter.
     # SSBU_UPDATE_LONG_EXTRACT=1: as 0.5.7.
     $extract = Join-Path $work 'x'
-    if ($env:SSBU_UPDATE_LONG_EXTRACT -eq '1') { $extract = Join-Path $work 'extract'; Expand-Zip $zip $extract }
-    else { [void](Expand-ZipShort $zip $extract) }
+    # (0.5.9) tests\ is not unpacked: nothing a player's copy runs reads it (the build, the launcher, this update),
+    # and an antivirus quarantining tests\desktop\NativeWindowChecks.cs stopped the update. Its files already in the
+    # folder stay as they are. SSBU_UPDATE_TESTS=1: unpacked and updated as before.
+    # (0.6.2, U2) ssbu-recomp\scripts\bootstrap.ps1 is not unpacked either: Defender takes it for a downloader ("the file
+    # contains a virus", 4 PCs on 0.6.0), and only the old ssbu-recomp installer ("Install SSBU.bat") runs it - a new
+    # install from the release's ZIP still has it. A file of $optional's folders that cannot be unpacked or written only warns.
+    $skip = @('tests/', 'ssbu-recomp/scripts/bootstrap.ps1')
+    $optional = @('tests/', 'ssbu-recomp/scripts/')
+    if ($env:SSBU_UPDATE_TESTS -eq '1') { $skip = @('ssbu-recomp/scripts/bootstrap.ps1') }
+    if ($env:SSBU_UPDATE_LONG_EXTRACT -eq '1') { $extract = Join-Path $work 'extract'; Expand-Zip $zip $extract; $skip = @() }
+    else { [void](Expand-ZipShort $zip $extract -Skip $skip -Optional $optional) }
     $top = @(Get-ChildItem -LiteralPath $extract -Directory)
     if ($top.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $top[0].FullName 'tools\recomp.py'))) {
         throw 'The downloaded OpenSmash does not look complete; nothing was changed. Run this again.'
@@ -884,7 +1110,8 @@ function Update-FromZipLocked {
     $removed = @()
     $tree = Invoke-Api "$RepoApi/git/trees/$($Old)?recursive=1"
     if ($tree.Ok -and -not $tree.Data.truncated) {
-        $oldFiles = @($tree.Data.tree | Where-Object { $_.type -eq 'blob' } | ForEach-Object { $_.path })
+        $oldFiles = @($tree.Data.tree | Where-Object { $_.type -eq 'blob' } | ForEach-Object { $_.path } |
+            Where-Object { $p = $_; -not @($skip | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count })
         $removed = Get-RemovedPaths $oldFiles $newFiles
     } else {
         Write-Warn "the old version's file list could not be read: files the new version dropped stay"
@@ -913,6 +1140,9 @@ function Update-FromZipLocked {
             Invoke-WithRetry { Copy-Item -LiteralPath $from -Destination $to -Force; (Get-Item -LiteralPath $to).LastWriteTime = $now }
             $changed++
         } catch {
+            # (tests\ - SSBU_UPDATE_TESTS=1 only - is never in the way of an update: nothing a player's copy runs reads it)
+            # (0.6.2: ssbu-recomp\scripts\ as well - "Could not replace ssbu-recomp/scripts/bootstrap.ps1", Defender)
+            if (Test-OptionalUpdatePath $rel $optional) { Write-Warn "$rel was not replaced ($($_.Exception.Message)): nothing the game or the launcher runs needs it"; continue }
             throw "Could not replace $rel ($($_.Exception.Message)). Close the game and any window using this folder, then run this again."
         }
     }
@@ -923,7 +1153,7 @@ function Update-FromZipLocked {
     }
     # last: until this is written, a stopped update is simply done again next time
     Invoke-WithRetry { [IO.File]::WriteAllText((Join-Path $Root $SourceVersionFile), "$New $NewDate`n") }
-    try { Remove-Item -LiteralPath $work -Recurse -Force } catch { Write-Warn "deps\update could not be removed yet ($($_.Exception.Message)): the next update removes it" }
+    try { Remove-Item -LiteralPath $work -Recurse -Force } catch { Write-Warn "deps\$(Split-Path -Leaf $work) could not be removed yet ($($_.Exception.Message)): the next update removes it" }
     Write-Info "updated: $changed file(s) replaced, $gone removed; your game files, settings, save and builds are as they were"
     Write-Host "__OPENSMASH_SOURCE__ $New"   # (the launcher's proof that the update finished, without asking GitHub again)
     return $true
@@ -1025,6 +1255,7 @@ function Step-CheckPc {
     Write-Info "$($os.Caption) ($($os.Version), $($os.OSArchitecture))"
     if ($os.OSArchitecture -notmatch '64') { throw 'OpenSmash needs 64-bit Windows; this Windows is not 64-bit.' }
     if ([version]$os.Version -lt [version]'10.0') { throw 'OpenSmash needs Windows 10 or 11.' }
+    if ((Get-SmartAppControlState) -eq 1) { Write-Warn $SmartAppControlAdvice }   # (0.6.2, U1: said before 40 minutes of build)
 
     $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
     $name = ($cpu.Name -replace '\s+', ' ').Trim()
@@ -1077,14 +1308,23 @@ function Step-CheckPc {
         $held = @{ dump = 0.0; build = 0.0 }
         foreach ($d in @('dump', 'build')) {
             $p = Join-Path $Root $d
-            if (Test-Path -LiteralPath $p) { $held[$d] = [double](Get-ChildItem -LiteralPath $p -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB }
+            if (Test-Path -LiteralPath $p) { $held[$d] = (Get-FolderBytes $p) / 1GB }
         }
         $need = Get-DiskNeedGb $NeedDiskGb ($held.dump + $held.build)
         if ($BuildAfterUpdate -and $env:SSBU_UPDATE_DISK_FULL -ne '1') {   # (SSBU_UPDATE_DISK_FULL=1: the setup's figure, as 0.5.7)
             $need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root)
         }
+        if ($BuildAfterUpdate -and $free -lt $need -and -not $DryRun) {
+            $back = Remove-UpdateLeftovers $Root   # (0.6.2: what earlier updates left, before the space is weighed)
+            if ($back -gt 0.05) { $free += $back; Write-Info ("{0:N1} GB left by earlier updates removed" -f $back) }
+        }
         Write-Info ("{0:N1} GB free on {1}, {2:N1} GB still needed for the build" -f $free, $drive, $need)
-        if ($free -lt $need) {
+        $verdict = if ($free -ge $need) { 'ok' } else { 'stop' }
+        # (0.6.2, U5) the update's build: a small shortfall warns (SSBU_UPDATE_DISK_STRICT=1: stops, as 0.6.1)
+        if ($BuildAfterUpdate -and $env:SSBU_UPDATE_DISK_STRICT -ne '1') { $verdict = Get-UpdateDiskVerdict $free $need }
+        if ($verdict -eq 'warn') {
+            Write-Warn ("only {0:N1} GB are free on {1}, a little less than the {2:N1} GB asked: the build goes on, since most of the game's objects already here are only replaced. If it stops for want of space, free {3:N1} GB and press Update again." -f $free, $drive, $need, [Math]::Max(0.1, $need - $free))
+        } elseif ($verdict -eq 'stop') {
             throw ("Only {0:N1} GB are free on {1}, and the build still needs {2:N1} GB there: free at least {3:N1} GB more, or move OpenSmash to a drive with room." -f $free, $drive, $need, [Math]::Max(0.1, $need - $free))
         }
     } else {
@@ -1523,8 +1763,8 @@ function Test-GameFolder {
     $nup = Test-NupGame $Folder
     if (-not $Folder -or -not ($nup -or (Test-Path -LiteralPath $Folder -PathType Container))) { return @{ Ok = $false; Text = 'Choose the folder with your game files.' } }
     if (-not $nup -and (-not $KeysFolder -or -not (Test-Path -LiteralPath (Join-Path $KeysFolder 'prod.keys')))) { return @{ Ok = $false; Text = 'The keys folder is needed to read the game files.' } }
-    $read = if ($nup) { @('--json') + $(if ($Update) { @('--update', $Update) } else { @() }) } else { @('--keys', $KeysFolder, '--json') }
-    $r = Get-PythonOutput (@((Join-Path $Root 'tools\gamefiles.py'), $Folder) + $read)
+    $read = if ($nup) { @('--json') + $(if ($Update) { @('--update', (ConvertTo-FolderArgument $Update)) } else { @() }) } else { @('--keys', (ConvertTo-FolderArgument $KeysFolder), '--json') }
+    $r = Get-PythonOutput (@((Join-Path $Root 'tools\gamefiles.py'), (ConvertTo-FolderArgument $Folder)) + $read)
     try {
         $scan = $r.Output | ConvertFrom-Json
     } catch {
@@ -1858,10 +2098,10 @@ function Step-Build {
     param([hashtable]$Answers)
     Write-Step '[9/10] Build the game'
     $build = @((Join-Path $Root 'tools\build_game.py'))
-    if ($Answers.Game) { $build += @('--game', $Answers.Game) }   # (none: the update's build, whose saved folder is gone)
-    if ($Answers.Game -and $GameUpdate) { $build += @('--update', $GameUpdate) }   # (a .nup with the update, beside the game's .nup)
-    if ($Answers.Keys) { $build += @('--keys', $Answers.Keys) }
-    if ($Answers.Firmware) { $build += @('--firmware', $Answers.Firmware) } else { $build += '--no-firmware' }   # (none: the open fonts)
+    if ($Answers.Game) { $build += @('--game', (ConvertTo-FolderArgument $Answers.Game)) }   # (none: the update's build, whose saved folder is gone)
+    if ($Answers.Game -and $GameUpdate) { $build += @('--update', (ConvertTo-FolderArgument $GameUpdate)) }   # (a .nup with the update, beside the game's .nup)
+    if ($Answers.Keys) { $build += @('--keys', (ConvertTo-FolderArgument $Answers.Keys)) }
+    if ($Answers.Firmware) { $build += @('--firmware', (ConvertTo-FolderArgument $Answers.Firmware)) } else { $build += '--no-firmware' }   # (none: the open fonts)
     if ($Jobs) { $build += @('--jobs', "$Jobs") }
     if ($SkipBuild) { $build += '--prepare-only' }
     # the standard Skyline plugins are fetched and listed BEFORE the game is built (build_game.py plugins_first), so main's
@@ -1993,19 +2233,40 @@ function Repair-CompilerForUpdate {
     return $true
 }
 
+function Test-SoftCompilerCheck {
+    <# (-BuildAfterUpdate) Whether a failed compiler check only warns: a release's update (OPENSMASH_RELEASE_TAG), whose
+       build takes the prebuilt runtime, with the game already built here (build\ssbu.exe and build\ssbu_game.dll). #>
+    if ($env:SSBU_UPDATE_COMPILER_CHECK -eq 'strict') { return $false }
+    if ([string]$env:OPENSMASH_RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { return $false }
+    if ($env:SSBU_PREBUILT_RUNTIME -eq '0') { return $false }
+    return ((Test-Path -LiteralPath (Join-Path $Root 'build\ssbu.exe') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $Root 'build\ssbu_game.dll') -PathType Leaf))
+}
+
 function Invoke-UpdateGameBuild {
     Write-Info 'Checking the game build after the source update'
     Step-CheckPc
     Step-Python
     $compiler = Test-Compiler
     if (-not $compiler.Ok -and (Repair-CompilerForUpdate $compiler.Output)) { $compiler = Test-Compiler }
-    if (-not $compiler.Ok) {
+    if (-not $compiler.Ok -and (Test-SoftCompilerCheck)) {
+        # (F2B74FAB, 0.5.9: a check that failed on a PC whose game this same compiler had built - a folder with a
+        # non-ASCII letter, whose test program's link stopped. A release's update takes its prebuilt runtime and keeps
+        # the game library, so it may compile nothing: the build goes on, and if it does need the compiler, its own
+        # error says why. SSBU_UPDATE_COMPILER_CHECK=strict: stops here, as 0.5.9.)
+        Write-Warn 'the compiler did not pass the check; the update takes the release''s prebuilt runtime, so the build goes on (it stops by itself if it needs the compiler):'
+        $first = $compiler.Output -split "`n" | Where-Object { $_ -match 'ERROR|error:' } | Select-Object -First 2
+        foreach ($line in $first) { Write-Info $line.Trim() }
+        $env:SSBU_COMPILER_CHECK_SOFT = '1'   # (build_game.py's own check: a warning too, no compiler download)
+    }
+    elseif (-not $compiler.Ok) {
         throw ("The game compiler is not ready. Open Setup to repair the compiler, then retry the update. If an antivirus " +
                "removed or locked files in this folder (deps\llvm, deps\msvc), add the OpenSmash folder as an exclusion first.`n" +
                $compiler.Output)
     }
     Step-Sdl3
     Step-Codecs
+    if (-not $DryRun) { Unlock-GameBuild (Join-Path $Root 'build') }   # (0.6.2, U4: the game closed, its files free to link)
     if (Step-Build (Get-UpdateBuildAnswers)) { Step-StaleShaders }
     Write-Host 'The game is current.' -ForegroundColor Green
 }
@@ -2186,8 +2447,10 @@ function Main {
         Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
         if ($_.ScriptStackTrace) { Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray }
         # (the launcher's installer window keeps its own copy, build\logs\installer_window.log; the transcript may be off)
+        if ([string]$_.Exception.Message -match 'Application Control policy|WinError 4551|\b4551\b|C0E90002') { Write-Host $SmartAppControlAdvice -ForegroundColor Yellow }
+        # (0.6.2: the full path, always - "see build\bootstrap.log" sent players to the wrong folder)
         if (Test-Path -LiteralPath $log) { Write-Host "(everything above is also in $log)" }
-        else { Write-Host "(everything above is also in the installer window's log: build\logs\installer_window.log)" }
+        else { Write-Host "(everything above is also in the installer window's log: $(Join-Path $Root 'build\logs\installer_window.log'))" }
         return 1
     } finally {
         try { Stop-Transcript | Out-Null } catch { }

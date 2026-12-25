@@ -125,7 +125,11 @@ class Failed(Exception):
 
 
 def log(msg=""):
-    print(msg, flush=True)
+    try:
+        print(msg, flush=True)
+    except UnicodeEncodeError:   # (BFDDE6B5: a name the console's code page cannot write, a DLC file's: replaced)
+        enc = getattr(sys.stdout, "encoding", None) or "ascii"
+        print(str(msg).encode(enc, "replace").decode(enc), flush=True)
 
 
 def shown(path):
@@ -382,6 +386,11 @@ def check_tools(fetch=True):
     problem = windows_compiler_problem(cc)
     if not problem:
         return None
+    if os.environ.get("SSBU_COMPILER_CHECK_SOFT") == "1" and not os.environ.get("SSBU_CLANG"):
+        # (the installer's, after a release's update whose check failed on a PC where this compiler built the game:
+        # install_opensmash.ps1 Test-SoftCompilerCheck. Nothing downloaded; a compile that fails says why.)
+        log(f"  the compiler check failed; going on, as the update's build may compile nothing: {problem.splitlines()[0]}")
+        return None
     if not fetch or os.environ.get("SSBU_CLANG"):
         raise Failed(problem)
     log(f"  {problem.splitlines()[0]}")
@@ -424,8 +433,7 @@ def windows_compiler_problem(cc):
                     "int main(void) { printf(\"%lu %d\\n\", GetCurrentProcessId(), D3DCompile != 0); return 0; }\n")
         r = subprocess.run([clang, "/c", *cc.CFLAGS, src, "/Fo" + obj], capture_output=True, text=True)
         if not r.returncode:
-            with open(rsp, "w") as f:
-                f.write(f'"{obj}"')
+            cc.write_response_file(rsp, [obj])
             r = subprocess.run(cc.link_command(rsp, exe), capture_output=True, text=True)
         if r.returncode:
             return f"{clang} could not build a test program. {fix}\n" + (r.stdout + r.stderr)[-2000:]
@@ -1831,6 +1839,11 @@ def build(a):
     run([sys.executable, os.path.join("tools", "arc.py"), "nro"],
         "Could not read the fighters from the game data (see above). Check that the game data from step 6 is "
         "the game's, with your update applied.")
+    # (0.6.2, BFDDE6B5) fighters bases.txt lists whose file is gone: taken out again; a plugin copy gone: its row removed
+    import nro_repair
+    still = nro_repair.fix(ROOT, log=log)
+    if still:
+        raise Failed(nro_repair.message(still))
     write_version()
 
     exe = os.path.relpath(EXE, ROOT)
@@ -1858,12 +1871,12 @@ def build(a):
         jobs = gen_jobs = a.jobs
         if not jobs:
             gb = installed_ram_gb()
-            budget = os.environ.get("SSBU_COMPILE_MEMORY_MB", "").strip() != "0" and not LINUX and not MACOS
+            budget = os.environ.get("SSBU_COMPILE_MEMORY_MB", "").strip() != "0" and not MACOS
             jobs, gen_jobs = jobs_for_pc(gb, os.cpu_count(), budget) if gb else (4, 4)
             log(f"  {jobs} jobs at a time, for {gb:.0f} GB of RAM" + (f" and {os.cpu_count()} processor threads" if jobs != gen_jobs else "")
                 if gb else f"  {jobs} jobs at a time (the RAM size is unknown)")
         if LINUX:
-            build_linux_program(jobs, dll)
+            build_linux_program(jobs, dll, gen_jobs)
         elif MACOS:
             build_mac_program(jobs, dll)
         else:
@@ -1913,15 +1926,16 @@ def online_files(log):
     of.ensure(os.path.dirname(EXE), log=log)
 
 
-def build_linux_program(jobs, dll=False):
-    """build-linux/ssbu: the game's C generated into build/, then compiled and linked for Linux (dll: --game-dll)."""
+def build_linux_program(jobs, dll=False, gen_jobs=None):
+    """build-linux/ssbu: the game's C generated into build/ (gen_jobs processes, else jobs), then compiled and linked
+    for Linux (dll: --game-dll)."""
     retry = (f"If the PC ran out of memory, build with fewer jobs at a time: bash install-opensmash.sh --jobs "
              f"{max(1, jobs // 2)}")
     log("  the first build takes one to a few hours, later ones minutes unless the compiler, its flags or "
         "runtime/recomp.h changed; if it stops, run this again to carry on")
     log("  the game's code, as C:")
     run([sys.executable, os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"), "--out", "build",
-         "--jobs", str(jobs), "--generate-only"],
+         "--jobs", str(gen_jobs or jobs), "--generate-only"],
         "The game's code could not be turned into C (see above). " + retry)
     tc = linux_toolchain()
     import isa
