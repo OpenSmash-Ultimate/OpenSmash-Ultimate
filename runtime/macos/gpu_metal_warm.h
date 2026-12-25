@@ -14,8 +14,9 @@
  *
  * SSBU_SHADER_PREWARM=0: nothing is made ahead. SSBU_SHADER_PREWARM_WAIT=<s>: the first frame waits at most that long (0: not at
  * all). SSBU_SHADER_MATCH_WAIT=<s>: a match (30). SSBU_WARM_THREADS=<n>: that many threads behind the menus.
- * SSBU_WARM_REST=0: they go on in a fight that rolls back too (warm_rests). */
+ * SSBU_WARM_REST=0: they go on in a fight too (warm_rests). */
 #include <compression.h>
+#include <sys/sysctl.h>
 __asm__(".linker_option \"-lcompression\"");
 
 typedef struct WarmKey { u64 hash, table_hash; u32 vs_outputs, stage; } WarmKey;   /* (gpu_vk.c's) */
@@ -32,6 +33,8 @@ typedef struct Prewarm {
     id<MTLLibrary> lib;
     id<MTLFunction> fn;
     id<MTLComputePipelineState> cs;
+    NSString *entry;       /* its function's name in an archive of the set-up's (gpu_metal_ready.h), which has its pipelines: lib and fn are nil then,
+                            * unless something needed it made from its text (warm_from_text). nil: a program made here */
     Shader *waiter;        /* the game's shader that waits for this one */
 } Prewarm;
 #define PREWARM_SLOTS 65536
@@ -51,13 +54,16 @@ typedef struct WarmGroup { u32 kind; u64 key, key2; u32 *idx, n, cap, next; LONG
 static WarmRec *warm_recs;
 static u32 warm_nrecs, warm_nshipped;
 static u8 *warm_state, *warm_keep;        /* per record: 0 to make, 1 being made, 2 made and there, 3 made and given back */
+static u8 *warm_archived;                 /* per record: there from the set-up's archives (gpu_metal_ready.h), which says nothing of Metal's cache */
 static WarmGroup *warm_groups;
 static u32 warm_ngroups, warm_left, warm_must = ~0u;   /* (warm_must: so many of WG_OFTEN's a match waits for in any case) */
 static LONG warm_seq, warm_match;         /* (the newest match's groups are wanted at warm_match or later) */
 static volatile LONG warm_urgent;         /* the first frame, or a match, waits */
 static u64 warm_t0, warm_bytes0;
 static struct { u32 made, dropped, failed, notext, taken, late, own; } warm_stat;
+static struct { u32 programs, pipelines; } warm_absent;   /* asked for and not there (warm_count) */
 static u32 warm_thread_base, warm_thread_bg;
+static int ready_making;                  /* (ssbu --warm-shaders, gpu_metal_ready.h: the lists are read, no thread makes anything) */
 static u8 *pack_data;
 static size_t pack_size;
 
@@ -93,16 +99,28 @@ static int prewarm_take(Shader *s) {
     if (p) {
         p->keep = 1;
         p->used = warm_match ? 2 : 1;
-        if (p->state == PW_READY) { s->lib = p->lib; s->fn = p->fn; s->cs = p->cs; got = 1; }
+        if (p->state == PW_READY) { s->lib = p->lib; s->fn = p->fn; s->cs = p->cs; s->entry = p->entry; got = 1; }
         else if (p->state == PW_LOADING) { p->waiter = s; InterlockedIncrement(&compiles_pending); got = 2; }
         else if (p->state == PW_LISTED) p->state = PW_GAME;
     }
+    if (got != 1) warm_absent.programs++;
     ReleaseSRWLockExclusive(&warm_lock);
     return got;
 }
 
 static char *read_text(const char *path);
 static void enqueue_shader(Shader *s);
+
+/* a pixel program's targets, and whether it writes depth: read from its text (gpu_shader.c's output structure) */
+static void program_targets(const char *msl, u32 *mask, u32 *depth) {
+    *mask = 0;
+    for (u32 i = 0; i < 8; i++) {
+        char out[40];
+        snprintf(out, sizeof out, "float4 c%uf [[color(", i);
+        if (strstr(msl, out)) *mask |= 1u << i;
+    }
+    *depth = strstr(msl, "float depth [[depth(") != NULL;
+}
 
 static char *prewarm_text(const Prewarm *p) {
     if (p->size) {
@@ -135,16 +153,8 @@ static int prewarm_ready(struct Compiler *me, Prewarm *p, id<MTLLibrary> *lib, i
     char *msl = prewarm_text(p);
     id<MTLComputePipelineState> cs = nil;
     int ok = msl && compile_msl(me, msl, (int)p->k.stage, name, NULL, lib, fn, &cs) == 1;
-    u32 mask = 0;
-    int depth = 0;
-    if (ok && p->k.stage == SHADER_PIXEL) {   /* (gpu_shader.c's output structure) */
-        for (u32 i = 0; i < 8; i++) {
-            char out[40];
-            snprintf(out, sizeof out, "float4 c%uf [[color(", i);
-            if (strstr(msl, out)) mask |= 1u << i;
-        }
-        depth = strstr(msl, "float depth [[depth(") != NULL;
-    }
+    u32 mask = 0, depth = 0;
+    if (ok && p->k.stage == SHADER_PIXEL) program_targets(msl, &mask, &depth);
     if (!msl) warm_stat.notext++;
     free(msl);
     AcquireSRWLockExclusive(&warm_lock);
@@ -165,6 +175,41 @@ static int prewarm_ready(struct Compiler *me, Prewarm *p, id<MTLLibrary> *lib, i
         InterlockedDecrement(&compiles_pending);
     }
     return ok;
+}
+
+/* (lib and fn of a program the archives have: under one of these, not warm_lock, as a compile is long) */
+static SRWLOCK *warm_text_lock(const struct Prewarm *p) {
+    static SRWLOCK locks[64];   /* (SRWLOCK_INIT is zeros) */
+    return &locks[((uintptr_t)p / sizeof *p) % 64];
+}
+/* (on a compiler thread) a program the archives have (its state is PW_READY), made from its text after all: a pipeline is asked for
+ * that no archive has. 1 there, 0 not. */
+static int warm_from_text(struct Compiler *me, struct Prewarm *p, id<MTLLibrary> *lib, id<MTLFunction> *fn) {
+    SRWLOCK *lock = warm_text_lock(p);
+    AcquireSRWLockExclusive(lock);
+    if (!p->fn) {
+        char name[64];
+        snprintf(name, sizeof name, "%s_%016llx", p->k.stage == SHADER_VERTEX ? "vs" : "ps", (unsigned long long)p->k.hash);
+        me->step = STEP_CACHE;
+        char *msl = prewarm_text(p);
+        id<MTLLibrary> l = nil;
+        id<MTLFunction> f = nil;
+        id<MTLComputePipelineState> cs = nil;
+        if (msl && p->k.stage != SHADER_COMPUTE && compile_msl(me, msl, (int)p->k.stage, name, NULL, &l, &f, &cs) == 1) { p->lib = l; p->fn = f; }
+        else fprintf(stderr, "[gfx] %s: %s\n", name, msl ? "not made from its text" : "its text is not in the shader cache");
+        free(msl);
+    }
+    *lib = p->lib;
+    *fn = p->fn;
+    ReleaseSRWLockExclusive(lock);
+    return *fn != nil;
+}
+static void warm_text_drop(struct Prewarm *p) {
+    SRWLOCK *lock = warm_text_lock(p);
+    AcquireSRWLockExclusive(lock);
+    p->lib = nil;
+    p->fn = nil;
+    ReleaseSRWLockExclusive(lock);
 }
 
 /* (on a compiler thread) the game's own compile of a program is done: the threads can use it too */
@@ -196,12 +241,28 @@ static WarmPipe *warm_pipe(const PipeKey *k, int *made) {
     return w;
 }
 
+/* (under warm_lock) the entry for a key, or NULL */
+static WarmPipe *warm_find(const PipeKey *k) {
+    if (!warm_pipes) return NULL;
+    u32 h = key_hash(k, sizeof *k) & (WARM_PIPES - 1);
+    for (; warm_pipes[h]; h = (h + 1) & (WARM_PIPES - 1)) if (!memcmp(&warm_pipes[h]->key, k, sizeof *k)) return warm_pipes[h];
+    return NULL;
+}
+
+static struct Prewarm *warm_program_of(const Shader *s) {   /* (under warm_lock) */
+    WarmKey k = {s->hash, s->table_hash, s->vs_outputs, (u32)s->stage};
+    return prewarm_find(prewarm_table, &k, 0);
+}
+
 /* A pipeline the game asks for the first time. 1: made ahead, p has it. 2: being made, p gets it. 0: the game's own job (*quick:
  * Metal's cache has it). */
 static int warm_pipe_take(Pipeline *p, int *quick) {
     PipeKey k = p->key;
     int got = 0, made = 0;
     AcquireSRWLockExclusive(&warm_lock);
+    /* (a shader the game asked for before the lists were read) */
+    if (!p->key.vs->pw) p->key.vs->pw = warm_program_of(p->key.vs);
+    if (p->key.ps && !p->key.ps->pw) p->key.ps->pw = warm_program_of(p->key.ps);
     k.vs = (Shader *)p->key.vs->pw;
     k.ps = p->key.ps ? (Shader *)p->key.ps->pw : NULL;
     WarmPipe *w = k.vs && (k.ps || !p->key.ps) ? warm_pipe(&k, &made) : NULL;
@@ -213,6 +274,7 @@ static int warm_pipe_take(Pipeline *p, int *quick) {
         if (!w->used) w->used = warm_match ? 2 : 1;
         p->wp = w;
     }
+    if (got != 1) warm_absent.pipelines++;
     ReleaseSRWLockExclusive(&warm_lock);
     return got;
 }
@@ -267,7 +329,8 @@ static void warm_make(struct Compiler *me, u32 i, int keep) {
             char a[40], b[40];
             snprintf(a, sizeof a, "vs_%016llx", (unsigned long long)vs->k.hash);
             snprintf(b, sizeof b, "ps_%016llx", ps ? (unsigned long long)ps->k.hash : 0);
-            id<MTLRenderPipelineState> pso = make_pso(me, &k, vfn, plib, a, b);
+            int text = (!vs->entry || warm_from_text(me, vs, &vlib, &vfn)) && (!ps || !ps->entry || warm_from_text(me, ps, &plib, &pfn));
+            id<MTLRenderPipelineState> pso = text ? make_pso(me, &k, vfn, plib, nil, a, b, nil) : nil;
             AcquireSRWLockExclusive(&warm_lock);
             Pipeline *p = w->waiter;
             w->waiter = NULL;
@@ -288,9 +351,11 @@ static void warm_make(struct Compiler *me, u32 i, int keep) {
     AcquireSRWLockExclusive(&warm_lock);   /* (its programs given back too, unless something else has them) */
     for (int n = 0; n < 2; n++) {
         Prewarm *p = n ? ps : vs;
-        if (p && !p->keep && p->state == PW_READY) { p->lib = nil; p->fn = nil; p->cs = nil; p->state = PW_LISTED; }
+        if (p && !p->keep && !p->entry && p->state == PW_READY) { p->lib = nil; p->fn = nil; p->cs = nil; p->state = PW_LISTED; }
     }
     ReleaseSRWLockExclusive(&warm_lock);
+    if (vs->entry) warm_text_drop(vs);
+    if (ps && ps->entry) warm_text_drop(ps);
 }
 
 /* ---- what is made next ------------------------------------------------------------------ */
@@ -317,11 +382,12 @@ static int warm_probable(const WarmGroup *g) { return g->kind == WG_MAYBE || (g-
  * compiler works in a process of its own, with some two processors for two threads here, and a first start has thousands to make when
  * its first match begins: a rollback of two frames took 7.9 ms beside it, 4.5 without (an M4 without a fan; two and three runs). A thread
  * asks for one at a time, so it is quiet as soon as the last one is there; what the picture lacks is made as the game's own (enqueue).
- * SSBU_WARM_REST=0: never, as before; 2: in every fight (tests). */
+ * Every fight, with rollback or without: all is made before one plays, and nothing in a match. SSBU_WARM_REST=0: never; 1: only in a
+ * fight that rolls back. */
 int rb_net_fight_now(void);   /* (hle_rb_core.c) */
 static int warm_rests(void) {
     static int how = -1;
-    if (how < 0) { const char *e = getenv("SSBU_WARM_REST"); how = e && *e ? atoi(e) : 1; }
+    if (how < 0) { const char *e = getenv("SSBU_WARM_REST"); how = e && *e ? atoi(e) : 2; }
     return how == 2 || (how == 1 && rb_net_fight_now());
 }
 static volatile LONG warm_loading;   /* (a match is set up, and its fight not seen yet) */
@@ -388,6 +454,12 @@ static LONG warm_next(u32 thread, int *keep) {
 /* "metal_made.bin": which shipped records this Mac's Metal has compiled before (a byte each), for this list, translator, macOS and GPU */
 typedef struct MadeHead { char magic[8]; u32 n, list; char system[112]; } MadeHead;
 static MadeHead made_head;
+static void metal_system(char *text, size_t n) {   /* (what GPU code is good for: the translator, the GPU, macOS) */
+    char build[64] = "";
+    size_t size = sizeof build;
+    sysctlbyname("kern.osversion", build, &size, NULL, 0);   /* (as "26C101"; in no language) */
+    snprintf(text, n, "%u %s %s", shader_msl_version(), dev.name.UTF8String, build);
+}
 static void made_path(char *path, size_t n) { snprintf(path, n, "%s/metal_made.bin", cache_dir()); }
 static void made_save(void) {
     char path[1200], tmp[1300];
@@ -396,7 +468,7 @@ static void made_save(void) {
     u8 *b = malloc(warm_nshipped + 1);
     if (!b) return;
     AcquireSRWLockExclusive(&warm_lock);
-    for (u32 i = 0; i < warm_nshipped; i++) b[i] = warm_state[i] >= 2;
+    for (u32 i = 0; i < warm_nshipped; i++) b[i] = warm_state[i] >= 2 && !warm_archived[i];
     ReleaseSRWLockExclusive(&warm_lock);
     FILE *f = fopen(tmp, "wb");
     if (f) {
@@ -411,13 +483,27 @@ static void made_load(void) {
     memcpy(made_head.magic, "OSMTLMD1", 8);
     made_head.n = warm_nshipped;
     for (u32 i = 0; i < warm_nshipped; i++) made_head.list = made_head.list * 31 + warm_recs[i].sum;
-    snprintf(made_head.system, sizeof made_head.system, "%u %s %s", shader_msl_version(), dev.name.UTF8String, [NSProcessInfo processInfo].operatingSystemVersionString.UTF8String);
+    metal_system(made_head.system, sizeof made_head.system);
     FILE *f = fopen(path, "rb");
     MadeHead h;
     if (f && fread(&h, sizeof h, 1, f) == 1 && !memcmp(&h, &made_head, sizeof h) && fread(warm_state, 1, warm_nshipped, f) == warm_nshipped) {
         for (u32 i = 0; i < warm_nshipped; i++) warm_state[i] = warm_state[i] ? 3 : 0;
     } else memset(warm_state, 0, warm_nrecs);
     if (f) fclose(f);
+}
+
+/* (on a compiler thread, now and then) What the game asked for and was not there, fight by fight: 0 and 0 is what it should say. */
+static void warm_count(void) {
+    static int was;
+    static u32 programs, pipelines, made;
+    int now = fight_now();
+    if (now == was) return;
+    was = now;
+    AcquireSRWLockExclusive(&warm_lock);
+    if (now) { programs = warm_absent.programs; pipelines = warm_absent.pipelines; made = warm_stat.made + warm_stat.dropped; }
+    else fprintf(stderr, "[gfx] shaders missing in this fight: %u programs and %u pipelines were not there when the game first drew with them, and %u listed ones were made ahead in it (%u and %u missing since the start)\n",
+                 warm_absent.programs - programs, warm_absent.pipelines - pipelines, warm_stat.made + warm_stat.dropped - made, warm_absent.programs, warm_absent.pipelines);
+    ReleaseSRWLockExclusive(&warm_lock);
 }
 
 /* (on a compiler thread) */
@@ -541,6 +627,8 @@ static WarmRec *warm_rec(void) {
 
 /* (a thread of its own, at the start) the lists, the pack's index and the cache's files, then the compiler threads are woken */
 static DWORD WINAPI warm_used_main(void *file);
+static void ready_load(Prewarm *table);
+static u32 ready_mark(Prewarm *table);
 static DWORD WINAPI prewarm_main(void *unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"shader prewarm");
@@ -600,6 +688,7 @@ static DWORD WINAPI prewarm_main(void *unused) {
         found[nfound++].written = (long long)st.st_mtime;
     }
     if (d) closedir(d);
+    if (!ready_making) ready_load(table);
 
     /* the shipped records whose programs' texts are there */
     u8 *list = warm_file("media/vulkan_pipelines.warm", &size), *groups = warm_file("media/vulkan_pipelines.groups", &gsize);
@@ -644,7 +733,7 @@ static DWORD WINAPI prewarm_main(void *unused) {
             *warm_rec() = r;
         }
     free(own);
-    FILE *of = fopen(path, own_good ? "ab" : "wb");
+    FILE *of = ready_making ? NULL : fopen(path, own_good ? "ab" : "wb");
     if (of && !own_good) { fwrite(&want, sizeof want, 1, of); fflush(of); }
     /* the programs it used, newest first */
     if (found) qsort(found, nfound, sizeof *found, newest_first);
@@ -660,7 +749,8 @@ static DWORD WINAPI prewarm_main(void *unused) {
     u8 *any = calloc(warm_nrecs + 1, 1);
     warm_state = calloc(warm_nrecs + 1, 1);
     warm_keep = calloc(warm_nrecs + 1, 1);
-    if (!sums || !any || !warm_state || !warm_keep) return 0;
+    warm_archived = calloc(warm_nrecs + 1, 1);
+    if (!sums || !any || !warm_state || !warm_keep || !warm_archived) return 0;
     for (u32 i = 0; i < warm_nshipped; i++) sums[i] = (SumAt){warm_recs[i].sum, i};
     qsort(sums, warm_nshipped, sizeof *sums, sum_order);
     /* (media/metal_first.txt, of the shipped records: those the way to a match draws with, and those many matches do) */
@@ -703,7 +793,7 @@ static DWORD WINAPI prewarm_main(void *unused) {
     for (u32 i = 0; i < warm_nshipped; i++) if (!any[i]) group_add(&warm_groups[WG_REST], i);
     free(any);
     made_load();
-    u32 before = 0;
+    u32 before = 0, there = ready_making ? 0 : ready_mark(table);
     for (u32 i = 0; i < warm_nshipped; i++) before += warm_state[i] == 3;
     /* (each group's compute programs first: the longest) */
     for (u32 g = 0; g < warm_ngroups; g++)
@@ -714,8 +804,8 @@ static DWORD WINAPI prewarm_main(void *unused) {
             x[to++] = i;
         }
     fprintf(stderr, "[gfx] prewarm: %u of %u listed pipelines have their programs' text (%u in the pack): %u + %u for the menus, %u + %u for any fight, %u this Mac's own; "
-            "%u programs used before; %u compiled by this macOS before; %.0f ms to read\n", warm_nshipped, nlisted, npack, warm_groups[WG_FIRST].n,
-            warm_groups[WG_BOOT].n, warm_groups[WG_OFTEN].n, warm_groups[WG_COMMON].n, warm_groups[WG_OWN].n, warm_groups[WG_PLAYED].n, before, (rt_clock_ns() - warm_t0) / 1e6);
+            "%u programs used before; %u made at the set-up and there, %u compiled by this macOS before; %.0f ms to read\n", warm_nshipped, nlisted, npack, warm_groups[WG_FIRST].n,
+            warm_groups[WG_BOOT].n, warm_groups[WG_OFTEN].n, warm_groups[WG_COMMON].n, warm_groups[WG_OWN].n, warm_groups[WG_PLAYED].n, there, before, (rt_clock_ns() - warm_t0) / 1e6);
     AcquireSRWLockExclusive(&warm_lock);
     own_file = of;
     prewarm_table = table;

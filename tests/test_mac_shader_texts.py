@@ -206,6 +206,48 @@ class ShaderTexts(unittest.TestCase):
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+class ShadersMade(unittest.TestCase):
+    """The set-up's last step: every listed shader compiled (ssbu --warm-shaders)."""
+    def step(self, code=0, env=None, pack=True, free=50.0):
+        with tempfile.TemporaryDirectory() as tree:
+            cache = os.path.join(tree, "dump", "shadercache")
+            os.makedirs(cache)
+            if pack:
+                for name in ("ahead_m9.pack", "metal_ready_00.idx", "metal_ready_00.marc"):
+                    open(os.path.join(cache, name), "wb").close()
+            with mock.patch.object(build_game, "log") as log, mock.patch.dict(build_game.os.environ, env or {}), \
+                    mock.patch.object(disk_room, "free_gb", return_value=free), mock.patch.dict(sys.modules, {"disk_room": disk_room}), \
+                    mock.patch.object(build_game.subprocess, "run", return_value=mock.Mock(returncode=code)) as run:
+                build_game.mac_shaders_made(tree, "/x/ssbu")
+            self.assertTrue(all(c.args[0][:3] == ["/x/ssbu", "--warm-shaders", cache] and c.kwargs["cwd"] == tree for c in run.call_args_list))
+            self.assertEqual([c.args[0][3:] for c in run.call_args_list], [[], ["check"]][:run.call_count])
+            self.left = sorted(os.listdir(cache))
+            return run.call_count, " ".join(c.args[0] for c in log.call_args_list)
+
+    def test_made(self):
+        ran, said = self.step()
+        self.assertEqual((ran, len(self.left)), (2, 3))
+        self.assertNotIn("tries again", said)
+        self.assertIn("tries again", self.step(code=1)[1])   # (and the setup goes on)
+
+    def test_archives_that_stop_a_start(self):
+        """(Apple's driver ended the program as two threads opened archives that share a program: the check, run after they are made,
+        ends so too, and the game never opens them)"""
+        self.assertIn("removed", self.step(code=-9)[1])
+        self.assertEqual(self.left, ["ahead_m9.pack"])
+
+    def test_left_out(self):
+        self.assertEqual(self.step(env={"SSBU_SHADER_READY": "0"}), (0, ""))
+        self.assertEqual(self.step(pack=False), (0, ""))   # (no texts to compile)
+        ran, said = self.step(free=1.0)
+        self.assertEqual(ran, 0)
+        self.assertIn("GB free", said)
+
+    def test_after_the_rest(self):
+        source = (ROOT / "tools" / "build_game.py").read_text(encoding="utf-8")
+        self.assertIn("        mac_disk_space()\n        mac_shaders_made()\n", source)
+
+
 class FullDisk(unittest.TestCase):
     ADVICE = "The build failed (see above). If the Mac ran out of memory, build with fewer jobs at a time: --jobs 3"
 

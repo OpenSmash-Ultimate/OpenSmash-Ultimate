@@ -889,6 +889,7 @@ typedef struct Shader {
     id<MTLLibrary> lib;
     id<MTLFunction> fn;    /* vs_main or cs_main (ps_main is specialised for each pipeline) */
     id<MTLComputePipelineState> cs;
+    NSString *entry;       /* ps_main's name in lib, nil: that (gpu_metal_ready.h's libraries hold many programs) */
     char *msl;             /* while compiling */
     char name[64];
     ShaderInfo info;
@@ -1043,8 +1044,7 @@ static int source1(u8 f);
 static void warm_pipe_made(struct Pipeline *p);
 
 /* (on a compiler thread) the pipeline of a vertex function and a pixel program's library (or nil), with a key's targets and blending */
-static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k, id<MTLFunction> vs_fn, id<MTLLibrary> ps_lib, const char *vs_name, const char *ps_name) {
-    me->step = STEP_PIPELINE;
+static MTLRenderPipelineDescriptor *pso_descriptor(const PipeKey *k, id<MTLFunction> vs_fn, id<MTLLibrary> ps_lib, NSString *ps_entry, const char *vs_name, const char *ps_name) {
     /* (what Metal's validation would abort the process for, refused here: dual_source keeps draws from it) */
     for (u32 i = 1; i < 8; i++)
         if ((k->rt_types & SHADER_MSL_DUAL_SOURCE && k->color[i]) ||
@@ -1059,7 +1059,7 @@ static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k
         MTLFunctionConstantValues *cv = [MTLFunctionConstantValues new];
         u32 types = k->rt_types;
         [cv setConstantValue:&types type:MTLDataTypeUInt atIndex:SHADER_MSL_RT_TYPES];
-        id<MTLFunction> ps = [ps_lib newFunctionWithName:@"ps_main" constantValues:cv error:&err];
+        id<MTLFunction> ps = [ps_lib newFunctionWithName:ps_entry ? ps_entry : @"ps_main" constantValues:cv error:&err];
         if (!ps) {
             fprintf(stderr, "[gfx] %s cannot be specialised for targets %#x: %s\n", ps_name, k->rt_types, first_error(err));
             return nil;
@@ -1078,7 +1078,16 @@ static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k
     }
     d.depthAttachmentPixelFormat = (MTLPixelFormat)k->depth;
     d.stencilAttachmentPixelFormat = (MTLPixelFormat)k->stencil;
-    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:d error:&err];
+    return d;
+}
+/* archives: where its GPU code is (gpu_metal_ready.h: from there or not at all), or nil */
+static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k, id<MTLFunction> vs_fn, id<MTLLibrary> ps_lib, NSString *ps_entry, const char *vs_name, const char *ps_name, NSArray *archives) {
+    me->step = STEP_PIPELINE;
+    MTLRenderPipelineDescriptor *d = pso_descriptor(k, vs_fn, ps_lib, ps_entry, vs_name, ps_name);
+    if (!d) return nil;
+    NSError *err = nil;
+    if (archives) d.binaryArchives = archives;
+    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:d options:archives ? MTLPipelineOptionFailOnBinaryArchiveMiss : MTLPipelineOptionNone reflection:nil error:&err];
     if (!pso) {
         static volatile LONG reported;
         if (InterlockedIncrement(&reported) <= 64)
@@ -1087,9 +1096,15 @@ static id<MTLRenderPipelineState> make_pso(struct Compiler *me, const PipeKey *k
     return pso;
 }
 
+static int warm_from_text(struct Compiler *me, struct Prewarm *p, id<MTLLibrary> *lib, id<MTLFunction> *fn);
 static LONG make_pipeline(struct Compiler *me, Pipeline *p) {
     const PipeKey *k = &p->key;
-    p->pso = make_pso(me, k, k->vs->fn, k->ps ? k->ps->lib : nil, k->vs->name, k->ps ? k->ps->name : "-");
+    id<MTLFunction> vs = k->vs->fn, unused = nil;
+    id<MTLLibrary> ps = k->ps ? k->ps->lib : nil, none = nil;
+    /* (programs of the set-up's archives, in a pipeline no archive has: gpu_metal_ready.h) */
+    if (k->vs->entry && !warm_from_text(me, k->vs->pw, &none, &vs)) return 2;
+    if (k->ps && k->ps->entry && !warm_from_text(me, k->ps->pw, &ps, &unused)) return 2;
+    p->pso = make_pso(me, k, vs, ps, nil, k->vs->name, k->ps ? k->ps->name : "-", nil);
     if (p->pso) warm_pipe_made(p);
     return p->pso ? 1 : 2;
 }
@@ -1098,6 +1113,7 @@ static MTLBlendFactor alpha_factor(MTLBlendFactor b);
 static MTLColorWriteMask write_mask(u32 rgba);
 static int prewarm_on;   /* (SSBU_SHADER_PREWARM is not 0) */
 #include "gpu_metal_warm.h"
+#include "gpu_metal_ready.h"
 
 static DWORD WINAPI compiler_main(void *arg) {
     struct Compiler *me = arg;
@@ -1111,6 +1127,7 @@ static DWORD WINAPI compiler_main(void *arg) {
         if ((!job_queue[0].head && !job_queue[1].head) || (id >= warm_thread_base && warm_urgent <= 0 && fight_now())) {
             ReleaseSRWLockExclusive(&jobs_lock);
             int keep = 0;
+            if (!id) warm_count();
             LONG i = warm_next(id, &keep);
             if (i >= 0) {
                 me->since_ms = GetTickCount64();
