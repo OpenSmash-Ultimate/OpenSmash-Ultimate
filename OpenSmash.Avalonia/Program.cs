@@ -26,6 +26,12 @@ internal static class Program
             Environment.ExitCode=Core.OnlinePass.WriteForStartAsync(root,Console.WriteLine).GetAwaiter().GetResult();
             return;
         }
+        if(OperatingSystem.IsWindows())
+        {
+            if(WindowsStart.Play(args))return;
+            if(WindowsStart.Begin(args) is not {} started)return;
+            args=started;
+        }
         Arguments = args;
         LauncherCrash.Install();   // (v0.5.5: the launcher's own crashes written and reported; MainWindow.SetupReports.cs)
         int code = Builder().StartWithClassicDesktopLifetime(args);

@@ -47,3 +47,41 @@ restart of the PC reads the program from the disk; leave it out when comparing t
 The layout helper only adds missing compatibility aliases. It never deletes
 old entrypoints or rewrites existing installer backends. Existing launchers
 and all their tests remain. This workflow uploads artifacts, not releases.
+
+## Windows
+
+`OpenSmash.exe` (WinForms) is still what players get. This launcher is opt-in: `Build Launcher Windows.bat` puts
+`OpenSmash.Avalonia.exe` beside it. Both open the same install, settings, mods, account and save, and only one of the two
+runs at a time.
+
+- Started from anywhere, it opens the folder it is in, else the install a launcher on this PC set up
+  (`%LOCALAPPDATA%\OpenSmash\project_folder.txt`), else its first-start screen. `--first-run` always shows that screen.
+- The first start downloads the latest release's sources. The setup and an update's rebuild get the release's tag, so they
+  make the same build as `OpenSmash.exe`.
+- `--play` starts the game without a window; `--updated` waits for the launcher it replaces.
+- The desktop shortcuts, and the launcher the installer updates, are `OpenSmash.exe`. This one is updated by building it again.
+
+`tests/test_avalonia_windows.py` starts the published program on a real Windows desktop and checks these.
+
+### Moving existing installs to it (not done)
+
+The file name stays `OpenSmash.exe` and only its content changes. The shortcuts, `OpenSmash.exe --play`, RecompLauncher's
+package, the installer and every launcher since v0.3.0-alpha.3 look for that name, so none of them has to be changed:
+
+1. The release workflow builds `OpenSmash.exe` from `OpenSmash.Avalonia` (also `launcher-main.yml`, `launcher-release.yml`
+   and `tools/build_launcher.ps1`, for copies that follow main or build it themselves).
+2. A player's launcher finds the release, downloads that file, checks its SHA-256, puts it in its own place and starts it with
+   `--updated`, as for any release. Older ones without that updater get it from the installer's `Update-LauncherExe`.
+3. The new program opens the same folder. Nothing in it is moved or converted.
+
+Before that switch:
+
+- every page of the Windows launcher is here (launch presets, HDR, DLC, SSBU Arena, performance statistics);
+- on the testing channel this launcher takes its own new version from that channel. Today the installer swaps
+  `OpenSmash.exe`, and it only knows the latest stable release;
+- it ends right after the installer's `Update-LauncherExe` has swapped it. A program whose own file was replaced can fail on a
+  part it has not loaded yet: in several test runs `OpenSmash.exe` closed with an error (0xE0434352) after updating
+  itself, to its own next version too, though the new one was open by then;
+- the release also carries the WinForms program under another name for a release or two, for a PC where the new one does not
+  start. `OpenSmash.exe.old` does not do: it is deleted at the next start;
+- the testing channel gets the switch first, then the stable one.

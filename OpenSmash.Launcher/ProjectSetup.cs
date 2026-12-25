@@ -175,31 +175,9 @@ namespace OpenSmash.Launcher
             return IsProject(remembered) ? remembered : null;
         }
 
-        // %LOCALAPPDATA%\OpenSmash\project_folder.txt; OPENSMASH_SETTINGS_DIR moves it (tests).
-        static string RememberFile()
-        {
-            string? dir = Environment.GetEnvironmentVariable("OPENSMASH_SETTINGS_DIR");
-            if (string.IsNullOrEmpty(dir)) dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenSmash");
-            return Path.Combine(dir, "project_folder.txt");
-        }
-
-        public static string Remembered()
-        {
-            try
-            {
-                string file = RememberFile();
-                if (!File.Exists(file)) return "";
-                return File.ReadLines(file, Encoding.UTF8).FirstOrDefault()?.Trim().Trim('"') ?? "";
-            }
-            catch { return ""; }
-        }
-
-        public static void Remember(string dir)
-        {
-            string file = RememberFile();
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, Path.GetFullPath(dir) + Environment.NewLine, new UTF8Encoding(false));
-        }
+        // (%LOCALAPPDATA%\OpenSmash\project_folder.txt: OpenSmash.Core/InstallFolder.cs, shared with OpenSmash.Avalonia)
+        public static string Remembered() => OpenSmash.Core.InstallFolder.Remembered();
+        public static void Remember(string dir) => OpenSmash.Core.InstallFolder.Remember(dir);
 
         // ---------------------------------------------------------------------------
         // The folder a new copy goes into

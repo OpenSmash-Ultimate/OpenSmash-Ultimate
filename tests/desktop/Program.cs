@@ -438,6 +438,7 @@ try
 
     Check(BootstrapSource.Bundled().Revision.Length>=40,"launcher contains valid embedded project download information");
     await BootstrapChecks.Run(root,Check);
+    WindowsStartChecks.Run(root,Check);
     string gameMarker=Path.Combine(root,"game-survived.txt"),gameLog=Path.Combine(root,"game %PATH% & log.txt");
     string ReadGameLog(){using var input=new FileStream(gameLog,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);using var reader=new StreamReader(input);return reader.ReadToEnd();}
     string literal="literal %PATH% & quotes \" and trailing slash\\";
@@ -740,7 +741,7 @@ try
     using(var frame=firstRun.CaptureRenderedFrame()){Check(frame!=null,"renders retryable first-run errors");if(screenshot!=null)frame!.Save(Path.Combine(Path.GetDirectoryName(screenshot)!,"bootstrap-error.png"));}
     firstRun.Close();
     var moved=new MainWindow([],empty,enableBackgroundActions:false);
-    Check(moved.Surface.IsFirstRun,"moving the launcher to an empty folder shows download setup, regardless of working directory or remembered projects");moved.Close();
+    Check(moved.Surface.IsFirstRun,"moving the launcher to an empty folder shows download setup, regardless of working directory");moved.Close();
     var local=new MainWindow([],root,enableBackgroundActions:false);
     Check(local.Surface.CurrentView=="play","placing the launcher beside a built game shows the regular launcher");local.Close();
     string fresh=Path.Combine(root,"new-project");Directory.CreateDirectory(Path.Combine(fresh,"runtime"));Directory.CreateDirectory(Path.Combine(fresh,"tools"));File.WriteAllText(Path.Combine(fresh,"tools","os_mods.py"),"");

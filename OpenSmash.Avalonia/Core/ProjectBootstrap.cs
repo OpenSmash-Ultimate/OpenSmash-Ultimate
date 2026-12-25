@@ -27,6 +27,8 @@ public sealed class ProjectBootstrap(HttpClient client)
         string destination = Destination(parent);
         if (Project.IsProject(destination)) return new(destination, null, true);
         CheckDestination(destination);
+        // (before anything is downloaded: Program Files refused it only at the end)
+        if (OperatingSystem.IsWindows() && InstallFiles.CannotWrite(destination) is string cannot) throw new UnauthorizedAccessException(cannot);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         await Task.Run(() => ClearLeftovers(Path.GetDirectoryName(destination)!), cancellation);
         string work = Path.Combine(Path.GetDirectoryName(destination)!, WorkName + Guid.NewGuid().ToString("N"));

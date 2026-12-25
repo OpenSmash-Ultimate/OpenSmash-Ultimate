@@ -22,11 +22,8 @@ namespace OpenSmash.Launcher
         {
             try
             {
-                if (Updater.Off || Directory.Exists(Path.Combine(repo, ".git"))) return;
-                string channel = File.Exists(Path.Combine(repo, "config", "update_channel.txt")) ? Updater.Channel(repo) : "stable";
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                var r = Releases.LatestAsync(channel, cts.Token).GetAwaiter().GetResult();
-                if (r != null && r.Commit == Updater.InstalledCommit(repo))
+                var r = Updater.InstalledReleaseAsync(repo).GetAwaiter().GetResult();
+                if (r != null)
                 {
                     Environment.SetEnvironmentVariable("OPENSMASH_RELEASE_TAG", r.Tag);
                     Updater.WriteLobby(r, repo);

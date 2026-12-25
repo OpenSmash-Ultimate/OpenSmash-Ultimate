@@ -98,6 +98,17 @@ namespace OpenSmash.Core
             catch { return null; }
         }
 
+        /// <summary>the channel's latest release when this copy's sources are its commit, else null (another commit, a git
+        /// checkout, updates off). Its tag goes to the installer as OPENSMASH_RELEASE_TAG: the game as a library of its own
+        /// and the release's prebuilt runtime. Throws when GitHub cannot be reached.</summary>
+        public static async Task<Release> InstalledReleaseAsync(string root)
+        {
+            if (Off || Directory.Exists(Path.Combine(root, ".git"))) return null;
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var r = await Releases.LatestAsync(Channel(root), limit.Token).ConfigureAwait(false);
+            return r != null && r.Commit == InstalledCommit(root) ? r : null;
+        }
+
         /// <summary>an update of the game that began and did not end well (the launcher writes it, the installer's success removes it)</summary>
         public static string PendingMarker(string root) => Path.Combine(root, "config", "update-game-build.pending");
 

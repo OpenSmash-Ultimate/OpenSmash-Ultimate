@@ -191,7 +191,7 @@ public sealed partial class MainWindow : Window
     async Task ChooseProject()
     {
         if(await PickFolder("Choose OpenSmash project","Use existing copy",file:Path.Combine("config","version.ini"),found:"OpenSmash found") is not { } folder)return;
-        if(ChosenFolders.OpenSmash(folder) is { } own)SetProject(own);else Surface.Alert("No OpenSmash here","Choose the folder that OpenSmash is in.");
+        if(ChosenFolders.OpenSmash(folder) is { } own){SetProject(own);RememberInstall(own);}else Surface.Alert("No OpenSmash here","Choose the folder that OpenSmash is in.");
     }
     async Task Action(string id)
     {
@@ -318,9 +318,10 @@ public sealed partial class MainWindow : Window
         Surface.BeginInstall();_installerCancel=new CancellationTokenSource();int exit=1;var awake=new KeepAwake();
         try
         {
+            var environment=await WithReleaseTag(p,Commands.GuiEnvironment(p,options.Shortcuts,options.Firewall));
             exit=await ProcessRunner.Run(Commands.Install(p,options),line=>Dispatcher.UIThread.Post(()=>Surface.ReceiveInstallLine(line)),_installerCancel.Token,
                 logPath:p.PathIn("build","logs","installer_window.log"),inputReady:writer=>_installerInput=writer,
-                environment:Commands.GuiEnvironment(p,options.Shortcuts,options.Firewall),started:alone.Runs);
+                environment:environment,started:alone.Runs);
             // (macOS: Metal makes its own shaders as it plays, ShadersDone; tools/shader_aot.py has nothing to do there.)
             if(exit==0&&p.IsBuilt&&options.Shaders&&p.Platform!=DesktopPlatform.Windows&&p.Platform!=DesktopPlatform.MacOS)
             {

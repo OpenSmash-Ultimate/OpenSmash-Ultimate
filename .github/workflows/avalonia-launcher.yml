@@ -1,10 +1,10 @@
 name: Experimental Avalonia launcher
 on:
   pull_request:
-    paths: ['OpenSmash.Avalonia/**', 'OpenSmash.Core/**', 'tools/dev/fake_accounts.py', 'OpenSmash.Launcher/SettingDefaults.cs', 'OpenSmash.Launcher/SettingCatalog.cs', 'tests/desktop/**', 'tests/test_avalonia_side_by_side.py', 'tests/test_avalonia_published.py', 'tools/*avalonia*', '.github/workflows/avalonia-launcher.yml']
+    paths: ['OpenSmash.Avalonia/**', 'OpenSmash.Core/**', 'tools/dev/fake_accounts.py', 'OpenSmash.Launcher/SettingDefaults.cs', 'OpenSmash.Launcher/SettingCatalog.cs', 'tests/desktop/**', 'tests/test_avalonia_side_by_side.py', 'tests/test_avalonia_published.py', 'tests/test_avalonia_windows.py', 'tools/*avalonia*', '.github/workflows/avalonia-launcher.yml']
   push:
     branches: [main]
-    paths: ['OpenSmash.Avalonia/**', 'OpenSmash.Core/**', 'tools/dev/fake_accounts.py', 'OpenSmash.Launcher/SettingDefaults.cs', 'OpenSmash.Launcher/SettingCatalog.cs', 'tests/desktop/**', 'tests/test_avalonia_side_by_side.py', 'tests/test_avalonia_published.py', 'tools/*avalonia*', '.github/workflows/avalonia-launcher.yml']
+    paths: ['OpenSmash.Avalonia/**', 'OpenSmash.Core/**', 'tools/dev/fake_accounts.py', 'OpenSmash.Launcher/SettingDefaults.cs', 'OpenSmash.Launcher/SettingCatalog.cs', 'tests/desktop/**', 'tests/test_avalonia_side_by_side.py', 'tests/test_avalonia_published.py', 'tests/test_avalonia_windows.py', 'tools/*avalonia*', '.github/workflows/avalonia-launcher.yml']
   workflow_dispatch:
     inputs:
       trimmed:
@@ -137,6 +137,22 @@ jobs:
         run: |
           sudo apt-get install -y -q xvfb
           xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX" python -m unittest discover -s tests -p test_avalonia_published.py -v
+      # the published program started for real, and put in OpenSmash.exe's place by OpenSmash.exe's own updater
+      - if: runner.os == 'Windows' && !inputs.windows_only
+        run: |
+          dotnet publish OpenSmash.Launcher/OpenSmash.Launcher.csproj -c Release -o OpenSmash.Launcher/bin/publish
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          dotnet publish OpenSmash.Launcher/OpenSmash.Launcher.csproj -c Release -o OpenSmash.Launcher/bin/publish-next -p:Version=99.0.0
+      - if: runner.os == 'Windows' && !inputs.windows_only
+        run: python -m unittest discover -s tests -p test_avalonia_windows.py -v
+        env:
+          OPENSMASH_TEST_SCREENSHOT_DIR: ${{ runner.temp }}/windows
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows' && !inputs.windows_only
+        with:
+          name: Launcher-windows-win-x64
+          path: ${{ runner.temp }}/windows/*.png
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.windows_only }}
         with:

@@ -229,7 +229,7 @@ public sealed partial class MainWindow
             // (v0.5.0: off Windows the update step itself puts the new launcher in place - tools/launcher_fetch.py, built
             // with the SDK or the newest release's - so it is not built a second time; it is used from the next start)
             if(p.Platform==DesktopPlatform.Windows&&fingerprint!=UpdateState.LauncherFingerprint(p)&&CanBuildSharedLauncher())UpdateState.Mark(UpdateState.LauncherMarker(p),after);
-            launcherReplaced=p.Platform!=DesktopPlatform.Windows&&LauncherStamp()!=launcherBefore;
+            launcherReplaced=LauncherStamp()!=launcherBefore;   // (Windows: only when this program is the folder's OpenSmash.exe)
             Surface.SetOperationLabel("Updating Python packages");stage="python packages";
             if(p.Platform==DesktopPlatform.Windows)await EnsureToolsPython(force:true);
             else await RunUpdateStep(Commands.PythonSetup(p),"python_setup.log");

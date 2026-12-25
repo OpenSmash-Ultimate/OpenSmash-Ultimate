@@ -13,6 +13,27 @@ public sealed record BootstrapSource(string Repository, string Revision, string 
         source.Validate(); return source;
     }
 
+    /// <summary>what a first start downloads. Windows: the latest release's sources, as OpenSmash.exe's first start does, so
+    /// the setup can take that release's prebuilt runtime. Elsewhere, and when no release can be read: the bundled one.</summary>
+    public static async Task<(BootstrapSource Source, Release? Release)> ToInstall(CancellationToken cancellation)
+    {
+        if (OperatingSystem.IsWindows())
+            try
+            {
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                limit.CancelAfter(TimeSpan.FromSeconds(20));
+                if (await Releases.LatestAsync("stable", limit.Token) is { } release) return (Of(release), release);
+            }
+            catch (Exception) when (!cancellation.IsCancellationRequested) { }
+        return (Bundled(), null);
+    }
+
+    internal static BootstrapSource Of(Release release)
+    {
+        var source = new BootstrapSource(Releases.Repo, release.Commit, release.SourceZipUrl);
+        source.Validate(); return source;
+    }
+
     public void Validate()
     {
         if (!Regex.IsMatch(Repository, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") || !Regex.IsMatch(Revision, @"^[a-fA-F0-9]{40,64}$"))

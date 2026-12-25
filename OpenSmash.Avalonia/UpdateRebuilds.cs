@@ -5,8 +5,22 @@ public sealed partial class MainWindow
 {
     async Task RunUpdateStep(Command command,string log)
     {
-        var lines=new List<string>();int exit=await ProcessRunner.Run(command,line=>{if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);},CancellationToken.None,logPath:RequireProject().PathIn("build","logs",log),environment:Commands.GuiEnvironment(RequireProject()));
+        var lines=new List<string>();int exit=await ProcessRunner.Run(command,line=>{if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);},CancellationToken.None,logPath:RequireProject().PathIn("build","logs",log),environment:await WithReleaseTag(RequireProject(),Commands.GuiEnvironment(RequireProject())));
         if(exit!=0)throw new InvalidOperationException("Update step stopped (exit "+exit+").\n"+string.Join("\n",lines));
+    }
+    /// <summary>(Windows) with the release's tag when p's sources are a release's: tools/install_opensmash.ps1 then builds the
+    /// game as a library of its own and takes the release's prebuilt runtime, as OpenSmash.exe's installs have it. Without it
+    /// an update here would rebuild such an install the other way.</summary>
+    async Task<IReadOnlyDictionary<string,string>> WithReleaseTag(Project p,IReadOnlyDictionary<string,string> environment)
+    {
+        if(p.Platform!=DesktopPlatform.Windows||!_backgroundActions)return environment;
+        try
+        {
+            if(await Updater.InstalledReleaseAsync(p.Root) is not {} release)return environment;
+            Updater.WriteLobby(release,p.Root);
+            return new Dictionary<string,string>(environment){["OPENSMASH_RELEASE_TAG"]=release.Tag};
+        }
+        catch(Exception error){Updater.Log(p.Root,"the release's tag is not known: "+error.Message);return environment;}
     }
     bool CanBuildSharedLauncher()=>File.Exists(RequireProject().PathIn("OpenSmash.Avalonia","OpenSmash.csproj"))&&File.Exists(RequireProject().PathIn("tools","build_avalonia.py"));
     async Task<bool> DotnetSdkAvailable()
