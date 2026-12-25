@@ -39,6 +39,8 @@ class TextInputTests(unittest.TestCase):
         self.assertLess(WINDOW.index('text_input(0);', start), loop)
         self.assertIn('text_input(menu_takes_text());', WINDOW[loop:])
         self.assertEqual(len(re.findall(r'SDL_St(?:art|op)TextInput\(', WINDOW)), 2)
+        # (a Steam Deck's on-screen keyboard does not come up with the menu)
+        self.assertLess(WINDOW.index('SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");', start), WINDOW.index('SDL_Init(SDL_INIT_VIDEO', start))
 
     @unittest.skipUnless(sys.platform == 'linux' and shutil.which('clang'), 'needs clang on Linux')
     def test_on_only_while_the_menu_takes_characters(self):

@@ -1192,8 +1192,8 @@ def step_python_optional(py):
         with open(os.path.join(ROOT, "build", "logs", "py7zr.log"), "wb") as f:
             f.write(r.stdout)
         own = next((n for n in ("bsdtar", "7zz", "7z", "7za") if shutil.which(n)), None)   # (tools/mods.py's UNPACKERS)
-        info(f"py7zr is not to be had for this Python: .7z mods are opened with this system's {own}" if own else
-             "py7zr is not to be had for this Python: .7z mods need 7-Zip or bsdtar from your distribution (p7zip, 7zip or libarchive-tools)")
+        info(f"py7zr could not be added (build/logs/py7zr.log): .7z mods are opened with this system's {own}" if own else
+             "py7zr could not be added (build/logs/py7zr.log): .7z mods need 7-Zip or bsdtar from your distribution (p7zip, 7zip or libarchive-tools)")
 
 
 # ---- step 5: the build's third-party parts ------------------------------------------------------------

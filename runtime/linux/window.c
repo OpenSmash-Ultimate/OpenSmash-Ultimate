@@ -185,6 +185,7 @@ int rt_window_init(void) {
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");   /* positional, as hle_pad.c expects */
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   /* (controllers.ini's background = ... decides) */
     SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");              /* hle_pad.c's input thread updates the pads */
+    SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");   /* (Steam Deck: SDL_StartTextInput would open Steam's keyboard with the menu; Steam + X opens it) */
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS)) {
         fprintf(stderr, "[gfx] SDL could not start the video system: %s\n", SDL_GetError());
         return 0;
