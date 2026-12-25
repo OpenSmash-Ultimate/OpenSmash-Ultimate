@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # OpenSmash on Linux in one go: it gets the newest OpenSmash, installs what the build needs
 # from your distribution (sudo asks for your password), finds your game files, and builds the
-# game (an hour to a few, the first time). Run it from a terminal in this folder:
+# game (5 to 30 minutes on most computers, the first time). Run it from a terminal in this folder:
 #
 #   bash tools/linux/install.sh
 #

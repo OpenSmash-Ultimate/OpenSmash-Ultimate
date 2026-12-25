@@ -246,7 +246,7 @@ A `display.ini` written by an older OpenSmash has no `gpu`, `render_scale` or `r
 
 The game's graphics programs (*shaders*) are prepared the first time each one is used, so a new effect can show a moment late, or stutter, the first time you see it. OpenSmash keeps every prepared shader in `dump\shadercache\` and loads them in the background each time the game starts, so each stutter happens only once.
 
-To prepare them all before playing, double-click **`python tools\shader_aot.py`** (the launcher also offers it after the install). It runs at low priority so the PC stays usable, and shows a progress bar with the time left. A first run compiles about 40,000 shaders: about half an hour on a 16-thread processor, an hour or two on a 4- to 8-thread one. You can close it at any time and start it again later; what's done stays done, so a later run takes minutes. It needs Python and Visual Studio, as for [building](BUILDING.md).
+To prepare them all before playing, double-click **`python tools\shader_aot.py`** (the launcher also offers it after the install). It runs at low priority so the PC stays usable, and shows a progress bar with the time left. A first run takes 2 to 20 minutes on most PCs (about 3 on a 16-thread processor, 10 on an 8-thread one), longer on a slow one. You can close it at any time and start it again later; what's done stays done, so a later run takes minutes. It needs Python and Visual Studio, as for [building](BUILDING.md).
 
 ## Playing with yuzu-compatible clients (Windows)
 

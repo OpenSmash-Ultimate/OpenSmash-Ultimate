@@ -113,8 +113,7 @@ public sealed partial class ClassicSurface
                 oy += 2 * oh + 4 * s;
             }
             using (var f = ArtworkTheme.Body(12 * s))
-                ArtworkTheme.DrawWrapped(g, Project?.Platform == OpenSmash.Core.DesktopPlatform.MacOS ? "Then the game is built, which takes a few minutes, more on an older Mac. If it stops, run it again: it carries on where it stopped."
-                    : "Then the game is built, which takes 30 minutes to a few hours. If it stops, run it again: it carries on where it stopped.", f, ArtworkTheme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
+                ArtworkTheme.DrawWrapped(g, "Then the game is built: 5 to 30 minutes on most computers, longer on a slow one. If it stops, run it again: it carries on where it stopped.", f, ArtworkTheme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
             oy += 54 * s;
             if (Project?.Platform != OpenSmash.Core.DesktopPlatform.MacOS)
             {
@@ -230,7 +229,7 @@ public sealed partial class ClassicSurface
             string sub = _running
                 ? (_jobKind == "bootstrap" ? "Setting up a private Python for the installer (one time, about 100 MB). Nothing is installed system-wide."
                    : _jobKind == "update" ? "Getting the latest version of OpenSmash."
-                   : "This takes from 30 minutes to a few hours. You can close the window: the next start goes on from where it stopped.")
+                   : "This takes 5 to 30 minutes on most computers, longer on a slow one. You can close the window: the next start goes on from where it stopped.")
                 : _succeeded ? _status
                 : "Nothing that finished is lost. Fix the problem below, then resume.";
             PaintHeader(g, W, "FIRST-TIME SETUP", title, sub);

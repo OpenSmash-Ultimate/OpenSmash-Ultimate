@@ -1073,7 +1073,7 @@ namespace OpenSmash.Launcher
             _view = "build";
             SetStatus(kind == "bootstrap"
                 ? "Setting up Python for the installer (one time, about 100 MB)\u2026"
-                : "Working\u2026 this can take from 10 minutes to an hour. If you close the window, the next start goes on from where it stopped.", Theme.Muted);
+                : "Working\u2026 this takes 5 to 30 minutes on most computers, longer on a slow one. If you close the window, the next start goes on from where it stopped.", Theme.Muted);
         }
 
         void FinishJob(int code)
@@ -1831,7 +1831,7 @@ namespace OpenSmash.Launcher
             PaintOption(g, "opt:shortcuts", "Make a desktop shortcut", _optShortcuts, rx, oy, rightW, 36 * s, "A desktop shortcut that starts OpenSmash."); oy += 36 * s;
             PaintOption(g, "opt:firewall", "Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)", _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
             using (var f = Theme.Body(12 * s))
-                Theme.DrawWrapped(g, "Then the game is built, which takes 10 minutes to an hour. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy + 8 * s, rightW - 32 * s, 48 * s);
+                Theme.DrawWrapped(g, "Then the game is built: 5 to 30 minutes on most computers, longer on a slow one. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy + 8 * s, rightW - 32 * s, 48 * s);
             oy += 56 * s;
             using (var f = Theme.Body(12.5f * s))
                 Theme.DrawWrapped(g, "The shaders are prepared after the build, before the first start: Play opens when they are done.", f, Theme.Muted, rx + 16 * s, oy, rightW - 32 * s, oh - 8 * s);
@@ -1997,7 +1997,7 @@ namespace OpenSmash.Launcher
             string sub = _running
                 ? (_jobKind == "bootstrap" ? "Setting up a private Python for the installer (one time, about 100 MB). Nothing is installed system-wide."
                    : _jobKind == "update" ? "Getting the latest version of OpenSmash."
-                   : "This takes from 10 minutes to an hour. You can close the window: the next start goes on from where it stopped.")
+                   : "This takes 5 to 30 minutes on most computers, longer on a slow one. You can close the window: the next start goes on from where it stopped.")
                 : _succeeded ? _status
                 : "Nothing that finished is lost. Fix the problem below, then resume.";
             PaintHeader(g, W, "FIRST-TIME SETUP", title, sub);

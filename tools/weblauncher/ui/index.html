@@ -38,7 +38,7 @@
       </div>
       <div id="not-built" class="card" hidden>
         <p>The game isn't built on this computer yet. The setup gets what the build needs, reads your own game files, keys
-          and (optionally) firmware, and builds the game: an hour to a few, the first time.</p>
+          and (optionally) firmware, and builds the game: 5 to 30 minutes on most computers, longer on a slow one.</p>
         <button id="go-setup" class="big primary">Set up and build</button>
       </div>
       <div class="cards">
@@ -87,9 +87,10 @@
         </select>
       </div>
       <label class="checkbox linux-only"><input id="f-nopackages" type="checkbox"> Don't install packages from my distribution (I installed them myself)</label>
-      <p class="note linux-only">Installing the build's packages asks for your password in a dialog (sudo). On SteamOS and on
-        Bazzite and other image-based systems, run the setup in Desktop Mode the first time: SteamOS needs its system made
-        writable first, and on an image-based system the packages may need a restart (docs/LINUX.md).</p>
+      <p class="note linux-only">On Ubuntu, Fedora, Arch and the like, the setup installs the packages the build needs and asks for
+        your password in a dialog (sudo). On SteamOS, Bazzite, Silverblue and other systems that come as one image it needs no
+        password and no restart: it downloads a build kit of its own and adds nothing to the system. On a Steam Deck, run the
+        first setup in Desktop Mode (docs/LINUX.md).</p>
       <div class="buttons">
         <button id="setup-run" class="big primary">Set up and build</button>
         <button id="build-run" class="big">Build again</button>

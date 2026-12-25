@@ -46,7 +46,7 @@ Steps, each skipped when it is already done, so running it again carries on wher
   8. extras    a desktop shortcut to OpenSmash.exe and, if ticked, a Windows Firewall rule for
                build\ssbu.exe (asks for administrator rights once).
   9. build     tools\build_game.py with those folders: the game's program, fonts, data, DLC,
-               fighters, then the build itself (10 minutes to an hour; minutes after an update).
+               fighters, then the build itself (5 to 30 minutes on most PCs with the shaders; minutes after an update).
  10. shaders   prepared in this same window; Play opens in the launcher when they are done.
 Everything is written to install.log next to this folder's launchers.
 
@@ -2167,7 +2167,7 @@ function Show-Wizard {
     }
 
     $note = New-Object Windows.Forms.Label
-    $note.Text = 'Then the game is built, which takes 10 minutes to an hour. If it stops, run OpenSmash.exe again: it carries on where it stopped.'
+    $note.Text = 'Then the game is built: 5 to 30 minutes on most computers, longer on a slow one. If it stops, run OpenSmash.exe again: it carries on where it stopped.'
     $note.Location = New-Object Drawing.Point(16, ($y + 4))
     $note.Size = New-Object Drawing.Size(728, 40)
     $form.Controls.Add($note)
@@ -2468,7 +2468,7 @@ function Step-Build {
         return $true
     }
     if ($SkipBuild) { Write-Info 'the program, fonts, data, DLC and fighters; not the build itself (-SkipBuild)' }
-    else { Write-Info 'the program, fonts, data, DLC and fighters, then the build: 10 minutes to an hour' }
+    else { Write-Info 'the program, fonts, data, DLC and fighters, then the build and the shaders: 5 to 30 minutes on most computers, longer on a slow one' }
     if ($Script:CompilerLater -or ($BuildAfterUpdate -and $AcceptLicense)) { $build += '--accept-license' }   # (the second: LauncherForm.cs asked)
     $code = Invoke-Python $build
     if ($code -eq 3 -and $Script:CompilerLater) {   # (build_game.py COMPILER_FAILED: the other ways, as before the build)

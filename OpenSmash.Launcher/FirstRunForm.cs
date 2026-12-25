@@ -344,7 +344,7 @@ namespace OpenSmash.Launcher
                 Theme.DrawWrapped(g,
                     UiLocale.Text("1.  OpenSmash's files come from GitHub (the release's, about 20 MB).\n") +
                     UiLocale.Text("2.  OpenSmash.exe is copied into the folder and the shortcuts are made.\n") +
-                    UiLocale.Text("3.  The launcher opens there and asks for your game files, keys and firmware, then builds the game (10 minutes to an hour).\n\n") +
+                    UiLocale.Text("3.  The launcher opens there and asks for your game files, keys and firmware, then builds the game (5 to 30 minutes on most computers).\n\n") +
                     UiLocale.Text("Nothing outside the folder is changed, apart from the shortcuts."),
                     f, Theme.Muted, left + 4 * s, y + h + 42 * s, leftW - 8 * s, 150 * s);
 

@@ -34,7 +34,7 @@ This is the short path from nothing to playing, on Windows 10 or 11. The game is
 
    **Check files** re-reads the folders. If the game is not 13.0.5, the line turns red and tells you what to add; **Set up and build** will not go on until it is fixed.
 4. Choose the options on the right: a desktop shortcut, the Windows Firewall rule (asks for administrator rights once; needed to play online), preparing shaders after the build (you pick low, medium or high; it stops the first-time stutter), checking for updates first, accepting Microsoft's license terms for the compiler download (about 570 MB), and the number of compiler jobs (fewer keeps the PC usable). Click **Set up and build**.
-5. Wait: **10 minutes to an hour**, depending on your PC (under 10 minutes on a 6-core PC with an SSD and a fast connection, longer with fewer cores, a hard disk or less than 16 GB of RAM). You can keep using the PC. If it stops or you close it, run the installer again: finished steps are skipped and it carries on. Everything it prints goes to `install.log`.
+5. Wait: **5 to 30 minutes** on most PCs (about 10 minutes on a 6-core PC with an SSD and a fast connection, longer with fewer cores, a hard disk or less than 16 GB of RAM; an hour or more on a processor without AVX2). You can keep using the PC. If it stops or you close it, run the installer again: finished steps are skipped and it carries on. Everything it prints goes to `install.log`.
 6. When it finishes, the launcher opens. Press **Play**, or later use the **OpenSmash-Launcher** or **OpenSmash-Ultimate** shortcut, or `OpenSmash.exe`.
 
 ## Update

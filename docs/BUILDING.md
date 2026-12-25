@@ -17,7 +17,7 @@ This guide takes you from a fresh download to playing. No programming knowledge 
 1. On **<https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate>**, click the green **Code** button, then **Download ZIP**. Extract the ZIP somewhere with room, for example to `C:\OpenSmash`. Keep it out of the Desktop and Documents folders: OneDrive may try to upload them, and the finished install is about 6 GB.
 2. Download **`OpenSmash.exe`** from the [latest release](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest) into that folder and double-click it (the first start opens the installer; `tools\install_opensmash.ps1` is what it runs). Windows asks whether to run it (**The publisher could not be verified**): click **Run**. On some PCs a blue **Windows protected your PC** box comes up instead: click **More info**, then **Run anyway**. Windows asks this about anything downloaded that isn't signed; the installer takes that mark off OpenSmash's other files, so it asks only this once.
 3. A window opens with the folders it found for your game files, keys and firmware, and a line under each saying what is in it. Change a folder with **Browse…** if it is wrong or empty. If the game isn't version 13.0.5, the line under it says so in red: put the 13.0.5 update `.nsp` in the game folder and click **Check files**. Type the online name other players will see, and click **Set up and build**.
-4. Wait. The installer gets what is missing (Python, a compiler, SDL3), prepares your game files, and builds the game: **10 minutes to an hour**, depending on your PC. You can keep using the PC meanwhile. If it stops, run `OpenSmash.exe` again: it carries on where it stopped.
+4. Wait. The installer gets what is missing (Python, a compiler, SDL3), prepares your game files, and builds the game: **5 to 30 minutes** on most PCs, longer on a slow one. You can keep using the PC meanwhile. If it stops, run `OpenSmash.exe` again: it carries on where it stopped.
 5. Play: double-click **`OpenSmash.exe`** (or the **OpenSmash-Launcher** shortcut) and press **Play**, or use the **OpenSmash-Ultimate** shortcut to start the game without the launcher.
 
 <details>
@@ -48,7 +48,7 @@ Prefer to do it yourself, or want to know what each step does? The rest of this 
 
 <br>
 
-**How long it takes:** about an hour, plus 10 minutes to an hour while your PC builds the game. You copy each command from this page and paste it into PowerShell.
+**How long it takes:** about an hour, plus 5 to 30 minutes on most PCs while yours builds the game. You copy each command from this page and paste it into PowerShell.
 
 **Want it done for you?** After step 5, [`python tools\build_game.py`](#shortcut-build_gamepy) does steps 7–14 in one go. **Comfortable with a command line?** Skip to the [quick version](#quick-version).
 
@@ -375,7 +375,7 @@ python tools/recomp.py all dump/exefs --out build --jobs 8
 python tools/recomp.py all dump/exefs --out build --jobs 16
 ```
 
-- It takes **10 minutes to an hour**, and prints a lot while it works. The PC can be slow meanwhile. A bar on the last line shows how far it has got and the time left (once the first files are compiled); the window's title shows it too.
+- It takes **a few minutes to half an hour** on most PCs, longer on a slow one, and prints a lot while it works. The PC can be slow meanwhile. A bar on the last line shows how far it has got and the time left (once the first files are compiled); the window's title shows it too.
 - If it's interrupted (a restart, the PC going to sleep), run the same command again: it carries on where it stopped.
 - Now and then the compiler crashes on a file, or takes far longer on one than it should. The build then compiles that file again another way and carries on: on its own, a little less optimised, or with its longest functions unoptimised. It says so in the log, lists those files again at the end, and adds them to `build\ladder_report.txt`. Nothing needs doing.
 - It's finished when a line says `linked … objects into build\ssbu.exe` and the `PS C:\OpenSmash>` line comes back.
@@ -403,7 +403,7 @@ Double-click **`OpenSmash.exe`** in `C:\OpenSmash`.
 
 ### Step 16: (Optional) Prepare the shaders
 
-The game's graphics programs (*shaders*) are prepared the first time each one is needed, which is why a new effect can stutter once. To prepare them all in advance, let the launcher prepare them when it offers (or run `python tools\shader_aot.py`). It runs at low priority, so you can keep using the PC, and shows a progress bar with the time left: about half an hour on a 16-thread processor, an hour or two on a 4- to 8-thread one. You can close it at any time and start it again later; it keeps what it has done.
+The game's graphics programs (*shaders*) are prepared the first time each one is needed, which is why a new effect can stutter once. To prepare them all in advance, let the launcher prepare them when it offers (or run `python tools\shader_aot.py`). It runs at low priority, so you can keep using the PC, and shows a progress bar with the time left: 2 to 20 minutes on most PCs (about 3 on a 16-thread processor, 10 on an 8-thread one), longer on a slow one. You can close it at any time and start it again later; it keeps what it has done.
 
 </details>
 

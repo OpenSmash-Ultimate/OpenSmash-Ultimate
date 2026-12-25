@@ -86,7 +86,7 @@ in a dialog (`tools/linux/askpass.sh`: zenity, kdialog or ssh-askpass). The note
 - **Steam Deck (SteamOS), Bazzite, Bluefin, Aurora, Silverblue, Kinoite:** OpenSmash downloads a build kit of its own (54 MB)
   and adds nothing to the system: no packages, no password, no terminal. See [Image-based systems](#image-based-systems).
 
-Run the setup in Desktop Mode. A password dialog may not show in Game Mode.
+Run the first setup in Desktop Mode: on a system that asks for your password, the dialog may not show in Game Mode.
 
 ### Image-based systems
 
@@ -209,8 +209,8 @@ the build needs, finds your game files, and builds the game. It needs:
 
    It checks each one and says what it found, then asks for the name other players see online. A
    game that isn't version 13.0.5 is refused, with what to add.
-5. **Wait for the build.** The first one compiles the whole game: from a few minutes to an hour,
-   depending on the processor, the memory and the disk. (OpenSmash's own compiler makes most of it. When that one cannot
+5. **Wait for the build.** The first one compiles the whole game: with the shaders, 5 to 30 minutes on
+   most PCs, longer on a slow one. (OpenSmash's own compiler makes most of it. When that one cannot
    run on your PC, the build says so and clang makes all of it, which takes one to a few hours; `SSBU_OCC=0` before the
    command asks for that.) Later ones redo only what changed. If it stops, run
    `bash install-opensmash.sh` again: it carries on where it stopped. Everything it says also
@@ -285,8 +285,8 @@ The game's graphics programs (*shaders*) are made the first time each one is nee
 a new effect can show a moment late once. To make them all in advance, run
 `bash launchers/prepare-shaders.sh` from a terminal (on a Steam Deck: in Desktop Mode). It shows a
 progress bar with the time left, runs at low priority, and keeps the PC awake meanwhile. A first run
-makes about 65,000 shaders: half an hour on a 16-thread desktop, and probably an hour or two on
-a Steam Deck. You can stop it with Ctrl+C and start it again later; what is done stays done. It
+takes 2 to 20 minutes on most PCs, longer on a slow one. You can stop it with Ctrl+C and
+start it again later; what is done stays done. It
 needs the game built first, and the game files where they were. It prepares the first step, the
 shader programs themselves.
 
