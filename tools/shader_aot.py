@@ -54,6 +54,7 @@ of an earlier run, which is the floor: 450 CPU-minutes over 14, with the two lon
 import argparse
 import collections
 import concurrent.futures
+import contextlib
 import fnmatch
 import glob
 import hashlib
@@ -851,6 +852,32 @@ def main():
 RUN = None       # (this run's prepared.json, when it prepares everything)
 FAILED = None    # ((code, why): the first thing that went wrong in this run)
 DISK_LOW = 150 << 20
+UNWRITTEN = 0       # (shader files that could not be written in this run)
+UNTRANSLATED = {}   # (programs the translator or its compiler gave up on: {key: its line})
+
+
+def unwritten(n):
+    """That many files could not be written: this run has failed, whatever else it makes. The next one makes these, and has the driver
+    make their pipelines (PIPELINE_DONE goes)."""
+    global UNWRITTEN, FAILED
+    if not n:
+        return
+    if UNWRITTEN and FAILED and FAILED[1].endswith(" could not be written"):   # (said before in this run: with these)
+        FAILED = None
+    UNWRITTEN += n
+    print(f"{n:,} shader files could NOT be written", flush=True)
+    cache = os.path.join(ROOT, "dump", "shadercache")
+    fail("disk_full" if disk_low(cache) else "other", f"{UNWRITTEN:,} shader files could not be written")
+    with contextlib.suppress(OSError):
+        os.remove(os.path.join(cache, PIPELINE_DONE))
+
+
+def untranslated_told():
+    """The programs that cannot be translated, by name: the same on every PC, so a fault to be found before a release. Not a reason to fail."""
+    for line in UNTRANSLATED.values():
+        print(f"cannot be translated: {line}", flush=True)
+    if RUN:
+        RUN.missing({R.UNTRANSLATED: len(UNTRANSLATED)}, UNTRANSLATED.values())
 
 
 def fail(code, why):
@@ -1298,6 +1325,8 @@ def start_compute(exe, pack, cache):
 
     def finish():
         said = p.communicate()[0].strip()
+        m = re.search(r"^compute programs, not written: (\d+)$", said, re.M)
+        unwritten(int(m.group(1)) if m else 0)
         print(said if said and not p.returncode else f"the compute programs are left to the game (exit code {p.returncode})", flush=True)
     return finish
 
@@ -1472,6 +1501,7 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     while todo:   # (a key its worker ended with, or was stuck at, is given to another; the second time it is left out, by name)
         said = {}
         totals.update(serve(exe, pack, cache, todo, min(jobs, len(todo)), {}, show, popen=popen, paused=game_running, answered=said.__setitem__, still=STILL_S))
+        UNTRANSLATED.update((k.key, k.line) for k in todo if said.get(k.key) in ("failed", "untranslated"))
         left = []
         for k in todo:
             ends[k.key] += said.get(k.key) == "died"
@@ -1485,8 +1515,10 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
         todo = left
     for k in given:
         print(f"given up, the translator stops at it each time: {k.line}", flush=True)
+        UNTRANSLATED[k.key] = f"{k.line}: the translator stops at it"
+    unwritten(totals["unwritten"])
     print(f"the Vulkan renderer's shaders: {totals['compiled']:,} made in {time.time() - t0:.0f} s"
-          + (f", {totals['failed']:,} glslang could not make" if totals["failed"] else "") + (f", {len(given):,} given up" if given else ""), flush=True)
+          + (f", {totals['failed'] + totals['untranslated']:,} could not be translated" if totals["failed"] + totals["untranslated"] else "") + (f", {len(given):,} given up" if given else ""), flush=True)
     return True
 
 
@@ -1797,8 +1829,9 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
             if not first:
                 if RUN and "missing" in result:
                     RUN.missing(result["missing"], result["names"])
-                with open(marker, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(done)
+                if not UNWRITTEN:   # (else the next run's pass has the pipelines of the files that are not there yet)
+                    with open(marker, "w", encoding="utf-8", newline="\n") as f:
+                        f.write(done)
             return True
         if p.returncode == 0:   # (it ended without making any: the game does not draw with Vulkan here)
             print("the graphics driver's pipelines: nothing to make here (the game does not draw with Vulkan on this PC)", flush=True)
@@ -2040,6 +2073,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
             return None
         if made and rest:
             made = run_spirv_pass(exe, pack, cache, rest if every or RUN else likely_only(exe, pack, cache, first, rest), jobs, rest=True)
+        untranslated_told()
         if made:
             finish = store_beside(store, cache)
             try:
@@ -2104,6 +2138,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
             kept_said()
             raise
         kept_said()
+    unwritten(totals["unwritten"])
     print(summary(totals))
     return not totals["died"]
 
@@ -2698,7 +2733,7 @@ class Worker:
 
     def _drain_stderr(self):   # (the compiler's own chatter would fill the pipe and stop the worker)
         for line in self.proc.stderr:
-            if ("shader compiler failed" in line or "glslang failed" in line or "could not be written" in line) and len(self.errors) < 50:
+            if ("shader compiler failed" in line or "glslang failed" in line or "could not be written" in line or line.startswith("not translated: ")) and len(self.errors) < 50:
                 self.errors.append(line.rstrip())
 
     def send(self, key):

@@ -9,8 +9,9 @@ it is now, reads only, takes no lock and starts nothing.
   done, total, left_s, what    work, not files; left_s null while it is not known
   code      none | disk_full | driver | program | no_vulkan | other; why: one line, in English
   tries     failures in a row; given_up: the run ended by itself, it was not stopped
-  missing   what the finished run could not make, by its cause (MISSING), the names in prepared_missing.txt; {} when there is nothing. No
-            reason to say another state than ready: a new run would find the same
+  missing   what the last run could not make, by its cause (MISSING): pipelines, and the programs that cannot be translated; the names in
+            prepared_missing.txt; {} when there is nothing. No reason to say another state than ready: a new run would find the same.
+            (A file that could not be written is another thing: that run has failed.)
   dead      runs in a row that ended without a word and had got nowhere (DEAD_RUNS of them: failed)
   pid, born, started, at       the run, and when it last wrote
 """
@@ -24,8 +25,9 @@ import time
 
 FILE = "prepared.json"
 NAMES = "prepared_missing.txt"
-MISSING = {"no_file": "whose program is not in the game's files", "refused": "the graphics driver refused", "driver_stops": "the graphics driver stops at",
+MISSING = {"no_file": "whose program has no file", "refused": "the graphics driver refused", "driver_stops": "the graphics driver stops at",
            "not_loaded": "left out for want of memory"}
+UNTRANSLATED = "untranslated"   # (programs, not pipelines: a fault of the translator, or of the list)
 SIZE = 1024          # (padded: a full disk can still write over it)
 DEAD_RUNS = 3
 BEAT_S, SILENT_S = 5.0, 30.0
@@ -307,14 +309,23 @@ class Run:
             self.r.update(key=key_of(parts), parts=short(parts), cards=pairs(parts))
 
     def missing(self, count, names):
-        """What the graphics driver's part could not make: how many of each cause, and which."""
+        """What the graphics driver's part could not make: how many of each cause, and which. Of the programs that cannot be translated
+        ({UNTRANSLATED: n}) the same; each leaves what the other said."""
+        def programs(k):
+            return k == UNTRANSLATED
+        ours = UNTRANSLATED in count
         with self.lock:
-            self.r["missing"] = {k: count[k] for k in MISSING if count.get(k)}
+            self.r["missing"] = {**{k: n for k, n in self.r["missing"].items() if programs(k) != ours}, **{k: n for k, n in count.items() if n}}
             path = os.path.join(self.cache, NAMES)
             try:
                 if self.r["missing"]:
+                    lines = []
+                    if os.path.exists(path):
+                        with open(path, encoding="utf-8", errors="replace") as f:
+                            lines = [n for n in f.read().splitlines() if n.startswith("program ") != ours]
+                    lines += [("program " if ours else "") + n for n in names]
                     with open(path, "w", encoding="utf-8", newline="\n") as f:
-                        f.write("".join(n + "\n" for n in names))
+                        f.write("".join(n + "\n" for n in lines))
                 elif os.path.exists(path):
                     os.remove(path)
             except OSError:   # (the count alone)

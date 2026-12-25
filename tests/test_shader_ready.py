@@ -1,4 +1,5 @@
 """Whether Play may open: dump/shadercache/prepared.json and `tools/shader_aot.py --state` (tools/shader_ready.py)."""
+import collections
 import contextlib
 import errno
 import io
@@ -77,6 +78,49 @@ class Answers(Folder):
         run.missing({"no_file": 0, "refused": 0, "driver_stops": 0, "not_loaded": 0}, [])
         run.end()
         self.assertEqual((self.state()["missing"], os.path.exists(names)), ({}, False))
+
+    def test_programs_that_cannot_be_translated_have_a_count_of_their_own(self):
+        run = R.Run(self.d, PARTS)
+        run.missing({R.UNTRANSLATED: 1}, ["vs 1"])
+        run.missing({"no_file": 2}, ["pipeline a", "pipeline b"])
+        run.end()
+        self.assertEqual((self.state()["state"], self.state()["missing"]), ("ready", {R.UNTRANSLATED: 1, "no_file": 2}))
+        names = Path(self.d, R.NAMES)
+        self.assertEqual(names.read_text(encoding="utf-8").splitlines(), ["program vs 1", "pipeline a", "pipeline b"])
+        run = R.Run(self.d, PARTS)   # (the translator is asked each time: it can now, and the pipelines were not made again)
+        run.missing({R.UNTRANSLATED: 0}, [])
+        run.end()
+        self.assertEqual(self.state()["missing"], {"no_file": 2})
+        self.assertEqual(names.read_text(encoding="utf-8").splitlines(), ["pipeline a", "pipeline b"])
+
+    def pass_with(self, outcomes):
+        """A pass of the SPIR-V in which each key gets this outcome, and how the run then ends: (its exit code, --state's answer)."""
+        keys = [S.Key("vs", f"{i:016x}", None, 1) for i in range(len(outcomes))]
+        cache = os.path.join(self.d, "dump", "shadercache")
+        os.makedirs(cache)
+        Path(cache, S.PIPELINE_DONE).write_text("made", encoding="utf-8")
+
+        def serve(_exe, _pack, _cache, todo, *_a, answered, **_k):
+            for k, o in zip(todo, outcomes):
+                answered(k.key, o)
+            return dict(collections.Counter(outcomes))
+        self.said = io.StringIO()
+        with mock.patch.multiple(S, ROOT=self.d, SPIRV="g1.2", serve=serve, RUN=R.Run(cache, PARTS), FAILED=None, UNWRITTEN=0, UNTRANSLATED={},
+                                 state_parts=lambda **_k: PARTS), contextlib.redirect_stdout(self.said):
+            self.assertTrue(S.run_spirv_pass("exe", "pack", cache, keys, 1))
+            S.untranslated_told()
+            code = S.run_end(cache, 0)
+        return code, R.answer(cache, PARTS), os.path.exists(os.path.join(cache, S.PIPELINE_DONE))
+
+    def test_a_file_that_could_not_be_written_fails_the_run(self):
+        code, s, marked = self.pass_with(["compiled", "unwritten", "unwritten"])
+        self.assertEqual((code, s["state"], s["code"], s["why"], s["tries"]), (1, "failed", "other", "2 shader files could not be written", 1))
+        self.assertFalse(marked)   # (the next run's pass has the pipelines of these)
+
+    def test_a_program_that_cannot_be_translated_is_named_and_does_not(self):
+        code, s, marked = self.pass_with(["compiled", "untranslated", "failed"])
+        self.assertEqual((code, s["state"], s["missing"], marked), (0, "ready", {R.UNTRANSLATED: 2}, True))
+        self.assertEqual(self.said.getvalue().count("cannot be translated: vs "), 2)
 
     def test_what_the_windowless_start_says_is_missing(self):
         """The words of runtime/gpu_vk.c, as the preparation reads them."""

@@ -240,7 +240,7 @@ static u32 pixel_masks(Program *p, const Program *prog, u32 total) {
     return n;
 }
 
-static struct { u32 compiled, existing, tables, failed, translate_failed, keys, spirv, spirv_failed; } count;
+static struct { u32 compiled, existing, tables, failed, translate_failed, keys, spirv, spirv_failed, unwritten; } count;   /* (unwritten: of the failed ones, no fault of the program) */
 
 /* How far this part is, for shader_aot.py's progress bar: "progress <done> <of>" on stderr, counted
    in keys (one compile each, or a look in the cache): first the total, then every 16th and the last. */
@@ -260,13 +260,14 @@ static int compile_to(const char *msl, const char *name, int stage, const char *
     FILE *f = fopen(tmp, "wb");
     int ok = f && fwrite(msl, 1, strlen(msl), f) == strlen(msl);
     if (f && fclose(f)) ok = 0;
-    if (!ok) {
+    if (ok) publish(tmp, path);
+    if (!ok || !exists(path)) {
         count.failed++;
+        count.unwritten++;
         fprintf(stderr, "%s: the cache file could not be written: %s\n", name, tmp);
         unlink(tmp);
         return 0;
     }
-    publish(tmp, path);
     count.compiled++;
     return 1;
 }
@@ -302,14 +303,15 @@ static int compile_to(const char *hlsl, const char *name, int stage, const char 
         char tmp[1300];
         snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, process_id());
         FILE *f = fopen(tmp, "wb");
-        if (f) {
-            fwrite(code->lpVtbl->GetBufferPointer(code), 1, code->lpVtbl->GetBufferSize(code), f);
-            fclose(f);
-            publish(tmp, path);
-            count.compiled++;
-            ok = 1;
-        } else {
+        size_t n = code->lpVtbl->GetBufferSize(code);
+        ok = f && fwrite(code->lpVtbl->GetBufferPointer(code), 1, n, f) == n;
+        if (f && fclose(f)) ok = 0;
+        if (ok) publish(tmp, path);
+        else if (f) remove(tmp);
+        if (ok && (ok = exists(path)) != 0) count.compiled++;
+        else {
             count.failed++;
+            count.unwritten++;
             fprintf(stderr, "%s: the cache file could not be written: %s\n", name, tmp);
         }
     }
@@ -408,6 +410,7 @@ static int spirv_write(char *hlsl, int stage, const char *name, const char *path
     spirv_free(&spv);
     if (!written) {
         count.spirv_failed++;
+        count.unwritten++;
         fprintf(stderr, "%s: the cache file could not be written: %s\n", name, tmp);
         return SPV_FAILED;
     }
@@ -538,6 +541,7 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
         if (stage < 0) { fprintf(stderr, "bad key: %s", line); continue; }
         unsigned long long t0 = clock_ms();
         const char *outcome;
+        u32 unwritten = count.unwritten;
         Program *p = index_get(&x, prog, hash, stage);
 #ifdef __APPLE__
         if (!p && stage == SHADER_PIXEL && !alpha && (p = index_get(&xa, prog, hash, stage)) != NULL) alpha = 1;
@@ -579,6 +583,10 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
                 else if (v == SPV_MADE) outcome = "compiled";
             }
             if (outcome[0] == 'e') count.existing++;
+            if (count.unwritten != unwritten) outcome = "unwritten";
+            if (outcome[0] == 'f' || !strcmp(outcome, "untranslated"))
+                fprintf(stderr, "not translated: %s %08x: %s\n", name, vs_outputs, outcome[0] == 'f' ? "the compiler refused it" : fatal_text[0] ? fatal_text : "?");
+            fatal_text[0] = 0;
         }
         if (stage == SHADER_VERTEX) printf("done vs %016llx %s %llu\n", hash, outcome, clock_ms() - t0);
         else printf("done %s %016llx %08x %s %llu\n", alpha ? "pa" : "ps", hash, mask, outcome, clock_ms() - t0);
@@ -722,6 +730,7 @@ static int make_compute(const char *file, const char *dir) {
     }
     printf("compute programs: %u found (%u of the %u the game is known to use), %u there already, %u made in %.1f s%s\n", found, listed_found, nlisted,
            there, count.spirv, (clock_ms() - began) / 1000.0, count.spirv_failed ? "; some could not be made" : "");
+    if (count.unwritten) printf("compute programs, not written: %u\n", count.unwritten);
     return 0;
 }
 #endif

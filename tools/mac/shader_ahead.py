@@ -147,7 +147,7 @@ def make(exe, pack, cache, keys, jobs):
 def all_there(count, compute, folder):
     """Ends the step when a text could not be written, or a translator was stopped: a pack without them would be taken for
     a whole one by --if-needed from then on. ("missing": not in this game's files; "untranslated": the game's first draw says.)"""
-    lost = count.get("failed", 0) + count.get("stopped", 0)
+    lost = count.get("unwritten", 0) + count.get("failed", 0) + count.get("stopped", 0)
     if not lost and not compute.returncode and "could not be written" not in compute.stderr:
         return
     free = D.free_gb(folder)
