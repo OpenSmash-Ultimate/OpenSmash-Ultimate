@@ -67,7 +67,8 @@ static volatile int sm_on;
 static int shadow_ok, held, ring_count, lazy1 = 1, settled, undo_seen, sm_group = 16;
 static u32 undo_hw[2], opens[N];
 static SRWLOCK sm_lock = SRWLOCK_INIT;
-static double now_ms(void) { return (double)GetTickCount64(); }
+static double clock_ms, tick;      /* (a clock of its own: each look at it `tick` ms later) */
+static double now_ms(void) { return clock_ms += tick; }
 static int lazy1_on(void) { return lazy1; }
 static void gdef_settle(void) { settled++; }
 static void al_cpu_wrote(u64 g, u64 n) { (void)g; (void)n; }
@@ -191,10 +192,35 @@ static DWORD WINAPI writer(void *arg) {
     *(long long *)arg = n;
     return 0;
 }
-int main(void) {
+/* (by itself in a process of its own: the limit is read once) */
+static int by_time(void) {
+    arm();
+    for (int i = 0; i < 24; i++) for (int k = 0; k < 9; k++) CHECK(undo_more(&ring[i].undo));   /* (9 MB each) */
+    tick = 0.4;
+    CHECK(rb_shadow_drop());
+    int steps = 0;
+    long long undo0 = undo_committed;
+    u32 chunk0 = 0, done = 0;
+    while (sdrop_run) {
+        rb_shadow_drop_step(); steps++;
+        long long gave = undo0 - undo_committed; u32 ch = sdrop_chunk - chunk0;
+        CHECK(gave <= 4 * 2 * UNDO_STEP && ch <= 5 && (gave || ch));      /* (4 looks at the clock: 0.4 .. 1.6 ms) */
+        done += ch; undo0 = undo_committed; chunk0 = sdrop_chunk;
+    }
+    CHECK(done == N && undo_committed == 0 && sdrop.undo == 24 * 9 * UNDO_STEP && steps >= (24 * 5 + N - 2) / 4 && steps < 70);
+    CHECK(sdrop.worst < 2.1);
+    copies_given_back();
+    puts("ok");
+    return 0;
+}
+int main(int argc, char **argv) {
+    (void)argv;
     u8 *raw = VirtualAlloc(NULL, ((u64)N + 1) << CH_SHIFT, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     CHECK(raw);
     area = (H2G(raw) + (1ull << CH_SHIFT) - 1) & ~((1ull << CH_SHIFT) - 1);
+
+    if (argc > 1) return by_time();
+    _putenv("SSBU_RB_SHADOW_DROP_MS=0");
 
     /* when it must not begin, nothing changes */
     arm();
@@ -330,8 +356,9 @@ class TheCode(unittest.TestCase):
             r = subprocess.run([cc.CLANG, '/nologo', *cc.LINK_FLAGS, src, '/Fe' + exe, '/Fo' + tmp + os.sep, '/link', *cc.LINK_OPTIONS],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
-            self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stdout + r.stderr[-2000:])
+            for how in ([], ['by time']):
+                r = subprocess.run([exe, *how], capture_output=True, text=True, timeout=120)
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'), r.stdout + r.stderr[-2000:])
 
 
 class Where(unittest.TestCase):

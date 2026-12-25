@@ -3371,19 +3371,32 @@ static void sdrop_over(const char *how) {
     fprintf(stderr, "[rb] the match is over, its copy of memory given up%s: %llu MB of copies and %lld MB of undo records given back, %llu MB writable again, in %d steps: %.1f ms, the longest %.1f ms\n",
             how, sdrop.copies >> 8, sdrop.undo >> 8, sdrop.opened >> 8, sdrop.steps, sdrop.ms, sdrop.worst);
 }
-/* (hle_rb_core.c, each safe point outside a fight) One undo record's pages and a few chunks: some 30 safe points in all, half
- * a second. The results are loaded some 110 after the fight's end, and both are the system's again by then: with them
+/* (hle_rb_core.c, each safe point outside a fight) Undo records' pages, then chunks, 2 MB at a time until 1.5 ms are gone: some
+ * 100 safe points in all. The results are loaded some 110 after the fight's end, and both are the system's again by then: with them
  * still there that loading was a match's highest memory in use (a Mac: 5.13 GB, 0.41 of copies and 0.26 of empty records). */
 void rb_shadow_drop_step(void) {
     if (!sdrop_run) return;
+    static double most = -1;   /* (SSBU_RB_SHADOW_DROP_MS: ms a step, 1.5; 0: one record and SDROP_STEP chunks whatever they take, up to 30 ms) */
+    if (most < 0) { const char *e = getenv("SSBU_RB_SHADOW_DROP_MS"); most = e && *e ? atof(e) : 1.5; if (!(most >= 0)) most = 1.5; }
     double t = now_ms();
     while (sdrop_ring < RING_MAX && !ring[sdrop_ring].undo.cap) sdrop_ring++;
-    if (sdrop_ring < RING_MAX) {
+    if (most > 0) {   /* (2 MB at a time: a record's end, or a chunk) */
+        do {
+            if (sdrop_ring < RING_MAX) {
+                Undo *u = &ring[sdrop_ring].undo;
+                u32 had = u->cap;
+                undo_trim(u, had > 2 * UNDO_STEP ? had - 2 * UNDO_STEP : 0);
+                sdrop.undo += had - u->cap;
+                if (!u->cap || u->cap == had) sdrop_ring++;
+                while (sdrop_ring < RING_MAX && !ring[sdrop_ring].undo.cap) sdrop_ring++;
+            } else sdrop_chunks(1);
+        } while ((sdrop_ring < RING_MAX || sdrop_chunk < nchunks) && now_ms() - t < most);
+    } else if (sdrop_ring < RING_MAX) {
         long long had = undo_committed;
         undo_trim(&ring[sdrop_ring++].undo, 0);
         sdrop.undo += had - undo_committed;
     }
-    sdrop_chunks(SDROP_STEP);
+    if (most <= 0) sdrop_chunks(SDROP_STEP);
     t = now_ms() - t;
     sdrop.ms += t; sdrop.steps++;
     if (t > sdrop.worst) sdrop.worst = t;
