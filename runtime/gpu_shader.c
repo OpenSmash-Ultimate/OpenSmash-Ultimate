@@ -1518,9 +1518,13 @@ static void decode_program(Ctx *c, const u8 *prog, u32 size) {
     }
 }
 
-static void emit_guarded(Ctx *c, const Insn *in) {
+static void note_insn(Ctx *c, const Insn *in) {
     u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1);
     note(c, "// %04x: %016llx %s%s%u %s", in->addr, in->w, p == PT && !neg ? "" : "@", neg ? "!P" : "P", p, OPS[in->op].name);
+}
+static void emit_guarded(Ctx *c, const Insn *in) {
+    u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1);
+    note_insn(c, in);
     if (p == PT && neg) return;   /* never executes */
     int guarded = p != PT;
     if (guarded) { line(c, "if (%s) {", PRED(c, p, neg)); c->indent++; }
@@ -1756,21 +1760,21 @@ static void ifs_block(Ctx *c, const Ifs *k, u32 b) {   /* its instructions but t
     u32 end = k->ends[b] ? k->ends[b] - 1 : k->start[b + 1];
     for (u32 i = k->start[b]; i < end; i++) {
         const Insn *in = &c->ins[i];
-        if (is_branchy(in->op) || in->op == OP_EXIT) note(c, "// %04x: %016llx %s", in->addr, in->w, OPS[in->op].name);   /* (SSY, PBK, one that never goes) */
+        if (is_branchy(in->op) || in->op == OP_EXIT) note_insn(c, in);   /* (SSY, PBK, one that never goes) */
         else emit_guarded(c, in);
     }
 }
 static void ifs_write(Ctx *c, const Ifs *k, u32 b, u32 stop) {
     while (b != stop) {
         ifs_block(c, k, b);
-        if (k->taken[b] == k->next[b]) { b = k->next[b]; continue; }
-        const Insn *in = &c->ins[k->ends[b] - 1];
+        const Insn *in = k->ends[b] ? &c->ins[k->ends[b] - 1] : NULL;
+        if (k->taken[b] == k->next[b]) { if (in) note_insn(c, in); b = k->next[b]; continue; }
         u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1), join = k->join[b];
         const char *cond = "true";
         flow_true(c, in, &cond);
         const char *guard = p == PT ? NULL : PRED(c, p, neg);
         if (strcmp(cond, "true")) guard = guard ? tmp("(%s && %s)", guard, cond) : cond;
-        note(c, "// %04x: %016llx %s", in->addr, in->w, OPS[in->op].name);
+        note_insn(c, in);
         if (k->next[b] == join) line(c, "if (%s) {", guard);
         else {
             line(c, guard[0] == '!' && !strchr(guard, ' ') ? "if (%s) {" : "if (!%s) {", guard[0] == '!' && !strchr(guard, ' ') ? guard + 1 : guard);
