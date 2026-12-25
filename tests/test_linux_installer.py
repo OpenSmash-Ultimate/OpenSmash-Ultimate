@@ -475,7 +475,14 @@ class PartsTests(unittest.TestCase):
 
 class ToolchainTests(unittest.TestCase):
     def test_pick_llvm_bin(self):
-        import toolchain
+        # (loading it looks for a compiler, and stops without one: this test only asks how it chooses)
+        with unittest.mock.patch.dict(os.environ, {'SSBU_LLVM_BIN': os.environ.get('SSBU_LLVM_BIN') or '/nowhere'}):
+            before = sys.modules.pop('toolchain', None)
+            import toolchain
+        if before is None:
+            del sys.modules['toolchain']
+        else:
+            sys.modules['toolchain'] = before
         have = {('/usr/lib/llvm-18/bin', t) for t in toolchain.LLVM_TOOLS} | \
                {('/usr/lib/llvm-21/bin', 'clang'), ('/usr/bin', 'clang'), ('/usr/bin', 'ld.lld'), ('/usr/bin', 'llvm-ar'), ('/usr/bin', 'llvm-nm')}
         dirs = sorted(['/usr/lib/llvm-18/bin', '/usr/lib/llvm-21/bin', '/usr/lib/llvm-9/bin'], key=toolchain.llvm_version, reverse=True)

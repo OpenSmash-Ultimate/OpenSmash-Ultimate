@@ -185,10 +185,13 @@ class UpdateGate(unittest.TestCase):
     def load(self, gate):
         import importlib
         with mock.patch.dict(os.environ, {'SSBU_UPDATE_GATE': gate}):
-            sys.modules.pop('skyline', None)
+            before = sys.modules.pop('skyline', None)
             import skyline
             importlib.reload(skyline)
-        self.addCleanup(sys.modules.pop, 'skyline', None)
+        if before is None:
+            del sys.modules['skyline']
+        else:   # (the one other tests hold and patch: test_vanilla_plugins.py)
+            sys.modules['skyline'] = before
         return skyline
 
     def test_not_built(self):
