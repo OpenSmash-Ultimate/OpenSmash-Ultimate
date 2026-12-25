@@ -221,6 +221,19 @@ try
         surface.Activate("modal:no");surface.EndInstall(130);surface.InvalidateVisual();
         using(var frame=window.CaptureRenderedFrame())frame!.Save(Path.Combine(Path.GetDirectoryName(screenshot)!,"installer-container-no.png"));
     }
+    {   // (stopped at the player's files: what is wrong, and the way back to the folders)
+        surface.BeginInstall();
+        surface.ReceiveInstallLine("[6/8] Your game files");
+        surface.ReceiveInstallLine("ERROR: The game folder cannot be used. Problem: there is the game's update here, but not the game itself (its .nsp or .xci, or its program .nca): OpenSmash needs both in one folder. Copy the game's .nsp or .xci into this folder.");
+        surface.EndInstall(1);
+        Check(surface.StoppedAtFiles&&surface.InstallFailureInfo().Error.Contains("not the game itself"),"setup stopped at the game files: said, and known as that");
+        Capture("installer-stopped-files");
+        surface.Activate("act:back");
+        Check(surface.CurrentView!="installer:build"&&!surface.IsInstalling,"setup stopped at the game files: the button leads to the folders: "+surface.CurrentView);
+        surface.BeginInstall();
+        surface.ReceiveInstallLine("[5/8] Python");surface.ReceiveInstallLine("ERROR: x");surface.EndInstall(1);
+        Check(!surface.StoppedAtFiles,"setup stopped elsewhere: Resume stays first");
+    }
     surface.BeginInstall();
     string[] titles=["Check the tools","Install the Python packages","Your folders","Copy the game's program","The fonts: your firmware's","Connect your game data","Turn on your DLC","Take out the fighters","Build the game"];
     for(int n=0;n<titles.Length;n++)surface.ReceiveInstallLine($"[{n+1}/9] {titles[n]}");

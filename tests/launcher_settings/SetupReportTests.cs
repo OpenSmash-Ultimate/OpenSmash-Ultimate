@@ -50,6 +50,10 @@ static partial class Tests
               "error line: the reason, not 'the message above says why': " + LauncherForm.ErrorLine(rebuild));
         Check(LauncherForm.ErrorLine("ERROR: The build stopped (the message above says why). Fix that.\n").Contains("the message above says why"),
               "error line: the closing line when nothing above says more");
+        var stopped = new[] { "[2/10] Check this PC", "ERROR: of the step before", "[3/10] Python", "  Python 3.14.8", "ERROR: The packages are still missing after pip install.", "at Add-PythonPackages", "(everything above is also in x)" };
+        Check(LauncherForm.StepError(stopped) == "The packages are still missing after pip install.", "step error: the setup's own line: " + LauncherForm.StepError(stopped));
+        Check(LauncherForm.StepError(stopped.Take(4).ToList()) == null && LauncherForm.StepError(Array.Empty<string>()) == null, "step error: not an earlier step's");
+        Check(LauncherForm.StepError(new[] { "[9/10] Build the game", "ERROR: There is no prod.keys here.", "ERROR: The build stopped (the message above says why). Fix that." }) == "There is no prod.keys here.", "step error: the reason, not what points at it");
         Check(LauncherForm.PointsAbove("The build failed (see above). If the PC ran out of memory, build with fewer jobs at a time")
               && !LauncherForm.PointsAbove("Only 13,0 GB are free on F:\\, and the build still needs 28,0 GB there"), "error line: what points above");
         Check(LauncherForm.ErrorLine("Remove-Item : Access to the path is denied.\nok") == "Remove-Item : Access to the path is denied.", "error line: access denied");
@@ -142,5 +146,41 @@ static partial class Tests
             Check(!text.Contains(repo) && !json.Contains(repo.Replace("\\", "\\\\")), "installer (" + how + "): the install's folder is not in it");
         }
         finally { Environment.SetEnvironmentVariable("OPENSMASH_SETUP_REPORT_TEST", null); }
+    }
+
+    /// <summary>a setup that stops with an "ERROR: ..." line: the window shows that line, all of it, not "It stopped (code 1)"</summary>
+    static void SetupStopChecks()
+    {
+        string repo = Directory.CreateTempSubdirectory("os-setup-stop-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "tools")); Directory.CreateDirectory(Path.Combine(repo, "config"));
+            File.WriteAllText(Path.Combine(repo, "config", "setup_reports.txt"), "off");   // (nothing is sent)
+            const string said = "Python is there, but Windows does not let its packages load, not even right after setting it up. An antivirus may have blocked or removed files: look in its quarantine, add the OpenSmash folder as an exclusion, then press Resume.";
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(InstallerForm);
+            using var form = new InstallerForm(repo, repo);
+            _ = form.Handle;
+            const string files = "Problem: there is the game's update here, but not the game itself (its .nsp or .xci, or its program .nca): OpenSmash needs both in one folder. Copy the game's .nsp or .xci into this folder. Found: the 13.0.5 update.";
+            foreach (var (name, line, want) in new[] { ("setup-stopped", "Write-Host 'ERROR: " + said + "'; ", said), ("setup-stopped-unsaid", "", "It stopped (code 1). The log below says why."),
+                                                       ("setup-stopped-files", "Write-Host '[7/10] Your game files'; Write-Host 'ERROR: " + files.Replace("'", "''") + "'; ", files) })
+            {
+                File.WriteAllText(Path.Combine(repo, "tools", "install_opensmash.ps1"), "Write-Host '[2/10] Check this PC'; Write-Host 'ERROR: of the step before'; Write-Host '[3/10] Python'; Write-Host '  Python 3.14.8'; " + line + "exit 1\r\n");
+                type.GetMethod("RunJob", flags)!.Invoke(form, new object[] { "install", false, "powershell.exe",
+                    new List<string> { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(repo, "tools", "install_opensmash.ps1") } });
+                var until = DateTime.UtcNow.AddSeconds(60);
+                while ((bool)type.GetField("_running", flags)!.GetValue(form)! && DateTime.UtcNow < until) { type.GetMethod("OnTick", flags)!.Invoke(form, null); Application.DoEvents(); Thread.Sleep(20); }
+                string shown = (string)type.GetField("_errMsg", flags)!.GetValue(form)!;
+                Check(shown == want, "setup stopped: the window says why: " + shown);
+                Check((bool)type.GetProperty("StoppedAtFiles", flags)!.GetValue(form)! == (want == files), "setup stopped: the folders are asked for again only at the game files: " + name);
+                if (Environment.GetEnvironmentVariable("LAUNCHER_TEST_PLAY_SHOTS") is not { Length: > 0 } folder) continue;
+                Directory.CreateDirectory(folder);
+                form.ClientSize = new System.Drawing.Size(1280, 720);
+                using var bmp = new System.Drawing.Bitmap(1280, 720);
+                form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 1280, 720));
+                bmp.Save(Path.Combine(folder, name + ".png"));
+            }
+        }
+        finally { try { Directory.Delete(repo, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
     }
 }

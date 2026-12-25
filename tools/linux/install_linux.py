@@ -1256,7 +1256,7 @@ def scan_game(folder, keys):
         lines.append("romfs.bin found (the game data, used as it is).")
     if scan.get("program"):
         return True, " ".join(lines)
-    return False, " ".join(lines + [f"Problem: {scan.get('problem')}"])
+    return False, " ".join([f"Problem: {scan.get('problem')}"] + lines)   # (the problem first, as on Windows: a window shows the start)
 
 
 def ask(label, default, interactive):
@@ -1285,7 +1285,9 @@ def ask_folder(label, value, check, interactive):
                  "Japanese or Korean text; fights are the same). To add it later, name its folder with --firmware.")
             return None
         if not interactive:
-            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{label} (see bash install-opensmash.sh --help).")
+            why = text.removeprefix("Problem: ").rstrip(".")
+            raise Stop(f"The {label} folder cannot be used: {why}. "
+                       f"Name it with --{label} (see bash install-opensmash.sh --help), or choose it in the launcher.")
         value = ask(f"{label.capitalize()} folder", value, True)
 
 

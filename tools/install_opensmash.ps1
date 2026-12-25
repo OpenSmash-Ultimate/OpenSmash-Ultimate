@@ -1553,13 +1553,27 @@ function Find-VenvBase {
 
 function Test-PythonPackages {
     <# Whether the chosen Python has what the tools import (pycryptodomex, a zstd, and a TOML reader). #>
-    $r = Get-PythonOutput @('-c', 'import Cryptodome')
-    if ($r.Code -ne 0) { return $false }
-    $r = Get-PythonOutput @('-c', $ZstdCheck)
-    if ($r.Code -ne 0) { return $false }
-    $r = Get-PythonOutput @('-c', $TomlCheck)
-    return ($r.Code -eq 0)
+    $Script:PackagesFault = ''
+    foreach ($check in 'import Cryptodome', $ZstdCheck, $TomlCheck) {
+        $r = Get-PythonOutput @('-c', $check)
+        if ($r.Code -eq 0) { continue }
+        $last = @("$($r.Output)" -split "`n" | Where-Object { $_.Trim() })   # (its last line says why: ImportError: ...)
+        $Script:PackagesFault = if ($last.Count) { $last[-1].Trim() } else { "exit code $($r.Code)" }
+        return $false
+    }
+    return $true
 }
+
+function Get-PackagesAdvice {
+    <# What the player reads when the packages of a Python just set up cannot be loaded either. #>
+    $why = 'Python is there, but Windows does not let its packages load, not even right after setting it up. '
+    if ((Get-SmartAppControlState) -eq 1) {
+        return $why + 'Smart App Control is on and may be blocking them. It has no exception for one program: Windows Security > App & browser control > Smart App Control settings > Off, then press Resume.'
+    }
+    return $why + 'An antivirus may have blocked or removed files: look in its quarantine, add the OpenSmash folder as an exclusion, then press Resume.'
+}
+
+$PackagesMissing = 'The packages are still missing after pip install.'
 
 $Py7zr = 'py7zr==1.1.4'   # (pinned: update after checking a newer one)
 
@@ -1622,7 +1636,7 @@ function Add-PythonPackages {
         $env:PIP_DISABLE_PIP_VERSION_CHECK = '1'
         if ((Invoke-Python @('-m', 'pip', 'install', '-r', (Join-Path $Root 'requirements.txt'), $Py7zr)) -ne 0 -and
             (Invoke-Python @('-m', 'pip', 'install', '-r', (Join-Path $Root 'requirements.txt'))) -ne 0) { throw 'pip could not install the packages (see above).' }
-        if (-not (Test-PythonPackages)) { throw 'The packages are still missing after pip install.' }
+        if (-not (Test-PythonPackages)) { Write-Warn "a package cannot be loaded: $($Script:PackagesFault)"; throw $PackagesMissing }
     }
 }
 
@@ -1633,6 +1647,7 @@ function Step-Python {
     # Every Python is checked first (Get-PythonFault). One on the PC that is damaged, that deps\venv cannot be made from or that the
     # packages do not go into is left alone, and python.org's embeddable one is used instead, in deps\python.
     $venv = Join-Path $Root 'deps\venv'
+    $new = $false   # (deps\python set up by this run)
     $found = Find-OwnPython
     if (-not $found) {
         $base = Find-VenvBase
@@ -1656,21 +1671,28 @@ function Step-Python {
     if ($found) {
         Write-Info "Python $($found.Version): $($found.Command -join ' ')"
     } else {
+        $new = $true
         if ($DryRun) { Write-Would "download Python $PythonMinor (embeddable, from python.org) into deps\python, add pip, and install requirements.txt there"; return }
         $found = Install-OwnPython
     }
     $Script:Python = @($found.Command)
     try { Add-PythonPackages }
     catch {
-        # (a venv of the PC's Python only: with our own, trying again changes nothing. No network fails the same way here, and
-        # Install-OwnPython then says so)
-        if ($DryRun -or $Script:Python[0] -ne (Join-Path $venv 'Scripts\python.exe')) { throw }
-        Write-Warn "$($_.Exception.Message) OpenSmash uses a Python of its own instead of deps\venv."
+        # (a venv of the PC's Python: our own instead of it. Our own from an earlier run whose packages are there for pip but do not
+        # load - files an antivirus took -: every Resume stopped here again, so it is set up again, once. Else trying again changes
+        # nothing. No network fails the same way here, and Install-OwnPython then says so, before it removes anything)
+        $missing = $_.Exception.Message -eq $PackagesMissing
+        $fromVenv = $Script:Python[0] -eq (Join-Path $venv 'Scripts\python.exe')
+        $stuck = $missing -and -not $new -and $Script:Python[0] -eq (Join-Path $Root 'deps\python\python.exe')
+        if ($DryRun) { throw }
+        if (-not $fromVenv -and -not $stuck) { if ($missing) { throw (Get-PackagesAdvice) }; throw }
+        if ($stuck) { Write-Warn "$($_.Exception.Message) Setting up deps\python again, once." }
+        else { Write-Warn "$($_.Exception.Message) OpenSmash uses a Python of its own instead of deps\venv." }
         $found = Install-OwnPython
         $Script:Python = @($found.Command)
-        Add-PythonPackages
+        try { Add-PythonPackages } catch { if ($_.Exception.Message -eq $PackagesMissing) { throw (Get-PackagesAdvice) }; throw }
         # (the launcher and find_python.bat would take it first; a file of it in use: the next run of this step sees to it)
-        try { Remove-Item -LiteralPath $venv -Recurse -Force -ErrorAction Stop } catch { Write-Warn "deps\venv could not be removed: $($_.Exception.Message)" }
+        if ($fromVenv) { try { Remove-Item -LiteralPath $venv -Recurse -Force -ErrorAction Stop } catch { Write-Warn "deps\venv could not be removed: $($_.Exception.Message)" } }
     }
     # deps\venv is the tools' Python only from here on, with its packages in (the launcher and find_python.bat look for this file)
     if (-not $DryRun -and $Script:Python.Count -eq 1 -and $Script:Python[0] -eq (Join-Path $Root 'deps\venv\Scripts\python.exe')) {

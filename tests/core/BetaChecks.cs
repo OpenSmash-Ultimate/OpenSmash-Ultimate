@@ -434,6 +434,14 @@ static class BetaChecks
             check(!ins.GetProperty("ok").GetBoolean() && ins.GetProperty("total_s").GetDouble() >= 99 && ins.GetProperty("steps").GetArrayLength() == 4 && ins.GetProperty("playable_s").GetDouble() < 5 && ins.GetProperty("download_mb").GetDouble() == 589.1 && ins.GetProperty("download_mbps").GetDouble() == 10.9
                   && ins.GetProperty("compiler").GetString() == "own" && ins.GetProperty("runtime").GetString() == "built" && ins.GetProperty("runtime_why").GetString().StartsWith("HTTP 404") && ins.GetProperty("shader_tool").GetString() == "ready" && ins.GetProperty("shader_files").GetDouble() == 27242
                   && ins.GetProperty("free_before_gb").GetDouble() > 0 && ins.GetProperty("free_least_gb").GetDouble() > 0 && ins.GetProperty("free_after_gb").GetDouble() == 80 && ins.GetProperty("from_version").GetString() == "0.6.3" && ins.GetProperty("error_code").GetString().Length == 8, "beta data: the install's numbers");
+            string wrong = ins.GetProperty("error_line").GetString();
+            check(wrong.StartsWith("no room on ") && !wrong.Contains("private") && !wrong.Contains("folder\\"), "beta data: the error's own line, without the player's folder: " + wrong);
+            foreach (var (told, bare) in new[] { ("ERROR: " + Me + " has no prod.keys in C:\\Users\\Luigi Verdi\\my keys", false), ("The packages are still missing after pip install.", true), ("stopped", false) })
+            {
+                var got = new BetaInstall(root, "install", null).Items(false, DateTime.UtcNow, 80, 1, told, "s3 Python", null, new[] { Me }, null)[0].Data;
+                string l = got.TryGetValue("error_line", out var v) ? (string)v : null;
+                check(told == "stopped" ? l == null : bare ? l == told : l != null && !l.Contains(Me) && !l.Contains("Luigi") && !l.Contains("my keys"), "beta data: the error's line, cleaned as the logs: " + l);
+            }
             if (Environment.GetEnvironmentVariable("BETA_DUMP") is { Length: > 0 } dump) File.WriteAllLines(dump, s.Bodies);
 
             // ---- the queue: no network, limits, refusals
