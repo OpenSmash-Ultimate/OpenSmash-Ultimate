@@ -168,7 +168,7 @@ class SlowDiskTests(unittest.TestCase):
     setUp, module, key, current, make, names = (TidyTests.setUp, TidyTests.module, staticmethod(TidyTests.key), TidyTests.current,
                                                 TidyTests.make, staticmethod(TidyTests.names))
 
-    def build(self, free, seconds=0.2, files=8):
+    def build(self, free, seconds=0.2, files=8, patience=0.5):
         """A build that ends with `files` objects to store, one at a time, on a disk that takes `seconds` for each."""
         d = self.module('main', files=files)
         real, self.at_work, self.began = compact.compress, 0, []
@@ -179,7 +179,7 @@ class SlowDiskTests(unittest.TestCase):
             real(paths, *a, **kw)
             self.at_work -= 1
         t = self.make()
-        with mock.patch.object(tidy, 'SLICE', 1), mock.patch.object(tidy, 'PATIENCE', 0.5), \
+        with mock.patch.object(tidy, 'SLICE', 1), mock.patch.object(tidy, 'PATIENCE', patience), \
                 mock.patch.object(disk_room, 'free_gb', return_value=free), mock.patch.object(compact, 'compress', slow):
             t.finished(d)
             t0 = time.time()
@@ -246,7 +246,7 @@ class SlowDiskTests(unittest.TestCase):
             compact_dir.rmdir()
 
     def test_a_fast_disk_leaves_nothing(self):
-        d, t = self.build(free=50.0, seconds=0)
+        d, t = self.build(free=50.0, seconds=0, patience=60)   # (half a second was too little for the eight on a PC at work)
         self.assertEqual(self.stored(d), [True] * 8)
         self.assertFalse(self.note())
         self.assertNotIn('slow', self.said[-1])
