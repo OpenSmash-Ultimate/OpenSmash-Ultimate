@@ -34,6 +34,8 @@ public sealed partial class MainWindow
                     parts.Add(OpenSmash.Launcher.UiLocale.Text("A community plugin your mods need isn't in the game yet."));
                 else if (reason.Contains("patches.txt"))
                     parts.Add(OpenSmash.Launcher.UiLocale.Text("A mod patches the game's code. Update once to apply the patch."));
+                else if (OpenSmash.Core.BuildReason.ChangedFile(reason) is { Length: > 0 } file)
+                    parts.Add(OpenSmash.Launcher.UiLocale.Interpolate($"The game's own code changed ({file}). Update once so Play runs the new code."));
                 else if (reason.Contains("newer than"))
                     parts.Add(OpenSmash.Launcher.UiLocale.Text("The game changed. Update once so Play runs the new code."));
                 else if (sameAsWaiting)

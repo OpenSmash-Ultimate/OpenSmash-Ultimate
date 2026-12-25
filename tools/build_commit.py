@@ -18,9 +18,15 @@ Now:
     list). A program of before this (no marker at all) is built again once. One with the marker left as it was
     (never stamped) is checked by the files' dates only, as before, so a stamp that failed never builds every time.
 
+  - build/build_inputs.json beside it: the digest of every file of runtime/ and tools/ as the program was linked
+    (record_inputs). A file with a newer date but the same content - or, for a Python file, that does the same: only
+    comments, docstrings or messages changed - is then no reason to build (tools/skyline.py changed_source), and the
+    reason names the file that did change. SSBU_BUILD_BY_CONTENT=0, or a build without this file: the dates, as before.
+
 SSBU_BUILD_COMMIT_CHECK=0: nothing is stamped or checked, the reports name the sources' commit, as before.
 """
 import hashlib
+import json
 import mmap
 import os
 import re
@@ -35,6 +41,7 @@ MARKER = b"SSBU-BUILD-COMMIT:"
 SIZE = 40
 UNSET = b"?" * SIZE
 RECORD = "build_commit.txt"   # (beside the program)
+INPUTS = "build_inputs.json"   # (beside it too: record_inputs)
 HEX = re.compile(rb"[0-9a-f]{40}")
 
 
@@ -122,26 +129,112 @@ def _not_built():
     return tuple(skyline.NOT_BUILT) + tuple(skyline.NOT_BUILT_UPDATE)
 
 
+def _listed(tree):
+    """(name from the tree, path) of the files of runtime/ and tools/, without tools/source_version.txt and leftovers."""
+    for top in ("runtime", "tools"):
+        for dp, dirs, files in os.walk(os.path.join(tree, top)):
+            dirs[:] = sorted(d for d in dirs if not d.startswith((".", "__pycache__")))
+            for n in sorted(files):
+                path = os.path.join(dp, n)
+                rel = os.path.relpath(path, tree).replace(os.sep, "/")
+                if not (n.startswith(".") or ".before-" in n or n.endswith((".orig", ".pyc")) or rel == "tools/source_version.txt"):
+                    yield rel, path
+
+
 def inputs(tree):
     """A digest of what goes into the game's program: the files of runtime/ and tools/ that tools/skyline.py
     needs_build goes by, by their content (not their dates), without tools/source_version.txt."""
     not_built = _not_built()
     h = hashlib.sha256()
-    for top in ("runtime", "tools"):
-        for dp, dirs, files in os.walk(os.path.join(tree, top)):
-            dirs[:] = sorted(d for d in dirs if not d.startswith((".", "__pycache__")))
-            for n in sorted(files):
-                rel = os.path.relpath(os.path.join(dp, n), tree).replace(os.sep, "/")
-                if n.startswith(".") or ".before-" in n or n.endswith((".orig", ".pyc")) or rel.startswith(not_built) \
-                        or rel == "tools/source_version.txt":
-                    continue
-                try:
-                    with open(os.path.join(dp, n), "rb") as f:
-                        data = f.read()
-                except OSError:
-                    continue
-                h.update(rel.encode() + b"\0" + hashlib.sha256(data).digest())
+    for rel, path in _listed(tree):
+        if rel.startswith(not_built):
+            continue
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        h.update(rel.encode() + b"\0" + hashlib.sha256(data).digest())
     return h.hexdigest()
+
+
+def by_content():
+    return os.environ.get("SSBU_BUILD_BY_CONTENT", "1").strip() != "0"
+
+
+def inputs_path(exe):
+    """build_inputs.json beside exe; for a macOS app, beside the app: a file put in it would break its signature."""
+    folder = os.path.dirname(os.path.abspath(exe))
+    app = os.path.dirname(os.path.dirname(folder))
+    return os.path.join(os.path.dirname(app) if app.endswith(".app") else folder, INPUTS)
+
+
+def _bytes_digest(data):
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _meaning_digest(data):
+    import modcache   # (no name given: recomp.py's link step counts here, as it makes the program)
+    return hashlib.sha256(modcache.meaning("", data)).hexdigest()
+
+
+def record_inputs(exe, tree=ROOT):
+    """build_inputs.json: what each file of runtime/ and tools/ held as exe was linked, and which exe that is (its size
+    and time). All of them, also those not built today: which are is decided when it is read. Never a reason to stop."""
+    if not by_content():
+        return
+    try:
+        files = {}
+        for rel, path in _listed(tree):
+            with open(path, "rb") as f:
+                data = f.read()
+            files[rel] = [_bytes_digest(data)] + ([_meaning_digest(data)] if rel.endswith(".py") else [])
+        st = os.stat(exe)
+        out = inputs_path(exe)
+        with open(out + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"program": [st.st_size, st.st_mtime], "files": files}, f, indent=0, sort_keys=True)
+        os.replace(out + ".tmp", out)
+    except (OSError, ValueError) as e:
+        say(f"{INPUTS} could not be written ({e}): the files' dates decide")
+
+
+def load_inputs(exe):
+    """{file: its digests} exe was linked from, or None: not recorded, or recorded for another program than exe."""
+    if not by_content():
+        return None
+    try:
+        with open(inputs_path(exe), encoding="utf-8") as f:
+            data = json.load(f)
+        st = os.stat(exe)
+        size, date = data["program"]
+        # (2 s: what a copy to another file system can round a date by)
+        return dict(data["files"]) if size == st.st_size and abs(date - st.st_mtime) <= 2 else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def unchanged(tree, rel, files):
+    """Whether tree's file rel is what it was in files (load_inputs), or a Python file that does the same."""
+    was = files.get(rel)
+    if not was:
+        return False
+    try:
+        with open(os.path.join(tree, rel), "rb") as f:
+            data = f.read()
+    except OSError:
+        return False
+    # (the bytes first: the digest of what it does is not the same under every version of Python)
+    return was[0] == _bytes_digest(data) or (len(was) > 1 and was[1] == _meaning_digest(data))
+
+
+def changed_input(tree, files):
+    """The first file that goes into the program and is not what it was in files: changed, new, or gone; else None."""
+    not_built = _not_built()
+    here = {rel for rel, _path in _listed(tree)}
+    for rel in sorted(here | set(files)):
+        if not rel.startswith(not_built) and (rel not in here or not unchanged(tree, rel, files)):
+            return rel
+    return None
 
 
 def load(build):
@@ -171,7 +264,15 @@ def save(build, record):
 
 
 def record(exe, library=None, tree=ROOT, commit=None):
-    """After a link: the sources' commit written into exe (and into library, when it was linked now) and into
+    """After a link: the commit (_record_commit), then what every source file held (record_inputs: after it, as writing
+    the commit into the program dates it)."""
+    done = _record_commit(exe, library, tree, commit)
+    record_inputs(exe, tree)
+    return done
+
+
+def _record_commit(exe, library=None, tree=ROOT, commit=None):
+    """The sources' commit written into exe (and into library, when it was linked now) and into
     build_commit.txt with what they were built from. A failure is said, never a reason to stop the build: the program
     then says "not recorded" and the dates decide, as before."""
     if not on():
@@ -228,7 +329,13 @@ def reason(tree, exe=None, log=say):
         return None
     if built == now or now in rec.get("current", []):
         return None
-    same = rec.get("commit") == built and rec.get("inputs") and rec.get("inputs") == inputs(tree)
+    files = load_inputs(exe)
+    changed = None
+    if files is not None:
+        changed = changed_input(tree, files)
+        same = rec.get("commit") == built and changed is None
+    else:   # (a build from before build_inputs.json)
+        same = rec.get("commit") == built and rec.get("inputs") and rec.get("inputs") == inputs(tree)
     if same:   # (an update of what is not built: the launcher, the Mods app, source_version.txt)
         rec.setdefault("current", []).append(now)
         try:
@@ -237,9 +344,9 @@ def reason(tree, exe=None, log=say):
             pass
         log(f"build/ssbu.exe is commit {built[:10]}, the sources {now[:10]}: what it is built from is the same, no build")
         return None
-    log(f"build/ssbu.exe is commit {built[:10]} but the sources are at {now[:10]} and differ: it was not built again "
-        "after an update, so it is now")
-    return f"build/ssbu.exe is commit {built[:10]}, the sources are at {now[:10]}"
+    log(f"build/ssbu.exe is commit {built[:10]} but the sources are at {now[:10]} and differ"
+        + (f" ({changed})" if changed else "") + ": it was not built again after an update, so it is now")
+    return f"build/ssbu.exe is commit {built[:10]}, the sources are at {now[:10]}" + (f" ({changed} changed)" if changed else "")
 
 
 if __name__ == "__main__":   # (python tools/build_commit.py [<tree>]: what the build says, and whether it is current)

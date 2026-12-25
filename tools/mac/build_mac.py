@@ -770,6 +770,8 @@ def link():
     if not bundle():
         os.remove(EXE)   # (not a finished app: the next build makes it again, and no launcher starts it)
         return False
+    import build_commit   # (what it was built from, once the app is signed: signing changes the program)
+    build_commit.record_inputs(EXE)
     old = os.path.join(OUT, OLD_APP)
     if os.path.isdir(old):   # (the same game, made before the rename: this one replaces it)
         shutil.rmtree(old, ignore_errors=True)
