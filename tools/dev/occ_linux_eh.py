@@ -7,7 +7,8 @@ Twelve guest functions, with a landing pad, one that takes any stack pointer, or
 once in a chain, and exceptions go from the last to landing pads further out, from there on to others. Each chain runs with clang's functions
 (the C++ the Linux build makes of them) and then with occ's, clang's and C++ frames with a destructor mixed: the guest's registers, memory and
 the way there must be the same, the registers a host call keeps must come back, and a backtrace from the deepest frame must reach main.
-On Linux it runs as it is. --emulate (a PC without Linux, with --sysroot: Ubuntu's libraries): a static program in occ_linux_emu.py.
+On Linux it runs as it is, with the compiler, headers and libraries the build takes there (tools/linux/toolchain.py: the build kit's, or the
+system's) unless --clang or --sysroot name others. --emulate (a PC without Linux, with --sysroot: Ubuntu's libraries): a static program in occ_linux_emu.py.
 --faults: the object spoilt in several ways; each must be seen."""
 import os
 import shutil
@@ -51,6 +52,13 @@ def guest():
     return "".join(out)
 
 
+def gcc_folder(root):
+    """The newest GCC's folder in a sysroot (the kit's has 12, Ubuntu 22.04's own packages 11), or None: clang looks for it itself."""
+    top = os.path.join(root, "usr", "lib", "gcc", "x86_64-linux-gnu")
+    some = [n for n in (os.listdir(top) if os.path.isdir(top) else []) if n.split(".")[0].isdigit() and os.path.exists(os.path.join(top, n, "crtbegin.o"))]
+    return os.path.join(top, max(some, key=lambda n: [int(x) for x in n.split(".") if x.isdigit()])) if some else None
+
+
 def symbols(path):
     from occelf import Elf
     e = Elf(path, any_machine=True)
@@ -61,11 +69,17 @@ def main():
     work = os.path.abspath(arg("--work"))
     os.makedirs(work, exist_ok=True)
     p = lambda n: os.path.join(work, n)
-    clang = arg("--clang") or ("clang" if LINUX else None)
+    clang = arg("--clang")
     root = arg("--sysroot")
     emulate = "--emulate" in sys.argv
     os.environ["SSBU_ISA"] = "x86-64-v2" if emulate else os.environ.get("SSBU_ISA", "auto")
     os.environ["SSBU_OCC_SYSTEM"] = "linux"
+    if LINUX:
+        sys.path.append(os.path.join(HERE, "..", "linux"))
+        import toolchain
+        clang = clang or toolchain.CLANG
+        if not root and toolchain.KIT and clang == toolchain.CLANG:   # (the kit's clang knows no other headers than the kit's)
+            root = toolchain.SYSROOT
     import cc
     import isa
     import occ
@@ -109,7 +123,7 @@ def main():
         sh([clang, *flags, *more, "-O2", src, "-o", p(obj)])
 
     def link_run(obj, exe, chains, mixes):
-        gcc = ["--gcc-install-dir=" + os.path.join(root, "usr", "lib", "gcc", "x86_64-linux-gnu", "11")] if root else []
+        gcc = ["--gcc-install-dir=" + gcc_folder(root)] if root and gcc_folder(root) else []
         sh([clang, *target, *gcc, "-fuse-ld=lld", "-no-pie", *(["-static", "-Wl,--eh-frame-hdr"] if emulate else []), p("main.o"), p("clang.o"), p("helpers.o"), p("eh.o"), obj, "-o", exe, "-lstdc++", "-lm"])
         if emulate:
             import occ_linux_emu
