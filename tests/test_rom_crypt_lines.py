@@ -44,7 +44,7 @@ static int ReadFile(HANDLE h, void *p, DWORD n, DWORD *got, OVERLAPPED *o) {
 #include <stdlib.h>
 #include <string.h>
 typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
-const char *rt_data_dir; char rt_romfs_warning[400];
+const char *rt_data_dir; char rt_romfs_warning[400]; unsigned rt_romfs_blocks_open;
 _Noreturn void rt_fatal(const char *fmt, ...) { va_list a; va_start(a, fmt); vprintf(fmt, a); printf("\n"); fflush(stdout); exit(3); }
 void rb_guest_writing(void *p, u64 n) { (void)p; (void)n; }
 %s
