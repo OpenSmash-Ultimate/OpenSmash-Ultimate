@@ -774,6 +774,7 @@ def main():
             print("macOS draws with Metal: nothing to do here for this option", flush=True)
             return 0
         apply_priority(a.priority)
+        folder_moved()
         return mac_side().prepare(ROOT, os.path.join(ROOT, "dump", "shadercache"), a.rewarm)
     if a.by_game:
         os.environ["SSBU_AOT_BY_GAME"] = "1"
@@ -836,6 +837,7 @@ def main():
         if a.warm_only and HOST_LINUX:   # (the launcher, when the driver's pipelines were cut short: warm_state)
             return 0 if pipelines_linux(cache) else 1
         try:
+            folder_moved()
             code = prepare(a, tree, cache, t0)
         except KeyboardInterrupt:
             print("\n" + STOPPED, flush=True)
@@ -979,6 +981,16 @@ def state_now(cache=None):
         if word == "pending" or not word and dxvk_draws(cache) and not os.path.exists(os.path.join(cache, "warm.done")):
             pending = "the graphics driver has not been given all of them yet"
     return R.answer(cache, state_parts(cache=cache, cards=cards), pending)
+
+
+def folder_moved():
+    """The install's folder was renamed or moved: romfs.cfg names its files by the old place, where the game finds them by itself
+    (runtime/hle_fs.c) and this could not read them: mended as an update does (build_game.relocate_cfgs)."""
+    try:
+        import build_game
+        build_game.relocate_cfgs(os.path.join(ROOT, "dump", "modules"))
+    except (Exception, SystemExit) as e:   # (the reading that follows says what is wrong)
+        print(f"the game data's paths could not be looked at: {type(e).__name__}: {e}", flush=True)
 
 
 def mac_side():

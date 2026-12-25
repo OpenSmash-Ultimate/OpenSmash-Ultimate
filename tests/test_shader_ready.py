@@ -202,6 +202,11 @@ class Killed(Folder):
         R.save(self.d, dict(r, born=r["born"] + 1))
         self.assertEqual(self.state()["state"], "needed")
 
+    def test_a_start_that_nobody_can_tell_is_not_running_for_ever(self):
+        with mock.patch.object(R, "born", return_value=0):
+            R.Run(self.d, PARTS)
+            self.assertEqual(self.state()["state"], "needed")
+
 
 class Writing(Folder):
     def test_a_full_disk_writes_over_what_is_there(self):
@@ -335,6 +340,20 @@ class StateCall(Folder):
     def test_macos_without_a_pass_of_its_own(self):
         with mock.patch.object(S, "MACOS", True):
             self.assertEqual(self.said()["state"], "none")
+
+    def test_the_folder_was_renamed(self):
+        """(romfs.cfg names the files in dump/modules by the old folder: put right before they are read, a second time nothing changes)"""
+        modules = Path(self.d, "dump", "modules")
+        modules.mkdir(parents=True)
+        for name in ("romfs_patch.bin", "x.layers"):
+            (modules / name).write_bytes(b"x")
+        old = "/home/x/Old Name/dump/modules/"
+        (modules / "romfs.cfg").write_text(f"layered\n{old}x.layers\n{old}romfs_patch.bin\n", encoding="utf-8")
+        for _ in range(2):
+            with contextlib.redirect_stdout(io.StringIO()):
+                S.folder_moved()
+            lines = (modules / "romfs.cfg").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines, ["layered", str(modules / "x.layers"), str(modules / "romfs_patch.bin")])
 
     def test_a_game_is_on(self):
         with mock.patch.object(S, "game_running", return_value=True):
