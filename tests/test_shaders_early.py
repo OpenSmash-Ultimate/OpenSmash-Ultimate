@@ -92,15 +92,16 @@ class StartLinux(unittest.TestCase):
             os.environ.pop("SSBU_SHADERS_EARLY", None)
             room["early_shaders"]()
             self.assertFalse(popen.called)
-            memory = "MemTotal: 16000000 kB\nMemAvailable: %d kB\n"
-            for free, there, starts in ((4 << 20, False, 0), (8 << 20, True, 0), (8 << 20, False, 1), (8 << 20, False, 2)):
+            memory = "MemTotal: %d kB\nMemFree: 1 kB\nMemAvailable: %d kB\n"
+            for total, free, there, starts in ((16000000, 4 << 20, False, 0), (16000000, 8 << 20, True, 0), ((12 << 20) - 1, 8 << 20, False, 0),
+                                               (8 << 20, 7 << 20, False, 0), (12 << 20, 8 << 20, False, 1), (16000000, 5 << 20, False, 2)):
                 os.environ["SSBU_SHADERS_EARLY"] = "1"
                 if there:
                     Path(d, "ssbu").write_bytes(b"")
                 else:
                     Path(d, "ssbu").unlink(missing_ok=True)
                 real = open
-                room["open"] = lambda p, *a, **k: __import__("io").StringIO(memory % free) if p == "/proc/meminfo" else real(p, *a, **k)
+                room["open"] = lambda p, *a, **k: __import__("io").StringIO(memory % (total, free)) if p == "/proc/meminfo" else real(p, *a, **k)
                 room["early_shaders"]()
                 room["early_shaders"]()   # (asked once)
                 self.assertEqual(popen.call_count, starts)
