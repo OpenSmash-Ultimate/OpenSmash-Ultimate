@@ -1,4 +1,5 @@
 """Whether Play may open: dump/shadercache/prepared.json and `tools/shader_aot.py --state` (tools/shader_ready.py)."""
+import collections
 import contextlib
 import errno
 import io
@@ -58,6 +59,86 @@ class Answers(Folder):
         for bad in (data[:40], b"", b"\0" * 1024, b"[1, 2]", b'{"state": "what"}', b"\xff\xfe\x00"):
             Path(self.path()).write_bytes(bad)
             self.assertEqual(self.state()["state"], "needed", bad[:20])
+
+    def test_what_could_not_be_made_is_counted_by_its_cause(self):
+        """--state says ready with it, and how many and why; the names are in a file of their own; the next preparation that finds
+        nothing missing takes both away."""
+        run = R.Run(self.d, PARTS)
+        run.missing({"no_file": 2, "refused": 0, "driver_stops": 1, "not_loaded": 0}, ["pipeline a", "pipeline b", "pipeline c"])
+        self.assertEqual(self.state()["missing"], {})   # (not while it runs)
+        run.end()
+        s = self.state()
+        self.assertEqual((s["state"], s["missing"]), ("ready", {"no_file": 2, "driver_stops": 1}))
+        names = os.path.join(self.d, R.NAMES)
+        with open(names, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "pipeline a\npipeline b\npipeline c\n")
+        R.Run(self.d, PARTS).end()   # (a run that finds the pipelines made)
+        self.assertEqual(self.state()["missing"], {"no_file": 2, "driver_stops": 1})
+        run = R.Run(self.d, PARTS)
+        run.missing({"no_file": 0, "refused": 0, "driver_stops": 0, "not_loaded": 0}, [])
+        run.end()
+        self.assertEqual((self.state()["missing"], os.path.exists(names)), ({}, False))
+
+    def test_programs_that_cannot_be_translated_have_a_count_of_their_own(self):
+        run = R.Run(self.d, PARTS)
+        run.missing({R.UNTRANSLATED: 1}, ["vs 1"])
+        run.missing({"no_file": 2}, ["pipeline a", "pipeline b"])
+        run.end()
+        self.assertEqual((self.state()["state"], self.state()["missing"]), ("ready", {R.UNTRANSLATED: 1, "no_file": 2}))
+        names = Path(self.d, R.NAMES)
+        self.assertEqual(names.read_text(encoding="utf-8").splitlines(), ["program vs 1", "pipeline a", "pipeline b"])
+        run = R.Run(self.d, PARTS)   # (the translator is asked each time: it can now, and the pipelines were not made again)
+        run.missing({R.UNTRANSLATED: 0}, [])
+        run.end()
+        self.assertEqual(self.state()["missing"], {"no_file": 2})
+        self.assertEqual(names.read_text(encoding="utf-8").splitlines(), ["pipeline a", "pipeline b"])
+
+    def pass_with(self, outcomes):
+        """A pass of the SPIR-V in which each key gets this outcome, and how the run then ends: (its exit code, --state's answer)."""
+        keys = [S.Key("vs", f"{i:016x}", None, 1) for i in range(len(outcomes))]
+        cache = os.path.join(self.d, "dump", "shadercache")
+        os.makedirs(cache)
+        Path(cache, S.PIPELINE_DONE).write_text("made", encoding="utf-8")
+
+        def serve(_exe, _pack, _cache, todo, *_a, answered, **_k):
+            for k, o in zip(todo, outcomes):
+                answered(k.key, o)
+            return dict(collections.Counter(outcomes))
+        self.said = io.StringIO()
+        with mock.patch.multiple(S, ROOT=self.d, SPIRV="g1.2", serve=serve, RUN=R.Run(cache, PARTS), FAILED=None, UNWRITTEN=0, UNTRANSLATED={},
+                                 state_parts=lambda **_k: PARTS), contextlib.redirect_stdout(self.said):
+            self.assertTrue(S.run_spirv_pass("exe", "pack", cache, keys, 1))
+            S.untranslated_told()
+            code = S.run_end(cache, 0)
+        return code, R.answer(cache, PARTS), os.path.exists(os.path.join(cache, S.PIPELINE_DONE))
+
+    def test_a_file_that_could_not_be_written_fails_the_run(self):
+        code, s, marked = self.pass_with(["compiled", "unwritten", "unwritten"])
+        self.assertEqual((code, s["state"], s["code"], s["why"], s["tries"]), (1, "failed", "other", "2 shader files could not be written", 1))
+        self.assertFalse(marked)   # (the next run's pass has the pipelines of these)
+
+    def test_a_program_that_cannot_be_translated_is_named_and_does_not(self):
+        code, s, marked = self.pass_with(["compiled", "untranslated", "failed"])
+        self.assertEqual((code, s["state"], s["missing"], marked), (0, "ready", {R.UNTRANSLATED: 2}, True))
+        self.assertEqual(self.said.getvalue().count("cannot be translated: vs "), 2)
+
+    def test_what_the_windowless_start_says_is_missing(self):
+        """The words of runtime/gpu_vk.c, as the preparation reads them."""
+        source = (ROOT / "runtime" / "gpu_vk.c").read_text(encoding="utf-8")
+        for words in ("[vulkan] load all: missing %s vs", "listed are ready; %u without a file, %u refused, %u the driver stops at, %u not loaded", "[vulkan] warm only: ready, %u given up",
+                      "[vulkan] warm start: passed over, "):
+            self.assertIn(words, source)
+        said = {"names": [], "over": []}
+        for line in ("[vulkan] warm start: passed over, the graphics driver stops at it: pipeline vs 3 ps 4 (sum 5)", "[vulkan] load all: missing pipeline vs 1 ps 2/7 (sum 3): its program has no file",
+                     "[vulkan] load all: missing pipeline vs 3 ps 4/7 (sum 5): the driver stops at it",
+                     "[vulkan] load all: 8 of 10 listed are ready; 1 without a file, 0 refused, 1 the driver stops at, 0 not loaded; 0 compiled anew; private memory 1 MB more"):
+            S.note_missing(said, line)
+        self.assertEqual(said["missing"], {"no_file": 1, "refused": 0, "driver_stops": 1, "not_loaded": 0})
+        self.assertEqual(len(said["names"]), 2)
+        said = {"names": [], "over": []}
+        for line in ("[vulkan] warm start: passed over, the graphics driver stops at it: pipeline vs 3 ps 4 (sum 5)", "[vulkan] warm only: ready, 1 given up: the graphics driver stops at them each time"):
+            S.note_missing(said, line)
+        self.assertEqual((said["missing"], len(said["names"])), ({"driver_stops": 1}, 1))
 
     def test_a_missing_file_of_the_program(self):
         s = R.answer(self.d, None)

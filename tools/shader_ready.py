@@ -9,6 +9,9 @@ it is now, reads only, takes no lock and starts nothing.
   done, total, left_s, what    work, not files; left_s null while it is not known
   code      none | disk_full | driver | program | no_vulkan | other; why: one line, in English
   tries     failures in a row; given_up: the run ended by itself, it was not stopped
+  missing   what the last run could not make, by its cause (MISSING): pipelines, and the programs that cannot be translated; the names in
+            prepared_missing.txt; {} when there is nothing. No reason to say another state than ready: a new run would find the same.
+            (A file that could not be written is another thing: that run has failed.)
   dead      runs in a row that ended without a word and had got nowhere (DEAD_RUNS of them: failed)
   pid, born, started, at       the run, and when it last wrote
 """
@@ -21,6 +24,10 @@ import threading
 import time
 
 FILE = "prepared.json"
+NAMES = "prepared_missing.txt"
+MISSING = {"no_file": "whose program has no file", "refused": "the graphics driver refused", "driver_stops": "the graphics driver stops at",
+           "not_loaded": "left out for want of memory"}
+UNTRANSLATED = "untranslated"   # (programs, not pipelines: a fault of the translator, or of the list)
 SIZE = 1024          # (padded: a full disk can still write over it)
 DEAD_RUNS = 3
 BEAT_S, SILENT_S = 5.0, 30.0
@@ -238,7 +245,7 @@ def answer(cache, parts, pending=""):
     """What --state prints. parts: None when this PC's could not be told (a file of the program is missing). pending: why the files
     that are there do not count, whatever the file says."""
     was = load(cache)
-    out = {"state": "needed", "done": 0, "total": 0, "left_s": None, "what": "", "code": "none", "why": "", "tries": 0, "at": time.time()}
+    out = {"state": "needed", "done": 0, "total": 0, "left_s": None, "what": "", "code": "none", "why": "", "tries": 0, "missing": {}, "at": time.time()}
     if parts is None:
         return dict(out, code="program", why="a file of OpenSmash is missing (runtime/gpu_shader_cache.h or media/vulkan_pipelines.warm)")
     if was and was.get("state") == "running" and alive(was):   # (whatever it is made for: it is asked about again when it ends)
@@ -254,7 +261,7 @@ def answer(cache, parts, pending=""):
         if dead_runs(was) >= DEAD_RUNS:
             return dict(out, state="failed", code="other", why=f"the preparation ended without a word {DEAD_RUNS} times in a row", tries=int(was.get("tries") or 0) + 1)
         return dict(out, why="the preparation was not finished", tries=int(was.get("tries") or 0))
-    return dict(out, why=pending) if pending else dict(out, state="ready", at=was.get("at", 0))
+    return dict(out, why=pending) if pending else dict(out, state="ready", missing=was.get("missing") or {}, at=was.get("at", 0))
 
 
 # ---- the run that makes them --------------------------------------------------------------------------------------------------------------------
@@ -274,6 +281,7 @@ class Run:
         self.over = False
         self.r = {"state": "running", "key": key_of(parts), "parts": short(parts), "cards": pairs(parts), "done": 0, "total": 0, "left_s": None, "what": "Getting ready", "why": "", "code": "none",
                   "tries": int(was.get("tries") or 0) if same and was["state"] != "ready" else 0, "given_up": False, "dead": dead_runs(was) if died else 0, "new": 0,
+                  "missing": (was.get("missing") or {}) if same else {},   # (the pipelines are not made again then: what the run that made them said)
                   "pid": os.getpid(), "born": born(os.getpid()), "started": now(), "at": now()}
         if self.r["dead"] >= DEAD_RUNS:   # (said as failed since: this is a try of its own)
             self.r["tries"] += 1
@@ -299,6 +307,29 @@ class Run:
     def made_for(self, parts):
         with self.lock:
             self.r.update(key=key_of(parts), parts=short(parts), cards=pairs(parts))
+
+    def missing(self, count, names):
+        """What the graphics driver's part could not make: how many of each cause, and which. Of the programs that cannot be translated
+        ({UNTRANSLATED: n}) the same; each leaves what the other said."""
+        def programs(k):
+            return k == UNTRANSLATED
+        ours = UNTRANSLATED in count
+        with self.lock:
+            self.r["missing"] = {**{k: n for k, n in self.r["missing"].items() if programs(k) != ours}, **{k: n for k, n in count.items() if n}}
+            path = os.path.join(self.cache, NAMES)
+            try:
+                if self.r["missing"]:
+                    lines = []
+                    if os.path.exists(path):
+                        with open(path, encoding="utf-8", errors="replace") as f:
+                            lines = [n for n in f.read().splitlines() if n.startswith("program ") != ours]
+                    lines += [("program " if ours else "") + n for n in names]
+                    with open(path, "w", encoding="utf-8", newline="\n") as f:
+                        f.write("".join(n + "\n" for n in lines))
+                elif os.path.exists(path):
+                    os.remove(path)
+            except OSError:   # (the count alone)
+                pass
 
     def say(self, what):
         with self.lock:
