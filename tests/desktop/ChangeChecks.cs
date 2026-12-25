@@ -110,6 +110,13 @@ else:
         Check(changes.Scan().Contains("offline-added"),"failed mod build is not acknowledged");surface.Activate("modal:yes");File.Delete(p.PathIn("fail-enable"));
         check=Invoke(window,"CheckExternalChanges",false,true);PumpUntil(()=>surface.HasPrompt||check.IsCompleted);surface.Activate("newmods:build");Finish(check);
         Check(changes.Scan().Length==0,"retry enables and remembers externally added mod only after success");
+        File.Delete(p.PathIn("status-started"));File.WriteAllText(p.PathIn("hold-status"),"");Status(refresh:"plugin seen while --play waits");
+        var straight=new MainWindow(["--play"],fixture,enableBackgroundActions:false);bool Waits()=>(bool)typeof(MainWindow).GetField("_playQueued",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(straight)!;
+        check=Invoke(straight,"CheckExternalChanges",false,true);PumpUntil(()=>File.Exists(p.PathIn("status-started")));
+        straight.Show();Dispatcher.UIThread.RunJobs();
+        Check(Waits()&&!check.IsCompleted&&!straight.Surface.GameRunning,"--play during the start-up check waits for it, as the button does");
+        File.Delete(p.PathIn("hold-status"));PumpUntil(()=>straight.Surface.HasPrompt||check.IsCompleted);straight.Surface.Activate("plugin_prompt:cancel");Finish(check);
+        Check(!Waits()&&!straight.Surface.GameRunning,"cancelling that check's prompt cancels --play too");straight.Close();
         Status(refresh:"close while prompting");check=Invoke(window,"CheckExternalChanges",false,true);PumpUntil(()=>surface.HasPrompt||check.IsCompleted);window.Close();Finish(check);Check(!surface.HasPrompt,"closing resolves pending prompt without launching work");
     }
 }

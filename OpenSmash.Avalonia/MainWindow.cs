@@ -76,7 +76,7 @@ public sealed partial class MainWindow : Window
         }
         catch(Exception error){Surface.Alert("COULD NOT OPEN PROJECT",error.Message);}
         if(_project==null)Surface.ShowFirstRun(DefaultBootstrapParent());
-        if(args.Contains("--play")&&_project?.IsBuilt==true)Opened+=async(_,_)=>await Play();
+        if(args.Contains("--play")&&_project?.IsBuilt==true)Opened+=async(_,_)=>await Action("play");   // (as the button: the start-up check of the mods is on by now, and Play() alone would leave without a word)
     }
 
     bool _moving;

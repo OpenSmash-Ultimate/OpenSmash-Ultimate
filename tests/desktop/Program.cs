@@ -416,5 +416,12 @@ finally
     // Release any owned startup fixture before removing its unique test folder.
     if(Directory.Exists(root)){File.WriteAllText(Path.Combine(root,"game-survived.txt.release"),"");await Task.Delay(150).ConfigureAwait(false);}
     // root is a freshly-created, unique temp directory owned only by this test.
-    Directory.Delete(root, recursive: true);
+    // (a check that failed can leave a program holding a file in it: an error thrown here would take the place of that check's own)
+    for(int tries=0;Directory.Exists(root);tries++)
+        try{Directory.Delete(root, recursive: true);}
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException)
+        {
+            if(tries==20){Console.WriteLine("(the test folder could not be removed: "+error.Message+")");break;}
+            Thread.Sleep(250);
+        }
 }
