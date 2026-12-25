@@ -5651,6 +5651,11 @@ static int lite_post1 = -1; static volatile int lite_in_post;
 static int lite_skipped_now(Cpu *c, int grp) {
     if (lite_post1 < 0) { const char *e = getenv("SSBU_RB_LITE_POST1"); lite_post1 = e && *e == '1'; }
     if (rb_fast <= 0 || (rb_fast == 1 && !(lite_post1 && lite_in_post))) return 0;
+    /* The game records a picture's passes a frame before it hands them to the GPU, and group 1 is where: the picture shown
+     * after a catch-up (submitted with 1 frame left) is recorded with 2 left. Left out there too, all its draws went to no
+     * target, or to one left set (an effect on the finished picture), and what was shown was that buffer's old picture:
+     * 3 frames back, for one frame, at every rollback of 2 frames or more. */
+    if (grp == 1 && rb_fast == 2) return 0;
     if (lite_mask < 0) skip_flags();
     u64 lr = c->x[30];
     if (!(lite_mask & grp) || lr < MAIN_LOOP_LO || lr >= MAIN_LOOP_HI) return 0;
