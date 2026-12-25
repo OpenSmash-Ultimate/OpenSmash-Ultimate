@@ -367,7 +367,7 @@ static u32 parked_now(void *self) {
     return n;
 }
 
-#ifdef __linux__
+#ifndef __APPLE__
 /* for host.c's crash report (crash_state): a load under way, the last one's save */
 static volatile int load_on;
 static long long load_seq;
@@ -428,6 +428,8 @@ static int hold(void *self, u32 *n) {
         asleep_want = !(e && *e == '0');
         kernel_rb_resumed = rb_resumed_asleep;
         if (asleep_want) kernel_rb_presleep = rb_presleep;
+#endif
+#ifndef __APPLE__
         rt_crash_state_hook = crash_state;
 #endif
     }
@@ -3751,7 +3753,7 @@ void rb_load(Cpu *c, u64 frame) {
     rb_load_age(c, frame, 0);
 }
 
-#ifdef __linux__
+#ifndef __APPLE__
 /* host.c's crash report: how the rollback stood, and this thread in it. Numbers only, read as they are: no lock. */
 static void crash_state(char *b, size_t n, const void *kthread) {
     int k = snprintf(b, n, "rollback: %lld saves and %lld loads done, the last load of save %lld, begun %.1f ms ago; hold %ld %s%s; ", saves, loads,
@@ -3760,8 +3762,12 @@ static void crash_state(char *b, size_t n, const void *kthread) {
     for (LONG i = 0, m = rec_count(); i < m; i++) {
         const RbThread *t = recs[i];
         if (rec_gone[i] || t->kthread != kthread) continue;
+#ifdef __linux__
         snprintf(b + k, n - (size_t)k, "this thread: in_park %d, in_sleep %d, resumed %d, last parked at sp %#llx, last slept at sp %#llx",
                  t->in_park, t->in_sleep, t->resumed, (unsigned long long)t->now.Rsp, (unsigned long long)t->pre.Rsp);
+#else
+        snprintf(b + k, n - (size_t)k, "this thread: in_park %d, last parked at sp %#llx", t->in_park, (unsigned long long)t->now.Rsp);
+#endif
         return;
     }
     snprintf(b + k, n - (size_t)k, "this thread has no record (it never parked)");

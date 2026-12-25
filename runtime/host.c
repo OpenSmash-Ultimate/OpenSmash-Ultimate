@@ -1208,7 +1208,10 @@ void rt_backtrace_thread(HANDLE thread, int max_frames) {
  * The report is written by a thread of its own, the faulting one only waits: its stack may be
  * what ran out - and after a stack overflow, too little of it is left for writing a report (on
  * the graphics driver's threads, whose stacks are 64 KB, there is no room to keep for one). */
-static struct { HANDLE go; EXCEPTION_POINTERS *e; DWORD tid; } fault;
+static struct { HANDLE go; EXCEPTION_POINTERS *e; DWORD tid; Cpu *cpu; } fault;   /* cpu: the faulting thread's guest registers; NULL: not a thread of the game's */
+extern __thread Cpu *rt_thread_cpu;   /* kernel.c */
+Cpu *rt_fiber_cpu(void);              /* hle_fiber.c */
+void (*rt_crash_state_hook)(char *b, size_t n, const void *kthread);   /* hle_rb_state.c, once there is a savestate: how the rollback stood */
 
 int kernel_fault_report(void (*line)(const char *), u64 g);    /* (kernel.c) */
 void kernel_thread_states(void (*line)(const char *text));     /* (kernel.c) */
@@ -1302,6 +1305,17 @@ static _Noreturn void crash_report(EXCEPTION_POINTERS *e, DWORD tid) {
     }
     gfx_report_compiles(out_line);   /* (a fault in the driver's shader compiler names the program) */
     print_frames(frames, nframes, 1);   /* from the faulting frame (taken above) */
+    if (rt_crash_state_hook) {
+        char state[512] = "";
+        rt_probing = 1;
+        __try {
+            rt_crash_state_hook(state, sizeof state, fault.cpu ? fault.cpu->thread : NULL);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            state[0] = 0;
+        }
+        rt_probing = 0;
+        if (state[0]) out("%s\n", state);
+    }
     if (fault_addr) {   /* (the other threads too: who else was at work on that memory) */
         out("\nGuest threads:\n");
         kernel_thread_states(out_line);
@@ -1344,6 +1358,8 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
     }
     fault.e = e;
     fault.tid = GetCurrentThreadId();
+    fault.cpu = rt_fiber_cpu();
+    if (!fault.cpu) fault.cpu = rt_thread_cpu;
     if (fault.go && SetEvent(fault.go)) for (;;) Sleep(INFINITE);   /* (the reporter ends the process) */
     crash_report(e, fault.tid);
 }

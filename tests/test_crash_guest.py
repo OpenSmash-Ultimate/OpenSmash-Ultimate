@@ -66,5 +66,14 @@ class GuestReportTests(unittest.TestCase):
         self.assertIn('rt_crash_state_hook = crash_state;', state)
 
 
+class WindowsReportTests(unittest.TestCase):
+    def test_how_the_rollback_stood(self):
+        host = (ROOT / 'runtime' / 'host.c').read_text(encoding='utf-8')
+        report = host[host.index('static _Noreturn void crash_report('):host.index('static DWORD WINAPI crash_reporter(')]
+        self.assertLess(report.index('print_frames(frames, nframes, 1)'), report.index('rt_crash_state_hook(state'))
+        fault = host[host.index('static LONG WINAPI on_fault('):]
+        self.assertLess(fault.index('fault.cpu = rt_fiber_cpu()'), fault.index('SetEvent(fault.go)'))   # (asked on the faulting thread, before the reporter goes)
+
+
 if __name__ == '__main__':
     unittest.main()

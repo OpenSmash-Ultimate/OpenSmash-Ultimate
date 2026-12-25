@@ -265,7 +265,7 @@ static __declspec(noinline) void arrived(void) {
     ReleaseSRWLockExclusive(&lock);
 }
 
-#ifdef __linux__
+#ifndef __APPLE__
 /* (a crash report, host.c) the guest registers of the fiber this thread is on; NULL: on none */
 Cpu *rt_fiber_cpu(void) {
     Fib *f = IsThreadAFiber() ? GetFiberData() : NULL;
