@@ -29,7 +29,7 @@ def build(folder, fiber_c=None):
                '/Fo' + os.path.join(folder, 'fibertest.obj'), '/link', *cc.LINK_OPTIONS]
     else:
         layer = ['runtime/linux/win32.c']   # (the platform layer)
-        layer += ['runtime/macos/memory.c', 'runtime/macos/platform.c'] if sys.platform == 'darwin' else ['-lpthread']
+        layer += ['runtime/macos/memory.c', 'runtime/macos/platform.c', 'runtime/macos/fiber.c', 'runtime/macos/fiber_arm64.S'] if sys.platform == 'darwin' else ['-lpthread']
         cmd = ['clang', '-O1', '-w', '-I', 'runtime/macos/include', '-I', 'runtime/linux/include', '-I', 'runtime', *other, src, *layer, '-o', exe]
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
