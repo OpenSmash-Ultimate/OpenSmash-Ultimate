@@ -179,7 +179,7 @@ static int prewarm_ready(struct Compiler *me, Prewarm *p, id<MTLLibrary> *lib, i
 
 /* (lib and fn of a program the archives have: under one of these, not warm_lock, as a compile is long) */
 static SRWLOCK *warm_text_lock(const struct Prewarm *p) {
-    static SRWLOCK locks[64];   /* (SRWLOCK_INIT is zeros) */
+    static SRWLOCK locks[64] = {[0 ... 63] = SRWLOCK_INIT};   /* (not zeros on macOS: such a lock is never taken, and keeps nobody out) */
     return &locks[((uintptr_t)p / sizeof *p) % 64];
 }
 /* (on a compiler thread) a program the archives have (its state is PW_READY), made from its text after all: a pipeline is asked for
