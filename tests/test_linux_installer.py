@@ -787,6 +787,9 @@ class CheckToolsTests(unittest.TestCase):
 class GenerateOnlyTests(unittest.TestCase):
     def test_no_compile_no_link(self):
         """recomp.py all --generate-only: every module's C, stamped; nothing compiled or linked."""
+        own = unittest.mock.patch.dict(os.environ)   # (build_all sets SSBU_OCC=0 for its own run; left behind, it changed test_mac_build)
+        own.start()
+        self.addCleanup(own.stop)
         g = runpy.run_path(str(ROOT / 'tools/recomp.py'), run_name='recomp_generate')['build_all'].__globals__
         done = []
         with tempfile.TemporaryDirectory() as tmp:
