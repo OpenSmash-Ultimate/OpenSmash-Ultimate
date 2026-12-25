@@ -19,6 +19,8 @@ import unittest.mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools' / 'linux'))
 import install_linux as il  # noqa: E402
+sys.path.insert(0, str(ROOT / 'tests'))
+from own_toolchain import toolchain_of  # noqa: E402
 
 
 class UpdateTests(unittest.TestCase):
@@ -483,13 +485,10 @@ class PartsTests(unittest.TestCase):
 class ToolchainTests(unittest.TestCase):
     def test_pick_llvm_bin(self):
         # (loading it looks for a compiler, and stops without one: this test only asks how it chooses)
-        with unittest.mock.patch.dict(os.environ, {'SSBU_LLVM_BIN': os.environ.get('SSBU_LLVM_BIN') or '/nowhere'}):
-            before = sys.modules.pop('toolchain', None)
+        # (toolchain_of: another test may have left tools/mac first on sys.path, whose toolchain.py knows nothing of this)
+        with unittest.mock.patch.dict(os.environ, {'SSBU_LLVM_BIN': os.environ.get('SSBU_LLVM_BIN') or '/nowhere'}), \
+                toolchain_of('linux'):
             import toolchain
-        if before is None:
-            del sys.modules['toolchain']
-        else:
-            sys.modules['toolchain'] = before
         have = {('/usr/lib/llvm-18/bin', t) for t in toolchain.LLVM_TOOLS} | \
                {('/usr/lib/llvm-21/bin', 'clang'), ('/usr/bin', 'clang'), ('/usr/bin', 'ld.lld'), ('/usr/bin', 'llvm-ar'), ('/usr/bin', 'llvm-nm')}
         dirs = sorted(['/usr/lib/llvm-18/bin', '/usr/lib/llvm-21/bin', '/usr/lib/llvm-9/bin'], key=toolchain.llvm_version, reverse=True)
@@ -856,6 +855,17 @@ def find_bash():
 BASH = find_bash()
 
 
+def bash_major():
+    try:
+        return int(subprocess.run([BASH, '-c', 'echo $BASH_VERSINFO'], capture_output=True, text=True, timeout=30).stdout)
+    except (OSError, TypeError, ValueError, subprocess.TimeoutExpired):
+        return 0
+
+
+# (scripts/common.sh's go_online compares with ${x,,}. Every Linux the game runs on has bash 4 or newer; macOS has 3.2, and launchers of its own)
+needs_bash_4 = unittest.skipUnless(bash_major() >= 4, "the Linux launcher's online part needs bash 4 or newer")
+
+
 @unittest.skipUnless(BASH, 'needs bash')
 class LauncherTests(unittest.TestCase):
     """The launchers of a folder built on Linux (play-ssbu.sh and the rest) run the package's
@@ -901,11 +911,13 @@ class LauncherTests(unittest.TestCase):
         self.assertIn('Win Smash |', game[0])   # (started from the folder above launchers/)
         self.assertTrue((self.top / 'build' / 'play.log').exists())
 
+    @needs_bash_4
     def test_online_off_plays_offline(self):
         r = self.run_launcher('play-ssbu.sh')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('Playing offline (no lobby in online_server.txt).', r.stdout)
 
+    @needs_bash_4
     def test_online_files_in_config_folder(self):
         """Once the game has made config/ (runtime/config_folder.h: its version.ini), online_name.txt is read
         there; online_server.txt stays the port's own until there is one there."""

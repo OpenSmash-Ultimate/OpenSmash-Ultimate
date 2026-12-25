@@ -32,6 +32,7 @@ typedef void *HANDLE; typedef unsigned DWORD; typedef struct { DWORD Offset, Off
 #define _strnicmp strncasecmp
 #define CreateFileA(path, ...) ((HANDLE)(long)open(path, O_RDONLY))
 #define CloseHandle(h) close((int)(long)(h))
+typedef unsigned long long ULONGLONG; static ULONGLONG GetTickCount64(void) { return 0; }
 static int ReadFile(HANDLE h, void *p, DWORD n, DWORD *got, OVERLAPPED *o) {
     long r = pread((int)(long)h, p, n, (off_t)((unsigned long)o->OffsetHigh << 32 | o->Offset));
     *got = r > 0 ? (DWORD)r : 0;
