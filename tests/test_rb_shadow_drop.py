@@ -79,6 +79,7 @@ static void sm_opening(u64 a) { opens[a >> 9]++; }
 static void kmap(u64 (*g)[2], u32 *n) { g[0][0] = area; g[0][1] = (u64)N << CH_SHIFT; *n = 1; }
 static int base_cmp(const void *a, const void *b) { (void)a; (void)b; return 0; }
 static u64 watch_rb_take(u64 lo, u64 hi) { (void)lo; (void)hi; return 77; }
+static void upper_note(EXCEPTION_POINTERS *e) { (void)e; }   /* (the split log's count: not looked at here) */
 static int lazy_on(void) { return 1; }
 static int sm_alloc(void) { return 1; }
 static int sm_want = 1, lazy1_want = 1, lazy1_vp_calls;
