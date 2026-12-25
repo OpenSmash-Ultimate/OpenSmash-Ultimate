@@ -40,6 +40,11 @@ i64 gpu_queue_done_qpc(u64 mark);                           /* QPC timestamp whe
 void gpu_queue_wait(u64 mark);                            /* until that many have run */
 u64 gpu_queue_draws(u64 mark);                            /* (SSBU_SEQ) draw calls run once they had */
 void gpu_queue_drain(void);                               /* until everything queued has run */
+/* The submission the GPU thread runs now, as it was queued: the fight's frame (0: no rollback build), the rollbacks so far (-1:
+ * none counted), the frames since the last one's load, the catch-up's frames left with it (rb_fast: 0 a frame of its own, 1
+ * the catch-up's last, shown), and the draws before it. (gpu_vk.c, odd_target_note) */
+typedef struct GpuJobNow { long long frame, rollbacks, since; int again; u64 draws; } GpuJobNow;
+extern GpuJobNow gpu_job_now;
 /* (rollback, hle_rb_state.c) The guest memory the GPU thread writes (semaphores, inline and copy-engine uploads,
  * constant buffer loads, the renderer's write-backs): pages, logged as runs, a run published once its writes are
  * done. A save copies memory while the GPU thread still runs what was queued before it, then waits for that and

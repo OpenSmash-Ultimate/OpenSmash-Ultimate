@@ -8047,6 +8047,35 @@ static void vk_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed
     InterlockedAdd64((volatile LONG64 *)&vk_ns_draw, (LONG64)(rt_clock_ns() - t0));
 }
 static volatile DWORD draw_thread;   /* (the thread drawing: its run time in the status lines) */
+/* An effect (the blending only effects have) drawn into an sRGB picture without depth: seen at three moments of 17 online
+ * matches on Linux, several effects at once, and on no Mac. The effects' own picture is 10 bits a colour, with depth: were they
+ * drawn into another one, and was a rollback near? A line for each such draw, 20 a match; what is drawn stays as it was. */
+static __attribute__((noinline)) void odd_target_note(const Surface *t, const PipeKey *k, u64 vs, u64 ps) {
+    static u64 last_picture;
+    static long long last_frame;
+    static int lines;
+    extern u64 gpu_stat_draws;   /* (gpu.c) */
+    const GpuJobNow *j = &gpu_job_now;
+    if (j->frame < last_frame || gfx_stat_presented - last_picture > 7200) lines = 0;   /* (another match: its frames start again; or two minutes without one) */
+    last_frame = j->frame; last_picture = gfx_stat_presented;
+    if (lines >= 20) return;
+    lines++;
+    const Surface *own = NULL, *z = NULL;   /* (the effects' picture, and the depth picture, last asked for) */
+    for (u32 i = 0; i < nsurfaces; i++) {
+        const Surface *s = &surfaces[i];
+        if (!s->image) continue;
+        if (s->depth) { if (!z || s->used > z->used) z = s; }
+        else if (s->view == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && (!own || s->used > own->used)) own = s;
+    }
+    fprintf(stderr, "[vulkan] effect into a picture without depth: vs %016llx ps %016llx into %ux%u at %#llx; the effects' last picture %ux%u at %#llx (%llu targets ago), "
+            "depth %ux%u at %#llx (%llu ago); picture %llu, fight frame %lld, %s, %lld frames since the load of rollback %lld; draw %llu of its submission, %s\n",
+            (unsigned long long)vs, (unsigned long long)ps, t->width, t->height, (unsigned long long)t->guest,
+            own ? own->width : 0, own ? own->height : 0, own ? (unsigned long long)own->guest : 0ull, own ? (unsigned long long)(tick - own->used) : 0ull,
+            z ? z->width : 0, z ? z->height : 0, z ? (unsigned long long)z->guest : 0ull, z ? (unsigned long long)(tick - z->used) : 0ull,
+            (unsigned long long)gfx_stat_presented, j->frame, j->again == 0 ? "a frame of its own" : j->again == 1 ? "a rollback's last frame run again" : "a frame run again",
+            j->since, j->rollbacks, (unsigned long long)(gpu_stat_draws - j->draws),
+            !rp.active ? "no target open before it" : rp.ncolor == k->ncolor && !rp.depth && rp.color[0] == t->att ? "the draw before it had the same target" : "the target just changed");
+}
 static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
     enter();
     if (!draw_thread) draw_thread = GetCurrentThreadId();
@@ -8211,6 +8240,10 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
                 if (j != 4 && dual_source((VkBlendFactor)bl[j]))
                     bl[j] = bl[j] == VK_BLEND_FACTOR_SRC1_COLOR || bl[j] == VK_BLEND_FACTOR_SRC1_ALPHA ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
     }
+
+    if (key.depth == VK_FORMAT_UNDEFINED && ncolor == 1 && key.color[0] == VK_FORMAT_R8G8B8A8_SRGB && key.blend[0][0] &&
+        key.blend[0][5] == VK_BLEND_FACTOR_ZERO && key.blend[0][6] == VK_BLEND_FACTOR_DST_ALPHA)
+        odd_target_note(rts[0], &key, vs->hash, ps ? ps->hash : 0);
 
     /* (draws after one another mostly have the same state: the last one's pipeline without the lookup) */
     VkPipeline pipe = draw_last_pipe && memo_on() && !memcmp(&draw_last_key, &key, sizeof key) ? draw_last_pipe : get_pipeline(&key, vs, ps);
