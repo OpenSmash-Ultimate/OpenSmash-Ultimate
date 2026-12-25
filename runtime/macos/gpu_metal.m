@@ -4089,6 +4089,7 @@ static void save_sampled(void) {
  * SSBU_CAPTURE_WINDOW too, the window's picture as well, as fitted into it (window_N.bmp, saved
  * by gfx_present once it is drawn: capture_window names it). */
 static char capture_window[1100];
+extern volatile long long test_fight_frame;
 static void capture(void) {
     static const char *dir;
     static int checked, count;
@@ -4100,7 +4101,22 @@ static void capture(void) {
         if (getenv("SSBU_CAPTURE_MAX")) most = atoi(getenv("SSBU_CAPTURE_MAX"));
         if (getenv("SSBU_CAPTURE_EVERY")) every = (u64)(atof(getenv("SSBU_CAPTURE_EVERY")) * 1e9);
     }
-    if (!dir || count >= most || rt_now_ns() - last < every) return;
+    /* SSBU_CAPTURE_AT=<fight frame>,...: one at each of these frames of a test fight, as gpu_d3d11.c has it */
+    static long long at[32];
+    static int nat = -1, next_at;
+    if (nat < 0) {
+        nat = 0;
+        for (const char *e = getenv("SSBU_CAPTURE_AT"); e && *e && nat < 32;) {
+            at[nat++] = atoll(e);
+            e = strchr(e, ',');
+            if (e) e++;
+        }
+    }
+    if (nat > 0) {
+        if (!dir || next_at >= nat || !test_fight_frame || test_fight_frame < at[next_at]) return;
+        while (next_at < nat && at[next_at] <= test_fight_frame) next_at++;
+        fprintf(stderr, "[capture] frame_%03d.bmp at fight frame %lld\n", count, test_fight_frame);
+    } else if (!dir || count >= most || rt_now_ns() - last < every) return;
     last = rt_now_ns();
     char path[1024];
     snprintf(path, sizeof path, "%s/frame_%03d.bmp", dir, count);

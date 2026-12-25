@@ -58,6 +58,7 @@
 /* ---- what the rest of the runtime gives the renderer, here --------------------------------- */
 const char *rt_data_dir;
 u64 gpu_stat_batches;
+volatile long long test_fight_frame;
 static CAMetalLayer *test_layer;
 static int verbose;
 
