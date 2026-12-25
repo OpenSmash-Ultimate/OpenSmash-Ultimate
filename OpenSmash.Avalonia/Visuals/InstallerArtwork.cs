@@ -104,7 +104,7 @@ public sealed partial class ClassicSurface
             if (Project?.Platform != OpenSmash.Core.DesktopPlatform.MacOS)
             {
                 PaintOption(g, "opt:firewall", (Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows ? "Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)" : "Allow the game through the system firewall (asks for authorization when needed for hosting rooms)"), _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
-                PaintOption(g, "opt:shaders", "After the build, prepare the shaders in this window (you pick low, medium, or high; stops the first-time stutter)", _optShaders, rx, oy, rightW, oh, "Stops the first-time stutter of effects. Progress shows in this window."); oy += oh + 4 * s;
+                oy += 8 * s;
             }
             else   // (nothing to choose: macOS asks about the firewall itself, and its build prepares the shaders)
             {
@@ -116,6 +116,12 @@ public sealed partial class ClassicSurface
                 ArtworkTheme.DrawWrapped(g, Project?.Platform == OpenSmash.Core.DesktopPlatform.MacOS ? "Then the game is built, which takes a few minutes, more on an older Mac. If it stops, run it again: it carries on where it stopped."
                     : "Then the game is built, which takes 30 minutes to a few hours. If it stops, run it again: it carries on where it stopped.", f, ArtworkTheme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
             oy += 54 * s;
+            if (Project?.Platform != OpenSmash.Core.DesktopPlatform.MacOS)
+            {
+                using (var f = ArtworkTheme.Body(12.5f * s))
+                    ArtworkTheme.DrawWrapped(g, "The shaders are prepared after the build, before the first start: Play opens when they are done.", f, ArtworkTheme.Muted, rx + 16 * s, oy - 6 * s, rightW - 32 * s, 46 * s);
+                oy += 48 * s;
+            }
             using (var pen = new Pen(ArtworkTheme.Line, Math.Max(1, s)))
                 g.DrawLine(pen, rx + 16 * s, oy, rx + rightW - 16 * s, oy);
             oy += 10 * s;
@@ -144,6 +150,9 @@ public sealed partial class ClassicSurface
             ax = ActionButton(g, "act:install", label, ax, ay, primary: true);
             ax = ActionButton(g, "act:logs", "OPEN LOGS", ax, ay, false);
             if (Installed) ActionButton(g, "act:home", "BACK", ax, ay, false);
+            if (_unconfirmed)
+                using (var f = ArtworkTheme.Body(11.5f * s))
+                    ArtworkTheme.DrawWrapped(g, OpenSmash.Core.UnconfirmedFiles.Text, f, ArtworkTheme.Warn, left, ay + 50 * s, right - left, 46 * s);
         }
 
         float PaintPathRow(Graphics g, string id, string title, string hint, string path, string status, bool? ok, float x, float y, float w)
@@ -202,6 +211,10 @@ public sealed partial class ClassicSurface
             Hit(id, x, y, w, h);
             _tips[id] = tip;
         }
+        // the setup stopped at the player's own files (the folder without the game, without its update, with another game's files ...):
+        // what is wrong is said large, and the button is the one that leads back to the folders
+        internal bool StoppedAtFiles => !_running && !_succeeded && _jobKind == "install" && _steps.Any(x => x.State == "fail" && x.Title.Contains("game files", StringComparison.OrdinalIgnoreCase));
+
 
         void PaintBuild(Graphics g, int W, int H)
         {
@@ -213,7 +226,7 @@ public sealed partial class ClassicSurface
                 ? (_jobKind == "bootstrap" ? "GETTING READY" : _jobKind == "update" ? "UPDATING" : _jobDry ? "DRY RUN" : "BUILDING THE GAME")
                 : _succeeded
                     ? (_jobKind == "install" && !_jobDry ? "READY TO PLAY" : what + " FINISHED")
-                    : what + " STOPPED";
+                    : StoppedAtFiles ? "CHECK YOUR GAME FILES" : what + " STOPPED";
             string sub = _running
                 ? (_jobKind == "bootstrap" ? "Setting up a private Python for the installer (one time, about 100 MB). Nothing is installed system-wide."
                    : _jobKind == "update" ? "Getting the latest version of OpenSmash."
@@ -313,7 +326,13 @@ public sealed partial class ClassicSurface
             float logLabelY = 262 * s;
             if (failed)
             {
-                float ey = 258 * s, eh = 104 * s;
+                // (as in the Windows launcher's window: the error's own line can be long, and the log then starts lower)
+                string why = _errMsg.Trim();
+                if (why.StartsWith("ERROR: ", StringComparison.Ordinal)) why = why[7..];
+                float msgH = 34 * s, size = (StoppedAtFiles ? 17 : 13) * s;
+                using (var f = ArtworkTheme.Body(size, true))
+                    msgH = Math.Clamp((float)Math.Ceiling(g.MeasureString(OpenSmash.Launcher.UiLocale.Text(why), f, (int)(rw - 40 * s)).Height) + 2 * s, msgH, 130 * s);
+                float ey = 258 * s, eh = 70 * s + msgH;
                 ArtworkTheme.Card(g, rx, ey, rw, eh, 10 * s, s);
                 using (var p = ArtworkTheme.CutCorner(rx, ey, rw, eh, 16 * s))
                 using (var pen = new Pen(Color.FromArgb(170, 255, 100, 100), Math.Max(1, s)))
@@ -321,11 +340,11 @@ public sealed partial class ClassicSurface
                 using (var b = new SolidBrush(ArtworkTheme.Bad)) g.FillRectangle(b, rx + 1, ey + 1, 3 * s, eh - 2);
                 using (var f = ArtworkTheme.Display(17 * s))
                     ArtworkTheme.DrawText(g, "WHAT STOPPED IT", f, ArtworkTheme.Bad, rx + 20 * s, ey + 10 * s, rw - 40 * s, 22 * s);
-                using (var f = ArtworkTheme.Body(13 * s, true))
-                    ArtworkTheme.DrawWrapped(g, _errMsg, f, ArtworkTheme.Text, rx + 20 * s, ey + 36 * s, rw - 40 * s, 34 * s);
+                using (var f = ArtworkTheme.Body(size, true))
+                    ArtworkTheme.DrawWrapped(g, why, f, ArtworkTheme.Text, rx + 20 * s, ey + 36 * s, rw - 40 * s, msgH);
                 using (var f = ArtworkTheme.Body(12.5f * s))
-                    ArtworkTheme.DrawWrapped(g, _errHint, f, ArtworkTheme.Muted, rx + 20 * s, ey + 70 * s, rw - 40 * s, 30 * s);
-                logLabelY = 374 * s;
+                    ArtworkTheme.DrawWrapped(g, _errHint, f, ArtworkTheme.Muted, rx + 20 * s, ey + 36 * s + msgH, rw - 40 * s, 30 * s);
+                logLabelY = ey + eh + 12 * s;
             }
 
             // Log
@@ -363,8 +382,11 @@ public sealed partial class ClassicSurface
             }
             else
             {
-                ax = ActionButton(g, "act:resume", _jobKind == "install" ? "RESUME" : "RETRY", ax, ay, true);
-                if (_jobKind != "bootstrap") ax = ActionButton(g, "act:back", "BACK TO FILES", ax, ay, false);
+                // (with the same files it stops again: the folders come first, then Resume)
+                bool files = StoppedAtFiles;
+                if (files) ax = ActionButton(g, "act:back", "CHOOSE A FOLDER", ax, ay, true);
+                ax = ActionButton(g, "act:resume", _jobKind == "install" ? "RESUME" : "RETRY", ax, ay, !files);
+                if (!files && _jobKind != "bootstrap") ax = ActionButton(g, "act:back", "BACK TO FILES", ax, ay, false);
                 if (_errAction == "msvc") ax = ActionButton(g, "act:msvc", "INSTALL BUILD TOOLS", ax, ay, false);
                 ActionButton(g, "act:logs", "OPEN LOGS", ax, ay, false);
             }

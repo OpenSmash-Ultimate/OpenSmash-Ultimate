@@ -255,12 +255,15 @@ def main():
     if not newer(pack, [cfg]) or not newer(S.compute_pack(pack), [cfg]):   # (there: a run was stopped; each is written whole or not at all)
         compute = {}
         programs, unread = S.find_programs(A.Arc(cfg), [], modules=S.module_images(a.tree), cfg=cfg, compute=compute)
+        # (a run killed at any point here leaves no pair that the next one takes for whole: the second pack is there last)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(S.compute_pack(pack))
         S.write_pack(programs, pack)
-        S.write_compute_pack(compute, S.compute_pack(pack) + ".tmp")
-        os.replace(S.compute_pack(pack) + ".tmp", S.compute_pack(pack))
         if unread:                                      # (what can be made is made, and the next setup looks again)
             mark = 0
             os.utime(pack, (0, 0))
+        S.write_compute_pack(compute, S.compute_pack(pack) + ".tmp")
+        os.replace(S.compute_pack(pack) + ".tmp", S.compute_pack(pack))
         print(f"{len(programs)} programs in the game's files, {unread} files could not be read, {time.time() - t0:.1f} s", flush=True)
     keys = listed()
     t1 = time.time()

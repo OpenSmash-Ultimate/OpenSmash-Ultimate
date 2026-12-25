@@ -369,6 +369,19 @@ class LauncherFetch(unittest.TestCase):
         self.assertFalse(os.path.exists(other))
         self.assertFalse(os.path.exists(half))
 
+    def test_part_on_a_full_disk(self):
+        """The part can't be kept: what stopped the download is still the error said, and no half part is left."""
+        logs, sha = [], "1" * 64
+
+        def get(url, log, data):
+            data += b"y" * (2 << 20)
+            raise lf.Error("the line")
+        with mock.patch.object(lf.os, "replace", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaisesRegex(lf.Error, "the line"):
+                lf.kept("https://github.com/x", self.root, sha, logs.append, get)
+        self.assertIn("No space left on device", logs[-1])
+        self.assertEqual(os.listdir(os.path.join(self.root, "build", "cache")), [])
+
     def test_release_without_this_platform(self):
         get, _ = self.release(MAC, key="macos-arm64", name="OpenSmash-macos-arm64.tar.gz")
         with self.assertRaises(lf.Error):

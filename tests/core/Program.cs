@@ -400,7 +400,7 @@ static class Program
             Put("dump/modules/arcropolis.reloc.bin");
             Put("dump/modules/romfs.cfg", "layered\n" + Path.Combine(root, "dump", "modules", "romfs.layers") + "\n" + xci + "\n" + Path.Combine(root, "dump", "modules", "romfs_patch.bin") + "\n");
             Put("dump/skyline/plugins.txt", "arcropolis\n");
-            Put("dump/shadercache/complete.txt", "version 10\nspirv g1\n");
+            Put("dump/shadercache/prepared.json", "{\"state\": \"ready\"}\n");
             Put("build/ssbu.exe", "MZ");
             Put("build/ssbu_glslang.dll", "MZ");
             var bad = FileCheck.Check(root);
@@ -448,13 +448,25 @@ static class Program
             File.Move(xci + ".moved", xci);
             var fake = new[] { new FileProblem { Area = "x", What = "y", Path = Path.GetRelativePath(root, xci), Repair = FileRepair.Build, Remove = true } };
             Check(FileCheck.RemoveBroken(root, fake) == 0 && File.Exists(xci), "file check: a file outside dump is never removed");
+            // blocks an update left unconfirmed: no problem of the check's, told once for each list
+            string open = "dump/modules/romfs.unverified.txt";
+            Check(UnconfirmedFiles.Count(root) == 0 && !UnconfirmedFiles.SayNow(root) && UnconfirmedFiles.Count(null) == 0 && !UnconfirmedFiles.SayNow(null), "unconfirmed files: none without a list");
+            Put(open, "# 16 KB blocks ...\n# 0 blocks, 0 inside files the game loads\n");
+            Check(UnconfirmedFiles.Count(root) == 0 && !UnconfirmedFiles.SayNow(root), "unconfirmed files: a list of none");
+            Put(open, "# 16 KB blocks ...\n# 2 blocks, 1 inside files the game loads\n613780 0x257650000\n  loaded file data.arc+0x100\n9 0x24000\n  listed no file: padding between files\n");
+            Check(UnconfirmedFiles.Count(root) == 2 && FileCheck.Check(root).Count == 0, "unconfirmed files: counted by their lines, and the install is whole");
+            Check(UnconfirmedFiles.SayNow(root) && !UnconfirmedFiles.SayNow(root) && UnconfirmedFiles.Count(root) == 2, "unconfirmed files: told once");
+            Put(open, "613780 0x257650000\n");
+            Check(UnconfirmedFiles.SayNow(root) && !UnconfirmedFiles.SayNow(root), "unconfirmed files: another list is told again");
+            File.Delete(Path.Combine(root, open));
+            Check(!UnconfirmedFiles.SayNow(root), "unconfirmed files: gone once the data is confirmed");
             // the build, a plugin, the shaders
             File.Delete(Path.Combine(root, "build", "ssbu.exe"));
             bad = FileCheck.Check(root);
             Check(bad.Count == 1 && bad[0].Area == "Build" && bad[0].Repair == FileRepair.Build, "file check: no game program built: " + FileCheck.Report(bad));
             Put("build/ssbu.exe", "MZ");
             File.Delete(Path.Combine(root, "dump", "modules", "arcropolis.reloc.bin"));
-            File.Delete(Path.Combine(root, "dump", "shadercache", "complete.txt"));
+            File.Delete(Path.Combine(root, "dump", "shadercache", "prepared.json"));
             bad = FileCheck.Check(root);
             Check(bad.Any(p => p.Repair == FileRepair.Plugins) && bad.Any(p => p.Repair == FileRepair.Shaders), "file check: a plugin not built in, shaders not prepared: " + FileCheck.Report(bad));
             Check(FileCheck.Repairs(bad).SequenceEqual(new[] { FileRepair.Build, FileRepair.Plugins, FileRepair.Shaders }), "file check: the repairs in their order");
@@ -1340,6 +1352,102 @@ static class Program
             Check(GameSource.Fits(inst, xci, small).Contains("smaller"), "game source: a file cut short is refused");
             Check(GameSource.Fits(inst, xci, Path.Combine(mods, "romfs.layers")) != "", "game source: one of the install's own files is refused");
             Check(GameSource.Fits(inst, xci, to) == "", "game source: the moved file fits: " + GameSource.Fits(inst, xci, to));
+            // (what the game would take for its data: each cfg's image, by the lines romfs.crypt has of the file the cfg names (one place by the game's
+            // rule: either slash, either case), one decryption for each line; a file that is not there is refused)
+            string Place(string p) => p.Replace('/', '\\').ToLowerInvariant();
+            bool Reads(string cfg)
+            {
+                if (!File.Exists(Path.Combine(mods, cfg))) return true;
+                var l = File.ReadAllLines(Path.Combine(mods, cfg));
+                string named = l[0] == "layered" ? l[2] : l[0];
+                if (!File.Exists(named)) return true;
+                var head = File.ReadAllBytes(named).AsSpan((int)image, 16).ToArray();
+                foreach (var c in File.ReadAllLines(Path.Combine(mods, "romfs.crypt")).Select(x => x.Split('\t')).Where(x => Place(x[0]) == Place(named)))
+                {
+                    using var aes = System.Security.Cryptography.Aes.Create();
+                    aes.Key = Convert.FromHexString(c[4]);
+                    var at = new byte[16]; Convert.FromHexString(c[5]).CopyTo(at, 0);
+                    ulong b = (ulong)(image - long.Parse(c[3])) >> 4;
+                    for (int i = 0; i < 8; i++) at[8 + i] = (byte)(b >> (56 - 8 * i));
+                    var ks = aes.EncryptEcb(at, System.Security.Cryptography.PaddingMode.None);
+                    for (int i = 0; i < 16; i++) head[i] ^= ks[i];   // (twice, were there two lines: wrong again)
+                }
+                return BitConverter.ToUInt64(head, 0) == 0x50;
+            }
+            bool AllRead() => new[] { "romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg" }.All(Reads);
+            // (cut short at each of its writes: the file is asked for again, and the next time, from yet another place, ends the work)
+            var untouched = Directory.GetFiles(mods).ToDictionary(f => f, File.ReadAllBytes);
+            string vanilla = Path.Combine(mods, "romfs_vanilla.cfg"), to2 = Path.Combine(moved, "Again.xci"), builds = Path.Combine(inst, "dump", "build_folders.txt"), buildsWas = File.ReadAllText(builds);
+            var cfgs = new[] { "romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg" };
+            foreach (string cut in new[] { "romfs.crypt", "romfs_base.cfg", "romfs_vanilla.cfg", "romfs.cfg" })
+            {
+                bool CutShort()
+                {
+                    foreach (var f in untouched) File.WriteAllBytes(f.Key, f.Value);
+                    File.WriteAllText(vanilla, xci + "\n" + image + "\n");
+                    File.WriteAllText(builds, buildsWas);
+                    Directory.CreateDirectory(Path.Combine(mods, cut + ".tmp"));   // (its write fails)
+                    try { GameSource.Relink(inst, xci, to); return false; }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+                    finally { Directory.Delete(Path.Combine(mods, cut + ".tmp")); }
+                }
+                Check(CutShort() && File.ReadAllLines(Path.Combine(mods, "romfs.cfg"))[2] == xci && GameSource.Missing(inst).SequenceEqual(new[] { xci }), "game source: cut short at " + cut + ": asked for again");
+                Check(AllRead(), "game source: cut short at " + cut + ": no encrypted byte taken for the game's data");
+                if (cut == "romfs_vanilla.cfg")
+                {   // (the first place still there, the next pick another copy: both names are read right, none decrypted twice or not at all)
+                    File.Copy(to, to2);
+                    GameSource.Relink(inst, xci, to2);
+                    Check(AllRead() && GameSource.Missing(inst).Count == 0 && File.ReadAllLines(Path.Combine(mods, "romfs_base.cfg"))[0] == to
+                          && File.ReadAllLines(Path.Combine(mods, "romfs.crypt")).Length == 2, "game source: two copies of the game file, each with its lines");
+                    File.Delete(to2);
+                    foreach (var f in untouched) File.WriteAllBytes(f.Key, f.Value);
+                    File.WriteAllText(vanilla, xci + "\n" + image + "\n");
+                    File.WriteAllText(builds, buildsWas);
+                    Check(!File.Exists(xci) && GameSource.Missing(inst).SequenceEqual(new[] { xci }), "game source: back to the start of the case");
+                    GameSource.Relink(inst, xci, to);   // (whole, then the old lines put back: the last write, which takes them out, had failed)
+                    File.AppendAllText(Path.Combine(mods, "romfs.crypt"), File.ReadAllText(Path.Combine(mods, "romfs.crypt")).Replace(to + "\t", xci + "\t"));
+                    Check(AllRead() && GameSource.Missing(inst).Count == 0 && GameSource.Sources(inst).SequenceEqual(new[] { to }), "game source: the old lines left behind harm nothing");
+                    foreach (var f in untouched) File.WriteAllBytes(f.Key, f.Value);
+                    File.WriteAllText(vanilla, xci + "\n" + image + "\n");
+                    File.WriteAllText(builds, buildsWas);
+                }
+                // (the same place picked again, and once more: every line there once)
+                CutShort();
+                foreach (string again in new[] { "again", "once more" })
+                {
+                    GameSource.Relink(inst, xci, to);
+                    Check(AllRead() && GameSource.Missing(inst).Count == 0 && File.ReadAllLines(Path.Combine(mods, "romfs.crypt")).Length == 1
+                          && !cfgs.Any(n => File.ReadAllText(Path.Combine(mods, n)).Contains(xci)), "game source: cut short at " + cut + ": the same place " + again);
+                }
+                CutShort();
+                File.Move(to, to2);
+                Check(GameSource.Fits(inst, xci, to2) == "" && GameSource.Fits(inst, xci, otherXci).Contains("same game data"), "game source: cut short at " + cut + ": the file still told from another");
+                GameSource.Relink(inst, xci, to2);
+                Check(GameSource.Missing(inst).Count == 0 && GameSource.Sources(inst).SequenceEqual(new[] { to2 })
+                      && new[] { "romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg", "romfs.crypt" }.All(n => { string s = File.ReadAllText(Path.Combine(mods, n)); return s.Contains(to2) && !s.Contains(xci) && !s.Contains(to + "\n") && !s.Contains(to + "\t"); })
+                      && File.ReadAllLines(Path.Combine(mods, "romfs.crypt")).Length == 1 && AllRead(), "game source: cut short at " + cut + ": ended by the next");
+                File.Move(to2, to);
+                foreach (string f in Directory.GetFiles(mods)) File.Delete(f);
+                foreach (var f in untouched) File.WriteAllBytes(f.Key, f.Value);
+                File.WriteAllText(builds, buildsWas);
+            }
+            bool refused = false;
+            try { GameSource.Relink(inst, otherXci, to); } catch (IOException) { refused = true; }
+            Check(refused && untouched.All(f => File.ReadAllBytes(f.Key).SequenceEqual(f.Value)), "game source: a file the install does not read is not moved, and nothing is written");
+            // (one place written another way, with other slashes and other case, is one place to the game: never two lines for it)
+            foreach (string spelt in new[] { to.Replace('\\', '/'), to.ToUpperInvariant(), to.ToLowerInvariant().Replace('\\', '/') })
+            {
+                string crypt = Path.Combine(mods, "romfs.crypt"), first = File.ReadAllText(crypt);
+                File.AppendAllText(crypt, first.Replace(xci + "\t", spelt + "\t"));   // (left there by a move that was cut short)
+                GameSource.Relink(inst, xci, to);
+                Check(AllRead() && File.ReadAllLines(crypt).Length == 1 && File.ReadAllText(crypt).StartsWith(to + "\t"), "game source: the new place there already, written " + spelt);
+                File.WriteAllText(crypt, first.Replace(xci + "\t", spelt + "\t"));
+                Check(GameSource.Sources(inst).SequenceEqual(File.ReadAllLines(Path.Combine(mods, "romfs.cfg")).Skip(2).Take(1)), "game source: named as romfs.cfg has it, the name the game opens");
+                GameSource.Relink(inst, to, spelt);
+                Check(AllRead() && File.ReadAllLines(crypt).Length == 1 && GameSource.Sources(inst).SequenceEqual(new[] { Path.GetFullPath(spelt) }), "game source: moved to the same place, written " + spelt);
+                foreach (var f in untouched) File.WriteAllBytes(f.Key, f.Value);
+                File.WriteAllText(builds, buildsWas);
+            }
             GameSource.Relink(inst, xci, to);
             Check(GameSource.Missing(inst).Count == 0 && File.ReadAllText(Path.Combine(mods, "romfs.crypt")).StartsWith(to + "\t" + nca + "\t")
                   && File.ReadAllLines(Path.Combine(mods, "romfs_base.cfg")).SequenceEqual(new[] { to, image.ToString() })
@@ -1484,6 +1592,8 @@ static class Program
         FileChecks();
         BuildCommitChecks();
         CompleteSaveChecks.Run(Check);   // (0.6.0: the complete save, CompleteSaveChecks.cs)
+        ShaderGateChecks.Run(Check);   // (0.6.4: Play is shut until the shaders are prepared, ShaderGateChecks.cs)
+        ShaderContractChecks.Run(Check);
         HdrQueueChecks.Run(Check);   // (0.6.0: the HDR card's Quickplay line, HdrQueueChecks.cs)
 
         // (OPENSMASH_RESUME_AFTER_SWAP) a launcher started by the one it replaced in the middle of an Update goes on with it,

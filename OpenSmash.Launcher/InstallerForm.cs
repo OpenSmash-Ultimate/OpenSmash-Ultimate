@@ -33,6 +33,7 @@ namespace OpenSmash.Launcher
     {
         // True once an install finished and the game exe exists: Program then opens the launcher.
         public bool Installed { get; private set; }
+        bool _unconfirmed;   // (OpenSmash.Core UnconfirmedFiles: said under the buttons of the game files' page)
 
         readonly string _repo;
         readonly string _defaultBuild;
@@ -59,7 +60,7 @@ namespace OpenSmash.Launcher
 
         // Options
         bool _optShortcuts = true, _optUpdates = true, _optRuntime = true, _optFast, _optDry;
-        bool _optFirewall = true, _optShaders = true, _optLicense = true;
+        bool _optFirewall = true, _optLicense = true;
         string _gamePath = "", _keysPath = "", _fwPath = "", _onlineName = "";
         string _gameStatus = "Looking…", _keysStatus = "Looking…", _fwStatus = "Looking…";
         bool? _gameOk, _keysOk, _fwOk;
@@ -151,6 +152,7 @@ namespace OpenSmash.Launcher
             AddField("buildloc", "INSTALL TO", "ABOUT 8 GB", "Where the game's data and the build go: about 8 GB free while it installs, about 6 GB once it is done (Save disk space). Choose a folder on a drive with enough free space.");
             _f["buildloc"].Value = buildDir;
 
+            _unconfirmed = UnconfirmedFiles.Count(_repo) > 0;
             Text = Updater.WindowTitle("OpenSmash-Ultimate");
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
@@ -746,7 +748,7 @@ namespace OpenSmash.Launcher
             // that here, for the usual PC. After that, what changed: minutes, mostly the link.
             // one guess each: the build's own bar replaces it as soon as it has a time left)
             if (t.Contains("build the game")) return GameFolder.IsBuilt(_repo) ? 300 : 600;
-            if (t.Contains("shader")) return _optShaders ? 600 : 5;   // (none when not wanted)
+            if (t.Contains("shader")) return 600;
             if (t.Contains("compiler") || t.Contains("python package")) return 180;
             if (t.Contains("fighter")) return 120;
             if (t.Contains("font")) return 90;
@@ -1015,7 +1017,7 @@ namespace OpenSmash.Launcher
             cmd.Append(" -OnlineName '").Append(PsQuote(_onlineName.Trim())).Append("'");
             if (_optShortcuts) cmd.Append(" -Shortcut");
             if (_optFirewall) cmd.Append(" -Firewall");
-            if (_optShaders) cmd.Append(" -Shaders");
+            cmd.Append(" -Shaders");
             if (dry) cmd.Append(" -DryRun");
             if (!_optUpdates) cmd.Append(" -NoUpdate");
             if (_optLicense) cmd.Append(" -AcceptLicense");
@@ -1074,6 +1076,7 @@ namespace OpenSmash.Launcher
             _running = false;
             _jobEnd = DateTime.Now;
             bool ok = code == 0 && _doneOk != false && _errMsg == "";
+            string sent = "";   // (the error as it is sent)
             if (ok && _jobKind == "bootstrap")
             {
                 _py = ResolvePython();
@@ -1105,7 +1108,11 @@ namespace OpenSmash.Launcher
             {
                 foreach (var s in _steps.Where(s => s.State == "run")) SetStepState(s, "fail", null, "");
                 _failedBefore = _jobKind == "install";
-                if (_errMsg == "") _errMsg = UiLocale.Interpolate($"It stopped (code {code}). The log below says why.");
+                // the setup's own "ERROR: ..." line is what the player reads; "It stopped (code 1)" only when it said nothing
+                if (_errMsg == "" && !_stoppedByUser) _errMsg = LauncherForm.StepError(LogTail()) ?? "";
+                bool unsaid = _errMsg == "";
+                if (unsaid) _errMsg = UiLocale.Interpolate($"It stopped (code {code}). The log below says why.");
+                sent = unsaid ? $"It stopped (code {code}). The log below says why." : _errMsg;   // (what is sent is not in the player's language)
                 if (_errHint == "")
                     _errHint = _jobKind == "install"
                         ? "Fix the problem, then press Resume: finished steps are not repeated."
@@ -1120,12 +1127,14 @@ namespace OpenSmash.Launcher
                 Log(UiLocale.Text("Full log: ") + Path.GetFullPath(_logFile));
                 _errHint += " " + UiLocale.Text("Full log: ") + Path.GetFullPath(_logFile);
                 SetStatus("Stopped.", Theme.Bad);
-                if (!_stoppedByUser && !_jobDry) ReportStop(code);
+                if (!_stoppedByUser && !_jobDry) sent = ReportStop(code, sent, unsaid);
             }
 
             if (_jobKind == "install" && !_jobDry)
             {
                 if (ok) Installed = GameFolder.IsBuilt(_repo);
+                _unconfirmed = UnconfirmedFiles.Count(_repo) > 0;
+                if (ok && _modal == null && UnconfirmedFiles.SayNow(_repo)) Alert(UnconfirmedFiles.Title, UiLocale.Text(UnconfirmedFiles.Text));
             }
             if (_jobKind == "bootstrap" && ok)
             {
@@ -1138,7 +1147,7 @@ namespace OpenSmash.Launcher
                 _beta = null;
                 FlushLogFile();
                 var step = _steps.FirstOrDefault(s => s.State == "fail");
-                _ = beta.FinishAsync(ok, code, _stoppedByUser ? "stopped" : _errMsg, step == null ? null : (step.Id + " " + step.Title).Trim(), new[] { Path.Combine(_repo, "install.log"), _logFile },
+                _ = beta.FinishAsync(ok, code, _stoppedByUser ? "stopped" : sent, step == null ? null : (step.Id + " " + step.Title).Trim(), new[] { Path.Combine(_repo, "install.log"), _logFile },
                                      OpenSmash.Core.Updater.InstalledCommit(_repo), null, s => OpenSmash.Core.Updater.Log(_repo, s));
             }
             _dirty = true;
@@ -1146,22 +1155,19 @@ namespace OpenSmash.Launcher
 
         // (v0.5.5) the setup stopped with an error: a report on its own (SetupReports.cs, OpenSmash.Core SetupReport.cs),
         // its error code on the status line and in the log. The failing step decides install_error or build_error.
-        void ReportStop(int code)
+        // known: what is known of the error; unsaid: only that it stopped. Returns the error as sent: the test data of a
+        // pre-release gets the same, so that both have the same code.
+        string ReportStop(int code, string known, bool unsaid)
         {
             FlushLogFile();
             var step = _steps.FirstOrDefault(s => s.State == "fail");
             string stepName = step == null ? "" : (step.Id + " " + step.Title).Trim();
             // the error's own line: the installer's "ERROR: ..." (its catch), else the log's last error line when the
             // window only knows "It stopped (code N)" - the code is made of the first line, which must say what happened
-            var tail = _log.Skip(Math.Max(0, _log.Count - 400)).ToList();
-            // (of the failing step's lines: "ERROR: The build stopped (the message above says why)" gives way to the ERROR
-            // line before it, which says why - LauncherForm.PointsAbove; an earlier step's ERROR line is not taken)
-            int stepStart = tail.FindLastIndex(l => Regex.IsMatch(l, @"^\[\d+/\d+\] "));
-            var errors = tail.Skip(Math.Max(0, stepStart)).Where(l => l.StartsWith("ERROR:", StringComparison.Ordinal)).Select(l => l.Substring(6).Trim()).ToList();
-            string? said = errors.LastOrDefault(l => !LauncherForm.PointsAbove(l)) ?? errors.LastOrDefault()
-                           ?? tail.LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal))?.Substring(6).Trim();
-            if (string.IsNullOrEmpty(said) && _errMsg.StartsWith("It stopped (code", StringComparison.Ordinal)) said = LauncherForm.ErrorLine(string.Join("\n", tail));
-            string error = !string.IsNullOrEmpty(said) && !_errMsg.Contains(said, StringComparison.Ordinal) ? said + "\n" + _errMsg : _errMsg;
+            var tail = LogTail();
+            string? said = LauncherForm.StepError(tail) ?? tail.LastOrDefault(l => l.StartsWith("ERROR:", StringComparison.Ordinal))?.Substring(6).Trim();
+            if (string.IsNullOrEmpty(said) && unsaid) said = LauncherForm.ErrorLine(string.Join("\n", tail));
+            string error = !string.IsNullOrEmpty(said) && !known.Contains(said, StringComparison.Ordinal) ? said + "\n" + known : known;
             var f = new SetupFailure
             {
                 Kind = SetupReport.KindFor(_jobKind == "update" ? "update" : "install", stepName, error),
@@ -1177,7 +1183,10 @@ namespace OpenSmash.Launcher
                 SetStatus(UiLocale.Text("Stopped. ") + line, Theme.Bad);
                 Invalidate();
             });
+            return error;
         }
+
+        List<string> LogTail() => _log.Skip(Math.Max(0, _log.Count - 400)).ToList();
 
         // (v0.5.5) Install refused because a folder is not right (no prod.keys, no game files, no firmware): reported too, so
         // that we see how many players stop there and why (the line under each folder)
@@ -1814,9 +1823,11 @@ namespace OpenSmash.Launcher
             oy += 10 * s;
             PaintOption(g, "opt:shortcuts", "Make a desktop shortcut", _optShortcuts, rx, oy, rightW, 36 * s, "A desktop shortcut that starts OpenSmash."); oy += 36 * s;
             PaintOption(g, "opt:firewall", "Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)", _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
-            PaintOption(g, "opt:shaders", "After the build, prepare the shaders in this window (you pick low, medium, or high; stops the first-time stutter)", _optShaders, rx, oy, rightW, oh, "Stops the first-time stutter of effects. Progress shows in this window."); oy += oh + 4 * s;
             using (var f = Theme.Body(12 * s))
-                Theme.DrawWrapped(g, "Then the game is built, which takes 10 minutes to an hour. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy, rightW - 32 * s, 48 * s);
+                Theme.DrawWrapped(g, "Then the game is built, which takes 10 minutes to an hour. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy + 8 * s, rightW - 32 * s, 48 * s);
+            oy += 56 * s;
+            using (var f = Theme.Body(12.5f * s))
+                Theme.DrawWrapped(g, "The shaders are prepared after the build, before the first start: Play opens when they are done.", f, Theme.Muted, rx + 16 * s, oy, rightW - 32 * s, oh - 8 * s);
             oy += 54 * s;
             using (var pen = new Pen(Theme.Line, Math.Max(1, s)))
                 g.DrawLine(pen, rx + 16 * s, oy, rx + rightW - 16 * s, oy);
@@ -1842,6 +1853,9 @@ namespace OpenSmash.Launcher
             float ax = ActionButton(g, "act:check", "CHECK FILES", left, ay, primary: false);
             ax = ActionButton(g, "act:install", label, ax, ay, primary: true);
             ActionButton(g, "act:logs", "OPEN LOGS", ax, ay, false);
+            if (_unconfirmed)
+                using (var f = Theme.Body(11.5f * s))
+                    Theme.DrawWrapped(g, UnconfirmedFiles.Text, f, Theme.Warn, left, ay + 50 * s, right - left, 46 * s);
         }
 
         float PaintPathRow(Graphics g, string id, string title, string hint, string path, string status, bool? ok, float x, float y, float w)
@@ -1957,6 +1971,10 @@ namespace OpenSmash.Launcher
             _tips[id] = tip;
         }
 
+        // the setup stopped at the player's own files (the folder without the game, without its update, with another game's files ...):
+        // what is wrong is said large, and the button is the one that leads back to the folders
+        bool StoppedAtFiles => !_running && !_succeeded && _jobKind == "install" && _steps.Any(x => x.State == "fail" && x.Title.Contains("game files", StringComparison.OrdinalIgnoreCase));
+
         // ---- build view: steps, progress, log
         void PaintBuild(Graphics g, int W, int H)
         {
@@ -1968,7 +1986,7 @@ namespace OpenSmash.Launcher
                 ? (_jobKind == "bootstrap" ? "GETTING READY" : _jobKind == "update" ? "UPDATING" : _jobDry ? "DRY RUN" : "BUILDING THE GAME")
                 : _succeeded
                     ? (_jobKind == "install" && !_jobDry ? "READY TO PLAY" : what + " FINISHED")
-                    : what + " STOPPED";
+                    : StoppedAtFiles ? "CHECK YOUR GAME FILES" : what + " STOPPED";
             string sub = _running
                 ? (_jobKind == "bootstrap" ? "Setting up a private Python for the installer (one time, about 100 MB). Nothing is installed system-wide."
                    : _jobKind == "update" ? "Getting the latest version of OpenSmash."
@@ -2064,7 +2082,11 @@ namespace OpenSmash.Launcher
             float logLabelY = 262 * s;
             if (failed)
             {
-                float ey = 258 * s, eh = 104 * s;
+                // (the error's own line can be long - which folder, what to do: up to some six lines of it, and the log starts lower)
+                float msgH = 34 * s, size = (StoppedAtFiles ? 17 : 13) * s;
+                using (var f = Theme.Body(size, true))
+                    msgH = Math.Clamp((float)Math.Ceiling(g.MeasureString(UiLocale.Text(_errMsg), f, (int)(rw - 40 * s)).Height) + 2 * s, msgH, 130 * s);
+                float ey = 258 * s, eh = 70 * s + msgH;
                 Theme.Card(g, rx, ey, rw, eh, 10 * s, s);
                 using (var p = Theme.CutCorner(rx, ey, rw, eh, 16 * s))
                 using (var pen = new Pen(Color.FromArgb(170, 255, 100, 100), Math.Max(1, s)))
@@ -2072,11 +2094,11 @@ namespace OpenSmash.Launcher
                 using (var b = new SolidBrush(Theme.Bad)) g.FillRectangle(b, rx + 1, ey + 1, 3 * s, eh - 2);
                 using (var f = Theme.Display(17 * s))
                     Theme.DrawText(g, "WHAT STOPPED IT", f, Theme.Bad, rx + 20 * s, ey + 10 * s, rw - 40 * s, 22 * s);
-                using (var f = Theme.Body(13 * s, true))
-                    Theme.DrawWrapped(g, _errMsg, f, Theme.Text, rx + 20 * s, ey + 36 * s, rw - 40 * s, 34 * s);
+                using (var f = Theme.Body(size, true))
+                    Theme.DrawWrapped(g, _errMsg, f, Theme.Text, rx + 20 * s, ey + 36 * s, rw - 40 * s, msgH);
                 using (var f = Theme.Body(12.5f * s))
-                    Theme.DrawWrapped(g, _errHint, f, Theme.Muted, rx + 20 * s, ey + 70 * s, rw - 40 * s, 30 * s);
-                logLabelY = 374 * s;
+                    Theme.DrawWrapped(g, _errHint, f, Theme.Muted, rx + 20 * s, ey + 36 * s + msgH, rw - 40 * s, 30 * s);
+                logLabelY = ey + eh + 12 * s;
             }
 
             // Log
@@ -2114,8 +2136,11 @@ namespace OpenSmash.Launcher
             }
             else
             {
-                ax = ActionButton(g, "act:resume", _jobKind == "install" ? "RESUME" : "RETRY", ax, ay, true);
-                if (_jobKind != "bootstrap") ax = ActionButton(g, "act:back", "BACK TO FILES", ax, ay, false);
+                // (with the same files it stops again: the folders come first, then Resume)
+                bool files = StoppedAtFiles;
+                if (files) ax = ActionButton(g, "act:back", "CHOOSE A FOLDER", ax, ay, true);
+                ax = ActionButton(g, "act:resume", _jobKind == "install" ? "RESUME" : "RETRY", ax, ay, !files);
+                if (!files && _jobKind != "bootstrap") ax = ActionButton(g, "act:back", "BACK TO FILES", ax, ay, false);
                 if (_errAction == "msvc") ax = ActionButton(g, "act:msvc", "INSTALL BUILD TOOLS", ax, ay, false);
                 ActionButton(g, "act:logs", "OPEN LOGS", ax, ay, false);
             }
@@ -2273,7 +2298,6 @@ namespace OpenSmash.Launcher
 
                 case "opt:shortcuts": _optShortcuts = !_optShortcuts; break;
                 case "opt:firewall": _optFirewall = !_optFirewall; break;
-                case "opt:shaders": _optShaders = !_optShaders; break;
                 case "pick:game": PickFolder("game"); break;
                 case "pick:keys": PickFolder("keys"); break;
                 case "pick:firmware": PickFolder("firmware"); break;

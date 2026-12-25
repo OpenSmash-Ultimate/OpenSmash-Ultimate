@@ -67,6 +67,15 @@ class KnownFirstTests(unittest.TestCase):
         self.assertEqual(made, [S.Key("pa", f"{PS:016x}", "00000104", 1)])
         self.assertTrue(S.cached(made[0], {alpha}))
 
+    def test_what_the_lists_name_and_the_files_do_not(self):
+        """The alpha-tested variants and a known program with a set of outputs its files don't pair it with, on every system;
+        a program in no file is left out."""
+        alpha = S.key_of("ps", S.alpha_file_hash(f"{PS:016x}"), "00000104")
+        listed = {alpha, key("ps", PS, 7).key, key("ps", PS, 0x1F).key, key("ps", OTHER, 7).key}
+        with mock.patch.object(S, "listed_keys", return_value=listed), mock.patch.dict(os.environ, {"SSBU_SHADER_KNOWN_FIRST": "1"}):
+            made = S.listed_more("none", [key("vs", VS, 0), key("ps", PS, 7)])
+        self.assertEqual(made, [S.Key("pa", f"{PS:016x}", "00000104", 1), S.Key("ps", f"{PS:016x}", "0000001f", 1)])
+
     def order(self, env=None, fail=()):
         done = []
         keys = [key("vs", VS, 0), key("vs", OTHER, 0)]
@@ -88,7 +97,7 @@ class KnownFirstTests(unittest.TestCase):
         return done
 
     def test_what_a_player_waits_for_comes_first(self):
-        self.assertEqual(self.order(), ["known", "ready", "first pipelines", "rest", "pipelines"])
+        self.assertEqual(self.order(), ["known", "ready", "rest", "pipelines"])
 
     def test_the_old_order(self):
         self.assertEqual(self.order({"SSBU_SHADER_KNOWN_FIRST": "0"}), ["all", "ready", "pipelines"])

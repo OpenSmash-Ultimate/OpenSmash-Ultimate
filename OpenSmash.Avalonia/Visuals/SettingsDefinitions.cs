@@ -133,7 +133,7 @@ void InitializeSettings() {
         // has no code, no server of one's own, no Direct connections; a server of one's own has no region)
         bool SettingVisible(string key)=>key is "code" or "server" or "direct" or "region"
             ? OpenSmash.Core.OnlineSettings.Shown(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), Project == null || OpenSmash.Core.OfficialLobby.Override(Project.Root) != null)
-            : key!="preload_shaders"||_shaderUi||ShadersPending();
+            : key!="preload_shaders"||ShadersPending();
 
         bool SettingOn(Setting s)
         {
@@ -150,7 +150,7 @@ void InitializeSettings() {
 
         string ShownValue(Setting s)
         {
-            if (s.Key == "preload_shaders") return _shaderUi ? "Cancel compilation" : "Compile shaders";
+            if (s.Key == "preload_shaders") return "Compile shaders";
             if (s.Key == "game_files") return "Open setup";
             if (s.Key == "theme_reset") return "Reset colors";
             if (s.Key == "remap") return "Press a button for each of the game's";

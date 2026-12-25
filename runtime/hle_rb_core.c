@@ -67,6 +67,9 @@ int rb_fight_counts(long long *frame, long long *rollbacks) { *frame = 0; *rollb
 #ifdef _WIN32
 #include <intrin.h>
 #endif
+#ifdef __APPLE__
+#include <sys/sysctl.h>   /* (cpu_brand) */
+#endif
 #include <xmmintrin.h>
 #include <time.h>
 #include <stdarg.h>
@@ -74,6 +77,7 @@ int rb_fight_counts(long long *frame, long long *rollbacks) { *frame = 0; *rollb
 
 #include "host.h"
 #include "frame_hooks.h"
+#include "fp_mode.h"
 #include "kernel_watch.h"   /* (kernel_rb_switch) */
 #include "runahead.h"
 #include "perf_fight.h"   /* (a pre-release's fight by fight: debug_perf_session.c) */
@@ -341,6 +345,7 @@ static void gen_report(void);
 static void auto_cost_fight_end(void);   /* (0.6.0 Auto delay v5: this PC's rollback cost, below) */
 static void ms_gn_frame(void);
 static void ms_sample(void);
+static void ap_step(u32 key, int over);   /* (what both games said of the frames after a desync, below) */
 static void safe_point(Cpu *c, uintptr_t sp) {
     S.points++;
     int on = fight_on();
@@ -351,7 +356,7 @@ static void safe_point(Cpu *c, uintptr_t sp) {
             int hold = sd_hold_begin(c);   /* (a tie: the match goes on with a sudden death, the same match's next fight) */
             summary(hold ? "fight over (a sudden death may follow)" : "fight over"); S.in_fight = 0; rb_pin(0); gc_skipf_summary();
             { void perf_rb_fight(int desyncs); perf_rb_fight(net_mode == 2 ? (int)net_desyncs : 0); }   /* (debug_perf_session.c) */
-            if (net_mode == 2) { perf_net_over(); if (gen_fight) gen_report(); gen_fight = 0; }
+            if (net_mode == 2) { perf_net_over(); ap_step(~0u, 1); if (gen_fight) gen_report(); gen_fight = 0; }
             auto_cost_fight_end();   /* (0.6.0 Auto delay v5: the fight's catch-ups -> this PC's rollback cost for the next Auto pick) */
             if (!hold) online_restore();   /* (an Online match: the game's own set-up back for its results) */
             { void rb_state_map_fight(int on); rb_state_map_fight(0); }   /* (hle_rb_state.c: the alias area writable again) */
@@ -1045,6 +1050,7 @@ static u32 net_last_cmp, net_gap_max;   /* (#389: the newest frame compared, the
 static void net_cmp_seen(u32 f) { if (net_last_cmp && f > net_last_cmp && f - net_last_cmp > net_gap_max) net_gap_max = f - net_last_cmp; if (f > net_last_cmp) net_last_cmp = f; }
 static u32 net_resync_last, net_resync_key, net_last_good, net_resync_seen; static int net_resync_pending;
 static u32 net_alike_from, net_last_bad, net_resync_min;   /* (the first frame of the newest run hashed alike; the last found different; a resync's oldest usable state) */
+static long long net_saves_anchor;   /* (SSBU_RB_RESYNC_ANCHOR: states made only for a resync) */
 static long long net_saves_refused, net_resync_impossible;   /* (net_resync_key: the frame this game was at when the resync's rollback ran) */
 /* (a resync that joined nothing: net_last_good when the last one was asked, how many asked since it last moved, the
  * fight's resyncs given up, the ones left out as too deep) */
@@ -1226,12 +1232,155 @@ static void check_show(const char *what, const CheckRec *r) {
     char t[256];
     for (u32 k = 0; k < r->f.n; k++) { frec_text(t, sizeof t, &r->f.f[k]); fprintf(stderr, "[rb]   %s: %s\n", what, t); frec_bits(t, sizeof t, &r->f.f[k]); fprintf(stderr, "[rb]   %s: %s\n", what, t);
         body_bits(t, sizeof t, &r->f, k); fprintf(stderr, "[rb]   %s: %s\n", what, t); }
-    char g[512]; size_t n = 0;
-    for (int q = 0; q < 9; q++)
-        n += snprintf(g + n, sizeof g - n, " %d:%08x %08x %08x %08x #%u%s", q, r->w[q * 5], r->w[q * 5 + 1], r->w[q * 5 + 2], r->w[q * 5 + 3], r->w[q * 5 + 4],
-                      q == 1 ? "(not hashed)" : "");
-    fprintf(stderr, "[rb]   %s: generators%s\n", what, g);
+    for (int l = 0; l < 9; l += 3) {   /* (three lines: as one, of ~400 characters, testers' reports had only its first 255) */
+        char g[256]; size_t n = 0;
+        for (int q = l; q < l + 3; q++)
+            n += snprintf(g + n, sizeof g - n, " %d:%08x %08x %08x %08x #%u%s", q, r->w[q * 5], r->w[q * 5 + 1], r->w[q * 5 + 2], r->w[q * 5 + 3], r->w[q * 5 + 4],
+                          q == 1 ? "(not hashed)" : "");
+        fprintf(stderr, "[rb]   %s: generators%s\n", what, g);
+    }
 }
+void fp_look(void *kthread, const char *where, u32 n);   /* (kernel.c) */
+extern volatile u32 fp_test_mode;
+/* What both games said of each frame, for a desync's report. The first reports (0.6.4-rc.3 and rc.4) had this game's side alone: whether
+ * the games met again after a resync, and whether a frame run again gave this game the same hash, had to be worked out. The last AP_KEEP
+ * frames, by frame: this game's newest hash, the one before it if that pass had its real pads too, and each other player's. From the
+ * first DESYNC on, the frames after it and after each resync go to the log, AP_AFTER of them. Two small stores a frame. */
+#define AP_KEEP 512
+#define AP_AFTER 60
+typedef struct ApartRec { u32 key, ours, was, theirs[RBN_PLAYERS]; u8 final, again, old; } ApartRec;   /* (old: ap_old) */
+static ApartRec ap_recs[AP_KEEP];
+static struct { u32 from, to, wait; const char *what; } ap_win[6]; static int ap_nwin;   /* (frames still to be shown; at most 6 windows a fight) */
+static int ap_shown;
+static struct { int on; u32 from, at, state, first, conf, last; long long n, alike, again, same; } ap_rs;   /* (the newest resync that ran; conf: the pads were all real up to here then) */
+static u32 ap_same_said;   /* (net_resync: the resync its "no more" line was for) */
+static void ap_reset(void) { memset(ap_recs, 0, sizeof ap_recs); memset(&ap_rs, 0, sizeof ap_rs); ap_nwin = ap_shown = 0; ap_same_said = 0; }
+static ApartRec *ap_at(u32 key, int make) {
+    ApartRec *r = &ap_recs[key % AP_KEEP];
+    if (r->key == key) return r;
+    if (!make || r->key > key) return NULL;
+    memset(r, 0, sizeof *r); r->key = key;
+    return r;
+}
+/* A rollback at frame `key` takes back the hashes from `from` on, and not every frame run again is hashed again: what stands there is old.
+ * 1: a wrong guess's, not to be compared with anything; 2: a resync's own, what stood there before it - what its count is against.
+ * (a wrong guess can show in the very step that asks for a resync, before or after it: its frames, rbn_take_wrong, are 1 all the same) */
+static void ap_old(u32 from, u32 key) {
+    u32 wrong = rbn_take_wrong();
+    int resync = net_resync_pending || (ap_rs.on && ap_rs.at == key);
+    for (u32 f = from; f <= key; f++) { ApartRec *r = ap_at(f, 0); if (r && r->old != 1) r->old = resync && !(wrong && f >= wrong) ? 2 : 1; }
+}
+static void ap_ours(u32 key, u32 h) {
+    ApartRec *r = ap_at(key, 1);
+    if (!r) return;
+    /* (a resync's count: each of its frames once, against what stood there before. One hashed on a guess counts too, if its pads were in
+     * when the resync ran: a wrong guess never corrected is what a resync is for. The newest frames, still guessed then, do not) */
+    if (ap_rs.on && r->ours && r->old != 1 && key >= ap_rs.from && key <= ap_rs.conf && key > ap_rs.last) { ap_rs.last = key; ap_rs.again++; ap_rs.same += h == r->ours; }
+    if (r->final) { r->was = r->ours; r->again = 1; }
+    r->ours = h; r->old = 0; r->final = rbn_confirmed() >= key;
+}
+static void ap_theirs(int p, u32 key, u32 h) { ApartRec *r = ap_at(key, 1); if (r) r->theirs[p] = h; }
+static void ap_compared(u32 f, int alike) {
+    if (!ap_rs.on || f < ap_rs.from) return;
+    ap_rs.n++; ap_rs.alike += alike;
+    if (alike && !ap_rs.first) ap_rs.first = f;
+}
+static void ap_window(u32 from, u32 to, const char *what) {
+    if (ap_shown >= (int)(sizeof ap_win / sizeof *ap_win)) return;
+    ap_shown++; ap_win[ap_nwin].from = from; ap_win[ap_nwin].to = to; ap_win[ap_nwin].wait = to + 30; ap_win[ap_nwin++].what = what;   /* (+ 30: the other game's hashes come later) */
+}
+static void ap_frames(u32 from, u32 to, const char *what) {
+    fprintf(stderr, "[rb]   both games' hashes, logic frames %u..%u (%s). ours = alike, ours/theirs apart, ? not heard, - run again and not hashed since; r: ran again here with its real pads and came out the same, R: different; g: hashed on a guess alone\n", from, to, what);
+    char t[256]; size_t k = 0; int n = 0; t[0] = 0;
+    for (u32 f = from; f <= to; f++) {
+        const ApartRec *r = ap_at(f, 0);
+        if (r && r->ours) for (int p = 0; p < net_n; p++) {
+            if (p == net_local) continue;
+            if (r->old) { k += (size_t)snprintf(t + k, sizeof t - k, " %u:-", f); if (++n % 6 == 0) { fprintf(stderr, "[rb]    %s\n", t); k = 0; t[0] = 0; } continue; }
+            k += (size_t)snprintf(t + k, sizeof t - k, " %u:%08x", f, r->ours);
+            if (!r->theirs[p]) k += (size_t)snprintf(t + k, sizeof t - k, "?");
+            else if (r->theirs[p] == r->ours) k += (size_t)snprintf(t + k, sizeof t - k, "=");
+            else k += (size_t)snprintf(t + k, sizeof t - k, "/%08x", r->theirs[p]);
+            if (!r->final) k += (size_t)snprintf(t + k, sizeof t - k, "g");
+            if (r->again) k += (size_t)snprintf(t + k, sizeof t - k, "%s", r->was == r->ours ? "r" : "R");
+            if (++n % 6 == 0) { fprintf(stderr, "[rb]    %s\n", t); k = 0; t[0] = 0; }
+        }
+    }
+    if (k) fprintf(stderr, "[rb]    %s\n", t);
+    if (!n) fprintf(stderr, "[rb]     none of them hashed here\n");
+}
+static void ap_resync_say(void) {   /* (what the newest resync that ran did: when the next one runs, and at the fight's end) */
+    if (!ap_rs.on) return;
+    fprintf(stderr, "[rb] net mode: AFTER THE RESYNC to logic frame %u (from the state of %u, at frame %u): %lld of its frames hashed again here, %lld came out as before; "
+            "%lld frames compared since, %lld alike", ap_rs.from, ap_rs.state, ap_rs.at, ap_rs.again, ap_rs.same, ap_rs.n, ap_rs.alike);
+    if (ap_rs.first) fprintf(stderr, " (the first %u)", ap_rs.first);
+    fprintf(stderr, "\n");
+    ap_rs.on = 0;
+}
+static void ap_resync_ran(u32 from, u32 state, u32 at) {
+    ap_resync_say();
+    memset(&ap_rs, 0, sizeof ap_rs); ap_rs.on = 1; ap_rs.from = from; ap_rs.state = state; ap_rs.at = at;
+    ap_rs.conf = rbn_confirmed() < at ? rbn_confirmed() : at;
+    ap_window(at > from + 90 ? at - 90 : from, at + AP_AFTER, "a resync and after");   /* (a resync's first try can go back hundreds of frames) */
+}
+static void ap_step(u32 key, int over) {   /* (a normal frame; over: the fight's end, what there is) */
+    for (int i = 0; i < ap_nwin; ) {
+        if (!over && key < ap_win[i].wait) { i++; continue; }
+        ap_frames(ap_win[i].from, ap_win[i].to < key ? ap_win[i].to : key, ap_win[i].what);
+        memmove(&ap_win[i], &ap_win[i + 1], sizeof *ap_win * (size_t)(--ap_nwin - i));
+    }
+    if (over) ap_resync_say();
+}
+/* Which compiler made the game's code in this folder (tools/occ_build.py: our own but for the hot functions; clang all of it before 0.6.4):
+ * the link's list names our objects ..._occ. Read once, before a fight. */
+#ifdef _WIN32
+#define MADE_IN "build/"
+#define MADE_LIST MADE_IN "ssbu_game.dll.rsp"
+#elif defined(__APPLE__)
+#define MADE_IN "build-mac/"
+#define MADE_LIST MADE_IN "ssbu_game.filelist"
+#else
+#define MADE_IN "build-linux/"
+#define MADE_LIST MADE_IN "ssbu_game.so.rsp"
+#endif
+static const char *game_code_made(void) {
+    static char t[260];
+    if (t[0]) return t;
+    char clang[80] = "", isa[24] = "";   /* (each player's PC compiles the game with its own clang, and for its own processor) */
+    FILE *v = fopen(MADE_IN "clang.txt", "rb");
+    if (v) { if (fgets(clang, sizeof clang, v)) clang[strcspn(clang, "\r\n")] = 0; fclose(v); }
+#if defined(__aarch64__) || defined(_M_ARM64)
+    snprintf(isa, sizeof isa, "arm64");   /* (one instruction set: no isa.txt) */
+#else
+    v = fopen(MADE_IN "isa.txt", "rb");
+    if (v) { if (fgets(isa, sizeof isa, v)) isa[strcspn(isa, "\r\n")] = 0; fclose(v); }
+#endif
+    FILE *f = fopen(MADE_LIST, "rb");
+    if (!f) return snprintf(t, sizeof t, "compiler not known (no link list); %s; for %s", clang[0] ? clang : "clang's version not kept", isa[0] ? isa : "?"), t;
+    char l[1024]; int own = 0, all = 0;
+    while (fgets(l, sizeof l, f)) { char *o = strstr(l, ".o"); if (o) { all++; own += o >= l + 4 && !strncmp(o - 4, "_occ", 4); } }
+    fclose(f);
+    snprintf(t, sizeof t, "%s (%d of %d object files ours); %s; for %s", own ? "our own compiler and clang" : "clang alone", own, all,
+             clang[0] ? clang : "clang's version not kept", isa[0] ? isa : "?");
+    return t;
+}
+static const char *cpu_brand(void) {
+    static char brand[49];
+    if (!brand[0]) {
+#ifdef __APPLE__
+        size_t len = sizeof brand;
+        if (sysctlbyname("machdep.cpu.brand_string", brand, &len, NULL, 0)) brand[0] = 0;
+        brand[sizeof brand - 1] = 0;
+#elif !defined(__aarch64__) && !defined(_M_ARM64)
+        int r[4];
+        __cpuid(r, (int)0x80000000);
+        if ((unsigned)r[0] >= 0x80000004u) for (int k = 0; k < 3; k++) { __cpuid(r, (int)(0x80000002 + k)); memcpy(brand + 16 * k, r, 16); }
+#endif
+        if (!brand[0]) snprintf(brand, sizeof brand, "not known");
+    }
+    return brand;
+}
+int fp_odd_text(char *out, size_t cap);   /* (kernel.c) */
 /* the frame `key` was just hashed (h): kept, or, if it was final before and differs now, both passes logged */
 static void check_again(u32 key, const FFrame *f, u64 h) {
     CheckRec *r = &check_recs[(key / (u32)(net_every > 0 ? net_every : 10)) % 64];
@@ -1792,6 +1941,7 @@ static void rg_end(void) {   /* (a round frame a little before the last one, so 
     if (c >= 38) rg_say((c - 8) / 30 * 30, " (the fight's end)");
     rg_last = 0;
 }
+static u32 we_sp_key;   /* (the last real safe point's logic frame; below) */
 static void net_report(void) {
     char name[64];
     {   char m[768]; rb_ring_memory(m, sizeof m); fprintf(stderr, "[rb] ring memory at the fight's end: %s\n", m); }
@@ -1800,10 +1950,25 @@ static void net_report(void) {
     else snprintf(name, sizeof name, "build/rb_loop_%d.txt", net_lag_hi);
     FILE *o = fopen(name, "w");
     long long n = 0;
-    if (o) {
-        for (u32 i = 0; i < (u32)net_frames + 600 && i < 1u << 20; i++) if (net_final[i]) { fprintf(o, "%u %016llx\n", i, (unsigned long long)net_final[i]); n++; }
-        fclose(o);
+    /* (Only frames that ran on real pads, as net_final_frame sends them. Every hash was written before: the fight's end leaves the last
+     * few on guesses nothing runs again, and a wrong one made two equal games' files differ at their last frame. What is left out is
+     * said, with its hashes, and a game that ran further past the pads than it may is a failure, not a guess: counted by the frames it
+     * ran, as one whose rollback is put off again and again hashes none of them.) */
+    u32 real = rbn_real_to(), newest = we_sp_key;
+    int left = 0; char lt[400] = ""; size_t lk = 0;
+    for (u32 i = 0; i < (u32)net_frames + 600 && i < 1u << 20; i++) {
+        if (!net_final[i]) continue;
+        if (net_key0 + i > real) {
+            if (net_key0 + i > newest) newest = net_key0 + i;
+            if (left++ < 8) lk += (size_t)snprintf(lt + lk, sizeof lt - lk, " %u:%016llx", i, (unsigned long long)net_final[i]);
+            continue;
+        }
+        if (o) { fprintf(o, "%u %016llx\n", i, (unsigned long long)net_final[i]); n++; }
     }
+    if (o) fclose(o);
+    fprintf(stderr, "[rb] final hashes: real pads to logic frame %u; %d hashed frame(s) after it left out of the file, the game ran up to %u frame(s) past it (%d can be)%s%s%s\n",
+            real, left, newest > real ? newest - real : 0, rbn_max_back(), newest > real && newest - real > (u32)rbn_max_back() ? ": TOO MANY LEFT OUT" : "",
+            left ? "; by the file's numbers:" : "", lt);
     char hist[200] = ""; size_t k = 0;
     for (int d = 1; d < 16; d++) if (net_depth[d]) k += snprintf(hist + k, sizeof hist - k, " %d:%lld", d, net_depth[d]);
     fprintf(stderr, "[rb] saves: %lld made, %lld left out (the other's next pad already there, or %lld of them: their logic frame's state already kept, %lld: "
@@ -1812,6 +1977,7 @@ static void net_report(void) {
     fprintf(stderr, "[rb] saves' spacing measured at the fight's end (used with SSBU_RB_NET_SAVE_EVERY=auto): every %d guessed logic frames (a frame run again %.1f ms)\n", net_save_every, net_sp_cr);
     fprintf(stderr, "[rb] resyncs: %lld (%lld DESYNCs at frames 30 or more after the last one's rollback), rollbacks impossible: %lld, saves left out while a wrong guess waited: %lld; at most %u logic frames between two compared\n",
             net_resyncs, net_desyncs_at_resync, net_impossible, net_saves_pending, net_gap_max);
+    if (net_saves_anchor) fprintf(stderr, "[rb] saves made only for a resync to come: %lld (SSBU_RB_RESYNC_ANCHOR)\n", net_saves_anchor);
     fprintf(stderr, "[rb] resyncs with no state in the frames hashed alike: %lld; saves refused (a thread stayed in a job): %lld\n", net_resync_impossible, net_saves_refused);
     fprintf(stderr, "[rb] resyncs given up (no frame hashed alike after them): %s; left out as too deep: %lld\n", net_resync_off ? "yes" : "no", net_resync_too_deep);
     fprintf(stderr, "[rb] saves held up by a thread in a job: %lld waited for it, %lld not made (SSBU_RB_SAVE_HOME)\n", rb_save_away_waits, rb_save_away_refused);
@@ -1974,8 +2140,19 @@ static void gen_step(u32 key) {   /* (every 16 frames of the fight, at the safe 
     }
 }
 static void setup_report(void);   /* (the match's set-up here and in the other game, beside record_before) */
+#ifdef __linux__
+#include <sys/utsname.h>
+const char *rt_ww_mode(void);   /* (linux/win32.c) */
+#endif
 static void net_desync_dump(void) {
-    fprintf(stderr, "[rb]   this thread's MXCSR now %08x\n", _mm_getcsr());
+#ifdef __linux__
+    struct utsname un;   /* (the kernel lists the written pages; one before 6.8.10 can miss a page it swaps out meanwhile) */
+    fprintf(stderr, "[rb]   Linux %s, write watch: %s\n", uname(&un) ? "?" : un.release, rt_ww_mode());
+#endif
+    char fp[320]; fp_odd_text(fp, sizeof fp);
+    fprintf(stderr, "[rb]   this thread's MXCSR now %08x; processor %s\n", _mm_getcsr(), cpu_brand());
+    fprintf(stderr, "[rb]   the rounding state: %s\n", fp);
+    fprintf(stderr, "[rb]   the game's code here: %s\n", game_code_made());
     setup_report();
     gen_report(); gen_lines(net_first_desync >= 0 ? (u32)net_first_desync : 0, 12);
     fprintf(stderr, "[rb]   frames kept here (logic frame, pads all real when hashed or not, hash, each fighter):\n");
@@ -1985,7 +2162,13 @@ static void net_desync_dump(void) {
         const CheckRec *r = &check_recs[(key / (u32)(net_every > 0 ? net_every : 10)) % 64];
         if (r->key != key) continue;
         char t[256];
-        fprintf(stderr, "[rb]   kept %u %s %08x\n", key, r->final ? "real" : "guess", (u32)r->h);
+        char both[120] = ""; size_t bk = 0;   /* (the others' hashes of it, and its last run again) */
+        const ApartRec *a = ap_at(key, 0);
+        for (int p = 0; a && p < net_n; p++) if (p != net_local && bk < sizeof both - 30)
+            bk += (size_t)(a->theirs[p] && a->old && !r->final ? snprintf(both + bk, sizeof both - bk, " theirs %08x -", a->theirs[p]) :   /* (ours was taken back) */
+                           a->theirs[p] ? snprintf(both + bk, sizeof both - bk, " theirs %08x %s", a->theirs[p], a->theirs[p] == (u32)r->h ? "alike" : "APART") : snprintf(both + bk, sizeof both - bk, " theirs ?"));
+        if (a && a->again && bk < sizeof both - 30) snprintf(both + bk, sizeof both - bk, "; again %08x %s", a->ours, a->ours == a->was ? "same" : "DIFFERENT");
+        fprintf(stderr, "[rb]   kept %u %s %08x%s\n", key, r->final ? "real" : "guess", (u32)r->h, both);
         for (u32 q = 0; q < r->f.n; q++) {
             frec_text(t, sizeof t, &r->f.f[q]); fprintf(stderr, "[rb]     %s\n", t);
             frec_bits(t, sizeof t, &r->f.f[q]); fprintf(stderr, "[rb]     %s\n", t);
@@ -2019,7 +2202,26 @@ static void net_desync_pads(u32 f) {
  * the target stays at the frame after the last one alike, and each resync went back further (a player's Quickplay:
  * 30 resyncs, all to logic frame 130, rollbacks of 100 and more frames, 7.5 logic frames/s). So: SSBU_RB_RESYNC_TRIES
  * (3) resyncs while no frame hashes alike, then none more this fight - the games play on apart at full speed, as with
- * SSBU_RB_RESYNC=0; and no try after the first further back than SSBU_RB_RESYNC_DEPTH (90) logic frames. */
+ * SSBU_RB_RESYNC=0; and no try after the first further back than SSBU_RB_RESYNC_DEPTH (90) logic frames.
+ * (24/12) SSBU_RB_RESYNC_SHORT (default on; 0: as before) adds two rules:
+ *  - the first try too goes back no further than SSBU_RB_RESYNC_FIRST (60) logic frames. It went as far as the states kept, and
+ *    those can be hundreds of frames old: none is made while the other game's pads come in time. But then nothing was guessed
+ *    either, and a resync corrects only what a wrong guess left; a guess always has a state a few frames before it. A tester's
+ *    game stood still while 637 frames ran again, for the same hashes.
+ *  - a resync whose frames all hashed here as they had before is the last one, until a frame hashes alike again: this game gets the
+ *    same fight from the same pads, and three times is no different (a match apart by the last bit of a joint).
+ * SSBU_RB_RESYNC_ANCHOR=<n> (default 0, off): a state at least every n logic frames, guessed or not, so that a try is always
+ * near. It costs a save every n frames of a stretch that has none now. */
+static int resync_short(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("SSBU_RB_RESYNC_SHORT"); v = !(e && *e == '0'); }
+    return v;
+}
+static int resync_first(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("SSBU_RB_RESYNC_FIRST"); v = e && *e ? atoi(e) : 60; if (v < 10) v = 10; }
+    return v;
+}
 static void net_resync(u32 f, u32 key) {
     static int on = -1, tries = -1;
     if (net_resync_off) return;
@@ -2051,16 +2253,24 @@ static void net_resync(u32 f, u32 key) {
                 net_resync_same, f);
         return;
     }
+    if (resync_short() && ap_rs.on && ap_rs.again > 0 && ap_rs.same == ap_rs.again && net_resync_same > 0 && net_last_good == net_resync_good_at) {
+        net_resync_seen = seen;
+        if (ap_same_said != ap_rs.at) fprintf(stderr, "[rb] net mode: NO MORE RESYNCS until the games agree again: the one to logic frame %u gave this game the same hashes as before (%lld of %lld): "
+                                           "what differs is not in the pads (SSBU_RB_RESYNC_SHORT=0: tried again)\n", ap_rs.from, ap_rs.same, ap_rs.again);
+        ap_same_said = ap_rs.at;
+        return;
+    }
     /* (a try after the first: no further back than SSBU_RB_RESYNC_DEPTH from the state its rollback would load, which
      * can be far older than the frame - saves are left out while the pads come in time. The first goes as far as the
      * states kept: a wrong guess left uncorrected is joined by one run again, however long. Checked here, before the
      * mismatch is put: in net_step it would have taken the place of a wrong guess's own, never rolled back then) */
     u32 found = 0;
-    if (net_resync_same > 0 && f > 0 && key > f && rb_ring_find(f - 1, &found) >= 0 && key - found > (u32)net_resync_deep) {
+    int most = net_resync_same > 0 ? net_resync_deep : resync_short() ? resync_first() : 0;   /* (0: no limit) */
+    if (most > 0 && f > 0 && key > f && rb_ring_find(f - 1, &found) >= 0 && key - found > (u32)most) {
         net_resync_seen = seen;
         if (++net_resync_too_deep <= 3)
-            fprintf(stderr, "[rb] net mode: RESYNC LEFT OUT: the games differ from logic frame %u, the newest state before it is %u, %u frames before this game's %u (at most %d, SSBU_RB_RESYNC_DEPTH)\n",
-                    f, found, key - found, key, net_resync_deep);
+            fprintf(stderr, "[rb] net mode: RESYNC LEFT OUT: the games differ from logic frame %u, the newest state before it is %u, %u frames before this game's %u (at most %d, %s)\n",
+                    f, found, key - found, key, most, net_resync_same > 0 ? "SSBU_RB_RESYNC_DEPTH" : "SSBU_RB_RESYNC_FIRST");
         return;
     }
     net_resync_same++; net_resync_good_at = net_last_good;
@@ -2090,7 +2300,7 @@ static void net_compare(u32 key) {
         for (int p = 0; p < net_n; p++) {
             if (p == net_local || !net_peer_check[p] || !net_peer_check[p][i]) continue;
             if (rbn_gone_after(p) && f > rbn_gone_after(p)) continue;   /* (a gone player's hashes past its cutoff: it played other pads) */
-            net_checks++; net_cmp_seen(f);
+            net_checks++; net_cmp_seen(f); ap_compared(f, (u32)net_final[i] == net_peer_check[p][i]);
             if ((u32)net_final[i] == net_peer_check[p][i]) { if (f > net_last_good) net_last_good = f; if (f > net_last_bad && net_alike_from <= net_last_bad) net_alike_from = f; }
             else if (f > net_last_bad) net_last_bad = f;
             if ((u32)net_final[i] != net_peer_check[p][i]) {
@@ -2099,7 +2309,7 @@ static void net_compare(u32 key) {
                     fprintf(stderr, "[rb] net mode: DESYNC with player %d at logic frame %u (ours %08x, theirs %08x)%s\n", p + 1, f, (u32)net_final[i],
                             net_peer_check[p][i], net_checks <= 1 ? ": the games did not start the same match (characters, colours, stage, rules or the seed differ)" : "");
                     check_desync_show(f);
-                    if (net_desyncs == 1) { net_desync_pads(f); net_desync_dump(); rb_keep_dump("a desync"); }
+                    if (net_desyncs == 1) { perf_net_live(); net_desync_pads(f); net_desync_dump(); rb_keep_dump("a desync"); ap_window(f, key + AP_AFTER, "the first difference and after"); }
                 }
                 if (net_resync_key && f > net_resync_key + 30) net_desyncs_at_resync++;
                 net_resync(f, key);
@@ -2148,10 +2358,11 @@ static void net_receive(u32 key) {
         if (m.check_frame >= net_key0 && m.check_frame - net_key0 < 1u << 20 && net_peer_check[p]) {
             u32 i = m.check_frame - net_key0;
             net_peer_check[p][i] = m.check ? m.check : 1;
+            ap_theirs(p, m.check_frame, net_peer_check[p][i]);
             static u32 last_arrival[RBN_PLAYERS];   /* (a player repeats its newest final frame in several messages: counted once) */
             if (m.check_frame <= net_checked && net_final[i] && m.check_frame != last_arrival[p] && !(rbn_gone_after(p) && m.check_frame > rbn_gone_after(p))) {   /* (a frame compared already passed here: at once) */
                 last_arrival[p] = m.check_frame;
-                net_checks++; net_cmp_seen(m.check_frame);
+                net_checks++; net_cmp_seen(m.check_frame); ap_compared(m.check_frame, (u32)net_final[i] == net_peer_check[p][i]);
                 if ((u32)net_final[i] == net_peer_check[p][i]) { if (m.check_frame > net_last_good) net_last_good = m.check_frame; if (m.check_frame > net_last_bad && net_alike_from <= net_last_bad) net_alike_from = m.check_frame; }
                 else if (m.check_frame > net_last_bad) net_last_bad = m.check_frame;
                 if ((u32)net_final[i] != net_peer_check[p][i]) {
@@ -2160,7 +2371,7 @@ static void net_receive(u32 key) {
                         fprintf(stderr, "[rb] net mode: DESYNC with player %d at logic frame %u (ours %08x, theirs %08x)\n", p + 1, m.check_frame, (u32)net_final[i],
                                 net_peer_check[p][i]);
                         check_desync_show(m.check_frame);
-                        if (net_desyncs == 1) { net_desync_pads(m.check_frame); net_desync_dump(); rb_keep_dump("a desync"); }
+                        if (net_desyncs == 1) { perf_net_live(); net_desync_pads(m.check_frame); net_desync_dump(); rb_keep_dump("a desync"); ap_window(m.check_frame, key + AP_AFTER, "the first difference and after"); }
                     }
                     if (net_resync_key && m.check_frame > net_resync_key + 30) net_desyncs_at_resync++;
                     net_resync(m.check_frame, key);
@@ -2179,6 +2390,7 @@ static void net_receive(u32 key) {
     u32 bad = rbn_take_mismatch();
     if (bad) {
         for (u32 f = bad; f <= key; f++) if (f - net_key0 < 1u << 20) net_final[f - net_key0] = 0;   /* (bad too: M6, net_final_frame) */
+        ap_old(bad, key);
         rbn_put_mismatch(bad);
     }
 }
@@ -2599,6 +2811,17 @@ static volatile LONG64 io_req, io_t_timeouts;
 static long long io_granted, io_m_timeouts, io_inline, io_unguarded, io_sp_waits;
 static int io_force_save;   /* (a state is saved at this safe point, after the event: the older ones cannot be loaded across it) */
 static double io_wait_sum, io_wait_max;   /* (the main thread's time held for them: at safe points and inline) */
+/* (2026-12-24) A WRONG GUESS THAT NO STATE CAN TAKE BACK ANY MORE is given up at once (SSBU_RB_GIVE_UP, default 1; 0: tried on, as before).
+ * An event that went on with a guess outstanding (said above as "unguarded") leaves every state before it refused for good: a guest
+ * thread made or ended, a game file closed. The guess stayed pending and was tried at every frame, 4 loads each, while only one frame in 9
+ * was saved, until the last state from before it had left the ring: some 180 frames without a rollback, and every other wrong guess
+ * of that time was lost with it (four times in three matches with Final Smash movies). Now it is dropped as soon as the states
+ * that would be tried are all refused for good (rb_ring_never: never for a thread in a job or a hold that failed, which pass),
+ * its later frames are rolled back from the first state after the event, and saves and rollbacks go on. What stays are
+ * the frames up to the event: they ran on the wrong pads. Their hashes stay too, so a difference is found and said. */
+static int io_give_up = -1;
+static volatile LONG64 io_row;   /* (events gone on unguarded, whatever the reason: the fight's row) */
+static int give_up_on(void) { if (io_give_up < 0) { const char *e = getenv("SSBU_RB_GIVE_UP"); io_give_up = !(e && *e == '0'); } return io_give_up; }
 static int io_enabled(void) {
     if (io_on < 0) {
         const char *e = getenv("SSBU_RB_IO_BARRIER"), *m = getenv("SSBU_RB_IO_BARRIER_MS");
@@ -2667,12 +2890,12 @@ static int rb_io_enter(void *kthread, const char *what) {
             }
         double w = now_ms() - t0; io_note_wait(w);
         if (!io_confirmed(sp + 1)) {
-            io_unguarded++;
+            io_unguarded++; InterlockedIncrement64(&io_row);
             if (io_unguarded <= 5) fprintf(stderr, "[rb] io barrier: %s by the main thread at logic frame %u%s: %s after %.1f ms: unguarded\n", what, ld32(LOGIC_FRAME),
                                            rb_fast > 0 ? " (a catch-up)" : "", rbn_peek_mismatch() ? "a wrong guess pending" : "pads still guessed", w);
         }
         /* (review: a state saved at the next safe point, after the event, as for another thread's) */
-        if (rb_fast <= 0) io_force_save = 1;
+        if (rb_fast <= 0 || give_up_on()) io_force_save = 1;   /* (in a catch-up too: the state after it is the one a later rollback needs) */
         return 0;
     }
     AcquireSRWLockExclusive(&io_lock); io_want++; LONG gen = io_gen; ReleaseSRWLockExclusive(&io_lock);
@@ -2704,45 +2927,128 @@ static int rb_io_enter(void *kthread, const char *what) {
         if (over || busy || late) io_want--;
         ReleaseSRWLockExclusive(&io_lock);
         if (over || busy || late) {
+            if (!over) InterlockedIncrement64(&io_row);
             if (over) InterlockedIncrement64(&io_t_over);
             else if (busy ? InterlockedIncrement64(&io_t_busy) <= 5 : InterlockedIncrement64(&io_t_timeouts) <= 5)
                 fprintf(stderr, "[rb] io barrier: %s waited %.0f ms and goes on unguarded (%s)\n", what, now - t0,
                         busy ? "the main thread waits in the kernel (its pads still guessed), or is neither at a safe point nor waiting for the network for 500 ms: it may wait on this thread" : "the bound");
-            return 0;
+            return !over && give_up_on() ? 3 : 0;   /* (3: a state saved once it is past its event) */
         }
         kernel_rb_nap(kthread, 1);   /* (a kernel wait, as SleepThread's under rollback: a savestate's hold parks this thread there) */
     }
 }
+/* (2026-12-24, SSBU_RB_LATE_START, default 1; 0: the wait in the middle of the frame, above) A guest thread the MAIN thread makes
+ * and starts - a Final Smash movie's set-up and end do - is made at once, without a wait, and its host thread only when no
+ * rollback can go behind it (kernel.c, "late starts"): in rb_io_gate, at the next normal safe point, once the pads through the frame
+ * after it are real. A wrong guess found before that is rolled back as any other; the load drops the thread.
+ * The main thread may need the thread before its frame is over (rb_late_wait): it then takes in pads and starts it as soon as
+ * those through the frame after its last safe point are real, no wrong guess among them: guarded, as at a safe point. With a
+ * wrong guess open the frame cannot be rolled back before it ends, and it ends only with that thread's help: started when the
+ * main thread waits for the thread itself, else after the barrier's bound of waiting or polling (it may be waiting for something
+ * else, and the game must not stop for good). That, a silent player and one whose pads do not come within the bound are counted as
+ * unguarded and said. A slow frame alone starts nothing. After the fight: at once. */
+extern int (*kernel_rb_io_late)(void *kthread, int start);
+extern int (*kernel_rb_late_wait)(int how, double ms);
+u32 kernel_rb_late(void); u32 kernel_rb_start_late(void); u32 kernel_rb_thread_count(void); u32 kernel_rb_dropped(void);
+static int late_on = -1;
+static volatile u32 late_key;          /* (the first late start's frame, as we_sp_key: the oldest guess it was asked with) */
+static long long late_asked, late_at_gate, late_in_frame, late_stuck, late_real, late_made, late_catch, late_why[4], late_stuck_catch; static u32 late_drop0;
+static int rb_io_late(void *kthread, int start) {
+    (void)kthread;
+    if (!io_on || late_on <= 0 || !io_fighting() || GetCurrentThreadId() != S.thread) return 0;
+    if (!start) { late_made++; return 1; }
+    if (rb_fast <= 0 && io_confirmed(we_sp_key + 1)) { late_real++; return 0; }   /* (nothing guessed: started now, by the barrier's own way) */
+    if (!kernel_rb_late()) late_key = we_sp_key;
+    late_asked++; if (rb_fast > 0) late_catch++;
+    return 1;
+}
+/* how: 0 the main thread waits in the kernel, 1 for a thread not started yet, 2 it polls; ms: how long it has waited */
+static int rb_late_wait(int how, double ms) {
+    static double sent;
+    if (!io_fighting()) return 1;
+    u32 sp = we_sp_key;
+    int silent = io_peer_silent();
+    if (how == 2) ms = now_ms() - io_main_ms;   /* (since the last safe point; only a loop of 8 short waits or more comes here) */
+    if (!silent && !io_confirmed(sp + 1)) {   /* (in a catch-up too: else the other game takes this one for silent after 500 ms, and nobody sees the missing pads
+                                                * come. A guess found wrong in a frame still to be run again costs one more rollback) */
+        u32 at = rb_fast > 0 ? sp + (u32)rb_fast : sp;   /* (where the game was: the frame the time sync goes by. The hashes of frames not run again yet are 0) */
+        net_receive(at);
+        if (now_ms() - sent > 16) { net_send(at); sent = now_ms(); }
+    }
+    u32 n = kernel_rb_late();
+    if (io_confirmed(sp + 1)) {
+        late_in_frame += n; io_force_save = 1;
+        if (late_in_frame <= 10) fprintf(stderr, "[rb] late start: %u guest thread(s) started in logic frame %u, the main thread %s for %.0f ms (pads real through %u)\n", n, ld32(LOGIC_FRAME), how == 2 ? "polling" : "waiting", ms, rbn_confirmed());
+        return 1;
+    }
+    u32 mm = rbn_peek_mismatch();
+    int wrong = mm && mm <= sp + 1;
+    /* (polling: 400 ms, under the 500 ms without a safe point after which the other threads' events go on unguarded. A wait in the kernel
+     * lets those go after 50 ms already, so the barrier's bound is no second hole there) */
+    int over = ms > (how == 2 && io_max_ms > 400 ? 400 : io_max_ms);
+    if (!silent && !over && !(how == 1 && wrong)) return 0;
+    late_why[silent ? 0 : how == 1 && wrong ? 1 : wrong ? 2 : 3] += n; if (rb_fast > 0) late_stuck_catch += n;
+    late_stuck += n; io_unguarded++; InterlockedIncrement64(&io_row); io_force_save = 1;
+    if (late_stuck <= 10) fprintf(stderr, "[rb] late start: %u guest thread(s) started UNGUARDED in logic frame %u%s: the main thread %s for %.0f ms, %s\n", n, ld32(LOGIC_FRAME), rb_fast > 0 ? " (a catch-up)" : "",
+                                  how == 1 ? "waits for it" : how == 2 ? "polling" : "waiting", ms, silent ? "another player silent" : wrong ? "a wrong guess open" : "pads still guessed");
+    return 1;
+}
+/* (2026-12-24, SSBU_RB_LATE_END, default 1; 0: the wait for the pads before the end, above) A guest thread that ends in the fight ends
+ * for the game at once, with no wait; only its host thread stays parked while a state kept has it alive (kernel.c, "late ends"). */
+extern int (*kernel_rb_end_late)(void);
+void kernel_rb_leaving_said(long long out[6]);
+void rb_ring_let_go(void);
+static int end_on = -1;
+#define END_MOST 64   /* (parked at once at most, kernel_rb_let_go's list: a movie's end makes 14; one more waits for the pads as before) */
+u32 kernel_rb_leaving(void);
+static int rb_end_late(void) { return io_on > 0 && end_on > 0 && io_fighting() && kernel_rb_leaving() < END_MOST; }
 static void rb_io_leave(int token) {
+    if (token == 3) { io_force_save = 1; return; }
     if (token != 2) return;
     AcquireSRWLockExclusive(&io_lock); if (io_inside > 0) io_inside--; ReleaseSRWLockExclusive(&io_lock);
 }
 /* every fight safe point (net_step's start): the heartbeat, and the hooks set once */
 static void rb_io_tick(void) {
     io_beat(); io_live = 1;
-    if (!kernel_rb_io_enter && io_enabled()) { kernel_rb_io_enter = rb_io_enter; kernel_rb_io_leave = rb_io_leave; }
+    if (!kernel_rb_io_enter && io_enabled()) {
+        const char *e = getenv("SSBU_RB_LATE_START"), *st = getenv("SSBU_RB_IO_START");
+        late_on = !(e && *e == '0') && !(st && *st == '0');
+        fprintf(stderr, "[rb] late start: %s (SSBU_RB_LATE_START)\n", late_on ? "on" : "off");
+        kernel_rb_late_wait = rb_late_wait; kernel_rb_io_late = rb_io_late;
+        const char *en = getenv("SSBU_RB_LATE_END");
+        end_on = !(en && *en == '0');
+        fprintf(stderr, "[rb] late end: %s (SSBU_RB_LATE_END)\n", end_on ? "on" : "off");
+        kernel_rb_end_late = rb_end_late;
+        kernel_rb_io_enter = rb_io_enter; kernel_rb_io_leave = rb_io_leave;
+    }
+    rb_ring_let_go();
 }
 /* a normal fight safe point, after this game's pads went out (review: before them, with input delay 1 both games waited
  * for the other's pad of the next frame, which each sends only after its own wait - a second each, then unguarded: at the
  * 30 s load that comes to both games at once). The asking threads let go once nothing can roll back across their event;
  * then a state saved at the next safe point, after it. The whole wait bounded once (review: up to 2 s before). */
 static void rb_io_gate(u32 key) {
-    if (!io_want || !io_on) return;
+    if ((!io_want && !kernel_rb_late()) || !io_on) return;
     double t0 = now_ms(), last = t0, deadline = t0 + io_max_ms;
-    if (io_peer_silent()) io_said_silent(key, "a guest thread's event");
+    if (io_peer_silent()) { io_said_silent(key, "a guest thread's event"); InterlockedIncrement64(&io_row); }
     else while (!io_confirmed(key + 1)) {
         u32 mm = rbn_peek_mismatch();
         if (mm && mm <= key + 1) return;   /* (its rollback first, at this net_step's end; the load sets the asking threads back) */
         if (now_ms() > deadline) {
-            io_m_timeouts++;
+            io_m_timeouts++; InterlockedIncrement64(&io_row);
             if (io_m_timeouts <= 5) fprintf(stderr, "[rb] io barrier: logic frame %u: the pads through %u still guessed after %.0f ms: the event goes on unguarded\n", key, key + 1, now_ms() - t0);
             break;
         }
-        if (io_peer_silent()) { io_said_silent(key, "a guest thread's event"); break; }
+        if (io_peer_silent()) { io_said_silent(key, "a guest thread's event"); InterlockedIncrement64(&io_row); break; }
         Sleep(1); io_beat();
         net_receive(key);
         if (now_ms() - last > 16) { net_send(key); last = now_ms(); }
         net_gone_check(key, now_ms() - t0);
+    }
+    u32 late = kernel_rb_start_late();   /* (SSBU_RB_LATE_START: the main thread's own, first: another may wait for them) */
+    if (late) {
+        late_at_gate += late;
+        if (late_at_gate <= 20) fprintf(stderr, "[rb] late start: %u guest thread(s) asked for at logic frame %u, started at the safe point of %u after %.1f ms (pads real through %u)\n", late, late_key, key, now_ms() - t0, rbn_confirmed());
     }
     io_granted++;
     AcquireSRWLockExclusive(&io_lock); io_open = 1; ReleaseSRWLockExclusive(&io_lock);
@@ -2767,6 +3073,14 @@ static void rb_io_gate(u32 key) {
 }
 static void rb_io_loaded(void) { io_force_save = 0; AcquireSRWLockExclusive(&io_lock); io_want = io_inside = io_open = 0; io_gen++; ReleaseSRWLockExclusive(&io_lock); }
 static void rb_io_summary(void) {
+    if (late_made) fprintf(stderr, "[rb] late start (%s): the main thread made %lld guest thread(s) in this fight, frames run again included; %lld started at once with nothing guessed, %lld put off, %lld of them in a catch-up; %u dropped by a load; %lld started at safe points, %lld in a frame with nothing guessed, %lld UNGUARDED (a player silent %lld, it waited for that thread %lld, over the bound with a wrong guess open %lld, with pads missing %lld; %lld in a catch-up); %u guest threads in the kernel's table\n",
+                           late_on > 0 ? "on" : "off", late_made, late_real, late_asked, late_catch, kernel_rb_dropped() - late_drop0, late_at_gate, late_in_frame, late_stuck, late_why[0], late_why[1], late_why[2], late_why[3], late_stuck_catch, kernel_rb_thread_count());
+    static long long was[6];
+    long long now[6]; kernel_rb_leaving_said(now);
+    if (now[0] > was[0]) fprintf(stderr, "[rb] late end (%s): %lld guest thread(s) ended in this fight with no wait, ends run again included; %lld put back to before their end by a load; "
+                                 "%lld parked at once at most this session; %lld slow to go; %lld looks at a thread with a time limit (0 included), %lld found it ended\n",
+                                 end_on > 0 ? "on" : "off", now[0] - was[0], now[1] - was[1], now[2], now[3] - was[3], now[4] - was[4], now[5] - was[5]);
+    memcpy(was, now, sizeof was);
     if (!io_req && io_on <= 0) return;
     fprintf(stderr, "[rb] io barrier (%s): %lld events asked in this fight (%lld on the main thread); %lld let go at safe points; waits %.1f ms in all, %.1f at most; "
             "timeouts: %lld asking thread (bound), %lld asking thread (main thread busy), %lld main; another player silent %lld; unguarded %lld; after the fight %lld; "
@@ -2812,7 +3126,7 @@ static void perf_summary(double sec, u32 logic) {
             net_rollbacks ? net_catch_ms / net_rollbacks : 0.0, net_catch_ms, fps, 100 * fps / 60, sec,
             (long long)io_req, io_sp_waits, io_wait_sum, io_wait_max, (long long)io_t_timeouts, io_m_timeouts, io_unguarded);
 }
-static void rb_io_reset(void) { io_req = io_t_timeouts = io_t_busy = io_t_over = io_t_mainwait = 0; io_silent = 0; io_granted = io_m_timeouts = io_inline = io_unguarded = io_sp_waits = 0; io_wait_sum = io_wait_max = 0; }
+static void rb_io_reset(void) { late_drop0 = kernel_rb_dropped(); late_why[0] = late_why[1] = late_why[2] = late_why[3] = late_stuck_catch = late_catch = late_asked = late_at_gate = late_in_frame = late_stuck = late_real = late_made = 0; io_row = 0; io_req = io_t_timeouts = io_t_busy = io_t_over = io_t_mainwait = 0; io_silent = 0; io_granted = io_m_timeouts = io_inline = io_unguarded = io_sp_waits = 0; io_wait_sum = io_wait_max = 0; }
 int rb_load_anyframe;        /* (hle_rb_state.c check: this load comes from the wait for the display, not from a safe point) */
 static void net_step(Cpu *c, u64 frame) {
     int bn_was_real = rb_fast <= 0;
@@ -2888,10 +3202,10 @@ static void net_step(Cpu *c, u64 frame) {
         }
         memset(catch_d_n, 0, sizeof catch_d_n); memset(catch_d_ms, 0, sizeof catch_d_ms); memset(catch_d_load, 0, sizeof catch_d_load);
         catch_over = catch_lines = 0; memset(rbn_miss, 0, sizeof rbn_miss); catch_hash_from = 0;
-        net_checks = net_desyncs = net_msgs_in = net_msgs_out = net_sync_waits = 0; net_last_cmp = net_gap_max = 0; net_ts_n = 0; net_ts_ms = 0;
+        net_checks = net_desyncs = net_msgs_in = net_msgs_out = net_sync_waits = net_saves_anchor = 0; net_last_cmp = net_gap_max = 0; net_ts_n = 0; net_ts_ms = 0;
         net_first_desync = -1; gen_reset();
         lw_n = 0; lw_ms = 0; lw_p = -1; memset(net_arrived_ms, 0, sizeof net_arrived_ms);
-        memset(check_recs, 0, sizeof check_recs); net_again = net_again_bad = 0;
+        memset(check_recs, 0, sizeof check_recs); net_again = net_again_bad = 0; ap_reset();
         net_rtt_min_s = 1e9; net_rtt_sum = 0; net_rtt_n = 0; net_adv_ours = net_adv_peer = 0;
         memset(net_sent_at, 0, sizeof net_sent_at);
         rbl_stats(&net_link_base[0], &net_link_base[1], &net_link_base[2]);
@@ -2986,6 +3300,7 @@ static void net_step(Cpu *c, u64 frame) {
             net_work(0, t0);
             if (bn_on_ > 0) bn_hash += now_ms() - t0;
             check_again(key, &f, net_final[i]);
+            if (net_mode == 2) ap_ours(key, (u32)net_final[i]);
         }
         else if (lf_new && !(rb_fast > 0 && key < catch_hash_from)) net_final[i] = 0;   /* (run again in the middle of a catch-up: not hashed, but for the frames before the wrong guess; a later frame of the same logic frame keeps its first's) */
     }
@@ -3051,6 +3366,7 @@ static void net_step(Cpu *c, u64 frame) {
                 keep = alive != rb_ring_threads(0);
                 if (!keep) net_rerun_left++;
             }
+            if (io_force_save && give_up_on()) { keep = 1; io_force_save = 0; }   /* (an event in this catch-up: the state after it) */
             if (keep) net_rerun_saved++;
         } else keep = rerun_save == 1 || (rerun_save != 0 && done % rerun_save == 0);
         if (keep && rerun_real) net_saves_real++;
@@ -3076,6 +3392,10 @@ static void net_step(Cpu *c, u64 frame) {
         if (loop_early && lazy && rb_fast <= 0 && net_mode == 1) net_deliver(key, 0);
     }
     int skip_save = lazy && rb_fast <= 0 && net_remote_low() >= key + 1;   /* (every other player's: M7) */
+    {   static int anchor = -1;   /* (SSBU_RB_RESYNC_ANCHOR, at net_resync) */
+        if (anchor < 0) { const char *e = getenv("SSBU_RB_RESYNC_ANCHOR"); anchor = e && atoi(e) > 0 ? atoi(e) : 0; }
+        if (anchor && skip_save && net_mode == 2 && rb_ring_count() > 0 && key >= rb_ring_tag(0) + (u32)anchor) { skip_save = 0; net_saves_anchor++; }
+    }
     /* SSBU_RB_NET_SAVE_EVERY=<n> (default 2): a state at least every n-th logic frame while pads are guessed, not every
      * one. A wrong guess at m then loads the newest state at m - 1 or before (rb_ring_find): at most n - 1 frames more
      * run again, and only on a rollback, while a save is paid at every guessed frame (a save cost 6.7 ms on average,
@@ -3210,6 +3530,16 @@ static void net_step(Cpu *c, u64 frame) {
             if (ex > 0) { pace_excused = 1; net_ts_n++; net_ts_ms += ex; if (display_tick_stretch(ex)) InterlockedIncrement(&rb_vsync_skip); }
         }
         if (S.frames % 60 == 1) perf_net_live();
+        if (ap_nwin) ap_step(key, 0);
+        {   static int odd_at = -1;   /* (SSBU_RB_TEST_FPMODE=<logic frame>[,<mode, hex>], tests: from that frame on every system call of a guest thread leaves that mode, as a driver would: kernel.c) */
+            if (odd_at < 0) { const char *e = getenv("SSBU_RB_TEST_FPMODE"); odd_at = e && atoi(e) > 0 ? atoi(e) : 0; }
+            if (odd_at && key >= (u32)odd_at && !fp_test_mode) {
+                const char *m = strchr(getenv("SSBU_RB_TEST_FPMODE"), ',');
+                fp_test_mode = (m ? (u32)strtoul(m + 1, NULL, 16) : FP_MODE_USUAL ? 0x9FC0u : 1u << 24) & FP_MODE_MASK;
+                fprintf(stderr, "[rb] TEST: from logic frame %u on every system call leaves floating point mode %08x\n", key, fp_test_mode);
+            }
+        }
+        fp_look(c->thread, "logic frame", key);
         if (S.frames % 60 == 0) {
             static int report_at = -1;   /* (SSBU_RB_REPORT_AT=<fight frames>, tests: the rollbacks' cost so far, once, that many frames in) */
             if (report_at < 0) { const char *ra = getenv("SSBU_RB_REPORT_AT"); report_at = ra && atoi(ra) > 0 ? atoi(ra) : 0; }
@@ -3288,9 +3618,45 @@ static void net_step(Cpu *c, u64 frame) {
 /* The rollback for a wrong guess at logic frame m, this game at (or, from the wait for the display, about to reach) the
  * safe point of logic frame `key`: the newest state before m loaded, the frames up to `key` run again. Returns only when
  * no state was loaded. */
+const char *rb_ring_never(int age);   /* (hle_rb_state.c) */
+/* (SSBU_RB_GIVE_UP) why every state the rollback to m would try is refused for good; NULL: one can or may still be loaded */
+static const char *no_state_ever(int age) {
+    const char *first = NULL;
+    if (!give_up_on()) return NULL;
+    for (int k = age; k <= age + 3; k++) {
+        u32 tag = rb_ring_tag(k);
+        if (k > age && (!tag || tag < net_key0)) break;
+        const char *why = rb_ring_never(k);
+        if (!why) return NULL;
+        if (!first) first = why;
+    }
+    return first;
+}
 static void net_rollback(Cpu *c, u64 frame, u32 key, u32 m) {
     u32 found = 0;
     int age = rb_ring_find(m - 1, &found);
+    const char *never = age >= 0 ? no_state_ever(age) : NULL;
+    if (never) {
+        net_impossible++;
+        int resync = net_resync_pending && m == net_resync_last;
+        if (resync) { net_resync_pending = 0; if (net_resync_same > 0) net_resync_same--; net_resync_hopeless = m + 1; }   /* (as below) */
+        /* the oldest state after the event, and the first wrong guess it is still in time for */
+        u32 from = 0, again = 0, wrong = 0, last = 0;
+        for (int k = age - 1; k >= 0 && !from; k--) if (!rb_ring_never(k)) from = rb_ring_tag(k);
+        for (u32 f = m; f <= key; f++) {
+            int w = 0;
+            for (int p = 0; p < net_n && !w; p++) w = rbn_wrong(p, f);
+            if (!w) continue;
+            if (!resync && from && f > from && f < key + (frame != 0)) { again = f; break; }
+            wrong++; last = f;
+        }
+        if (++net_too_deep <= 20)
+            fprintf(stderr, "[rb] net mode: ROLLBACK IMPOSSIBLE: a wrong guess at logic frame %u (this game at %u, the newest state before it %u): refused for good, %s: given up at once; "
+                    "%u frames stay as they ran on wrong pads (to %u), %s %u\n",
+                    m, key, found, never, wrong, wrong ? last : m, again ? "the later ones run again from" : "the next state is", again ? again : from);
+        if (again) { net_rollback(c, frame, key, again); return; }
+        rb_release_held(); return;
+    }
     if (age < 0) {   /* (#181: said, not left silently) */
         net_impossible++;
         if (net_resync_pending && m == net_resync_last) { net_resync_pending = 0; if (net_resync_same > 0) net_resync_same--; net_resync_hopeless = m + 1; }   /* (nothing ran again: no try; and none to that frame will run) */
@@ -3309,7 +3675,7 @@ static void net_rollback(Cpu *c, u64 frame, u32 key, u32 m) {
     }
     int depth = (int)(key - found);
     net_extra += (long long)(m - 1 - found);   /* (frames run again only because no state was kept at m - 1) */
-    if (net_resync_pending) { net_resync_pending = 0; net_resync_key = key; }
+    if (net_resync_pending) { net_resync_pending = 0; net_resync_key = key; ap_resync_ran(m, found, key); }
     net_rollbacks++; net_rerun += depth; net_depth[depth < 15 ? depth : 15]++;
     /* (the hashes from the wrong guess on go; the frames before it ran on the pads they have now, and their run again
      * makes them bit for bit: their hashes stay, and the catch-up leaves them - a rollback from an older state, the
@@ -3318,6 +3684,7 @@ static void net_rollback(Cpu *c, u64 frame, u32 key, u32 m) {
      * alike. A guess made otherwise, a stick carried on, must clear from found + 1 again) */
     catch_hash_from = m;
     for (u32 f = m; f <= key; f++) if (f - net_key0 < 1u << 20) net_final[f - net_key0] = 0;
+    ap_old(m, key);
     pending_fast = depth;
     ring_load_t0 = now_ms();
     bn_mark("load", m);
@@ -3335,7 +3702,7 @@ static void net_rollback(Cpu *c, u64 frame, u32 key, u32 m) {
         if (!tag || tag < net_key0) break;
         int d = (int)(key - tag);
         net_rollbacks++; net_rerun += d; net_depth[d < 15 ? d : 15]++; net_older++;
-        for (u32 f = tag + 1; f <= key; f++) if (f - net_key0 < 1u << 20) net_final[f - net_key0] = 0;
+        for (u32 f = tag + 1; f <= key; f++) if (f - net_key0 < 1u << 20) net_final[f - net_key0] = 0;   /* (ap_old: from m, above. The frames before m are not hashed again: theirs stand) */
         pending_fast = d;
         rb_hist_add(key, tag, 1);
         rb_load_age(c, frame, older);   /* (returns only if refused) */
@@ -4437,10 +4804,7 @@ static void net_gone_reset(void) {
     if (net_wait_note_on()) net_gone_last_check = net_fight_t0;
     rb_hist_n = 0;
     {   /* (v0.9.6, diagnostics: the main thread's floating-point mode and the processor, to set beside the other PC's) */
-        int r[4]; char brand[49] = "";
-        __cpuid(r, (int)0x80000000);
-        if ((unsigned)r[0] >= 0x80000004u) for (int k = 0; k < 3; k++) { __cpuid(r, (int)(0x80000002 + k)); memcpy(brand + 16 * k, r, 16); }
-        fprintf(stderr, "[rb] fight start: this thread's MXCSR %08x; processor %s\n", _mm_getcsr(), brand);
+        fprintf(stderr, "[rb] fight start: this thread's MXCSR %08x; processor %s; the game's code: %s\n", _mm_getcsr(), cpu_brand(), game_code_made());
     }
     if (pre_frames) {
         for (int k = 0; k < 3; k++) net_pre_send_n(PRE_AT_GO);   /* (nobody waits for this game before the fight now) */
@@ -4963,6 +5327,11 @@ static void savestates(Cpu *c, u64 frame) {
     }
     if (net_mode && S.in_fight && (net_mode != 2 || net_armed)) { net_step(c, frame); return; }
     io_live = 0;   /* (SSBU_RB_IO_BARRIER: no fight safe points now) */
+    if (kernel_rb_late()) kernel_rb_start_late();   /* (SSBU_RB_LATE_START: the fight is over, nothing rolls back any more) */
+    rb_ring_let_go();   /* (SSBU_RB_LATE_END: the fight's states are dropped, so every one of them goes) */
+    {   static long long said;   /* (S.fights of the last line) */
+        u32 n = kernel_rb_leaving();
+        if (n && !S.in_fight && !rb_ring_count() && said != S.fights) { said = S.fights; fprintf(stderr, "[rb] late end: %u ended guest thread(s) still parked with no state kept\n", n); } }
     if (net_mode && !S.in_fight && rg_last) rg_end();
     /* (net mode: a fight that ended before <frames> still gets its report, and the whole fight is checked:
      * the launcher's 7200 is a floor, not a window - twopc8's report never came, its fight ending sooner) */
@@ -5632,12 +6001,14 @@ static void perf_net_over(void) {
                       hs_agreed && hs_seed ? net_mix(hs_seed, 0x6265746164617461ull) : 0, MS.ready && MS.end >= 0 && MS.end < 3 ? END[MS.end] : NULL};
     char m[768];
     n.mem_mb = rb_ring_memory(m, sizeof m);
+    n.impossible = net_impossible; n.unguarded = (long long)io_row;
     perf_fight_net(&n);
 }
 /* ... and while it runs, once a second: a copy in this program's memory, for a fight that a crash cuts off */
 static void perf_net_live(void) {
     PerfFightNet n = {net_delay, net_waits, rb_vsync_skipped, net_desyncs, net_resyncs, net_first_desync - (long long)net_key0,
                       hs_agreed && hs_seed ? net_mix(hs_seed, 0x6265746164617461ull) : 0, NULL};
+    n.impossible = net_impossible; n.unguarded = (long long)io_row;
     perf_fight_live(&n);
 }
 /* (#686) An Online match rollback left to the game's own netcode (3 or more players, or the other game's rollback off):

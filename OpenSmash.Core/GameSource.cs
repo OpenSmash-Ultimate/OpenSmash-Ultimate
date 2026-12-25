@@ -14,13 +14,14 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace OpenSmash.Core
 {
     public static class GameSource
     {
         public const string CryptName = "romfs.crypt";
-        static readonly string[] Cfgs = { "romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg" };
+        static readonly string[] Cfgs = { "romfs_base.cfg", "romfs_vanilla.cfg", "romfs.cfg" };   // (romfs.cfg last: Relink)
 
         static string Modules(string root) => Path.Combine(root, "dump", "modules");
 
@@ -34,9 +35,10 @@ namespace OpenSmash.Core
             catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
         }
 
+        /// <summary>one place, by the game's own rule (runtime/hle_fs.c rom_same_path: either slash, either case, on every system)</summary>
         static bool Same(string a, string b)
         {
-            try { return string.Equals(Path.GetFullPath(a.Trim()), Path.GetFullPath(b.Trim()), StringComparison.OrdinalIgnoreCase); }
+            try { return string.Equals(Path.GetFullPath(a.Trim()).Replace('/', '\\'), Path.GetFullPath(b.Trim()).Replace('/', '\\'), StringComparison.OrdinalIgnoreCase); }
             catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
         }
 
@@ -65,8 +67,8 @@ namespace OpenSmash.Core
 
         /// <summary>the game's own files the data is read from in place: the files romfs.crypt names (distinct, in its order)
         /// that romfs.cfg reads. A file the set-up was run from before keeps its line in romfs.crypt: not asked for any more
-        /// (its line pointed at the new file as well had the game decrypt that one twice). Empty when the data is a copy of
-        /// the installer's own (no romfs.crypt).</summary>
+        /// (its line pointed at the new file as well had the game decrypt that one twice). Named as romfs.cfg has them, the names
+        /// the game opens. Empty when the data is a copy of the installer's own (no romfs.crypt).</summary>
         public static List<string> Sources(string root)
         {
             string[] read = null;
@@ -75,7 +77,10 @@ namespace OpenSmash.Core
             catch (UnauthorizedAccessException) { }
             var out_ = new List<string>();
             foreach (var c in ReadCrypt(root))
-                if (!out_.Any(p => Same(p, c.File)) && (read == null || read.Any(l => l.Trim().Length > 2 && Same(l, c.File)))) out_.Add(c.File);
+            {
+                string name = read == null ? c.File : read.FirstOrDefault(l => l.Trim().Length > 2 && Same(l, c.File))?.Trim();
+                if (name != null && !out_.Any(p => Same(p, name))) out_.Add(name);
+            }
             return out_;
         }
 
@@ -86,11 +91,12 @@ namespace OpenSmash.Core
         /// -1 when no cfg says</summary>
         static long ImageOffset(string root, string file)
         {
+            var names = Twins(root, file);
             foreach (string name in new[] { "romfs_base.cfg", "romfs.cfg" })
                 try
                 {
                     var lines = File.ReadAllLines(Path.Combine(Modules(root), name)).Select(l => l.Trim()).Where(l => l != "").ToArray();
-                    if (lines.Length >= 2 && lines[0] != "layered" && Same(lines[0], file)
+                    if (lines.Length >= 2 && lines[0] != "layered" && names.Any(n => Same(lines[0], n))
                         && long.TryParse(lines[1], NumberStyles.None, CultureInfo.InvariantCulture, out long off)) return off;
                 }
                 catch (IOException) { }
@@ -143,7 +149,22 @@ namespace OpenSmash.Core
             return "";
         }
 
-        static void Rewrite(string path, Func<string, string> map)
+        /// <summary>`file` and the other names romfs.crypt has for the same data, line for line: the places it was moved to by a
+        /// Relink that was cut short, or that an earlier set-up read it from</summary>
+        static List<string> Twins(string root, string file)
+        {
+            string Data(IEnumerable<CryptLine> of) => string.Join("\n", of.Select(c => $"{c.From} {c.To} {c.Nca} {Convert.ToHexString(c.Key)} {Convert.ToHexString(c.Counter)}")
+                                                                           .Distinct().OrderBy(s => s, StringComparer.Ordinal));
+            var all = ReadCrypt(root);
+            string own = Data(all.Where(c => Same(c.File, file)));
+            var names = new List<string> { file };
+            if (own != "") names.AddRange(all.Select(c => c.File).Distinct().Where(f => !Same(f, file) && Data(all.Where(c => Same(c.File, f))) == own));
+            return names;
+        }
+
+        static void Rewrite(string path, Func<string, string> map) => RewriteLines(path, l => l.Select(map));
+
+        static void RewriteLines(string path, Func<List<string>, IEnumerable<string>> map)
         {
             if (!File.Exists(path)) return;
             string text = File.ReadAllText(path);
@@ -151,27 +172,44 @@ namespace OpenSmash.Core
             var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
             bool trailing = lines.Count > 0 && lines[^1] == "";
             if (trailing) lines.RemoveAt(lines.Count - 1);
-            var changed = lines.Select(map).ToList();
+            var changed = map(lines).ToList();
             if (changed.SequenceEqual(lines)) return;
             string keep = path + ".before-relink";
             if (!File.Exists(keep)) File.Copy(path, keep);
             string tmp = path + ".tmp";
-            File.WriteAllText(tmp, string.Join(nl, changed) + (trailing ? nl : ""));
-            File.Move(tmp, path, true);
+            using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write))
+            {
+                f.Write(new UTF8Encoding(false).GetBytes(string.Join(nl, changed) + (trailing ? nl : "")));
+                f.Flush(true);   // (really on the disk before it has the name: after a power cut an empty romfs.crypt has the game read encrypted bytes, with no word)
+            }
+            for (int i = 0; ; i++)
+                try { File.Move(tmp, path, true); return; }
+                catch (Exception e) when (i < 20 && (e is IOException or UnauthorizedAccessException)) { System.Threading.Thread.Sleep(50); }   // (a scanner has the file open for a moment)
         }
 
         /// <summary>every line naming `old` (the cfgs, romfs.crypt, and build_folders.txt's game folder when it was old's)
-        /// pointed at `candidate`; the caller checked it with Fits first. Throws on a write that fails.</summary>
+        /// pointed at `candidate`; the caller checked it with Fits first. Throws on a write that fails. Cut short anywhere, the
+        /// data stays readable or the file is asked for again (Missing), and the next Relink ends the work: romfs.crypt first has the
+        /// new place beside the old one, romfs.cfg, which the game reads, is the last to name it, and only then the old lines go.
+        /// (Before 0.6.4 romfs.crypt came last: a stop before it, and the game read encrypted bytes as its data, with no word.)</summary>
         public static void Relink(string root, string old, string candidate)
         {
             string full = Path.GetFullPath(candidate);
-            foreach (string name in Cfgs)
-                Rewrite(Path.Combine(Modules(root), name), l => l.Trim().Length > 2 && Same(l, old) ? full : l);
-            Rewrite(Path.Combine(Modules(root), CryptName), l =>
+            string crypt = Path.Combine(Modules(root), CryptName);
+            // (a place that is still there keeps its lines in both: it is read as it is, and the cfg that names it stays right)
+            var names = Twins(root, old).Where(n => Same(n, old) || !File.Exists(n)).ToList();
+            static bool Of(string l, string file) { int tab = l.IndexOf('\t'); return tab > 0 && Same(l.Substring(0, tab), file); }
+            RewriteLines(crypt, lines =>
             {
-                int tab = l.IndexOf('\t');
-                return tab > 0 && Same(l.Substring(0, tab), old) ? full + l.Substring(tab) : l;
+                var moved = lines.Where(l => Of(l, old)).Select(l => full + l.Substring(l.IndexOf('\t'))).Distinct().ToList();
+                if (moved.Count > 0) return lines.Where(l => !Of(l, full)).Concat(moved);
+                if (lines.Any(l => Of(l, full))) return lines;   // (moved there already)
+                throw new IOException("the install does not read " + old);   // (a cfg naming a file without lines: read as it is, encrypted)
             });
+            foreach (string name in Cfgs)
+                Rewrite(Path.Combine(Modules(root), name), l => l.Trim().Length > 2 && names.Any(n => Same(l, n)) ? full : l);
+            try { RewriteLines(crypt, lines => lines.Where(l => Of(l, full) || !names.Any(n => Of(l, n)))); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // (lines nothing reads any more)
             // (the set-up's record: a repair or a set-up again then looks in the folder the file is in now)
             string folders = Path.Combine(root, "dump", "build_folders.txt");
             string oldDir = Path.GetDirectoryName(old) ?? "";

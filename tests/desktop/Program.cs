@@ -154,6 +154,14 @@ try
     Check(GameExitReport.Describe(crashExit,crashLog).Contains("synthetic renderer failure"),"crash report includes the actual logged error");
     Check(GameExitReport.Describe(unchecked((int)0xC0000005),Path.Combine(root,"missing.log")).Contains("access violation"),"Windows crash reason is available even without a log");
     Check(GameExitReport.Describe(23,Path.Combine(root,"missing.log")).Contains("did not report a specific cause"),"unknown crash reasons are not invented");
+    foreach(int code in new[]{0,129,130,143})Check(!GameExitReport.Unexpected(code,windows:false),$"macOS and Linux: exit {code} (a normal close, or an end that was asked for) is not told as a crash");
+    foreach(int code in new[]{1,3,5,6,134,137,139})Check(GameExitReport.Unexpected(code,windows:false),$"macOS and Linux: exit {code} is told to the player");
+    Check(!GameExitReport.Unexpected(0,windows:true)&&GameExitReport.Unexpected(unchecked((int)0xC0000005),windows:true)&&GameExitReport.Unexpected(130,windows:true),"Windows: every exit but 0 is told, as before");
+    string noLog=Path.Combine(root,"missing.log");
+    Check(GameExitReport.Describe(139,noLog,windows:false,mac:false).Contains("crashed: exit code 139 (signal 11 SIGSEGV)")&&GameExitReport.Describe(5,noLog,windows:false,mac:false).StartsWith("The game crashed."),"a crash on Linux is named");
+    Check(GameExitReport.Describe(137,noLog,windows:false,mac:false).Contains("memory ran out")&&!GameExitReport.Describe(137,noLog,windows:false,mac:false).Contains("crashed"),"a game ended by the system is not called a crash");
+    string stoppedLog=Path.Combine(root,"stopped-game.log");File.WriteAllText(stoppedLog,"[gfx] window ready\n*** stopped during plugin hdr_launcher: it gave up\nregisters\nan exception of no use\n");
+    Check(GameExitReport.Describe(3,stoppedLog,windows:false,mac:false).Contains("plugin hdr_launcher: it gave up"),"the game's own reason comes first");
     string normalMarker=Path.Combine(root,"normal-game-marker");
     int normalExit=await GameLaunch.Monitor(new Command("dotnet",[fixture,"--game-launch-fixture",normalMarker,"normal"],root),Path.Combine(root,"normal-game.log"),()=>File.WriteAllText(normalMarker+".release",""));
     Check(normalExit==0,"normal game exit is distinguished from a crash");
@@ -212,6 +220,19 @@ try
         using(var frame=window.CaptureRenderedFrame())frame!.Save(Path.Combine(Path.GetDirectoryName(screenshot)!,"installer-container.png"));
         surface.Activate("modal:no");surface.EndInstall(130);surface.InvalidateVisual();
         using(var frame=window.CaptureRenderedFrame())frame!.Save(Path.Combine(Path.GetDirectoryName(screenshot)!,"installer-container-no.png"));
+    }
+    {   // (stopped at the player's files: what is wrong, and the way back to the folders)
+        surface.BeginInstall();
+        surface.ReceiveInstallLine("[6/8] Your game files");
+        surface.ReceiveInstallLine("ERROR: The game folder cannot be used. Problem: there is the game's update here, but not the game itself (its .nsp or .xci, or its program .nca): OpenSmash needs both in one folder. Copy the game's .nsp or .xci into this folder.");
+        surface.EndInstall(1);
+        Check(surface.StoppedAtFiles&&surface.InstallFailureInfo().Error.Contains("not the game itself"),"setup stopped at the game files: said, and known as that");
+        Capture("installer-stopped-files");
+        surface.Activate("act:back");
+        Check(surface.CurrentView!="installer:build"&&!surface.IsInstalling,"setup stopped at the game files: the button leads to the folders: "+surface.CurrentView);
+        surface.BeginInstall();
+        surface.ReceiveInstallLine("[5/8] Python");surface.ReceiveInstallLine("ERROR: x");surface.EndInstall(1);
+        Check(!surface.StoppedAtFiles,"setup stopped elsewhere: Resume stays first");
     }
     surface.BeginInstall();
     string[] titles=["Check the tools","Install the Python packages","Your folders","Copy the game's program","The fonts: your firmware's","Connect your game data","Turn on your DLC","Take out the fighters","Build the game"];
@@ -277,7 +298,7 @@ try
     surface.ChangeSetting("volume","45");surface.ChangeSetting("window","borderless");
     Check(surface.GetSetting("volume")=="45"&&File.ReadAllText(project.ConfigFile("display.ini")).Contains("volume = 45"),"original settings controls persist game configuration");
     Capture("launcher-settings");
-    surface.ShaderActivity(true,"42 of 100 shaders, about a minute left");Capture("launcher-settings-shader-progress");surface.ShaderActivity(false);
+    ShaderGateDesktopChecks.Run(window,project,Check,Capture);
     foreach(var (tab,name) in new[]{(1,"graphics"),(2,"audio"),(3,"online"),(4,"controllers"),(5,"update"),(6,"storage"),(7,"advanced"),(8,"developer")})
     {
         if(tab==6)surface.SetStorageResult("Synthetic storage fixture: game files stay on this computer.");
@@ -317,7 +338,7 @@ try
     surface.SetUpdateResult("available","Synthetic update available.");prompt=surface.ShowUpdatePrompt();surface.FrozenTime=36;Capture("launcher-update-prompt");surface.Activate("update_prompt:dont");surface.Activate("update_prompt:later");Check(prompt.Result=="later"&&!surface.UpdatePromptEnabled,"original update opt-out persists in project configuration");
     var importChoice=surface.ChooseModImport();surface.Activate("modal:mid");Check(importChoice.Result=="link","Add mod preserves symbolic-link option");
     surface.Navigate("home");surface.PluginBuildActivity(true,"Compiling plugin 42%, about 3 min left");surface.FrozenTime=37;Capture("launcher-plugin-progress");surface.PluginBuildActivity(false);
-    surface.ShaderActivity(true,"42 of 100 shaders, about a minute left");surface.FrozenTime=38;Capture("launcher-shader-progress");surface.ShaderActivity(false);
+
 
     surface.FrozenTime=20;surface.Navigate("mods_browser");surface.FrozenTime=25;Capture("launcher-marketplace-heading");surface.Activate("nav:back");
     Check(surface.CurrentView=="mods","marketplace Back returns to the installed mods screen");
@@ -337,6 +358,18 @@ try
         Check(gameRow>=0&&requested=="settings:game","Settings offers adding DLC to a built game");
         surface.Navigate("setup");
         Check(surface.IsInstaller&&surface.CurrentView=="installer:setup","adding DLC reopens setup for a built game");
+        {   // game files an update left unconfirmed: told once after the install, and under the buttons of this page
+            string list=project.PathIn("dump","modules","romfs.unverified.txt");
+            void Shot(string name){surface.InvalidateVisual();using var frame=window.CaptureRenderedFrame();if(screenshot!=null)frame!.Save(Path.Combine(Path.GetDirectoryName(screenshot)!,name+".png"));}
+            bool Noted()=>(bool)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_unconfirmed",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!;
+            surface.SayUnconfirmed();Check(!surface.HasPrompt&&!Noted(),"no word about unconfirmed game files when all are confirmed");
+            Directory.CreateDirectory(Path.GetDirectoryName(list)!);File.WriteAllText(list,"613780 0x257650000\n");
+            surface.SayUnconfirmed();Check(surface.HasPrompt&&Noted(),"unconfirmed game files are told after the install");
+            Shot("unconfirmed-told");
+            surface.Activate("modal:yes");surface.SayUnconfirmed();Check(!surface.HasPrompt&&Noted(),"told once, and the game files' page goes on saying it");
+            Shot("unconfirmed-page");OpenSmash.Launcher.UiLocale.Select("de");Shot("unconfirmed-page-de");OpenSmash.Launcher.UiLocale.Select("en");
+            File.Delete(list);surface.SayUnconfirmed();Check(!surface.HasPrompt&&!Noted(),"and no longer once they are confirmed");
+        }
         surface.Activate("act:home");
         Check(!surface.IsInstaller&&surface.CurrentView=="home","setup opened from Settings has a way back to the launcher");
     }

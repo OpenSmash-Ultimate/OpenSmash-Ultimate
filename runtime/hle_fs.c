@@ -275,9 +275,16 @@ static void rom_crypt_open(void) {
             u8 k[16];
             rom_crypt[s].v = realloc(rom_crypt[s].v, sizeof *c * (rom_crypt[s].n + 1));
             c = &rom_crypt[s].v[rom_crypt[s].n];
+            memset(c, 0, sizeof *c);
             c->from = from; c->to = to; c->nca = nca;
             if (!rom_hex(key, k, 16) || !rom_hex(ctr, c->ctr, 8)) rt_fatal("%s: a line's key cannot be read", path);
             rom_aes_key(k, c->rk);
+            /* (a line that is there twice would have its bytes decrypted twice, which encrypts them again; and two that differ cannot both be right) */
+            const RomCrypt *o = rom_crypt[s].v;
+            while (o < c && (o->from >= to || o->to <= from)) o++;
+            if (o < c && !memcmp(o, c, sizeof *c)) continue;
+            if (o < c) rt_fatal("%s has two different lines for the same part of %s: the game's data can't be read with it. Set the game's data up again: "
+                                "run the installer, or Repair in the launcher.", path, line);
             rom_crypt[s].n++;
             found++;
         }
@@ -337,6 +344,7 @@ static HANDLE rom_file_open(const char *path) {
  * carries this line (host.c). Empty when there is no such file. */
 /* (rt_romfs_warning: host.c's, which every build links - a crash report reads it) */
 
+extern unsigned rt_romfs_blocks_open;   /* (debug_perf_session.c: the fight's row) */
 static void rom_unverified_note(void) {
     char path[1100], line[512];
     snprintf(path, sizeof path, "%s/romfs.unverified.txt", rt_data_dir);
@@ -347,6 +355,7 @@ static void rom_unverified_note(void) {
         if (line[0] >= '0' && line[0] <= '9') blocks++;   /* (not "#" notes, nor the indented lines under a block) */
     fclose(f);
     if (!blocks) return;
+    rt_romfs_blocks_open = blocks;
     snprintf(rt_romfs_warning, sizeof rt_romfs_warning,
              "game data: %u blocks of 16 KB unconfirmed (dump/modules/romfs.unverified.txt) - the base had an update "
              "merged in; a crash may come from them", blocks);

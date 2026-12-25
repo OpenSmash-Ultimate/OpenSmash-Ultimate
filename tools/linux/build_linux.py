@@ -558,6 +558,12 @@ def link_library(objs):
         print("the game library's link failed\n" + "\n".join(errors)[:6000])
         return False
     print(f"linked {len(objs)} objects into {LIBRARY} ({os.path.getsize(LIBRARY) / 1048576:,.0f} MB) in {time.time() - t0:,.0f}s")
+    try:   # (which clang made its objects, for a desync's report, as tools/recomp.py's link_game keeps it on Windows)
+        said = subprocess.run([CLANG, "--version"], capture_output=True, text=True, errors="replace").stdout.splitlines()
+        with open(os.path.join(OUT, "clang.txt"), "w", encoding="utf-8") as f:
+            f.write((said or ["not known"])[0][:70] + "\n")
+    except OSError:
+        pass
     return True
 
 

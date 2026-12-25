@@ -1026,7 +1026,9 @@ def ask_folder(label, key, value, check, interactive):
                  "Japanese or Korean text; fights are the same). To add it later, name its folder with --firmware.")
             return None
         if not interactive:
-            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{key} (see Install OpenSmash.command --help).")
+            why = text.removeprefix("Problem: ").rstrip(".")
+            raise Stop(f"The {label} folder cannot be used: {why}. "
+                       f"Name it with --{key} (see Install OpenSmash.command --help), or choose it in the launcher.")
         value = ask(f"{label.capitalize()} folder", value, True)
 
 

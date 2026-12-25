@@ -21,6 +21,7 @@ Where it comes from (default: the first that works):
 Nothing here is needed to play: when neither works the web launcher stays. Only the standard library is used.
 """
 import argparse
+import contextlib
 import hashlib
 import http.client
 import io
@@ -177,10 +178,15 @@ def kept(url, root, sha, log=print, get=steady):
             whole = get(url, log, data=data)
     except BaseException:   # (stopped by the player too)
         if len(data) >= 1 << 20:
-            os.makedirs(folder, exist_ok=True)
-            with open(path + ".new", "wb") as f:
-                f.write(data)
-            os.replace(path + ".new", path)
+            try:
+                os.makedirs(folder, exist_ok=True)
+                with open(path + ".new", "wb") as f:
+                    f.write(data)
+                os.replace(path + ".new", path)
+            except OSError as e:   # (a full disk: what stopped the download is still what is said)
+                log(f"the OpenSmash launcher: what came is not kept for the next try ({e.strerror or e})")
+                with contextlib.suppress(OSError):
+                    os.remove(path + ".new")
         raise
     if os.path.exists(path):
         os.remove(path)

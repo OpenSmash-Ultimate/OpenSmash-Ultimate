@@ -98,6 +98,7 @@ class ClockMovieReal(unittest.TestCase):
 
 
 M = (ROOT / 'runtime' / 'hle_rb_movie.c').read_text(encoding='utf-8')
+MH = (ROOT / 'runtime' / 'hle_rb_movie.h').read_text(encoding='utf-8')
 
 
 class MovieFrames(unittest.TestCase):
@@ -134,8 +135,9 @@ typedef struct { u64 x[31]; } Cpu; typedef void GuestFn(Cpu *);
 static u64 missing;   /* (the function that is not where it should be) */
 static int asked;
 static u64 ld64(u64 a) { return a ? 0 : 0; }
-static u32 ld32(u64 a) { return a ? 0 : 0; }
-static void none(Cpu *c) { (void)c; }
+static u32 frame;     /* (the logic frame) */
+static u32 ld32(u64 a) { return a == 0x71052c5184ull ? frame : 0; }
+static void none(Cpu *c) { c->x[0] = 0; }   /* (the game's own answer: this PC's decoder is never ready and never over) */
 static u64 rt_native(GuestFn *f, const char *n) { return f && n ? 1 : 0; }
 static u64 rt_hook_function(u64 at, u64 by) { asked++; return at == missing || !by ? 0 : at; }
 static GuestFn *rt_lookup(u64 a) { return a ? none : NULL; }
@@ -164,6 +166,16 @@ int main(int argc, char **argv) {   /* the missing function's address or 0; prin
     int before = rb_movie_ready();
     for (int i = 0; i < 3 && frame_end; i++) frame_end(NULL, NULL, NULL);
     printf("%d %d %d\n", before, rb_movie_ready(), asked);
+    if (argc < 3 || !rb_movie_ready()) return 0;
+    /* a movie prepared at 100 and started at 130; at 200 a frame run on a wrong guess prepares another; a load takes that frame back, if
+     * asked to (argv[2] 1). Prints: the state's two frames, those after the wrong guess, those after the load, over at 429 and at 430 */
+    Cpu c = {{0}}; RbMovie kept, now; rb_clock_fixed = 1;
+    frame = 100; prepare_hook(&c); frame = 129; prepared_hook(&c); printf("%d", (int)c.x[0]); frame = 130; prepared_hook(&c); printf(" %d", (int)c.x[0]);
+    start_hook(&c); frame = 199; rb_movie_save(&kept); printf(" %lld %lld", kept.prep_at, kept.start_at);
+    frame = 200; prepare_hook(&c); rb_movie_save(&now); printf(" %lld %lld", now.prep_at, now.start_at);
+    if (atoi(argv[2])) rb_movie_load(&kept);
+    rb_movie_save(&now); printf(" %lld %lld", now.prep_at, now.start_at);
+    frame = 429; end_hook(&c); printf(" %d", (int)c.x[0]); frame = 430; end_hook(&c); printf(" %d\n", (int)c.x[0]);
     return 0;
 }
 '''
@@ -180,7 +192,7 @@ class MovieHooksMissing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             for name, text in (('host.h', READY_HOST), ('frame_hooks.h', READY_HOOKS), ('windows.h', READY_WINDOWS), ('main.c', READY_MAIN),
-                               ('hle_rb_movie.c', M)):
+                               ('hle_rb_movie.c', M), ('hle_rb_movie.h', MH)):
                 (d / name).write_text(text, encoding='utf-8')
             exe = d / ('t.exe' if os.name == 'nt' else 't')
             args = ['/nologo', '/O1', *cc.LINK_FLAGS, '/I' + tmp, str(d / 'main.c'), '/Fo' + str(d / 't.obj'), '/Fe' + str(exe),
@@ -188,10 +200,10 @@ class MovieHooksMissing(unittest.TestCase):
             r = subprocess.run([CC, *args], capture_output=True, text=True, errors='replace')
             self.assertEqual(r.returncode, 0, r.stdout[-1000:] + r.stderr[-2000:])
 
-            def run(missing='0', **switches):
+            def run(missing='0', *more, **switches):
                 e = {k: v for k, v in os.environ.items() if not k.startswith('SSBU_RB_')}
                 e.update(switches)
-                r = subprocess.run([str(exe), missing], capture_output=True, text=True, env=e, timeout=30)
+                r = subprocess.run([str(exe), missing, *more], capture_output=True, text=True, env=e, timeout=30)
                 return r.stdout.strip(), r.stderr
             self.assertEqual(run()[0], '0 1 4')   # not before the hooks are in; then yes
             for a in ('7102141890', '71021418a0', '71021418f0', '7102141910'):
@@ -200,6 +212,17 @@ class MovieHooksMissing(unittest.TestCase):
                 self.assertIn('no rollback online in this session', log)
             self.assertEqual(run(SSBU_RB_MOVIE_FRAMES='0')[0], '1 1 0')   # switched off by hand (tests): as before
             self.assertEqual(run(SSBU_RB_CLOCK_STALL_SYNC='0')[0], '1 1 0')
+            # a second movie prepared on a wrong guess while one plays: the load puts the first one's frames back, and it ends at 130 + 300
+            self.assertEqual(run('0', '1')[0].splitlines()[1], '0 1 100 130 200 -1 100 130 0 1')
+            self.assertEqual(run('0', '0')[0].splitlines()[1], '0 1 100 130 200 -1 200 -1 0 0')   # without the load's part it never ends
+
+    def test_part_of_a_state(self):
+        """kept with each save and put back by each load, whole: a value beside the struct would be left out"""
+        s = (ROOT / 'runtime' / 'hle_rb_state.c').read_text(encoding='utf-8')
+        self.assertEqual((s.count('rb_movie_save(&s->movie);'), s.count('rb_movie_load(&s->movie);')), (1, 1))
+        self.assertLess(s.index('kernel_rb_load(s->kernel);'), s.index('rb_movie_load(&s->movie);'))
+        self.assertIn('static RbMovie movie = {-1, -1};', M)
+        self.assertNotIn('volatile long long', M)
 
     def test_asked_at_the_set_up(self):
         core = (ROOT / 'runtime' / 'hle_rb_core.c').read_text(encoding='utf-8')

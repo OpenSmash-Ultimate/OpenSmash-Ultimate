@@ -26,6 +26,12 @@ enum { MENU_SHOT = 1 };
 int menu_frame(int *overlay, int f3);
 /* (gpu_overlay.c) draws the menu or the message, in a w x h picture. */
 void menu_draw(float w, float h);
+/* The wait before the game's first picture, while the shaders are prepared (the renderer, before each present of that wait): shows
+ * p, over everything; NULL ends it. Returns what the player chose under a preparation that failed: MENU_WAIT_AGAIN,
+ * MENU_WAIT_ANYWAY (offered after the second failure), or 0. */
+struct ShaderPrep;
+enum { MENU_WAIT_AGAIN = 1, MENU_WAIT_ANYWAY };
+int menu_shader_wait(const struct ShaderPrep *p);
 /* The OpenSmash news (gpu_news.h), over the game like the menu: the start popup at the main menu: the first post not seen yet. Its buttons (the post's own, previous, next, Close) by the arrows / d-pad and Enter / A, or the pointer; the post's
  * button asks the launcher for its page (gpu_news.h news_open_page), else opens its link in the browser. Esc / B / a right
  * click: close; L / R, Tab, the wheel: the other posts. */

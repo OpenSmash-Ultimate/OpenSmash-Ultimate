@@ -1,0 +1,135 @@
+using System.Reflection;
+using Avalonia.Threading;
+using OpenSmash;
+using OpenSmash.Core;
+using OpenSmash.Launcher;
+
+// Play shut until every shader is prepared (MainWindow.ShaderGate.cs, Visuals/ShaderProgress.cs), with a tools/shader_aot.py that only
+// keeps dump/shadercache/prepared.json: the bar, the cards, a failure with TRY AGAIN, a second with PLAY ANYWAY.
+static class ShaderGateDesktopChecks
+{
+    const string Tool="""
+        import json,pathlib,sys,time
+        root=pathlib.Path('.');cache=root/'dump'/'shadercache';cache.mkdir(parents=True,exist_ok=True);file=cache/'prepared.json'
+        def put(**k):
+            new=cache/'prepared.new';new.write_text(json.dumps(k).ljust(1024));new.replace(file)
+        now=json.loads(file.read_text()) if file.exists() else {'state':'needed'}
+        if '--state' in sys.argv:
+            with (root/'shader-asks.txt').open('a') as f:f.write('x')
+            print('a warning first');print(json.dumps(now));sys.exit(0)
+        with (root/'shader-runs.txt').open('a') as f:f.write(' '.join(sys.argv[1:])+'\n')
+        if (root/'shader-full').exists():sys.exit(10)   # (nothing can be written)
+        if (root/'shader-fail').exists():
+            put(state='failed',code='disk_full',why='No space left on device',tries=now.get('tries',0)+1);sys.exit(10)
+        put(state='running',done=42,total=100,left_s=130,what='pipelines')
+        while not (root/'shader-release').exists():time.sleep(.05)
+        put(state='ready',done=100,total=100);sys.exit(0)
+        """;
+
+    public static void Run(MainWindow window,Project project,Action<bool,string> check,Action<string> capture)
+    {
+        void Is(bool good,string what)=>check(good,"shaders before Play: "+what);
+        var surface=window.Surface;const BindingFlags Own=BindingFlags.Instance|BindingFlags.NonPublic;
+        object? Field(object of,string name)=>of.GetType().GetField(name,Own)!.GetValue(of);
+        object? Call(string method,params object?[] with)=>typeof(MainWindow).GetMethod(method,Own)!.Invoke(window,with);
+        ShaderGate Gate()=>(ShaderGate)Call("Shaders")!;
+        void Until(Func<bool> good,string what)
+        {
+            var end=DateTime.UtcNow.AddSeconds(20);
+            while(!good()){Call("GateTick");Dispatcher.UIThread.RunJobs();if(DateTime.UtcNow>end)throw new TimeoutException("shaders before Play: "+what);Thread.Sleep(20);}
+        }
+        string tool=project.PathIn("tools","shader_aot.py"),file=project.PathIn("dump","shadercache","prepared.json"),runs=project.PathIn("shader-runs.txt"),
+               release=project.PathIn("shader-release"),fail=project.PathIn("shader-fail"),full=project.PathIn("shader-full");
+        bool Starts()   // (what every start of the game asks, --play before the first answer too)
+        {
+            var may=(Task<bool>)Call("ShadersLetPlay")!;Until(()=>may.IsCompleted,"the question before a start is answered");return may.Result;
+        }
+        void NewGate()=>typeof(MainWindow).GetField("_gate",Own)!.SetValue(window,null);
+        var background=typeof(MainWindow).GetField("_backgroundActions",Own)!;object backgroundWas=background.GetValue(window)!;
+        string? toolBefore=File.Exists(tool)?File.ReadAllText(tool):null,auto=Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO");
+        string view=surface.CurrentView,mode=surface.LaunchMode;double? clock=surface.FrozenTime;var asked=new List<string>();Action<string> note=asked.Add;
+        Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO",null);
+        surface.ActionRequested+=note;
+        try
+        {
+            File.WriteAllText(tool,Tool);
+            Call("WatchShaders");
+            Is(!Gate().Open,"shut before the first answer");
+            Until(()=>Gate().Fraction>.4f,"the preparation started and its bar moves");
+            Is(File.ReadAllText(runs).Trim()=="--priority high","started once, by itself, with every core");
+            Is((bool)Field(surface,"_shaderUi")!&&Math.Abs((float)Field(surface,"_shaderFrac")!-.42f)<.001f&&((string)Field(surface,"_shaderEta")!).Contains('3'),"the bar has the part done and the time left");
+            surface.FrozenTime=10;surface.Navigate("play");surface.FrozenTime=19;capture("launcher-play-preparing");
+            string language=UiLocale.Preference;
+            foreach(string code in new[]{"de","fr","ja"}){UiLocale.Select(code);surface.ShowShaderProgress();capture("launcher-play-preparing-"+code);}
+            UiLocale.Select(language);
+            foreach(string card in new[]{"play:vanilla","play:mods","play:hostjoin"})surface.Activate(card);
+            Is(asked.Count==0,"no card starts the game meanwhile");
+            File.WriteAllText(release,"");
+            Until(()=>Gate().Open,"done: Play opens");
+            Is(!(bool)Field(surface,"_shaderUi")!&&File.ReadAllLines(runs).Length==1,"the bar goes, and nothing is prepared twice");
+            surface.Activate("play:mods");Is(asked.SequenceEqual(["play"]),"the card starts the game");asked.Clear();
+
+            // a new driver: needed again, and the disk is full
+            File.Delete(file);File.WriteAllText(fail,"");
+            Call("AskShaders");Until(()=>Gate().Now==ShaderGate.Phase.Failed,"a failure is seen");
+            surface.CancelChangePrompt();if(surface.HasPrompt)surface.Activate("modal:no");
+            surface.Activate("play:vanilla");Is(!Gate().Open&&asked.SequenceEqual(["shaders:why"]),"a card says why instead");asked.Clear();
+            capture("launcher-play-shaders-failed");
+            Call("ShowShaderFailure");capture("launcher-shaders-failed");
+            surface.Activate("modal:mid");Is(!Gate().Open&&Call("WithShaderWord",[null])==null,"no PLAY ANYWAY after the first failure");
+            Call("ShowShaderFailure");surface.Activate("modal:yes");
+            Until(()=>Gate().CanPlayAnyway,"TRY AGAIN runs it again, and it fails once more");
+            if(surface.HasPrompt)surface.Activate("modal:no");
+            Call("ShowShaderFailure");capture("launcher-shaders-failed-twice");
+            surface.Activate("modal:no");
+            UiLocale.Select("de");capture("launcher-play-shaders-failed-de");Call("ShowShaderFailure");capture("launcher-shaders-failed-twice-de");surface.Activate("modal:no");
+            UiLocale.Select("fr");capture("launcher-play-shaders-failed-fr");UiLocale.Select(language);Call("ShowShaderFailure");
+            surface.Activate("modal:mid");
+            Is(Gate().Open&&Call("WithShaderWord",[null]) is IReadOnlyDictionary<string,string> told&&told[ShaderGate.AnywayVariable]=="1"&&told[ShaderGate.WhyVariable]=="disk_full","PLAY ANYWAY after the second: open, and the game is told");
+            File.Delete(fail);Call("RetryShaders");Until(()=>Gate().Now==ShaderGate.Phase.Ready,"space again: TRY AGAIN finishes it");
+
+            // the mods changed, however short it took: asked again; "Check mods" and a start's own apply ask nothing, and PLAY ANYWAY stays
+            string mods=project.PathIn("tools","os_mods.py"),asks=project.PathIn("shader-asks.txt");string? modsBefore=File.Exists(mods)?File.ReadAllText(mods):null;
+            int Asks()=>(int)new FileInfo(asks).Length;
+            void Quiet(){var end=DateTime.UtcNow.AddSeconds(.6);Until(()=>DateTime.UtcNow>end,"a moment passes");}
+            void Mods(string method,params object?[] with){var one=(Task)Call(method,with)!;while(!one.IsCompleted){Dispatcher.UIThread.RunJobs();Thread.Sleep(5);}one.GetAwaiter().GetResult();}
+            File.WriteAllText(mods,"import sys\nprint('RESULT {\"ok\": true, \"conflicts\": [], \"updates\": [], \"names\": []}')\nprint('{}')\n");
+            try
+            {
+                Quiet();int n=Asks();
+                Mods("ModCommand","switch",new[]{"a mod","on"},false);Until(()=>Asks()==n+1&&Gate().Open,"a short change is asked about");Quiet();Is(Asks()==n+1,"once");
+                Mods("ModCommand","apply",null,false);Mods("CheckMods");surface.Activate("check_prompt:close");Quiet();Is(Asks()==n+1,"a start's own apply and a check of the mods ask nothing");
+                File.Delete(file);File.WriteAllText(fail,"");Call("AskShaders");Until(()=>Gate().Now==ShaderGate.Phase.Failed,"it fails");if(surface.HasPrompt)surface.Activate("modal:no");
+                Call("RetryShaders");Until(()=>Gate().CanPlayAnyway,"twice");if(surface.HasPrompt)surface.Activate("modal:no");
+                Is(Gate().PlayAnyway(),"PLAY ANYWAY");n=Asks();
+                Mods("CheckMods");surface.Activate("check_prompt:close");Quiet();Is(Gate().Open&&Asks()==n,"Check mods keeps PLAY ANYWAY");
+                File.Delete(fail);Mods("ModCommand","switch",new[]{"a mod","on"},false);Until(()=>Gate().Now==ShaderGate.Phase.Ready,"a change ends it: prepared, and ready");Is(Asks()>n,"after it was asked");
+            }
+            finally{if(modsBefore!=null)File.WriteAllText(mods,modsBefore);else File.Delete(mods);if(File.Exists(asks))File.Delete(asks);}
+
+            background.SetValue(window,true);
+            NewGate();Is(Gate().Now==ShaderGate.Phase.Asking&&Starts(),"started at once, before the first answer: waited for, and all is ready");
+            // a disk so full that not even the failure can be written
+            NewGate();File.Delete(file);File.WriteAllText(full,"");
+            Is(!Starts(),"needed: no start");
+            Until(()=>Gate().Now==ShaderGate.Phase.Failed,"it fails");if(surface.HasPrompt)surface.Activate("modal:no");
+            Call("RetryShaders");Until(()=>Gate().CanPlayAnyway,"twice");if(surface.HasPrompt)surface.Activate("modal:no");
+            int before=File.ReadAllLines(runs).Length;
+            Is(Gate().PlayAnyway()&&Starts()&&Starts()&&Gate().Open&&File.ReadAllLines(runs).Length==before,"PLAY ANYWAY starts the game, again and again, though nothing could be written");
+            Is(Call("WithShaderWord",[null]) is IReadOnlyDictionary<string,string> word&&word[ShaderGate.AnywayVariable]=="nostart","and the game takes the launcher's word");
+            // a folder older than the launcher
+            NewGate();File.WriteAllText(tool,"import sys;sys.exit(2)");
+            Is(Starts()&&Gate().Open&&File.ReadAllLines(runs).Length==before,"an older OpenSmash's tool: Play is open, nothing is started");
+        }
+        finally
+        {
+            background.SetValue(window,backgroundWas);NewGate();
+            surface.ActionRequested-=note;surface.ShaderGate=()=>null;surface.ShowShaderProgress();
+            (Field(window,"_gateTimer") as DispatcherTimer)?.Stop();
+            foreach(string f in new[]{file,runs,release,fail,full})if(File.Exists(f))File.Delete(f);
+            if(toolBefore!=null)File.WriteAllText(tool,toolBefore);else File.Delete(tool);
+            Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO",auto);
+            surface.SetLaunchMode(mode);surface.FrozenTime=10;surface.Navigate(view);surface.FrozenTime=clock;
+        }
+    }
+}

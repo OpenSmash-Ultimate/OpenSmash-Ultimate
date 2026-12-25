@@ -146,6 +146,11 @@ namespace OpenSmash.Core
             if (exitCode != null) _d["exit_code"] = exitCode.Value;
             if (!string.IsNullOrEmpty(failedStep)) _d["failed_step"] = BetaClean.Text(failedStep, _root, own);
             if (!ok && !string.IsNullOrEmpty(error)) _d["error_code"] = error == "stopped" ? "stopped" : SetupReport.Code(SetupReport.KindFor(_flow == "update" ? "update" : "install", failedStep, error), error, _root);
+            if (!ok && !string.IsNullOrEmpty(error) && error != "stopped")
+            {   // (the line itself, cleaned as the logs are: a log that does not arrive left only a code nobody could read)
+                string line = BetaClean.Install(SetupReport.FirstLine(error), _root, own);
+                _d["error_line"] = line.Length > 200 ? line.Substring(0, 200) : line;
+            }
             if (_downloaded > 0) { _d["download_mb"] = Math.Round(_downloaded, 1); if (_downloadS > 0) _d["download_mbps"] = Math.Round(_downloaded / _downloadS, 1); }   // (MB a second)
             if (_least < double.MaxValue) _d["free_least_gb"] = Math.Round(_least, 2);
             if (after >= 0) _d["free_after_gb"] = Math.Round(after, 2);

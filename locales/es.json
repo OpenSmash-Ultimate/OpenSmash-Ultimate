@@ -1,6 +1,8 @@
 {
   "name": "Español",
   "messages": {
+    "SOME GAME FILES ARE NOT CONFIRMED": "ALGUNOS ARCHIVOS DEL JUEGO NO ESTÁN CONFIRMADOS",
+    "Some of your game files could not be confirmed, because an older update is merged into your game. A few fighters may look wrong, and online matches may go out of sync. Fix: use your own dump of the original version with the 13.0.5 update beside it, or a dump that already has 13.0.5.": "No se han podido confirmar algunos archivos de tu juego, porque lleva integrada una actualización anterior. Algunos personajes pueden verse mal y las partidas en línea pueden desincronizarse. Solución: usa tu propio volcado de la versión original con la actualización 13.0.5 al lado, o un volcado que ya incluya la 13.0.5.",
     "Settings": "Ajustes",
     "Play": "Jugar",
     "Mods": "Mods",
@@ -244,7 +246,9 @@
     "HOST / JOIN": "CREAR / UNIRSE",
     "VANILLA": "ORIGINAL",
     "FRIENDS": "AMIGOS",
-    "The game as it is: your mods stay off.": "El juego tal cual: tus mods quedan desactivados.",
+    "The game as it is: your mods and their plugins stay off.": "El juego tal cual: tus mods y sus plugins quedan desactivados.",
+    "The game as it is: your mods and their plugins stay off. Quickplay online and mastery points count here.": "El juego tal cual: tus mods y sus plugins quedan desactivados. Aquí cuentan Quickplay en línea y los puntos de maestría.",
+    "No mods, no mod plugins. Quickplay, mastery.": "Sin mods ni sus plugins. Quickplay, maestría.",
     "The game with your enabled mods.": "El juego con tus mods activados.",
     "Ranked and tournament play. Opens SSBU Arena.": "Clasificatorias y torneos. Abre SSBU Arena.",
     "Ranked and tournament play. Opens its download page.": "Clasificatorias y torneos. Abre su página de descarga.",
@@ -491,6 +495,26 @@
     "Send the logs with a report code.": "Envía los registros con un código de informe.",
     "PLAY RANKED": "JUGAR RANKED",
     "Close SSBU Arena's game first: OpenSmash updates after it.": "Primero cierra el juego de SSBU Arena: OpenSmash se actualiza después.",
-    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena se está instalando. Actualiza OpenSmash cuando termine."
+    "SSBU Arena is being set up. Update OpenSmash when it has finished.": "SSBU Arena se está instalando. Actualiza OpenSmash cuando termine.",
+    "PREPARING SHADERS": "PREPARANDO SHADERS",
+    "PREPARING SHADERS  ·  Play opens when they are done": "PREPARANDO SHADERS  ·  Podrás jugar cuando terminen",
+    "TRY AGAIN": "REINTENTAR",
+    "PLAY ANYWAY": "JUGAR IGUALMENTE",
+    "CLOSE": "CERRAR",
+    "What happened?": "¿Qué ha pasado?",
+    "CHECKING THE SHADERS": "COMPROBANDO LOS SHADERS",
+    "The shaders could not be prepared.": "No se pudieron preparar los shaders.",
+    "The shaders could not be prepared. Press to see why.": "No se pudieron preparar los shaders. Pulsa para ver por qué.",
+    "The game starts by itself when they are done.": "El juego se inicia solo cuando terminen.",
+    "Play opens when they are done.": "Podrás jugar cuando terminen.",
+    "PLAY ANYWAY: missing shaders are made on the loading screens, which take longer then.": "JUGAR IGUALMENTE: los shaders que falten se crean en las pantallas de carga, que entonces tardan más.",
+    "The shaders are prepared after the build, before the first start: Play opens when they are done.": "Los shaders se preparan después de compilar el juego, antes del primer inicio: podrás jugar cuando terminen.",
+    "less than a minute left": "queda menos de un minuto",
+    "about {0} h {1} min left": "quedan unas {0} h {1} min",
+    "The disk is full. Free some space, then press TRY AGAIN. What is done is kept.": "El disco está lleno. Libera espacio y pulsa REINTENTAR. Lo que ya está hecho se conserva.",
+    "The graphics driver stopped while it prepared the shaders. Update the driver or restart the PC, then press TRY AGAIN.": "El controlador gráfico se detuvo mientras preparaba los shaders. Actualiza el controlador o reinicia el PC y pulsa REINTENTAR.",
+    "The preparation could not start: a file of OpenSmash is missing or blocked. Press TRY AGAIN, or run the update again.": "La preparación no pudo empezar: falta un archivo de OpenSmash o está bloqueado. Pulsa REINTENTAR o vuelve a ejecutar la actualización.",
+    "No graphics card with Vulkan was found. Update the graphics driver, then press TRY AGAIN.": "No se encontró ninguna tarjeta gráfica con Vulkan. Actualiza el controlador gráfico y pulsa REINTENTAR.",
+    "The preparation of the shaders stopped. Press TRY AGAIN: it goes on where it stopped.": "La preparación de los shaders se detuvo. Pulsa REINTENTAR: continúa donde se quedó."
   }
 }

@@ -84,6 +84,14 @@ class PackageFontsTests(unittest.TestCase):
         self.assertEqual(files_in(self.bundle / 'third_party' / 'fonts_open'), files_in(OPEN_FONTS))   # (there too)
         self.assertNotIn('fonts: the open ones', said)
 
+    def test_data_read_from_an_encrypted_file(self):
+        """An install that reads its data from the player's own encrypted file in place cannot be packaged: said, nothing written."""
+        (self.port / 'dump' / 'modules' / 'romfs.crypt').write_text('made up\n')
+        with self.assertRaises(AssertionError) as stopped:
+            self.package()
+        self.assertIn('from your own encrypted file in place (Save disk space)', str(stopped.exception))
+        self.assertFalse(self.out.exists())
+
     def test_fonts_left_out(self):
         # (what it stops for: a font in neither folder, which the game does not start without)
         with tempfile.TemporaryDirectory() as tmp, \

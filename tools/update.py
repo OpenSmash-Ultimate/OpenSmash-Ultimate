@@ -78,11 +78,12 @@ import struct
 import sys
 import time
 from collections import defaultdict
+from contextlib import closing
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arc import Arc, data_arc_offset  # noqa: E402
 from game_version import needs  # noqa: E402
-from nca import LAYER_ZERO, Nca, RomfsImage, copy_out, nsp_ncas, pfs0_entries, read_layers, romfs_entries, write_layers  # noqa: E402
+from nca import LAYER_ZERO, Nca, RomfsImage, copy_out, nsp_ncas, open_source, pfs0_entries, read_layers, romfs_entries, write_layers  # noqa: E402
 
 ZERO = "zero"        # a piece of zeros
 DUMP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dump")
@@ -836,10 +837,11 @@ def block_matches(patch, b, data):
     return hashlib.sha256(data + bytes(patch.block - len(data))).digest() == patch.block_hash(b)
 
 
-def find_blocks(patch, paths, wanted):
+def find_blocks(patch, paths, wanted, crypt):
     """Each wanted block {b: [(offset in the block, anchor bytes)]} looked for in the files `paths`:
     every place one of its anchors occurs is a candidate start, read and hashed - one pass over
-    each file for all the blocks. {b: (path index, offset)} for those found."""
+    each file for all the blocks. {b: (path index, offset)} for those found. crypt: romfs.crypt's (nca.read_crypt), for
+    the game's own file read in place: in its encrypted bytes no block would ever be found."""
     found, todo, hits, tried = {}, defaultdict(list), defaultdict(int), defaultdict(set)
     for b, ancs in wanted.items():
         for q, needle in ancs:
@@ -857,7 +859,7 @@ def find_blocks(patch, paths, wanted):
             break
         t0, size = time.time(), os.path.getsize(path)
         log(f"  searching {path} ({size / 2**30:.1f} GiB) for {len(left)} blocks")
-        with open(path, "rb") as f, open(path, "rb") as g:
+        with closing(open_source(path, crypt)) as f, closing(open_source(path, crypt)) as g:
             pos, tail = 0, b""
             while todo:
                 chunk = f.read(SCAN)
@@ -914,7 +916,7 @@ def recover(patch, cfg, bad, dry_run=False, said=None):
     Returns {block: (path, offset)} of the blocks found (and, unless dry_run, confirmed by
     reading them back through romfs.cfg)."""
     img = RomfsImage(cfg)
-    layered, paths = img.entries is not None, list(img.paths)
+    layered, paths, crypt = img.entries is not None, list(img.paths), img.crypt
     img.close()
     if len(bad) > MAX_RECOVER:
         log(f"{len(bad):,} blocks unconfirmed: too many to look for one by one (this image is not the update's, laid out "
@@ -932,7 +934,7 @@ def recover(patch, cfg, bad, dry_run=False, said=None):
     finally:
         img.close()
     log(f"looking for {len(wanted)} of the {len(bad)} unconfirmed blocks by their hash:")
-    found = find_blocks(patch, paths, wanted) if wanted else {}
+    found = find_blocks(patch, paths, wanted, crypt) if wanted else {}
     out = {b: (paths[src], x) for b, (src, x) in found.items()}
     if not found or dry_run or not layered:
         log(f"{len(found)} of {len(bad)} unconfirmed blocks found" + ((said or " (dry run: nothing changed)") if dry_run else ""))

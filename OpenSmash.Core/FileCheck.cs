@@ -10,7 +10,7 @@
 //     launcher ran, or made from the files as they are at the first check): a file gone, empty, or of another size
 //     without being newer than the list (a copy cut short, a disk fault, an antivirus);
 //   - the build (build\ssbu.exe, the Vulkan shader translator beside it), the plugins built in
-//     (dump\skyline\plugins.txt), and whether the shaders are prepared (dump\shadercache\complete.txt).
+//     (dump\skyline\plugins.txt), and whether the shaders are prepared (dump\shadercache\prepared.json).
 // Each problem says how it is repaired: Build (the installer's build step, which makes again only what is missing:
 // tools\install_opensmash.ps1 -BuildAfterUpdate), Plugins (the plugins built in again), Shaders (Prepare Shaders),
 // Setup (the game files are not where they were: the set-up asks for them again), Relink (the game's own file the data is
@@ -214,14 +214,7 @@ namespace OpenSmash.Core
                     }
                     catch (IOException) { }
                 // the shaders
-                bool prepared = false;
-                try
-                {
-                    string done = Path.Combine(dump, "shadercache", "complete.txt");
-                    prepared = File.Exists(done) && File.ReadAllLines(done).Any(l => l.StartsWith("spirv ") || l.StartsWith("dxbc ") || l.Trim() == "complete");
-                }
-                catch (IOException) { }
-                if (!prepared && !OperatingSystem.IsMacOS()) Add("Shaders", "the shaders are not prepared yet (the game makes each at its first use, or prepares them at its start)", FileRepair.Shaders);
+                if (ShaderState.Read(root)?.State is not ("ready" or "none")) Add("Shaders", "the shaders are not all prepared yet (Play opens when they are)", FileRepair.Shaders);
             }
 
             if (bad.Any(b => b.Repair == FileRepair.Build) && !gameThere && File.Exists(folders))
@@ -258,6 +251,45 @@ namespace OpenSmash.Core
             var lines = problems.Take(max).Select(p => "- " + p).ToList();
             if (problems.Count > max) lines.Add("- ... and " + (problems.Count - max) + " more");
             return string.Join("\n", lines);
+        }
+    }
+
+    /// <summary>The 16 KB blocks of the game's files that could not be confirmed after the update was applied (an older update was
+    /// merged into the game: tools/update.py's dump/modules/romfs.unverified.txt, counted as runtime/hle_fs.c and
+    /// tools/build_game.py count them). The game runs all the same: said once after an install, and on the game files' page for as
+    /// long as it is so. It never keeps Play shut.</summary>
+    public static class UnconfirmedFiles
+    {
+        public const string Title = "SOME GAME FILES ARE NOT CONFIRMED";
+        public const string Text = "Some of your game files could not be confirmed, because an older update is merged into your game. A few fighters may look wrong, and online matches may go out of sync. Fix: use your own dump of the original version with the 13.0.5 update beside it, or a dump that already has 13.0.5.";
+
+        static string Report(string root) => Path.Combine(root, "dump", "modules", "romfs.unverified.txt");
+        static string Said(string root) => Path.Combine(root, "dump", "unconfirmed_said.txt");
+
+        /// <summary>how many (0: all confirmed, or no such list)</summary>
+        public static int Count(string? root)
+        {
+            if (string.IsNullOrEmpty(root)) return 0;
+            try { return File.Exists(Report(root)) ? File.ReadLines(Report(root)).Count(l => l.Length > 0 && l[0] >= '0' && l[0] <= '9') : 0; }
+            catch (IOException) { return 0; }
+            catch (UnauthorizedAccessException) { return 0; }
+        }
+
+        /// <summary>(after an install) true once for each such list: the player is told now. A list that is gone or another one
+        /// counts anew.</summary>
+        public static bool SayNow(string? root)
+        {
+            int n = Count(root);
+            if (n == 0) return false;
+            try
+            {
+                string now = n + " " + new FileInfo(Report(root!)).Length;
+                if (File.Exists(Said(root!)) && File.ReadAllText(Said(root!)).Trim() == now) return false;
+                File.WriteAllText(Said(root!), now + "\n");
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return true;
         }
     }
 }

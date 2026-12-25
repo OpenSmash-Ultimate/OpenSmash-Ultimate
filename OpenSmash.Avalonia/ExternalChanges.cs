@@ -29,7 +29,7 @@ public sealed partial class MainWindow
         if(_playQueued){_playQueued=false;if(!_closed&&!Surface.HasPrompt)await Action("play");}
         if(atBoot&&!_closed&&!Surface.IsInstaller&&!Surface.HasPrompt)
         {
-            try{await AskShaders();if(!_closed)await CheckUpdates(atBoot:true);}
+            try{if(!_closed)await CheckUpdates(atBoot:true);}
             catch(Exception error){if(!_closed)Surface.Alert("STARTUP CHECK",error.Message);}
         }
     }
