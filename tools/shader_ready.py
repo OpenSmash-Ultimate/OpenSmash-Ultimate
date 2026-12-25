@@ -39,6 +39,7 @@ STOPPED = 20         # (a game was started, or it was closed: no failure)
 PIPELINE_S = 0.0105  # (what one takes with every processor at it: 10 and 4 processors gave the same, 24/12; until this run's own pace is known)
 WHY = {"list": "the list of shaders is a new one", "driver": "the graphics driver is another version", "cards": "the graphics card is another one",
        "files": "this version reads other shader files", "draws": "the game draws with another renderer now", "exe": "the game is in another folder"}
+WHY_MAC = dict(WHY, driver="macOS is another version", cards="it is another Mac")   # (parts whose "draws" is "metal": tools/mac/shader_state.py)
 
 
 def digest(*paths):
@@ -270,7 +271,8 @@ def answer(cache, parts, pending=""):
         return dict(out, why="the shaders were not prepared yet")
     if was.get("key") != key_of(parts):
         had, now = was.get("parts") or {}, short(parts)
-        return dict(out, why="; ".join(WHY[k] for k in WHY if had.get(k) != now.get(k)) or "the shaders were prepared for another setting")
+        words = WHY_MAC if parts.get("draws") == "metal" else WHY
+        return dict(out, why="; ".join(words[k] for k in words if had.get(k) != now.get(k)) or "the shaders were prepared for another setting")
     if was["state"] == "failed":
         return dict(out, **{k: was[k] for k in ("state", "done", "total", "what", "code", "why", "tries", "at") if k in was})
     if was["state"] == "running":

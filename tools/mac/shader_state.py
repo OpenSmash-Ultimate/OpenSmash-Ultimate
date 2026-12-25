@@ -23,7 +23,6 @@ LINE = re.compile(r"shaders: (\d+) of (\d+)")
 NOT_MADE = re.compile(r"(\d+) not made")
 ROOM = 3 << 30             # (what the pass needs free; 0.3 to 0.4 GB of it stay)
 STUCK_S = 120              # (nothing finished: no pipeline more, which the pass says every 5 s, and no archive that came or grew)
-R.WHY = dict(R.WHY, driver="macOS is another version", cards="it is another Mac")
 
 
 def program(root):
