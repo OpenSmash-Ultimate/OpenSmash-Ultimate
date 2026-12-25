@@ -58,6 +58,14 @@ class CatalogTests(unittest.TestCase):
                     if cp >= 128:
                         self.assertIn(cp, glyphs)
 
+    def test_the_build_pages_time_is_the_same_in_both_windows_and_translated(self):
+        # (the line tests/desktop's picture of the build page leaves out)
+        line = ('This takes 5 to 30 minutes on most computers, longer on a slow one. '
+                'You can close the window: the next start goes on from where it stopped.')
+        for source in ('OpenSmash.Avalonia/Visuals/InstallerArtwork.cs', 'OpenSmash.Launcher/InstallerForm.cs'):
+            self.assertIn('"%s"' % line, (ROOT / source).read_text(encoding='utf-8'), source)
+        self.assertIn(line, json.loads((ROOT / 'locales/zh-CN.json').read_text(encoding='utf-8'))['messages'])
+
     def test_literal_percent_is_not_a_printf_argument(self):
         self.assertEqual(L.placeholders('Push past 80% strength.'), ([], []))
         self.assertEqual(L.placeholders('%d%%')[0], ['%d'])

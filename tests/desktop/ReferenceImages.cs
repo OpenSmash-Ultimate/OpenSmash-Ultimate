@@ -25,6 +25,9 @@ static class ReferenceImages
             if(reference=="home"&&x>=100&&x<1340&&y>=550&&y<620)continue;
             // Elapsed build-clock text is intentionally live; animation time is frozen.
             if(reference=="build"&&((x>=470&&x<530&&y>=188&&y<450)||(x>=1060&&x<1333&&y>=248&&y<279)))continue;
+            // (0.6.4) The line under the build page's title gives the time measured now: only that line of text (its words:
+            // tests/test_ui_localization.py).
+            if(reference=="build"&&x>=184&&x<1150&&y>=122&&y<142)continue;
             // The appended Game tab is new. Keep comparing every existing tab and row.
             if(reference.StartsWith("settings")&&x>=828&&x<1024&&y>=202&&y<246)continue;
             // Update adds BUILD GAME + LAUNCHER at the left of the button row, moving CHECK FOR UPDATE beside it.
