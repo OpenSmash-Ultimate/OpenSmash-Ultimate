@@ -16,7 +16,7 @@ round has an entry (occ_opt.c, In.enter) at some of the blocks not yet run and o
 taken with everything in the context and any flags, as the interpreter starts there too. An entry changes the code of its
 own block's head and of the jumps to it, so what a run did in the block it started in does not count; the blocks after it are
 as they are in the game.
---clang 1: not occ's code but clang's, of the C the build gives it (/O2) with the generator's switches of the environment
+--clang 1: not occ's code but clang's, of the C the build gives it (/O2, or --level Od: the files compiled unoptimised, occ_build.unplayed) with the generator's switches of the environment
 (SSBU_VCACHE, SSBU_ICACHE); 0 the same with both off. Runs start at functions only (the rounds before --turning's), and one that
 ends at a bad access without all being the same there says nothing: clang may drop a load nobody needs and move others. --fault: the C spoilt, one store or read back of
 tools/vcache.py left out in each function that has one.
@@ -328,12 +328,20 @@ class Sweep:
 
     def by_clang(self, lib, code, todo, path, exe):
         """The program with clang's code: the functions still to run, the others empty."""
+        import lift
         import vcache
         from lift import Lifter
         code.tofile(path)
         todo.astype("u1").tofile(path + ".todo")
         open(path + ".enter", "wb").close()
-        lifter = Lifter(code.tobytes()[:len(self.img)], *self.lift_as[0], **self.lift_as[1])
+        if self.plugin:   # (as recomp._init: a plugin's C has no register cache, and hands its flags on)
+            lift.REGCACHE = False
+            os.environ["SSBU_FLAGS_XFER"] = "1"
+        try:
+            lifter = Lifter(code.tobytes()[:len(self.img)], *self.lift_as[0], **self.lift_as[1])
+        finally:
+            if self.plugin:
+                del os.environ["SSBU_FLAGS_XFER"]
         base, files, size = self.base, [[]], 0
         for (a, z), t in zip(self.funcs, todo):
             if size > 6000:
@@ -356,7 +364,7 @@ class Sweep:
         for n, some in enumerate(files):
             src.append(os.path.join(self.work, f"clang{n:03d}.c"))
             write(src[-1], '#include "recomp.h"\n' + vcache.PRELUDE + "".join(f"GuestFn f_{base + c:x};\n" for c in sorted(set().union(*(c for c, _t in some)))) + "\n".join(t for _c, t in some))
-        objects = cc.compile_many(src, self.jobs)
+        objects = cc.compile_many(src, self.jobs, "/" + arg("--level", "O2"))
         cc.link([lib["harness"], *self.objects, *lib["objects"], *objects], exe, ["/OPT:NOREF", "/HIGHENTROPYVA"])
         return exe, path
 
