@@ -108,7 +108,8 @@
     ],
     "args": [
       "--play"
-    ]
+    ],
+    "opens": "game"
   },
   "folders": {
     "saves": [
@@ -139,6 +140,14 @@
       "graphics": {
         "vulkan": "1.3",
         "d3d11": "11.0"
+      },
+      "minimum": {
+        "os": "64-bit Windows 10 or 11",
+        "cpu": "SSE4.2 works but is slower"
+      },
+      "recommended": {
+        "cpu": "A processor with AVX2",
+        "ram": "16 GB of RAM is comfortable"
       }
     }
   }
