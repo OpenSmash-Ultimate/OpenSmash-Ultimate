@@ -1073,7 +1073,7 @@ namespace OpenSmash.Launcher
             _view = "build";
             SetStatus(kind == "bootstrap"
                 ? "Setting up Python for the installer (one time, about 100 MB)\u2026"
-                : "Working\u2026 this takes 5 to 30 minutes on most computers, longer on a slow one. If you close the window, the next start goes on from where it stopped.", Theme.Muted);
+                : "Working\u2026 this takes 5 to 30 minutes on most computers, longer on a slow one.", Theme.Muted);
         }
 
         void FinishJob(int code)

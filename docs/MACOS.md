@@ -45,7 +45,7 @@ the Mac it is tested on, an M4 MacBook Air with 16 GB; other Macs have been trie
 | **Free space** | About 8 GB on the disk OpenSmash goes on, plus your game files (about 17 GB), which have to stay there: the game reads its data from them. About 18 GB more if your game is an `.nsz`, and 40 GB in all with *Save disk space* turned off. |
 | **Your game files** | The game (its `.nca` files, or an `.nsp` or `.xci`), with its **13.0.5 update** (unless your dump has 13.0.5 merged in) and your DLC if you have it; your keys (`prod.keys` and `title.keys`); and your firmware's `.nca` files. Ryujinx's and yuzu's forks' own folders work as they are, with the game updated to 13.0.5 there. |
 | **Apple's Command Line Tools** | Apple's free compiler, version 16 or newer (with the macOS 15 SDK or newer: an older SDK lacks parts of Metal the game uses). The installer has macOS install them when they are missing; Xcode isn't needed. |
-| **Time** | About 15 minutes of your own time, plus 5 to 30 minutes while the Mac builds the game and prepares its shaders (8 minutes measured on an M4 MacBook Air with 16 GB, with the game as an `.xci` and the update as an `.nsz`; an older or smaller Mac takes longer). |
+| **Time** | About 15 minutes of your own time, plus the time the Mac takes to build the game and prepare its shaders (8 minutes measured on an M4 MacBook Air with 16 GB, with the game as an `.xci` and the update as an `.nsz`; an older or smaller Mac takes longer). |
 
 ## Install and build
 
@@ -74,8 +74,8 @@ the Mac it is tested on, an M4 MacBook Air with 16 GB; other Macs have been trie
    **Change…** to pick another folder, your online name, or the options; then **Set up and build**.
    The folder window shows hidden folders too, so Ryujinx's (`~/Library/Application Support/Ryujinx`)
    can be picked.
-5. **Wait for the build.** The first one translates and compiles the whole game and prepares its shaders: 5 to 30 minutes,
-   depending on the Mac. The Mac stays awake meanwhile, and you can keep using it. If the build stops,
+5. **Wait for the build.** The first one translates and compiles the whole game and prepares its shaders:
+   about 8 minutes on an M4 MacBook Air, longer on an older Mac. The Mac stays awake meanwhile, and you can keep using it. If the build stops,
    double-click `Install OpenSmash.command` again: it carries on where it stopped. It's finished
    when the window says **Done**.
 6. **Play:** open **Play SSBU** from the Desktop or Spotlight, or from the Applications folder in your

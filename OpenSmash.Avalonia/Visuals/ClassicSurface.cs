@@ -460,7 +460,7 @@ public sealed partial class ClassicSurface : Control
     public void Confirm(string title,string message,Action yes) { _modal=new Prompt{Title=title,Body=message,Yes="YES",No="CANCEL",OnYes=yes,OnNo=ContainerAskedAgain()};UpdateNativeControls();InvalidateVisual(); }
     public void BeginInstall()
     {
-        ResetSteps();_running=true;_succeeded=false;_jobStart=DateTime.Now;_view="build";IsInstaller=true;_log.Clear();_status="Working… this takes 5 to 30 minutes on most computers, longer on a slow one. If you close the window, the next start goes on from where it stopped.";UpdateNativeControls();InvalidateVisual();
+        ResetSteps();_running=true;_succeeded=false;_jobStart=DateTime.Now;_view="build";IsInstaller=true;_log.Clear();_status="Working… this takes 5 to 30 minutes on most computers, longer on a slow one.";UpdateNativeControls();InvalidateVisual();
     }
     public void ReceiveInstallLine(string line)
     {
