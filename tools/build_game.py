@@ -2193,7 +2193,8 @@ def build(a):
             lap("compiler's files")
             if not cc.SDL3_DLL:
                 log("  (no SDL3 in deps\\SDL3: Xbox controllers and the keyboard only - setup guide's SDL3 step)")
-            log("  the first build takes from a few minutes to an hour, later ones minutes unless the compiler, its flags or "
+            import occ_build
+            log(f"  the first build takes {occ_build.first_build()}; later ones take minutes unless the compiler, its flags or "
                 "runtime/recomp.h changed; if it stops, run this again to carry on")
             prebuilt_runtime_first(dll)
             recomp = ([sys.executable, os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"),
@@ -2276,7 +2277,8 @@ def build_linux_program(jobs, dll=False, gen_jobs=None, ahead=None):
     for Linux (dll: --game-dll). ahead: a RuntimeAhead."""
     retry = (f"If the PC ran out of memory, build with fewer jobs at a time: bash install-opensmash.sh --jobs "
              f"{max(1, jobs // 2)}")
-    log("  the first build takes one to a few hours, later ones minutes unless the compiler, its flags or "
+    import occ_build
+    log(f"  the first build takes {occ_build.first_build()}; later ones take minutes unless the compiler, its flags or "
         "runtime/recomp.h changed; if it stops, run this again to carry on")
     unpack_objects()
     log("  the game's code, as C:")

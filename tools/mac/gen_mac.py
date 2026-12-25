@@ -39,6 +39,7 @@ import occ_build  # noqa: E402
 VAR = "SSBU_OCC_MAC"   # (SSBU_OCC as this was started with: recomp.py's build_all sets that one to 0 for the C alone)
 STORE = "SSBU_OCC_MAC_STORE"   # (generate_all's word to its processes: the objects are stored compressed)
 UNTESTED = os.path.join(TOOLS, "coverage", "13.0.5_untested_macos.txt")   # (functions with a way through this compiler no test has been over)
+WINDOWS_LIST = os.path.join(TOOLS, "coverage", "13.0.5_untested_macos_split.txt")   # (Windows' list as it was on 24/12/2026, for split: its newer ones say nothing about this compiler)
 chosen_there, tail_calls_there = occ_build.chosen, lift.tail_calls
 
 
@@ -147,6 +148,7 @@ def join():
     lift.tail_calls = tail_calls
     occ_build.mode, occ_build.tier, occ_build.prepare, occ_build.emit = mode, lambda env=None: 2, prepare, emit
     occ_build.stay_on_clang, occ_build.chosen, occ_build._tools_digest = stay_on_clang, chosen, tools_digest
+    occ_build.untested_list = lambda: WINDOWS_LIST
     occ_build._compiler_listed = lambda: True   # (the list of Windows' compiler stays on clang here too, whichever it was made with)
     occ_build.helper_files = lambda tag, helpers: []
 

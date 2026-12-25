@@ -91,7 +91,7 @@ static u64 go(u64 seed, Cpu *c, int *kept) {
     return h;                                                 /* (guest registers a call keeps that came back changed) */
 }
 int main(int argc, char **argv) {
-    int chains = argc > 1 ? atoi(argv[1]) : 100, mixes = argc > 2 ? atoi(argv[2]) : 6, bad = 0, runs = 0, throws = 0, frames[4] = {0}, landed[4] = {0};
+    int chains = argc > 1 ? atoi(argv[1]) : 100, mixes = argc > 2 ? atoi(argv[2]) : 6, bad = 0, runs = 0, throws = 0, frames[4] = {0}, landed[4] = {0}, own[2] = {0};   /* own: in occ's functions, at a pad for its own stack pointer, at one for any */
     for (int n = 0; n < chains; n++) {
         rnd_ = 0x1234567 + 7919ull * n; len = 2 + rnd(24);
         for (int i = 0; i < len; i++) seq[i] = rnd(FUNCS);
@@ -101,7 +101,7 @@ int main(int argc, char **argv) {
         for (int m = 0; m < mixes; m++) {
             for (int i = 0; i < MAXD; i++) kind[i] = m == 0 ? 0 : m == 1 ? i & 1 : m == 2 ? 3 * (i & 1) : (int)rnd(4);
             tail_occ = m & 1; for (int i = 0; i < len; i++) frames[kind[i]]++;
-            for (int i = 0; i < nplan; i++) landed[kind[plan[i]]]++;
+            for (int i = 0; i < nplan; i++) { landed[kind[plan[i]]]++; if (kind[plan[i]] % 3 == 0) own[ANY[seq[plan[i]]] != 0]++; }
             u64 hb = go(n + 1, &b, &k1); u64 plain = 0; (void)plain; runs++; throws += nplan;
             int wrong = (memcmp(&a, &b, sizeof a) != 0) | (ha != 0 || hb != 0) << 1 | (k1 != 0) << 2 | (made != gone || lost_regs) << 3; lost_regs = 0;
             if (m != 2 && m < 3 && ta != trace) wrong |= 16;     /* (a C++ frame passed whole adds to the trace) */
@@ -110,7 +110,7 @@ int main(int argc, char **argv) {
         if (k0) { printf("clang's own functions lost %d kept registers\n", k0); bad++; }
     }
     bad += lost_walks != 0;
-    printf("%d runs of %d chains, %d exceptions; frames: occ %d, clang %d, C++ with cleanup %d around clang's, %d around occ's; landed in: %d, %d, %d, %d; backtraces %d, that did not reach main %d; WRONG %d\n",
-           runs, chains, throws, frames[0], frames[1], frames[2], frames[3], landed[0], landed[1], landed[2], landed[3], walks, lost_walks, bad);
+    printf("%d runs of %d chains, %d exceptions; frames: occ %d, clang %d, C++ with cleanup %d around clang's, %d around occ's; landed in: %d, %d, %d, %d (occ's: %d at pads for one stack pointer, %d at pads for any); backtraces %d, that did not reach main %d; WRONG %d\n",
+           runs, chains, throws, frames[0], frames[1], frames[2], frames[3], landed[0], landed[1], landed[2], landed[3], own[0], own[1], walks, lost_walks, bad);
     return bad != 0;
 }

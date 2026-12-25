@@ -44,7 +44,8 @@ class Count:
 
     def __call__(self, m, funcs, marks, path, known=None):
         """The cases of these functions, with the marks of the runs of this very code. known: (the tested cases, sorted; a
-        byte for each word of the module): only the other cases, and in each function's first byte how often it has one."""
+        byte for each word of the module): only the other cases, and in each function's first byte how often it has one;
+        self.pairs then has each (case, function) once."""
         lib = self.lib
         if known:
             lib.occ_case_known(known[0].ctypes.data, len(known[0]), known[1].ctypes.data)
@@ -66,6 +67,10 @@ class Count:
         p = ctypes.POINTER(occcases.Case)()
         n = lib.occ_case_list(ctypes.byref(p))
         c = np.ctypeslib.as_array(ctypes.cast(p, ctypes.POINTER(ctypes.c_uint8)), (n * ctypes.sizeof(occcases.Case),)).view(CASE)
+        p = ctypes.POINTER(ctypes.c_uint64)()
+        self.lib.occ_case_pairs.restype = ctypes.c_uint64
+        n = self.lib.occ_case_pairs(ctypes.byref(p))
+        self.pairs = np.unique(np.ctypeslib.as_array(p, (n, 2)), axis=0) if n else np.zeros((0, 2), "u8")
         return c[c["key"] > 0].copy()
 
 

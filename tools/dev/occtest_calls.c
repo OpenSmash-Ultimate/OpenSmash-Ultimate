@@ -17,6 +17,7 @@
 #include <windows.h>
 
 #include "recomp.h"
+#include "occspoil.h"
 
 #ifndef HEAP
 #define HEAP 0x7E00000000ull      /* where the pattern's pointers point: 4 MB */
@@ -39,9 +40,36 @@ static int rich, all_pointers;   /* (occsweep.c: memory with little but pointers
 static u8 *pristine_image;
 
 static u64 mix(u64 h) { h ^= h >> 31; h *= 0x7FB5D329728EA185ull; h ^= h >> 27; h *= 0x81DADEF4BC2DD44Dull; return h ^ h >> 33; }
+/* A NaN round (OCCSWEEP_NANS, occsweep.c): single and double, quiet and signalling, both signs. */
+static int all_nans;
+static u64 a_nan(u64 h) {
+    static const u64 n[8] = {0x7FF8000000000123ull, 0xFFF8000000000124ull, 0x7FF4000000000125ull, 0xFFF4000000000126ull,
+                             0x7FC000027FA00001ull, 0xFFA00003FFC00004ull, 0x7FA00005FFA00006ull, 0xFFC000077FC00008ull};
+    return n[h & 7];
+}
+/* Numbers that round (OCCSWEEP_HARD): all bits of the fraction, exponents near each other, so sums and products are inexact;
+ * some denormal or next to it, some with few bits, which give ties. The pattern's own are 16ths below 8: what is added and
+ * multiplied of them is exact, and a rounding done in another way would not show. */
+static int hard_floats;
+static u64 a_hard(u64 h) {
+    h = mix(h ^ 0x9E3779B97F4A7C15ull); u64 g = mix(h + 1), v = 0;
+    if ((g & 3) == 0) {
+        u64 e = (g >> 8 & 31) == 0 ? 0 : (g >> 8 & 31) == 1 ? 1 + (g >> 16 & 3) : 1019 + (g >> 16 & 7), m = h & 0xFFFFFFFFFFFFFull;
+        if ((g >> 24 & 7) == 0) m &= 0xFFFFFFE000000ull;
+        return (g >> 63) << 63 | e << 52 | m;
+    }
+    for (int i = 0; i < 2; i++, g = mix(g), h >>= 32) {
+        u32 k = (u32)(g >> 8 & 31), e = k == 0 ? 0 : k == 1 ? 1 + (u32)(g >> 16 & 15) : k == 2 ? 40 + (u32)(g >> 16 & 31) : 123 + (u32)(g >> 16 & 7), m = (u32)h & 0x7FFFFF;
+        if ((g >> 24 & 7) == 0) m &= 0x7FF800;
+        v |= (u64)((u32)(g >> 63) << 31 | e << 23 | m) << (32 * i);
+    }
+    return v;
+}
 static u64 pattern(u64 a) {   /* the 8-byte slot at a, before anything wrote it */
     u64 h = mix(a);
-    if (rich && (h & 31) < (all_pointers ? 32 : 29)) return HEAP + (h >> 8 & HEAP_MASK);
+    if (rich && (h & 31) < (all_pointers ? 32 : hard_floats ? 14 : 29)) return HEAP + (h >> 8 & HEAP_MASK);
+    if (all_nans && (h & 15) >= 10 && (h & 15) <= 13) return a_nan(h >> 8);
+    if (hard_floats && (h & 15) >= 10 && (h & 15) <= 14) return a_hard(h);
     switch (h & 15) {
     case 0: case 1: case 2: case 3: case 4: case 5: case 6: case 7: return HEAP + (h >> 8 & HEAP_MASK);
     case 8: case 9: return (h >> 8 & 15) | (h >> 16 & 15) << 32;
@@ -128,10 +156,10 @@ void occt_stub(Cpu *c, u64 addr) {
 
 static u64 looked;
 static GuestFn lookup_stub;
-static void lookup_stub(Cpu *c) { occt_stub(c, looked ^ 0x5555); }
-GuestFn *rt_lookup(u64 addr) { looked = addr; trace = mix(trace ^ addr); return lookup_stub; }
+static void lookup_stub(Cpu *c) { occt_stub(c, looked ^ 0x5555); OCC_SPOIL; }
+GuestFn *rt_lookup(u64 addr) { looked = addr; trace = mix(trace ^ addr); OCC_SPOIL_KEEP; return lookup_stub; }
 GuestFn *rt_lookup_cached(u64 addr, RtCache *cache) { (void)cache; return rt_lookup(addr); }
-void rt_svc(Cpu *c, u32 n) { c->x[0] = c->x[0] * 7 + n; trace = mix(trace ^ n); }
+void rt_svc(Cpu *c, u32 n) { c->x[0] = c->x[0] * 7 + n; trace = mix(trace ^ n); OCC_SPOIL; }
 u64 rt_ticks(void) { return 12345; }
 int rt_eh_filter(struct _EXCEPTION_POINTERS *e, u64 sp, u64 lp) {
     if (e->ExceptionRecord->ExceptionCode != EH_CODE) return 0;

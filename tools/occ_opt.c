@@ -164,7 +164,7 @@ typedef struct {
    agree; else the function goes to the C path. So a register or a slot read before it is written, on any way through the
    function, is found when it is compiled, not when a run happens to go there. */
 #define WRONG(why) do { if (!j->bad) j->bad = (why), j->in->stats[5] = (why), j->in->stats[6] = j->in->base + j->start + 4ull * j->i; } while (0)
-enum { W_FLAGS = 1, W_HOST, W_SLOT, W_VSLOT, W_XMM, W_CALL, W_OUT, W_JUMP, W_HELP };
+enum { W_FLAGS = 1, W_HOST, W_SLOT, W_VSLOT, W_XMM, W_CALL, W_OUT, W_JUMP, W_HELP, W_ROOM };
 static void loses(J *j, int h) { j->s.th[h & 15] = 0; }
 static void wrote_x(J *j, int x) { if (x < 6) j->s.tx[x] = -1; }
 static int gpr_op(u32 op) { return op <= 0xFF || op >> 4 == 0x0F4 || (op >= 0x0FAF && op <= 0x0FBF) || op >> 4 == 0x0F9 || op == 0x0F50; }
@@ -238,9 +238,12 @@ enum { FOR_FUNCTION, FOR_DECODE, FOR_CODE, FOR_NEXT, FOR_STUB };   /* the functi
 static void die(J *j, const char *what) { (void)j; fprintf(stderr, "occ_opt: %s\n", what); abort(); }
 
 /* ------------------------------------------------------------------ encoder */
-static void b1(J *j, u32 v) { j->t[j->n++] = (u8)v; }
-static void b4(J *j, u32 v) { memcpy(j->t + j->n, &v, 4); j->n += 4; }
-static void b8(J *j, u64 v) { memcpy(j->t + j->n, &v, 8); j->n += 8; }
+/* Room for the next bytes, and for a jump's distance put in later where the code ends now. reserve() makes it, for a whole instruction or
+   a function's start at once; if that was not enough the function goes to the C path, and nothing is written past the table's end. */
+static int room(J *j) { if (j->n + 16 <= j->cap) return 1; WRONG(W_ROOM); return 0; }
+static void b1(J *j, u32 v) { if (room(j)) j->t[j->n++] = (u8)v; }
+static void b4(J *j, u32 v) { if (room(j)) { memcpy(j->t + j->n, &v, 4); j->n += 4; } }
+static void b8(J *j, u64 v) { if (room(j)) { memcpy(j->t + j->n, &v, 8); j->n += 8; } }
 typedef struct { i8 b, x, s; i32 d; } Mem;                    /* base, index or -1, scale's log2, displacement */
 static Mem M(int b, i64 d) { Mem m = {(i8)b, -1, 0, (i32)d}; return m; }
 
@@ -2148,7 +2151,7 @@ static int function(J *j, Fn f) {
                     b1(j, 0x48 | (x >> 3 & 1) << 2); b1(j, 0x8D); b1(j, 5 | (x & 7) << 3); u32 rip = j->n; b4(j, 0);   /* lea x, [rip + table] */
                     { Mem m = {(i8)x, (i8)y, 0, 0}; rm_m(j, 0, 1, 0x63, y, m, 0); }
                     alu_rr(j, ADD, y, x, 1); rm_r(j, 0, 0, 0xFF, 4, y, 0);
-                    while (j->n & 3) b1(j, 0xCC);
+                    while (j->n & 3 && !j->bad) b1(j, 0xCC);
                     { u32 v = j->n - rip - 4; memcpy(j->t + rip, &v, 4); }
                     u32 cnt = (hi - lo) / 4 + 1, base = j->n; reserve(j, 4 * cnt + 4096);
                     GROW(j->to, j->nto, j->cto, 1); GROW(j->tl, j->ntl, j->ctl, cnt);
