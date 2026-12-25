@@ -54,6 +54,7 @@ of an earlier run, which is the floor: 450 CPU-minutes over 14, with the two lon
 import argparse
 import collections
 import concurrent.futures
+import contextlib
 import fnmatch
 import glob
 import hashlib
@@ -109,7 +110,9 @@ def is_header(w):
 
 
 def containers(arc):
-    """(extension, (offset, stored size, size, flags)) of every distinct .eff/.nushdb/.arc."""
+    """(extension, (offset, stored size, size, flags)) of every distinct .eff/.nushdb/.arc. A file there is once per region (0x8000) or
+    language (0x10000) has an empty entry and then one for each: all of them (left out until 25/12, and with Shulk's effects,
+    ef_shulk.eff, 59 programs that listed pipelines are made of)."""
     want = {A.hash40(e): e for e in ("eff", "nushdb", "arc")}
     seen, out = set(), []
     off, size, count = arc.tab["paths"]
@@ -127,12 +130,14 @@ def containers(arc):
             continue
         try:
             info = arc._entry("info_indices", full >> 40, "<2I")[1]
-            where = arc._data(arc._entry("infos", info, "<4I")[2])
+            to_data, flags = arc._entry("infos", info, "<4I")[2:]
         except struct.error:
             continue
-        if where and where[0] not in seen:
-            seen.add(where[0])
-            out.append((e, where))
+        each = arc.regions if flags & 0x8000 else 5 if flags & 0x10000 else 0
+        for where in map(arc._data, range(to_data + 1, to_data + 1 + each) if each else (to_data,)):
+            if where and where[0] not in seen:
+                seen.add(where[0])
+                out.append((e, where))
     return out
 
 
@@ -169,10 +174,11 @@ def add_file(programs, ids, data, step, start):
 
 
 def file_programs(data, step, start):
-    """[(stage, bytes)] of the programs in one file's bytes (at start + a multiple of step), in order."""
+    """[(stage, bytes)] of the programs in one file's bytes (at start + a multiple of step), in order. A picture may hold a header's
+    first bytes too: with nothing where the code begins (0x50) it is no program."""
     mv = memoryview(data)
     at = [k for k in (m.start() for m in HEADER_START.finditer(data))
-          if k >= start and (k - start) % step == 0 and k < len(data) - 0x60 and is_header(int.from_bytes(mv[k:k + 4], "little"))]
+          if k >= start and (k - start) % step == 0 and k < len(data) - 0x60 and is_header(int.from_bytes(mv[k:k + 4], "little")) and any(mv[k + 0x50:k + 0x60])]
     out = []
     for j, k in enumerate(at):
         end = min(len(data), k + MAX_PROGRAM, at[j + 1] if j + 1 < len(at) else len(data))
@@ -851,6 +857,32 @@ def main():
 RUN = None       # (this run's prepared.json, when it prepares everything)
 FAILED = None    # ((code, why): the first thing that went wrong in this run)
 DISK_LOW = 150 << 20
+UNWRITTEN = 0       # (shader files that could not be written in this run)
+UNTRANSLATED = {}   # (programs the translator or its compiler gave up on: {key: its line})
+
+
+def unwritten(n):
+    """That many files could not be written: this run has failed, whatever else it makes. The next one makes these, and has the driver
+    make their pipelines (PIPELINE_DONE goes)."""
+    global UNWRITTEN, FAILED
+    if not n:
+        return
+    if UNWRITTEN and FAILED and FAILED[1].endswith(" could not be written"):   # (said before in this run: with these)
+        FAILED = None
+    UNWRITTEN += n
+    print(f"{n:,} shader files could NOT be written", flush=True)
+    cache = os.path.join(ROOT, "dump", "shadercache")
+    fail("disk_full" if disk_low(cache) else "other", f"{UNWRITTEN:,} shader files could not be written")
+    with contextlib.suppress(OSError):
+        os.remove(os.path.join(cache, PIPELINE_DONE))
+
+
+def untranslated_told():
+    """The programs that cannot be translated, by name: the same on every PC, so a fault to be found before a release. Not a reason to fail."""
+    for line in UNTRANSLATED.values():
+        print(f"cannot be translated: {line}", flush=True)
+    if RUN:
+        RUN.missing({R.UNTRANSLATED: len(UNTRANSLATED)}, UNTRANSLATED.values())
 
 
 def fail(code, why):
@@ -1227,27 +1259,40 @@ WARM_LIST_HEAD = struct.Struct("<8s6I")   # (runtime/gpu_vk.c WarmHeader: magic,
 WARM_KEY = struct.Struct("<QQII")         # (WarmKey: the program's hash, its table's, the vertex program's outputs, the stage)
 
 
+def listed_programs(path):
+    """A list's programs, two a record (WarmKey): (hash, table hash, vertex outputs, stage). None for a file that isn't a list."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return
+    if len(data) < WARM_LIST_HEAD.size:
+        return
+    magic, size = WARM_LIST_HEAD.unpack_from(data)[:2]
+    if magic != b"OSVKWRM\0" or size < 8 + 2 * WARM_KEY.size:
+        return
+    for at in range(WARM_LIST_HEAD.size, len(data) - size + 1, size):
+        yield WARM_KEY.unpack_from(data, at + 8)
+        yield WARM_KEY.unpack_from(data, at + 8 + WARM_KEY.size)
+
+
 def listed_keys(paths):
     """The keys of the programs that lists of pipelines name (runtime/gpu_vk.c's warm list, WarmRecord: kind, checksum, the
     vertex program, the pixel program, the state): what the game is known to draw with. A list that isn't one is left out."""
     found = set()
     for path in paths:
-        try:
-            with open(path, "rb") as f:
-                data = f.read()
-        except OSError:
-            continue
-        if len(data) < WARM_LIST_HEAD.size:
-            continue
-        magic, size = WARM_LIST_HEAD.unpack_from(data)[:2]
-        if magic != b"OSVKWRM\0" or size < 8 + 2 * WARM_KEY.size:
-            continue
-        for at in range(WARM_LIST_HEAD.size, len(data) - size + 1, size):
-            for program in (at + 8, at + 8 + WARM_KEY.size):
-                hash_, table, outputs, stage = WARM_KEY.unpack_from(data, program)
-                if stage in (0, 1) and not table:
-                    found.add(key_of("vs" if stage == 0 else "ps", f"{hash_:016x}", f"{outputs:08x}"))
+        for hash_, table, outputs, stage in listed_programs(path):
+            if stage == 0 or stage == 1 and not table:   # (a vertex program with jump tables is one of the pack's as well: listed_tables)
+                found.add(key_of("vs" if stage == 0 else "ps", f"{hash_:016x}", f"{outputs:08x}"))
     return found
+
+
+def listed_tables(paths):
+    """The jump tables the lists of pipelines name, for tools/shaderaot.c (SSBU_SHADER_TABLES): "<program>:<table hash>,..." """
+    found = set()
+    for path in paths:
+        found |= {(hash_, table) for hash_, table, _outputs, stage in listed_programs(path) if stage in (0, 1) and table}
+    return ",".join(f"{h:016x}:{t:016x}" for h, t in sorted(found))
 
 
 def listed_compute(path):
@@ -1285,6 +1330,8 @@ def start_compute(exe, pack, cache):
 
     def finish():
         said = p.communicate()[0].strip()
+        m = re.search(r"^compute programs, not written: (\d+)$", said, re.M)
+        unwritten(int(m.group(1)) if m else 0)
         print(said if said and not p.returncode else f"the compute programs are left to the game (exit code {p.returncode})", flush=True)
     return finish
 
@@ -1444,7 +1491,8 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     jobs = max(1, min(jobs, len(todo)))
     # (the order of the keys' sizes: none is timed for this pass, and glslang's time goes by the size)
     todo = sorted(todo, key=lambda k: -k.size)
-    env = dict(os.environ, SSBU_SPV_STORE=stored_as())
+    env = dict(os.environ, SSBU_SPV_STORE=stored_as(),
+               SSBU_SHADER_TABLES=listed_tables([os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *warm_lists(cache)]))
     if rest:
         env["SSBU_SHADER_INFOS"] = "0"   # (runtime/gpu_shader_info.h: the game looks there only for the programs in its list)
     popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), env=env, stdin=subprocess.PIPE,   # noqa: E731
@@ -1458,6 +1506,7 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     while todo:   # (a key its worker ended with, or was stuck at, is given to another; the second time it is left out, by name)
         said = {}
         totals.update(serve(exe, pack, cache, todo, min(jobs, len(todo)), {}, show, popen=popen, paused=game_running, answered=said.__setitem__, still=STILL_S))
+        UNTRANSLATED.update((k.key, k.line) for k in todo if said.get(k.key) in ("failed", "untranslated"))
         left = []
         for k in todo:
             ends[k.key] += said.get(k.key) == "died"
@@ -1471,8 +1520,10 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
         todo = left
     for k in given:
         print(f"given up, the translator stops at it each time: {k.line}", flush=True)
+        UNTRANSLATED[k.key] = f"{k.line}: the translator stops at it"
+    unwritten(totals["unwritten"])
     print(f"the Vulkan renderer's shaders: {totals['compiled']:,} made in {time.time() - t0:.0f} s"
-          + (f", {totals['failed']:,} glslang could not make" if totals["failed"] else "") + (f", {len(given):,} given up" if given else ""), flush=True)
+          + (f", {totals['failed'] + totals['untranslated']:,} could not be translated" if totals["failed"] + totals["untranslated"] else "") + (f", {len(given):,} given up" if given else ""), flush=True)
     return True
 
 
@@ -1649,6 +1700,21 @@ def goes_with_us(p):
     return lambda: k.CloseHandle(job)
 
 
+def note_missing(result, line):
+    """What the windowless start says it could not make (runtime/gpu_vk.c load_all_told, pass_give_up): the count by its cause, and the names."""
+    for start, names in (("[vulkan] load all: missing ", "names"), ("[vulkan] warm start: passed over, ", "over")):
+        if line.startswith(start):
+            result[names].append(line[len(start):])
+            return
+    m = re.match(r"\[vulkan\] load all: \d+ of \d+ listed are ready; (\d+) without a file, (\d+) refused, (\d+) the driver stops at, (\d+) not loaded", line)
+    if m:
+        result["missing"] = dict(zip(R.MISSING, map(int, m.groups())))
+        return
+    m = re.match(r"\[vulkan\] warm only: ready, (\d+) given up", line)
+    if m:
+        result["missing"], result["names"] = {"driver_stops": int(m.group(1))}, result["over"]   # (it ends there: nothing is loaded, or told)
+
+
 def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
     """The graphics driver's own pipelines, made before the first play (Vulkan): the game started once with no window
     (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it gives every pipeline of its list to the driver, from the SPIR-V just made, and
@@ -1714,7 +1780,7 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
             fail("program", f"the game could not be started: {e}")
             return False
         tied = goes_with_us(p)
-        result = {"fresh": 0, "at": -1, "noted": False}
+        result = {"fresh": 0, "at": -1, "noted": False, "names": [], "over": []}
 
         def read(p=p, result=result):
             nonlocal said
@@ -1738,9 +1804,11 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
                 elif line.startswith("[vulkan] warm only, done before:"):
                     result["noted"] = True
                 elif line.startswith(("[vulkan] warm only: the menus'", "[vulkan] warm start: passed over", "[vulkan] load all:")):
+                    note_missing(result, line)
                     print(line.replace("[vulkan] warm only: ", "the graphics driver's pipelines: ").replace("[vulkan] ", "  "), flush=True)
                 elif line.startswith("[vulkan] warm only:"):
                     result["line"] = line
+                    note_missing(result, line)
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
         hung, stands = False, Still()
@@ -1764,8 +1832,11 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
         if p.returncode == 0 and "line" in result:
             print(result["line"].replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
             if not first:
-                with open(marker, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(done)
+                if RUN and "missing" in result:
+                    RUN.missing(result["missing"], result["names"])
+                if not UNWRITTEN:   # (else the next run's pass has the pipelines of the files that are not there yet)
+                    with open(marker, "w", encoding="utf-8", newline="\n") as f:
+                        f.write(done)
             return True
         if p.returncode == 0:   # (it ended without making any: the game does not draw with Vulkan here)
             print("the graphics driver's pipelines: nothing to make here (the game does not draw with Vulkan on this PC)", flush=True)
@@ -2007,6 +2078,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
             return None
         if made and rest:
             made = run_spirv_pass(exe, pack, cache, rest if every or RUN else likely_only(exe, pack, cache, first, rest), jobs, rest=True)
+        untranslated_told()
         if made:
             finish = store_beside(store, cache)
             try:
@@ -2071,6 +2143,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
             kept_said()
             raise
         kept_said()
+    unwritten(totals["unwritten"])
     print(summary(totals))
     return not totals["died"]
 
@@ -2665,7 +2738,7 @@ class Worker:
 
     def _drain_stderr(self):   # (the compiler's own chatter would fill the pipe and stop the worker)
         for line in self.proc.stderr:
-            if ("shader compiler failed" in line or "glslang failed" in line or "could not be written" in line) and len(self.errors) < 50:
+            if ("shader compiler failed" in line or "glslang failed" in line or "could not be written" in line or line.startswith("not translated: ")) and len(self.errors) < 50:
                 self.errors.append(line.rstrip())
 
     def send(self, key):

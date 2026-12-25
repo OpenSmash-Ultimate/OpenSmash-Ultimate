@@ -55,7 +55,7 @@ def listed():
             keys += (data[at + 8:at + 32], data[at + 32:at + 56])
     for key in keys:
         h, tables, outputs, stage = struct.unpack("<2Q2I", key)
-        if key in seen or stage > 2 or tables:          # (no pixel program; jump tables: its key depends on a draw)
+        if key in seen or stage > 2 or (tables and stage):   # (no pixel program; jump tables: a vertex program's, made for the ones listed)
             continue
         seen.add(key)
         out.append((None if stage == 2 else f"vs {h:016x}" if stage == 0 else f"ps {h:016x} {outputs:08x}", f"{STAGES[stage]}_{h:016x}_{outputs:08x}_{tables:016x}", key))
@@ -89,6 +89,8 @@ LOST_MOST = 8   # (programs that stop the translator each time: with more, the f
 def make(exe, pack, cache, keys, jobs):
     """Every key through `jobs` processes: {outcome: how many}."""
     left, count, lock = queue.Queue(), {}, threading.Lock()
+    tables = ",".join(sorted({"%016x:%016x" % struct.unpack_from("<2Q", key) for _, _, key in keys if any(key[8:16])}))   # (S.listed_tables)
+    env = dict(os.environ, SSBU_SHADER_TABLES=tables)
     for line, _, _ in keys:
         if line:
             left.put(line)
@@ -97,7 +99,7 @@ def make(exe, pack, cache, keys, jobs):
 
     def some():
         """Keys through one process, to the last (False) or until it ends by itself (True: another goes on)."""
-        p = subprocess.Popen([exe, pack, cache, "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        p = subprocess.Popen([exe, pack, cache, "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
         try:
             while len(lost) <= LOST_MOST:
                 try:
@@ -145,7 +147,7 @@ def make(exe, pack, cache, keys, jobs):
 def all_there(count, compute, folder):
     """Ends the step when a text could not be written, or a translator was stopped: a pack without them would be taken for
     a whole one by --if-needed from then on. ("missing": not in this game's files; "untranslated": the game's first draw says.)"""
-    lost = count.get("failed", 0) + count.get("stopped", 0)
+    lost = count.get("unwritten", 0) + count.get("failed", 0) + count.get("stopped", 0)
     if not lost and not compute.returncode and "could not be written" not in compute.stderr:
         return
     free = D.free_gb(folder)
