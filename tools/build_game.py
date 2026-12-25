@@ -2372,33 +2372,19 @@ def mac_shader_texts():
         log("  the shaders were not prepared: the game makes each at its first draw, and the next setup tries again")
 
 
-READY_GB = 3.0   # (the archives take 0.3 GB; Metal's own cache of what it compiles 2 meanwhile)
-
-
-def mac_shaders_made(tree=None, exe=None):
-    """Every listed shader compiled for this Mac's GPU (ssbu --warm-shaders, runtime/macos/gpu_metal_ready.h), so that the game has them
+def mac_shaders_made(tree=None):
+    """Every listed shader compiled for this Mac's GPU (tools/mac/shader_state.py: ssbu --warm-shaders), so that the game has them
     all before its menu and makes none in a match. The longest step on a Mac without a fan (six and a half minutes on an M4 the first time);
-    later ones make only what is new, or all after macOS was updated; one stopped halfway goes on where it was. Never a reason to fail:
-    what is missing the game makes behind its menus. SSBU_SHADER_READY=0: not made."""
-    tree, exe = tree or ROOT, exe or EXE
+    later ones make only what is new, or all after macOS was updated; one stopped halfway goes on where it was. The same command as the
+    launcher's before Play, which finds them made then, or makes what is missing. Never a reason to fail. SSBU_SHADER_READY=0: not made."""
+    tree = tree or ROOT
     cache = os.path.join(tree, "dump", "shadercache")
     if os.environ.get("SSBU_SHADER_READY") == "0" or not os.path.isdir(cache) or not any(n.startswith("ahead_m") and n.endswith(".pack") for n in os.listdir(cache)):
         return
-    import disk_room
-    free = disk_room.free_gb(tree)
-    if free is not None and free < READY_GB:
-        log(f"  the shaders were not compiled: that needs {READY_GB:.0f} GB free, {free:.1f} are. The game makes them behind its menus")
-        return
     log("  the shaders, compiled for this Mac's graphics (the first time some minutes; if it stops, run this again to carry on):")
     try:
-        if subprocess.run([exe, "--warm-shaders", cache], cwd=tree).returncode:
-            log("  not all shaders were compiled: the game makes the rest behind its menus, and the next setup tries again")
-        # (all opened once as a start does it, in a process of its own: what would stop the game stops that one)
-        if subprocess.run([exe, "--warm-shaders", cache, "check"], cwd=tree, stderr=subprocess.DEVNULL).returncode < 0:
-            log("  this macOS does not open the compiled shaders: they are removed, and the game makes them behind its menus")
-            for n in os.listdir(cache):
-                if n.startswith("metal_ready_"):
-                    os.remove(os.path.join(cache, n))
+        if subprocess.run([sys.executable, os.path.join(tree, "tools", "shader_aot.py"), "--priority", "high"], cwd=tree).returncode:
+            log("  not all shaders were compiled: OpenSmash prepares the rest before the game starts")
     except OSError as e:
         log(f"  the shaders were not compiled: {e}")
 

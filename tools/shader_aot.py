@@ -770,8 +770,11 @@ def main():
     if a.state:
         return say_state()
     if MACOS:
-        print("macOS draws with Metal, which makes its shaders as the game plays: nothing to prepare ahead here", flush=True)
-        return 0
+        if a.files or a.forget_stale or a.dry or a.early or a.menus or a.warm_only or a.no_warm or a.by_game:
+            print("macOS draws with Metal: nothing to do here for this option", flush=True)
+            return 0
+        apply_priority(a.priority)
+        return mac_side().prepare(ROOT, os.path.join(ROOT, "dump", "shadercache"), a.rewarm)
     if a.by_game:
         os.environ["SSBU_AOT_BY_GAME"] = "1"
     if a.forget_stale:
@@ -967,8 +970,8 @@ def left_by_game(cache, cards, *names):
 
 def state_now(cache=None):
     cache = cache or os.path.join(ROOT, "dump", "shadercache")
-    if MACOS:   # (until the Metal side has a preparation of its own that says so)
-        return dict(R.answer(cache, {}), state="none", why="")
+    if MACOS:
+        return mac_side().state(ROOT, cache)
     cards = R.cards() or R.known(cache)
     pending = "the last starts of the game ended while the shaders loaded" if left_by_game(cache, cards, "load-safe") else ""
     if HOST_LINUX:
@@ -976,6 +979,13 @@ def state_now(cache=None):
         if word == "pending" or not word and dxvk_draws(cache) and not os.path.exists(os.path.join(cache, "warm.done")):
             pending = "the graphics driver has not been given all of them yet"
     return R.answer(cache, state_parts(cache=cache, cards=cards), pending)
+
+
+def mac_side():
+    """Metal's own preparation, and what it depends on (tools/mac/shader_state.py)."""
+    sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mac"))
+    import shader_state
+    return shader_state
 
 
 def say_state():
