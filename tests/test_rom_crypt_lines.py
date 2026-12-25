@@ -124,7 +124,7 @@ class RomCryptLines(unittest.TestCase):
         both = [self.line(self.gone), self.line()]
         for lines in (both, both[::-1], both + [self.line(os.path.join(self.temp, 'Again', 'A Game.xci'))]):
             self.right(lines)   # romfs.cfg names the new place already
-            self.refused('cannot open the game\'s RomFS', lines, named=self.gone)   # romfs.cfg still names the old one: asked for, not read
+            self.refused('needs this file and can\'t open it', lines, named=self.gone)   # romfs.cfg still names the old one: asked for, not read
 
     def test_a_line_there_twice(self):
         def turned(path):

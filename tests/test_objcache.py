@@ -595,7 +595,7 @@ class WindowsBuildTests(Folder):
             fresh = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(fresh)
         self.assertIn('/DSSBU_HAVE_OPUS', fresh.CFLAGS)
-        self.assertEqual(fresh.GAME_CFLAGS, [*fresh.BASE_CFLAGS, '/I', fresh.RUNTIME])
+        self.assertEqual(fresh.GAME_CFLAGS, [*fresh.BASE_CFLAGS, *fresh.NARROW, '/I', fresh.RUNTIME])
         self.assertNotIn('/DSSBU_HAVE_OPUS', fresh.compile_command('g0000.c', 'g0000.obj', '/O2', fresh.GAME_CFLAGS))
 
     def test_a_crash_compiled_at_O1_is_kept(self):
