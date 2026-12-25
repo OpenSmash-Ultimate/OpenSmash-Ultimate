@@ -129,13 +129,17 @@ def base_cflags(target):
 
 
 BASE_CFLAGS = base_cflags(ISA)
-CFLAGS = [*BASE_CFLAGS, "/I", RUNTIME, "/I", os.path.join(ROOT, "third_party", "enet", "include")]
+# Windows: no 32-byte moves in the game's and the runtime's code (runtime/upper_halves.h: a page fault can lose the upper
+# halves of the registers there). The second one: pairs and constants it joined into 32 bytes all the same. Not the codec
+# libraries', which write their own memory. SSBU_UPPER_HALVES=1: as before.
+NARROW = [] if sys.platform != "win32" or os.environ.get("SSBU_UPPER_HALVES", "0").strip() not in ("", "0") else ["/clang:-mprefer-vector-width=128", "/clang:-fno-slp-vectorize"]
+CFLAGS = [*BASE_CFLAGS, *NARROW, "/I", RUNTIME, "/I", os.path.join(ROOT, "third_party", "enet", "include")]
 # runtime/cpu_check.c's: for any x64 processor, as it checks the processor before anything else runs
 CHECK_CFLAGS = [*base_cflags(isa.ANY), "/I", RUNTIME]
 # The generated C's flags: it includes recomp.h or module.h, which read none of the runtime's defines and
 # include folders added to CFLAGS below (SDL3, libopus, libvpx). So their coming and going compiles the
 # runtime again (minutes), not the game (hours: tools/objcache.py keys each object on its command).
-GAME_CFLAGS = [*BASE_CFLAGS, "/I", RUNTIME]
+GAME_CFLAGS = [*BASE_CFLAGS, *NARROW, "/I", RUNTIME]
 # Linking through clang-cl: with lld-link when it is next to clang-cl (else Visual Studio's link.exe),
 # and LINK_OPTIONS after /link. With deps\msvc both are given the system root. clang-cl, given
 # /winsysroot, hands lld-link the root's library folders (-libpath:). lld-link, given /winsysroot:,

@@ -87,7 +87,8 @@ def tables_text(runtime):
     out = ["/* The game library's side of its interface with the runtime program (runtime/game_dll.h), written by\n"
            " * tools/game_dll.py from the runtime's sources: each runtime function the game's C calls is one here that\n"
            " * calls the program's through a slot runtime/host.c fills by its name. */\n",
-           '#include "game_dll.h"\n\n',
+           '#include "game_dll.h"\n'
+           '#ifdef _WIN32\n#include "upper_halves.h"   /* (this library has its own C library) */\n#endif\n\n',
            f"static RtGameFn *rt_game_slots[{len(every)}];\n"]
     for slot, (name, kind) in enumerate(every):
         if kind == "core":

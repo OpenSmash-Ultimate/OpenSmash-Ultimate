@@ -26,6 +26,7 @@ char rt_romfs_warning[320];   /* (hle_fs.c fills it: unconfirmed game data, for 
 /* rt_cpu_needs: what this file was compiled for, which cpu_check.c checks the processor for first */
 #define RT_CPU_DEFINE_NEEDS
 #include "cpu_check.h"
+#include "upper_halves.h"
 #ifdef _WIN32
 #include <dbghelp.h>
 #include <signal.h>
