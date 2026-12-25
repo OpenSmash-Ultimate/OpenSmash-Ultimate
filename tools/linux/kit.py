@@ -7,7 +7,7 @@ import sys
 
 VERSION = "test1"
 NAME = f"opensmash-linux-kit-{VERSION}-x86_64.tar.xz"
-SHA256 = "457ab970793eacfabe8c32589cff6178668641ae0a8387bda316c160dd9cba28"
+SHA256 = "972bde3692057bcd811181afed574c5b1cd2c5ec858d1d1b64c76ff3d2967f97"
 URL = "https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/download/linux-kit-test1/" + NAME   # ("": only a file already in deps/linux-toolchain/downloads or SSBU_KIT_FILE is used)
 STAMP = "version.txt"
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

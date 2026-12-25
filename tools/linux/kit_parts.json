@@ -87,6 +87,10 @@
    "licence": "BSD-3-Clause"
   }
  ],
+ "syscall_note": {
+  "url": "https://raw.githubusercontent.com/torvalds/linux/v5.15/LICENSES/exceptions/Linux-syscall-note",
+  "sha256": "8e378ab93586eb55135d3bc119cce787f7324f48394777d00c34fa3d0be3303f"
+ },
  "sdl2_headers": [
   {
    "name": "libx11-dev",

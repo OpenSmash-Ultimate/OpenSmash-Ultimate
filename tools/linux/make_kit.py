@@ -15,6 +15,7 @@ In it (KIT.txt names each part's version, licence and source, from kit_parts.jso
 libopus and libvpx are not in it: the build makes them from third_party/ (tools/codec_libs.py)."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,13 @@ GCC_FILES = ("crtbegin.o", "crtbeginS.o", "crtbeginT.o", "crtend.o", "crtendS.o"
              "libstdc++.so")
 LIBC_FILES = ("crt1.o", "crti.o", "crtn.o", "Scrt1.o", "libc.so", "libc_nonshared.a", "libm.so", "libpthread.a", "libdl.a",
               "librt.a", "libutil.a")
+# what others wrote of SDL2's source and is in the library made of it (LICENSE.txt is SDL2's own)
+SDL2_PARTS = ("src/video/yuv2rgb/LICENSE", "src/hidapi/LICENSE-bsd.txt", "src/events/imKStoUCS.c", "src/video/x11/edid-parse.c",
+              "src/video/x11/SDL_x11opengl.c", "src/render/software/SDL_rotate.c", "src/stdlib/SDL_qsort.c", "src/libm/e_fmod.c",
+              "src/core/linux/SDL_evdev_capabilities.c", "src/core/linux/SDL_sandbox.c", "src/joystick/controller_type.c",
+              "src/joystick/hidapi/SDL_hidapi_steamdeck.c", "src/joystick/hidapi/steam/controller_constants.h",
+              "src/joystick/hidapi/steam/controller_structs.h", "src/video/khronos/vulkan/vk_icd.h",
+              "src/video/khronos/EGL/eglplatform.h", "wayland-protocols/")
 
 
 def fetch(work, url, sha):
@@ -150,6 +158,38 @@ def make_sdl2(work, clang, full, out):
     shutil.copy2(os.path.join(src, "LICENSE.txt"), os.path.join(os.path.dirname(out), "licences", "SDL2.txt"))
 
 
+def sdl2_parts(read, names):
+    """The notices of SDL2_PARTS, one after the other: a licence file whole, of a source file the comments at its top that
+    name an author, of a protocol its <copyright>."""
+    text = [b"Parts of SDL2's source with a notice of their own, each under the name of its file there.\n"]
+    for n in sorted(n for n in names if n in SDL2_PARTS or n.startswith("wayland-protocols/") and n.endswith(".xml")):
+        data = read(n).replace(b"\r\n", b"\n")
+        if n.endswith(".xml"):
+            found = re.findall(rb"<copyright>(.*?)</copyright>", data, re.S)
+        elif n.endswith((".c", ".h")):
+            found = [c for c in re.findall(rb"/\*(.*?)\*/", data[:8000], re.S) if re.search(rb"copyright", c, re.I)]
+        else:
+            found = [data]
+        if not found:
+            sys.exit(f"SDL2's {n}: no notice found")
+        text += [b"\n======== " + n.encode() + b" ========\n"] + [c.strip(b"\n") + b"\n" for c in found]
+    return b"".join(text)
+
+
+def more_licences(work, licences):
+    """The texts the packages do not carry: the kernel headers' exception, vkd3d's own files, SDL2's parts."""
+    shutil.copy2(fetch(work, P["syscall_note"]["url"], P["syscall_note"]["sha256"]), os.path.join(licences, "Linux-syscall-note.txt"))
+    part = next(p for p in install_linux.PARTS if p[4].startswith("src/vkd3d-"))
+    with tarfile.open(fetch(work, part[1], part[2])) as t:
+        for name in ("AUTHORS", "COPYING", "LICENSE"):
+            with open(os.path.join(licences, f"vkd3d-{name}.txt"), "wb") as f:
+                f.write(t.extractfile(part[5] + name).read())
+    with tarfile.open(fetch(work, P["sdl2"]["url"], P["sdl2"]["sha256"])) as t:
+        files = {m.name.split("/", 1)[1]: m for m in t if m.isfile()}
+        with open(os.path.join(licences, "SDL2-parts.txt"), "wb") as f:
+            f.write(sdl2_parts(lambda n: t.extractfile(files[n]).read(), files))
+
+
 def make_parsers(work, out):
     part = next(p for p in install_linux.PARTS if p[4].startswith("src/vkd3d-"))
     src = os.path.join(work, "vkd3d")
@@ -158,7 +198,8 @@ def make_parsers(work, out):
     for name in ("hlsl", "preproc"):   # (as build_vkd3d.py's generate)
         grammar = os.path.join(src, "libs", "vkd3d-shader", name)
         run(["bison", "-l", "-d", "-o", name + ".tab.c", grammar + ".y"], cwd=out)
-        run(["flex", "-L", "-o", name + ".yy.c", grammar + ".l"], cwd=out)
+        run(["flex", "-L", "-o", os.path.join(os.path.abspath(out), name + ".yy.c"), "libs/vkd3d-shader/" + name + ".l"],
+            cwd=src)   # (its first line keeps the grammar's path as given: not this PC's folder)
     with open(os.path.join(out, "vkd3d.txt"), "w") as f:
         f.write(os.path.basename(part[4]) + "\n")   # (the version they are of)
 
@@ -236,6 +277,7 @@ def main():
     shutil.copy2(os.path.join(texts, "usr", "share", "doc", "gcc-12-base", "copyright"), os.path.join(licences, "gcc-12.txt"))
     for name in ("GPL-2", "GPL-3", "LGPL-2.1", "Apache-2.0"):
         shutil.copy2(os.path.join(texts, "usr", "share", "common-licenses", name), os.path.join(licences, name + ".txt"))
+    more_licences(work, licences)
     trim(root)
     print("SDL2", flush=True)
     make_sdl2(work, os.path.join(llvm, "bin", "clang"), full, root)
