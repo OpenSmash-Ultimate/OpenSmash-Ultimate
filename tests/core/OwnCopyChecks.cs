@@ -78,6 +78,7 @@ static class OwnCopyChecks
         File.WriteAllText(own, "o");
         File.WriteAllText(cfg, File.ReadAllText(cfg).Replace(update, own));
         check(GameSource.Update(root) == "" && GameSource.Missing(root).Count == 0, "own copy: made: the update's file is not needed, though its samples are still listed");
+        File.WriteAllText(update, "the update"); File.WriteAllText(Path.Combine(modules, "mod.bin"), "a mod's data");
         check(GameSource.Spare(root) == "" && GameSource.CopySaid(root, update, T) == T(GameSource.CopyDone) + "\n" + update, "own copy: made: now the file can go, and is named");
         File.WriteAllText(baseCfg, update + "\n16\n");
         check(GameSource.CopySaid(root, update, T).StartsWith(T(GameSource.KeepAfter)), "own copy: made, but the base is read from that file: it has to stay");
