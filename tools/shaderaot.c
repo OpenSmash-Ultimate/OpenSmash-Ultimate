@@ -102,6 +102,39 @@ typedef struct Program {
     u32 nmasks, masks[16];     /* a pixel program's keys: its vertex programs' distinct output masks */
 } Program;
 
+/* ---- jump tables ----------------------------------------------------------------------------------
+ * A program with jump tables is one file for each content of theirs (gpu_vk.c table_hash), which a draw's constant buffer gives.
+ * The lists of pipelines name the contents the game draws with, SSBU_SHADER_TABLES="<program>:<table hash>,..." (shader_aot.py), and the
+ * words are in the program's own constants, behind its code in the game's files: they are where that hash says so. */
+typedef struct Constants { const u8 *bytes; u32 size, at; } Constants;   /* (at: where constant buffer 1 begins) */
+static u32 file_cbuf(void *user, u32 bank, u32 offset) {
+    const Constants *c = user;
+    u32 word = 0;
+    if (bank == 1 && (u64)c->at + offset + 4 <= c->size) memcpy(&word, c->bytes + c->at + offset, 4);
+    return word;
+}
+static int constants_find(const Program *p, const ShaderInfo *info, u64 table_hash, Constants *c) {
+    *c = (Constants){p->bytes, p->length, (p->size + 3) & ~3u};
+    for (u32 t = 0; t < info->ntables; t++) if (info->table[t].bank != 1) return 0;
+    for (; c->at < c->size; c->at += 4) {
+        u64 h = 0;
+        for (u32 t = 0; t < info->ntables; t++)
+            for (u32 e = 0; e < info->table[t].count; e++) h = (h ^ file_cbuf(c, 1, info->table[t].offset + 4 * e)) * 1099511628211ull;
+        if (h == table_hash) return 1;
+    }
+    return 0;
+}
+/* The next table hash listed for a program, from *at on; 0: no more. */
+static u64 table_listed(u64 hash, const char **at) {
+    if (!*at && !(*at = getenv("SSBU_SHADER_TABLES"))) *at = "";
+    for (unsigned long long h, table; sscanf(*at, "%llx:%llx", &h, &table) == 2;) {
+        const char *next = strchr(*at, ',');
+        *at = next ? next + 1 : "";
+        if (h == hash && table) return table;
+    }
+    return 0;
+}
+
 #ifndef __APPLE__
 static char *translate(Program *p, u32 vs_outputs, ShaderInfo *info) {
     if (setjmp(on_fatal)) return NULL;
@@ -116,6 +149,11 @@ static char *translate(Program *p, u32 vs_outputs, ShaderInfo *info) {
     return shader_translate(SHADER_MSL, p->bytes, p->size, p->stage, vs_outputs, p->stage == SHADER_COMPUTE ? p->local : NULL, 0, info, zero_cbuf, NULL);
 }
 #define shader_hlsl_alpha_tested(...) shader_translate_alpha_tested(SHADER_MSL, __VA_ARGS__)
+static char *translate_tables(Program *p, u32 vs_outputs, Constants *constants) {
+    ShaderInfo info;
+    if (setjmp(on_fatal)) return NULL;
+    return shader_translate(SHADER_MSL, p->bytes, p->size, p->stage, vs_outputs, NULL, 0, &info, file_cbuf, constants);
+}
 #endif
 
 #ifdef _WIN32
@@ -232,6 +270,24 @@ static int compile_to(const char *msl, const char *name, int stage, const char *
     count.compiled++;
     return 1;
 }
+/* The files of a program with jump tables, one for each content listed: "tables" when there is none. */
+static const char *compile_tables(Program *p, u32 vs_outputs, const ShaderInfo *info, const char *name, const char *dir) {
+    const char *said = "tables", *at = NULL;
+    for (u64 table; (table = table_listed(p->hash, &at)) != 0;) {
+        char path[1200];
+        Constants constants;
+        shader_cache_file(path, sizeof path, dir, p->stage, p->hash, vs_outputs, table);
+        if (exists(path)) { if (said[0] == 't') said = "existing"; continue; }
+        if (!constants_find(p, info, table, &constants)) { fprintf(stderr, "%s: the listed jump table %016llx is not behind it\n", name, (unsigned long long)table); continue; }
+        char *msl = translate_tables(p, vs_outputs, &constants);
+        if (!msl) { count.translate_failed++; return "untranslated"; }
+        int ok = compile_to(msl, name, p->stage, path);
+        free(msl);
+        if (!ok) return "failed";
+        said = "compiled";
+    }
+    return said;
+}
 #else
 /* Compile and write one cache file, dated as not yet used. 1 compiled, 0 failed (a compile the
  * compiler refused, or a file that could not be written: both said on stderr). */
@@ -284,11 +340,11 @@ static int infos_wanted(void) {
 }
 
 #ifdef SPV_PARTS
-static char *translate_spirv(Program *p, int stage, u32 vs_outputs, int alpha, ShaderInfo *info) {   /* (the glslang dialect's HLSL, NULL: failed) */
+static char *translate_spirv(Program *p, int stage, u32 vs_outputs, int alpha, ShaderInfo *info, Constants *constants) {   /* (the glslang dialect's HLSL, NULL: failed) */
     char *volatile hlsl = NULL;
     if (!setjmp(on_fatal))
         hlsl = alpha ? shader_translate_alpha_tested(SHADER_HLSL_GLSLANG, p->bytes, p->size, vs_outputs, info, zero_cbuf, NULL)
-                     : shader_translate(SHADER_HLSL_GLSLANG, p->bytes, p->size, stage, vs_outputs, p->local, 0, info, zero_cbuf, NULL);
+                     : shader_translate(SHADER_HLSL_GLSLANG, p->bytes, p->size, stage, vs_outputs, p->local, 0, info, constants ? file_cbuf : zero_cbuf, constants);
     return hlsl;
 }
 static void info_write(const char *dir, u64 file_hash, u32 vs_outputs, const ShaderInfo *info) {
@@ -310,7 +366,7 @@ static void info_seen(const InfoRecord *r, const u8 *data, void *user) {
 static const char *info_key(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_hash, const char *dir) {
     ShaderInfo info;
     memset(&info, 0, sizeof info);
-    char *hlsl = translate_spirv(p, stage, vs_outputs, alpha, &info);
+    char *hlsl = translate_spirv(p, stage, vs_outputs, alpha, &info, NULL);
     if (!hlsl) return "untranslated";
     free(hlsl);
     if (info.ntables) return "tables";
@@ -336,20 +392,10 @@ static const char *info_key(Program *p, int stage, u32 vs_outputs, int alpha, u6
     }
     return said;
 }
-/* A key's SPIR-V, if its file is not there yet: the program in the glslang dialect (gpu_vk.c's
- * find_shader), through glslang, written dated as not yet used. file_hash: the cache's (an
- * alpha-tested variant's salted one). */
-static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_hash, const char *name, const char *dir) {
-    if (!spirv_on) return SPV_OFF;
-    char path[1200], tmp[1300], err[600];
-    shader_cache_file_spv_v(path, sizeof path, dir, spv_version(), stage, file_hash, vs_outputs, 0, spirv_glslang_version());
-    if (exists(path)) return SPV_EXISTING;
-    ShaderInfo info;
-    char *hlsl = translate_spirv(p, stage, vs_outputs, alpha, &info);
-    if (!hlsl) { count.spirv_failed++; return SPV_FAILED; }
-    if (info.ntables) { free(hlsl); return SPV_TABLES; }   /* (its key depends on a draw's constant buffers) */
+/* A program in the glslang dialect (freed here) through glslang into its file, dated as not yet used. */
+static int spirv_write(char *hlsl, int stage, const char *name, const char *path) {
     SpirvCode spv;
-    err[0] = 0;
+    char tmp[1300], err[600] = "";
     int ok = spirv_from_hlsl(hlsl, stage, &spv, err, sizeof err);
     free(hlsl);
     if (!ok) {
@@ -365,9 +411,41 @@ static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_h
         fprintf(stderr, "%s: the cache file could not be written: %s\n", name, tmp);
         return SPV_FAILED;
     }
-    if (infos_wanted() && stage != SHADER_COMPUTE) info_write(dir, file_hash, vs_outputs, &info);
     count.spirv++;
     return SPV_MADE;
+}
+/* The files of a program with jump tables, one for each content listed: SPV_TABLES when there is none. (No record beside them: the
+ * game translates such a program at its first draw, to read its tables.) */
+static int spirv_tables(Program *p, int stage, u32 vs_outputs, const ShaderInfo *info, const char *name, const char *dir) {
+    int got = SPV_TABLES;
+    const char *at = NULL;
+    for (u64 table; (table = table_listed(p->hash, &at)) != 0;) {
+        char path[1200];
+        Constants constants;
+        ShaderInfo again;
+        shader_cache_file_spv_v(path, sizeof path, dir, spv_version(), stage, p->hash, vs_outputs, table, spirv_glslang_version());
+        if (exists(path)) { if (got == SPV_TABLES) got = SPV_EXISTING; continue; }
+        if (!constants_find(p, info, table, &constants)) { fprintf(stderr, "%s: the listed jump table %016llx is not behind it\n", name, (unsigned long long)table); continue; }
+        char *hlsl = translate_spirv(p, stage, vs_outputs, 0, &again, &constants);
+        if (!hlsl) { count.spirv_failed++; return SPV_FAILED; }
+        if ((got = spirv_write(hlsl, stage, name, path)) == SPV_FAILED) return got;
+    }
+    return got;
+}
+/* A key's SPIR-V, if its file is not there yet: the program in the glslang dialect (gpu_vk.c's
+ * find_shader), through glslang. file_hash: the cache's (an alpha-tested variant's salted one). */
+static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_hash, const char *name, const char *dir) {
+    if (!spirv_on) return SPV_OFF;
+    char path[1200];
+    shader_cache_file_spv_v(path, sizeof path, dir, spv_version(), stage, file_hash, vs_outputs, 0, spirv_glslang_version());
+    if (exists(path)) return SPV_EXISTING;
+    ShaderInfo info;
+    char *hlsl = translate_spirv(p, stage, vs_outputs, alpha, &info, NULL);
+    if (!hlsl) { count.spirv_failed++; return SPV_FAILED; }
+    if (info.ntables) { free(hlsl); return alpha ? SPV_TABLES : spirv_tables(p, stage, vs_outputs, &info, name, dir); }   /* (its key depends on a draw's constant buffers) */
+    int got = spirv_write(hlsl, stage, name, path);
+    if (got == SPV_MADE && infos_wanted() && stage != SHADER_COMPUTE) info_write(dir, file_hash, vs_outputs, &info);
+    return got;
 }
 #else
 static int spirv_to(Program *p, int stage, u32 vs_outputs, int alpha, u64 file_hash, const char *name, const char *dir) {
@@ -486,6 +564,9 @@ static int serve_keys(Program *prog, u32 total, const char *dir) {
             else {
                 char *hlsl = alpha ? shader_hlsl_alpha_tested(p->bytes, p->size, vs_outputs, &info, zero_cbuf, NULL) : translate(p, vs_outputs, &info);
                 if (!hlsl) { count.translate_failed++; outcome = "untranslated"; }
+#ifdef __APPLE__
+                else if (info.ntables && !alpha && *(outcome = compile_tables(p, vs_outputs, &info, name, dir)) != 't') {}
+#endif
                 else if (info.ntables) { count.tables++; outcome = "tables"; }
                 else if (spirv_only) outcome = "existing";   /* (its DXBC is the second pass's: only the SPIR-V below) */
                 else outcome = compile_to(hlsl, name, stage, path) ? "compiled" : "failed";

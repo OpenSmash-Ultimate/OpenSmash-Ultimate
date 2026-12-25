@@ -1227,27 +1227,40 @@ WARM_LIST_HEAD = struct.Struct("<8s6I")   # (runtime/gpu_vk.c WarmHeader: magic,
 WARM_KEY = struct.Struct("<QQII")         # (WarmKey: the program's hash, its table's, the vertex program's outputs, the stage)
 
 
+def listed_programs(path):
+    """A list's programs, two a record (WarmKey): (hash, table hash, vertex outputs, stage). None for a file that isn't a list."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return
+    if len(data) < WARM_LIST_HEAD.size:
+        return
+    magic, size = WARM_LIST_HEAD.unpack_from(data)[:2]
+    if magic != b"OSVKWRM\0" or size < 8 + 2 * WARM_KEY.size:
+        return
+    for at in range(WARM_LIST_HEAD.size, len(data) - size + 1, size):
+        yield WARM_KEY.unpack_from(data, at + 8)
+        yield WARM_KEY.unpack_from(data, at + 8 + WARM_KEY.size)
+
+
 def listed_keys(paths):
     """The keys of the programs that lists of pipelines name (runtime/gpu_vk.c's warm list, WarmRecord: kind, checksum, the
     vertex program, the pixel program, the state): what the game is known to draw with. A list that isn't one is left out."""
     found = set()
     for path in paths:
-        try:
-            with open(path, "rb") as f:
-                data = f.read()
-        except OSError:
-            continue
-        if len(data) < WARM_LIST_HEAD.size:
-            continue
-        magic, size = WARM_LIST_HEAD.unpack_from(data)[:2]
-        if magic != b"OSVKWRM\0" or size < 8 + 2 * WARM_KEY.size:
-            continue
-        for at in range(WARM_LIST_HEAD.size, len(data) - size + 1, size):
-            for program in (at + 8, at + 8 + WARM_KEY.size):
-                hash_, table, outputs, stage = WARM_KEY.unpack_from(data, program)
-                if stage in (0, 1) and not table:
-                    found.add(key_of("vs" if stage == 0 else "ps", f"{hash_:016x}", f"{outputs:08x}"))
+        for hash_, table, outputs, stage in listed_programs(path):
+            if stage == 0 or stage == 1 and not table:   # (a vertex program with jump tables is one of the pack's as well: listed_tables)
+                found.add(key_of("vs" if stage == 0 else "ps", f"{hash_:016x}", f"{outputs:08x}"))
     return found
+
+
+def listed_tables(paths):
+    """The jump tables the lists of pipelines name, for tools/shaderaot.c (SSBU_SHADER_TABLES): "<program>:<table hash>,..." """
+    found = set()
+    for path in paths:
+        found |= {(hash_, table) for hash_, table, _outputs, stage in listed_programs(path) if stage in (0, 1) and table}
+    return ",".join(f"{h:016x}:{t:016x}" for h, t in sorted(found))
 
 
 def listed_compute(path):
@@ -1444,7 +1457,8 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     jobs = max(1, min(jobs, len(todo)))
     # (the order of the keys' sizes: none is timed for this pass, and glslang's time goes by the size)
     todo = sorted(todo, key=lambda k: -k.size)
-    env = dict(os.environ, SSBU_SPV_STORE=stored_as())
+    env = dict(os.environ, SSBU_SPV_STORE=stored_as(),
+               SSBU_SHADER_TABLES=listed_tables([os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *warm_lists(cache)]))
     if rest:
         env["SSBU_SHADER_INFOS"] = "0"   # (runtime/gpu_shader_info.h: the game looks there only for the programs in its list)
     popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), env=env, stdin=subprocess.PIPE,   # noqa: E731
