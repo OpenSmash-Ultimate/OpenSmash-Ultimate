@@ -93,6 +93,28 @@ def make_list():
         f.write("\n".join(rows) + "\n")
 
 
+def stored(path):
+    """An object's bytes, also where the build keeps it compressed after the link (tools/linux/objstore.py)."""
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            return f.read()
+    sys.path.append(os.path.join(TOOLS, "linux"))
+    import objstore
+    with open(path + objstore.END, "rb") as f:
+        return objstore.codec()[1](f.read())
+
+
+def ours(folder, isa):
+    """How many objects of our compiler a module's folder has for this instruction set, plain or stored compressed; 0 when one its list names is not there whole."""
+    import occ_build
+    listing = os.path.join(folder, occ_build.LISTING)
+    rows = [x.split("\t") for x in open(listing, encoding="ascii").read().splitlines()] if os.path.exists(listing) else []
+    try:
+        return len(rows) if all(row[2] == isa and len(stored(os.path.join(folder, row[0]))) == int(row[1]) for row in rows) else 0
+    except OSError:
+        return 0
+
+
 def built(build):
     """{module: (its file's SHA-256, its base, instruction set, objects, SHA-256 of our objects, C files, SHA-256 of the C)} of a build folder of Linux."""
     import occ_build
@@ -111,8 +133,8 @@ def built(build):
         for names in (sorted(x[0] for x in rows), code):
             h = hashlib.sha256()
             for n in names:
-                with open(os.path.join(folder, n), "rb") as f:
-                    h.update(n.encode() + b"\0" + hashlib.sha256(f.read().replace(b"\r\n", b"\n") if n.endswith(".c") else f.read()).digest())
+                data = stored(os.path.join(folder, n))
+                h.update(n.encode() + b"\0" + hashlib.sha256(data.replace(b"\r\n", b"\n") if n.endswith(".c") else data).digest())
             sums.append((len(names), h.hexdigest()))
         with open(path, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
@@ -254,6 +276,8 @@ class Check:
         if not os.path.isfile(os.path.join(vkd3d, "libvkd3d-shader.a")) or (isa.recorded(vkd3d) or (None,))[0] != tc.ISA:
             if self.run("vkd3d", [sys.executable, os.path.join("tools", "linux", "build_vkd3d.py"), "linux"]):
                 return False
+        import objstore
+        objstore.unpack(tree, log=lambda line: self.say("  " + line))   # (as the installer does: a build run again finds its objects)
         times = self.done.setdefault("seconds", {}).setdefault(arm, {})
         for part, cmd in (("write", [os.path.join("tools", "recomp.py"), "all", os.path.join("dump", "exefs"), "--out", os.path.join(tree, "build"), "--jobs", self.writers, "--generate-only"]),
                           ("compile", [os.path.join("tools", "linux", "build_linux.py"), "--port", tree, "--out", os.path.join(tree, "build-linux"), "--jobs", self.jobs])):
@@ -267,9 +291,8 @@ class Check:
         self.say(f"  {arm}: the C {times['write']:.0f} s, with {self.writers} writers, compiled and linked {times['compile']:.0f} s with {self.jobs} jobs; the biggest process {self.biggest():,.0f} MB; the program {os.path.getsize(exe) / 2**20:,.0f} MB")
         if arm == "occ":
             import glob
-            import occ_build
             target = isa.recorded(os.path.join(tree, "build-linux"))[0]
-            some = sum(len(occ_build.linux_objects(d, target)[0]) for d in glob.glob(os.path.join(tree, "build", "*")) + glob.glob(os.path.join(tree, "build", "nro", "*")) if os.path.isdir(d))
+            some = sum(ours(d, target) for d in glob.glob(os.path.join(tree, "build", "*")) + glob.glob(os.path.join(tree, "build", "nro", "*")) if os.path.isdir(d))
             self.say(f"  objects of our compiler in it: {some}")
             return some > 0
         return True

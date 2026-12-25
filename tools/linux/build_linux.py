@@ -213,6 +213,9 @@ def game_jobs():
                     with open(wrapper, "w") as f:
                         f.write(text)
                 job, inputs = (wrapper, obj, opt), [wrapper, src]
+            if fname.endswith("_cold.c") and occ_build.mode() == "hot":   # (never ran in a counted fight: occ_build.unplayed)
+                opt = "-O0"
+                job = (job[0], obj, opt)
             if GAME_DLL:
                 job = (*job, GAME_DLL_FLAGS)
             model = progress.TABLE if fname == "g_module.c" else progress.clang_cost(insns, left, opt, cxx)

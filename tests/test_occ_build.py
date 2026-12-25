@@ -137,6 +137,26 @@ class Chosen(unittest.TestCase):
         with open(occ_build.UNTESTED_LINUX, encoding="ascii") as f:
             self.assertFalse("PROVISIONAL" in f.read() and occ_build.LINUX_DEFAULT != "0")
 
+    def test_unplayed_functions(self):
+        """What clang makes unoptimised: only functions a list of untested ones names, never a hot one, of the same files."""
+        hot, idle = coldcode._load(occ_build.HOT), coldcode._load(occ_build.UNPLAYED)
+        windows, linux = coldcode._load(self.was), coldcode._load(occ_build.UNTESTED_LINUX)
+        self.assertGreater(sum(len(e[2]) for e in idle.values()), 5000)
+        for name, (sha, _digest, some) in idle.items():
+            self.assertEqual({sha}, {e[name][0] for e in (hot, windows, linux)})
+            self.assertFalse(some & hot[name][2], name)
+            self.assertLessEqual(some, windows[name][2] | linux[name][2], name)
+
+    def test_unplayed_wants_the_listed_file(self):
+        was, occ_build.UNPLAYED = occ_build.UNPLAYED, self.write("unplayed.txt", f"main {self.sha} 30\nsdk {'0' * 64} 30\n")
+        try:
+            self.assertEqual(occ_build.unplayed("main", self.module, FUNCS, log=lambda *_: None), {0x30})
+            self.assertEqual(occ_build.unplayed("sdk", self.module, FUNCS, log=lambda *_: None), set())
+            self.assertEqual(occ_build.unplayed("subsdk0", self.module, FUNCS, log=lambda *_: None), set())
+            self.assertIn(" unplayed ", occ_build.fingerprint_tag("main", self.env))
+        finally:
+            occ_build.UNPLAYED = was
+
     def test_shift_by_zero(self):
         """occ_opt.c does not clear the upper half of a 32-bit register that is shifted by zero: no list lets one through to it."""
         sys.path.insert(0, os.path.join(os.path.dirname(occ_build.__file__), "dev"))
