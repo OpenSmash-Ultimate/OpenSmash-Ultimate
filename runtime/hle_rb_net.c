@@ -407,14 +407,14 @@ int rbn_pre_parse(const uint8_t *b, size_t len, RbnPre *p) {
 }
 
 size_t rbn_gen_build(uint8_t *b, size_t cap, const RbnGen *g) {
-    if (g->player < 0 || g->player >= RBN_PLAYERS || g->count < 1 || g->count > RBN_GEN_MAX || cap < RBN_GEN_HEAD + 4u * (size_t)g->count) return 0;
-    b[0] = RBN_MSG_GEN; b[1] = (uint8_t)g->player; b[2] = (uint8_t)g->count; b[3] = 0; put32(b + 4, g->first);
+    if (g->player < 0 || g->player >= RBN_PLAYERS || g->count < 1 || g->count > RBN_GEN_MAX || g->which < 0 || g->which >= RBN_GENS || cap < RBN_GEN_HEAD + 4u * (size_t)g->count) return 0;
+    b[0] = RBN_MSG_GEN; b[1] = (uint8_t)g->player; b[2] = (uint8_t)g->count; b[3] = (uint8_t)g->which; put32(b + 4, g->first);
     for (int i = 0; i < g->count; i++) put32(b + RBN_GEN_HEAD + 4 * i, g->h[i]);
     return RBN_GEN_HEAD + 4u * (size_t)g->count;
 }
 int rbn_gen_parse(const uint8_t *b, size_t len, RbnGen *g) {
-    if (len < RBN_GEN_HEAD || b[0] != RBN_MSG_GEN || b[1] >= RBN_PLAYERS || b[2] < 1 || b[2] > RBN_GEN_MAX || len != RBN_GEN_HEAD + 4u * (size_t)b[2]) return 0;
-    g->player = b[1]; g->count = b[2]; g->first = get32(b + 4);
+    if (len < RBN_GEN_HEAD || b[0] != RBN_MSG_GEN || b[1] >= RBN_PLAYERS || b[2] < 1 || b[2] > RBN_GEN_MAX || b[3] >= RBN_GENS || len != RBN_GEN_HEAD + 4u * (size_t)b[2]) return 0;
+    g->player = b[1]; g->count = b[2]; g->which = b[3]; g->first = get32(b + 4);
     for (int i = 0; i < g->count; i++) g->h[i] = get32(b + RBN_GEN_HEAD + 4 * i);
     return 1;
 }
