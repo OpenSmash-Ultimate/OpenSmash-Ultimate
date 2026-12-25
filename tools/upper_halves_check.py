@@ -3,7 +3,8 @@
 come back wrong. Every ymm counts, not only those kept over a write: the flags (tools/cc.py, GAME_NARROW) leave none, and a
 rule without exceptions needs no reading of the code's paths. A player's install never runs this.
 
-    python tools/upper_halves_check.py <install folder>     (exit code 1: a function has one; 2: nothing to read)
+    python tools/upper_halves_check.py <install folder>     (exit code 1: a function has one; 2: not every object
+                                                             the game library was linked from was there to read)
 
 Not looked at: objects of our own compiler (*_occ.obj: it has no 32-byte instruction), the runtime's and the codecs' (they
 keep some, none over a write to the game's memory in a fight: 25/12/2026) and the C library's (off at the start)."""
@@ -77,6 +78,20 @@ def game_objects(tree):
             if n.endswith('.obj') and not n.endswith('_occ.obj')]
 
 
+def linked(tree):
+    """The objects the install's last link of the game's code took (the linker's list, tools/cc.py), without our own compiler's
+    and the runtime's: these have to be there and read. None: no list."""
+    for name in ('ssbu_game.dll.rsp', 'ssbu.exe.rsp'):   # (the game library; an install without one links all into the program)
+        path = os.path.join(tree, 'build', name)
+        if os.path.isfile(path):
+            with open(path, encoding='utf-8', errors='replace') as f:
+                listed = {os.path.normcase(os.path.abspath(os.path.join(tree, line.strip().strip('"')))) for line in f if line.strip().strip('"').endswith('.obj')}
+            build = os.path.normcase(os.path.abspath(os.path.join(tree, 'build'))) + os.sep
+            game = re.compile(r'(main|rtld|sdk|subsdk[^\\/]*|nro[\\/][^\\/]+)[\\/][^\\/]+$')
+            return {p for p in listed if p.startswith(build) and game.match(p[len(build):]) and not p.endswith('_occ.obj')}
+    return None
+
+
 def check(tree, jobs=4):
     """(objects, functions, [(object, function, instructions)]) of an install."""
     objects, read, bad = game_objects(tree), 0, []
@@ -95,7 +110,16 @@ def main(argv):
     for path, name, n in bad:
         print(f'{path}: {name}: {n} instructions with a 32-byte register')
     print(f"{objects} objects of the game's C, {read} functions: {len(bad)} with a 32-byte register" + ('' if read else ' - NOTHING READ'))
-    return 2 if not read else 1 if bad else 0
+    wanted = linked(argv[0])
+    missing = sorted((wanted or set()) - {os.path.normcase(os.path.abspath(p)) for p in game_objects(argv[0])})
+    for path in missing[:20]:
+        print('NOT THERE:', os.path.relpath(path, os.path.abspath(argv[0])))
+    if missing or not wanted:
+        print(f"NOT WHOLE: {len(missing)} of the {len(wanted)} objects the game was linked from are not there" if wanted else
+              "NOT KNOWN whether these are all: no list of what the game was linked from (build/ssbu_game.dll.rsp)")
+    else:
+        print(f'all {len(wanted)} the game was linked from are among them')
+    return 1 if bad else 2 if not read or missing or not wanted else 0
 
 
 if __name__ == '__main__':
