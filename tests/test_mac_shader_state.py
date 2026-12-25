@@ -150,7 +150,7 @@ class MacState(unittest.TestCase):
     def test_its_program_says_what_is_read_here(self):
         """(the pass's own words and codes, runtime/macos/gpu_metal_ready.h)"""
         source = (ROOT / "runtime" / "macos" / "gpu_metal_ready.h").read_text(encoding="utf-8")
-        for words in ('"%s/metal_ready_%02u.%s"', '"shaders: %u of %u (%u %%), about', '%u not made\\n"', '"check"', '"rewarm"', 'ready_job.told >= 5000000000ull'):
+        for words in ('"%s/metal_ready_%02u.%s"', '"shaders: %u of %u (%u %%), about', '%u not made\\n"', '"check"', '"rewarm"', '(%u %%), estimating the time left', 'ready_job.told >= 5000000000ull'):
             self.assertIn(words, source)
         self.assertEqual(S.NOT_MADE.search("shaders: all made in 382 s, 39 archives, 2 not made").group(1), "2")
         self.assertIsNone(S.LINE.search("shaders: 1024 pipelines are there, 20 to make, 8 threads"))
