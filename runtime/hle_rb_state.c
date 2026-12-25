@@ -2490,7 +2490,7 @@ static void sync(int to_shadow) {
     /* (the state map, a save with older states kept: the steady pages compared first, so that only those that
      * changed get an undo entry: a steady page unchanged keeps the older states' content as it is) */
     int undo_cmp = sm_on && to_shadow && undo_to;
-    int early = undo_cmp && early_now;   /* (SSBU_RB_COPY_EARLY) */
+    int early = undo_cmp && early_now && sm_cmp > 0;   /* (SSBU_RB_COPY_EARLY; with SSBU_RB_SM_CMP=0, a test, written alias pages are listed after the first list: as before) */
     t = now_ms();
     if (early) {
         jobs_start();
