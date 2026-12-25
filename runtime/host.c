@@ -20,6 +20,7 @@ char rt_romfs_warning[320];   /* (hle_fs.c fills it: unconfirmed game data, for 
 #include "cpu_count.h"
 #include "display.h"
 #include "hookable.h"
+#include "host_open.h"
 #include "input_seq.h"
 #include "settings.h"
 /* rt_cpu_needs: what this file was compiled for, which cpu_check.c checks the processor for first */
@@ -1985,8 +1986,11 @@ static void map_module(u32 m, const char *dir) {
     const RtModule *mod = modules[m];
     char path[1024];
     snprintf(path, sizeof path, "%s/%s.reloc.bin", dir, mod->name);
-    FILE *f = fopen(path, "rb");
-    if (!f) rt_fatal("cannot open %s", path);
+    HANDLE f = host_open_patient(path, GENERIC_READ, 2000, 1);
+    if (f == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        rt_fatal("cannot open %s: system error %lu, %s", path, (unsigned long)e, host_open_why(e));
+    }
     u64 size = (mod->image_size + 0xFFFF) & ~0xFFFFull, text = (mod->text_size + 0xFFF) & ~0xFFFull;
     u8 *image = VirtualAlloc(G2H(mod->base), size, MEM_COMMIT, PAGE_READWRITE);   /* inside its reservation (NROs) */
     /* (rollback netplay, SSBU_RB: modules' writes are watched, so a savestate copies only the pages written) */
@@ -1996,8 +2000,14 @@ static void map_module(u32 m, const char *dir) {
 #ifdef __APPLE__
     rt_ww_prepare_write(image, mod->image_size);   /* (watched, SSBU_RB: read-only until written, and the system's own write is no fault to go on from) */
 #endif
-    if (fread(image, 1, mod->image_size, f) < mod->text_size) rt_fatal("%s is truncated", path);
-    fclose(f);
+    u64 got = 0;
+    for (DWORD n = 1; n && got < mod->image_size; got += n) {
+        u64 left = mod->image_size - got;
+        if (!ReadFile(f, image + got, left > 64u << 20 ? 64u << 20 : (DWORD)left, &n, NULL))
+            rt_fatal("cannot read %s: system error %lu after %llu bytes", path, (unsigned long)GetLastError(), (unsigned long long)got);
+    }
+    if (got < mod->text_size) rt_fatal("%s is truncated", path);
+    CloseHandle(f);
     /* code, read-only data, data: as the console maps them (plugins find a module's sections with
      * QueryMemory, hle_rtld.c). An NRO's header says where; the boot modules' are 13.0.5's. */
     u64 ro = text, data = text;
@@ -2751,6 +2761,7 @@ int main(int argc, char **argv) {
     if (!dir) { fprintf(stderr, "usage: ssbu <directory with *.reloc.bin images> [--trace]\n"); return 2; }
     display_dpi_aware();
 #ifdef _WIN32
+    _setmaxstdio(2048);   /* (fopen's files open at once: 512 without this, mods and logs included) */
     {   /* which build this is, for reports */
         wchar_t exe[MAX_PATH];
         WIN32_FILE_ATTRIBUTE_DATA fa;
