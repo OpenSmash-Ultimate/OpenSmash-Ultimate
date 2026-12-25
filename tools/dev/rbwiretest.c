@@ -24,7 +24,7 @@ _Static_assert(RBN_CHOICE_BYTES == 144, "RBN_CHOICE_BYTES: 48 + the 0x60 tag");
 _Static_assert(RBN_TAG_BYTES == 0x60, "RBN_TAG_BYTES");
 _Static_assert(RBN_RULES_HEAD == 16 && RBN_RULES_CHUNK == 0x300 && RBN_RULES_MAX == 0x1000, "RULES sizes");
 _Static_assert(RBN_READY_BYTES == 4 && RBN_MENU_BYTES == 4 && RBN_LEFT_BYTES == 8 && RBN_PRE_BYTES == 8 && RBN_GEN_HEAD == 8 && RBN_GEN_MAX == 32, "the small messages");
-_Static_assert(RBN_VERSION == 14, "RBN_VERSION: a peer on another version is refused (hle_rb_core.c net_hello_heard)");
+_Static_assert(RBN_VERSION == 15, "RBN_VERSION: a peer on another version is refused (hle_rb_core.c net_hello_heard)");
 /* (the staging struct's layout: the wire is written field by field, so the struct's 4 bytes of tail
  * padding (8 + 6 x 2, then to an 8-byte size) never reach the wire - but a field moving would,
  * silently on some ABI, so every offset is pinned too) */

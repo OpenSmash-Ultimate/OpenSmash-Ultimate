@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -211,7 +212,8 @@ class AnsweringLobby:
     """A fake lobby that answers a JOIN with WELCOME (these flags, in the JOIN's version) and each PING
     with PONG (these counts) on a thread of its own, and keeps every other packet for the test, which
     answers it by hand."""
-    def __init__(self, flags=31, players=4, rooms=2, searching=3, code_players=9):
+    def __init__(self, flags=31, players=4, rooms=2, searching=3, code_players=9, refuses=None):
+        self.refuses = refuses   # ((reason, words): every JOIN gets this REJECT)
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.s.bind(('127.0.0.1', 0))
         self.s.settimeout(0.05)
@@ -233,6 +235,9 @@ class AnsweringLobby:
                 continue
             if p[3] == R.JOIN:
                 self.at, self.version = at, p[2]
+                if self.refuses:
+                    self.s.sendto(b'SN' + bytes((p[2], R.REJECT)) + p[4:12] + bytes((self.refuses[0],)) + self.refuses[1].ljust(64, b'\0'), at)
+                    continue
                 self.s.sendto(b'SN' + bytes((p[2], R.WELCOME)) + p[4:12] + struct.pack('>IQB', FAKE_IP, FAKE_COOKIE,
                               self.flags if p[2] == R.V3 else 3) + b'\0', at)
             elif p[3] == R.PING:
@@ -336,6 +341,82 @@ class MenuTest(unittest.TestCase):
 def tearDownModule():
     if MenuTest.exe is not None:
         shutil.rmtree(MenuTest.folder, ignore_errors=True)
+
+
+class TooOld(MenuTest):
+    """The lobby or the host refuses this game for its version: said in the player's language, with the server's own words
+    below, once per try."""
+    SAYS = 'Your OpenSmash is too old to play online. Close the game and update it in the launcher./'
+
+    def refused(self, reason, words, **kw):
+        lobby = self.lobby(refuses=(reason, words))
+        m = self.menu(lobby.address, protocol=3, **kw)
+        m.ask('net 0.1')
+        return m
+
+    def test_said_at_each_try(self):
+        m = self.refused(8, b'update OpenSmash (the launcher) to play online')
+        self.assertTrue(until(lambda: m.ask('old') == 'old 1', 5))
+        self.assertEqual(m.toast(), self.SAYS + 'update OpenSmash (the launcher) to play online')
+        m.frames(0.5)
+        self.assertEqual(m.toast(), '')   # (nothing by itself)
+        self.assertEqual(m.ask('old'), 'old 1')   # (the next try)
+        self.assertTrue(m.toast().startswith(self.SAYS))
+        m.open_lobby()   # (the Lobby page: why, instead of "connecting..." for ever, and no row that needs the lobby)
+        said = [r for r in m.rows() if r['value'] == 'update your OpenSmash']
+        self.assertEqual([r['help'] + '/' for r in said], [self.SAYS])
+        self.assertIsNone(m.row('Find a match'))
+        self.assertIsNone(m.row('Rooms'))
+
+    def test_other_refusals(self):
+        m = self.refused(1, b'the lobby is full')
+        self.assertFalse(until(lambda: m.ask('old') == 'old 1', 1))
+        self.assertEqual(m.toast(), '')
+
+    def test_not_signed_in_is_not_too_old(self):
+        m = self.refused(7, b'sign in to OpenSmash (the launcher) to play online')   # (rb_oslobby: 7 the account, 8 the version)
+        self.assertTrue(until(lambda: m.ask('refused') == 'refused 1', 5))
+        self.assertEqual(m.toast(), 'Sign in to OpenSmash in the launcher to play online.')   # (instead of 2124-0300)
+        self.assertEqual(m.ask('old'), 'old 0')
+        self.assertEqual(m.toast(), '')
+        for language, words, says in (('de', b'sign in to OpenSmash (the launcher) to play online', 'Melde dich im Launcher bei OpenSmash an, um online zu spielen.'),
+                                      ('en', b'this account is closed', 'Sign in to OpenSmash in the launcher to play online./this account is closed')):
+            m = self.refused(7, words, SSBU_UI_LANGUAGE=language)
+            self.assertTrue(until(lambda: m.ask('refused') == 'refused 1', 5))
+            self.assertEqual(m.toast(), says)
+
+    def test_after_the_fight(self):
+        """The launcher's Join, the host back with a newer version while a fight goes on here: said after it."""
+        lobby = self.lobby(refuses=(6, b"update OpenSmash to play online: the host's is newer"))
+        m = self.menu(None, SSBU_PRIVATE_PLAY=lobby.address)
+        m.ok('fight 1')
+        for _ in range(10):
+            m.ok('present')
+            self.assertEqual(m.toast(), '')
+            time.sleep(0.15)
+        self.assertEqual(m.ask('old'), 'old 1')   # (it was refused by then)
+        m.toast()
+        m.ok('fight 0')
+        said = []
+        self.assertTrue(until(lambda: m.ok('present') or said.append(m.toast()) or said[-1], 5), said)
+        self.assertTrue(said[-1].startswith(self.SAYS), said)
+
+    def test_in_german(self):
+        m = self.refused(8, b'update OpenSmash (the launcher) to play online', SSBU_UI_LANGUAGE='de')
+        self.assertTrue(until(lambda: m.ask('old') == 'old 1', 5))
+        self.assertTrue(m.toast().startswith('Dein OpenSmash ist zu alt, um online zu spielen.'))
+
+    def test_a_friend_s_room(self):
+        """The launcher's Join: once, not every 30 seconds, and not as a refusal of the host's."""
+        lobby = self.lobby(refuses=(6, b"update OpenSmash to play online: the host's is newer"))
+        m = self.menu(None, SSBU_PRIVATE_PLAY=lobby.address)
+        said = []
+        self.assertTrue(until(lambda: m.ok('present') or said.append(m.toast()) or said[-1], 5), said)
+        self.assertEqual(said[-1], self.SAYS + "update OpenSmash to play online: the host's is newer")
+        for _ in range(8):
+            time.sleep(0.15)
+            m.ok('present')
+        self.assertEqual(m.toast(), '')
 
 
 class Pages(MenuTest):
@@ -961,6 +1042,23 @@ class Version(MenuTest):
         m.ask('net 0')
         join = lobby.next(R.JOIN)[0]
         self.assertEqual((join[2], join[12:20], join[44:49]), (3, b'ourcode\0', b'Alpha'))
+
+    def test_two_hosts_on_one_port(self):
+        """The launcher's Host with its port taken: said, also where the other game's room lets this one in or nobody answers; once."""
+        port = free_udp_port()
+        first = self.menu(None, SSBU_PRIVATE_PLAY='host', SSBU_NET_PORT=port, SSBU_NET_BIND='127.0.0.1')
+        self.assertEqual(first.net(), (2, 2, 0))
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as silent:   # (another program's port)
+            silent.bind(('127.0.0.1', 0))
+            for taken in (port, silent.getsockname()[1]):
+                with self.subTest(taken == port and 'a game' or 'another program'):
+                    m = self.menu(None, SSBU_PRIVATE_PLAY='host', SSBU_NET_PORT=taken, SSBU_NET_BIND='127.0.0.1')
+                    m.ask('net 1')
+                    time.sleep(0.3)   # (the client's thread has cleared the lobby's words by now)
+                    said = []
+                    self.assertTrue(until(lambda: m.ok('present') or said.append(m.toast()) or 'cannot' in said[-1], 5), said)
+                    self.assertEqual(said[-1], f'cannot use port {taken} for the relay (in use?)')
+                    self.assertFalse(until(lambda: m.ok('present') or m.toast(), 1))
 
     def test_hosting_stays_2(self):
         port = free_udp_port()

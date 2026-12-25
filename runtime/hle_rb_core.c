@@ -6872,6 +6872,11 @@ static int online_setup_try(u64 st) {
         double heard = rbl_relay_heard_ago(seen[0]);
         fprintf(stderr, "[rb] online: no answer from the other game's rollback in %.0f s (%s): the game's own netcode plays this match\n",
                 (now_ms() - t0) / 1000, heard > 1e11 ? "nothing heard from it: rollback off there, or another build" : "heard, but no agreement");
+        int theirs = rbl_relay_other_version(seen[0]);   /* (a room without this project's relay lets every version in) */
+        if (theirs) {
+            fprintf(stderr, "[rb] online: the other game's rollback speaks version %d, this one %d: no rollback between them\n", theirs, RBN_VERSION);
+            menu_toast_for(theirs < RBN_VERSION ? "No rollback: the other player must update OpenSmash" : "No rollback: update OpenSmash, yours is older", 15000);
+        }
         online_forget("no rollback on the other side");
         return 0;
     }

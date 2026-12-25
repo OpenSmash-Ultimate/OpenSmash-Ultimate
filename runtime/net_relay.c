@@ -122,6 +122,8 @@ enum { W_LOBBY = 1, W_INTRODUCES = 2, W_ROOMS = 4, W_MATCH = 8, W_RB = 16 };   /
 #define MOD_SET_MAX (1 + MODS_MAX * (5 + MOD_NAME))
 #define REJECT_SIZE (4 + 8 + 1 + 64)
 #define R_OTHER 6     /* REJECT's reason: another OpenSmash (simulation version) or other mods */
+#define R_ACCOUNT 7   /* REJECT's reason: no sign-in the lobby takes (no ticket, or one it can't read) */
+#define R_CLIENT_LEVEL 8   /* REJECT's reason: below the lobby's minimum online level (net.h NET_CLIENT_LEVEL) */
 #define ROOM_MEMBERS 8
 #define TIMEOUT_MS 10000
 #define UNREACHABLE_MS 5000   /* unanswered this long: the game plays offline (and keeps asking) */
@@ -554,6 +556,11 @@ static void drop_member(Room *r, int i) {
     tell_members(r);
 }
 
+static u64 nonce;   /* (this game's own, the client's below) */
+/* A guest whose JOIN comes before this game's own must not be taken for the host, or the room would be held to the
+ * guest's game: until this game is in, the room it hosts answers nobody else (a JOIN is repeated until answered). */
+static int before_the_host(const char *want, u64 who) { return hosting && who != nonce && !strcmp(want, room); }
+
 static void relay_packet(const u8 *p, int n, const struct sockaddr_in *from) {
     if (n < 4 || p[0] != MAGIC0 || p[1] != MAGIC1) return;
     u8 out[4 + 8 + 4 + 8 + 1 + 1 + ROOM_MEMBERS * (4 + NAME_LEN)];
@@ -592,13 +599,14 @@ static void relay_packet(const u8 *p, int n, const struct sockaddr_in *from) {
             r = NULL;
             for (int i = 0; i < ROOMS && !r; i++) if (rooms[i].count && !strcmp(rooms[i].name, want)) r = &rooms[i];
             for (int i = 0; i < ROOMS && !r; i++) if (!rooms[i].count) { r = &rooms[i]; snprintf(r->name, sizeof r->name, "%s", want); }
+            if (r && !r->count && before_the_host(want, nonce)) return;
             u32 jsim = 0;
             const u8 *jmods = NULL;
             int jlen = join_tail(p, n, &jsim, &jmods), other_build = r && r->count && memcmp(r->build, build, BUILD_LEN);
-            int other_sim = r && r->count && r->tail && jlen && jsim != r->sim;
+            int other_sim = r && r->count && r->tail && jsim != r->sim;   /* (no tail: older than 0.3.0, simulation 0) */
             int other_mods = r && r->count && r->tail && jlen && !other_sim && !mod_sets_same(r->mods, jmods);
             const char *why = !r ? "the relay is full" : r->count == ROOM_MEMBERS ? "the room is full (8 players)"
-                            : other_build ? "the host has another game version" : other_sim ? "the host has another OpenSmash version"
+                            : other_build ? "the host has another game version" : other_sim ? jsim < r->sim ? "update OpenSmash to play online: the host's is newer" : "the host must update OpenSmash to play online"
                             : other_mods ? "the host runs other mods" : NULL;
             if (why) {
                 u8 rej[REJECT_SIZE + 2 + BUILD_LEN + 5 + MOD_SET_MAX];
@@ -908,13 +916,34 @@ static struct sockaddr_in relay_at;
 static volatile LONG joined;           /* WELCOME seen and not timed out */
 static volatile LONG lobby;            /* ...from a lobby */
 static volatile u32 my_ip;
-static u64 nonce, cookie, last_pong, unjoined_since;
+static u64 cookie, last_pong, unjoined_since;
 static volatile LONG members, rooms_open, ping_ms = -1;
 static volatile LONG lobby_flags;                         /* the last WELCOME's (W_*) */
 static volatile LONG key_searching = -1, code_players = -1;   /* version 3's PONG: players of this key searching; of the code */
 static int fell_back;                                     /* a relay of version 2 said no to version 3: version 2 since */
 static char reject_text[80], member_names[ROOM_MEMBERS][NAME_LEN + 1];
+static int reject_reason;         /* the last REJECT's (R_*); 0: no REJECT, the game's own words */
 static char reject_detail[600];   /* what differs, from a REJECT's detail (refusal_detail): "" for none */
+/* The three are one: written together by reject_say (text "": nothing refused), read by others than the client's thread under the lock. */
+static SRWLOCK reject_lock = SRWLOCK_INIT;
+/* Hosting, and its port is another program's (a second game that hosts): kept apart from the lobby's words, which the client's
+ * thread clears at its start and at each answer. Written once in start(), before that thread is there. */
+static char no_port[64];
+static void reject_say(int reason, const char *text, const char *detail) {
+    AcquireSRWLockExclusive(&reject_lock);
+    reject_reason = reason;
+    snprintf(reject_text, sizeof reject_text, "%s", text);
+    snprintf(reject_detail, sizeof reject_detail, "%s", detail);
+    ReleaseSRWLockExclusive(&reject_lock);
+}
+/* its words, and what differs on the next line; 0: none */
+static int reject_words(char *out, size_t n, const char *before) {
+    AcquireSRWLockShared(&reject_lock);
+    int any = reject_text[0] != 0;
+    if (any) snprintf(out, n, "%s%s%s%s", before, reject_text, reject_detail[0] ? "\n" : "", reject_detail);
+    ReleaseSRWLockShared(&reject_lock);
+    return any;
+}
 static u32 member_ips[ROOM_MEMBERS];      /* (a private room's: its MEMBERS, this player included; members_lock) */
 static int member_count;
 static SRWLOCK members_lock = SRWLOCK_INIT;
@@ -2225,8 +2254,9 @@ static void refusal_detail(const u8 *d, int n, char *out, size_t size) {
     if (_stricmp(build, mine)) { snprintf(out, size, "Game build differs: the room's (or lobby's) is %.8s, yours %.8s", build, mine); return; }
     if (!known) return;
     if (sim != SIM_VERSION) {
-        snprintf(out, size, "OpenSmash differs: simulation version %u in the room, %u in yours (the older one needs updating)", (unsigned)sim,
-                 (unsigned)SIM_VERSION);
+        snprintf(out, size, sim > SIM_VERSION ? "Update OpenSmash to play online: yours is older (simulation version %u in the room, %u in yours)"
+                                              : "The host has an older OpenSmash and must update it to play online (simulation version %u in the room, %u in yours)",
+                 (unsigned)sim, (unsigned)SIM_VERSION);
         return;
     }
     Mod theirs[MODS_MAX], own[MODS_MAX];
@@ -2621,6 +2651,22 @@ static void lan_count(int *rooms_out, int *others) {   /* the hosts heard lately
     if (others) *others = other;
 }
 
+/* Nothing of this game's on this network, but a host of the same game and room with another OpenSmash: 1 newer, -1 older, 0 none. */
+static int lan_other_version(void) {
+    char mine[BUILD_LEN + 1];
+    snprintf(mine, sizeof mine, "%.40s", rt_module_main.build_id ? rt_module_main.build_id : "");
+    int is = 0;
+    u64 t = now_ms();
+    AcquireSRWLockShared(&lan_lock);
+    for (int i = 0; i < nlan_hosts && !is; i++) {
+        const LanHost *h = &lan_hosts[i];
+        if (t - h->seen < LAN_FRESH_MS && h->sim != SIM_VERSION && !strcmp(h->build, mine) && (!room_named || !strcmp(h->room, room)))
+            is = h->sim > SIM_VERSION ? 1 : -1;
+    }
+    ReleaseSRWLockShared(&lan_lock);
+    return is;
+}
+
 int net_lan(int *rooms_out, int *others) {
     start();
     lan_count(rooms_out, others);
@@ -2667,7 +2713,7 @@ static void lan_listen(void) {   /* (client thread, LAN mode) */
 /* (client thread, LAN mode) Waits until a host of this game's is heard (listened for 1.5 s first),
  * then makes it the relay: its address, and its room. */
 static void lan_wait(void) {
-    int said = 0;
+    int said = 0, was = 2;
     InterlockedExchange(&lan_state, NET_LAN_LOOKING);
     for (;;) {
         u64 t = now_ms();
@@ -2694,7 +2740,7 @@ static void lan_wait(void) {
                 bind(client_sock, (struct sockaddr *)&a, sizeof a);
                 bound_loopback = 1;
             }
-            reject_text[0] = 0;
+            reject_say(0, "", "");
             InterlockedExchange(&lan_state, NET_LAN_FOUND);
             fprintf(stderr, "[net] lan: found %s's room %s on this network at %s; joining\n", best.name[0] ? best.name : "a host", best.room,
                     relay_text);
@@ -2705,10 +2751,17 @@ static void lan_wait(void) {
             int others = 0;
             lan_count(NULL, &others);   /* (not net_lan: start() may not be done yet) */
             InterlockedExchange(&lan_state, NET_LAN_NONE);
-            snprintf(reject_text, sizeof reject_text, "no room on this network yet (still looking)");
             if (others) fprintf(stderr, "[net] lan: %d room%s on this network, of another game version or room only; still looking\n", others,
                                 others == 1 ? "" : "s");
             else fprintf(stderr, "[net] lan: no room on this network yet; still looking\n");
+        }
+        int is = said ? lan_other_version() : 2;
+        if (is != was) {   /* (a host may start, or be updated, later) */
+            was = is;
+            reject_say(0, is > 0 ? "update OpenSmash to play online: the room on this network is newer"
+                        : is < 0 ? "the room on this network is older: its host must update OpenSmash"
+                                 : "no room on this network yet (still looking)", "");
+            if (is) fprintf(stderr, "[net] lan: %s\n", reject_text);
         }
         Sleep(100);
     }
@@ -2722,10 +2775,12 @@ static DWORD WINAPI client_thread(LPVOID unused) {
     if (lan_mode) { lan_listen(); lan_wait(); }   /* (LAN discovery: the relay is the host heard) */
     else
         while (!resolve_relay()) {
-            snprintf(reject_text, sizeof reject_text, "cannot find the relay %s", relay_text);
+            char t[sizeof reject_text];
+            snprintf(t, sizeof t, "cannot find the relay %s", relay_text);
+            reject_say(0, t, "");
             Sleep(3000);
         }
-    reject_text[0] = 0;
+    reject_say(0, "", "");
     u64 last_join = 0, last_ping = 0, last_tick = 0, last_probe = 0, last_stats = now_ms();
     u64 first_join = 0;   /* (once a start: a lobby that never answered a JOIN is said in the log, 2124-0300) */
     int heard = 0, said_silent = 0;
@@ -2817,7 +2872,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             read_members(buf + 25, n - 25);
             last_pong = now_ms();
             last_ping = 0;   /* (a ping at once: a lobby answers nothing else until it has seen the cookie) */
-            reject_text[0] = 0;
+            reject_say(0, "", "");
             if (!joined && lobby) fprintf(stderr, "[net] joined the lobby on %s as 10.13.%u.%u (lobby code %s)%s\n", relay_text, my_ip >> 8 & 255, my_ip & 255, room,
                                           proto == NET_PROTOCOL_V3 ? ", protocol 3" : "");
             else if (!joined) fprintf(stderr, "[net] joined room %s on %s as 10.13.%u.%u (%ld players)\n", room, relay_text, my_ip >> 8 & 255, my_ip & 255, (long)members);
@@ -2833,10 +2888,11 @@ static DWORD WINAPI client_thread(LPVOID unused) {
                     fprintf(stderr, "[net] %s speaks netplay version 2: joining it in version 2 (no room browser or matchmaking there)\n", relay_text);
                     break;
                 }
-                snprintf(reject_text, sizeof reject_text, "%.64s", (const char *)buf + 13);   /* (also version 3's reason 5: a mod set it can't read) */
-                reject_detail[0] = 0;
+                char words[65], differs[sizeof reject_detail] = "";
+                snprintf(words, sizeof words, "%.64s", (const char *)buf + 13);   /* (also version 3's reason 5: a mod set it can't read) */
                 if (n >= REJECT_SIZE + 2 + BUILD_LEN + 5 && buf[REJECT_SIZE] == 'W' && buf[REJECT_SIZE + 1] == 'D')
-                    refusal_detail(buf + REJECT_SIZE + 2, n - REJECT_SIZE - 2, reject_detail, sizeof reject_detail);
+                    refusal_detail(buf + REJECT_SIZE + 2, n - REJECT_SIZE - 2, differs, sizeof differs);
+                reject_say(buf[12], words, differs);
                 {   /* (the same refusal comes every 2 s while the game keeps asking: said once, then every 10 minutes) */
                     static char said[sizeof reject_text];
                     static u64 said_at;
@@ -2948,8 +3004,8 @@ static void start(void) {
             if (only && *only) inet_pton(AF_INET, only, &a.sin_addr);
             if (ntohl(a.sin_addr.s_addr) >> 24 == 127) lan_test = 1;   /* (a relay on loopback: announced to this PC's loopback only) */
             if (relay_sock == INVALID_SOCKET || bind(relay_sock, (struct sockaddr *)&a, sizeof a)) {
-                snprintf(reject_text, sizeof reject_text, "cannot use port %u for the relay (in use?)", port);
-                fprintf(stderr, "[net] %s\n", reject_text);
+                snprintf(no_port, sizeof no_port, "cannot use port %u for the relay (in use?)", port);
+                fprintf(stderr, "[net] %s\n", no_port);
             } else {
                 setsockopt(relay_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
                 no_connreset(relay_sock);
@@ -3019,12 +3075,34 @@ int net_join_state(char *why, size_t n) {
     start();
     if (n) why[0] = 0;
     if (!configured) return NET_JOIN_TRYING;
+    if (no_port[0]) { snprintf(why, n, "%s", no_port); return NET_JOIN_REFUSED; }   /* (even let in by the other game that hosts there) */
     if (joined) return NET_JOIN_JOINED;
-    if (reject_text[0]) {
-        snprintf(why, n, "%s%s%s", reject_text, reject_detail[0] ? "\n" : "", reject_detail);
-        return NET_JOIN_REFUSED;
-    }
+    if (reject_words(why, n, "")) return NET_JOIN_REFUSED;
     return net_unreachable() ? NET_JOIN_UNREACHABLE : NET_JOIN_TRYING;
+}
+
+/* The lobby's minimum online level, or a host's newer simulation: a host says it with R_OTHER, a room found on this network
+ * without a REJECT, 0.6.3's host in its detail only, so those are told by the words. Not once in: a running session is
+ * nobody's to refuse. */
+int net_too_old(char *why, size_t n) {
+    if (n) why[0] = 0;
+    if (net_backend || !configured || joined) return 0;
+    AcquireSRWLockShared(&reject_lock);
+    int old = reject_text[0] && (reject_reason == R_CLIENT_LEVEL || !strncmp(reject_text, "update OpenSmash", 16) || !strncmp(reject_detail, "Update OpenSmash", 16));
+    if (old) snprintf(why, n, "%s%s%s", reject_text, reject_detail[0] ? "\n" : "", reject_detail);
+    ReleaseSRWLockShared(&reject_lock);
+    return old;
+}
+
+/* The lobby takes signed-in players only and this one is not: its words. */
+int net_sign_in_first(char *why, size_t n) {
+    if (n) why[0] = 0;
+    if (net_backend || !configured || joined) return 0;
+    AcquireSRWLockShared(&reject_lock);
+    int is = reject_reason == R_ACCOUNT && reject_text[0];
+    if (is) snprintf(why, n, "%s", reject_text);
+    ReleaseSRWLockShared(&reject_lock);
+    return is;
 }
 
 void net_status(char *out, size_t n) {
@@ -3032,7 +3110,8 @@ void net_status(char *out, size_t n) {
     if (net_backend) { net_backend->status(out,n); return; }
     if (!configured) { if (n) out[0] = 0; return; }
     if (no_ticket && !joined) { snprintf(out, n, "Netplay: not signed in, the official lobby takes signed-in players only\n%s", no_ticket_hint()); return; }
-    if (reject_text[0] && !joined) { snprintf(out, n, "Netplay: %s%s%s", reject_text, reject_detail[0] ? "\n" : "", reject_detail); return; }
+    if (!joined && no_port[0]) { snprintf(out, n, "Netplay: %s", no_port); return; }
+    if (!joined && reject_words(out, n, "Netplay: ")) return;
     if (lan_mode && !joined && lan_state != NET_LAN_FOUND) { snprintf(out, n, "Netplay: looking for a room on this network..."); return; }
     if (!joined && net_unreachable()) { snprintf(out, n, "Netplay: no answer from %s - playing offline (still trying)", relay_text); return; }
     if (!joined) { snprintf(out, n, "Netplay: connecting to %s...", relay_text); return; }

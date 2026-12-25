@@ -293,6 +293,7 @@ static void cmd_toast(void) {
     snprintf(t, sizeof t, "%s", toast);
     toast[0] = 0;
     ReleaseSRWLockExclusive(&toast_lock);
+    for (char *c = t; *c; c++) if (*c == '\n') *c = '/';
     say("toast %s", t);
 }
 
@@ -348,6 +349,10 @@ static void cmd_pad(const char *names, int n) {
     say("ok");
 }
 
+static int fight;
+int game_fight_on(void) { return fight; }      /* (hle_fight_test.c's, not linked here) */
+int game_fight_stale(void) { return 0; }
+
 int main(int argc, char **argv) {
     settings_args(argc, argv);   /* (--online: the lobby from online_server.txt, as Play SSBU.bat starts the game) */
     const char *b = getenv("LOBBYMENUTEST_BUILD");
@@ -398,6 +403,10 @@ int main(int argc, char **argv) {
             shapes = NULL;
             say("ok");
         }
+        else if (!strcmp(what, "fight")) { fight = atoi(line + 5); say("ok"); }
+        else if (!strcmp(what, "refused")) say("refused %d", menu_lobby_refused());
+        else if (!strcmp(what, "old")) say("old %d", menu_too_old());
+        else if (!strcmp(what, "present")) { menu_visible(); say("ok"); }   /* (as every present asks: private_play_notices) */
         else if (!strcmp(what, "mouse")) {
             int x = 0, y = 0, w = 1920, h = 1080;
             if (sscanf(line, "mouse %d %d %d %d", &x, &y, &w, &h) < 2) { say("error"); continue; }

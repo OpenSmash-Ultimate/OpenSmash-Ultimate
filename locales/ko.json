@@ -3,6 +3,8 @@
   "messages": {
     "SOME GAME FILES ARE NOT CONFIRMED": "확인되지 않은 게임 파일이 있습니다",
     "Some of your game files could not be confirmed, because an older update is merged into your game. A few fighters may look wrong, and online matches may go out of sync. Fix: use your own dump of the original version with the 13.0.5 update beside it, or a dump that already has 13.0.5.": "게임에 이전 업데이트가 합쳐져 있어 일부 게임 파일을 확인할 수 없었습니다. 몇몇 파이터가 이상하게 보이거나 온라인 대전의 동기화가 어긋날 수 있습니다. 해결 방법: 직접 덤프한 원본 버전을 13.0.5 업데이트와 함께 사용하거나, 13.0.5가 이미 포함된 덤프를 사용하세요.",
+    "Sign in to OpenSmash in the launcher to play online.": "온라인으로 플레이하려면 런처에서 OpenSmash에 로그인하세요.",
+    "Your OpenSmash is too old to play online. Close the game and update it in the launcher.": "사용 중인 OpenSmash가 오래되어 온라인으로 플레이할 수 없습니다. 게임을 종료하고 런처에서 업데이트하세요.",
     "Settings": "설정",
     "Play": "플레이",
     "Mods": "모드",

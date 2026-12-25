@@ -3,6 +3,8 @@
   "messages": {
     "SOME GAME FILES ARE NOT CONFIRMED": "ALGUNOS ARCHIVOS DEL JUEGO NO ESTÁN CONFIRMADOS",
     "Some of your game files could not be confirmed, because an older update is merged into your game. A few fighters may look wrong, and online matches may go out of sync. Fix: use your own dump of the original version with the 13.0.5 update beside it, or a dump that already has 13.0.5.": "No se han podido confirmar algunos archivos de tu juego, porque lleva integrada una actualización anterior. Algunos personajes pueden verse mal y las partidas en línea pueden desincronizarse. Solución: usa tu propio volcado de la versión original con la actualización 13.0.5 al lado, o un volcado que ya incluya la 13.0.5.",
+    "Sign in to OpenSmash in the launcher to play online.": "Inicia sesión en OpenSmash desde el lanzador para jugar en línea.",
+    "Your OpenSmash is too old to play online. Close the game and update it in the launcher.": "Tu OpenSmash es demasiado antiguo para jugar en línea. Cierra el juego y actualízalo en el lanzador.",
     "Settings": "Ajustes",
     "Play": "Jugar",
     "Mods": "Mods",

@@ -145,7 +145,7 @@ internal sealed class YuzuRoomPage : UserControl
         Text("PASSWORD  /  NOT SAVED",lw*.48f+8,111,lw*.52f-8,22,11,Theme.Dim,true);
         Field(0,135,lw*.48f-8,nickname); Field(lw*.48f+8,135,lw*.52f-8,password);
         Text("COMPATIBILITY",0,199,lw,22,11,Theme.Dim,true);
-        Text("Eden is the default. Use Historical yuzu for older clients.",0,281,lw,37,13,Theme.Muted);
+        Text("Eden is the default. Use Historical yuzu for older clients. Everyone needs the same OpenSmash version: not checked here.",0,281,lw,37,13,Theme.Muted);
         Text("Your server and nickname are remembered. Password stays private to this launch.",0,398,lw,36,12,Theme.Dim);
         using (var panel = new SolidBrush(Theme.Bg2)) g.FillRectangle(panel,rx*s,0,rw*s,407*s);
         using (var accent = new SolidBrush(statusError ? Theme.Bad : IsRunning ? Theme.Ready : Theme.Accent)) g.FillRectangle(accent,rx*s,0,3*s,52*s);

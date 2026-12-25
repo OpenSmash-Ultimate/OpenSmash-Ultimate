@@ -127,7 +127,7 @@ public sealed partial class ClassicSurface
         Text("COMPATIBILITY", 0, 199, lw, 22, 11, ArtworkTheme.Dim, true);
         Button("rooms:eden", "EDEN / COMPATIBLE", 0, 227, lw * .51f - 5, 42, _roomProfile == "eden", edit);
         Button("rooms:legacy", "HISTORICAL YUZU", lw * .51f + 5, 227, lw * .49f - 5, 42, _roomProfile == "yuzu", edit);
-        Text("Eden is the default. Use Historical yuzu for older clients.", 0, 281, lw, 37, 13, ArtworkTheme.Muted, wrap: true);
+        Text("Eden is the default. Use Historical yuzu for older clients. Everyone needs the same OpenSmash version: not checked here.", 0, 281, lw, 37, 13, ArtworkTheme.Muted, wrap: true);
         Button("rooms:connect", "CONNECT & PLAY", 0, 333, lw * .48f, 50, true, edit, 13);
         Button("rooms:check", "CHECK SETUP", lw * .48f + 12, 333, lw * .31f - 12, 50, false, edit);
         Button("rooms:save", "SAVE", lw * .79f + 12, 333, lw * .21f - 12, 50, false, edit);

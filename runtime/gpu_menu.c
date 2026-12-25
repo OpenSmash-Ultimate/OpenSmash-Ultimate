@@ -79,6 +79,36 @@ static void toast_for(const char *text, unsigned ms)
 void menu_toast(const char *text) { toast_for(text, 4000); }
 void menu_toast_for(const char *text, unsigned ms) { toast_for(text, ms); }   /* (a longer message: hle_rb_core.c quit_watch) */
 
+int game_fight_on(void);      /* (hle_fight_test.c) */
+int game_fight_stale(void);
+int menu_too_old(void)
+{
+    char why[300], t[480];
+    if (!net_too_old(why, sizeof why))
+        return 0;
+    if (!ui_locale_initialized) ui_locale_load(display_ini_path());   /* (it can come before the menu's first frame) */
+    snprintf(t, sizeof t, "%s\n%s", ui_text("Your OpenSmash is too old to play online. Close the game and update it in the launcher."), why);
+    toast_for(t, 12000);
+    fprintf(stderr, "[net] said on screen: this OpenSmash is too old to play online (%s)\n", why);
+    return 1;
+}
+
+int menu_lobby_refused(void)
+{
+    char why[300], t[480];
+    if (menu_too_old())
+        return 1;
+    if (!net_sign_in_first(why, sizeof why))
+        return 0;
+    if (!ui_locale_initialized) ui_locale_load(display_ini_path());
+    /* (the lobby's own words below, where they are not these) */
+    snprintf(t, sizeof t, "%s%s%s", ui_text("Sign in to OpenSmash in the launcher to play online."), strncmp(why, "sign in to OpenSmash", 20) ? "\n" : "",
+             strncmp(why, "sign in to OpenSmash", 20) ? why : "");
+    toast_for(t, 12000);
+    fprintf(stderr, "[net] said on screen: not signed in (%s)\n", why);
+    return 1;
+}
+
 static void copy_room_code(void)
 {
     char code[12];
@@ -101,7 +131,7 @@ static void copy_room_code(void)
 static void private_play_notices(void)
 {
     static ULONGLONG next, said;
-    static int copied, connected;
+    static int copied, connected, old;
     ULONGLONG now = GetTickCount64();
     if (now < next)
         return;
@@ -119,8 +149,8 @@ static void private_play_notices(void)
             copied = 1;
             copy_room_code();
         }
-        else if (state == NET_JOIN_REFUSED && (!said || now - said >= 30000))
-        { /* (the port in use: another game hosts already) */
+        else if (state == NET_JOIN_REFUSED && !said)
+        { /* (the port in use: another game hosts already; once, only a new start of the game helps) */
             said = now;
             toast_for(why, 10000);
         }
@@ -134,6 +164,12 @@ static void private_play_notices(void)
             toast_for("Connected to host", 4000);
         }
         said = 0;
+        old = 0;
+    }
+    else if (state == NET_JOIN_REFUSED && (old || net_too_old(why, sizeof why)))
+    { /* (once, as only an update helps; not over a fight on this PC that goes on meanwhile: after it) */
+        if (!old && !(game_fight_on() && !game_fight_stale()))
+            old = menu_too_old();
     }
     else if ((state == NET_JOIN_REFUSED || state == NET_JOIN_UNREACHABLE) && (!said || now - said >= 30000))
     {
@@ -928,6 +964,12 @@ static void build_lobby(int fresh)
                   "SSBU_NET_PROTOCOL=3.";
         break;
     case LB_CONNECTING:
+        if (net_too_old((char[300]){0}, 300))
+        {
+            snprintf(r->value, sizeof r->value, "update your OpenSmash");
+            r->help = "Your OpenSmash is too old to play online. Close the game and update it in the launcher.";
+            break;
+        }
         snprintf(r->value, sizeof r->value, "%s", net_unreachable() ? "no answer from the lobby" : "connecting...");
         r->help = "Waiting for the lobby (Online > Now says more).";
         break;
@@ -2218,6 +2260,8 @@ static void action(const Row *row)
     switch (row->id)
     {
     case R_MATCH_FIND:
+        if (menu_too_old())
+            break;
         if (match.state == NET_MATCH_ASKING || match.state == NET_MATCH_SEARCHING)
             menu_toast("Searching already");
         else if (match.state == NET_MATCH_MATCHED)
@@ -2240,7 +2284,8 @@ static void action(const Row *row)
         net_match_cancel();
         break;
     case R_ROOMS:
-        net_rooms_ask();
+        if (!menu_too_old())
+            net_rooms_ask();
         break;
     case R_NET_COPY_CODE:
         copy_room_code();

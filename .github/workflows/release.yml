@@ -206,7 +206,7 @@ jobs:
           gb=(); [ -f tools/release/game_build.txt ] && gb=(--game-build "$(head -1 tools/release/game_build.txt | tr -d '\r ')")
           python3 tools/release/make_release.py manifest dist --version "${{ needs.check.outputs.version }}" \
             --commit "$(git rev-parse HEAD)" --channel "$channel" "${lobby[@]}" \
-            --min-client-level "${{ vars.OPENSMASH_MIN_CLIENT_LEVEL || 2 }}" "${gb[@]}"
+            --min-client-level "${{ vars.OPENSMASH_MIN_CLIENT_LEVEL || 3 }}" "${gb[@]}"
           echo "channel=$channel" >> "$GITHUB_ENV"
           # (the installers of 0.3.x take releases/latest/download/OpenSmash.exe with OpenSmash.exe.sha256 beside it)
           (cd dist && sha256sum OpenSmash.exe > OpenSmash.exe.sha256)
