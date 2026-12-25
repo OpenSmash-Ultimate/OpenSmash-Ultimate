@@ -200,6 +200,9 @@ static void fight_line(FILE *f, const Fight *x, int over) {
         fprintf(f, "\"delay\":%d,\"slipped\":%lld,\"waits\":%lld,\"desyncs\":%lld,\"resyncs\":%lld,", x->net.delay, x->net.slipped, x->net.waits, x->net.desyncs, x->net.resyncs);
         fprintf(f, "\"rb_impossible\":%lld,\"rb_unguarded\":%lld,", x->net.impossible, x->net.unguarded);
         if (x->net.desyncs > 0) fprintf(f, "\"desync_frame\":%lld,", x->net.first_desync);
+        if (x->net.own_same || x->net.own_diff) fprintf(f, "\"rb_own_same\":%lld,\"rb_own_diff\":%lld,", x->net.own_same, x->net.own_diff);
+        if (x->net.own_diff) fprintf(f, "\"rb_own_diff_resync\":%lld,\"rb_own_frame\":%lld,\"rb_own_what\":%d,", x->net.own_diff_resync, x->net.own_frame, x->net.own_what);
+        if (x->net.upper >= 0 && x->net.own_same) fprintf(f, "\"rb_upper\":%lld,\"rb_upper_unmarked\":%lld,", x->net.upper, x->net.upper_unmarked);
         if (x->net.mem_mb) fprintf(f, "\"rb_mem_mb\":%u,", x->net.mem_mb);
         if (x->net.match) fprintf(f, "\"match\":\"%016llx\",", x->net.match);
     }

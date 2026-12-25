@@ -751,6 +751,11 @@ done:
     rb_rng_slow_ms += (double)(q1.QuadPart - q0.QuadPart) * 1000.0 / (double)fq.QuadPart; rb_rng_slow_n++;
     return out;
 }
+static u64 gens_hash(u64 h) {   /* (the generators the fight's hash takes: all but number 1) */
+    u64 rb = rng_base();
+    for (int q = 0; q < 9 && rb; q++) if (q != 1) { u32 w[5]; for (int k = 0; k < 5; k++) w[k] = ld32(rb + 20ull * q + 4ull * k); h = hfnv(h, w, sizeof w); }
+    return h;
+}
 static float getf(Cpu *c, const char *sym, u64 boma, int n, u64 arg) {
     rt_callsym(c, sym, n, boma, arg);
     u32 b = (u32)c->v[0].d[0]; float f; memcpy(&f, &b, 4); return f;
@@ -766,7 +771,7 @@ static void body_area(u64 boma, u32 out[4]) {
     if (!p) return;
     out[0] = ld32(p + 0x40); out[1] = ld32(p + 0x44); out[2] = ld32(p + 0x50); out[3] = ld32(p + 0x54);
 }
-static u64 in_boma[8]; static u8 in_entry[8]; static u32 in_n;   /* (the fighters as fight_frame last found them: in_note) */
+static u64 in_boma[8];   /* (the fighters as fight_frame last found them: in_note) */
 static void fight_frame(Cpu *c, FFrame *o) {
     static Cpu keep;   /* (the main thread's only) */
     keep = *c;
@@ -778,7 +783,7 @@ static void fight_frame(Cpu *c, FFrame *o) {
         u64 boma = rt_callsym(c, "_ZN3app16sv_battle_object15module_accessorEj", 1, (u64)id);
         if (!boma) continue;
         FRec *r = &o->f[o->n++];
-        r->entry = e; in_boma[o->n - 1] = boma; in_entry[o->n - 1] = (u8)e;
+        r->entry = e; in_boma[o->n - 1] = boma;
         r->st = (int)rt_callsym(c, LB("30StatusModule__status_kind_impl"), 1, boma);
         r->sit = (int)rt_callsym(c, LB("33StatusModule__situation_kind_impl"), 1, boma);
         r->mot = rt_callsym(c, LB("30MotionModule__motion_kind_impl"), 1, boma);
@@ -792,7 +797,6 @@ static void fight_frame(Cpu *c, FFrame *o) {
         body_area(boma, o->body[o->n - 1]);
         if (o->n == 8) break;
     }
-    in_n = o->n;
     rb_ff_get_ms += now_ms() - t0; rb_ff_get_n++;
     *c = keep;
     u64 rb = rng_base();
@@ -1323,7 +1327,9 @@ static void ap_resync_say(void) {   /* (what the newest resync that ran did: whe
     fprintf(stderr, "\n");
     ap_rs.on = 0;
 }
+static void in_resync_ran(void);   /* (the split log: below) */
 static void ap_resync_ran(u32 from, u32 state, u32 at) {
+    in_resync_ran();
     ap_resync_say();
     memset(&ap_rs, 0, sizeof ap_rs); ap_rs.on = 1; ap_rs.from = from; ap_rs.state = state; ap_rs.at = at;
     ap_rs.conf = rbn_confirmed() < at ? rbn_confirmed() : at;
@@ -1948,8 +1954,10 @@ static void rg_end(void) {   /* (a round frame a little before the last one, so 
     rg_last = 0;
 }
 static u32 we_sp_key;   /* (the last real safe point's logic frame; below) */
+static void in_say(int start);   /* (the split log: below) */
 static void net_report(void) {
     char name[64];
+    in_say(0);
     {   char m[768]; rb_ring_memory(m, sizeof m); fprintf(stderr, "[rb] ring memory at the fight's end: %s\n", m); }
     rb_prof_report("in the fight");
     if (net_mode == 2) snprintf(name, sizeof name, "build/rb_net_%d.txt", net_local);
@@ -2330,7 +2338,7 @@ static void net_compare(u32 key) {
                     fprintf(stderr, "[rb] net mode: DESYNC with player %d at logic frame %u (ours %08x, theirs %08x)%s\n", p + 1, f, (u32)net_final[i],
                             net_peer_check[p][i], net_checks <= 1 ? ": the games did not start the same match (characters, colours, stage, rules or the seed differ)" : "");
                     check_desync_show(f);
-                    if (net_desyncs == 1) { perf_net_live(); net_desync_pads(f); in_show(f > 24 ? f - 24 : 0, f + 2); net_desync_dump(); rb_keep_dump("a desync"); ap_window(f, key + AP_AFTER, "the first difference and after"); }
+                    if (net_desyncs == 1) { perf_net_live(); net_desync_pads(f); in_show(f > 16 ? f - 16 : 0, f + 2); in_say(0); net_desync_dump(); rb_keep_dump("a desync"); ap_window(f, key + AP_AFTER, "the first difference and after"); }
                 }
                 if (net_resync_key && f > net_resync_key + 30) net_desyncs_at_resync++;
                 net_resync(f, key);
@@ -2392,7 +2400,7 @@ static void net_receive(u32 key) {
                         fprintf(stderr, "[rb] net mode: DESYNC with player %d at logic frame %u (ours %08x, theirs %08x)\n", p + 1, m.check_frame, (u32)net_final[i],
                                 net_peer_check[p][i]);
                         check_desync_show(m.check_frame);
-                        if (net_desyncs == 1) { perf_net_live(); net_desync_pads(m.check_frame); in_show(m.check_frame > 24 ? m.check_frame - 24 : 0, m.check_frame + 2); net_desync_dump(); rb_keep_dump("a desync"); ap_window(m.check_frame, key + AP_AFTER, "the first difference and after"); }
+                        if (net_desyncs == 1) { perf_net_live(); net_desync_pads(m.check_frame); in_show(m.check_frame > 16 ? m.check_frame - 16 : 0, m.check_frame + 2); in_say(0); net_desync_dump(); rb_keep_dump("a desync"); ap_window(m.check_frame, key + AP_AFTER, "the first difference and after"); }
                     }
                     if (net_resync_key && m.check_frame > net_resync_key + 30) net_desyncs_at_resync++;
                     net_resync(m.check_frame, key);
@@ -3150,62 +3158,158 @@ static void perf_summary(double sec, u32 logic) {
 static void rb_io_reset(void) { late_drop0 = kernel_rb_dropped(); late_why[0] = late_why[1] = late_why[2] = late_why[3] = late_stuck_catch = late_catch = late_asked = late_at_gate = late_in_frame = late_stuck = late_real = late_made = 0; io_row = 0; io_req = io_t_timeouts = io_t_busy = io_t_over = io_t_mainwait = 0; io_silent = 0; io_granted = io_m_timeouts = io_inline = io_unguarded = io_sp_waits = 0; io_wait_sum = io_wait_max = 0; }
 int rb_load_anyframe;        /* (hle_rb_state.c check: this load comes from the wait for the display, not from a safe point) */
 /* INPUT_LOG begin */
-/* SSBU_RB_LOG=1 (the test matches'): what each fighter remembers of its inputs, for every frame run, the middle of a catch-up too.
- * Two games split though both ended with the same pads (25/12: Sephiroth left special_n_start as if the stick, let go at 9701, were
- * still up): the hash holds no remembered input, so nothing said which frame had kept it. All of it is in the fighter's control
+/* The split log (SSBU_RB_SPLIT_LOG=0: off). For every frame run, the middle of a catch-up too: each fighter as the hash reads it (action,
+ * motion, position, body area) and what it remembers of its inputs, which no hash holds. All of that last is in the fighter's control
  * module (13.0.5: its table main+0x4f85de0; the only one read here): the pad as the fighter has it at +0x30, four groups of
- * commands, each with its flags (+0x568, 0x28 apart), how many there are and how long each lives on (a byte each). Read only,
- * kept in a ring, and said at the first DESYNC: in the order run, so a frame run twice stands there twice. */
-#define IN_KEEP 512
+ * commands, each with its flags (+0x568, 0x28 apart), how many there are and how long each lives on (a byte each). Reads only; kept
+ * in a ring in this program's memory, and said at the first DESYNC: in the order run, so a frame run twice stands there twice.
+ * Why: two games split though both ended with the same pads (25/12), Sephiroth leaving special_n_start at its 16th frame, where the
+ * game cannot before the 20th. The state before was right, and the same frames run again came out right: one game had been wrong
+ * in one run. So each frame run again from the same state with the same pads is compared with this game's own earlier run of it,
+ * after a resync and after every other rollback: "OWN RUN DIFFERS" is a fault of one PC, and none of the other game's doing. */
+#define IN_KEEP 1024
 #define IN_CTRL_TABLE 0x7104f85de0ull
-typedef struct InFighter { u8 entry, nlife, life[24][3]; u32 sum, held, prev, fresh, cat[4]; float lx, ly, rx, ry; } InFighter;   /* (life: group, command, frames left) */
-typedef struct InRec { long long run; u32 key; u8 again, guess, n; InFighter f[4]; } InRec;
+typedef struct InFighter { FRec r; u32 body[4]; u8 nlife, life[24][3]; u32 sum, held, prev, fresh, cat[4]; float lx, ly, rx, ry; } InFighter;   /* (life: group, command, frames left) */
+typedef struct InRec { long long run; u32 key, pads; u64 gens; u8 again, guess, n; InFighter f[4]; } InRec;
 static InRec *in_recs; static long long in_runs;
+static long long in_at[IN_KEEP];        /* (by logic frame: its newest run) */
+static u32 in_last, in_top, in_from; static int in_chain, in_after;   /* (in_chain: since the load every frame had the pads of its earlier run; in_after: this pass is a resync's) */
+static int in_resync;                   /* (ap_resync_ran: the next pass is a resync's) */
+static struct { long long same, diff, rs_same, rs_diff; u32 frame; int what, rs_said; } in_own;
+static double in_ms[2]; static long long in_n[2];   /* (what it costs: a normal frame, and one run again, whose fighters are read for it alone) */
+static void in_cost(double ms, int again) { in_ms[again] += ms; in_n[again]++; }
+static const char *const IN_WHAT[] = {"nothing", "the fighters in it", "the action", "the motion", "the position", "the speed", "the damage", "the inputs remembered", "the generators", "the body area"};
+static int in_log_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_RB_SPLIT_LOG"); v = !(e && *e == '0'); } return v && (net_mode == 1 || net_mode == 2); }
+static void in_reset(void) { in_runs = 0; memset(in_at, 0, sizeof in_at); in_last = in_top = in_from = 0; in_chain = in_after = in_resync = 0; memset(&in_own, 0, sizeof in_own); memset(in_ms, 0, sizeof in_ms); memset(in_n, 0, sizeof in_n); }
 static u32 in_words(u32 h, u64 a, u64 e) { for (; a < e; a += 4) h = (h ^ ld32(a)) * 0x01000193u ^ h >> 15; return h; }
-static void in_note(u32 key) {
-    if (!rb_log || net_mode != 2) return;
-    if (!in_recs && !(in_recs = calloc(IN_KEEP, sizeof *in_recs))) return;
-    InRec *r = &in_recs[in_runs % IN_KEEP];
-    memset(r, 0, sizeof *r);
-    r->run = ++in_runs; r->key = key; r->again = rb_fast > 0 || catch_last; r->guess = key && rbn_confirmed() + 1 < key;
-    for (u32 k = 0; k < in_n && r->n < 4; k++) {
-        u64 m = ld64(in_boma[k] + 0x48);
-        if (!m || ld64(m) != IN_CTRL_TABLE) continue;
-        InFighter *f = &r->f[r->n++];
-        u32 w[4]; for (int i = 0; i < 4; i++) w[i] = ld32(m + 0x30 + 4ull * i);
-        memcpy(&f->lx, &w[0], 4); memcpy(&f->ly, &w[1], 4);
-        w[0] = ld32(m + 0x60); w[1] = ld32(m + 0x64); memcpy(&f->rx, &w[0], 4); memcpy(&f->ry, &w[1], 4);
-        f->entry = in_entry[k]; f->held = ld32(m + 0x9c); f->prev = ld32(m + 0xa0); f->fresh = ld32(m + 0xa8);
-        u32 h = in_words(0, m + 0x30, m + 0xe8);   /* (the pad, its flicks and counters) */
-        h = in_words(h, m + 0x148, m + 0x228);     /* (every command's life and the hold beside it) */
-        h = in_words(h, m + 0x608, m + 0x610);
-        for (int g = 0; g < 4; g++) {
-            u64 a = m + 0x568 + 0x28ull * g, n = ld64(a + 8), life = ld64(a + 16);
-            f->cat[g] = ld32(a); h = (h ^ f->cat[g]) * 0x01000193u;
-            for (u32 i = 0; i < n && i < 32 && life >= m && life < m + 0x228; i++) {
-                u8 left = *(const u8 *)G2H(life + i);
-                if (!(f->cat[g] >> i & 1) || f->nlife >= 24) continue;
-                f->life[f->nlife][0] = (u8)(g + 1); f->life[f->nlife][1] = (u8)i; f->life[f->nlife++][2] = left;
-            }
+static void in_inputs(InFighter *f, u64 m) {
+    if (!m || ld64(m) != IN_CTRL_TABLE) return;
+    u32 w[4]; for (int i = 0; i < 4; i++) w[i] = ld32(m + 0x30 + 4ull * i);
+    memcpy(&f->lx, &w[0], 4); memcpy(&f->ly, &w[1], 4);
+    w[0] = ld32(m + 0x60); w[1] = ld32(m + 0x64); memcpy(&f->rx, &w[0], 4); memcpy(&f->ry, &w[1], 4);
+    f->held = ld32(m + 0x9c); f->prev = ld32(m + 0xa0); f->fresh = ld32(m + 0xa8);
+    u32 h = in_words(0, m + 0x30, m + 0xe8);   /* (the pad, its flicks and counters) */
+    h = in_words(h, m + 0x148, m + 0x228);     /* (every command's life and the hold beside it) */
+    h = in_words(h, m + 0x608, m + 0x610);
+    for (int g = 0; g < 4; g++) {
+        u64 a = m + 0x568 + 0x28ull * g, n = ld64(a + 8), life = ld64(a + 16);
+        f->cat[g] = ld32(a); h = (h ^ f->cat[g]) * 0x01000193u;
+        for (u32 i = 0; i < n && i < 32 && life >= m && life < m + 0x228; i++) {
+            u8 left = *(const u8 *)G2H(life + i);
+            if (!(f->cat[g] >> i & 1) || f->nlife >= 24) continue;
+            f->life[f->nlife][0] = (u8)(g + 1); f->life[f->nlife][1] = (u8)i; f->life[f->nlife++][2] = left;
         }
-        f->sum = h;
     }
+    f->sum = h;
+}
+static void in_line(const InRec *r, int k, const char *what) {
+    const InFighter *f = &r->f[k]; char t[250];
+    size_t at = (size_t)snprintf(t, sizeof t, "[rb]    %s%u%s%s P%d %08x st %x mot %.1f at %.2f,%.2f pads %08x stick %.2f,%.2f c %.2f,%.2f held %x was %x new %x cmd %x %x %x %x life", what, r->key, r->again ? "a" : "", r->guess ? "g" : "",
+                                 f->r.entry + 1, f->sum, f->r.st, f->r.mf, f->r.x, f->r.y, r->pads, f->lx, f->ly, f->rx, f->ry, f->held, f->prev, f->fresh, f->cat[0], f->cat[1], f->cat[2], f->cat[3]);
+    for (int j = 0; j < f->nlife && at < sizeof t - 12; j++) at += (size_t)snprintf(t + at, sizeof t - at, " %d.%d:%d", f->life[j][0], f->life[j][1], f->life[j][2]);
+    fprintf(stderr, "%s\n", t);
+}
+/* What differs between two runs of a frame, the most telling first (0: nothing), and in which fighter (*k). */
+static int in_differs(const InRec *a, const InRec *b, int *k) {
+    *k = 0;
+    if (a->n != b->n) return 1;
+    for (int what = 1; what <= 9; what++) {
+        if (what == 8 && a->gens != b->gens) { *k = 0; return 8; }
+        for (int i = 0; i < a->n; i++) {
+            const InFighter *p = &a->f[i], *q = &b->f[i];
+            int d = what == 1 ? p->r.entry != q->r.entry : what == 2 ? p->r.st != q->r.st || p->r.sit != q->r.sit :
+                    what == 3 ? p->r.mot != q->r.mot || memcmp(&p->r.mf, &q->r.mf, 4) : what == 4 ? memcmp(&p->r.x, &q->r.x, 8) || p->r.lr != q->r.lr :
+                    what == 5 ? memcmp(&p->r.sx, &q->r.sx, 8) != 0 : what == 6 ? memcmp(&p->r.dmg, &q->r.dmg, 4) != 0 :
+                    what == 7 ? p->sum != q->sum : what == 9 ? memcmp(p->body, q->body, sizeof p->body) != 0 : 0;
+            if (d) { *k = i; return what; }
+        }
+    }
+    return 0;
+}
+static void in_value(char *t, size_t n, const InRec *r, int k, int what) {
+    const InFighter *f = &r->f[k];
+    if (what == 1) snprintf(t, n, "%d", r->n);
+    else if (what == 2) snprintf(t, n, "%x/%x", f->r.st, f->r.sit);
+    else if (what == 3) snprintf(t, n, "%llx/%.4f", (unsigned long long)f->r.mot, f->r.mf);
+    else if (what == 4) snprintf(t, n, "%.6f,%.6f/%d", f->r.x, f->r.y, f->r.lr);
+    else if (what == 5) snprintf(t, n, "%.6f,%.6f", f->r.sx, f->r.sy);
+    else if (what == 6) snprintf(t, n, "%.4f", f->r.dmg);
+    else if (what == 7) snprintf(t, n, "%08x", f->sum);
+    else if (what == 8) snprintf(t, n, "%016llx", (unsigned long long)r->gens);
+    else snprintf(t, n, "%08x %08x %08x %08x", f->body[0], f->body[1], f->body[2], f->body[3]);
+}
+static const InRec *in_run(long long run, u32 key) { const InRec *r = run > 0 ? &in_recs[(run - 1) % IN_KEEP] : NULL; return r && r->run == run && r->key == key ? r : NULL; }
+/* A frame run: key, its fighters, the generators the hash takes, and the pads it was given (their sum). */
+static void in_note(u32 key, const FFrame *f, u64 gens, u32 pads) {
+    if (!in_recs && !(in_recs = calloc(IN_KEEP, sizeof *in_recs))) return;
+    long long slot = in_runs % IN_KEEP, was = in_at[key % IN_KEEP];
+    const InRec *old = in_run(was, key); InRec before; int have = old != NULL;
+    if (have && old == &in_recs[slot]) { before = *old; old = &before; }   /* (its place is taken now) */
+    InRec *r = &in_recs[slot];
+    memset(r, 0, sizeof *r);
+    r->run = ++in_runs; r->key = key; r->pads = pads; r->gens = gens; r->again = rb_fast > 0 || catch_last; r->guess = key && rbn_confirmed() + 1 < key;
+    for (u32 k = 0; k < f->n && r->n < 4; k++) {
+        InFighter *o = &r->f[r->n++];
+        o->r = f->f[k]; memcpy(o->body, f->body[k], sizeof o->body);
+        in_inputs(o, ld64(in_boma[k] + 0x48));
+    }
+    if (in_runs > 1 && key <= in_last) { in_chain = 1; in_from = key; in_after = in_resync; in_resync = 0; }   /* (a state was loaded) */
+    in_last = key;
+    if (in_chain && (key > in_top || !have || old->pads != pads)) {   /* (new ground, or other pads: nothing more to compare) */
+        if (in_after && key > in_from && in_own.rs_said++ < 5)
+            fprintf(stderr, "[rb] split log: after the RESYNC this game ran logic frames %u..%u again with the same pads: all as before\n", in_from, key - 1);
+        in_chain = in_after = 0;
+    }
+    if (in_chain) {
+        int k, what = in_differs(old, r, &k);
+        if (!what) { in_own.same++; in_own.rs_same += in_after; }
+        else {
+            char a[80], b[80]; in_value(a, sizeof a, old, k, what); in_value(b, sizeof b, r, k, what);
+            if (!in_own.diff++) { in_own.frame = key; in_own.what = what; }
+            in_own.rs_diff += in_after;
+            if (in_own.diff <= 3) {
+                fprintf(stderr, "[rb] split log: OWN RUN DIFFERS %lld: logic frame %u, player %d, %s: %s first, %s run again (%s; same pads from frame %u)\n",
+                        in_own.diff, key, r->n ? r->f[k].r.entry + 1 : 0, IN_WHAT[what], a, b, in_after ? "after a RESYNC" : "after a rollback", in_from);
+                const InRec *p = in_run(old->run - 1, key - 1), *q = in_run(r->run - 1, key - 1);   /* (each run's frame before it) */
+                if (p && k < p->n) in_line(p, k, "first ");
+                if (k < old->n) in_line(old, k, "first ");
+                if (q && k < q->n) in_line(q, k, "again ");
+                if (k < r->n) in_line(r, k, "again ");
+            }
+            in_chain = in_after = 0;   /* (the frames after it differ because of it) */
+        }
+    }
+    if (key > in_top) in_top = key;
+    in_at[key % IN_KEEP] = in_runs;
 }
 static void in_show(u32 from, u32 to) {
     if (!in_recs || !in_runs) return;
-    fprintf(stderr, "[rb]   the inputs each fighter remembers, logic frames %u..%u, every run of them in order (a: run again, g: on a guess; life: group.command:frames left). The sums are to be the same in both games where the last run had its real pads\n", from, to);
+    fprintf(stderr, "[rb]   each fighter and the inputs it remembers, logic frames %u..%u, every run of them in order (a: run again, g: on a guess; life: group.command:frames left). To be the same in both games where the last run had its real pads\n", from, to);
     int lines = 0;
     for (long long i = in_runs > IN_KEEP ? in_runs - IN_KEEP : 0; i < in_runs; i++) {
         const InRec *r = &in_recs[i % IN_KEEP];
         if (r->key < from || r->key > to) continue;
-        for (int k = 0; k < r->n && lines < 240; k++, lines++) {
-            const InFighter *f = &r->f[k]; char t[250];
-            size_t at = (size_t)snprintf(t, sizeof t, "[rb]    %u%s%s P%d %08x stick %.2f,%.2f c %.2f,%.2f held %x was %x new %x cmd %x %x %x %x life", r->key, r->again ? "a" : "", r->guess ? "g" : "",
-                                         f->entry + 1, f->sum, f->lx, f->ly, f->rx, f->ry, f->held, f->prev, f->fresh, f->cat[0], f->cat[1], f->cat[2], f->cat[3]);
-            for (int j = 0; j < f->nlife && at < sizeof t - 12; j++) at += (size_t)snprintf(t + at, sizeof t - at, " %d.%d:%d", f->life[j][0], f->life[j][1], f->life[j][2]);
-            fprintf(stderr, "%s\n", t);
-        }
+        for (int k = 0; k < r->n && lines < 160; k++, lines++) in_line(r, k, "");
     }
+}
+/* The page faults that came with the upper halves of ymm0-15 in use (hle_rb_state.c; Windows alone), since the last call with `start`. */
+void rb_upper_get(long long *used, long long *unmarked, char *where, size_t cap);
+static long long in_upper0[2];
+static void in_say(int start) {
+    long long used = -1, unmarked = -1; char where[160] = "";
+    rb_upper_get(&used, &unmarked, where, sizeof where);
+    if (start) { in_upper0[0] = used; in_upper0[1] = unmarked; return; }
+    if (!in_runs) return;
+    fprintf(stderr, "[rb] split log: %lld frames run again with the same pads, %lld DIFFERENT from this game's own earlier run (after RESYNCs: %lld, %lld different); its cost: %.1f us a frame, %.1f us one run again\n",
+            in_own.same + in_own.diff, in_own.diff, in_own.rs_same + in_own.rs_diff, in_own.rs_diff, in_n[0] ? in_ms[0] * 1000.0 / (double)in_n[0] : 0.0, in_n[1] ? in_ms[1] * 1000.0 / (double)in_n[1] : 0.0);
+    if (used >= 0) fprintf(stderr, "[rb] split log: page faults with upper register halves in use: %lld; at a 32-byte write with them marked unused: %lld%s%s\n",
+                           used - in_upper0[0], unmarked - in_upper0[1], *where ? "; the first ones since the start at" : "", where);
+}
+static void in_resync_ran(void) { in_resync = 1; }
+static u32 in_pad(u32 h, RbnPad p) {   /* (field by field: the struct has bytes no field uses) */
+    u32 w[5] = {(u32)p.buttons, (u32)(p.buttons >> 32), (u16)p.lx | (u32)(u16)p.ly << 16, (u16)p.rx | (u32)(u16)p.ry << 16, (u16)p.lt | (u32)(u16)p.rt << 16};
+    for (int i = 0; i < 5; i++) h = ((h ^ w[i]) * 0x01000193u) ^ h >> 15;
+    return h;
 }
 /* INPUT_LOG end */
 static void net_step(Cpu *c, u64 frame) {
@@ -3285,7 +3389,7 @@ static void net_step(Cpu *c, u64 frame) {
         net_checks = net_desyncs = net_msgs_in = net_msgs_out = net_sync_waits = net_saves_anchor = 0; net_last_cmp = net_gap_max = 0; net_ts_n = 0; net_ts_ms = 0;
         net_first_desync = -1; gen_reset();
         lw_n = 0; lw_ms = 0; lw_p = -1; memset(net_arrived_ms, 0, sizeof net_arrived_ms);
-        memset(check_recs, 0, sizeof check_recs); net_again = net_again_bad = 0; ap_reset(); in_n = 0; in_runs = 0;   /* (the last fight's fighters are gone) */
+        memset(check_recs, 0, sizeof check_recs); net_again = net_again_bad = 0; ap_reset(); in_reset(); in_say(1);
         net_rtt_min_s = 1e9; net_rtt_sum = 0; net_rtt_n = 0; net_adv_ours = net_adv_peer = 0;
         memset(net_sent_at, 0, sizeof net_sent_at);
         rbl_stats(&net_link_base[0], &net_link_base[1], &net_link_base[2]);
@@ -3355,7 +3459,28 @@ static void net_step(Cpu *c, u64 frame) {
     } else if (rb_fast > 0 && catch_n < 16) catch_at[++catch_n] = now_ms();
     lite_in_post = rb_fast > 0;   /* (a frame run again, from its safe point to its poll: rb_pad clears it) */
     if (lf_new) rg_frame(key);
-    if (lf_new) in_note(key);
+    {   /* (tests: SSBU_RB_TEST_OWN=<logic frame>: on player 1's game a script generator is one bit off from that frame on, in every run of
+         * it until the first resync: a fault of this PC alone, with every pad right. The split log's line for it is "OWN RUN DIFFERS") */
+        static long own_at = -2;
+        if (own_at == -2) { const char *e = getenv("SSBU_RB_TEST_OWN"); own_at = e && *e ? strtol(e, NULL, 0) : -1; }
+        if (own_at >= 0 && (long)key == own_at && lf_new && net_mode == 2 && net_local == 0 && !net_resyncs && rng_base()) {
+            st32(rng_base(), ld32(rng_base()) ^ 1);
+            fprintf(stderr, "[rb] TEST: a generator one bit off here alone, logic frame %u\n", key);
+        }
+    }
+    FFrame lf; int lf_read = lf_new && !net_done && in_log_on();   /* (the split log: every frame run; the hash below takes the same reading) */
+    if (lf_read) {
+        double t0 = now_ms();
+        fight_frame(c, &lf);
+        if (rb_fast <= 0) t0 = now_ms();   /* (the hash's own work, done here) */
+        u32 pads = 0x811c9dc5u;
+        for (int p = 0; p < (net_mode == 2 ? net_n : 2); p++) {   /* (the pad last read, and this frame's own: part of a frame follows it, net_final_frame) */
+            pads = in_pad(pads, net_last_pad[p]);
+            if (net_mode == 2 || p) pads = in_pad(pads, rbn_get(p, key, NULL));
+        }
+        in_note(key, &lf, gens_hash(0xcbf29ce484222325ull), pads);
+        in_cost(now_ms() - t0, rb_fast > 0);
+    }
     u32 i = key - net_key0;
     if (i < 1u << 20) {
         if (net_every < 0) { const char *e = getenv("SSBU_RB_NET_CHECK_EVERY"); net_every = e && atoi(e) > 0 ? atoi(e) : 1; }   /* (v0.9.6: every frame, was 10: a desync's first frame exact) */
@@ -3373,9 +3498,8 @@ static void net_step(Cpu *c, u64 frame) {
              * Destination; its background?) draws from it every other frame, starting at a different frame
              * each run, while the fighters stay the same to the last bit (dbg1-3, seed6: 30 s alike) */
             double t0 = now_ms();
-            FFrame f; fight_frame(c, &f);
-            u64 h = hfnv(0xcbf29ce484222325ull, f.f, sizeof(FRec) * f.n), rb = rng_base();
-            for (int q = 0; q < 9 && rb; q++) if (q != 1) { u32 w[5]; for (int k = 0; k < 5; k++) w[k] = ld32(rb + 20ull * q + 4ull * k); h = hfnv(h, w, sizeof w); }
+            FFrame f; if (lf_read) f = lf; else fight_frame(c, &f);
+            u64 h = gens_hash(hfnv(0xcbf29ce484222325ull, f.f, sizeof(FRec) * f.n));
             net_final[i] = h ? h : 1;
             gen_note(key);
             net_work(0, t0);
@@ -6121,6 +6245,11 @@ static void ms_fight_end(void) {
 }
 /* a rollback fight is over: what it was like, for a pre-release's launcher. match: the agreed seed, mixed, so that both sides'
  * reports of one fight can be put side by side (the other side's version is in its own report: no message carries it). */
+static void in_fields(PerfFightNet *n) {   /* (the split log's, for the testers' report) */
+    long long used = -1, unmarked = -1; rb_upper_get(&used, &unmarked, NULL, 0);
+    n->own_same = in_own.same; n->own_diff = in_own.diff; n->own_diff_resync = in_own.rs_diff; n->own_frame = in_own.diff ? (long long)in_own.frame - (long long)net_key0 : 0; n->own_what = in_own.what;
+    n->upper = used < 0 ? -1 : used - in_upper0[0]; n->upper_unmarked = unmarked < 0 ? -1 : unmarked - in_upper0[1];
+}
 static void perf_net_over(void) {
     static const char *const END[3] = {"normal", "time", "left"};
     PerfFightNet n = {net_delay, net_waits, rb_vsync_skipped, net_desyncs, net_resyncs, net_first_desync - (long long)net_key0,
@@ -6128,6 +6257,7 @@ static void perf_net_over(void) {
     char m[768];
     n.mem_mb = rb_ring_memory(m, sizeof m);
     n.impossible = net_impossible; n.unguarded = (long long)io_row;
+    in_fields(&n);
     perf_fight_net(&n);
 }
 /* ... and while it runs, once a second: a copy in this program's memory, for a fight that a crash cuts off */
@@ -6135,6 +6265,7 @@ static void perf_net_live(void) {
     PerfFightNet n = {net_delay, net_waits, rb_vsync_skipped, net_desyncs, net_resyncs, net_first_desync - (long long)net_key0,
                       hs_agreed && hs_seed ? net_mix(hs_seed, 0x6265746164617461ull) : 0, NULL};
     n.impossible = net_impossible; n.unguarded = (long long)io_row;
+    in_fields(&n);
     perf_fight_live(&n);
 }
 /* (#686) An Online match rollback left to the game's own netcode (3 or more players, or the other game's rollback off):

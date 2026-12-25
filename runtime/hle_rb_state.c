@@ -878,6 +878,25 @@ static int sm_cold_fault(void *a) {
     return 1;
 }
 #else
+/* Page faults whose record says the upper halves of ymm0-15 were in use (a write by code of ours should not come with any: runtime/
+ * upper_halves.h), and those at a 32-byte write with them marked unused: all zeros there, or lost. With the first few instructions'
+ * places, for the split log (hle_rb_core.c). Under sm_lock; a field and a few bytes read a fault. */
+static long long up_used, up_unmarked; static u64 up_at[4]; static int up_n;
+static void upper_note(EXCEPTION_POINTERS *e) {
+#if defined(_WIN32) && defined(_M_X64)
+    CONTEXT *x = e->ContextRecord;
+    if ((x->ContextFlags & 0x00100040) != 0x00100040) return;   /* (CONTEXT_XSTATE: CONTEXT_EX comes after the CONTEXT) */
+    const struct { LONG at; DWORD size; } *area = (const void *)(x + 1);   /* (all, legacy, xstate) */
+    int used = (int)(*(const u64 *)((const u8 *)area + area[2].at) >> 2 & 1);
+    const u8 *i = (const u8 *)x->Rip;
+    int wide = (i[0] == 0xC5 && i[1] & 4) || (i[0] == 0xC4 && i[2] & 4);   /* (VEX, 32 bytes) */
+    if (used) up_used++; else if (wide) up_unmarked++; else return;
+    for (int k = 0; k < up_n; k++) if (up_at[k] == x->Rip) return;
+    if (up_n < 4) up_at[up_n++] = x->Rip;
+#else
+    (void)e;
+#endif
+}
 static LONG WINAPI sm_fault(EXCEPTION_POINTERS *e) {
     EXCEPTION_RECORD *r = e->ExceptionRecord;
     if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2 || r->ExceptionInformation[0] != 1 || !sm_cold) return EXCEPTION_CONTINUE_SEARCH;
@@ -892,6 +911,7 @@ static LONG WINAPI sm_fault(EXCEPTION_POINTERS *e) {
         if (sm_near) for (u64 j = g; j < g + sm_group; j++) if (j != i && sm_bit(sm_cold, j)) sm_near[j >> 6] |= 1ull << (j & 63);
         if (sm_near) sm_near[i >> 6] &= ~(1ull << (i & 63));
         al_cpu_wrote(H2G(a), 1); sm_opened += sm_open_locked(g, g + sm_group); sm_faults++;
+        upper_note(e);
     }
     ReleaseSRWLockExclusive(&sm_lock);
     QueryPerformanceCounter(&f1);
@@ -903,6 +923,28 @@ static LONG WINAPI sm_fault(EXCEPTION_POINTERS *e) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 #endif
+/* (hle_rb_core.c, the split log) -1: not counted here - Linux and macOS give a fault's registers back whole. where: module+offset. */
+void rb_upper_get(long long *used, long long *unmarked, char *where, size_t cap) {
+    *used = *unmarked = -1;
+    if (cap) *where = 0;
+#if defined(_WIN32) && defined(_M_X64)
+    AcquireSRWLockShared(&sm_lock);
+    *used = up_used; *unmarked = up_unmarked;
+    int n = up_n; u64 at[4]; memcpy(at, up_at, sizeof at);
+    ReleaseSRWLockShared(&sm_lock);
+    size_t k = 0;
+    for (int i = 0; i < n && k + 1 < cap; i++) {
+        HMODULE m = NULL; char path[MAX_PATH] = "";
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const char *)(uintptr_t)at[i], &m) || !GetModuleFileNameA(m, path, sizeof path)) m = NULL;
+        const char *name = strrchr(path, '\\');   /* (its name alone: no folder of the player's) */
+        int w = snprintf(where + k, cap - k, " %.32s+0x%llx", m ? name ? name + 1 : path : "?", (unsigned long long)(m ? at[i] - (u64)(uintptr_t)m : 0));
+        if (w < 0 || (size_t)w >= cap - k) { where[k] = 0; break; }
+        k += (size_t)w;
+    }
+#else
+    (void)where;
+#endif
+}
 /* The system is about to write guest memory [p, p + n) for us (a file read, a socket): it cannot
  * fault into sm_fault, so its pages are opened first. */
 void rb_guest_writing(void *p, u64 n) {
