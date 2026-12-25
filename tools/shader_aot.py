@@ -110,7 +110,9 @@ def is_header(w):
 
 
 def containers(arc):
-    """(extension, (offset, stored size, size, flags)) of every distinct .eff/.nushdb/.arc."""
+    """(extension, (offset, stored size, size, flags)) of every distinct .eff/.nushdb/.arc. A file there is once per region (0x8000) or
+    language (0x10000) has an empty entry and then one for each: all of them (left out until 25/12, and with Shulk's effects,
+    ef_shulk.eff, 59 programs that listed pipelines are made of)."""
     want = {A.hash40(e): e for e in ("eff", "nushdb", "arc")}
     seen, out = set(), []
     off, size, count = arc.tab["paths"]
@@ -128,12 +130,14 @@ def containers(arc):
             continue
         try:
             info = arc._entry("info_indices", full >> 40, "<2I")[1]
-            where = arc._data(arc._entry("infos", info, "<4I")[2])
+            to_data, flags = arc._entry("infos", info, "<4I")[2:]
         except struct.error:
             continue
-        if where and where[0] not in seen:
-            seen.add(where[0])
-            out.append((e, where))
+        each = arc.regions if flags & 0x8000 else 5 if flags & 0x10000 else 0
+        for where in map(arc._data, range(to_data + 1, to_data + 1 + each) if each else (to_data,)):
+            if where and where[0] not in seen:
+                seen.add(where[0])
+                out.append((e, where))
     return out
 
 
@@ -170,10 +174,11 @@ def add_file(programs, ids, data, step, start):
 
 
 def file_programs(data, step, start):
-    """[(stage, bytes)] of the programs in one file's bytes (at start + a multiple of step), in order."""
+    """[(stage, bytes)] of the programs in one file's bytes (at start + a multiple of step), in order. A picture may hold a header's
+    first bytes too: with nothing where the code begins (0x50) it is no program."""
     mv = memoryview(data)
     at = [k for k in (m.start() for m in HEADER_START.finditer(data))
-          if k >= start and (k - start) % step == 0 and k < len(data) - 0x60 and is_header(int.from_bytes(mv[k:k + 4], "little"))]
+          if k >= start and (k - start) % step == 0 and k < len(data) - 0x60 and is_header(int.from_bytes(mv[k:k + 4], "little")) and any(mv[k + 0x50:k + 0x60])]
     out = []
     for j, k in enumerate(at):
         end = min(len(data), k + MAX_PROGRAM, at[j + 1] if j + 1 < len(at) else len(data))
