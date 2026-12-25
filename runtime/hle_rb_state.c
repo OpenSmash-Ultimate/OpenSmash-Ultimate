@@ -1122,8 +1122,24 @@ static int jobs_gate_on = -1;
 static int jobs_gate_flip;
 static long long jobs_waits[2], jobs_waits_long[2]; static double jobs_wait_sum[2], jobs_wait_max[2];   /* ([1]: every thread waited for) */
 #endif
+/* SSBU_RB_COPY_EARLY (default 1; 0: as before; 2, tests: on and off in turn, as SSBU_RB_UNDO_ONCE=2) The copy threads begin while the pages are
+ * still being listed. Before, they slept until the list was whole: a load's some 5,000 pages and a save's 6,600 take this thread
+ * a third to half a millisecond a list. jobs_start opens the list, job_add shows them the jobs before the one it adds (that
+ * one is still being filled in by its caller), 32 at a time, and jobs_run shows the rest and closes it. Only for lists
+ * whose making reads nothing their jobs write. A save's compares come in one list too, the pages its write watches report
+ * with the hot ones (they were a list of their own). */
+static volatile LONG jobs_pub, jobs_shut;   /* (the jobs that may be taken; no more will come) */
+static int js_open;                         /* (this thread is listing, the copy threads at work already) */
+static void jobs_run(void), jobs_start(void);
 static void job_add(u8 *d1, const u8 *s1, u8 *d2, const u8 *s2, u32 slot) {
-    if (njobs == jobs_cap) jobs = realloc(jobs, sizeof *jobs * (jobs_cap = jobs_cap ? jobs_cap * 2 : 8192));
+    if (njobs == jobs_cap) {
+        int open = js_open;
+        if (open) jobs_run();   /* (the array moves: what is listed is done first; the rest is a list of its own) */
+        jobs = realloc(jobs, sizeof *jobs * (jobs_cap = jobs_cap ? jobs_cap * 2 : 8192));
+        if (!jobs) rt_fatal("rollback: out of memory (the copies' list)");
+        if (open) jobs_start();
+    }
+    if (js_open && !(njobs & 31)) __atomic_store_n(&jobs_pub, (LONG)njobs, __ATOMIC_RELEASE);
     jobs[njobs++] = (CopyJob){d1, s1, d2, s2, slot, NULL, 0, 0, 0, 0, 0};
 }
 /* (a load beside the GPU's queue, memory_load) The GPU's pages a load writes back, held until the queue is done:
@@ -1255,14 +1271,13 @@ static void page_copy_as(u8 *d, const u8 *s, int nt) {
  * new hash is kept too (ph_hash), so the next save need not compare the two copies byte for byte.
  * 2 (tests): on and off in turn, every load and the frames up to the next one, so that one game measures both. */
 static u64 once_seen;   /* (pages the last load put back once each) */
-static int undo_once = -1, once_now, put_side = -1;   /* (put_side: the side under way, -1: no turns) */
-static void put_flags(void) {   /* (at the start of each load's memory) */
-    if (undo_once < 0) {
-        const char *u = getenv("SSBU_RB_UNDO_ONCE");
-        undo_once = u && *u >= '0' && *u <= '2' ? *u - '0' : 1;
-    }
-    if (undo_once == 2) put_side = put_side != 1;
-    once_now = undo_once == 2 ? put_side : undo_once;
+static int undo_once = -1, copy_early, load_merge, once_now, early_now, merge_now, put_side = -1;   /* (put_side: the side under way, -1: no turns) */
+static int put_flag(const char *name) { const char *e = getenv(name); return e && *e >= '0' && *e <= '2' ? *e - '0' : 1; }
+static void put_flags(int turn) {   /* (turn: at the start of each load's memory) */
+    if (undo_once < 0) { undo_once = put_flag("SSBU_RB_UNDO_ONCE"); copy_early = put_flag("SSBU_RB_COPY_EARLY"); load_merge = put_flag("SSBU_RB_LOAD_MERGE"); }
+    if (turn && (undo_once == 2 || copy_early == 2 || load_merge == 2)) put_side = put_side != 1;
+    int side = put_side > 0;
+    once_now = undo_once == 2 ? side : undo_once; early_now = copy_early == 2 ? side : copy_early; merge_now = load_merge == 2 ? side : load_merge;
 }
 int rb_put_side(void) { return put_side; }   /* (hle_rb_core.c: the catch-ups' times by side) */
 static void page_put(u8 *d, const u8 *s) {
@@ -1285,9 +1300,19 @@ static void jobs_work(void) {
     }
     long long hn[4] = {0, 0, 0, 0};
     for (;;) {
-        LONG j = InterlockedAdd(&jobs_next, 32) - 32;
-        if (j >= (LONG)njobs) { for (int k = 0; k < 4; k++) if (hn[k]) InterlockedAdd64(&ph_n[k], hn[k]); return; }
-        LONG e = j + 32 < (LONG)njobs ? j + 32 : (LONG)njobs;
+        LONG j, e;
+        for (u32 looks = 0;;) {
+            int shut = __atomic_load_n(&jobs_shut, __ATOMIC_ACQUIRE);   /* (read first: closed, the number after it is the last one) */
+            LONG lim = __atomic_load_n(&jobs_pub, __ATOMIC_ACQUIRE);
+            j = __atomic_load_n(&jobs_next, __ATOMIC_RELAXED);
+            if (j < lim) {
+                e = j + 32 < lim ? j + 32 : lim;
+                if (InterlockedCompareExchange(&jobs_next, e, j) == j) break;
+                continue;
+            }
+            if (shut) { for (int k = 0; k < 4; k++) if (hn[k]) InterlockedAdd64(&ph_n[k], hn[k]); return; }
+            if (++looks > 400) SwitchToThread(); else YieldProcessor();   /* (the listing thread may be the one without a processor) */
+        }
         for (; j < e; j++) {
             CopyJob *q = &jobs[j];
             if (q->put) {   /* (undo_put_list: a page of an older state, s1, to memory and to the shadow) */
@@ -1341,19 +1366,26 @@ static DWORD WINAPI jobs_worker(void *p) {
     for (;;) { WaitForSingleObject(go, INFINITE); jobs_work(); InterlockedIncrement(&jobs_done); }
 #endif
 }
-/* the copy threads called, the work done with them, and the last of it waited for (jobs_next is 0, the lists are ready) */
-static void jobs_together(int helpers) {
+/* the copy threads called (jobs_next is 0, the lists are ready, or open: jobs_start) */
+static int jobs_all;   /* (this time every one of them is waited for: the gate off, or the flip's other side) */
+static void jobs_call(int helpers) {
 #ifdef COPY_GATE
     if (jobs_gate_on < 0) {
         const char *e = getenv("SSBU_RB_COPY_GATE"), *f = getenv("SSBU_RB_COPY_GATE_FLIP");
         jobs_gate_flip = f && atoi(f) > 0 ? atoi(f) : 0;
         jobs_gate_on = !(e && *e == '0');
     }
-    int all = !jobs_gate_on || (jobs_gate_flip && ld32(0x71052c5184ull) / (u32)jobs_gate_flip & 1);   /* (the logic frame) */
+    jobs_all = !jobs_gate_on || (jobs_gate_flip && ld32(0x71052c5184ull) / (u32)jobs_gate_flip & 1);   /* (the logic frame) */
     if (helpers && jobs_gate_on) InterlockedExchangeAdd(&jobs_gate, JOBS_OPEN);
+#endif
     for (int i = 0; i < helpers; i++) SetEvent(jobs_go[i]);
+}
+/* the work done with them, and the last of it waited for */
+static void jobs_finish(int helpers) {
     jobs_work();
+#ifdef COPY_GATE
     if (!helpers) return;
+    int all = jobs_all;
     double t = now_ms();
     if (jobs_gate_on && all) while (jobs_done < helpers) YieldProcessor();   /* (the flip's other side) */
     if (jobs_gate_on) InterlockedExchangeAdd(&jobs_gate, -JOBS_OPEN);
@@ -1363,11 +1395,10 @@ static void jobs_together(int helpers) {
     t = now_ms() - t;
     jobs_waits[all]++; jobs_wait_sum[all] += t; if (t > 2) jobs_waits_long[all]++; if (t > jobs_wait_max[all]) jobs_wait_max[all] = t;
 #else
-    for (int i = 0; i < helpers; i++) SetEvent(jobs_go[i]);
-    jobs_work();
     while (jobs_done < helpers) YieldProcessor();
 #endif
 }
+static void jobs_together(int helpers) { jobs_call(helpers); jobs_finish(helpers); }
 void rb_copy_wait_report(void) {   /* (at the fight's end, and with hle_rb_core.c's cost lines) */
 #ifdef COPY_GATE
     for (int k = 0; k < 2; k++) if (jobs_waits[k])
@@ -1375,8 +1406,7 @@ void rb_copy_wait_report(void) {   /* (at the fight's end, and with hle_rb_core.
                 k ? "every thread, as before" : "only those with work, SSBU_RB_COPY_GATE", jobs_wait_sum[k], jobs_waits_long[k], jobs_wait_max[k]);
 #endif
 }
-static void jobs_run(void) {
-    double t = now_ms();
+static void jobs_workers(void) {
     if (undo_nt < 0) { const char *e = getenv("SSBU_RB_UNDO_NT"); undo_nt = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     if (nworkers < 0) {
         const char *e = getenv("SSBU_RB_COPY_THREADS");
@@ -1391,12 +1421,33 @@ static void jobs_run(void) {
             if (h) { SetThreadDescription(h, L"rollback copies"); jobs_th[i] = h; if (jobs_mask) SetThreadAffinityMask(h, jobs_mask); }
         }
     }
-    jobs_undo = undo_to;
-    jobs_next = 0; jobs_done = 0;
-    int helpers = njobs >= 256 ? nworkers : 0;
-    jobs_together(helpers);
+}
+static void jobs_run(void) {
+    double t = now_ms();
+    if (js_open) {   /* (they are at work: the rest of the list shown, and closed) */
+        __atomic_store_n(&jobs_pub, (LONG)njobs, __ATOMIC_RELEASE);
+        __atomic_store_n(&jobs_shut, 1, __ATOMIC_RELEASE);
+        jobs_finish(nworkers);
+        js_open = 0;
+    } else {
+        jobs_workers();
+        jobs_undo = undo_to;
+        jobs_next = 0; jobs_done = 0; jobs_pub = (LONG)njobs; jobs_shut = 1;
+        jobs_together(njobs >= 256 ? nworkers : 0);
+    }
     njobs = 0;
     jobs_ms += now_ms() - t;
+}
+/* (SSBU_RB_COPY_EARLY) The copy threads at the list from now on, until jobs_run; what is listed already is part of it. */
+static void jobs_start(void) {
+    if (js_open) return;
+    jobs_workers();
+    if (nworkers < 1) return;
+    jobs_undo = undo_to;
+    jobs_next = 0; jobs_done = 0; jobs_shut = 0;
+    __atomic_store_n(&jobs_pub, (LONG)(njobs & ~31u), __ATOMIC_RELEASE);
+    js_open = 1;
+    jobs_call(nworkers);
 }
 /* (hle_rb_core.c rb_pin) the copy threads' processors; 0: every processor of the process again */
 void rb_copy_threads_mask(u64 mask) {
@@ -1444,23 +1495,33 @@ static void undo_apply(const Undo *u, int part) {
 }
 
 /* (SSBU_RB_UNDO_ONCE) The records of states 1..age, all of them nothing but content (undo_beside), at once: the oldest first and
- * each page only the first time, which is what is left when they are put back one after another. gpu: the GPU's pages, or the others. */
+ * each page only the first time, which is what is left when they are put back one after another. gpu: the GPU's pages, or the others.
+ * SSBU_RB_LOAD_MERGE (default 1; 0: as before; 2, tests: in turn; with SSBU_RB_UNDO_ONCE only): gpu 2, the records gone through once, in the list
+ * of the load's own pages: the others' jobs, and the GPU's kept (ujobs) for the one list after its queue. The pages' marks (put) stay
+ * until undo_marks_off: the sync leaves these pages alone. So a load has two lists, before its queue is done and after, not four or five. */
 static const Undo *undo_at(int age);
+static CopyJob *ujobs; static u32 nujobs, ujobs_cap;
+static Chunk **put_on; static u32 nput_on, put_on_cap;
+static int is_put(const Chunk *c, u32 k) { return (int)(c->put[k >> 6] >> (k & 63) & 1); }
+static void undo_marks_off(void) {
+    for (u32 i = 0; i < nput_on; i++) { memset(put_on[i]->put, 0, sizeof put_on[i]->put); put_on[i]->put_on = 0; }
+    nput_on = 0;
+}
 static u64 undo_put_list(int age, int gpu) {
-    static Chunk **on; static u32 on_cap;
-    u32 non = 0; u64 n = 0;
+    u64 n = 0;
     for (int a = age; a >= 1; a--) {
         const Undo *u = undo_at(a);
         for (u32 i = 0; i < u->n; i++) {
             u8 *p = u->cur[i];
-            if (!is_gpu_page(p) != !gpu) continue;
+            int gp = is_gpu_page(p) != 0;
+            if (gpu != 2 && gp != gpu) continue;
             Chunk *c = chunk_of(p, 1);
             if (!c) continue;
             u32 k = (u32)((p - c->base) >> 12);
-            if (c->put[k >> 6] >> (k & 63) & 1) continue;
+            if (is_put(c, k)) continue;
             if (!c->put_on) {
-                if (non == on_cap) { on = realloc(on, sizeof *on * (on_cap = on_cap ? on_cap * 2 : 1024)); if (!on) rt_fatal("rollback: out of memory (a load's chunks)"); }
-                on[non++] = c; c->put_on = 1;
+                if (nput_on == put_on_cap) { put_on = realloc(put_on, sizeof *put_on * (put_on_cap = put_on_cap ? put_on_cap * 2 : 1024)); if (!put_on) rt_fatal("rollback: out of memory (a load's chunks)"); }
+                put_on[nput_on++] = c; c->put_on = 1;
             }
             c->put[k >> 6] |= 1ull << (k & 63);
             int al = sm_alias(p) != 0; u64 ap = al ? sm_ap(p) : 0;
@@ -1477,10 +1538,13 @@ static u64 undo_put_list(int age, int gpu) {
             if (jobs[njobs - 1].put && al && ph_gpu_ok(ap)) ph_job(ap, 0);
             set_present(c, k, 1);
             n++;
+            if (gpu == 2 && gp) {   /* (not yet: after the GPU's queue) */
+                if (nujobs == ujobs_cap) { ujobs = realloc(ujobs, sizeof *ujobs * (ujobs_cap = ujobs_cap ? ujobs_cap * 2 : 4096)); if (!ujobs) rt_fatal("rollback: out of memory (a load's pages)"); }
+                ujobs[nujobs++] = jobs[--njobs];
+            }
         }
     }
-    for (u32 i = 0; i < non; i++) { memset(on[i]->put, 0, sizeof on[i]->put); on[i]->put_on = 0; }
-    jobs_run();
+    if (gpu != 2) { undo_marks_off(); jobs_run(); }
     return n;
 }
 
@@ -2235,26 +2299,33 @@ typedef struct WPend { Chunk *c; u8 *cur; } WPend;
 static WPend *wpend;
 static u8 *wsame;
 static u32 nwpend, wpend_cap;
+static int wpend_early;   /* (SSBU_RB_COPY_EARLY: compared as they are listed, with the hot pages) */
 static long long wr_same, wr_diff;   /* (written pages found unchanged / changed, every save so far) */
 static void wpend_add(Chunk *c, u8 *cur) {
     if (nwpend == wpend_cap) {
+        int open = js_open;
+        if (open) jobs_run();   /* (wsame moves: the compares listed write there) */
         u32 cap = wpend_cap ? wpend_cap * 2 : 8192;
         WPend *w = realloc(wpend, sizeof *w * cap);
         u8 *s = w ? realloc(wsame, cap) : NULL;
         if (w) wpend = w;
         if (!s) rt_fatal("rollback: out of memory (the written pages' list)");
         wsame = s; wpend_cap = cap;
+        if (open) jobs_start();
     }
+    if (wpend_early) { job_add(NULL, NULL, shadow_page(c, cur), cur, NO_SLOT); jobs[njobs - 1].same = &wsame[nwpend]; jobs[njobs - 1].cmp_only = 1; }
     wpend[nwpend++] = (WPend){c, cur};
 }
 /* The compare, then a copy with its undo entry for each page that changed: the pages found unchanged. */
-static u32 wpend_run(void) {
-    for (u32 i = 0; i < nwpend; i++) {
-        job_add(NULL, NULL, shadow_page(wpend[i].c, wpend[i].cur), wpend[i].cur, NO_SLOT);
-        jobs[njobs - 1].same = &wsame[i];
-        jobs[njobs - 1].cmp_only = 1;
+static u32 wpend_run(int compared) {
+    if (!compared) {
+        for (u32 i = 0; i < nwpend; i++) {
+            job_add(NULL, NULL, shadow_page(wpend[i].c, wpend[i].cur), wpend[i].cur, NO_SLOT);
+            jobs[njobs - 1].same = &wsame[i];
+            jobs[njobs - 1].cmp_only = 1;
+        }
+        jobs_run();   /* (with the jobs listed before them: other pages) */
     }
-    jobs_run();   /* (with the jobs listed before them: other pages) */
     u32 same = 0;
     for (u32 i = 0; i < nwpend; i++) {
         if (wsame[i]) { same++; continue; }
@@ -2289,10 +2360,56 @@ static void census_pages(void) {
 }
 
 /* ---- the sync ---- */
+static int ld_marks;   /* (SSBU_RB_LOAD_MERGE: the older states' pages are listed already, their marks on: undo_put_list) */
+/* A page written since the last sync, where present then and now: listed (1). */
+static int sync_page(Chunk *c, u8 *cur, int to_shadow) {
+    u32 k = (u32)((cur - c->base) >> 12);
+    if (!is_present(c, k) || (!to_shadow && ld_marks && is_put(c, k))) return 0;
+    u8 *sh = shadow_page(c, cur);
+    int gp = is_gpu_page(cur);
+    if (to_shadow && undo_to) wpend_add(c, cur);
+    else if (to_shadow) job_add(NULL, sh, sh, cur, NO_SLOT);
+    else if (ld_defer && gp) djob_add(cur, sh, NULL);
+    else job_add(NULL, NULL, cur, sh, NO_SLOT);
+    if (gp) mstat.g_copied++;
+    return 1;
+}
+/* A chunk outside the alias area: its written pages by its write watch, or by comparing it. The pages listed. */
+static u64 sync_other(Chunk *c, int to_shadow) {
+    static void *pages[CH_PAGES];
+    u64 n = 0;
+    if (c->kind == K_WATCHED) {
+        /* (by the runs of present pages: a call may not span two reservations; split where it fails) */
+        for (u32 k = 0; k < CH_PAGES;) {
+            if (!is_present(c, k)) { k++; continue; }
+            u32 e = k;
+            while (e < CH_PAGES && is_present(c, e)) e++;
+            u8 *lo = c->base + ((u64)k << 12), *hi = c->base + ((u64)e << 12);
+            while (lo < hi) {
+                u8 *part = hi;
+                ULONG_PTR count = CH_PAGES; ULONG gran;
+                DWORD wf = to_shadow || !sm_on ? WRITE_WATCH_FLAG_RESET : 0;   /* (the state map on: a load only asks, as for the alias area) */
+                if (GetWriteWatch(wf, lo, (SIZE_T)(hi - lo), pages, &count, &gran) != 0) {
+                    MEMORY_BASIC_INFORMATION m;
+                    if (!VirtualQuery(lo, &m, sizeof m)) break;
+                    part = (u8 *)m.BaseAddress + m.RegionSize;
+                    if (part > hi) part = hi;
+                    count = CH_PAGES;
+                    if (GetWriteWatch(wf, lo, (SIZE_T)(part - lo), pages, &count, &gran) != 0) count = 0;
+                }
+                for (ULONG_PTR q = 0; q < count; q++) { if (is_skip_page(pages[q])) continue; n += sync_page(c, pages[q], to_shadow); }
+                lo = part;
+            }
+            k = e;
+        }
+    } else
+        for (u32 k = 0; k < CH_PAGES; k++)
+            if (is_present(c, k) && memcmp(c->base + ((u64)k << 12), c->copy + ((u64)k << 12), 0x1000)) n += sync_page(c, c->base + ((u64)k << 12), to_shadow);
+    return n;
+}
 /* Brings memory and the shadow together: to_shadow (a save) copies memory into the shadow, else (a
  * load) the shadow into memory. The write watches then start again from here. */
 static void sync(int to_shadow) {
-    static void *pages[CH_PAGES];
     static u64 guest[16384][2];
     u64 n = 0, clock = 0;
     double t = now_ms();
@@ -2300,6 +2417,7 @@ static void sync(int to_shadow) {
     mstat.g_hot = mstat.g_steady = mstat.g_copied = 0;
     memset(mstat.tx, 0, sizeof mstat.tx); mstat.cooled = mstat.cool_cmp = mstat.cool_prot = 0;
     if (ph_init()) ph_seq++;
+    put_flags(0);
     if (sm_cmp < 0) {
         const char *e = getenv("SSBU_RB_SM_CMP"), *k = getenv("SSBU_RB_SM_COLD");
         sm_cmp = !(e && *e == '0');   /* (on by default since v0.5.0, round 7; 0: the write watch asked, as before) */
@@ -2372,7 +2490,14 @@ static void sync(int to_shadow) {
     /* (the state map, a save with older states kept: the steady pages compared first, so that only those that
      * changed get an undo entry: a steady page unchanged keeps the older states' content as it is) */
     int undo_cmp = sm_on && to_shadow && undo_to;
+    int early = undo_cmp && early_now;   /* (SSBU_RB_COPY_EARLY) */
     t = now_ms();
+    if (early) {
+        jobs_start();
+        wpend_early = 1;
+        for (u32 i = 0; i < nchunks; i++) { Chunk *c = chunk_map[chunk_ids[i]]; if (c->kind != K_ALIAS) n += sync_other(c, to_shadow); }
+        wpend_early = 0;
+    }
     if (undo_cmp) {
         for (u32 i = 0; i < nchunks; i++) {
             Chunk *c = chunk_map[chunk_ids[i]];
@@ -2395,13 +2520,11 @@ static void sync(int to_shadow) {
     }
     mstat.t[6] = now_ms() - t;
     /* the pages written since, where present then and now */
+    if (early || (!to_shadow && early_now && sm_on)) jobs_start();
+    if (!to_shadow && ld_marks) once_seen = undo_put_list(ld_marks, 2);   /* (SSBU_RB_LOAD_MERGE) */
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
         u8 *end = c->base + (1ull << CH_SHIFT);
-#define COPY_PAGE(p) do { u8 *cur_ = (p); u32 k_ = (u32)((cur_ - c->base) >> 12); \
-            if (!is_present(c, k_)) break; u8 *sh_ = shadow_page(c, cur_); int gp_ = is_gpu_page(cur_); \
-            if (to_shadow && undo_to) wpend_add(c, cur_); else if (to_shadow) job_add(NULL, sh_, sh_, cur_, NO_SLOT); else if (ld_defer && gp_) djob_add(cur_, sh_, NULL); else job_add(NULL, NULL, cur_, sh_, NO_SLOT); n++; \
-            if (gp_) mstat.g_copied++; } while (0)
         t = now_ms();
         if (c->kind == K_ALIAS && sm_on) {
             u64 b = sm_ap(c->base);
@@ -2412,7 +2535,7 @@ static void sync(int to_shadow) {
                     _BitScanForward64(&z, bits);
                     u32 k = w * 64 + z;
                     if (!is_present(c, k)) continue;
-                    if (uskip_now && sm_bit(sm_uskip, b + k)) { uskip_pages++; continue; }   /* (SSBU_RB_LOAD_UNDO_SKIP: the undo records write it) */
+                    if ((uskip_now && sm_bit(sm_uskip, b + k)) || (!to_shadow && ld_marks && is_put(c, k))) { uskip_pages++; continue; }   /* (SSBU_RB_LOAD_UNDO_SKIP: the undo records write it) */
                     u8 *cur = c->base + ((u64)k << 12), *sh = shadow_page(c, cur);
                     mstat.steady++;
                     if (sm_gpu && sm_bit(sm_gpu, b + k)) mstat.g_steady++;
@@ -2430,7 +2553,7 @@ static void sync(int to_shadow) {
             for (u64 p = sm_cmp > 0 ? H2G(end) : watch_rb_next(H2G(c->base), H2G(end), shadow_seen); p < H2G(end); p = watch_rb_next(p + 0x1000, H2G(end), shadow_seen)) {
                 u64 a = sm_ap(G2H(p));
                 if (sm_bit(sm_steady, a) || (sm_skip && sm_bit(sm_skip, a))) continue;
-                if (to_shadow) { sm_wr[a >> 6] |= 1ull << (a & 63); COPY_PAGE((u8 *)G2H(p)); }
+                if (to_shadow) { sm_wr[a >> 6] |= 1ull << (a & 63); n += sync_page(c, G2H(p), to_shadow); }
                 else sm_dirty[a >> 6] |= 1ull << (a & 63);   /* (stamped by the renderer's questions: their bits reset) */
             }
             if (!to_shadow)   /* (a load: the pages its questions found, and those stamped) */
@@ -2439,49 +2562,22 @@ static void sync(int to_shadow) {
                     for (u64 bits = *d & ~sm_steady[(b >> 6) + w] & ~skip_word((b >> 6) + w); bits; bits &= bits - 1) {
                         unsigned long z;
                         _BitScanForward64(&z, bits);
-                        COPY_PAGE(c->base + ((u64)(w * 64 + z) << 12));
+                        n += sync_page(c, c->base + ((u64)(w * 64 + z) << 12), to_shadow);
                     }
                     *d = 0;
                 }
             mstat.t[2] += now_ms() - t;
         } else if (c->kind == K_ALIAS) {
             for (u64 p = watch_rb_next(H2G(c->base), H2G(end), shadow_seen); p < H2G(end); p = watch_rb_next(p + 0x1000, H2G(end), shadow_seen))
-                COPY_PAGE((u8 *)G2H(p));
+                n += sync_page(c, G2H(p), to_shadow);
             mstat.t[2] += now_ms() - t;
-        } else if (c->kind == K_WATCHED) {
-            /* (by the runs of present pages: a call may not span two reservations; split where it fails) */
-            for (u32 k = 0; k < CH_PAGES;) {
-                if (!is_present(c, k)) { k++; continue; }
-                u32 e = k;
-                while (e < CH_PAGES && is_present(c, e)) e++;
-                u8 *lo = c->base + ((u64)k << 12), *hi = c->base + ((u64)e << 12);
-                while (lo < hi) {
-                    u8 *part = hi;
-                    ULONG_PTR count = CH_PAGES; ULONG gran;
-                    DWORD wf = to_shadow || !sm_on ? WRITE_WATCH_FLAG_RESET : 0;   /* (the state map on: a load only asks, as for the alias area) */
-                    if (GetWriteWatch(wf, lo, (SIZE_T)(hi - lo), pages, &count, &gran) != 0) {
-                        MEMORY_BASIC_INFORMATION m;
-                        if (!VirtualQuery(lo, &m, sizeof m)) break;
-                        part = (u8 *)m.BaseAddress + m.RegionSize;
-                        if (part > hi) part = hi;
-                        count = CH_PAGES;
-                        if (GetWriteWatch(wf, lo, (SIZE_T)(part - lo), pages, &count, &gran) != 0) count = 0;
-                    }
-                    for (ULONG_PTR q = 0; q < count; q++) { if (is_skip_page(pages[q])) continue; COPY_PAGE((u8 *)pages[q]); }
-                    lo = part;
-                }
-                k = e;
-            }
-            mstat.t[3] += now_ms() - t;
-        } else {
-            for (u32 k = 0; k < CH_PAGES; k++)
-                if (is_present(c, k) && memcmp(c->base + ((u64)k << 12), c->copy + ((u64)k << 12), 0x1000)) COPY_PAGE(c->base + ((u64)k << 12));
-            mstat.t[5] += now_ms() - t;
+        } else if (!early) {
+            n += sync_other(c, to_shadow);
+            mstat.t[c->kind == K_WATCHED ? 3 : 5] += now_ms() - t;
         }
-#undef COPY_PAGE
     }
     t = now_ms();
-    if (nwpend) n -= wpend_run();
+    if (nwpend) n -= wpend_run(early);
     mstat.tx[2] = now_ms() - t;
     t = now_ms();
     jobs_run();   /* (the copies of the pages listed above) */
@@ -2873,7 +2969,7 @@ enum { PL_HOLD, PL_CHECK, PL_SCRATCH, PL_DRAIN, PL_PRE, PL_ASK, PL_SETTLE, PL_LI
 static const char *const pl_name[PL_N] = {"hold", "check", "scratch", "drain", "m_pre", "m_ask", "m_settle", "m_list", "m_copy", "m_rest", "undo", "ring_free",
     "h_kernel", "h_fs_map", "h_fibers", "h_other", "stacks_back", "all"};
 enum { PC_HOT, PC_COPIED, PC_UNDO, PC_COOLED, PC_COOLCMP, PC_COOLPROT, PC_UOPEN, PC_N };   /* (a save's pages: hot (compared), copied, undo entries, cooled...) */
-static struct { double ms[PS_N > PL_N ? PS_N : PL_N]; long long n, skipped, untouched; u64 cnt[PC_N]; u32 hist[512]; } psv, pld, psv_side[2], pld_side[2];   /* (.._side: with SSBU_RB_UNDO_ONCE=2, by side) */
+static struct { double ms[PS_N > PL_N ? PS_N : PL_N]; long long n, skipped, untouched; u64 cnt[PC_N]; u32 hist[512]; } psv, pld, psv_side[2], pld_side[2];   /* (.._side: with a switch at 2, put_flags, by side) */
 static long long prof_faults0, prof_ticks0, prof_opened0, prof_uopen;
 static double psx[7];   /* (h_other by part: setjmp records, display queue, audio, sockets, IPC, owner map, files) */   /* (sm_fault's count, time, pages opened at rb_prof_reset) */
 static double ps_t[PS_N], pl_t[PL_N];   /* (the save / load under way) */
@@ -2951,7 +3047,7 @@ void rb_prof_report(const char *when) {
         int side = w & 1, load = w >> 1, all = load ? PL_ALL : PS_ALL; double n = (double)(load ? pld_side : psv_side)[side].n;
         if (n < 1) continue;
         const double *ms = (load ? pld_side : psv_side)[side].ms;
-        k = (size_t)snprintf(b, sizeof b, "[rb] PROF %s, side %s (SSBU_RB_UNDO_ONCE=%d): n %.0f mean %.3f |", load ? "loads" : "saves", side ? "on" : "off", undo_once, n, ms[all] / n);
+        k = (size_t)snprintf(b, sizeof b, "[rb] PROF %s, side %s (SSBU_RB_UNDO_ONCE=%d SSBU_RB_COPY_EARLY=%d SSBU_RB_LOAD_MERGE=%d): n %.0f mean %.3f |", load ? "loads" : "saves", side ? "on" : "off", undo_once, copy_early, load_merge, n, ms[all] / n);
         for (int i = 0; i < all && k < sizeof b - 40; i++) if (ms[i] / n >= 0.01) k += (size_t)snprintf(b + k, sizeof b - k, " %s %.3f", (load ? pl_name : ps_name)[i], ms[i] / n);
         if (load) snprintf(b + k, sizeof b - k, " | undo entries a load %.0f, pages put back once each %.0f\n", pld_side[side].cnt[PC_UNDO] / n, pld_side[side].cnt[PC_COPIED] / n);
         else snprintf(b + k, sizeof b - k, "\n");
@@ -3151,6 +3247,8 @@ static u64 load_compare_all(void) {
     return n;
 }
 static u64 undo_beside(int age, int phase);   /* (below the ring) */
+static int undo_content_only(int age);
+static u64 undo_entries(int age);
 static void undo_uskip_marks(int age, int on);   /* (below the ring: SSBU_RB_LOAD_UNDO_SKIP) */
 static double ld_undo_ms;
 static void memory_load(int beside, u64 gmark, u64 glog, int age) {
@@ -3169,10 +3267,13 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
     flags_once();
     memset(mstat.t, 0, sizeof mstat.t);
     ld_defer = beside;
-    put_flags();
+    put_flags(1);
+    /* (merged: only with the pages the records open each opened alone, here - none by a copy thread's fault while the list is made) */
+    ld_marks = beside && merge_now && once_now && sm_on && sm_near && undo_content_only(age) ? age : 0;
     if (load_uskip < 0) { const char *e = getenv("SSBU_RB_LOAD_UNDO_SKIP"); load_uskip = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     if (load_uskip > 0 && age > 0 && sm_on && sm_cmp > 0 && !sm_uskip) sm_uskip = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     uskip_now = load_uskip > 0 && age > 0 && sm_on && sm_cmp > 0 && sm_uskip;
+    if (ld_marks) uskip_now = 0;   /* (the records' own marks) */
     if (uskip_now) undo_uskip_marks(age, 1);
     sync(0);
     if (uskip_now) { undo_uskip_marks(age, 0); uskip_now = 0; }
@@ -3180,7 +3281,7 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
     ld_gpu_wait_ms = 0; ld_undo_ms = 0;
     if (beside) {
         double tu = now_ms();
-        undo_beside(age, 1);
+        if (!ld_marks) undo_beside(age, 1);
         ld_undo_ms = now_ms() - tu;
 #ifdef __linux__
         /* (the GPU's steady pages compared while its queue still runs - read only; those that differ are copied after it, and
@@ -3212,7 +3313,14 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
             jobs[njobs++] = djobs[i];
         }
         ndjobs = 0;
-        jobs_run();
+        if (ld_marks) {   /* (and the older states' GPU pages; the pages written meanwhile, below, in the same list: a page listed twice is
+                           * written twice with the shadow's same bytes, and one of an older state is left to that) */
+            for (u32 i = 0; i < nujobs; i++) {
+                if (njobs == jobs_cap) jobs = realloc(jobs, sizeof *jobs * (jobs_cap = jobs_cap ? jobs_cap * 2 : 8192));
+                jobs[njobs++] = ujobs[i];
+            }
+            nujobs = 0;
+        } else jobs_run();
         /* then every page its thread wrote since the load began (a batch of its own: a page may be in both) */
         u64 to = gpu_rb_written_count(), again = 0;
         int over = 0;
@@ -3224,15 +3332,17 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
                 if (is_skip_page(p)) continue;
                 Chunk *c = chunk_of(p, 0);
                 if (!c || !is_present(c, (u32)((p - c->base) >> 12))) continue;
+                if (ld_marks && is_put(c, (u32)((p - c->base) >> 12)) && is_gpu_page(p)) continue;
                 job_add(NULL, NULL, p, shadow_page(c, p), NO_SLOT);
                 again++;
             }
         }
-        if (over) { njobs = 0; ld_beside_overrun++; again = load_compare_all(); }
+        if (over) { if (ld_marks) jobs_run(); njobs = 0; ld_beside_overrun++; again = load_compare_all(); }
         else jobs_run();
         ld_beside++; ld_beside_again += again;
         tu = now_ms();
-        mstat.undo_pages = undo_beside(age, 2);
+        if (ld_marks) { undo_marks_off(); ld_marks = 0; mstat.undo_pages = undo_entries(age); }
+        else mstat.undo_pages = undo_beside(age, 2);
         ld_undo_ms += now_ms() - tu;
     }
     mstat.ms = now_ms() - t0 - ld_gpu_wait_ms - ld_undo_ms;
@@ -3294,12 +3404,16 @@ static const Undo *undo_at(int age) { return &slot_at(age)->undo; }
  * queue is done: the content of every page not the GPU's, when the records hold nothing but content (a page committed
  * or decommitted in one of them: all of it after the queue, as before). Phase 2, after the queue and the GPU's pages:
  * the rest, in the same order (an entry of an older state still comes after a newer one's for the same page). */
+static int undo_content_only(int age) {
+    for (int a = 1; a <= age; a++) { const Undo *u = undo_at(a); for (u32 i = 0; i < u->n; i++) if (u->how[i] != U_CONTENT) return 0; }
+    return age > 0;
+}
+static u64 undo_entries(int age) { u64 n = 0; for (int a = 1; a <= age; a++) n += undo_at(a)->n; return n; }
 static u64 undo_beside(int age, int phase) {
     static int split;
     u64 n = 0;
     if (phase == 1) {
-        split = age > 0;
-        for (int a = 1; a <= age && split; a++) { const Undo *u = &slot_at(a)->undo; for (u32 i = 0; i < u->n; i++) if (u->how[i] != U_CONTENT) { split = 0; break; } }
+        split = undo_content_only(age);
         once_seen = 0;
         if (split && once_now) once_seen = undo_put_list(age, 0);
         else if (split) for (int a = 1; a <= age; a++) undo_apply(&slot_at(a)->undo, 1);

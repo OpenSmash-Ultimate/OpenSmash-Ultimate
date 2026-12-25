@@ -36,7 +36,9 @@ STUBS = r'''
 #include <wmmintrin.h>
 enum { U_CONTENT, U_COMMIT, U_ABSENT };
 #define NO_SLOT 0xFFFFFFFFu
-static volatile LONG jobs_next;
+static volatile LONG jobs_next, jobs_pub, jobs_shut;
+static int js_open;
+static void jobs_start(void) {}
 static u32 njobs, jobs_cap, nscan;
 static Undo *jobs_undo;
 static u64 *scan_dirty, scan_stamp, (*scan_ranges)[2];
@@ -72,7 +74,7 @@ static void jobs_run(void);
 '''
 
 MAIN = r'''
-static void jobs_run(void) { jobs_next = 0; jobs_work(); njobs = 0; }
+static void jobs_run(void) { jobs_next = 0; jobs_pub = (LONG)njobs; jobs_shut = 1; jobs_work(); njobs = 0; }
 static u64 rs = 88172645463325252ull;
 static u32 rnd(u32 n) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (u32)(rs % n); }
 #define BYTES ((size_t)N << CH_SHIFT)
@@ -87,6 +89,7 @@ static void set_marks(void) {
     memcpy(sm_cold, cold0, sizeof cold0); memcpy(sm_unc, unc0, sizeof unc0); memcpy(sm_lazy, unc0, sizeof unc0);
     for (u32 a = 0; a < N * CH_PAGES; a++) { ph_tag[a] = 7; ph_hash[a] = 1; if (sm_bit(sm_cold, a)) CHECK(VirtualProtect((u8 *)area + ((u64)a << 12), 0x1000, PAGE_READONLY, &old)); }
 }
+static int gpu_any(int age) { for (int s = 1; s <= age; s++) for (u32 i = 0; i < ring[s].undo.n; i++) if (is_gpu_page(ring[s].undo.cur[i])) return 1; return 0; }
 int main(void) {
     area = (u64)(uintptr_t)VirtualAlloc(NULL, BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     shadow = VirtualAlloc(NULL, BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -143,6 +146,19 @@ int main(void) {
         else CHECK(other && once_seen == 0);
         if (content) for (int s = 1; s <= age; s++) for (u32 i = 0; i < ring[s].undo.n; i++) CHECK(ph_tag[sm_ap(ring[s].undo.cur[i])] == ph_seq);
         ph_seq++;
+        if (content) {   /* SSBU_RB_LOAD_MERGE: the records gone through once, the GPU's pages after the others */
+            set_marks(); u64 seen = undo_put_list(age, 2);
+            CHECK(seen == once_seen && !nujobs == !gpu_any(age));
+            for (u32 i = 0; i < N; i++) for (u32 k = 0; k < CH_PAGES; k++) CHECK(!is_put(&chunks[i], k) || chunks[i].put_on);
+            jobs_run();
+            for (int s = 1; s <= age; s++) for (u32 i = 0; i < ring[s].undo.n; i++) { u8 *p = ring[s].undo.cur[i]; CHECK(is_put(chunk_of(p, 0), sm_ap(p) % CH_PAGES)); if (is_gpu_page(p)) CHECK(!memcmp(p, m0 + ((size_t)sm_ap(p) << 12), 0x1000)); }
+            for (u32 i = 0; i < nujobs; i++) jobs[njobs++] = ujobs[i];
+            nujobs = 0; jobs_run(); undo_marks_off();
+            CHECK(!memcmp((u8 *)area, m1, BYTES) && !memcmp(shadow, m1 + BYTES, BYTES) && !memcmp(cold1, sm_cold, sizeof cold1));
+            for (u32 a = 0; a < N * CH_PAGES; a++) if (ph_tag[a] == ph_seq) CHECK(ph_hash[a] == page_hash(shadow + ((size_t)a << 12)));
+            for (u32 i = 0; i < N; i++) { CHECK(!memcmp(pres1[i], chunks[i].present, 64) && !chunks[i].put_on); for (int w = 0; w < 8; w++) CHECK(!chunks[i].put[w]); }
+            ph_seq++;
+        }
     }
     CHECK(put * 10 < entries * 7 && committed);          /* (many pages were in more than one record, and both ways were walked) */
     puts("ok");
@@ -159,8 +175,9 @@ class Once(unittest.TestCase):
             'static void ph_job(u64 a, int dir) {', 'static void page_copy_as(u8 *d, const u8 *s, int nt) {')).replace('#endif\nstatic u64', 'static u64') + \
             'static u64 once_seen;\nstatic int once_now;\n' + ''.join(body(STATE, h) for h in (
                 'static void page_put(u8 *d, const u8 *s) {',)) + line('static void page_copy(u8 *d, const u8 *s) {') + ''.join(body(STATE, h) for h in (
-                    'static void jobs_work(void) {', 'static void undo_apply(const Undo *u, int part) {')) + line('static const Undo *undo_at(int age) {') + ''.join(body(STATE, h) for h in (
-                        'static u64 undo_put_list(int age, int gpu) {', 'static u64 undo_beside(int age, int phase) {')) + MAIN
+                    'static void jobs_work(void) {', 'static void undo_apply(const Undo *u, int part) {')) + line('static const Undo *undo_at(int age) {') + ''.join(line(h) for h in (
+                        'static CopyJob *ujobs;', 'static Chunk **put_on;', 'static int is_put(const Chunk *c, u32 k) {')) + ''.join(body(STATE, h) for h in ('static void undo_marks_off(void) {',
+                        'static u64 undo_put_list(int age, int gpu) {', 'static int undo_content_only(int age) {', 'static u64 undo_beside(int age, int phase) {')) + MAIN
         with tempfile.TemporaryDirectory(prefix='undo once ') as tmp:
             src, exe = os.path.join(tmp, 'once.c'), os.path.join(tmp, 'once.exe')
             Path(src).write_text(change(code), encoding='utf-8')
@@ -174,11 +191,13 @@ class Once(unittest.TestCase):
 
     def test_the_test_sees_a_break(self):
         for old, new in (('for (int a = age; a >= 1; a--) {', 'for (int a = 1; a <= age; a++) {'),                     # the newest record's bytes
-                         ('if (c->put[k >> 6] >> (k & 63) & 1) continue;', ''),                                          # not once
+                         ('if (is_put(c, k)) continue;', ''),                                          # not once
                          ('if (x) memcpy(d + i, a, 64);', 'if (x >> 8) memcpy(d + i, a, 64);'),                          # a changed byte left out
                          ('page_put(q->d2, q->s1);', ''),                                                                # the shadow forgotten
-                         ('memset(on[i]->put, 0, sizeof on[i]->put);', ''),                                              # marks left over
-                         ('ph_hash[q->hx - 1] = page_hash(q->s1);', 'ph_hash[q->hx - 1] = page_hash(q->s1) + 1;')):      # a wrong hash
+                         ('memset(put_on[i]->put, 0, sizeof put_on[i]->put);', ''),                                           # marks left over
+                         ('ph_hash[q->hx - 1] = page_hash(q->s1);', 'ph_hash[q->hx - 1] = page_hash(q->s1) + 1;'),       # a wrong hash
+                         ('ujobs[nujobs++] = jobs[--njobs];', 'nujobs++; njobs--;'),                                     # merged: a GPU page lost
+                         ('if (gpu == 2 && gp) {', 'if (0) {')):                                                         # merged: a GPU page too early
             def change(code, old=old, new=new):
                 self.assertEqual(code.count(old), 1, old)
                 return code.replace(old, new)
