@@ -124,6 +124,15 @@ class InstallerDownload(Base):
         self.assertLess(self.took, 20)
         self.assertFalse(self.dest.exists())
 
+    def test_small_answers_are_not_waited_for_without_end(self):
+        for ask in ('Get-Json', 'Get-Text'):
+            s = self.server('mute')
+            command = f". '{ROOT / 'tools/install_opensmash.ps1'}'; $DownloadStallSeconds = 2; try {{ {ask} '{s.url}' }} catch {{ 'STOPPED' }}"
+            t = time.monotonic()
+            r = subprocess.run([str(PS), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], capture_output=True, text=True, timeout=25)
+            self.assertIn('STOPPED', r.stdout + r.stderr)
+            self.assertLess(time.monotonic() - t, 20)
+
     def test_cut_and_server_errors_again_not_found_once(self):
         s = self.server('cut', 503, 'ok')
         self.whole(self.run_it(s))

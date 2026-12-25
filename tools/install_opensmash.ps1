@@ -1007,12 +1007,12 @@ function Invoke-WithRetry {
 
 function Get-Json {
     param([string]$Url)
-    return Invoke-RestMethod -Uri $Url -UseBasicParsing -Headers @{ 'User-Agent' = $UserAgent; 'Accept' = 'application/vnd.github+json' }
+    return Invoke-RestMethod -Uri $Url -UseBasicParsing -TimeoutSec $DownloadStallSeconds -Headers @{ 'User-Agent' = $UserAgent; 'Accept' = 'application/vnd.github+json' }
 }
 
 function Get-Text {
     param([string]$Url)
-    $c = (Invoke-WebRequest -Uri $Url -UseBasicParsing -Headers @{ 'User-Agent' = $UserAgent }).Content
+    $c = (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $DownloadStallSeconds -Headers @{ 'User-Agent' = $UserAgent }).Content
     # (Windows PowerShell hands a file GitHub serves as application/octet-stream, such as a release's .sha256, as bytes)
     if ($c -is [byte[]]) { return [Text.Encoding]::UTF8.GetString($c) }
     return [string]$c
