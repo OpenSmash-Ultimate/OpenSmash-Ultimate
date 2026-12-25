@@ -766,6 +766,7 @@ static void body_area(u64 boma, u32 out[4]) {
     if (!p) return;
     out[0] = ld32(p + 0x40); out[1] = ld32(p + 0x44); out[2] = ld32(p + 0x50); out[3] = ld32(p + 0x54);
 }
+static u64 in_boma[8]; static u8 in_entry[8]; static u32 in_n;   /* (the fighters as fight_frame last found them: in_note) */
 static void fight_frame(Cpu *c, FFrame *o) {
     static Cpu keep;   /* (the main thread's only) */
     keep = *c;
@@ -777,7 +778,7 @@ static void fight_frame(Cpu *c, FFrame *o) {
         u64 boma = rt_callsym(c, "_ZN3app16sv_battle_object15module_accessorEj", 1, (u64)id);
         if (!boma) continue;
         FRec *r = &o->f[o->n++];
-        r->entry = e;
+        r->entry = e; in_boma[o->n - 1] = boma; in_entry[o->n - 1] = (u8)e;
         r->st = (int)rt_callsym(c, LB("30StatusModule__status_kind_impl"), 1, boma);
         r->sit = (int)rt_callsym(c, LB("33StatusModule__situation_kind_impl"), 1, boma);
         r->mot = rt_callsym(c, LB("30MotionModule__motion_kind_impl"), 1, boma);
@@ -791,6 +792,7 @@ static void fight_frame(Cpu *c, FFrame *o) {
         body_area(boma, o->body[o->n - 1]);
         if (o->n == 8) break;
     }
+    in_n = o->n;
     rb_ff_get_ms += now_ms() - t0; rb_ff_get_n++;
     *c = keep;
     u64 rb = rng_base();
@@ -2201,6 +2203,7 @@ static void net_desync_dump(void) {
     }
     fprintf(stderr, "\n");
 }
+static void in_show(u32 from, u32 to);   /* (the remembered inputs: below) */
 static void net_desync_pads(u32 f) {
     for (int p = 0; p < net_n; p++) {
         fprintf(stderr, "[rb]   pads of player %d%s, frames %u..%u:", p + 1, p == net_local ? " (this game's)" : "", f > 20 ? f - 19 : 1, f);
@@ -2327,7 +2330,7 @@ static void net_compare(u32 key) {
                     fprintf(stderr, "[rb] net mode: DESYNC with player %d at logic frame %u (ours %08x, theirs %08x)%s\n", p + 1, f, (u32)net_final[i],
                             net_peer_check[p][i], net_checks <= 1 ? ": the games did not start the same match (characters, colours, stage, rules or the seed differ)" : "");
                     check_desync_show(f);
-                    if (net_desyncs == 1) { perf_net_live(); net_desync_pads(f); net_desync_dump(); rb_keep_dump("a desync"); ap_window(f, key + AP_AFTER, "the first difference and after"); }
+                    if (net_desyncs == 1) { perf_net_live(); net_desync_pads(f); in_show(f > 24 ? f - 24 : 0, f + 2); net_desync_dump(); rb_keep_dump("a desync"); ap_window(f, key + AP_AFTER, "the first difference and after"); }
                 }
                 if (net_resync_key && f > net_resync_key + 30) net_desyncs_at_resync++;
                 net_resync(f, key);
@@ -2389,7 +2392,7 @@ static void net_receive(u32 key) {
                         fprintf(stderr, "[rb] net mode: DESYNC with player %d at logic frame %u (ours %08x, theirs %08x)\n", p + 1, m.check_frame, (u32)net_final[i],
                                 net_peer_check[p][i]);
                         check_desync_show(m.check_frame);
-                        if (net_desyncs == 1) { perf_net_live(); net_desync_pads(m.check_frame); net_desync_dump(); rb_keep_dump("a desync"); ap_window(m.check_frame, key + AP_AFTER, "the first difference and after"); }
+                        if (net_desyncs == 1) { perf_net_live(); net_desync_pads(m.check_frame); in_show(m.check_frame > 24 ? m.check_frame - 24 : 0, m.check_frame + 2); net_desync_dump(); rb_keep_dump("a desync"); ap_window(m.check_frame, key + AP_AFTER, "the first difference and after"); }
                     }
                     if (net_resync_key && m.check_frame > net_resync_key + 30) net_desyncs_at_resync++;
                     net_resync(m.check_frame, key);
@@ -3146,6 +3149,65 @@ static void perf_summary(double sec, u32 logic) {
 }
 static void rb_io_reset(void) { late_drop0 = kernel_rb_dropped(); late_why[0] = late_why[1] = late_why[2] = late_why[3] = late_stuck_catch = late_catch = late_asked = late_at_gate = late_in_frame = late_stuck = late_real = late_made = 0; io_row = 0; io_req = io_t_timeouts = io_t_busy = io_t_over = io_t_mainwait = 0; io_silent = 0; io_granted = io_m_timeouts = io_inline = io_unguarded = io_sp_waits = 0; io_wait_sum = io_wait_max = 0; }
 int rb_load_anyframe;        /* (hle_rb_state.c check: this load comes from the wait for the display, not from a safe point) */
+/* INPUT_LOG begin */
+/* SSBU_RB_LOG=1 (the test matches'): what each fighter remembers of its inputs, for every frame run, the middle of a catch-up too.
+ * Two games split though both ended with the same pads (25/12: Sephiroth left special_n_start as if the stick, let go at 9701, were
+ * still up): the hash holds no remembered input, so nothing said which frame had kept it. All of it is in the fighter's control
+ * module (13.0.5: its table main+0x4f85de0; the only one read here): the pad as the fighter has it at +0x30, four groups of
+ * commands, each with its flags (+0x568, 0x28 apart), how many there are and how long each lives on (a byte each). Read only,
+ * kept in a ring, and said at the first DESYNC: in the order run, so a frame run twice stands there twice. */
+#define IN_KEEP 512
+#define IN_CTRL_TABLE 0x7104f85de0ull
+typedef struct InFighter { u8 entry, nlife, life[24][3]; u32 sum, held, prev, fresh, cat[4]; float lx, ly, rx, ry; } InFighter;   /* (life: group, command, frames left) */
+typedef struct InRec { long long run; u32 key; u8 again, guess, n; InFighter f[4]; } InRec;
+static InRec *in_recs; static long long in_runs;
+static u32 in_words(u32 h, u64 a, u64 e) { for (; a < e; a += 4) h = (h ^ ld32(a)) * 0x01000193u ^ h >> 15; return h; }
+static void in_note(u32 key) {
+    if (!rb_log || net_mode != 2) return;
+    if (!in_recs && !(in_recs = calloc(IN_KEEP, sizeof *in_recs))) return;
+    InRec *r = &in_recs[in_runs % IN_KEEP];
+    memset(r, 0, sizeof *r);
+    r->run = ++in_runs; r->key = key; r->again = rb_fast > 0 || catch_last; r->guess = key && rbn_confirmed() + 1 < key;
+    for (u32 k = 0; k < in_n && r->n < 4; k++) {
+        u64 m = ld64(in_boma[k] + 0x48);
+        if (!m || ld64(m) != IN_CTRL_TABLE) continue;
+        InFighter *f = &r->f[r->n++];
+        u32 w[4]; for (int i = 0; i < 4; i++) w[i] = ld32(m + 0x30 + 4ull * i);
+        memcpy(&f->lx, &w[0], 4); memcpy(&f->ly, &w[1], 4);
+        w[0] = ld32(m + 0x60); w[1] = ld32(m + 0x64); memcpy(&f->rx, &w[0], 4); memcpy(&f->ry, &w[1], 4);
+        f->entry = in_entry[k]; f->held = ld32(m + 0x9c); f->prev = ld32(m + 0xa0); f->fresh = ld32(m + 0xa8);
+        u32 h = in_words(0, m + 0x30, m + 0xe8);   /* (the pad, its flicks and counters) */
+        h = in_words(h, m + 0x148, m + 0x228);     /* (every command's life and the hold beside it) */
+        h = in_words(h, m + 0x608, m + 0x610);
+        for (int g = 0; g < 4; g++) {
+            u64 a = m + 0x568 + 0x28ull * g, n = ld64(a + 8), life = ld64(a + 16);
+            f->cat[g] = ld32(a); h = (h ^ f->cat[g]) * 0x01000193u;
+            for (u32 i = 0; i < n && i < 32 && life >= m && life < m + 0x228; i++) {
+                u8 left = *(const u8 *)G2H(life + i);
+                if (!(f->cat[g] >> i & 1) || f->nlife >= 24) continue;
+                f->life[f->nlife][0] = (u8)(g + 1); f->life[f->nlife][1] = (u8)i; f->life[f->nlife++][2] = left;
+            }
+        }
+        f->sum = h;
+    }
+}
+static void in_show(u32 from, u32 to) {
+    if (!in_recs || !in_runs) return;
+    fprintf(stderr, "[rb]   the inputs each fighter remembers, logic frames %u..%u, every run of them in order (a: run again, g: on a guess; life: group.command:frames left). The sums are to be the same in both games where the last run had its real pads\n", from, to);
+    int lines = 0;
+    for (long long i = in_runs > IN_KEEP ? in_runs - IN_KEEP : 0; i < in_runs; i++) {
+        const InRec *r = &in_recs[i % IN_KEEP];
+        if (r->key < from || r->key > to) continue;
+        for (int k = 0; k < r->n && lines < 240; k++, lines++) {
+            const InFighter *f = &r->f[k]; char t[250];
+            size_t at = (size_t)snprintf(t, sizeof t, "[rb]    %u%s%s P%d %08x stick %.2f,%.2f c %.2f,%.2f held %x was %x new %x cmd %x %x %x %x life", r->key, r->again ? "a" : "", r->guess ? "g" : "",
+                                         f->entry + 1, f->sum, f->lx, f->ly, f->rx, f->ry, f->held, f->prev, f->fresh, f->cat[0], f->cat[1], f->cat[2], f->cat[3]);
+            for (int j = 0; j < f->nlife && at < sizeof t - 12; j++) at += (size_t)snprintf(t + at, sizeof t - at, " %d.%d:%d", f->life[j][0], f->life[j][1], f->life[j][2]);
+            fprintf(stderr, "%s\n", t);
+        }
+    }
+}
+/* INPUT_LOG end */
 static void net_step(Cpu *c, u64 frame) {
     int bn_was_real = rb_fast <= 0;
     if (bn_was_real) { gc_catch_tick = 0; gc_frame_ms = 0; }   /* (rb_gc_step) */
@@ -3223,7 +3285,7 @@ static void net_step(Cpu *c, u64 frame) {
         net_checks = net_desyncs = net_msgs_in = net_msgs_out = net_sync_waits = net_saves_anchor = 0; net_last_cmp = net_gap_max = 0; net_ts_n = 0; net_ts_ms = 0;
         net_first_desync = -1; gen_reset();
         lw_n = 0; lw_ms = 0; lw_p = -1; memset(net_arrived_ms, 0, sizeof net_arrived_ms);
-        memset(check_recs, 0, sizeof check_recs); net_again = net_again_bad = 0; ap_reset();
+        memset(check_recs, 0, sizeof check_recs); net_again = net_again_bad = 0; ap_reset(); in_n = 0; in_runs = 0;   /* (the last fight's fighters are gone) */
         net_rtt_min_s = 1e9; net_rtt_sum = 0; net_rtt_n = 0; net_adv_ours = net_adv_peer = 0;
         memset(net_sent_at, 0, sizeof net_sent_at);
         rbl_stats(&net_link_base[0], &net_link_base[1], &net_link_base[2]);
@@ -3293,6 +3355,7 @@ static void net_step(Cpu *c, u64 frame) {
     } else if (rb_fast > 0 && catch_n < 16) catch_at[++catch_n] = now_ms();
     lite_in_post = rb_fast > 0;   /* (a frame run again, from its safe point to its poll: rb_pad clears it) */
     if (lf_new) rg_frame(key);
+    if (lf_new) in_note(key);
     u32 i = key - net_key0;
     if (i < 1u << 20) {
         if (net_every < 0) { const char *e = getenv("SSBU_RB_NET_CHECK_EVERY"); net_every = e && atoi(e) > 0 ? atoi(e) : 1; }   /* (v0.9.6: every frame, was 10: a desync's first frame exact) */
