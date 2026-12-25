@@ -43,11 +43,11 @@ def all_places():
     each parent), and HEAD's."""
     out = git('log', 'HEAD', '-m', '--no-renames', '--no-abbrev', '--format=', '--raw', '--diff-filter=ACMRT')
     places = {}
-    for line in out.decode('utf-8', 'replace').splitlines():   # :<mode> <mode> <blob before> <blob> <letter>\t<path>
+    for line in out.decode('utf-8', 'replace').split('\n'):   # :<mode> <mode> <blob before> <blob> <letter>\t<path>
         what, tab, path = line.partition('\t')
         if tab:
             places.setdefault(path, set()).add(what.split(' ')[3])
-    for line in git('ls-tree', '-r', 'HEAD').decode('utf-8', 'replace').splitlines():   # <mode> <type> <blob>\t<path>
+    for line in git('ls-tree', '-r', 'HEAD').decode('utf-8', 'replace').split('\n'):   # <mode> <type> <blob>\t<path>
         what, tab, path = line.partition('\t')
         if tab:
             places.setdefault(path, set()).add(what.split(' ')[2])
@@ -58,7 +58,7 @@ def all_blobs():
     """(blob id, size, a path it was seen at) for every blob reachable from HEAD."""
     listing = git('rev-list', '--objects', 'HEAD')
     checked = git('cat-file', '--batch-check=%(objecttype) %(objectname) %(objectsize) %(rest)', data=listing)
-    for line in checked.decode('utf-8', 'replace').splitlines():
+    for line in filter(None, checked.decode('utf-8', 'replace').split('\n')):
         kind, oid, size, *rest = line.split(' ', 3)
         if kind == 'blob':
             yield oid, int(size), rest[0] if rest else ''

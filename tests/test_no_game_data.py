@@ -41,7 +41,8 @@ class NoGameData(unittest.TestCase):
         self.git("commit", "-q", "-m", "x")
 
     def check(self):
-        r = subprocess.run([sys.executable, "-B", str(SCRIPT)], cwd=self.d, env=self.env, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-B", str(SCRIPT)], cwd=self.d, env={**self.env, "PYTHONIOENCODING": "utf-8"},
+                           capture_output=True, encoding="utf-8")
         self.assertIn(r.returncode, (0, 1), r.stderr)
         return r.returncode, r.stdout
 
@@ -94,6 +95,10 @@ class NoGameData(unittest.TestCase):
     def test_a_key_in_the_list(self):
         self.commit({LIST: big(12_000_000, end=KEY)})
         self.refused(LIST, "console key lines")
+
+    def test_a_name_with_a_unicode_line_separator(self):   # (git writes U+2028 as it is: not the end of a line)
+        self.commit({"a\u2028b.nro": b"x"})
+        self.refused("b.nro: a Switch game file")
 
     def test_the_other_rules_stay(self):
         self.commit({LIST: big(12_000_000), "a.nro": b"x", "prod.keys": b"x", "notes.txt": KEY})
