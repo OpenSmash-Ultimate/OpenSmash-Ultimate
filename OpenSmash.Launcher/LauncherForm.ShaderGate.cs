@@ -146,7 +146,7 @@ public partial class LauncherForm
         if (_gateAsk is { IsCompleted: false }) return;
         if (Gate.Now == ShaderGate.Phase.Asking) { AskShadersIfNeeded(); return; }
         if (Gate.Now != ShaderGate.Phase.Preparing) return;
-        var next = Gate.Look(ShadersRun, DateTime.UtcNow);
+        var next = Gate.Look(_shaderProc != null, DateTime.UtcNow);   // (not ShadersRun: one that has ended is this launcher's own until ShadersEnded says so, else it is asked about, and run again, as another window's)
         if (next != ShaderGate.Next.Nothing) { GateDo(next); return; }
         GateShow();
         ShaderFailureSaid();   // (another window's run that hangs)
@@ -196,6 +196,7 @@ public partial class LauncherForm
 
     void ShadersEnded(int? code)
     {
+        _shaderProc = null;
         if (IsDisposed) return;
         GateDo(Gate.Ended(code, byUs: _shadersStopped));
         ShaderFailureSaid();
