@@ -1988,7 +1988,10 @@ void skyline_load_plugins(Cpu *c) {
     /* The real Smashline among the plugins (a standard plugin, tools/skyline.py): it hooks what the
      * native one would, so the native one stays out */
     int real_smashline = 0;
-    while (fgets(line, sizeof line, f)) { line[strcspn(line, "\r\n#")] = 0; if (!strcmp(line, "smashline")) real_smashline = 1; }
+    while (fgets(line, sizeof line, f)) {   /* ("smashline_": the same one, placed a second time - tools/skyline.py shipped_name) */
+        line[strcspn(line, "\r\n#")] = 0;
+        if (!strncmp(line, "smashline", 9) && !line[9 + strspn(line + 9, "_")]) real_smashline = 1;
+    }
     rewind(f);
     if (real_smashline) LOG("the real Smashline is listed: the native one is left out");
     for (u32 k = 0; k < NFACTORIES && !real_smashline; k++) {

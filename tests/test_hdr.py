@@ -355,6 +355,29 @@ class HdrOnly(unittest.TestCase):
         skyline.write_list(str(self.root), lambda s: None)
         self.assertEqual((sky / 'plugins.txt').read_text().split(), ['arcropolis', 'stage_alts', 'stage_config'])
 
+
+    def test_a_plugin_placed_a_second_time_is_still_hdrs(self):
+        """(rc.5's reports, 26/12) recomp.py calls a plugin whose name is taken stage_alts_: HDR mode keeps it, and Play
+        leaves it out, as under its own name. A mod's plugin of such a name is not let into HDR mode."""
+        import skyline
+        sky = self.root / 'dump' / 'skyline'
+        sky.mkdir(parents=True, exist_ok=True)
+        (sky / 'plugins_all.txt').write_text('arcropolis\t(standard) libarcropolis.nro\nsmashline_\t(standard) libsmashline_plugin.nro\n'
+                                             'stage_alts__\t(standard) libstage_alts.nro\nnro_hook_\tSome Mod\nthe_csk_collection_\t(standard) libthe_csk_collection.nro\n')
+        listed = lambda: (sky / 'plugins.txt').read_text().split()
+        state = self.tree.load()
+        state['hdr_only'] = {'workspace': True}
+        self.tree.save(state)
+        skyline.write_list(str(self.root), lambda s: None)
+        self.assertEqual(listed(), ['arcropolis', 'smashline_', 'stage_alts__'])
+        state.pop('hdr_only')
+        self.tree.save(state)
+        with mock.patch.object(mods, 'hdr_seen', return_value=list(hdr.MODS)):
+            skyline.write_list(str(self.root), lambda s: None)
+        self.assertEqual(listed(), ['arcropolis', 'smashline_', 'nro_hook_', 'the_csk_collection_'])
+        # (the game keeps its own stand-in out when the real Smashline is listed, under either name)
+        source = (ROOT / 'runtime' / 'hle_skyline.c').read_text(encoding='utf-8')
+        self.assertIn('strncmp(line, "smashline", 9) && !line[9 + strspn(line + 9, "_")]', source)
     def test_os_mods_switches_play_mods_in_hdr_mode(self):
         import os_mods
         arc_config(self.root)

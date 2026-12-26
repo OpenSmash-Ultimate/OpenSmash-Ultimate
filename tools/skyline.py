@@ -644,6 +644,16 @@ def write_mods_list(tree, log=print):
 HDR_PLUGINS = ("arcropolis", "nro_hook", "smashline", "stage_alts", "stage_config")
 
 
+def shipped_name(name, owner):
+    """The name a plugin OpenSmash or HDR's package brings goes by, whatever this install calls it. recomp.py's
+    nro_modules ends a name that is taken already with a "_" (a release placed beside an older one), and HDR mode, which
+    picks its plugins by name, then left stage_alts_ out of every start without a word (rc.5's reports, 26/12). A mod's
+    plugin keeps its name as it is: "smashline_" from a mod is not Smashline."""
+    import hdr
+    file = owner[len("(standard) "):] if owner.startswith("(standard) ") else ""
+    return name.rstrip("_") if is_own(owner) or file in hdr.PLUGINS else name
+
+
 VANILLA_LIST = "plugins_vanilla.txt"   # (dump/skyline: there while plugins.txt is Vanilla's; what it left out)
 
 
@@ -683,13 +693,14 @@ def write_list(tree, log=print, vanilla=False):
     # they change stages (stage-alts' forms), and online the other player's game would not have them
     hdr_on = all(t.load()["mods"].get(m, {}).get("enabled") for m in mods.HDR_FOLDERS[:3])
     stage = {"stage_alts", "stage_config"} if keep and not hdr and not hdr_on else set()
-    names = [r[0] for r in rows if (not hdr or r[0] in allowed or r[1] in keep) and r[0] not in stage]
+    shipped = {r[0]: shipped_name(r[0], r[1]) for r in rows}
+    names = [r[0] for r in rows if (not hdr or r[0] in allowed or shipped[r[0]] in allowed or r[1] in keep) and shipped[r[0]] not in stage]
     left = [r[0] for r in rows if r[0] in names and not is_own(r[1])] if vanilla else []
     if vanilla:
         names = [n for n in names if n not in left]
         if left:
             log("Vanilla: plugins that aren't OpenSmash's own left out: " + ", ".join(left))
-    if stage & {r[0] for r in rows}:
+    if stage & set(shipped.values()):
         log("Play: HDR's stage plugins left out (they run in HDR mode, or with HDR switched on)")
     if hdr and len(names) < len(rows):
         log("HDR mode: plugins HDR doesn't ship with left out: " + ", ".join(r[0] for r in rows if r[0] not in names)
