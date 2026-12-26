@@ -35,6 +35,7 @@ HLE(_ZN2nn2oe25TryPopNotificationMessageEPj) { c->x[0] = 0; }       /* no messag
  * auto or missing: the system's), else the system's display language - Windows' user interface
  * language (not its regional format), or LANG / LC_ALL elsewhere. Asked once; logged once. */
 static u64 desired_code;
+static const char *desired_name;      /* desired_code, as the text it is */
 static const char *chosen_language;   /* the pick when SSBU_LANGUAGE or display.ini named a language the game has */
 static BOOL CALLBACK find_language(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
@@ -65,6 +66,7 @@ static BOOL CALLBACK find_language(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     fprintf(stderr, "[env] the game's language: %s (from %s, \"%s\")\n", pick, from, name);
     if (chosen && language_known(name)) chosen_language = pick;   /* (a typo is not a choice: the save keeps its own) */
     desired_code = v;
+    desired_name = pick;
     return TRUE;
 }
 /* (asked by the game's thread and by the save's reader: worked out once, InitOnce) */
@@ -80,6 +82,12 @@ int save_language_wanted(const char **code) {
     desired_language();
     if (code) *code = chosen_language;
     return chosen_language ? language_save_value(chosen_language) : -1;
+}
+/* (hle_fs.c) The text language a save the game makes now will hold: that of the language the game is given. */
+int save_language_new(const char **code) {
+    desired_language();
+    *code = desired_name;
+    return language_save_value(desired_name);
 }
 HLE(_ZN2nn2oe18GetDesiredLanguageEv) { c->x[0] = desired_language(); }   /* a LanguageCode, by value */
 HLE(_ZN2nn2oe25GetProgramTotalActiveTimeEv) { c->x[0] = rt_now_ns(); }

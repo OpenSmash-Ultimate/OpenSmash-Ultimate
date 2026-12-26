@@ -90,6 +90,9 @@ void rt_fatal(const char *fmt, ...) {
 }
 void account_save_id(u64 uid[2]) { (void)uid; }
 int save_language_wanted(const char **code) { if (code) *code = NULL; return -1; }   /* (hle_env.c: no language chosen) */
+int save_language_new(const char **code) { *code = "it"; return 5; }   /* (hle_env.c: the game is given Italian) */
+static const char *caller = "main+0x10";   /* (host.c: the module a call comes from) */
+const char *rt_describe(u64 at, char *buf, size_t n) { (void)at; snprintf(buf, n, "%s", caller); return buf; }
 
 static int failures, checks;
 static int is(const char *text, const char *want) { return text && !strcmp(text, want); }   /* (NULL: not there) */
@@ -207,6 +210,53 @@ static void check_arc(void) {
     unmount("arc");
     CHECK(arc_unmounted == 1 && t_open(path, OPEN_READ, &h) == R_NOT_MOUNTED, "arc: unmount deletes the guest filesystem");
 }
+/* ARCropolis asks for the text language in a save that is not there yet: told the new save's; nobody else is, and nothing is written. */
+static int asked_language(void) {   /* as ARCropolis reads it; -1: no save */
+    const char *path = "save:/save_data/system_data.bin";
+    u64 h = 0, size = 0, got = 0;
+    u8 b = 0xEE;
+    int type = t_type(path), r = (int)t_open(path, OPEN_READ, &h);
+    CHECK((type == FILE_ENTRY) == !r, "the entry's type and the opening agree (%d, %d)", type, r);
+    if (r) return -1;
+    call(hle__ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE, G(&size), h, 0, 0, 0);
+    CHECK(size == LANGUAGE_SAVE_FILE_SIZE, "a system save's size (%llu)", (unsigned long long)size);
+    CHECK(!call(hle__ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm, G(&got), h, LANGUAGE_SAVE_OFFSET, G(&b), 1) && got == 1, "one byte read");
+    u8 around[4] = {9, 9, 9, 9};
+    CHECK(!call(hle__ZN2nn2fs8ReadFileENS0_10FileHandleElPvm, h, LANGUAGE_SAVE_OFFSET - 2, G(around), 4, 0) && around[2] == b, "the same byte in a longer read");
+    CHECK(call(hle__ZN2nn2fs8ReadFileENS0_10FileHandleElPvm, h, LANGUAGE_SAVE_FILE_SIZE - 1, G(around), 2, 0) == R_OUT_OF_RANGE, "no read past the end");
+    t_close(h);
+    return b;
+}
+static void switch_new_save_language(const char *v) {
+#ifdef _WIN32
+    _putenv_s("SSBU_ARC_NEW_SAVE_LANGUAGE", v);
+#else
+    setenv("SSBU_ARC_NEW_SAVE_LANGUAGE", v, 1);
+#endif
+}
+static void check_new_save_language(void) {
+    const char *path = "save:/save_data/system_data.bin";
+    u64 h = 0;
+    CHECK(!mount_save(), "a new save mounted");
+    CHECK(asked_language() == -1, "the game finds no save");
+    caller = "smashline+0x10";
+    CHECK(asked_language() == -1, "another plugin finds no save");
+    caller = "arcropolis+0x16eeb8";
+    CHECK(asked_language() == 5, "ARCropolis is told the new save's language");
+    CHECK(t_type("save:/save_data/game_data.bin") == -1 && t_type("save:/save_data") == -1, "and of nothing else in the save");
+    CHECK(t_open(path, OPEN_READ | OPEN_WRITE, &h) == R_PATH_NOT_FOUND, "not opened for writing");
+    switch_new_save_language("0");
+    CHECK(asked_language() == -1, "SSBU_ARC_NEW_SAVE_LANGUAGE=0: no save, as before");
+    switch_new_save_language("1");
+    CHECK(!t_mkdir("save:/save_data") && !t_write(path, 0, "there", 1, NULL), "the game makes its save");
+    CHECK(is(t_read(path), "there"), "a save that is there is read as it is");
+    CHECK(!commit("save"), "committed");
+    CHECK(is(t_read(path), "there"), "and after the commit");
+    CHECK(!t_delete(path) && !t_rmdir("save:/save_data") && !commit("save"), "cleaned up");
+    unmount("save");
+    caller = "main+0x10";
+}
+
 /* A folder's listing, sorted: "a.bin:8 d1/ ..." */
 static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static const char *t_list(const char *path, int mode) {
@@ -373,6 +423,7 @@ static void checks_all(DWORD live_pid) {
     CHECK(call(hle__ZN2nn2fs8MountRomEPKcPvm, G("rom"), 0, 0, 0, 0) == 0, "MountRom");
     CHECK(t_type("rom:/hello.txt") == 1 && t_read("rom:/hello.txt") && is(t_read("rom:/hello.txt"), "hello"), "a RomFS file");
     check_arc();
+    check_new_save_language();
     CHECK(t_open("rom:/hello.txt", OPEN_WRITE, &h) == R_UNSUPPORTED, "the RomFS opened for writing");
     CHECK(commit("rom") == 0, "Commit of the RomFS");
     {   /* rollback (SSBU_RB): a handle open at a savestate's mark and closed since is seen; one opened and closed after it is not */

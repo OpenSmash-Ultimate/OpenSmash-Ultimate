@@ -614,6 +614,7 @@ typedef struct Handle {
     HANDLE host;              /* host file */
     char texture_path[600];
     int system_save;          /* the game's system save (system_data.bin): its text language is the chosen one */
+    int new_save_language;    /* no file: ARCropolis' question before there is a save (new_save_language), the answer + 1 */
     u64 offset, size;         /* rom file: data offset in the RomFS image and length */
     u64 accessor;             /* arc file: guest nn-fuse IFile */
     char **names; u8 *types; u64 *sizes; i64 count, next;   /* directory listing */
@@ -1616,6 +1617,26 @@ static u32 save_open(struct Mount *m, const char *rest, Handle *h) {
     return h->host == INVALID_HANDLE_VALUE ? R_PATH_NOT_FOUND : 0;
 }
 
+/* ARCropolis takes the game's region from the text language in the save, and US English when there is no save. The game makes
+ * its save in the language it is given (GetDesiredLanguage), so at the first start in any other one ARCropolis had made room
+ * for the mods' files in the wrong region: HDR's title screen was cut at the size of the game's own and the game crashed
+ * there (0.6.2: 11 reports, none of them in US English; hidden test starts, which always have a new save), and a mod's
+ * file for one region (+eu_it) was left out. Asked for that file with no save there, it is told the language the new save
+ * will have, as it reads at every later start. Only it: the game and every other caller still find no save.
+ * SSBU_ARC_NEW_SAVE_LANGUAGE (on unless 0). The save's text language, or -1. */
+int save_language_new(const char **code);   /* (hle_env.c) */
+static int new_save_language(Cpu *c, const char *rest) {
+    char from[128];
+    if (!language_asked_by_arcropolis(rt_describe(c->x[30], from, sizeof from), rest)) return -1;
+    const char *e = getenv("SSBU_ARC_NEW_SAVE_LANGUAGE"), *code;
+    if (e && *e == '0') return -1;
+    int v = save_language_new(&code);
+    static volatile LONG logged;
+    if (!InterlockedExchange(&logged, 1))
+        fprintf(stderr, "[fs] no save yet: ARCropolis is told the language the new one will have: %d (%s)\n", v, code);
+    return v;
+}
+
 static u32 save_create(struct Mount *m, const char *rest, i64 size, int dir) {
     char rel[512], path[1024];
     u32 r = save_rel(m, rest, rel, sizeof rel);
@@ -1807,6 +1828,7 @@ HLE(_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc) {
         u32 r = save_rel(m, rest, rel, sizeof rel);
         int type = r ? 0 : view(m, rel, path, sizeof path);
         LeaveCriticalSection(&jlock);
+        if (!r && !type && new_save_language(c, rest) >= 0) type = 1;
         if (r || !type) { c->x[0] = r ? r : R_PATH_NOT_FOUND; return; }
         st32(c->x[0], type == 2 ? DIR_ENTRY : FILE_ENTRY);
     } else {
@@ -1853,8 +1875,13 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         h.system_save = !(mode & OPEN_WRITE) && !_stricmp(leaf, "system_data.bin");
         EnterCriticalSection(&jlock);   /* (held until the handle is in the table: Commit looks for writers there) */
         u32 r = save_open(m, rest, &h);
+        if (r == R_PATH_NOT_FOUND && !h.host && h.system_save) {   /* (not there: save_open did not come to opening it) */
+            h.new_save_language = new_save_language(c, rest) + 1;
+            h.size = LANGUAGE_SAVE_FILE_SIZE;
+            if (h.new_save_language) r = 0;
+        }
         u64 v = r ? 0 : new_handle(h);
-        if (!r && !v) { CloseHandle(h.host); r = R_TOO_MANY_HANDLES; }
+        if (!r && !v) { if (h.host) CloseHandle(h.host); r = R_TOO_MANY_HANDLES; }
         LeaveCriticalSection(&jlock);
         if (r) { c->x[0] = r; return; }
         st64(c->x[0], v);
@@ -1913,6 +1940,13 @@ static u64 read_at(Handle *h, i64 offset, void *buf, u64 size) {
     if (offset < 0 || (u64)offset > total) return ~0ull;
     if (size > total - (u64)offset) size = total - (u64)offset;
     if (!size) return 0;
+    if (h->new_save_language) {
+        rb_guest_writing(buf, size);
+        memset(buf, 0, size);
+        if ((u64)offset <= LANGUAGE_SAVE_OFFSET && LANGUAGE_SAVE_OFFSET - (u64)offset < size)
+            ((u8 *)buf)[LANGUAGE_SAVE_OFFSET - (u64)offset] = (u8)(h->new_save_language - 1);
+        return size;
+    }
     int ok = h->host ? pread_all(h->host, (u64)offset, buf, size) : rom_read(h->offset + (u64)offset, buf, size);
     if (ok && h->system_save) system_save_language(total, offset, buf, size);
     /* Costume inference reads headers, not pixels: only a full load needs a snapshot. */

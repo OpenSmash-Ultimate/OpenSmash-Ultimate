@@ -59,6 +59,14 @@ static inline int language_save_value(const char *code) {
     return -1;
 }
 
+/* Whether a call is ARCropolis' question for the save's text language: `from` is the caller as rt_describe writes it, `rest`
+ * the path behind "save:". (A second copy of a plugin is loaded as <name>_.) */
+static inline int language_asked_by_arcropolis(const char *from, const char *rest) {
+    if (strncmp(from, "arcropolis", 10) || strcmp(rest, "/save_data/system_data.bin")) return 0;
+    for (from += 10; *from == '_'; from++) {}
+    return *from == '+';
+}
+
 /* Whether a name is a language the game has (language_pick's en-US is then not its fallback). */
 static inline int language_known(const char *name) {
     static const char *const HAS[] = {"ja", "en", "fr", "de", "it", "es", "zh", "ko", "nl", "ru"};
