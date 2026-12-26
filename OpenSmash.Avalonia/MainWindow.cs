@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window
         };
         Closed+=(_,_)=>{_closed=true;CommunityStop();Surface.CancelChangePrompt();_shaderCancel?.Cancel();};
         if(enableBackgroundActions)Activated+=(_,_)=>{if(_opened)_=CheckExternalChanges();};
+        Activated+=(_,_)=>Surface.ReloadSettingsIfChanged();   // (the game's Esc menu or an editor changed the settings files: SettingsDefinitions.cs)
         string? root=null;int at=Array.IndexOf(args,"--project");if(at>=0&&at+1<args.Length)root=args[at+1];
         try
         {
@@ -155,7 +156,7 @@ public sealed partial class MainWindow : Window
                 case "bootstrap:download":await DownloadProject();break;
                 case "bootstrap:cancel":_bootstrapCancel?.Cancel();break;
                 case "play":await Play();break;
-                case "hostjoin":await HostJoin();break;
+                case "hostjoin:vanilla":case "hostjoin:mods":await HostJoin(withMods:id=="hostjoin:mods");break;   // (the Play cards' PRIVATE ROOM)
                 case "settings:shaders":await CompileShaders("medium");break;
                 case "settings:game":Surface.Navigate("setup");break;   // the build re-reads the game folder's DLC; finished steps are skipped
                 case "shaders:cancel":_shaderCancel?.Cancel();break;
@@ -174,6 +175,8 @@ public sealed partial class MainWindow : Window
                 case "act:browse":Surface.Navigate("mods_browser");Surface.EnsureMarketplace();break;
                 case "act:check":await CheckMods();break;
                 case "act:share":Surface.ShowSharePrompt();break;
+                case "mods:copycode":await CopyModCode();break;
+                case "mods:pastecode":await PasteModCode();break;
                 case "mods:export":await ShareModList(true);break;
                 case "mods:import":await ShareModList(false);break;
                 case "mods:update":foreach(var update in Surface.ModUpdates)await ModCommand("install",[update.gb,update.file]);break;
@@ -190,6 +193,7 @@ public sealed partial class MainWindow : Window
                     string rebuild=await Surface.ShowRebuildPrompt();
                     if(rebuild is "build" or "refresh")await ModCommand(rebuild);break;
                 case "settings:remap":Surface.Navigate("remap");break;   // the remap page (Visuals/RemapArtwork.cs)
+                case "settings:sticks":Surface.Navigate("sticks");break;   // the sticks page (Visuals/StickArtwork.cs)
                 case "settings:pads":
                     string pads=RequireProject().ConfigFile("controllers.ini");if(!File.Exists(pads))File.WriteAllText(pads,"[general]\nkeyboard_player = 1\nbackground = 1\n");Commands.OpenPath(pads);break;
                 case "update:check":await CheckUpdates();break;
@@ -253,6 +257,7 @@ public sealed partial class MainWindow : Window
         if(Surface.RoomGameRunning){Surface.Navigate("rooms");return;}   // rooms: the room session owns the game
         var p=RequireProject();if(!p.IsBuilt||Surface.GameRunning||Surface.IsInstalling||Surface.ModsRunning||Surface.OperationRunning)return;
         if(_playPreflight||_checkingChanges||Surface.HasPrompt)return;
+        if(Surface.RoomMode){Surface.PlayRoom();return;}   // (Online mode's Yuzu room: the room page connects and starts the game, RoomsArtwork.cs)
         _playPreflight=true;
         try
         {

@@ -202,7 +202,7 @@ class FolderTests(ConfigTestCase):
     def test_defaults_written_in_the_folder(self):
         r = self.run_test('load')
         self.assertIn('path: ' + self.config('controllers.ini'), r.stdout)
-        self.assertIn('keyboard_player=1 background=1 rumble=1', r.stdout)
+        self.assertIn('keyboard_player=0 background=1 rumble=1', r.stdout)
         text = (self.top / 'config' / 'controllers.ini').read_text()
         self.assertTrue(text.startswith('; controllers.ini: how pads become players.'), text[:80])
         self.assertFalse((self.top / 'controllers.ini').exists())
@@ -421,7 +421,7 @@ class ControllersTests(ConfigTestCase):
         """[keyboard]: this file's keys, the default file's (today's keys: nothing differs), and ssbu-recomp's
         [keyboard] carried over by the conversion (STICK_L as LSTICK; its movement kept as written)."""
         write(self.top / 'c.ini', b'[keyboard]\nA = Space, J\nLSTICK_LEFT = A\nLSTICK_RIGHT = d\nL = none\nUP = Num8\n')
-        self.assertEqual(self.dump(self.top / 'c.ini'), 'keyboard_player=1 background=1 rumble=1\nkey A = Space, J\nkey L = none\n'
+        self.assertEqual(self.dump(self.top / 'c.ini'), 'keyboard_player=0 background=1 rumble=1\nkey A = Space, J\nkey L = none\n'
                          'key UP = Num8\nkey LSTICK_LEFT = A\nkey LSTICK_RIGHT = D\n'
                          '[device default] layout=-1 style=-1 deadzone=-1 rumble=-1 trigger_threshold=-1\n')
         r = self.run_test('load')   # (the default file written: its [keyboard] is today's keys)

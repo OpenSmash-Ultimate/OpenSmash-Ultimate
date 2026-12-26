@@ -1,0 +1,182 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+        xmlns:c="using:OpenSmash.Launcher2.Controls"
+        xmlns:s="using:OpenSmash.Launcher2.Services"
+        x:Class="OpenSmash.Launcher2.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="OpenSmash"
+        Width="1440" Height="810" MinWidth="1000" MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BackgroundBrush}"
+        Foreground="{DynamicResource TextBrush}"
+        FontFamily="{DynamicResource BodyFont}">
+
+  <Panel x:Name="Root">
+    <Grid RowDefinitions="Auto,*">
+
+      <!-- ======================== top bar: brand, pages, account, window buttons. Dragging it moves the window. -->
+      <!-- (a container: Styles/Controls.axaml's ContainerQuery "topbar" drops the account name and "-ULTIMATE" when the
+           window is narrow, like a CSS @container query) -->
+      <Border x:Name="TitleBar" Grid.Row="0" Height="{DynamicResource HeaderHeight}" Background="Transparent"
+              BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1"
+              Container.Name="topbar" Container.Sizing="Width">
+        <!-- brand | the pages, centered in what is left | account and window buttons: the three never overlap -->
+        <Grid ColumnDefinitions="Auto,*,Auto">
+
+          <StackPanel Classes="brand" Orientation="Horizontal" Spacing="12" Margin="40,0,24,0" VerticalAlignment="Center">
+            <Image Source="{DynamicResource EmblemImage}" Width="36" Height="36" />
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Classes="wordmark" Text="OPENSMASH" />
+              <TextBlock Classes="wordmark dim brand-suffix" Text="-ULTIMATE" />
+            </StackPanel>
+          </StackPanel>
+
+          <ListBox Grid.Column="1" Classes="topnav" ItemsSource="{Binding Nav}" SelectedItem="{Binding SelectedNav}"
+                   HorizontalAlignment="Center" ClipToBounds="True"
+                   ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:NavItemViewModel">
+                <Grid RowDefinitions="*,Auto" Height="{DynamicResource HeaderHeight}">
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <c:Icon Classes="nav-icon" Filled="True" Data="{Binding Icon}" Width="19" Height="19" Margin="0,0,3,0" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding Title}" FontSize="{DynamicResource NavSize}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Top" Margin="0,4,0,0" IsVisible="{Binding HasDot}" />
+                  </StackPanel>
+                  <Border Grid.Row="1" Classes="underline" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+
+          <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <!-- (the theme: the launcher's colors, a palette of swatches; the launcher's look, not a setting of the game) -->
+            <Button Classes="chrome theme" Margin="0,0,10,0" VerticalAlignment="Center" ToolTip.Tip="{Binding ThemeTitle}"
+                    IsVisible="{Binding HasThemes}">
+              <c:Icon Data="{x:Static c:Icons.Palette}" Width="22" Height="22" />
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedRight">
+                  <StackPanel Spacing="12" Margin="6">
+                    <TextBlock Classes="label" Text="{Binding ThemeTitle}" />
+                    <ItemsControl ItemsSource="{Binding Themes}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><UniformGrid Columns="4" /></ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ThemeChoiceViewModel">
+                          <Button Classes="theme-swatch" Classes.on="{Binding IsCurrent}" Command="{Binding ChooseCommand}" ToolTip.Tip="{Binding Name}">
+                            <StackPanel Spacing="6" HorizontalAlignment="Center">
+                              <Border Classes="swatch" Background="{Binding Background}" HorizontalAlignment="Center">
+                                <Ellipse Width="18" Height="18" Fill="{Binding Accent}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                              </Border>
+                              <TextBlock Text="{Binding Name}" FontSize="12" HorizontalAlignment="Center" TextAlignment="Center"
+                                         TextWrapping="Wrap" MaxWidth="84" />
+                            </StackPanel>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <!-- (the OpenSmash account: sign in in the browser, or sign out; ViewModels/MainWindowViewModel.cs) -->
+            <Button Classes="account" Margin="0,0,12,0" VerticalAlignment="Center" Command="{Binding AccountCommand}"
+                    ToolTip.Tip="{Binding AccountTip}">
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <Border Classes="avatar">
+                  <TextBlock Text="{Binding AccountInitial}" FontWeight="Bold" FontSize="17"
+                             Foreground="{DynamicResource AccentForegroundBrush}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Classes="account-name" Text="{Binding AccountName}" FontSize="18" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <StackPanel Orientation="Horizontal" IsVisible="{Binding CustomChrome}" Margin="0,0,12,0" Spacing="2">
+              <Rectangle Width="1" Height="30" Fill="{DynamicResource LineStrongBrush}" Margin="0,0,10,0" />
+              <Button Classes="chrome" Click="Minimize_Click" ToolTip.Tip="Minimize">
+                <c:Icon Data="{x:Static c:Icons.Minimize}" Width="20" Height="20" />
+              </Button>
+              <Button Classes="chrome" Click="Maximize_Click" ToolTip.Tip="Maximize">
+                <c:Icon x:Name="MaximizeIcon" Data="{x:Static c:Icons.Maximize}" Width="18" Height="18" />
+              </Button>
+              <Button Classes="chrome close" Click="Close_Click" ToolTip.Tip="Close">
+                <c:Icon Data="{x:Static c:Icons.Close}" Width="20" Height="20" />
+              </Button>
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- ======================== the page (its view is found by name: ViewLocator.cs). A container, so a page's
+           styles can follow the space it has (ContainerQuery "page" in Styles/Controls.axaml). -->
+      <!-- the pages: each made when first chosen and kept, the others hidden (NavItemViewModel.ShownPage). Each is a "page"
+           container of its own: a container's size queries are one list of every control under it, and a long one makes
+           each control taken out (a mod row scrolled away) slow. -->
+      <ItemsControl Grid.Row="1" ItemsSource="{Binding Nav}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><Panel /></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:NavItemViewModel">
+            <ContentControl Content="{Binding ShownPage}" IsVisible="{Binding IsCurrent}" Container.Name="page" Container.Sizing="WidthAndHeight" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </Grid>
+
+    <!-- ======================== background work, whichever page is open (Services/Jobs.cs) -->
+    <ItemsControl ItemsSource="{Binding Jobs.All}" Width="400" Margin="28"
+                  HorizontalAlignment="Right" VerticalAlignment="Bottom">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="s:Job">
+          <Border Classes="card" Classes.failed="{Binding HasFailed}">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto">
+              <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="12,0,0,0">
+                <Button Classes="link" Command="{Binding CancelCommand}" IsVisible="{Binding CanCancel}">
+                  <TextBlock Text="{Binding StopText}" />
+                </Button>
+                <Button Classes="chrome small" Command="{Binding DismissCommand}" IsVisible="{Binding !IsRunning}">
+                  <c:Icon Data="{x:Static c:Icons.Close}" Width="14" Height="14" />
+                </Button>
+              </StackPanel>
+              <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="help" Text="{Binding Detail}" Margin="0,4,0,0" />
+              <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Margin="0,12,0,0" Minimum="0" Maximum="100"
+                           Value="{Binding Percent}" IsIndeterminate="{Binding IsIndeterminate}" IsVisible="{Binding IsRunning}" />
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <!-- ======================== a question over the whole window (Services/Dialogs.cs) -->
+    <Panel Classes="scrim" IsVisible="{Binding Dialogs.Current, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <ContentControl Content="{Binding Dialogs.Current}" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <ContentControl.ContentTemplate>
+          <DataTemplate x:DataType="s:Dialog">
+            <Border Classes="dialog">
+              <StackPanel Spacing="14">
+                <TextBlock Classes="page-title" Text="{Binding Title}" TextWrapping="Wrap" />
+                <TextBlock Classes="help" FontSize="16" Text="{Binding Message}" TextWrapping="Wrap" />
+                <CheckBox IsVisible="{Binding HasCheck}" IsChecked="{Binding IsChecked}" Content="{Binding CheckText}" FontSize="16" />
+                <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" Margin="0,14,0,0">
+                  <Button Classes="secondary" Command="{Binding CancelCommand}" Content="{Binding CancelText}" IsVisible="{Binding HasCancel}" />
+                  <Button Classes="secondary" Command="{Binding OtherCommand}" Content="{Binding OtherText}" IsVisible="{Binding HasOther}" />
+                  <Button Classes="secondary confirm" Classes.danger="{Binding IsDanger}" Command="{Binding ConfirmCommand}"
+                          Content="{Binding ConfirmText}" IsDefault="True" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ContentControl.ContentTemplate>
+      </ContentControl>
+    </Panel>
+  </Panel>
+</Window>

@@ -1,0 +1,427 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             xmlns:c="using:OpenSmash.Launcher2.Controls"
+             x:Class="OpenSmash.Launcher2.Views.PlayView"
+             x:DataType="vm:PlayViewModel">
+  <UserControl.DataTemplates>
+    <!-- a leaderboard row: rank, fighters, name#tag, tier, rating -->
+    <DataTemplate DataType="vm:LeaderboardRowViewModel">
+      <Border Classes="board-row" Classes.me="{Binding IsMe}">
+        <Grid ColumnDefinitions="40,Auto,*,Auto" ColumnSpacing="10">
+          <TextBlock Text="{Binding Rank}" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          <ItemsControl Grid.Column="1" ItemsSource="{Binding Fighters}" VerticalAlignment="Center" Width="74">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="2" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:FighterIconViewModel">
+                <Panel Width="22" Height="22" ToolTip.Tip="{Binding Name}">
+                  <Ellipse Fill="{DynamicResource SurfaceRaisedBrush}" IsVisible="{Binding !HasImage}" />
+                  <Image Source="{Binding Image}" IsVisible="{Binding HasImage}" />
+                </Panel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="1">
+            <TextBlock TextTrimming="CharacterEllipsis">
+              <Run Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
+              <Run Text="{Binding Tag}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+            </TextBlock>
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Ellipse Width="8" Height="8" Fill="{Binding TierBrush}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding Tier}" FontSize="12" Foreground="{Binding TierBrush}" />
+            </StackPanel>
+          </StackPanel>
+          <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="1">
+            <TextBlock Text="{Binding Rating}" FontWeight="Bold" FontSize="15" HorizontalAlignment="Right" />
+            <TextBlock Text="{Binding Record}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" />
+          </StackPanel>
+        </Grid>
+      </Border>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+
+  <UserControl.Styles>
+    <!-- each tab's icon in its own mode's color; the chosen tab's in the words' color -->
+    <Style Selector="ListBox.modes > ListBoxItem c|Icon.mode-icon" x:DataType="vm:PlayModeViewModel">
+      <Setter Property="Foreground" Value="{Binding AccentBrush}" />
+    </Style>
+    <Style Selector="ListBox.modes > ListBoxItem:selected c|Icon.mode-icon">
+      <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+    </Style>
+  </UserControl.Styles>
+
+  <Panel>
+    <!-- (a shade on the left in the theme's background color, so the text reads over the art: ThemeService.cs) -->
+    <Border IsHitTestVisible="False" Background="{DynamicResource PageShadeBrush}" />
+    <!-- the background art: fighters as silhouettes in the mode's color (Controls/FighterStage.cs, Services/FighterArt.cs),
+         over the shade, as bright as the reference has them; kept clear of the board and dim behind the words
+         (PlayView.axaml.cs) -->
+    <c:FighterStage x:Name="Stage" Accent="{Binding SelectedMode.Accent}" Figures="{Binding StageFigures}"
+                    Backdrop="{Binding StageBackdrop}" Ground="{DynamicResource BackgroundColor}" IsPaused="{Binding IsGameRunning}" />
+
+    <Grid RowDefinitions="Auto,*,Auto">
+      <!-- the modes -->
+      <!-- how busy the official servers are, where the start plays (OnlineStatus), at the right of the modes -->
+      <ListBox Classes="modes" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" HorizontalAlignment="Left"
+               Margin="42,22,42,0">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:PlayModeViewModel">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <c:Icon Classes="mode-icon" Filled="True" Data="{Binding Icon}" Width="24" Height="24" />
+              <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <Grid Grid.Row="1" Margin="72,0,52,24" ColumnDefinitions="*,Auto">
+
+        <!-- ======================== the chosen mode: its name, what it is, and its buttons -->
+        <StackPanel x:Name="Hero" VerticalAlignment="Center" MaxWidth="900" HorizontalAlignment="Left" Margin="0,0,0,24">
+          <StackPanel.IsVisible>
+            <MultiBinding Converter="{x:Static BoolConverters.And}">
+              <Binding Path="!IsPrivateOpen" />
+              <Binding Path="!IsRoomOpen" />
+            </MultiBinding>
+          </StackPanel.IsVisible>
+          <!-- (a long name, HEWDRAW REMIX, goes onto two lines rather than being cut off) -->
+          <!-- (under it, a hard shadow in the mode's color, as the game's own menus set their words) -->
+          <TextBlock Classes="display hero slant" Text="{Binding Heading}" TextWrapping="Wrap">
+            <TextBlock.Effect>
+              <DropShadowEffect OffsetX="5" OffsetY="5" BlurRadius="0" Opacity="1" Color="{DynamicResource AccentColor}" />
+            </TextBlock.Effect>
+          </TextBlock>
+          <TextBlock Text="{Binding Description}" FontSize="22" FontStyle="Italic" FontWeight="Medium" Margin="0,4,0,0"
+                     TextWrapping="Wrap" MaxWidth="600" HorizontalAlignment="Left" />
+          <!-- the facts, as chips: the mods on, the online mode, Ranked's tier, rating and rank -->
+          <ItemsControl ItemsSource="{Binding Chips}" IsVisible="{Binding HasChips}" Margin="0,16,0,0">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:HeroChip">
+                <Border Classes="hero-chip" Classes.muted="{Binding Muted}">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <c:Icon Data="{Binding Icon}" Width="15" Height="15" VerticalAlignment="Center" IsVisible="{Binding HasIcon}"
+                            Foreground="{DynamicResource AccentBrush}" />
+                    <Ellipse Width="9" Height="9" Fill="{Binding Dot}" VerticalAlignment="Center" IsVisible="{Binding HasDot}" />
+                    <TextBlock Text="{Binding Text}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Classes="help" Text="{Binding Detail}" FontSize="16" Margin="0,12,0,0" MaxWidth="680" HorizontalAlignment="Left"
+                     IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <!-- where it plays when it is not the official servers (a Yuzu room, a server of one's own, offline), and Change -->
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,10,0,0" IsVisible="{Binding HasOnlineLine}">
+            <TextBlock Classes="help" FontSize="16" Text="{Binding OnlineLine}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="600" />
+            <Button Classes="link" FontSize="15" Command="{Binding ChangeOnlineCommand}" VerticalAlignment="Center"
+                    IsVisible="{Binding ShowsChange}">
+              <TextBlock Text="{Binding ChangeText}" Foreground="{DynamicResource AccentBrush}" />
+            </Button>
+          </StackPanel>
+
+          <!-- the options, as pills over the buttons: the server (Auto or a region, with pings: OpenSmash.Core ServerRegion),
+               Modded's preset, and the way to the Mods page -->
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,26,0,0" IsVisible="{Binding HasOptions}">
+            <Button x:Name="ServerPicker" Classes="hero-pill" IsVisible="{Binding HasServerPicker}" ToolTip.Tip="{Binding ServerTip}">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <StackPanel Classes="bars" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                  <Rectangle Height="5" Classes.on="{Binding CurrentServer.Bar1, FallbackValue=False}" />
+                  <Rectangle Height="8" Classes.on="{Binding CurrentServer.Bar2, FallbackValue=False}" />
+                  <Rectangle Height="11" Classes.on="{Binding CurrentServer.Bar3, FallbackValue=False}" />
+                  <Rectangle Height="14" Classes.on="{Binding CurrentServer.Bar4, FallbackValue=False}" />
+                </StackPanel>
+                <TextBlock Classes="pill-label" Text="{Binding ServerLabel}" />
+                <TextBlock VerticalAlignment="Center">
+                  <Run Text="{Binding CurrentServer.Label, FallbackValue=''}" FontWeight="SemiBold" />
+                  <Run Text="{Binding CurrentServer.DotMs, FallbackValue=''}" Foreground="{DynamicResource TextMutedBrush}" />
+                </TextBlock>
+                <c:Icon Data="{x:Static c:Icons.ChevronDown}" Width="14" Height="14" VerticalAlignment="Center" />
+              </StackPanel>
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedLeft" Opened="Servers_Opened">
+                  <StackPanel Spacing="6" Margin="4" MinWidth="300">
+                    <TextBlock Classes="label" Text="{Binding ServerTitle}" Margin="10,0,0,4" />
+                    <ItemsControl ItemsSource="{Binding Servers}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ServerChoiceViewModel">
+                          <Button Classes="server-choice" Classes.on="{Binding IsCurrent}" Command="{Binding ChooseCommand}" Click="ServerChoice_Click">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                              <StackPanel Classes="bars" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                <Rectangle Height="5" Classes.on="{Binding Bar1}" />
+                                <Rectangle Height="8" Classes.on="{Binding Bar2}" />
+                                <Rectangle Height="11" Classes.on="{Binding Bar3}" />
+                                <Rectangle Height="14" Classes.on="{Binding Bar4}" />
+                              </StackPanel>
+                              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Note}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                           IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                              </StackPanel>
+                              <TextBlock Grid.Column="2" Text="{Binding MsText}" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                              <Panel Grid.Column="3" Width="16" VerticalAlignment="Center">
+                                <c:Icon Data="{x:Static c:Icons.Check}" Width="16" Height="16" Foreground="{DynamicResource AccentBrush}"
+                                        IsVisible="{Binding IsCurrent}" />
+                              </Panel>
+                            </Grid>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <Button x:Name="PresetPicker" Classes="hero-pill">
+              <Button.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding Path="IsModded" />
+                  <Binding Path="HasPresets" />
+                </MultiBinding>
+              </Button.IsVisible>
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <c:Icon Data="{x:Static c:Icons.Layers}" Width="16" Height="16" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}" />
+                <TextBlock Classes="pill-label" Text="{Binding PresetFieldLabel}" />
+                <TextBlock Text="{Binding SelectedPreset.Name, FallbackValue=''}" FontWeight="SemiBold" VerticalAlignment="Center"
+                           MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                <c:Icon Data="{x:Static c:Icons.ChevronDown}" Width="14" Height="14" VerticalAlignment="Center" />
+              </StackPanel>
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedLeft">
+                  <StackPanel Spacing="6" Margin="4" MinWidth="280">
+                    <TextBlock Classes="label" Text="{Binding PresetsTitle}" Margin="10,0,0,4" />
+                    <ItemsControl ItemsSource="{Binding PresetOptions}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PresetOptionViewModel">
+                          <Button Classes="server-choice" Classes.on="{Binding IsCurrent}" Command="{Binding ChooseCommand}" Click="PresetChoice_Click">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                              <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="1" Text="{Binding CountText}" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                              <Panel Grid.Column="2" Width="16" VerticalAlignment="Center">
+                                <c:Icon Data="{x:Static c:Icons.Check}" Width="16" Height="16" Foreground="{DynamicResource AccentBrush}"
+                                        IsVisible="{Binding IsCurrent}" />
+                              </Panel>
+                            </Grid>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <!-- (the Mods page: its words as the tip, an icon for the button) -->
+            <Button Classes="hero-pill hero-icon" Command="{Binding ManageModsCommand}" IsVisible="{Binding IsModded}"
+                    ToolTip.Tip="{Binding ManageModsText}">
+              <c:Icon Data="{x:Static c:Icons.Sliders}" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="14" Margin="0,22,0,0">
+            <Button Classes="primary slant" MinWidth="380" Command="{Binding PrimaryCommand}" IsEnabled="{Binding CanPrimary}">
+              <StackPanel Orientation="Horizontal" Spacing="16">
+                <c:Icon Filled="True" Data="{x:Static c:Icons.Play}" Width="24" Height="24" />
+                <TextBlock Text="{Binding PrimaryText}" />
+              </StackPanel>
+            </Button>
+            <Button Classes="hero-alt slant" Command="{Binding OpenPrivateCommand}" IsVisible="{Binding HasPrivate}">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <c:Icon Data="{x:Static c:Icons.Users}" Width="20" Height="20" />
+                <TextBlock Text="{Binding PrivateText}" />
+              </StackPanel>
+            </Button>
+            <Button Classes="hero-alt slant" Command="{Binding SecondaryCommand}" IsVisible="{Binding HasSecondary}">
+              <TextBlock Text="{Binding SecondaryText}" />
+            </Button>
+          </StackPanel>
+
+          <!-- what this start does with the mods, when the description does not say it (Ranked) -->
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="2,16,0,0" IsVisible="{Binding HasModsNote}">
+            <c:Icon Data="{x:Static c:Icons.ShieldCheck}" Width="20" Height="20" VerticalAlignment="Center" Foreground="{DynamicResource GoodBrush}" />
+            <TextBlock Classes="help" Text="{Binding ModsNote}" FontSize="15" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560" />
+          </StackPanel>
+
+          <!-- (what a start is doing: applying the mods, checking the plugins, starting the game) -->
+          <StackPanel Spacing="8" Margin="2,18,0,0" Width="380" HorizontalAlignment="Left" IsVisible="{Binding IsWorking}">
+            <ProgressBar IsIndeterminate="True" />
+            <TextBlock Classes="help" Text="{Binding Working}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+          </StackPanel>
+
+          <!-- small links: Ranked's Send logs / Details / Cancel / Update, HDR's What is HDR? and Remove HDR -->
+          <StackPanel Orientation="Horizontal" Spacing="22" Margin="2,18,0,0">
+            <ItemsControl ItemsSource="{Binding Links}" IsVisible="{Binding HasLinks}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="22" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:HeroLink">
+                  <Button Classes="link" FontSize="15" CommandParameter="{Binding Id}"
+                          Command="{Binding $parent[UserControl].((vm:PlayViewModel)DataContext).LinkCommand, FallbackValue={x:Null}}">
+                    <TextBlock Text="{Binding Text}" Foreground="{DynamicResource TextMutedBrush}" />
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Button Classes="link" FontSize="15" Command="{Binding ManageCommand}" IsVisible="{Binding HasManage}">
+              <TextBlock Text="{Binding ManageText}" Foreground="{DynamicResource TextMutedBrush}" />
+            </Button>
+          </StackPanel>
+        </StackPanel>
+
+        <!-- ======================== Private room: Host or Join by code (ViewModels/PlayViewModel.cs PrivateRoomViewModel) -->
+        <Border Classes="play-panel" VerticalAlignment="Center" IsVisible="{Binding IsPrivateOpen}">
+          <StackPanel Spacing="14" DataContext="{Binding PrivateRoom}" x:DataType="vm:PrivateRoomViewModel">
+            <TextBlock Classes="display" FontSize="44" Text="{Binding Title}" />
+            <TextBlock Classes="help" FontSize="16" Text="{Binding Intro}" />
+            <TextBlock FontSize="16" FontWeight="SemiBold" Text="{Binding ModeText}" TextWrapping="Wrap" />
+            <UniformGrid Columns="2" Margin="0,6,0,0">
+              <Button Classes="choice" Classes.on="{Binding IsHost}" Command="{Binding HostCommand}" Margin="0,0,6,0">
+                <TextBlock Text="{Binding HostText}" />
+              </Button>
+              <Button Classes="choice" Classes.on="{Binding IsJoin}" Command="{Binding JoinCommand}" Margin="6,0,0,0">
+                <TextBlock Text="{Binding JoinText}" />
+              </Button>
+            </UniformGrid>
+
+            <StackPanel Spacing="8" IsVisible="{Binding IsHost}">
+              <TextBlock FontSize="16" TextWrapping="Wrap" Text="{Binding HostHelp}" />
+              <TextBlock Classes="help" FontSize="15" Foreground="{DynamicResource WarnBrush}" Text="{Binding HostWarning}" />
+            </StackPanel>
+            <StackPanel Spacing="8" IsVisible="{Binding IsJoin}">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox Text="{Binding Code}" PlaceholderText="XXXXX-XXXXX" FontSize="20" Height="48" VerticalContentAlignment="Center"
+                         FontFamily="Consolas, Menlo, monospace" MaxLength="40" />
+                <Button Grid.Column="1" Classes="secondary" MinWidth="0" Margin="10,0,0,0" Height="48"
+                        Command="{Binding PasteCommand}" Content="{Binding PasteText}" />
+              </Grid>
+              <TextBlock Classes="help" FontSize="15" Text="{Binding JoinHelp}" />
+            </StackPanel>
+
+            <TextBlock FontSize="15" TextWrapping="Wrap" Foreground="{DynamicResource BadBrush}" Text="{Binding Error}"
+                       IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Classes="help" FontSize="15" Text="{Binding Working}"
+                       IsVisible="{Binding Working, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+            <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" Margin="0,8,0,0">
+              <Button Classes="secondary" Command="{Binding BackCommand}" Content="{Binding BackText}" />
+              <Button Classes="primary compact" Command="{Binding StartCommand}" Content="{Binding StartText}" IsDefault="True" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- ======================== Yuzu room (Settings > Online): connect, then the game's Local Wireless -->
+        <Border Classes="play-panel" VerticalAlignment="Center" IsVisible="{Binding IsRoomOpen}">
+          <Grid RowDefinitions="Auto,Auto">
+            <StackPanel Spacing="12" DataContext="{Binding Room}" x:DataType="vm:YuzuRoomViewModel">
+              <TextBlock Classes="display" FontSize="44" Text="{Binding Title}" />
+              <TextBlock Classes="help" FontSize="16" Text="{Binding Intro}" />
+              <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                <StackPanel Spacing="2">
+                  <TextBlock FontSize="22" FontWeight="SemiBold" Text="{Binding ServerText}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Classes="help" FontSize="15" Text="{Binding NicknameText}" />
+                </StackPanel>
+                <Button Grid.Column="1" Classes="link" FontSize="15" VerticalAlignment="Center" Command="{Binding OpenSettingsCommand}">
+                  <TextBlock Text="{Binding SettingsText}" />
+                </Button>
+              </Grid>
+              <TextBox Text="{Binding Password}" PasswordChar="•" PlaceholderText="{Binding PasswordHint}" Height="44"
+                       VerticalContentAlignment="Center" FontSize="16" IsEnabled="{Binding CanConnect}" />
+              <TextBlock FontSize="16" TextWrapping="Wrap" Text="{Binding Status}" Classes.bad="{Binding IsError}"
+                         IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock.Styles>
+                  <Style Selector="TextBlock.bad"><Setter Property="Foreground" Value="{DynamicResource BadBrush}" /></Style>
+                </TextBlock.Styles>
+              </TextBlock>
+              <Border Background="{DynamicResource BackgroundBrush}" CornerRadius="{DynamicResource ControlRadius}" Padding="12,8"
+                      MaxHeight="130" IsVisible="{Binding IsBusy}">
+                <ScrollViewer>
+                  <ItemsControl ItemsSource="{Binding Lines}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="x:String">
+                        <TextBlock Text="{Binding}" FontFamily="Consolas, Menlo, monospace" FontSize="12"
+                                   Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Border>
+              <StackPanel Orientation="Horizontal" Spacing="18" Margin="0,4,0,0">
+                <Button Classes="link" FontSize="15" Command="{Binding OpenConnectionLogCommand}"><TextBlock Text="{Binding ConnectionLogText}" /></Button>
+                <Button Classes="link" FontSize="15" Command="{Binding OpenSetupLogCommand}"><TextBlock Text="{Binding SetupLogText}" /></Button>
+              </StackPanel>
+            </StackPanel>
+            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" Margin="0,16,0,0">
+              <Button Classes="secondary" Command="{Binding CloseRoomCommand}" Content="{Binding BackText}" />
+              <Button Classes="secondary" Command="{Binding Room.CheckCommand, FallbackValue={x:Null}}" Content="{Binding Room.CheckText, FallbackValue=''}"
+                      IsEnabled="{Binding Room.CanConnect, FallbackValue=False}" />
+              <Button Classes="primary compact" Command="{Binding Room.ConnectCommand, FallbackValue={x:Null}}"
+                      Content="{Binding Room.ConnectText, FallbackValue=''}" IsEnabled="{Binding Room.CanConnect, FallbackValue=False}" IsDefault="True" />
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!-- ======================== Ranked: SSBU Arena's leaderboard (ViewModels/LeaderboardViewModel.cs) -->
+        <Border x:Name="BoardPanel" Grid.Column="1" Classes="board" IsVisible="{Binding ShowsBoard}">
+          <DockPanel DataContext="{Binding Board}" x:DataType="vm:LeaderboardViewModel">
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+              <TextBlock Classes="section" Text="{Binding Title}" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="link" FontSize="13" Command="{Binding OpenFullCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Text="{Binding FullText}" Foreground="{DynamicResource AccentBrush}" />
+                  <c:Icon Data="{x:Static c:Icons.External}" Width="12" Height="12" Foreground="{DynamicResource AccentBrush}" />
+                </StackPanel>
+              </Button>
+            </Grid>
+            <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding Regions}" Margin="0,0,0,10">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:LeaderboardRegionViewModel">
+                  <Button Classes="region" Classes.on="{Binding IsOn}" Content="{Binding Label}"
+                          Command="{Binding $parent[ItemsControl].((vm:LeaderboardViewModel)DataContext).ChooseRegionCommand, FallbackValue={x:Null}}"
+                          CommandParameter="{Binding}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <!-- the player's own row when they are placed below the ten -->
+            <ContentControl DockPanel.Dock="Bottom" Content="{Binding Me}" IsVisible="{Binding HasMe}" Margin="0,6,0,0" />
+            <TextBlock DockPanel.Dock="Bottom" Classes="help" Text="{Binding Message}" TextWrapping="Wrap" Margin="2,8,0,0"
+                       IsVisible="{Binding HasMessage}" />
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding Rows}" />
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </Grid>
+
+      <!-- ======================== READY · the game's version · the mods on; the play log and the game files check -->
+      <Border Grid.Row="2" Classes="play-strip">
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
+          <Ellipse Classes="ready-dot" Classes.on="{Binding IsReady}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding ReadyText}" FontWeight="Bold" FontSize="14" Margin="10,0,18,0" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="2" Classes="help" FontSize="14" Text="{Binding StatusText}" VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+          <!-- how busy the official servers are (OnlineStatus), or where the game plays instead -->
+          <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="18,0,28,0"
+                      IsVisible="{Binding HasLive}" ToolTip.Tip="{Binding LiveTip}">
+            <Ellipse Classes="ready-dot" Classes.on="{Binding IsLive}" VerticalAlignment="Center" />
+            <TextBlock Classes="help" FontSize="14" Text="{Binding LiveText}" VerticalAlignment="Center" />
+          </StackPanel>
+          <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="22" VerticalAlignment="Center">
+            <Button Classes="link" FontSize="14" Command="{Binding OpenPlayLogCommand}"><TextBlock Text="{Binding PlayLogText}" /></Button>
+            <Button Classes="link" FontSize="14" Command="{Binding ReportCommand}" ToolTip.Tip="{Binding ReportTip}"><TextBlock Text="{Binding ReportText}" /></Button>
+            <Button Classes="link" FontSize="14" Command="{Binding OpenGameFilesCommand}"><TextBlock Text="{Binding GameFilesText}" /></Button>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+  </Panel>
+</UserControl>

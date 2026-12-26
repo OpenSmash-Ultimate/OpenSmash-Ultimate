@@ -237,13 +237,16 @@ try
             mode+": header navigation leaves the minimize button clear");
     }
     // PLAY opens the Play page and starts nothing; the cards start the game.
-    string? asked=null;surface.ActionRequested+=Asked;void Asked(string id){if(id is "play" or "hostjoin" or "community:arena")asked=id;}
+    string? asked=null;surface.ActionRequested+=Asked;void Asked(string id){if(id is "play" or "hostjoin:vanilla" or "hostjoin:mods" or "community:arena")asked=id;}
     surface.Activate("nav:play");
     Check(surface.CurrentView=="play"&&asked==null,"PLAY opens the Play page without starting the game");
     surface.FrozenTime=14;Capture("launcher-play");
     surface.Activate("play:vanilla");Check(asked=="play"&&surface.LaunchMode=="vanilla"&&File.ReadAllText(project.PathIn("build","launch_mode.txt")).Trim()=="vanilla","Play vanilla starts without mods and is remembered");
     asked=null;surface.Activate("play:mods");Check(asked=="play"&&surface.LaunchMode=="mods","Play modded starts with mods");
-    asked=null;surface.Activate("play:hostjoin");Check(asked=="hostjoin","Host / Join card");
+    asked=null;surface.Activate("play:vanilla:room");Check(asked=="hostjoin:vanilla"&&surface.LaunchMode=="mods","VANILLA's Private room asks for a room without mods, Play's choice kept");
+    asked=null;surface.Activate("play:mods:room");Check(asked=="hostjoin:mods","MODDED's Private room asks for a room with mods");
+    surface.PrivatePlay=new();surface.PrivatePlayMods=false;Check(surface.LaunchMode=="vanilla","a VANILLA private room starts without mods");
+    surface.PrivatePlayMods=true;Check(surface.LaunchMode=="mods","a MODDED private room starts with mods");surface.PrivatePlay=null;
     asked=null;surface.ArenaSupported=false;surface.Activate("play:arena");Check(asked==null,"SSBU Arena is not opened on a system without it");
     surface.Navigate("play");surface.FrozenTime=19;Capture("launcher-play-no-arena");
     surface.ArenaSupported=true;surface.Activate("play:arena");Check(asked=="community:arena","SSBU Arena card hands over");
@@ -257,14 +260,30 @@ try
     Check(surface.GetSetting("volume")=="45"&&File.ReadAllText(project.ConfigFile("display.ini")).Contains("volume = 45"),"original settings controls persist game configuration");
     Capture("launcher-settings");
     surface.ShaderActivity(true,"42 of 100 shaders, about a minute left");Capture("launcher-settings-shader-progress");surface.ShaderActivity(false);
-    foreach(var (tab,name) in new[]{(1,"graphics"),(2,"audio"),(3,"online"),(4,"controllers"),(5,"update"),(6,"storage"),(7,"advanced"),(8,"developer")})
+    // (the tabs by name: Game, Display & Graphics, Controls, Online, Manage install's Update and Storage)
+    var tabNames=((Array)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_settingsTabs",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!)
+        .Cast<object>().Select(t=>(string)t.GetType().GetField("Name")!.GetValue(t)!).ToArray();
+    foreach(var (tabName,name) in new[]{("Display & Graphics","graphics"),("Controls","controllers"),("Online","online"),("Update","update"),("Storage","storage")})
     {
-        if(tab==6)surface.SetStorageResult("Synthetic storage fixture: game files stay on this computer.");
+        int tab=Array.IndexOf(tabNames,tabName);if(tab<0)continue;
+        if(tabName=="Storage")surface.SetStorageResult("Synthetic storage fixture: game files stay on this computer.");
+        if(tabName=="Storage")surface.SaveDiskSupported=true;   // (the Windows reference has the row; macOS has none)
         surface.Activate("tab:"+tab);Capture("launcher-settings-"+name);
+        if(tabName!="Storage")continue;
+        string saveDisk=Path.Combine(project.Root,"config",OpenSmash.Core.DiskSpace.SettingFile);
+        surface.Activate("storage:save_disk");
+        Check(File.Exists(saveDisk)&&File.ReadAllText(saveDisk).Trim()=="on"&&surface.SaveDiskOn,"Storage: Save disk space turns on and writes config/save_disk.txt");
+        surface.Activate("storage:save_disk");
+        Check(File.ReadAllText(saveDisk).Trim()=="off"&&!surface.SaveDiskOn,"Storage: Save disk space turns off again");
+        surface.SaveDiskSupported=!OperatingSystem.IsMacOS();
     }
-    surface.Activate("tab:0");surface.Activate("set:0");surface.FrozenTime=16;
-    var hover=(Dictionary<string,float>)surface.GetType().GetField("_hov",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!;hover["set:0"]=1;hover["set:0:dd"]=1;
-    Capture("launcher-settings-dropdown");surface.Activate("set:0");
+    // (the Window dropdown open on Display & Graphics: the settings page's dropdown list, as the original reference)
+    var settingKeys=((Array)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_settings",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!)
+        .Cast<object>().Select(t=>(string)t.GetType().GetField("Key")!.GetValue(t)!).ToArray();
+    string windowRow="set:"+Array.IndexOf(settingKeys,"window");
+    surface.Activate("tab:"+Array.IndexOf(tabNames,"Display & Graphics"));surface.Activate(windowRow);surface.FrozenTime=16;
+    var hover=(Dictionary<string,float>)surface.GetType().GetField("_hov",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!;hover[windowRow]=1;hover[windowRow+":dd"]=1;
+    Capture("launcher-settings-dropdown");surface.Activate(windowRow);
     Check(OpenSmash.Visuals.ClassicSurface.MarketplaceHtml().Contains("invokeCSharpAction(JSON.stringify(value))"),"original marketplace page uses the portable host transport");
     surface.SetMods("{\"mods\":[{\"name\":\"example\",\"gamebanana\":\"123\",\"enabled\":false}]}");
     Check(surface.InstalledModIds.Contains("123"),"marketplace recognizes installed mods even when switched off");
@@ -281,14 +300,36 @@ try
     surface.FrozenTime=15;surface.Navigate("mods");surface.SetMods("{\"mods\":[]}");surface.FrozenTime=20;
     Capture("launcher-mods");
     surface.ShowSharePrompt();surface.FrozenTime=21;Capture("launcher-share");surface.Activate("share_prompt:cancel");
+    // Share mods: each of the box's buttons asks for its own action and closes the box (ModDialogs.cs)
+    foreach(var (button,action) in new[]{("copy","mods:copycode"),("share","mods:export"),("paste","mods:pastecode"),("install","mods:import")})
+    {
+        string? shared=null;void Shared(string id){if(id.StartsWith("mods:")&&id!="mods:refresh")shared=id;}
+        surface.ActionRequested+=Shared;surface.ShowSharePrompt();surface.Activate("share_prompt:"+button);surface.ActionRequested-=Shared;
+        Check(shared==action&&!surface.HasPrompt,"share mods: "+button+" asks for "+action+" and closes the box");
+    }
     surface.ShowModCheck("No file is changed by two turned-on mods.\n\nEvery GameBanana mod is up to date.",[]);surface.FrozenTime=22;Capture("launcher-check");surface.Activate("check_prompt:close");surface.FrozenTime=20;
+    // the Mods page's search and its ALL / ON / OFF / WARNINGS (ClassicDetails.cs, ModGroups.cs): made-up mods
+    surface.SetMods("{\"mods\":[{\"name\":\"blue-suit\",\"title\":\"Blue Suit\",\"enabled\":true,\"author\":\"Ann\"},{\"name\":\"night-stage\",\"title\":\"Night Stage\",\"enabled\":false,\"online\":\"unsafe\"},{\"name\":\"pack-a\",\"group\":\"pack\",\"group_title\":\"Stage Pack\",\"part\":\"Dawn\",\"enabled\":true},{\"name\":\"pack-b\",\"group\":\"pack\",\"group_title\":\"Stage Pack\",\"part\":\"Dusk\",\"enabled\":false}]}");
+    string[] Found()=>Rows().Distinct().ToArray();
+    void TypeText(string text)=>surface.RaiseEvent(new Avalonia.Input.TextInputEventArgs{RoutedEvent=Avalonia.Input.InputElement.TextInputEvent,Text=text});
+    Check(Found().Length==4,"mods search: every mod is listed before a letter is typed");
+    TypeText("blue");Check(Found().SequenceEqual(new[]{"blue-suit"}),"mods search: typing keeps the mods whose name holds the text");
+    surface.Activate("modfind:clear");TypeText("ann");Check(Found().SequenceEqual(new[]{"blue-suit"}),"mods search: an author's name finds the mod");
+    surface.Activate("modfind:clear");TypeText("dusk");Check(Found().SequenceEqual(new[]{"pack-a","pack-b"}),"mods search: a part's name keeps its whole group");
+    surface.Activate("modfind:clear");Check(Found().Length==4,"mods search: its x brings every mod back");
+    surface.Activate("modshow:on");Check(Found().SequenceEqual(new[]{"blue-suit","pack-a","pack-b"}),"mods filter: ON keeps the mods on and a group with a part on");
+    surface.Activate("modshow:off");Check(Found().SequenceEqual(new[]{"night-stage","pack-a","pack-b"}),"mods filter: OFF keeps the mods off and a group with a part off");
+    surface.Activate("modshow:warn");Check(Found().SequenceEqual(new[]{"night-stage"}),"mods filter: WARNINGS keeps the mods with a warning");
+    TypeText("zzz");Check(Found().Length==0,"mods search: no row when nothing fits");
+    surface.Navigate("home");surface.Navigate("mods");Check(Found().Length==4,"mods search: the text and the filter do not outlive the page");
+    surface.SetMods("{\"mods\":[]}");surface.FrozenTime=20;
 
     surface.Navigate("home");surface.FrozenTime=30;
     var prompt=surface.ShowNewMods(["Synthetic mod"]);surface.FrozenTime=31;Capture("launcher-new-mod");
     surface.Activate("nav:play");Check(!prompt.IsCompleted,"new-mod prompt blocks background actions");
     surface.Activate("newmods:build");Check(prompt.Result=="enable","original new-mod button enables the discovered mod");
-    prompt=surface.ShowPluginPrompt(true,"Synthetic moveset has a new plugin file. Refreshing rebuilds its DLL. The game program stays as it is.");surface.FrozenTime=32;Capture("launcher-plugin-refresh");surface.Activate("plugin_prompt:build");Check(prompt.Result=="refresh","refresh prompt routes to DLL-only rebuild");
-    prompt=surface.ShowPluginPrompt(false,"Synthetic plugin was added. The game has to be updated once so that plugin can run.");surface.FrozenTime=33;Capture("launcher-plugin-update");surface.Activate("plugin_prompt:build");Check(prompt.Result=="build","update prompt routes to game relink");
+    prompt=surface.ShowPluginPrompt(true,"Synthetic moveset has a new plugin file. Refresh rebuilds just that plugin, not the game.");surface.FrozenTime=32;Capture("launcher-plugin-refresh");surface.Activate("plugin_prompt:build");Check(prompt.Result=="refresh","refresh prompt routes to DLL-only rebuild");
+    prompt=surface.ShowPluginPrompt(false,"Synthetic plugin was added. Update once so it can run.");surface.FrozenTime=33;Capture("launcher-plugin-update");surface.Activate("plugin_prompt:build");Check(prompt.Result=="build","update prompt routes to game relink");
     prompt=surface.ShowRebuildPrompt();surface.FrozenTime=34;Capture("launcher-rebuild");surface.Activate("rebuild_prompt:refresh");Check(prompt.Result=="refresh","manual rebuild retains original refresh/update choice");
     prompt=surface.ShowShaderPrompt();surface.FrozenTime=35;Capture("launcher-shader-prompt");surface.Activate("shader_prompt:later");Check(prompt.Result=="later","unfinished shaders can be postponed");
     Check(surface.UpdatePromptEnabled,"update notifications default to enabled with no preference file");
@@ -347,6 +388,7 @@ try
     ThemePersistenceChecks.Run(root);
     SettingsChecks.Run(root);
     RemapChecks.Run(root);
+    StickChecks.Run(root);
     CommunityChecks.Run(root);
     CommunityChecks.Render(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     AccountChecks.Run(root,fixture);
@@ -359,6 +401,14 @@ finally
 {
     // Release any owned startup fixture before removing its unique test folder.
     if(Directory.Exists(root)){File.WriteAllText(Path.Combine(root,"game-survived.txt.release"),"");await Task.Delay(150).ConfigureAwait(false);}
-    // root is a freshly-created, unique temp directory owned only by this test.
-    Directory.Delete(root, recursive: true);
+    // root is a freshly-created, unique temp directory owned only by this test. (2026-12-20) A helper the checks started can
+    // still hold a folder for a moment on Windows: a few tries, then left to the OS, so that a failure above is the one shown
+    // (an IOException here used to replace it).
+    for(int attempt=0;Directory.Exists(root);attempt++)
+    {
+        try{Directory.Delete(root, recursive: true);}
+        catch(IOException e) when(attempt<9){await Task.Delay(300).ConfigureAwait(false);_=e;}
+        catch(IOException e){Console.WriteLine("note: test folder left behind: "+e.Message);break;}
+        catch(UnauthorizedAccessException e){Console.WriteLine("note: test folder left behind: "+e.Message);break;}
+    }
 }

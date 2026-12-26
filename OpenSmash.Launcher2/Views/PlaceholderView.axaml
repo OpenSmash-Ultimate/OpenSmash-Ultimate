@@ -1,0 +1,10 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             x:Class="OpenSmash.Launcher2.Views.PlaceholderView"
+             x:DataType="vm:PlaceholderViewModel">
+  <StackPanel Classes="page" Spacing="12">
+    <TextBlock Classes="display" Text="{Binding Title}" />
+    <TextBlock Classes="help" FontSize="18" Text="{Binding Message}" />
+  </StackPanel>
+</UserControl>

@@ -7,7 +7,7 @@ Spanish, French and German catalogs are supplied; coverage is described below.
 The staged `ssbu-recomp/` UI is a separate upstream implementation and is not the
 menu built by this project's runtime.
 
-Choose **Settings > Display > Interface language** in the launcher, or
+Choose **Settings > Game > Interface language** in the launcher, or
 **Game > Interface language** in the external menu. The choice takes effect in
 that interface immediately and is saved as `ui_language` in the same `display.ini`
 the project already reads (under `config/` after configuration migration).

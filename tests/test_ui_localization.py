@@ -147,7 +147,7 @@ class MenuLocaleTests(unittest.TestCase):
 
     def test_unsupported_language_and_missing_messages_fall_back(self):
         menu = self.menu('not-a-language')
-        self.assertIn('Window', menu.labels())
+        self.assertIn('Window mode', menu.labels())
         menu.type('4')
         self.assertIn('Interface language', menu.labels())
 
@@ -161,7 +161,7 @@ class MenuLocaleTests(unittest.TestCase):
             with self.subTest(language=code):
                 catalog = dict(L.load_catalogs())[code]['messages']
                 menu = self.menu(code.upper() + '_XX.UTF-8', files={'display.ini': 'language = en\n'})
-                self.assertIn(catalog['Window'], menu.labels())
+                self.assertIn(catalog['Window mode'], menu.labels())
                 menu.type('4')
                 self.assertIn(catalog['Interface language'], menu.labels())
                 self.assertIn(catalog['Game language'], menu.labels())

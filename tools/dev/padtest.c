@@ -25,6 +25,7 @@ static void load_text(const char *text) {
     memset(&cfg, 0, sizeof cfg);
     cfg.keyboard_slot = 0; cfg.background = 1; cfg.rumble = 1;
     cfg.def.layout = cfg.def.style = cfg.def.deadzone = cfg.def.rumble = cfg.def.trigger = cfg.def.invert = cfg.def.dpad_moves = cfg.def.stick_taunts = -1;
+    cfg.def.deadzone_r = cfg.def.outer_r = -1;   /* (the right stick's own: unset, as the left's) */
     kb_defaults();
     char path[MAX_PATH], dir[MAX_PATH];
     GetTempPathA(sizeof dir, dir);
@@ -722,6 +723,17 @@ static void test_device_sections(void) {
     Dev two = make_dev("0300fa67c82d00000631000014017801", "", "", "XInput Controller #2", "xboxone");
     dev_configure(&two, xbox_labels);
     CHECK((press(&two, 1u << RB_WEST, 0, 0) & 1ull << N_X) && two.rumble == 50, "the same model on another port: GUID's and type's");
+    CHECK(d.deadzone_r == -1 && d.outer_r == -1, "no deadzone_right / outer_zone_right: the right stick as the left (%d, %d)", d.deadzone_r, d.outer_r);
+    load_text("[device 0300fa67c82d00000631000014017801]\ndeadzone = 0\ndeadzone_right = 30\nouter_zone_right = 80\n");
+    dev_configure(&d, xbox_labels);
+    CHECK(d.deadzone == 0 && d.deadzone_r == 30 && d.outer_r == 80, "the right stick's own dead zone and outer zone (%d, %d, %d)", d.deadzone, d.deadzone_r, d.outer_r);
+    {
+        Raw rr = {0, {0, 0, 0, 0, 0, 0}};
+        PadState so;
+        rr.axis[RA_LEFTX] = rr.axis[RA_RIGHTX] = 32767 / 5;   /* (both sticks a fifth of the way right) */
+        dev_state(&d, &rr, &so);
+        CHECK(so.lx > 0 && so.rx == 0, "a fifth of the way: the left stick moves, the right one is inside its 30%% dead zone (%d, %d)", so.lx, so.rx);
+    }
 }
 
 /* A GameCube adapter in PC mode (GUID vendor 0x0079): the stick's travel taken as 100 counts (C-stick 87), then the console's 56 / 44. */
@@ -790,6 +802,14 @@ static void test_gc_pcmode(void) {
     raw.axis[RA_LEFTX] = 32767 * 28 / 100; raw.axis[RA_RIGHTX] = raw.axis[RA_RIGHTY] = 0;
     dev_state(&pc, &raw, &o);
     CHECK(o.lx != 28 * 32767L / 56, "gc_switch = 0: the earlier scaling: %d", o.lx);
+    load_text("[device default]\ndeadzone_right = 12\n");
+    cfg.gc_switch = 1; cfg.def.outer = -1;
+    dev_configure(&pc, NULL);
+    raw.axis[RA_LEFTX] = 32767 * 28 / 100; raw.axis[RA_RIGHTX] = raw.axis[RA_RIGHTY] = 0;
+    dev_state(&pc, &raw, &o);
+    CHECK(o.lx != 28 * 32767L / 56, "a right stick zone the player set: the earlier way too: %d", o.lx);
+    dev_info(&pc, &raw, &info);
+    CHECK(info.pc_mode && !info.pc_scaled, "and the menu knows it is not scaled");
     load_text("[device gamecube]\ndeadzone = 5\n");
     cfg.gc_switch = 1; cfg.def.outer = -1;
     dev_configure(&pc, NULL);

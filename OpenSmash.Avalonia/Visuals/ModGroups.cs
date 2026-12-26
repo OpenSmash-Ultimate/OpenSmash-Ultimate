@@ -34,6 +34,7 @@ public sealed partial class ClassicSurface
                     lines.Add(new ModLine
                     {
                         Pick = true,
+                        Find = string.Join("\n", parts.SelectMany(p => new[] { p.GroupTitle, p.Group, p.Name, p.Variant, p.Part, p.Category, p.Author })),
                         GroupKey = m.Group,
                         Title = string.IsNullOrEmpty(m.GroupTitle) ? m.Group : m.GroupTitle,
                         Sub = parts.Length + " COLORS",
@@ -62,6 +63,7 @@ public sealed partial class ClassicSurface
                 lines.Add(new ModLine
                 {
                     Header = true,
+                    Find = string.Join("\n", parts.SelectMany(p => new[] { p.GroupTitle, p.Group, p.Name, p.Title, p.Part, p.Category, p.Author })),
                     Open = open,
                     Title = string.IsNullOrEmpty(m.GroupTitle) ? m.Group : m.GroupTitle,
                     Sub = parts.Length + " PARTS" + (on == parts.Length ? "" : "  ·  " + on + " ON"),
@@ -79,6 +81,27 @@ public sealed partial class ClassicSurface
                     lines.Add(DetailLine(p, string.IsNullOrEmpty(p.Part) ? p.Name : p.Part, null, child: true));
             }
             foreach (var line in lines) line.RowH = ModLineHeight(line);
+            // (2026-12-20) the search text and ALL / ON / OFF / WARNINGS: a mod, a colors pick or a group stays with its parts
+            // when its names hold the text and its state fits. The counts are of what the text finds.
+            {
+                string find = _modFind.Trim();
+                var counts = new int[4];
+                var kept = new List<ModLine>();
+                bool keep = false;
+                foreach (var line in lines)
+                {
+                    if (!line.Child)
+                    {
+                        bool found = find.Length == 0 || line.Find.Contains(find, StringComparison.OrdinalIgnoreCase);
+                        bool on = line.Enabled || line.Mixed, off = !line.Enabled || line.Mixed;
+                        if (found) { counts[0]++; if (on) counts[1]++; if (off) counts[2]++; if (line.HasChips) counts[3]++; }
+                        keep = found && (_modShow == "on" ? on : _modShow == "off" ? off : _modShow == "warn" ? line.HasChips : true);
+                    }
+                    if (keep) kept.Add(line);
+                }
+                _modCounts = counts;
+                lines = kept;
+            }
             _modLines = lines;
             if (_openDropdownKey != null && _openDropdownKey.StartsWith("modpick:")
                 && !_modLines.Any(l => l.Pick && "modpick:" + l.GroupKey == _openDropdownKey))
@@ -93,6 +116,7 @@ public sealed partial class ClassicSurface
             return new ModLine
             {
                 Child = child,
+                Find = string.Join("\n", title, m.Name, m.Category, m.Author),
                 Title = title,
                 Files = m.Files,
                 Enabled = m.Enabled,
@@ -110,12 +134,6 @@ public sealed partial class ClassicSurface
             };
         }
 
-        static int ModLineHeight(ModLine m)
-        {
-            int h = 22 + 22;
-            if (!string.IsNullOrEmpty(m.Sub)) h += 18;
-            if (m.HasChips || !string.IsNullOrEmpty(m.Meta)) h += 26;
-            if (!string.IsNullOrEmpty(m.About)) h += 44;
-            return Math.Max(68, h + 16);
-        }
+        // (2026-12-20) every mod is one line now (name, category and warnings side by side), so a long list fits
+        static int ModLineHeight(ModLine m) => 34;   // (40 until the list got the room of the buttons under it)
 }

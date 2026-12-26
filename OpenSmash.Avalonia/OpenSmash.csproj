@@ -12,6 +12,9 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OpenSmash.Tests" />
     <Compile Include="../OpenSmash.Launcher/SettingDefaults.cs" Link="SettingDefaults.cs" />
+    <!-- (the Settings page's rows, names, choices and help, shared with the Windows launcher) -->
+    <Compile Include="../OpenSmash.Launcher/SettingCatalog.cs" Link="SettingCatalog.cs" />
+    <Compile Include="../OpenSmash.Launcher/StickCalibration.cs" Link="StickCalibration.cs" />
     <!-- (SettingDefaults.cs reads the official lobby and its regions from OpenSmash.Core: no window code, net8.0 on every OS) -->
     <ProjectReference Include="../OpenSmash.Core/OpenSmash.Core.csproj" />
   </ItemGroup>

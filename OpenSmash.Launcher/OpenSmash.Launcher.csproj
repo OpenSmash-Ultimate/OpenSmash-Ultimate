@@ -46,7 +46,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Settings > Theme's built-in palettes and saved presets: the same file as OpenSmash.Avalonia's (LauncherForm.Theme.cs) -->
+    <!-- Settings > Theme's built-in palettes: the same file as OpenSmash.Avalonia's (LauncherForm.Theme.cs) -->
     <Compile Include="..\OpenSmash.Avalonia\Core\ThemePresets.cs" Link="ThemePresets.cs" />
   </ItemGroup>
 

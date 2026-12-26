@@ -1,0 +1,230 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             xmlns:c="using:OpenSmash.Launcher2.Controls"
+             x:Class="OpenSmash.Launcher2.Views.MyModsView"
+             x:DataType="vm:MyModsViewModel">
+
+  <!-- Mods > Installed (ViewModels/MyModsViewModel.cs): search, the preset the switches edit, the … menu; the notes; the mods. -->
+  <Grid RowDefinitions="Auto,Auto,*">
+
+    <!-- the search takes the room up to 520 wide, a spacer the rest -->
+    <Grid ColumnSpacing="12" Margin="0,20,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="1000*" MaxWidth="520" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <Panel>
+        <TextBox Classes="search" Text="{Binding Search}" PlaceholderText="{Binding SearchHint}" />
+        <c:Icon Data="{x:Static c:Icons.Search}" Width="18" Height="18" Margin="15,0,0,0" HorizontalAlignment="Left"
+                VerticalAlignment="Center" Foreground="{DynamicResource TextDimBrush}" IsHitTestVisible="False" />
+      </Panel>
+      <TextBlock Grid.Column="2" Classes="help" FontSize="16" Text="{Binding PresetLabel}" VerticalAlignment="Center" Margin="12,0,0,0" />
+      <ComboBox Grid.Column="3" Classes="setting" Width="240" ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:PresetChoice">
+            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <!-- the list's own menu: add a folder, check, share -->
+      <Button Grid.Column="4" Classes="icon boxed" ToolTip.Tip="More">
+        <c:Icon Data="{x:Static c:Icons.More}" Width="22" Height="22" StrokeThickness="3" />
+        <Button.Flyout>
+          <MenuFlyout Placement="BottomEdgeAlignedRight">
+            <MenuItem Header="Add a mod's folder…" Command="{Binding AddCommand}" />
+            <MenuItem Header="Check mods (conflicts and updates)" Command="{Binding CheckModsCommand}" />
+            <MenuItem Header="Open the mods folder" Command="{Binding OpenFolderCommand}" />
+            <Separator />
+            <MenuItem Header="Copy a share code" Command="{Binding Page.Share.CopyCodeCommand}" />
+            <MenuItem Header="Paste a friend's code" Command="{Binding Page.Share.PasteCodeCommand}" />
+            <MenuItem Header="Save the mod list to a file…" Command="{Binding Page.Share.SaveListCommand}" />
+            <MenuItem Header="Open a friend's mod list…" Command="{Binding Page.Share.OpenListCommand}" />
+            <Separator />
+            <MenuItem Header="Read the mods again" Command="{Binding RefreshCommand}" />
+          </MenuFlyout>
+        </Button.Flyout>
+      </Button>
+    </Grid>
+
+    <StackPanel Grid.Row="1" Spacing="10" Margin="0,16,0,8">
+      <!-- All · On · Off · Warnings, with what the search finds -->
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <ItemsControl ItemsSource="{Binding Filters}" IsVisible="{Binding !ShowsSpinner}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="8" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ModFilterViewModel">
+              <Button Classes="region" Classes.on="{Binding IsOn}" Content="{Binding Text}" Command="{Binding ChooseCommand}" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Classes="help" Text="{Binding LoadingText}" IsVisible="{Binding ShowsRefreshing}" VerticalAlignment="Center" Margin="10,0,0,0" />
+      </StackPanel>
+
+      <!-- the notes (folded away with the page's title while the list is scrolled down: more room for the rows) -->
+      <StackPanel Spacing="10" IsVisible="{Binding !Page.IsCompact}">
+      <!-- mods copied into mods\ by hand -->
+      <Border Classes="notice" IsVisible="{Binding HasNewMods}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+          <TextBlock Text="{Binding NewModsText}" TextWrapping="Wrap" FontSize="15" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+            <Button Classes="small" Content="Turn on" Command="{Binding TurnOnNewModsCommand}" />
+            <Button Classes="small quiet" Content="Leave off" Command="{Binding LeaveNewModsCommand}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+      <!-- plugins to build or refresh -->
+      <Border Classes="notice" IsVisible="{Binding PluginNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+          <TextBlock Text="{Binding PluginNote}" TextWrapping="Wrap" FontSize="15" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="small" Content="Build now" Command="{Binding BuildPluginsCommand}" />
+        </Grid>
+      </Border>
+      <!-- a preset is on, or the switches edit one -->
+      <Border Classes="notice quiet" IsVisible="{Binding PresetNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <TextBlock Text="{Binding PresetNote}" TextWrapping="Wrap" FontSize="15" />
+      </Border>
+      <Border Classes="notice error" IsVisible="{Binding HasStatusError}">
+        <TextBlock Text="{Binding StatusError}" TextWrapping="Wrap" FontSize="15" />
+      </Border>
+      </StackPanel>
+      <!-- what Check mods found -->
+      <Border Classes="group" IsVisible="{Binding HasCheck}" Padding="22,16">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="label" Text="Check mods" />
+            <Button Grid.Column="1" Classes="icon" Width="32" Height="32" Command="{Binding CloseCheckCommand}" ToolTip.Tip="Close">
+              <c:Icon Data="{x:Static c:Icons.Close}" Width="16" Height="16" />
+            </Button>
+          </Grid>
+          <TextBlock Classes="help" Text="{Binding CheckText}" />
+          <TextBlock Classes="help" Text="{Binding UpdatesText}" />
+          <Button Classes="secondary" HorizontalAlignment="Left" Content="Update them" Command="{Binding InstallUpdatesCommand}" IsVisible="{Binding HasUpdates}" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <Grid Grid.Row="2" RowDefinitions="Auto,*,Auto">
+      <Rectangle Height="1" Fill="{DynamicResource LineBrush}" />
+      <!-- the mods: a row is made only while it is in view (VirtualizingStackPanel), so a long list stays quick -->
+      <ItemsControl x:Name="ModList" Grid.Row="1" ItemsSource="{Binding Rows}" IsVisible="{Binding !ShowsSpinner}">
+        <ItemsControl.Template>
+          <ControlTemplate>
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,0">
+              <!-- (the list's own panel, VirtualizingStackPanel: a template of one's own must pass it on) -->
+              <ItemsPresenter ItemsPanel="{TemplateBinding ItemsPanel}" />
+            </ScrollViewer>
+          </ControlTemplate>
+        </ItemsControl.Template>
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ModRowViewModel">
+              <Border Classes="mod-row" Classes.child="{Binding IsChild}" Classes.dim="{Binding IsDim}">
+                <Grid ColumnDefinitions="Auto,2*,Auto,Auto,1.5*,Auto,Auto" ColumnSpacing="18">
+                  <!-- its picture (the kind's icon when it has none); a part's line to its group. The column is there only
+                       when some mod of the list has a picture. -->
+                  <Panel Classes="mod-pic" IsVisible="{Binding HasPictureColumn}">
+                    <Border Classes="mod-thumb" IsVisible="{Binding ShowsPicture}">
+                      <Panel>
+                        <c:Icon Data="{Binding KindIcon}" Width="24" Height="24" Foreground="{DynamicResource TextDimBrush}"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasThumb}" />
+                        <Image Source="{Binding Thumb}" Stretch="UniformToFill" IsVisible="{Binding HasThumb}" />
+                      </Panel>
+                    </Border>
+                    <Grid IsVisible="{Binding ShowsBranch}" RowDefinitions="*,*" ColumnDefinitions="*,*" Width="40" HorizontalAlignment="Right">
+                      <Rectangle Classes="branch" Width="2" HorizontalAlignment="Left" Margin="0,-8,0,0" />
+                      <Rectangle Grid.Row="1" Classes="branch" Width="2" HorizontalAlignment="Left" Margin="0,0,0,-8"
+                                 IsVisible="{Binding !IsLastChild}" />
+                      <Rectangle Grid.ColumnSpan="2" Classes="branch" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-1" />
+                    </Grid>
+                  </Panel>
+
+                  <!-- the name (two lines at most: the whole name is its tooltip), then who made it and its files; a group's
+                       "2 parts" button shows and hides its parts -->
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4" Classes.indent="{Binding IndentsTitle}">
+                    <TextBlock Classes="mod-title" Text="{Binding Title}" TextWrapping="Wrap" MaxLines="2" ToolTip.Tip="{Binding TitleTip}" />
+                    <DockPanel>
+                      <Button DockPanel.Dock="Left" Classes="parts" Classes.open="{Binding IsOpen}" Command="{Binding OpenCommand}"
+                              IsVisible="{Binding IsGroup}" ToolTip.Tip="{Binding OpenText}" Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <c:Icon Classes="chevron" Data="{x:Static c:Icons.ChevronDown}" Width="14" Height="14" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding PartsText}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                      <TextBlock Classes="help" FontSize="13" Text="{Binding Meta}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                 VerticalAlignment="Center" />
+                    </DockPanel>
+                  </StackPanel>
+
+                  <!-- its kind -->
+                  <!-- (the outer panel keeps the column's width on a part's row too) -->
+                  <DockPanel Grid.Column="2" Classes="mod-kind" VerticalAlignment="Center">
+                    <DockPanel IsVisible="{Binding !IsChild}" ToolTip.Tip="{Binding Kind}" Background="Transparent">
+                      <c:Icon Data="{Binding KindIcon}" Width="20" Height="20" Foreground="{DynamicResource TextMutedBrush}" />
+                      <TextBlock Classes="mod-kind" Text="{Binding Kind}" FontSize="15" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                 Margin="10,0,0,0" />
+                    </DockPanel>
+                  </DockPanel>
+                  <Rectangle Grid.Column="3" Width="1" Height="30" Fill="{DynamicResource LineStrongBrush}" VerticalAlignment="Center" />
+
+                  <!-- what it is now, and a costume pack's color (in this column so that every row's columns line up) -->
+                  <Grid Grid.Column="4" ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
+                    <DockPanel VerticalAlignment="Center" ToolTip.Tip="{Binding WarningTip}" Background="Transparent">
+                      <c:Icon Data="{x:Static c:Icons.Warning}" Width="18" Height="18" Foreground="{DynamicResource WarnBrush}"
+                              IsVisible="{Binding StateIsWarning}" Margin="0,0,8,0" />
+                      <TextBlock Classes="mod-state" Classes.warn="{Binding StateIsWarning}" Text="{Binding State}" VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                    <ComboBox Grid.Column="1" Classes="setting mod-variant" ItemsSource="{Binding Variants}" SelectedItem="{Binding Variant}"
+                              IsVisible="{Binding IsPick}" IsEnabled="{Binding !IsWorking}" VerticalAlignment="Center" ToolTip.Tip="Color" />
+                  </Grid>
+
+                  <LayoutTransformControl Grid.Column="5" LayoutTransform="scale(1.25)" Margin="0,0,-12,0" VerticalAlignment="Center">
+                    <ToggleSwitch IsChecked="{Binding IsOn, Mode=OneWay}" Command="{Binding ToggleCommand}" IsEnabled="{Binding !IsWorking}"
+                                  OnContent="" OffContent="" MinWidth="0" Padding="0" />
+                  </LayoutTransformControl>
+
+                  <Button Grid.Column="6" Classes="icon" VerticalAlignment="Center" ToolTip.Tip="More">
+                    <c:Icon Data="{x:Static c:Icons.More}" Width="22" Height="22" StrokeThickness="3" />
+                    <Button.Flyout>
+                      <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="About this mod" Command="{Binding DetailsCommand}" />
+                        <MenuItem Header="{Binding OpenText}" Command="{Binding OpenCommand}" IsVisible="{Binding IsGroup}" />
+                        <MenuItem Header="Open its folder" Command="{Binding OpenFolderCommand}" IsVisible="{Binding !IsGroup}" />
+                        <MenuItem Header="See it on GameBanana" Command="{Binding OpenGamebananaCommand}" IsVisible="{Binding HasGamebanana}" />
+                        <Separator IsVisible="{Binding CanRemove}" />
+                        <MenuItem Header="Delete…" Command="{Binding RemoveCommand}" IsVisible="{Binding CanRemove}" />
+                      </MenuFlyout>
+                    </Button.Flyout>
+                  </Button>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Grid.Row="1" Classes="help" FontSize="16" Text="{Binding EmptyText}" Margin="4,24,0,0" VerticalAlignment="Top">
+        <TextBlock.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="IsEmpty" />
+            <Binding Path="!ShowsSpinner" />
+          </MultiBinding>
+        </TextBlock.IsVisible>
+      </TextBlock>
+      <!-- the first read of the mods this time: a spinner until it is done -->
+      <StackPanel Grid.Row="1" Spacing="16" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding ShowsSpinner}">
+        <Arc Classes="spinner" Width="44" Height="44" StartAngle="0" SweepAngle="100" StrokeThickness="4"
+             Stroke="{DynamicResource AccentBrush}" StrokeLineCap="Round" HorizontalAlignment="Center" />
+        <TextBlock Classes="help" FontSize="16" Text="{Binding LoadingText}" HorizontalAlignment="Center" />
+      </StackPanel>
+      <TextBlock Grid.Row="2" Classes="help" Foreground="{DynamicResource TextDimBrush}" Text="{Binding HdrNote}" Margin="4,10,0,0"
+                 IsVisible="{Binding HdrNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    </Grid>
+  </Grid>
+</UserControl>

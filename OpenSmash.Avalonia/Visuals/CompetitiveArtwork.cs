@@ -90,8 +90,7 @@ public sealed partial class ClassicSurface
             var st = PushReveal(g, 1);
             var hf = FM(11 * s);
             float sp = 11 * s * 0.16f;
-            string region = RankedBoard.RegionLabels[Math.Clamp(c.RankedRegion, 0, RankedBoard.Regions.Length - 1)];
-            ArtworkTheme.Label(g, c.RankedRegion == 0 ? "TOP 10  ·  RANKED" : "TOP 10  ·  RANKED  ·  " + region, FM(12 * s, true), A(ArtworkTheme.Dim), x, top - 52 * s, 20 * s, 12 * s * 0.14f);
+            ArtworkTheme.Label(g, "RANKED TOP 10", FM(12 * s, true), A(ArtworkTheme.Dim), x, top - 52 * s, 20 * s, 12 * s * 0.14f);
             float rx = x + cw;
             for (int i = RankedBoard.Regions.Length - 1; i >= 0; i--)
             {

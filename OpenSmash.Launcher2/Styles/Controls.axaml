@@ -1,0 +1,1156 @@
+<!--
+  How the controls look. Read it like CSS: a Selector picks controls (a type, .classes, :states such as :pointerover,
+  :selected, :disabled), Setters set their properties. "/template/ ContentPresenter#PART_ContentPresenter" reaches
+  inside a control's template, as a pseudo-element would.
+
+  One difference from CSS: there is no specificity. When two styles set the same property, the one further down this
+  file wins, so the general rule comes first and its states (:pointerover, :selected) after it.
+-->
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="using:OpenSmash.Launcher2.Controls">
+
+  <!-- ============================================================ text -->
+  <Style Selector="TextBlock.display">
+    <Setter Property="FontFamily" Value="{DynamicResource DisplayFont}" />
+    <Setter Property="FontSize" Value="{DynamicResource DisplaySize}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <!-- the Play page's big mode name -->
+  <Style Selector="TextBlock.display.hero">
+    <Setter Property="FontSize" Value="112" />
+  </Style>
+  <Style Selector="TextBlock.wordmark">
+    <Setter Property="FontFamily" Value="{DynamicResource DisplayFont}" />
+    <Setter Property="FontSize" Value="{DynamicResource WordmarkSize}" />
+    <Setter Property="LetterSpacing" Value="0.4" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBlock.wordmark.dim">
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="TextBlock.page-title">
+    <Setter Property="FontSize" Value="{DynamicResource PageTitleSize}" />
+    <Setter Property="FontWeight" Value="Bold" />
+  </Style>
+  <Style Selector="TextBlock.label">
+    <Setter Property="FontSize" Value="{DynamicResource LabelSize}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="TextBlock.help">
+    <Setter Property="FontSize" Value="{DynamicResource HelpSize}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style Selector="TextBlock.section">
+    <Setter Property="FontSize" Value="{DynamicResource SectionSize}" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="LetterSpacing" Value="1.4" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}" />
+  </Style>
+  <Style Selector="TextBlock.muted">
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+
+  <!-- ============================================================ top bar: Play, Mods, News, Settings -->
+  <Style Selector="ListBox.topnav">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="ListBox.topnav > ListBoxItem">
+    <Setter Property="Padding" Value="22,0" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="ListBox.topnav > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="ListBox.topnav > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ListBox.topnav > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ListBox.topnav Border.underline">
+    <Setter Property="Height" Value="3" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Margin" Value="-4,0" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.topnav ListBoxItem:selected Border.underline">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+
+  <!-- ============================================================ pages -->
+  <!-- Grid.page / StackPanel.page: a page's outer margin (smaller in narrow or short windows: the end of this file). -->
+  <Style Selector=":is(Panel).page">
+    <Setter Property="Margin" Value="{DynamicResource PageMargin}" />
+  </Style>
+
+  <!-- ============================================================ settings side nav -->
+  <!-- Border.pane: a framed area of a page (Settings' tabs, and the chosen tab beside them) -->
+  <Style Selector="Border.pane">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="Border.pane.nav-pane">
+    <Setter Property="Padding" Value="10,12" />
+  </Style>
+  <!-- the page's name, atop its tabs (SETTINGS) -->
+  <Style Selector="TextBlock.display.nav-title">
+    <Setter Property="FontSize" Value="44" />
+    <Setter Property="Margin" Value="16,8,0,10" />
+  </Style>
+
+  <Style Selector="TextBlock.tab-label">
+    <Setter Property="FontSize" Value="17" />
+    <Setter Property="FontWeight" Value="Medium" />
+  </Style>
+  <Style Selector="ScrollViewer.tab-body">
+    <Setter Property="Padding" Value="40,30,28,32" />
+  </Style>
+  <Style Selector="ListBox.sidenav">
+    <Setter Property="Width" Value="250" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="ListBox.sidenav > ListBoxItem">
+    <Setter Property="Padding" Value="16,10" />
+    <Setter Property="Margin" Value="0,1" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="ListBox.sidenav > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="ListBox.sidenav Border.nav-bar">
+    <Setter Property="Width" Value="3" />
+    <Setter Property="Height" Value="20" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Margin" Value="-9,0,-8,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.sidenav > ListBoxItem:selected Border.nav-bar">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="ListBox.sidenav > ListBoxItem:selected c|Icon">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="ListBox.sidenav > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ListBox.sidenav > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+
+  <!-- ============================================================ play page: mode tabs
+       (slanted, as the Play page's art leans: the whole tab is skewed, which also gives its words their italic lean;
+       the chosen one is filled with its mode's color, Views/PlayView.axaml.cs; each icon is in its own mode's color) -->
+  <!-- (room around the tabs inside the list: a skewed tab's corners reach past its own box, and the list cuts at its edge) -->
+  <Style Selector="ListBox.modes">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="10,2" />
+  </Style>
+  <Style Selector="ListBox.modes > ListBoxItem">
+    <Setter Property="Padding" Value="26,11" />
+    <Setter Property="Margin" Value="0,0,10,0" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="RenderTransform" Value="skewX(-14deg)" />
+  </Style>
+  <Style Selector="ListBox.modes > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ListBox.modes > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+  </Style>
+  <Style Selector="ListBox.modes > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+  <!-- the hero's big name and its buttons, leaning with the tabs (origin at the foot, so the words stay where they start) -->
+  <Style Selector="TextBlock.display.hero.slant">
+    <Setter Property="RenderTransformOrigin" Value="0%,100%" />
+    <Setter Property="RenderTransform" Value="skewX(-9deg)" />
+  </Style>
+  <Style Selector="Button.slant">
+    <Setter Property="RenderTransform" Value="skewX(-12deg)" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="Button.primary.slant">
+    <Setter Property="FontWeight" Value="Bold" />
+  </Style>
+
+  <!-- ============================================================ play page: the hero's other buttons, the panels, the strip -->
+  <!-- (Private room, Play offline, Update HDR: beside the big button, as tall, quieter) -->
+  <Style Selector="Button.hero-alt">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="Padding" Value="26,0" />
+    <Setter Property="FontSize" Value="18" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.hero-alt:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <!-- the hero's facts as chips (the mods on, the online mode, Ranked's tier, rating and rank), a muted one quieter -->
+  <Style Selector="Border.hero-chip">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="Padding" Value="12,6" />
+  </Style>
+  <Style Selector="Border.hero-chip TextBlock">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Border.hero-chip.muted">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.hero-chip.muted TextBlock">
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <!-- the options over the hero's buttons, as pills: a small label inside, before the value (SERVER, PRESET) -->
+  <Style Selector="TextBlock.pill-label">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="LetterSpacing" Value="1.2" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.hero-pill">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="Padding" Value="16,0" />
+    <Setter Property="MinHeight" Value="44" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.hero-pill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="Button.hero-pill.hero-icon">
+    <Setter Property="Width" Value="44" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+  </Style>
+
+  <!-- the server picker by the online line: signal bars, "NA East · 44 ms", a chevron; its list, a row per region -->
+  <Style Selector="StackPanel.bars Rectangle">
+    <Setter Property="Width" Value="4" />
+    <Setter Property="RadiusX" Value="1" />
+    <Setter Property="RadiusY" Value="1" />
+    <Setter Property="VerticalAlignment" Value="Bottom" />
+    <Setter Property="Fill" Value="{DynamicResource LineStrongBrush}" />
+  </Style>
+  <Style Selector="StackPanel.bars Rectangle.on">
+    <Setter Property="Fill" Value="{DynamicResource GoodBrush}" />
+  </Style>
+  <Style Selector="StackPanel.bars">
+    <Setter Property="Height" Value="14" />
+  </Style>
+  <Style Selector="Button.server-choice">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="10,8" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.server-choice:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+  </Style>
+  <Style Selector="Button.server-choice.on /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <!-- a panel over the hero's place (Private room, Yuzu room) -->
+  <Style Selector="Border.play-panel">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="Padding" Value="32,28" />
+    <Setter Property="MaxWidth" Value="680" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+  <!-- Host | Join -->
+  <Style Selector="Button.choice">
+    <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="2" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Padding" Value="18,12" />
+    <Setter Property="FontSize" Value="18" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.choice:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Button.choice.on /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <!-- Ranked's leaderboard, at the right of the Play page -->
+  <Style Selector="Border.board">
+    <Setter Property="Background" Value="{DynamicResource GlassBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="Padding" Value="20,18" />
+    <Setter Property="Width" Value="440" />
+    <Setter Property="Margin" Value="32,0,0,24" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.board-row">
+    <Setter Property="Padding" Value="8,6" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.board-row.me">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <!-- ALL | EU | NA EAST | SA over the board -->
+  <Style Selector="Button.region">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="12,3" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.region:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Button.region.on /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <!-- READY · Game 13.0.5 · ... at the bottom of the page -->
+  <Style Selector="Border.play-strip">
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+    <Setter Property="Padding" Value="52,12" />
+    <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+  </Style>
+  <Style Selector="Ellipse.ready-dot">
+    <Setter Property="Width" Value="9" />
+    <Setter Property="Height" Value="9" />
+    <Setter Property="Fill" Value="{DynamicResource BadBrush}" />
+  </Style>
+  <Style Selector="Ellipse.ready-dot.on">
+    <Setter Property="Fill" Value="{DynamicResource GoodBrush}" />
+  </Style>
+  <!-- the account in the top bar -->
+  <Style Selector="Button.account">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="4,4,14,4" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.account:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+
+  <!-- ============================================================ buttons -->
+  <!-- the big call to action (Launch Ranked) -->
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="Padding" Value="30,16" />
+    <Setter Property="FontSize" Value="24" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+  <Style Selector="Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentPressedBrush}" />
+  </Style>
+  <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+  <Style Selector="Button.primary:disabled">
+    <Setter Property="Opacity" Value="0.55" />
+  </Style>
+  <!-- the same, field-sized (Install, Update, Add DLC files): the main thing to press in a panel -->
+  <Style Selector="Button.primary.compact">
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Height" Value="{DynamicResource FieldHeight}" />
+    <Setter Property="MinWidth" Value="140" />
+    <Setter Property="Padding" Value="22,0" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <!-- a field-sized button in a settings row (Edit controllers.ini) -->
+  <Style Selector="Button.secondary">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="MinWidth" Value="140" />
+    <Setter Property="Height" Value="{DynamicResource FieldHeight}" />
+    <Setter Property="Padding" Value="20,0" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.secondary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource TextDimBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+
+  <!-- text that acts as a link (Reset defaults) -->
+  <Style Selector="Button.link">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="FontSize" Value="17" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.link /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.link:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
+  </Style>
+
+  <!-- Back from a screen to its tab ("← Controls", left of the screen's title): a button, so it is seen -->
+  <Style Selector="Button.back">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="Height" Value="40" />
+    <Setter Property="Padding" Value="12,0,16,0" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.back:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+
+  <!-- an icon and a word, plain (Leaderboard, Arena settings) -->
+  <Style Selector="Button.plain">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="4" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="FontSize" Value="18" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.plain /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.plain:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+  <!-- the window's own minimize / maximize / close -->
+  <Style Selector="Button.chrome">
+    <Setter Property="Width" Value="52" />
+    <Setter Property="Height" Value="44" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.chrome:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Button.chrome.close:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#E81123" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+
+  <!-- ============================================================ settings fields -->
+  <Style Selector="ComboBox.setting">
+    <Setter Property="Width" Value="{DynamicResource FieldWidth}" />
+    <Setter Property="Height" Value="{DynamicResource FieldHeight}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="14,0,10,0" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="MaxDropDownHeight" Value="420" />
+  </Style>
+  <Style Selector="TextBox.setting">
+    <Setter Property="Width" Value="{DynamicResource FieldWidth}" />
+    <Setter Property="Height" Value="{DynamicResource FieldHeight}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Slider.setting">
+    <Setter Property="Width" Value="236" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+  <!-- Border.badge: the small tag by a setting's name ("Ranked"). -->
+  <Style Selector="Border.badge">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="7,2" />
+  </Style>
+  <Style Selector="Border.badge > TextBlock">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+  <!-- a settings row: a line under each -->
+  <Style Selector="Border.row">
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="0,15" />
+  </Style>
+  <Style Selector="Border.row:disabled, Border.row.dimmed">
+    <Setter Property="Opacity" Value="0.45" />
+  </Style>
+
+  <!-- a message over the rows: why a change waits, or failed -->
+  <Style Selector="Border.notice">
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Padding" Value="16,12" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+  </Style>
+  <!-- a note, not a call to act: a preset the switches edit -->
+  <Style Selector="Border.notice.quiet">
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <Style Selector="Border.notice.error">
+    <Setter Property="BorderBrush" Value="{DynamicResource BadBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+
+  <!-- the top bar's theme palette: a round swatch per theme (its background, its accent in the middle), the one in use ringed -->
+  <Style Selector="Button.theme-swatch">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="6,8" />
+    <Setter Property="Width" Value="96" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Top" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.theme-swatch Border.swatch">
+    <Setter Property="Width" Value="44" />
+    <Setter Property="Height" Value="44" />
+    <Setter Property="CornerRadius" Value="22" />
+    <Setter Property="BorderThickness" Value="2" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+  </Style>
+  <Style Selector="Button.theme-swatch:pointerover Border.swatch">
+    <Setter Property="BorderBrush" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="Button.theme-swatch.on Border.swatch">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="BorderThickness" Value="3" />
+  </Style>
+  <!-- the round account picture in the top bar -->
+  <Style Selector="Border.avatar">
+    <Setter Property="Width" Value="38" />
+    <Setter Property="Height" Value="38" />
+    <Setter Property="CornerRadius" Value="19" />
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+  <!-- ============================================================ cards, dialogs, progress -->
+  <!-- Border.card: a raised box (the background job cards at the bottom right; later mods, news) -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Padding" Value="18,14" />
+    <Setter Property="BoxShadow" Value="0 8 24 0 #66000000" />
+  </Style>
+  <Style Selector="Border.card.failed">
+    <Setter Property="BorderBrush" Value="{DynamicResource BadBrush}" />
+  </Style>
+  <Style Selector="ProgressBar">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Background" Value="{DynamicResource LineBrush}" />
+    <Setter Property="MinHeight" Value="4" />
+  </Style>
+  <!-- Panel.scrim: the dimmed window behind a dialog; Border.dialog: the dialog -->
+  <Style Selector="Panel.scrim">
+    <Setter Property="Background" Value="#A6000000" />
+  </Style>
+  <Style Selector="Border.dialog">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="32,28" />
+    <Setter Property="Width" Value="520" />
+    <Setter Property="BoxShadow" Value="0 20 60 0 #99000000" />
+  </Style>
+  <!-- the dialog's yes button: the accent, or red when it throws something away -->
+  <Style Selector="Button.confirm">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+  <Style Selector="Button.confirm.danger">
+    <Setter Property="Background" Value="#DC2626" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+  <Style Selector="Button.confirm:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+  <Style Selector="Button.confirm.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#EF4444" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+  <Style Selector="Button.chrome.small">
+    <Setter Property="Width" Value="30" />
+    <Setter Property="Height" Value="30" />
+  </Style>
+
+  <!-- ============================================================ Manage install panels, controller screens -->
+  <!-- the side nav's group heading ("MANAGE INSTALL"): a line, then small letters; not a tab -->
+  <Style Selector="ListBox.sidenav > ListBoxItem.heading">
+    <Setter Property="Padding" Value="16,14,16,2" />
+    <Setter Property="Cursor" Value="Arrow" />
+  </Style>
+  <Style Selector="ListBox.sidenav > ListBoxItem.heading /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="TextBlock.nav-heading">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="LetterSpacing" Value="1.5" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}" />
+  </Style>
+  <!-- a box round a panel's main state (Update, SSBU Arena, DLC) -->
+  <Style Selector="Border.panel">
+    <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Padding" Value="26,22" />
+  </Style>
+  <Style Selector="Border.panel.bad">
+    <Setter Property="BorderBrush" Value="{DynamicResource BadBrush}" />
+  </Style>
+  <Style Selector="TextBlock.help.bad">
+    <Setter Property="Foreground" Value="{DynamicResource BadBrush}" />
+  </Style>
+  <!-- a mapping this pad's own section sets (Button layout), not the pad's default -->
+  <Style Selector="TextBlock.help.own">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <!-- a small button in a list row (Set, Default) -->
+  <Style Selector="Button.small">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="MinWidth" Value="64" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.small.quiet">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="Button.small.capturing">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="Button.small:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <!-- a box round the rows under one heading, and round the Controls tab's controller -->
+  <Style Selector="Border.group">
+    <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+    <Setter Property="Padding" Value="22,2" />
+  </Style>
+  <!-- (the last row of a box has no line under it) -->
+  <Style Selector="ItemsControl.rows > ContentPresenter:nth-last-child(1) Border.row">
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <!-- the connected controllers, as cards; the chosen one outlined -->
+  <Style Selector="ListBox.devices">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="ListBox.devices > ListBoxItem">
+    <Setter Property="Padding" Value="18,14" />
+    <Setter Property="MinWidth" Value="250" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="ListBox.devices > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
+  </Style>
+  <Style Selector="ListBox.devices > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <Style Selector="ListBox.devices > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="ListBox.devices > ListBoxItem:selected c|Icon">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <!-- a console button's cap ("A", "ZL") at the left of its row -->
+  <Style Selector="Border.cap">
+    <Setter Property="MinWidth" Value="34" />
+    <Setter Property="Height" Value="30" />
+    <Setter Property="Padding" Value="6,0" />
+    <Setter Property="CornerRadius" Value="15" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.cap > TextBlock">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <!-- the pad's button for it: click, then press another -->
+  <Style Selector="Button.chip">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Width" Value="176" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.chip.own">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="Button.chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+  </Style>
+  <Style Selector="Button.chip.capturing /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="Button.chip-clear">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Width" Value="26" />
+    <Setter Property="Height" Value="26" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="13" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <!-- a section's heading: a plain button that folds its rows (the chevron turns when folded) -->
+  <Style Selector="Button.section-head">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0,4" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+  </Style>
+  <Style Selector="Button.section-head:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.section-head c|Icon.chevron">
+    <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}" />
+    <Setter Property="RenderTransform" Value="rotate(0deg)" />
+  </Style>
+  <Style Selector="Button.section-head.folded c|Icon.chevron">
+    <Setter Property="RenderTransform" Value="rotate(-90deg)" />
+  </Style>
+  <Style Selector="Button.section-head:pointerover TextBlock.section">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Button.section-head:pointerover c|Icon.chevron">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="TextBlock.section.count">
+    <Setter Property="LetterSpacing" Value="0" />
+    <Setter Property="FontWeight" Value="Normal" />
+  </Style>
+  <!-- a toggle of a group row (Invert sticks: Left ↔ ...) -->
+  <Style Selector="ToggleButton.toggle-chip">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="16" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="ToggleButton.toggle-chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.toggle-chip:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.toggle-chip:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+  <!-- Remove SSBU Arena: a plain button with the danger color -->
+  <Style Selector="Button.secondary.danger-text">
+    <Setter Property="Foreground" Value="{DynamicResource BadBrush}" />
+  </Style>
+
+  <!-- ============================================================ Mods page -->
+  <!-- Installed, Plugins, Presets: tabs across under the title, the chosen one underlined -->
+  <Style Selector="ListBox.tabs">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="ListBox.tabs > ListBoxItem">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Margin" Value="0,0,36,0" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="ListBox.tabs > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="ListBox.tabs > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ListBox.tabs > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ListBox.tabs Border.underline">
+    <Setter Property="Height" Value="3" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.tabs ListBoxItem:selected Border.underline">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="TextBlock.tab-count">
+    <Setter Property="FontSize" Value="17" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}" />
+  </Style>
+  <!-- a mod's row: picture, name, kind, state, switch, its menu -->
+  <Style Selector="Border.mod-row">
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="8,7,6,7" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.mod-row:pointerover">
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+  </Style>
+  <!-- a group's parts: lower rows, a shade darker, a line from the group down to each -->
+  <Style Selector="Border.mod-row.child">
+    <Setter Property="Padding" Value="8,5,6,5" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+  </Style>
+  <Style Selector="Border.mod-row.child:pointerover">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <Style Selector="Rectangle.branch">
+    <Setter Property="Fill" Value="{DynamicResource LineStrongBrush}" />
+  </Style>
+  <Style Selector="StackPanel.indent">
+    <Setter Property="Margin" Value="28,0,0,0" />
+  </Style>
+  <Style Selector="Panel.mod-pic">
+    <Setter Property="Width" Value="104" />
+  </Style>
+  <Style Selector="Border.mod-thumb">
+    <Setter Property="Width" Value="104" />
+    <Setter Property="Height" Value="58" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <Style Selector="TextBlock.mod-title">
+    <Setter Property="FontSize" Value="18" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <Style Selector="Border.mod-row.child TextBlock.mod-title">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Border.mod-row.dim TextBlock.mod-title">
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="TextBlock.mod-state">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <Style Selector="TextBlock.mod-state.warn">
+    <Setter Property="Foreground" Value="{DynamicResource WarnBrush}" />
+  </Style>
+  <!-- a square button with an icon only (a row's "…", the search's clear) -->
+  <Style Selector="Button.icon">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Width" Value="40" />
+    <Setter Property="Height" Value="40" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Button.icon.on">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="Button.icon.boxed">
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Height" Value="{DynamicResource FieldHeight}" />
+    <Setter Property="Width" Value="{DynamicResource FieldHeight}" />
+  </Style>
+  <Style Selector="TextBox.search">
+    <Setter Property="Height" Value="{DynamicResource FieldHeight}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+    <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Padding" Value="42,0,12,0" />
+  </Style>
+  <!-- Browse mods at the right of the title: the page's main button, smaller than Play's -->
+  <Style Selector="Button.primary.header">
+    <Setter Property="FontSize" Value="17" />
+    <Setter Property="Padding" Value="22,11" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+  </Style>
+  <!-- a group's "2 parts": a small pill that shows and hides its parts (the chevron points down while they show) -->
+  <Style Selector="Button.parts">
+    <Setter Property="Padding" Value="9,2,11,2" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.parts:pointerover /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <Style Selector="Button.parts c|Icon.chevron">
+    <Setter Property="RenderTransform" Value="rotate(-90deg)" />
+  </Style>
+  <Style Selector="Button.parts.open c|Icon.chevron">
+    <Setter Property="RenderTransform" Value="rotate(0deg)" />
+  </Style>
+  <!-- a spinner: an arc turning (the Mods page while it reads the mods) -->
+  <Style Selector="Arc.spinner">
+    <Setter Property="RenderTransform" Value="rotate(0deg)" />
+    <Style.Animations>
+      <Animation Duration="0:0:0.9" IterationCount="Infinite">
+        <KeyFrame Cue="0%"><Setter Property="RotateTransform.Angle" Value="0" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="RotateTransform.Angle" Value="360" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+  <Style Selector="Button.primary.small-header">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="Padding" Value="14,7" />
+    <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
+  </Style>
+  <Style Selector="DockPanel.mod-kind"><Setter Property="Width" Value="160" /></Style>
+  <Style Selector="ComboBox.mod-variant"><Setter Property="Width" Value="150" /></Style>
+  <Style Selector="TextBox.preset-name"><Setter Property="Width" Value="320" /></Style>
+  <Style Selector="ComboBox.preset-code"><Setter Property="Width" Value="320" /></Style>
+  <Style Selector="Border.plugin-badge">
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+  </Style>
+  <Style Selector="Border.plugin-badge > TextBlock">
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="Border.plugin-badge.good > TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource GoodBrush}" />
+  </Style>
+  <Style Selector="Border.plugin-badge.missing > TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource WarnBrush}" />
+  </Style>
+  <Style Selector="TextBlock.log">
+    <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, monospace" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <!-- ============================================================ narrow and short windows
+       Like CSS @container queries: "topbar" is the top bar, "page" the page area (MainWindow.axaml). They are last in
+       this file on purpose: in Avalonia the later of two matching styles wins (not the more specific one, as in CSS). -->
+  <ContainerQuery Name="topbar" Query="max-width:1240">
+    <Style Selector="TextBlock.account-name"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="ListBox.topnav > ListBoxItem"><Setter Property="Padding" Value="16,0" /></Style>
+  </ContainerQuery>
+  <!-- (the pages by their names only: their icons need the room) -->
+  <ContainerQuery Name="topbar" Query="max-width:1180">
+    <Style Selector="ListBox.topnav c|Icon.nav-icon"><Setter Property="IsVisible" Value="False" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="topbar" Query="max-width:1100">
+    <Style Selector="TextBlock.brand-suffix"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="StackPanel.brand"><Setter Property="Margin" Value="28,0,16,0" /></Style>
+    <Style Selector="ListBox.topnav > ListBoxItem"><Setter Property="Padding" Value="16,0" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="page" Query="max-width:1240">
+    <Style Selector=":is(Panel).page"><Setter Property="Margin" Value="40,24,40,0" /></Style>
+    <Style Selector="ListBox.sidenav"><Setter Property="Width" Value="220" /></Style>
+    <Style Selector="TextBlock.tab-label"><Setter Property="FontSize" Value="16" /></Style>
+    <Style Selector="ScrollViewer.tab-body"><Setter Property="Padding" Value="28,24,20,28" /></Style>
+    <Style Selector="ComboBox.setting, TextBox.setting"><Setter Property="Width" Value="260" /></Style>
+    <Style Selector="Button.chip"><Setter Property="Width" Value="150" /></Style>
+    <Style Selector="Border.group"><Setter Property="Padding" Value="16,2" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="page" Query="max-width:1080">
+    <!-- (the tabs by their icons only; the name is the icon's tooltip) -->
+    <Style Selector="ListBox.sidenav"><Setter Property="Width" Value="56" /></Style>
+    <Style Selector="TextBlock.tab-label, TextBlock.nav-heading, TextBlock.nav-title"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="ListBox.sidenav > ListBoxItem.heading"><Setter Property="Padding" Value="16,8,16,0" /></Style>
+    <!-- (Button layout's sixteen buttons in one column) -->
+    <Style Selector="UniformGrid.remap-grid"><Setter Property="Columns" Value="1" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="page" Query="max-width:1240">
+    <Style Selector="TextBlock.display.hero"><Setter Property="FontSize" Value="92" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="page" Query="max-height:700">
+    <Style Selector="TextBlock.display"><Setter Property="FontSize" Value="54" /></Style>
+    <Style Selector="TextBlock.display.hero"><Setter Property="FontSize" Value="76" /></Style>
+    <Style Selector="TextBlock.display.nav-title"><Setter Property="FontSize" Value="38" /></Style>
+    <Style Selector=":is(Panel).page"><Setter Property="Margin" Value="48,20,48,0" /></Style>
+  </ContainerQuery>
+  <!-- the Mods page in a narrow window: smaller pictures and names, the kind by its icon only (its name is the tooltip).
+       (after the ComboBox.setting rule above, so that these widths win) -->
+  <ContainerQuery Name="page" Query="max-width:1240">
+    <Style Selector="Border.mod-thumb"><Setter Property="Width" Value="88" /><Setter Property="Height" Value="50" /></Style>
+    <Style Selector="Panel.mod-pic"><Setter Property="Width" Value="88" /></Style>
+    <Style Selector="TextBlock.mod-title"><Setter Property="FontSize" Value="17" /></Style>
+    <Style Selector="DockPanel.mod-kind"><Setter Property="Width" Value="130" /></Style>
+    <Style Selector="ComboBox.mod-variant"><Setter Property="Width" Value="120" /></Style>
+    <Style Selector="TextBox.preset-name"><Setter Property="Width" Value="220" /></Style>
+    <Style Selector="ComboBox.preset-code"><Setter Property="Width" Value="310" /></Style>
+  </ContainerQuery>
+  <ContainerQuery Name="page" Query="max-width:1080">
+    <Style Selector="DockPanel.mod-kind"><Setter Property="Width" Value="20" /></Style>
+    <Style Selector="TextBlock.mod-kind"><Setter Property="IsVisible" Value="False" /></Style>
+  </ContainerQuery>
+</Styles>

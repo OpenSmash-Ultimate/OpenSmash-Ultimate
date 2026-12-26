@@ -205,21 +205,21 @@ def set_first_line(path, value):
 # What the page offers, per setting: (key, label, [(value, label)]) - OpenSmash.Launcher's _settings. The renderer
 # and graphics card are Windows' only (Linux draws through DXVK, macOS through Metal: runtime/renderer.h).
 CHOICES = {
-    "window": [("windowed", "A window"), ("borderless", "Borderless (whole monitor)"), ("fullscreen", "Full screen")],
-    "window_size": [(v, v) for v in ("1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160")],
-    "pacing": [("clock", "Steady 60 (any monitor)"), ("vrr", "G-Sync / FreeSync monitor"), ("display", "Follow the monitor's refresh")],
-    "render_scale": [("1", "1: 1920x1080 (the game's own)"), ("auto", "Auto: as big as the window"), ("1.5", "1.5: 2880x1620"),
-                     ("2", "2: 3840x2160 (4K)"), ("3", "3: 5760x3240")],
-    "overlay": [("1", "Show it in the corner"), ("0", "Hidden")],
-    "hide_cursor": [("1", "When it stops moving"), ("0", "Keep it shown")],
-    "lobby": [("public", "Official lobby (relay only, EU / NA East / SA)"), ("private", "Private lobby (a code)"), ("custom", "Join a friend or your own server"), ("host", "Host a room (your PC)"),
-              ("lan", "This network (LAN)"), ("offline", "Offline")],
+    "window": [("windowed", "Windowed"), ("borderless", "Borderless"), ("fullscreen", "Fullscreen")],
+    "window_size": [(v, v.replace("x", " \u00d7 ")) for v in ("1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160")],
+    "pacing": [("clock", "Steady 60"), ("vrr", "G-Sync / FreeSync"), ("display", "Match monitor refresh")],
+    "render_scale": [("1", "1\u00d7 (1080p)"), ("auto", "Auto (match window)"), ("1.5", "1.5\u00d7 (1620p)"),
+                     ("2", "2\u00d7 (4K)"), ("3", "3\u00d7 (6K)")],
+    "overlay": [("1", "On"), ("0", "Off")],
+    "hide_cursor": [("1", "When idle"), ("0", "Never")],
+    "lobby": [("public", "Official servers"), ("private", "Private lobby"), ("custom", "Your own server"), ("host", "Host a room"),
+              ("lan", "LAN"), ("offline", "Offline")],
     # (our regions only, as OpenSmash.Core.OnlineSettings: "auto" in the file - the game's default, the closest - is shown as
     # the region it plays on and written only when one is picked)
     "region": [(r[0], {"eu": "Europe", "na-east": "North America East", "sa": "South America"}.get(r[0], r[1])) for r in server_region.REGIONS],
     "direct": [("on", "On"), ("off", "Off")],
-    "keyboard_player": [(str(n), f"Player {n}") for n in range(1, 9)] + [("0", "Nobody (no keyboard)")],
-    "background": [("1", "Work while another window is in front"), ("0", "Only while the game is in front")],
+    "keyboard_player": [(str(n), f"Player {n}") for n in range(1, 9)] + [("0", "None")],
+    "background": [("1", "On"), ("0", "Off")],
 }
 if HOST == "windows":
     CHOICES["renderer"] = [("auto", "Auto"), ("direct3d11", "Direct3D 11"), ("vulkan", "Vulkan")]

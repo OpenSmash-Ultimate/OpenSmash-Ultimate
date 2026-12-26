@@ -1,5 +1,6 @@
 // The optional yuzu-compatible room client (main's YuzuRoomPage/RoomButton/LauncherForm.Yuzu), Windows only:
-// Settings > Advanced > YUZU ROOM opens the "rooms" view. tools/yuzu_client.ps1 prepares and starts the game.
+// Settings > Online > Online mode's Yuzu room lists the room's rows (SettingsDefinitions.cs), and Play with it opens the
+// "rooms" view, which connects and shows how it goes. tools/yuzu_client.ps1 prepares and starts the game.
 // Text inputs are Avalonia TextBox overlays, like _username/_settingEdit; the rest is painted.
 using System.Diagnostics;
 using System.Drawing;
@@ -83,17 +84,6 @@ public sealed partial class ClassicSurface
         for (int i = 0; i < 3; i++) { boxes[i].FontSize = _roomFont; boxes[i].Measure(_roomRects[i].Size); boxes[i].Arrange(_roomRects[i]); }
     }
 
-    void PaintAdvancedMultiplayer(Graphics g, float x, float width, float top)
-    {
-        float s = _s;
-        ArtworkTheme.Label(g, "Advanced multiplayer", FD(24 * s), A(ArtworkTheme.Muted), x, top, 34 * s, 0.24f * s);
-        ArtworkTheme.DrawText(g, "Optional yuzu-compatible rooms", FB(14 * s), A(ArtworkTheme.Dim), x, top + 46 * s, width, 28 * s);
-        float y = top + 98 * s, w = Math.Min(width, 300 * s), h = 42 * s;
-        bool enabled = !Busy || _roomBusy;
-        ArtworkTheme.ButtonAnimated(g, "YUZU ROOM", x, y, w, h, s, false, Hov("nav:rooms", enabled && _hover == "nav:rooms"), enabled, 13 * s, _alpha, press: Press("nav:rooms"));
-        if (enabled) AddHit("nav:rooms", x, y, w, h);
-    }
-
     void PaintRooms(Graphics g, int W, int H)
     {
         PaintSectionHead(g, "04 / SETTINGS", "YUZU ROOM");
@@ -169,13 +159,45 @@ public sealed partial class ClassicSurface
         {
             case "rooms:eden" when edit: _roomProfile = "eden"; break;
             case "rooms:legacy" when edit: _roomProfile = "yuzu"; break;
-            case "rooms:save" when edit: SaveRoom(); break;
+            case "rooms:save" when edit: SaveRoom(); PullRoomFields(); break;
             case "rooms:connect": _ = RoomLaunch(false); break;
             case "rooms:check": _ = RoomLaunch(true); break;
             case "rooms:log:connection": OpenRoomLog("yuzu-client.log"); break;
             case "rooms:log:setup": OpenRoomLog("yuzu-ui-prepare.log"); break;
         }
         return true;
+    }
+
+    // Play with Online mode's Yuzu room: the rows checked, then the room page connects with them (and the row's password).
+    public void PlayRoom()
+    {
+        if (Project == null || !RoomsSupported) return;
+        CommitEdit(); if (!_settingsLoaded) LoadSettings();
+        if (_roomBusy || RoomGameRunning) { Navigate("rooms"); return; }
+        var room = RoomRowSettings();
+        if (room.Validate(GetSetting("room_password")) is string error) { Alert("CHECK YOUR ROOM", error); return; }
+        try { room.Save(Project.Root); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Alert("COULD NOT SAVE", e.Message); return; }
+        PushRoomFields();
+        Navigate("rooms");
+        _ = RoomLaunch(false);
+    }
+    // The rows into the page's fields (when it is not connecting), and the page's back into the rows when it is left.
+    void PushRoomFields()
+    {
+        EnsureRooms();
+        if (_roomBusy || RoomGameRunning) return;
+        _roomServer!.Text = GetSetting("room_server"); _roomNick!.Text = GetSetting("room_nickname"); _roomPassword!.Text = GetSetting("room_password");
+        if (GetSetting("room_format") is "eden" or "yuzu") _roomProfile = GetSetting("room_format");
+    }
+    void PullRoomFields()
+    {
+        if (_roomServer == null || Project == null || !_settingsLoaded) return;
+        _iniValues["room_password"] = _roomPassword!.Text ?? "";
+        bool changed = false;
+        foreach (var (key, value) in new[] { ("room_server", (_roomServer.Text ?? "").Trim()), ("room_nickname", _roomNick!.Text ?? ""), ("room_format", _roomProfile) })
+            if (GetSetting(key) != value) { _iniValues[key] = value; _changedSettings.Add(key); changed = true; }
+        if (changed) try { WriteSettingsFiles(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     YuzuRoomSettings ReadRoomSettings() => new() { Server = (_roomServer?.Text ?? "").Trim(), Nickname = _roomNick?.Text ?? "", Profile = _roomProfile };
@@ -222,8 +244,7 @@ public sealed partial class ClassicSurface
             if (checkOnly) SetRoomStatus("Setup is ready. No connection was made and room settings were not changed.", false);
             else
             {
-                _roomPassword.Text = "";
-                _roomGame?.Dispose(); _roomGame = game;
+                _roomGame?.Dispose(); _roomGame = game;   // (the password stays for this run: Settings > Online's Room password row)
                 _roomLog?.Dispose(); _roomLog = null;
                 if (game == null || game.HasExited) { _roomConnError = YuzuRoomLaunch.EarlyExitMessage(repo); SetRoomStatus(_roomConnError, true); return; }
                 SetRoomStatus("Game started. Waiting for the room connection\u2026", false);

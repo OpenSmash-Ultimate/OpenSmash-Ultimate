@@ -42,9 +42,11 @@ public sealed partial class ClassicSurface : Control
     public bool Updates => _optUpdates;
     public bool AcceptLicense => _optLicense;
     public int Jobs => _jobs;
-    public string LaunchMode => PrivatePlay!=null?"mods":_launchMode;
-    /// <summary>this start's Host / Join (OpenSmash.Core.PrivatePlay.Environment): with the enabled mods, the saved settings kept</summary>
+    public string LaunchMode => PrivatePlay!=null?(PrivatePlayMods?"mods":"vanilla"):_launchMode;
+    /// <summary>this start's private room (OpenSmash.Core.PrivatePlay.Environment), the saved settings kept: without mods
+    /// (the VANILLA card's PRIVATE ROOM) or with the enabled ones (MODDED's)</summary>
     internal Dictionary<string,string>? PrivatePlay;
+    internal bool PrivatePlayMods=true;
     public string CurrentView => IsInstaller ? "installer:"+_view : _view;
     public string CurrentStep => _steps.FirstOrDefault(s=>s.State=="run")?.Title ?? "";
     public double Progress => _succeeded && !_jobDry ? 1 : _overallProgress;
@@ -57,7 +59,7 @@ public sealed partial class ClassicSurface : Control
         set {if(_frozenTime.HasValue!=value.HasValue){_rng=value.HasValue?new Random(241):new Random();_fieldSize=System.Drawing.Size.Empty;}_frozenTime=value;if(value.HasValue){_lastTick=value.Value;_pendingDt=0;}}
     }
 
-    readonly TextBox _username = new() { PlaceholderText="type username here", MaxLength=32,
+    readonly TextBox _username = new() { PlaceholderText="Shown to other players online", MaxLength=32,
         Background=Avalonia.Media.Brush.Parse("#101012"), Foreground=Avalonia.Media.Brush.Parse("#ECECEC"),
         BorderBrush=Avalonia.Media.Brush.Parse("#555555"), BorderThickness=new Thickness(1), CornerRadius=new CornerRadius(0), Padding=new Thickness(1,0), MinHeight=0, VerticalContentAlignment=Avalonia.Layout.VerticalAlignment.Top };
     readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -196,6 +198,7 @@ public sealed partial class ClassicSurface : Control
     public void SetProject(Project? project,bool forceInstaller=false)
     {
         bool changed=Project?.Root!=project?.Root,wasBuilt=_built;
+        _saveDisk=null;   // (Storage's Save disk space: read again from this project)
         Project=project; _built=project?.IsBuilt==true;
         if(changed || forceInstaller) { IsInstaller=forceInstaller || !_built; _view=IsInstaller?"setup":"home"; _viewAt=_heroAt=Now; LoadFolders(); }
         else if(IsInstaller && _view=="setup" && _built && !forceInstaller) { IsInstaller=false; _view="home"; _viewAt=_heroAt=Now; }
@@ -214,12 +217,17 @@ public sealed partial class ClassicSurface : Control
     public void Navigate(string view)
     {
         CommitEdit();
+        if(_view=="rooms"&&view!="rooms")PullRoomFields();   // (the room page's fields back into Settings > Online's rows: RoomsArtwork.cs)
         LeaveRemap();if(view=="remap")EnterRemap(); // remap page (RemapArtwork.cs)
-        if(_view=="play"&&view!="play")_sel=0;
+        LeaveSticks();if(view=="sticks")EnterSticks(); // sticks page (StickArtwork.cs)
+        if(view!="mods")ModsFilterOff();
+        if(_view!=view)_sel=0;   // (a row picked on one page is not a row on the next: a Settings row index left on Mods counted as a picked mod)
+        bool enteringSettings=view=="settings"&&_view!="settings";
         if(view=="setup") { IsInstaller=true; _view="setup"; }
         else { IsInstaller=false; _view=view; }
         _viewAt=Now; if(view=="home") _heroAt=Now;
         if(view=="settings")LoadSettings();
+        if(enteringSettings)_sel=SectionStart(_settingsTab);   // (the tab's first row, as the Windows launcher's: not the home menu's index - Settings is its third)
         if(view=="mods")ActionRequested?.Invoke("mods:refresh");
         if(view=="competitive")ActionRequested?.Invoke("community:competitive");   // (MainWindow.Discord.cs asks the ranked board)
         _modal=null; InvalidateVisual();
@@ -309,6 +317,7 @@ public sealed partial class ClassicSurface : Control
                 EnsureField(W,H);DrawField(g,W,H,home?1:.55f);
                 if(home) { DrawSlashes(g,W,H,(float)(Now-_shownAt));PaintHome(g,W,H); }
                 else if(_view=="remap")PaintRemap(g,W,H); // remap page (RemapArtwork.cs)
+                else if(_view=="sticks")PaintSticks(g,W,H); // sticks page (StickArtwork.cs)
                 else PaintDetails(g,W,H);
                 PaintHeader(g,W,H);if(_loadOn&&_view!="mods")PaintLoad(g,W,H);PaintStatus(g,W,H);
             }
@@ -350,6 +359,7 @@ public sealed partial class ClassicSurface : Control
         Cursor=new Cursor(edge is { } e2?EdgeCursor(e2):_hover==""||_hover=="log"||_hover.StartsWith("step:")?StandardCursorType.Arrow:StandardCursorType.Hand);
         if(_pressed is "modscroll" or "setscroll")ScrollDetailsTo((float)(p.Y*_pixelScale));
         if(_pressed=="vol:volume"&&_volTrackValid)ChangeSetting("volume",Math.Clamp((int)Math.Round(((float)(p.X*_pixelScale)-_volTrackX)/_volTrackW*100),0,100).ToString());
+        DragStickSlider(_pressed,(float)(p.X*_pixelScale)); // (the sticks page's sliders: StickArtwork.cs)
         if(_hover.Contains(":opt:")&&int.TryParse(_hover.Split(':').Last(),out int option))_dropdownHoverIndex=option;
         InvalidateVisual();
     }
@@ -362,6 +372,7 @@ public sealed partial class ClassicSurface : Control
         _pressed=HitAt(p);
         if(_pressed is "modscroll" or "setscroll")ScrollDetailsTo((float)(p.Y*_pixelScale));
         if(_pressed=="vol:volume"&&_volTrackValid)ChangeSetting("volume",Math.Clamp((int)Math.Round(((float)(p.X*_pixelScale)-_volTrackX)/_volTrackW*100),0,100).ToString());
+        DragStickSlider(_pressed,(float)(p.X*_pixelScale)); // (the sticks page's sliders: StickArtwork.cs)
         if(_pressed==""&&_modal==null)DragRequested?.Invoke(e);else { Focus();e.Pointer.Capture(this); }
         InvalidateVisual();
     }
@@ -380,7 +391,7 @@ public sealed partial class ClassicSurface : Control
     }
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        base.OnKeyDown(e);if(_username.IsFocused)return;
+        base.OnKeyDown(e);if(_username.IsFocused||_settingEdit.IsFocused)return;   // (a Settings text box keeps its arrows: they bubbled up and moved the rows or the tab under it)
         if(_pluginPrompt||_newModsPrompt||_rebuildPrompt||_shaderPrompt||_updatePrompt)
         {
             if(e.Key==Key.Escape&&!_newModsPrompt)FinishChangeChoice("cancel");
@@ -392,8 +403,10 @@ public sealed partial class ClassicSurface : Control
         if(IsFirstRun&&e.Key==Key.Escape&&_modal==null) { ActionRequested?.Invoke(_bootstrapBusy?"bootstrap:cancel":"close");e.Handled=true;return; }
         if(e.Key==Key.Escape&&(_sharePrompt||_checkModsPrompt)){_sharePrompt=_checkModsPrompt=false;InvalidateVisual();e.Handled=true;return;}
         if(!IsInstaller&&_view=="remap"&&_modal==null&&HandleRemapKey(e.Key)){e.Handled=true;InvalidateVisual();return;} // remap page (RemapArtwork.cs)
+        if(!IsInstaller&&_view=="sticks"&&_modal==null&&HandleSticksKey(e.Key)){e.Handled=true;InvalidateVisual();return;} // sticks page (StickArtwork.cs)
         if(!IsInstaller&&_view=="settings"&&_modal==null&&HandleSettingsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
-        if(_view=="rooms"&&e.Key==Key.Escape&&_modal==null){Navigate("settings");e.Handled=true;return;}   // rooms: back to Settings > Advanced
+        if(_view=="rooms"&&e.Key==Key.Escape&&_modal==null){Navigate("settings");e.Handled=true;return;}   // rooms: back to Settings, where Online mode's Yuzu room is
+        if(e.Key==Key.Escape&&_modal==null&&!IsInstaller&&_view=="mods"&&ModsSearchOff()){e.Handled=true;return;}   // (Escape empties the Mods search first)
         if(e.Key==Key.Escape) { if(_modal!=null){var dismissed=_modal;_modal=null;dismissed.OnNo?.Invoke();}else if(!IsInstaller)Navigate("home");e.Handled=true; }
         if(_modal!=null){e.Handled=true;return;}
         if(!IsInstaller&&_view=="mods"&&HandleModsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
@@ -407,6 +420,7 @@ public sealed partial class ClassicSurface : Control
         if(_modal==null&&ActivateChangePrompt(id))return;
         if(_modal==null&&ActivateModDialog(id))return;
         if(!IsInstaller&&_view=="remap"&&_modal==null&&ActivateRemap(id)) { InvalidateVisual();return; } // remap page (RemapArtwork.cs)
+        if(!IsInstaller&&_view=="sticks"&&_modal==null&&ActivateSticks(id)) { InvalidateVisual();return; } // sticks page (StickArtwork.cs)
         if(_modal==null&&ActivateRooms(id)) { UpdateNativeControls();InvalidateVisual();return; }   // rooms: RoomsArtwork.cs
         if(ActivateDetails(id)) { InvalidateVisual();return; }
         if(id.StartsWith("modal:")) { var prompt=_modal;_modal=null;switch(id){case "modal:yes":prompt?.OnYes?.Invoke();break;case "modal:mid":prompt?.OnMid?.Invoke();break;case "modal:no":prompt?.OnNo?.Invoke();break;} }
@@ -435,7 +449,7 @@ public sealed partial class ClassicSurface : Control
     }
     public void ReceiveInstallLine(string line)
     {
-        if(line.Trim()=="SHADER_PRIORITY?") { _modal=new Prompt{Title="SHADER COMPILE",Body="Shaders compile in this window, and the bar shows how far along they are. Low keeps the PC easy to use. Medium is in between. High finishes sooner, and the PC feels slower until it is done.",Yes="HIGH",Mid="MEDIUM",No="LOW",OnYes=()=>InputRequested?.Invoke("high"),OnMid=()=>InputRequested?.Invoke("medium"),OnNo=()=>InputRequested?.Invoke("low")};return; }
+        if(line.Trim()=="SHADER_PRIORITY?") { _modal=new Prompt{Title="SHADER COMPILE",Body="Pick how hard this PC works on the shaders. Low keeps it usable. High finishes sooner but slows the PC until it's done.",Yes="HIGH",Mid="MEDIUM",No="LOW",OnYes=()=>InputRequested?.Invoke("high"),OnMid=()=>InputRequested?.Invoke("medium"),OnNo=()=>InputRequested?.Invoke("low")};return; }
         if(line.StartsWith("##ssbu ")) { try {using var doc=JsonDocument.Parse(line[7..]);HandleEvent(doc.RootElement);}catch(JsonException){Log(line);} }
         else { Log(line);if(!_jsonSeen&&!ParseSetupLine(line.Trim()))ApplyMeasure(line.Trim());if(line.Trim().StartsWith("ERROR")||line.StartsWith("FAILED"))_errMsg=line;_status=line; }
         UpdateOverallProgress();

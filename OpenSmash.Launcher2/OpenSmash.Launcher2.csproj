@@ -1,0 +1,69 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The new launcher (feat/launcher-v2): Avalonia with XAML views and view models, beside OpenSmash.Launcher (WinForms)
+       and OpenSmash.Avalonia (hand-painted), which stay as they are until this one does everything they do. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>OpenSmash.Launcher2</AssemblyName>
+    <RootNamespace>OpenSmash.Launcher2</RootNamespace>
+    <!-- (as OpenSmash.Launcher: a release build gets -p:Version=X.Y.Z; a local build is 0.0.0-dev, older than any release.
+         Without it the program is 1.0.0, newer than every release, and OpenSmash.Core.Updater would offer no update) -->
+    <Version Condition="'$(Version)' == '' or '$(Version)' == '1.0.0'">0.0.0-dev</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <ApplicationManifest>../OpenSmash.Avalonia/app.manifest</ApplicationManifest>
+    <ApplicationIcon>../media/opensmash.ico</ApplicationIcon>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Launcher2.Screens" />
+    <!-- The Settings rows (names, tabs, choices, help) and the game's defaults: shared with both other launchers. -->
+    <Compile Include="../OpenSmash.Launcher/SettingDefaults.cs" Link="Shared/SettingDefaults.cs" />
+    <Compile Include="../OpenSmash.Launcher/SettingCatalog.cs" Link="Shared/SettingCatalog.cs" />
+    <!-- (the Yuzu room's saved room, config/yuzu_client.json: the Windows launcher's, no window code) -->
+    <Compile Include="../OpenSmash.Launcher/YuzuRoomSettings.cs" Link="Shared/YuzuRoomSettings.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/ThemePresets.cs" Link="Shared/ThemePresets.cs" />
+    <!-- (the controller pages: the game's own SDL read the way the game reads it, controllers.ini's [device ...]
+         sections, and the stick measurement; none of them draws anything) -->
+    <Compile Include="../OpenSmash.Avalonia/PadProbe.cs" Link="Shared/PadProbe.cs" />
+    <Compile Include="../OpenSmash.Avalonia/PadProbeSdl2.cs" Link="Shared/PadProbeSdl2.cs" />
+    <Compile Include="../OpenSmash.Avalonia/PadProfile.cs" Link="Shared/PadProfile.cs" />
+    <Compile Include="../OpenSmash.Launcher/StickCalibration.cs" Link="Shared/StickCalibration.cs" />
+    <!-- (the OpenSmash folder's programs: its Python, the game, the setup script; and how they are run) -->
+    <Compile Include="../OpenSmash.Avalonia/Core/Project.cs" Link="Shared/Project.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/Commands.cs" Link="Shared/Commands.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/ProcessRunner.cs" Link="Shared/ProcessRunner.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/ShaderWarm.cs" Link="Shared/ShaderWarm.cs" />
+    <!-- (the game's start: its output to build\play.log, watched until its window opens and until it ends) -->
+    <Compile Include="../OpenSmash.Avalonia/Core/GameLaunch.cs" Link="Shared/GameLaunch.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/GameLaunch.Windows.cs" Link="Shared/GameLaunch.Windows.cs" />
+    <Compile Include="../OpenSmash.Avalonia/Core/GameExitReport.cs" Link="Shared/GameExitReport.cs" />
+    <!-- (the Mods page: mods copied into mods\ by hand, found since the last look; build\work\known_mods.txt) -->
+    <Compile Include="../OpenSmash.Avalonia/Core/ModChanges.cs" Link="Shared/ModChanges.cs" />
+    <ProjectReference Include="../OpenSmash.Core/OpenSmash.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Fonts and the emblem come from OpenSmash.Avalonia's assets (one copy in the repo). -->
+    <AvaloniaResource Include="../OpenSmash.Avalonia/Assets/Anton-Regular.ttf" Link="Assets/Fonts/Anton-Regular.ttf" />
+    <AvaloniaResource Include="../OpenSmash.Avalonia/Assets/Inter-Regular.ttf" Link="Assets/Fonts/Inter-Regular.ttf" />
+    <AvaloniaResource Include="../OpenSmash.Avalonia/Assets/Inter-Bold.ttf" Link="Assets/Fonts/Inter-Bold.ttf" />
+    <AvaloniaResource Include="../OpenSmash.Avalonia/Assets/emblem-white.png" Link="Assets/emblem-white.png" />
+    <EmbeddedResource Include="../locales/*.json" LogicalName="Locales.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../media/opensmash.ico" LogicalName="opensmash.ico" />
+    <!-- (Mods > Browse: GameBanana's mods in the system's web view, Launcher2's own page; the other launchers keep
+         OpenSmash.Avalonia/Assets/MarketplaceHtml.html) -->
+    <EmbeddedResource Include="Assets/BrowseMods.html" LogicalName="BrowseMods.html" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.1" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+  </ItemGroup>
+</Project>

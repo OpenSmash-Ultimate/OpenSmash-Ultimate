@@ -1,0 +1,32 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:OpenSmash.Launcher2.ViewModels"
+             x:Class="OpenSmash.Launcher2.Views.OnlineSummaryView"
+             x:DataType="vm:OnlineSummaryViewModel">
+  <!-- Settings > Online, over the tab's rows (ViewModels/OnlineSummaryViewModel.cs): where the game plays online now. -->
+  <StackPanel Spacing="10" Margin="0,20,0,0">
+    <Border Classes="group" Padding="22,18">
+      <StackPanel Spacing="6">
+        <TextBlock Classes="section" Text="{Binding Kicker}" />
+        <TextBlock Classes="label" FontSize="20" Text="{Binding Heading}" TextWrapping="Wrap" />
+        <TextBlock Classes="help" Text="{Binding Meaning}" TextWrapping="Wrap" />
+        <WrapPanel ItemSpacing="18" LineSpacing="4" Margin="0,4,0,0">
+          <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasNumbers}">
+            <Ellipse Classes="ready-dot" Classes.on="{Binding IsLive}" VerticalAlignment="Center" />
+            <TextBlock Classes="help" FontWeight="Bold" Text="{Binding Numbers}" />
+          </StackPanel>
+          <TextBlock Classes="help" Text="{Binding ServerText}" IsVisible="{Binding HasServer}" />
+        </WrapPanel>
+        <!-- (an HDR queue code left as the Friends code: one press back to Public) -->
+        <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding HasLeftover}">
+          <TextBlock Classes="help" Text="{Binding LeftoverText}" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="640" />
+          <Button Classes="link" FontSize="14" Command="{Binding BackToPublicCommand}" VerticalAlignment="Center">
+            <TextBlock Text="{Binding BackText}" Foreground="{DynamicResource AccentBrush}" />
+          </Button>
+        </StackPanel>
+        <TextBlock Classes="help" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding RankedText}" TextWrapping="Wrap"
+                   IsVisible="{Binding HasRanked}" />
+      </StackPanel>
+    </Border>
+  </StackPanel>
+</UserControl>

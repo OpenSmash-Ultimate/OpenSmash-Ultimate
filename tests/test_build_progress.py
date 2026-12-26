@@ -264,7 +264,11 @@ class ChainTests(unittest.TestCase):
             frac, _left = whole.update(1.0, None)     # the link done
             self.assertLess(frac, 0.9)
             with skyline.counting(got.append, 'testing the plugins in the game', 0.6, every=0.05):
+                # (at least 0.5 s, and until four lines came: a busy macOS runner gave only three in 0.5 s)
+                deadline = time.monotonic() + 5
                 time.sleep(0.5)
+                while len(got) < 4 and time.monotonic() < deadline:
+                    time.sleep(0.05)
         pcts = [int(line.split(' — ')[1].split('%')[0]) for line in got]
         self.assertGreater(len(pcts), 3)
         self.assertEqual(pcts, sorted(pcts))

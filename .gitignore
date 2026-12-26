@@ -114,3 +114,7 @@ tests/core/obj/
 /tests/desktop/obj/
 /tests/desktop-native/bin/
 /tests/desktop-native/obj/
+/OpenSmash.Launcher2/bin/
+/OpenSmash.Launcher2/obj/
+/tests/launcher2_screens/bin/
+/tests/launcher2_screens/obj/

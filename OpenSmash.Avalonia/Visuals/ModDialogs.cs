@@ -24,6 +24,8 @@ public sealed partial class ClassicSurface
         switch (id)
         {
             case "share_prompt:cancel": _sharePrompt = false; break;
+            case "share_prompt:copy": _sharePrompt = false; ActionRequested?.Invoke("mods:copycode"); break;
+            case "share_prompt:paste": _sharePrompt = false; ActionRequested?.Invoke("mods:pastecode"); break;
             case "share_prompt:share": _sharePrompt = false; ActionRequested?.Invoke("mods:export"); break;
             case "share_prompt:install": _sharePrompt = false; ActionRequested?.Invoke("mods:import"); break;
             case "check_prompt:close": _checkModsPrompt = false; break;

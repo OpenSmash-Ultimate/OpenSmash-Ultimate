@@ -63,6 +63,7 @@ Limits, as against ARCropolis on a Switch: a file in a folder the game doesn't h
 config.json telling of its directory, is skipped and listed.
 """
 import argparse
+import base64
 import filecmp
 import hashlib
 import json
@@ -387,11 +388,82 @@ def safe_name(name):
     return name[:80]
 
 
-def install(tree, archive, name=None, meta=None):
-    """Unpack `archive` and add each mod folder in it; returns the names added."""
+def part_name(name):
+    """A pack's part, from its folder's name: "Shadow (Moveset) - Moveset_ Shadow (2)" -> "Moveset_ Shadow" ("" for a
+    mod of one folder)."""
+    name = re.sub(r" \(\d+\)$", "", name)
+    return name.split(" - ", 1)[1] if " - " in name else ""
+
+
+def same_download(entry, meta):
+    """Whether an installed mod came from the download `meta` describes: the same GameBanana file, or the same file
+    by its checksum."""
+    meta = meta or {}
+    if meta.get("gamebanana") and meta.get("file_id") and str(entry.get("gamebanana", "")) == str(meta["gamebanana"]) \
+            and str(entry.get("file_id", "")) == str(meta["file_id"]):
+        return True
+    return bool(meta.get("md5")) and entry.get("md5") == meta["md5"]
+
+
+def install(tree, archive, name=None, meta=None, replace=()):
+    """Unpack `archive` and add each mod folder in it; returns the names added.
+
+    The folders of the same download already here (the same GameBanana file, or the same checksum) and those named in
+    `replace` (an older version of the mod: an update) make way for it: the new folders take their names, places in
+    the order and switches where the parts match, and what is left of them goes. Not a second copy "(2)" turned on
+    beside the first, the two changing the same files (Knuckles' 914), or a mod with three parts where its sharer has
+    two. They are only moved aside until the new copy is in: a download that does not unpack leaves them as they were."""
     os.makedirs(tree.mods, exist_ok=True)
     state = tree.load()
+    before = list(state["order"])
+    replace = [n for n in dict.fromkeys(list(replace) + [n for n, e in state["mods"].items() if same_download(e, meta)])
+               if n in state["mods"]]
+    aside = {}   # name -> (its folder, moved aside; its entry)
     added = []
+    try:
+        for n in replace:
+            hidden = os.path.join(tree.mods, ".replacing-" + n)
+            if os.path.exists(hidden):
+                remove_folder(hidden)
+            os.replace(os.path.join(tree.mods, n), hidden)
+            aside[n] = (hidden, state["mods"][n])
+        _install(tree, archive, name, meta, aside, added)
+    except BaseException:
+        for n in added:   # (a part copied before the failure: out, and the old copy back)
+            if os.path.isdir(os.path.join(tree.mods, n)):
+                remove_folder(os.path.join(tree.mods, n))
+        state = tree.load()
+        for n, (hidden, entry) in aside.items():
+            if os.path.isdir(hidden) and not os.path.exists(os.path.join(tree.mods, n)):
+                os.replace(hidden, os.path.join(tree.mods, n))
+                state["mods"][n] = entry
+        state["order"] = [n for n in before if n in state["mods"]] + [n for n in state["order"] if n not in before]
+        tree.save(state)
+        raise
+    for hidden, _entry in aside.values():
+        if os.path.isdir(hidden):
+            remove_folder(hidden)
+    # (each new part where the old one it replaces was; the rest at the end)
+    took = {}
+    for n in added:
+        old = n if n in aside else next((o for o in aside if o not in took.values() and part_name(o) == part_name(n)), None)
+        if old:
+            took[n] = old
+    state = tree.load()
+    place = {old: new for new, old in took.items()}
+    order = []
+    for n in before:
+        n = place.get(n, n)
+        if n in state["mods"] and n not in order:
+            order.append(n)
+    state["order"] = order + [n for n in state["order"] if n not in order]
+    tree.save(state)
+    return added
+
+
+def _install(tree, archive, name, meta, aside, added):
+    """install's work: each part copied in is put in `added` as it goes (so a failure part way knows what to undo)."""
+    state = tree.load()
     with tempfile.TemporaryDirectory(prefix="opensmash-mod-") as tmp:
         if os.path.isdir(archive):
             shutil.copytree(archive, os.path.join(tmp, "x"))
@@ -410,17 +482,13 @@ def install(tree, archive, name=None, meta=None):
             leaf = os.path.basename(root)
             label = base if len(roots) == 1 else f"{base} - {safe_name(leaf)}"
             final, k = label, 2
-            old = None
-            while os.path.exists(os.path.join(tree.mods, final)):
-                # (the same download again - the same file, by its checksum: it replaces the copy there,
-                # turned on or off as it was, not a second copy "(2)" turned on beside it, the two
-                # changing the same files: Knuckles' 914)
-                if (meta or {}).get("md5") and state["mods"].get(final, {}).get("md5") == meta["md5"]:
-                    old = state["mods"][final]
-                    shutil.rmtree(os.path.join(tree.mods, final))
-                    break
+            while os.path.exists(os.path.join(tree.mods, final)) or final in added:   # (another mod's folder)
                 final, k = f"{label} ({k})", k + 1
+            # (the copy it replaces, if there is one: by its name, else by its part's - turned on or off as it was)
+            old = aside[final][1] if final in aside else next(
+                (e for o, (_h, e) in aside.items() if part_name(o) and part_name(o) == part_name(final)), None)
             inner = {os.path.normcase(r) for r in nested_roots(root, roots)}
+            added.append(final)   # (before the copy: a copy cut short is taken out again)
             shutil.copytree(root, os.path.join(tree.mods, final),
                             ignore=lambda d, names: [n for n in names if os.path.normcase(os.path.join(d, n)) in inner])
             # (a pack's choices - a moveset's Battle and Modern styles, one victory pose of several: a
@@ -429,15 +497,13 @@ def install(tree, archive, name=None, meta=None):
             # won, and both movesets' plugins ran on the one fighter)
             files = {p.lower() for p, _src in mod_files(os.path.join(tree.mods, final))}
             choice = files and any(len(files & other) >= len(files) / 2 for other in on)
-            entry = {"enabled": old.get("enabled", True) if old else not choice}
+            entry = {"enabled": old.get("enabled", True) if old is not None else not choice}
             if entry["enabled"]:
                 on.append(files)
             entry.update(meta or {})
             state = tree.load()
             state["mods"][final] = entry
             tree.save(state)
-            added.append(final)
-    return added
 
 
 def gamebanana_get(path):
@@ -452,14 +518,23 @@ def gamebanana_get(path):
         return json.load(r), ctx
 
 
-def gamebanana_install(tree, mod_id, file_id=None, progress=None):
+def gamebanana_install(tree, mod_id, file_id=None, progress=None, replace=(), newest_if_gone=False, info=None):
+    """Download a GameBanana mod's file (`file_id`, else the first the page lists) and install it. `replace`: the
+    folders of an older version it takes the place of (install). newest_if_gone: a file the page no longer lists
+    (its author put up a new version) is the newest file instead of an error; `info` (a dict) is told the file
+    installed ("file_id") and whether it was another than asked ("newer")."""
     data, ctx = gamebanana_get(f"/Mod/{int(mod_id)}?_csvProperties=_sName,_aFiles,_aPreviewMedia,_aSubmitter,_aCategory")
     files = data.get("_aFiles") or []
     if not files:
         raise Error("this mod has no files to download on GameBanana")
     f = next((x for x in files if str(x.get("_idRow")) == str(file_id)), None) if file_id else files[0]
+    newer = False
+    if not f and newest_if_gone:
+        f, newer = max(files, key=lambda x: x.get("_tsDateAdded") or 0), True
     if not f:
         raise Error(f"the mod has no file {file_id}")
+    if info is not None:
+        info.update(file_id=f.get("_idRow"), newer=newer)
     if f.get("_sAvResult") not in (None, "", "clean"):
         raise Error(f"GameBanana's virus scan of {f.get('_sFile')} says: {f.get('_sAvResult')}. Not installed.")
     images = (data.get("_aPreviewMedia") or {}).get("_aImages") or []
@@ -482,7 +557,7 @@ def gamebanana_install(tree, mod_id, file_id=None, progress=None):
                 "author": (data.get("_aSubmitter") or {}).get("_sName", ""),
                 "category": (data.get("_aCategory") or {}).get("_sName", ""), "file": f["_sFile"], "file_id": f["_idRow"],
                 "md5": f.get("_sMd5Checksum", "")}
-        return install(tree, target, data.get("_sName") or f["_sFile"], meta)
+        return install(tree, target, data.get("_sName") or f["_sFile"], meta, replace)
 
 
 # ---- sharing and checking a mod library (ideas from TRLLZR's OpenSmash Mod Manager, MIT:
@@ -503,73 +578,288 @@ def conflicts(tree):
     return [{"path": p, "mods": ms, "wins": ms[-1]} for p, ms in sorted(owners.items()) if len(ms) > 1]
 
 
+def shared_names(state):
+    """The mods a shared list has, in order: not HDR's own folders (a friend gets HDR from its own setup, Settings)."""
+    return [n for n in state["order"] if n not in HDR_FOLDERS]
+
+
 def export_list(tree, path):
     """Write a shareable list of the mods: what it takes to rebuild the same set elsewhere, no files."""
     state = tree.load()
     keep = ("title", "gamebanana", "file_id", "file", "md5", "author")
     mods = [dict({"name": n, "enabled": bool(state["mods"][n].get("enabled"))},
                  **{k: state["mods"][n][k] for k in keep if state["mods"][n].get(k) not in (None, "")})
-            for n in state["order"]]
+            for n in shared_names(state)]
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"format": LIST_FORMAT, "version": 1, "mods": mods}, f, indent=1)
     return mods
 
 
-def import_list(tree, path, log=print, progress=None):
-    """Install the mods of a shared list this folder doesn't have (those with a GameBanana source), then turn
-    them on or off and order them as the list says. Returns {"installed", "already", "missing"}."""
+# A list as one line of text, to paste into a chat: LIST_CODE, then the list's rows (name, on, GameBanana mod and file
+# ids, title) as JSON, deflated, in URL-safe base64. No files and nothing of the PC: what export-list writes, shorter.
+LIST_CODE = "OSMODS1:"
+LIST_CODE_MAX = 1 << 20   # (the most a code may unpack to: a list of thousands of mods is a few hundred kB)
+
+
+def list_code(mods):
+    """The one-line code of export_list's rows."""
+    rows = [[m["name"], 1 if m.get("enabled") else 0, m.get("gamebanana") or 0, m.get("file_id") or 0,
+             m.get("title") if m.get("title") not in (None, "", m["name"]) else 0] for m in mods]
+    raw = json.dumps({"v": 1, "m": rows}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return LIST_CODE + base64.urlsafe_b64encode(zlib.compress(raw, 9)).decode("ascii").rstrip("=")
+
+
+def read_list_code(text):
+    """A code back into a list file's content. Spaces and line ends a chat put in are dropped."""
+    body = "".join(str(text).split())
+    if not body.startswith(LIST_CODE):
+        raise Error("that is not a mod list code (one starts with " + LIST_CODE + ")")
+    body = body[len(LIST_CODE):]
+    try:
+        unpack = zlib.decompressobj()
+        raw = unpack.decompress(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)), LIST_CODE_MAX)
+        if unpack.unconsumed_tail or not unpack.eof:   # (longer than a list is, or its end is missing)
+            raise ValueError("too long or cut")
+        rows = json.loads(raw.decode("utf-8"))["m"]
+        mods = []
+        for name, on, gb, file_id, title in rows:
+            m = {"name": str(name), "enabled": bool(on)}
+            if gb:
+                m["gamebanana"] = int(gb)
+            if file_id:
+                m["file_id"] = int(file_id)
+            if title:
+                m["title"] = str(title)
+            mods.append(m)
+    except (ValueError, TypeError, KeyError, zlib.error) as e:
+        raise Error("the mod list code is cut short or changed: copy it again") from e
+    return {"format": LIST_FORMAT, "version": 1, "mods": mods}
+
+
+def read_list(path):
+    """A shared list: export-list's file, or a file holding a code (what the launcher saves from the clipboard)."""
     with open(path, encoding="utf-8-sig") as f:
-        data = json.load(f)
+        text = f.read()
+    if text.lstrip().startswith(LIST_CODE):
+        return read_list_code(text)
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
     if not isinstance(data, dict) or data.get("format") != LIST_FORMAT or not isinstance(data.get("mods"), list):
         raise Error(f"{os.path.basename(path)} is not a mod list (made with: mods.py export-list)")
-    out = {"installed": [], "already": [], "missing": []}
-    names = []
-    for m in data["mods"]:
-        if not isinstance(m, dict) or not m.get("name"):
+    return data
+
+
+def _same_source(entry, m):
+    """Whether an installed mod and a list's row are the same GameBanana file (a row with no file id: the same mod)."""
+    if str(entry.get("gamebanana", "")) != str(m.get("gamebanana", "")):
+        return False
+    return not m.get("file_id") or str(entry.get("file_id", "")) == str(m["file_id"])
+
+
+def _list_rows(path):
+    return [m for m in read_list(path)["mods"] if isinstance(m, dict) and m.get("name")]
+
+
+def _list_plan(state, rows):
+    """How a shared list's rows meet the mods here:
+      have      each row's folder here (None: not here);
+      downloads {(GameBanana id, file id): [row indexes]} for the rows not here that GameBanana has (a pack of several
+                parts is one download for its rows);
+      missing   the rows not here that only the sharer has (no GameBanana source);
+      stale     {GameBanana id: [folders]}: the mods here of a listed GameBanana mod, from a file the list does not have
+                (another version): the list's version takes their place;
+      extra     folders here from a listed file that no row has (a part the sharer took out): turned off."""
+    have, claimed = [None] * len(rows), set()
+    # (the same folder name - unless it is another file of the mod, a version the list's replaces)
+    for i, m in enumerate(rows):
+        e = state["mods"].get(m["name"])
+        if e is None or m["name"] in claimed or (m.get("gamebanana") and e.get("gamebanana") and not _same_source(e, m)):
             continue
-        state = tree.load()
-        have = next((n for n, e in state["mods"].items() if n == m["name"] or
-                     (m.get("gamebanana") and str(e.get("gamebanana")) == str(m["gamebanana"]) and
-                      str(e.get("file_id", "")) == str(m.get("file_id", "")))), None)
-        if have:
-            out["already"].append(have)
-        elif m.get("gamebanana"):
-            log(f"downloading {m.get('title') or m['name']} from GameBanana")
-            got = gamebanana_install(tree, m["gamebanana"], m.get("file_id"), progress)
-            out["installed"] += got
-            have = got[0] if got else None
+        have[i] = m["name"]
+        claimed.add(m["name"])
+    # (the same GameBanana file under another name - a title changed since - its own part first)
+    for i, m in enumerate(rows):
+        if have[i] or not m.get("gamebanana"):
+            continue
+        same = [n for n, e in state["mods"].items() if n not in claimed and _same_source(e, m)]
+        pick = next((n for n in same if part_name(n) == part_name(m["name"])), None) or (same[0] if same else None)
+        if pick:
+            have[i] = pick
+            claimed.add(pick)
+    downloads, missing = {}, []
+    for i, m in enumerate(rows):
+        if have[i]:
+            continue
+        if m.get("gamebanana"):
+            downloads.setdefault((str(m["gamebanana"]), str(m.get("file_id") or "")), []).append(i)
         else:
-            out["missing"].append(m["name"])
-        if have:
-            state = tree.load()
-            state["mods"][have]["enabled"] = bool(m.get("enabled", True))
-            tree.save(state)
-            names.append(have)
+            missing.append(i)
+    listed = {}
+    for m in rows:
+        if m.get("gamebanana"):
+            listed.setdefault(str(m["gamebanana"]), []).append(m)
+    stale, extra = {}, []
+    for n, e in state["mods"].items():
+        if n in claimed or str(e.get("gamebanana", "") or "") not in listed:
+            continue   # (a mod the list does not have is this player's own: kept as it is)
+        if any(_same_source(e, m) for m in listed[str(e["gamebanana"])]):
+            extra.append(n)
+        else:
+            stale.setdefault(str(e["gamebanana"]), []).append(n)
+    return {"have": have, "downloads": downloads, "missing": missing, "stale": stale, "extra": extra}
+
+
+def _row_title(m):
+    return m.get("title") or m["name"]
+
+
+def plan_list(tree, path):
+    """What import_list would do with a list, nothing downloaded or changed: {"install" (titles to download, once
+    each), "already" (folders here), "missing" (names with no GameBanana source), "update" (titles of those here in
+    another version, which is replaced), "replace" (those folders), "off" (folders of a listed mod that the list
+    does not have, turned off)}."""
+    rows = _list_rows(path)
+    plan = _list_plan(tree.load(), rows)
+    update = [_row_title(rows[ix[0]]) for (gb, _f), ix in plan["downloads"].items() if plan["stale"].get(gb)]
+    replaced = [n for gb, ns in plan["stale"].items() for n in ns]
+    return {"install": [_row_title(rows[ix[0]]) for ix in plan["downloads"].values()],
+            "already": [n for n in plan["have"] if n],
+            "missing": [rows[i]["name"] for i in plan["missing"]],
+            "update": update, "replace": replaced, "off": plan["extra"]}
+
+
+def import_list(tree, path, log=print, progress=None, overall=None):
+    """Install the mods of a shared list this folder doesn't have (those with a GameBanana source), then turn
+    them on or off and order them as the list says, so the mods match the sharer's: a listed mod here in another
+    version is replaced by the list's, a part of a pack the sharer does not have is taken out (a part this player
+    had already is turned off). A file the sharer's GameBanana page no longer lists is its newest one ("newer").
+    A mod that does not download is named in "failed" and the rest go on. overall(fraction) says how far it is.
+    Returns {"installed", "already", "missing", "failed", "updated", "removed", "newer"}."""
+    rows = _list_rows(path)
+    plan = _list_plan(tree.load(), rows)
+    have = plan["have"]
+    out = {"installed": [], "already": [n for n in have if n], "missing": [rows[i]["name"] for i in plan["missing"]],
+           "failed": [], "updated": [], "removed": [], "newer": []}
+    stale = dict(plan["stale"])
+    jobs = list(plan["downloads"].items())
+    failed_gb = set()
+    for k, ((gb, file_id), ix) in enumerate(jobs):
+        title = _row_title(rows[ix[0]])
+        log(f"downloading {title} from GameBanana")
+        step = None
+        if overall or progress:
+            def step(done, total, k=k):
+                if progress:
+                    progress(done, total)
+                if overall:
+                    overall((k + (min(1.0, done / total) if total else 0.0)) / len(jobs))
+        replace = stale.pop(gb, [])
+        info = {}
+        try:
+            got = gamebanana_install(tree, gb, file_id or None, step, replace=replace, newest_if_gone=True, info=info)
+        except (Error, OSError, ValueError) as e:   # (one mod's page gone or a download cut: the others still install)
+            log(f"{title} was not installed: {e}")
+            out["failed"].append(title)
+            failed_gb.add(gb)
+            if replace:
+                stale[gb] = replace   # (its other version stays: it is not taken out for nothing)
+            continue
+        if replace:
+            out["updated"].append(title)
+            out["removed"] += [n for n in replace if n not in got]
+        if info.get("newer"):
+            out["newer"].append(title)
+            log(f"{title}: the list's file is no longer on GameBanana, so its newest file was installed")
+        out["installed"] += got
+        # (each row its part: by the name, else by the part's name, else in turn - the rows whose folder here this
+        # download just replaced too)
+        present = tree.load()["mods"]
+        ix = ix + [i for i, n in enumerate(have) if n and i not in ix and n not in present
+                   and str(rows[i].get("gamebanana", "")) == gb]
+        left = list(got)
+        for i in ix:
+            pick = next((n for n in left if n == rows[i]["name"]), None) or \
+                next((n for n in left if part_name(n) == part_name(rows[i]["name"])), None) or (left[0] if left else None)
+            if pick:
+                have[i] = pick
+                left.remove(pick)
+        for n in left:   # (a part the sharer took out: as they have it, without it)
+            log(f"{n}: not in the list, taken out again")
+            remove_folder(os.path.join(tree.mods, n))
+            out["installed"].remove(n)
+    # (another version of a mod the list has here already, the list's own file being here too: taken out)
+    for gb, names in stale.items():
+        if gb in failed_gb:
+            continue
+        for n in names:
+            log(f"{n}: another version of a mod the list has, taken out")
+            remove_folder(os.path.join(tree.mods, n))
+            out["removed"].append(n)
     state = tree.load()
+    for i, n in enumerate(have):
+        if n and n in state["mods"]:
+            state["mods"][n]["enabled"] = bool(rows[i].get("enabled", True))
+    for n in plan["extra"]:
+        if n in state["mods"]:
+            state["mods"][n]["enabled"] = False
+    names = [n for n in dict.fromkeys(n for n in have if n) if n in state["mods"]]
     state["order"] = names + [n for n in state["order"] if n not in names]
     tree.save(state)
+    if overall:
+        overall(1.0)
     return out
 
 
+def _file_family(name):
+    """A GameBanana file's name without its version: "shadow_moveset_v1.2.zip" and "Shadow Moveset 1.3 fixed.rar" are
+    one file's versions ("shadowmoveset"); "shadow_voice_pack.zip" is another file of the page."""
+    name = os.path.splitext(str(name or "").lower())[0]
+    name = re.sub(r"(?<![a-z])(v(?=\d)|(final|fixed|fix|hotfix|update[ds]?|new|latest|beta|alpha|release|ver|version)(?![a-z]))",
+                  " ", name)   # (not \b: "_" is a word character, and "pack_v1" is the usual name)
+    return re.sub(r"[^a-z]+", "", name)
+
+
 def updates(tree):
-    """[{"name", "title", "installed", "newest", "file_id"}] for each GameBanana mod whose page has a file newer
-    than the one installed (by GameBanana's upload date; a mod installed from a file the page no longer lists
-    counts as out of date)."""
+    """[{"name", "title", "installed", "newest", "file_id", "replaces", "names"}], one for each GameBanana file
+    installed that has a newer version (a mod of several parts is one): by GameBanana's upload date, among the files
+    whose names say they are the same file's versions - another file of the page (an add-on) is not an update. A
+    file the page no longer lists is out of date, the page's newest file its update. "replaces": the installed file
+    (install <gamebanana> <file_id> --replace <it> updates it), "names": its folders."""
     state = tree.load()
-    out = []
+    out, seen, pages = [], {}, {}
     for n in state["order"]:
         m = state["mods"][n]
         if not m.get("gamebanana") or not m.get("file_id"):
             continue
-        data, _ctx = gamebanana_get(f"/Mod/{int(m['gamebanana'])}?_csvProperties=_aFiles")
-        files = data.get("_aFiles") or []
+        key = (str(m["gamebanana"]), str(m["file_id"]))
+        if key in seen:
+            if seen[key] is not None:
+                seen[key]["names"].append(n)
+            continue
+        seen[key] = None
+        if key[0] not in pages:
+            data, _ctx = gamebanana_get(f"/Mod/{int(m['gamebanana'])}?_csvProperties=_aFiles")
+            pages[key[0]] = data.get("_aFiles") or []
+        files = pages[key[0]]
         if not files:
             continue
-        mine = next((f for f in files if str(f.get("_idRow")) == str(m["file_id"])), None)
-        newest = max(files, key=lambda f: f.get("_tsDateAdded") or 0)
-        if mine is None or (newest.get("_tsDateAdded") or 0) > (mine.get("_tsDateAdded") or 0):
-            out.append({"name": n, "title": m.get("title", n), "installed": m.get("file", ""), "newest": newest.get("_sFile", ""),
-                        "file_id": newest.get("_idRow")})
+        mine = next((f for f in files if str(f.get("_idRow")) == key[1]), None)
+        if mine is None:   # (gone: the newest of its versions by the name it had, else the page's newest)
+            family = _file_family(m.get("file"))
+            alike = [f for f in files if family and _file_family(f.get("_sFile")) == family]
+            newest = max(alike or files, key=lambda f: f.get("_tsDateAdded") or 0)
+        else:
+            family = _file_family(mine.get("_sFile"))
+            later = [f for f in files if (f.get("_tsDateAdded") or 0) > (mine.get("_tsDateAdded") or 0)
+                     and (not family or _file_family(f.get("_sFile")) == family)]
+            if not later:
+                continue
+            newest = max(later, key=lambda f: f.get("_tsDateAdded") or 0)
+        seen[key] = {"name": n, "title": m.get("title", n), "installed": m.get("file", ""), "newest": newest.get("_sFile", ""),
+                     "file_id": newest.get("_idRow"), "replaces": m["file_id"], "names": [n]}
+        out.append(seen[key])
     return out
 
 

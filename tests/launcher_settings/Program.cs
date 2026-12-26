@@ -20,6 +20,8 @@ static partial class Tests
         public bool Disposed;
         public IReadOnlyList<PadDevice> Pads() => List.ToList();
         public ISet<string> Pressed(uint id) => new HashSet<string>(Held);
+        public (int X, int Y) L, R;
+        public (int X, int Y) Stick(uint id, bool right) => right ? R : L;
         public void Dispose() => Disposed = true;
     }
 
@@ -49,12 +51,14 @@ static partial class Tests
             Lobby();
             SetupReportChecks(Path.Combine(root, "setup reports"));   // (v0.5.5: SetupReportTests.cs)
             SaveTabChecks(Path.Combine(root, "save tab"));   // (0.6.0: SaveTabTests.cs)
+            SaveErrorChecks(Path.Combine(root, "save error"));   // (SaveErrorTests.cs)
             OnlineRules(Path.Combine(root, "online"));
             FreshFolder(Path.Combine(root, "fresh"));
             GameChangesKept(Path.Combine(root, "game"));
             SameFilesAsTheGame(Path.Combine(root, "sync"));
             Profiles();
             Remap(Path.Combine(root, "remap"));
+            Sticks(Path.Combine(root, "sticks"));
             Feed().GetAwaiter().GetResult();
             NoticeChecks(Path.Combine(root, "notices"));   // (NoticeTests.cs: notices from the team)
             NewsExportChecks(Path.Combine(root, "news-export"));   // (NoticeTests.cs: the posts written for the game)
@@ -469,6 +473,60 @@ static partial class Tests
         using var none = new RemapPage(repo, () => new FakePads { Problem = "no SDL3.dll" });
         none.Start();
         Check(none.StatusText == "no SDL3.dll" && none.Selected == null, "without SDL3.dll the page says why");
+    }
+
+    // Settings > Controls > Sticks > Calibrate (StickPage.cs, StickCalibration.cs): let go, roll round, and each stick's
+    // dead zone and outer zone are saved; the sliders save as they move; Reset takes them out again. A made-up pad and clock.
+    static void Sticks(string repo)
+    {
+        string config = Path.Combine(repo, "config"), file = Path.Combine(config, "controllers.ini");
+        Directory.CreateDirectory(config);
+        File.WriteAllText(Path.Combine(config, "version.ini"), "version = 1\n");
+        File.WriteAllText(file, "; the game's file\n[general]\nkeyboard_player = 1\n");
+        var pads = new FakePads();
+        pads.List.Add(new PadDevice(7, "XInput Controller #1", "xboxone", "0300fa67c82d00000631000014017801"));
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        using var page = new StickPage(repo, () => pads, () => now);
+        page.Start();
+        Check(page.Selected?.Id == 7 && page.Controls.Find("pads", true).Length == 1 && page.Controls.Find("save", true).Length == 0, "sticks: the first pad is chosen in the dropdown; no SAVE button");
+        ((Button)page.Controls.Find("calibrate-left", true)[0]).PerformClick();
+        Check(page.Step == StickCalibration.Step.LetGo, "sticks: CALIBRATE: let go first");
+        static (int, int) At(double deg, double len) => ((int)Math.Round(Math.Cos(deg * Math.PI / 180) * len * 32767), (int)Math.Round(-Math.Sin(deg * Math.PI / 180) * len * 32767));
+        for (int i = 0; i < 20; i++) { now = now.AddSeconds(0.1); pads.L = At(i * 40, 0.05); pads.R = (0, 0); page.Poll(); }
+        Check(page.Step == StickCalibration.Step.Roll, "sticks: then roll");
+        for (int a = 0; a <= 720; a += 5) { now = now.AddSeconds(0.016); pads.L = At(a, 0.92); pads.R = At(a, 1); page.Poll(); }
+        string text = File.ReadAllText(file);
+        Check(page.Step == StickCalibration.Step.Idle && text.StartsWith("; the game's file\n[general]\nkeyboard_player = 1\n") &&
+              text.Contains("[device 0300fa67c82d00000631000014017801]\n; XInput Controller #1 (xboxone)\ndeadzone = 8\nouter_zone = 90\ndeadzone_right = 0\nouter_zone_right = 100\n"), "sticks: the left stick rolled round: saved straight away in the pad's GUID section, the right one's kept");
+        Check(page.StatusText == "Saved." && page.DeadzoneSlider(0).Value == 8 && page.RangeSlider(0).Value == 90 && page.DeadzoneSlider(1).Value == 0 && page.RangeSlider(1).Value == 100, "sticks: the page says what it saved, each stick's sliders on it");
+        page.DeadzoneSlider(0).Value = 14;
+        page.RangeSlider(0).Value = 85;
+        Check(File.ReadAllText(file).Contains("deadzone = 14\nouter_zone = 85\n"), "sticks: the left stick's sliders save as they move");
+        page.DeadzoneSlider(1).Value = 14;
+        page.RangeSlider(1).Value = 85;
+        text = File.ReadAllText(file);
+        Check(!text.Contains("deadzone_right") && !text.Contains("outer_zone_right"), "sticks: a right stick set as the left needs no keys of its own");
+        page.RangeSlider(1).Value = 80;
+        Check(File.ReadAllText(file).Contains("outer_zone_right = 80\n"), "sticks: the right stick's Range saves on its own");
+        ((Button)page.Controls.Find("reset", true)[0]).PerformClick();
+        text = File.ReadAllText(file);
+        Check(!text.Contains("deadzone") && !text.Contains("outer_zone") && page.DeadzoneSlider(0).Value == 0 && page.RangeSlider(1).Value == 100, "sticks: reset takes them out again, the sliders back on the defaults");
+        // The right stick's CALIBRATE measures it alone: the left one keeps its values, however it moves.
+        page.DeadzoneSlider(0).Value = 12;
+        ((Button)page.Controls.Find("calibrate-right", true)[0]).PerformClick();
+        Check(page.Step == StickCalibration.Step.LetGo && ((Button)page.Controls.Find("calibrate-right", true)[0]).Text == "START OVER", "sticks: the right stick's CALIBRATE");
+        for (int i = 0; i < 20; i++) { now = now.AddSeconds(0.1); pads.L = At(i * 40, 0.4); pads.R = At(i * 40, 0.05); page.Poll(); }
+        for (int a = 0; a <= 720; a += 5) { now = now.AddSeconds(0.016); pads.L = At(a, 0.6); pads.R = At(a, 0.92); page.Poll(); }
+        Check(page.Step == StickCalibration.Step.Idle && page.DeadzoneSlider(0).Value == 12 && page.RangeSlider(0).Value == 100 && page.DeadzoneSlider(1).Value == 8 && page.RangeSlider(1).Value == 90, "sticks: the right stick measured alone, the left one's kept");
+        ((Button)page.Controls.Find("reset", true)[0]).PerformClick();
+        page.OpenList();
+        Check(page.ListOpen, "sticks: the dropdown opens its list");
+        page.ChoosePad(0);
+        Check(page.Selected?.Id == 7, "sticks: and picks a pad");
+        ((Button)page.Controls.Find("calibrate-left", true)[0]).PerformClick();
+        Check(page.CancelCalibration() && page.Step == StickCalibration.Step.Idle, "sticks: Esc stops a measurement");
+        page.Stop();
+        Check(pads.Disposed, "sticks: SDL closed when the page goes");
     }
 
     // GitHub's latest release, made up: the API's answer (a status, or no network) and github.com's releases/latest page,
