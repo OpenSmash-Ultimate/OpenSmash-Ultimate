@@ -232,6 +232,7 @@ void rt_window_loop(int every, void (*status)(void)) {
             switch (e.type) {
             case SDL_QUIT:
                 fprintf(stderr, "[gfx] window closed\n");
+                { void perf_session_clean_exit(void); perf_session_clean_exit(); }   /* (as gpu_menu.c's Quit: a clean end; vk_window_closed calls gfx_closing) */
 #if defined(__linux__) && defined(SSBU_HAVE_VULKAN)
                 vk_window_closed();
 #endif
