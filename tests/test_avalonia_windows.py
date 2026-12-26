@@ -176,6 +176,8 @@ class WindowsLauncherTests(unittest.TestCase):
     def test_waits_for_the_launcher_it_takes_over_from(self):
         root = self.project()
         exe = self.put(root, 'OpenSmash.exe')
+        before = root / 'OpenSmash.exe.old'   # (what a self-update leaves: gone once the new launcher has shown its first page, not before)
+        before.write_text('the launcher of before')
         held = kernel32.CreateMutexW(None, True, INSTANCE)
         try:
             p = self.start(exe, '--updated')
@@ -185,7 +187,14 @@ class WindowsLauncherTests(unittest.TestCase):
         finally:
             kernel32.ReleaseMutex(held)
             kernel32.CloseHandle(held)
-        self.close(p, self.window(p.pid, 'windows-as-opensmash-exe'))
+        seen = []   # (whether the old one was there at each look before the window)
+        while not windows_of(p.pid) and len(seen) < 600:
+            seen.append(before.exists())
+            time.sleep(0.1)
+        window = self.window(p.pid, 'windows-as-opensmash-exe')
+        self.assertTrue(all(seen), seen)
+        self.wait('the old launcher cleared away', 20, lambda: not before.exists())
+        self.close(p, window)
 
     def test_play_starts_the_game_without_a_window(self):
         root = self.project(built=True)

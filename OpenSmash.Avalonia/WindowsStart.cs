@@ -16,7 +16,6 @@ static class WindowsStart
     public static string[]? Begin(string[] args)
     {
         if (!TakeInstance(args.Contains("--updated") || args.Contains("--handoff"))) { ShowOther(); return null; }
-        Updater.CleanUp();   // (the .old exe a self-update left)
         return TakeOver(args, AppContext.BaseDirectory) is { } go ? WithInstall(go, AppContext.BaseDirectory) : null;
     }
 

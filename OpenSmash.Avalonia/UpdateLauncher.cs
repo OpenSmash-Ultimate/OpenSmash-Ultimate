@@ -9,6 +9,10 @@ public sealed partial class MainWindow
     /// <summary>started by the launcher it replaced: the update that was begun goes on, and no launcher is taken a second time</summary>
     static bool AfterSwap=>Program.Arguments.Contains("--updated",StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>the launcher of before (OpenSmash.exe.old) goes only now that this one has shown its first page: one that cannot open its
+    /// window on this PC leaves it beside it</summary>
+    void DropOldLauncher(){if(OperatingSystem.IsWindows()&&!_updateBusy)Updater.CleanUp();}
+
     /// <summary>the release whose launcher is newer than this one, or null (this is not the install's own, a git checkout, main)</summary>
     async Task<Release?> NewerLauncher(Project p)
     {

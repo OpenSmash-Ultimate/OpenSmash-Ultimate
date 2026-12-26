@@ -66,7 +66,7 @@ public sealed partial class MainWindow : Window
             StartTimes.Mark("opened");
             Surface.StartEntrance();
             _opened=true;
-            if(enableBackgroundActions){_=AfterStoppedJob();_=GameSoundsStart();Surface.OnceOpen(()=>{if(_closed)return;CommunityStart();if(_project!=null)ArenaInit(_project.Root);_=TidyReports();BetaAtStart();});}
+            if(enableBackgroundActions){_=AfterStoppedJob();_=GameSoundsStart();Surface.OnceOpen(()=>{if(_closed)return;DropOldLauncher();CommunityStart();if(_project!=null)ArenaInit(_project.Root);_=TidyReports();BetaAtStart();});}
             Surface.Focus();
             OpenAtSize();   // (MainWindow.Size.cs)
         };
