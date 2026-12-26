@@ -10,9 +10,36 @@ static class BrowseChecks
 {
     static void Check(bool ok, string message) { if (!ok) throw new Exception(message); Console.WriteLine("PASS " + message); }
 
+    // Linux with NVIDIA's driver (OpenSmash.Avalonia/Core/WebViewStart.cs): the web view gets its variable, what the launcher starts does not.
+    static void Nvidia(string temporary)
+    {
+        Check(OpenSmash.Core.WebViewStart.Needed(true, null) && !OpenSmash.Core.WebViewStart.Needed(false, null) && !OpenSmash.Core.WebViewStart.Needed(true, "0") && !OpenSmash.Core.WebViewStart.Needed(true, ""),
+              "browse: WebKit's other way is for NVIDIA's driver, and what the player set stays");
+        if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable(OpenSmash.Core.WebViewStart.Variable) != null) return;
+        string driver = Path.Combine(temporary, "nvidia-version");
+        Check(!OpenSmash.Core.WebViewStart.Prepare(driver), "browse: no such driver, nothing is set");
+        File.WriteAllText(driver, "");
+        string Child(bool game)
+        {
+            var said = new List<string>();
+            OpenSmash.Core.ProcessRunner.Run(new OpenSmash.Core.Command("/bin/sh", ["-c", "echo \"it has ${" + OpenSmash.Core.WebViewStart.Variable + "-none}\""], temporary), said.Add, default, game: game).GetAwaiter().GetResult();
+            return string.Join(" ", said);
+        }
+        bool set = OpenSmash.Core.WebViewStart.Prepare(driver);
+        try
+        {
+            Check(set && System.Runtime.InteropServices.Marshal.PtrToStringUTF8(getenv(OpenSmash.Core.WebViewStart.Variable)) == "1", "browse: the system's libraries read it");
+            Check(Child(true) == "it has none" && Child(false) == "it has none", "browse: the game and the tools do not get it (" + Child(true) + ")");
+        }
+        finally { unsetenv(OpenSmash.Core.WebViewStart.Variable); }
+    }
+    [System.Runtime.InteropServices.DllImport("libc")] static extern IntPtr getenv(string name);
+    [System.Runtime.InteropServices.DllImport("libc")] static extern int unsetenv(string name);
+
     /// <param name="pictures">a folder for pictures of the launcher around the page and of the keyboard with its offers, or null</param>
     public static void Run(string temporary, string? pictures)
     {
+        Nvidia(temporary);
         string root = Path.Combine(temporary, "browse");
         foreach (string d in new[] { "tools", "runtime", "build", "mods", "config", "skyline/plugins" }) Directory.CreateDirectory(Path.Combine(root, d));
         File.WriteAllText(Path.Combine(root, "tools", "os_mods.py"), "");

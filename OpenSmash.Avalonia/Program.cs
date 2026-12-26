@@ -34,6 +34,7 @@ internal static class Program
             args=started;
         }
         Arguments = args;
+        if (OperatingSystem.IsLinux()) Core.WebViewStart.Prepare();
         LauncherCrash.Install();   // (v0.5.5: the launcher's own crashes written and reported; MainWindow.SetupReports.cs)
         int code = Builder().StartWithClassicDesktopLifetime(args);
         if (OperatingSystem.IsLinux() && Visuals.ClassicSurface.WebViewUsed) AppDomain.CurrentDomain.ProcessExit += (_, _) => EndNow(code);   // (the last of .NET's own steps)
