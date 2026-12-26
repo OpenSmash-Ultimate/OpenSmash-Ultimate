@@ -47,6 +47,22 @@ class SameAsTheC(unittest.TestCase):
     def test_a_plugin(self):   # (its flags cross calls)
         self.assertEqual(self.compared('plugin', 80), (0, []))
 
+    def test_two_functions_that_each_catch(self):
+        """The least there is: bl, return, and a landing pad that returns, twice. The second's exception lands by its own table,
+        whatever the linker (Xcode 16.4's gave every function of the object the first's)."""
+        a, b, callee = 4096, 4096 + 5 * 4, 4096 + 11 * 4
+        call = lambda pc: 0x94000000 | (callee - pc) // 4
+        first = [call(a), programs.RET, 0x91000400, programs.RET, programs.NOP]                     # (the pad: add x0, x0, #1)
+        second = [0x91000421, 0x91000421, 0x91000421, call(b + 12), programs.RET, programs.RET]     # (another place, another pad)
+        with tempfile.TemporaryDirectory() as d:
+            img, funcs = programs.pack([first, second, [programs.RET]], programs.random.Random(1))
+            pads = {a: [(a, a + 4, a + 8)], b: [(b + 12, b + 16, b + 20)]}
+            made = occarm.build(programs.Sample(img, funcs, pads=pads), d)
+            total, how, lines, _marks = occarm.run(made, 100, 1)
+        self.assertGreater(total['threw'], 20)
+        self.assertGreater(how['return/return'], 200)
+        self.assertEqual((total['wrong'], lines), (0, []))
+
     def test_a_jump_too_far_for_its_form(self):
         """A test-and-branch reaches 32 KB: a function where one does not is made again, with long jumps."""
         with tempfile.TemporaryDirectory() as d:
@@ -75,8 +91,14 @@ class SameAsTheC(unittest.TestCase):
             self.assertEqual(*made)
             code = subprocess.run(['xcrun', 'llvm-objdump', '-d', '--no-show-raw-insn', path], capture_output=True, text=True, check=True).stdout
             names = subprocess.run(['nm', '-u', path], capture_output=True, text=True, check=True).stdout.split()
+            local = subprocess.run(['nm', '-m', path], capture_output=True, text=True, check=True).stdout
+            info = subprocess.run(['xcrun', 'llvm-objdump', '--macho', '--unwind-info', path], capture_output=True, text=True, check=True).stdout
         self.assertGreater(len(re.findall(r'\bx17\b', code)), 10)
         self.assertEqual(re.findall(r'\b[xw]18\b', code), [])
+        # (each function's exception table begins at a symbol of its own, as clang's do)
+        tables = [int(x, 16) for x in re.findall(r'LSDA: +(0x\w+)', info)]
+        self.assertGreater(len(tables), 10)
+        self.assertEqual(sorted(tables), sorted(int(x, 16) for x in re.findall(r'(?m)^(\w+) \(__TEXT,__gcc_except_tab\) non-external GCC_except_table\d+$', local)))
         self.assertEqual([n for n in names if not n.startswith(('_f_71', '_rt_', '_occ_', '__ZT', '___gxx'))], [])
 
 

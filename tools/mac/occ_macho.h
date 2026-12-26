@@ -2,7 +2,9 @@
  *   __TEXT,__text              the functions one after the other, each a private symbol
  *   __TEXT,__cstring           what a trap says
  *   __LD,__compact_unwind      how each function's frame is undone (profilers, crash reports, C++ exceptions)
- *   __TEXT,__gcc_except_tab    where a call's guest exception lands (only when one does) */
+ *   __TEXT,__gcc_except_tab    where a call's guest exception lands (only when one does), each function's table with a symbol of
+ *                              its own, as clang gives it: without them Xcode 16.4's linker (ld-1167.5) takes the section for one
+ *                              piece, and every function of the object gets the first one's table */
 
 typedef struct { u8 *p; u32 n, c; } Buf;
 typedef struct { u32 at, sym; u8 type, pcrel, len, local; } Rel;             /* local: sym is a section's number */
@@ -12,6 +14,7 @@ typedef struct Obj {
     In *in; int same;                    /* the functions are defined under the name they are called by */
     Buf text, exc, unwind; Rels rtext, rexc, runwind;
     Def *def; u32 ndef, cdef;
+    u32 *tab; u32 ntab, ctab;            /* where each function's exception table begins */
     u32 *ref; u32 nref, cref;            /* the symbols referred to, in the order met */
     u32 *of; u64 nof;                    /* for each symbol (S_*): its place in ref + 1 */
     u32 whyused;
@@ -47,7 +50,7 @@ static Obj *obj_new(In *in) {
 }
 static void obj_free(Obj *o) {
     free(o->text.p); free(o->exc.p); free(o->unwind.p); free(o->rtext.p); free(o->rexc.p); free(o->runwind.p);
-    free(o->def); free(o->ref); free(o->of); free(o);
+    free(o->def); free(o->tab); free(o->ref); free(o->of); free(o);
 }
 
 /* the C++ runtime's table of the function's calls: each guest landing site catches RtEhSignal, as the lifted C's try does */
@@ -100,6 +103,7 @@ static void put(J *j, const Fn *f) {
         rel(&o->runwind, u->n, refer(o, S_PERSONALITY), ARM64_RELOC_UNSIGNED, 0, 3, 0); put8(u, 0);
         while (o->exc.n & 3) put1(&o->exc, 0);
         rel(&o->runwind, u->n, SEC_EXC, ARM64_RELOC_UNSIGNED, 0, 3, 1); put8(u, o->exc.n);   /* (+ the section's address: obj_write) */
+        GROW(o->tab, o->ntab, o->ctab, 1); o->tab[o->ntab++] = o->exc.n;
         except_table(j, o);
     } else { put8(u, 0); put8(u, 0); }
 }
@@ -126,19 +130,20 @@ static int obj_write(Obj *o, const char *path) {
     for (u32 q = 0; q < o->runwind.n; q++) if (o->runwind.p[q].local && o->runwind.p[q].sym == SEC_EXC) {
         u64 v; memcpy(&v, o->unwind.p + o->runwind.p[q].at, 8); v += a_exc; memcpy(o->unwind.p + o->runwind.p[q].at, &v, 8);
     }
-    /* the symbols: the strings', the functions, what is defined elsewhere */
-    put1(&names, 0);
+    /* the symbols: the strings', the exception tables', the functions, what is defined elsewhere */
+    u32 nloc = WHYN + o->ntab; put1(&names, 0);
     for (u32 q = 0; q < WHYN; q++) { snprintf(s, sizeof s, "l_why%u", q); sym(&syms, string(&names, s), N_SECT, SEC_STR, a_str + whyat[q]); }
+    for (u32 q = 0; q < o->ntab; q++) { snprintf(s, sizeof s, "GCC_except_table%u", q); sym(&syms, string(&names, s), N_SECT, SEC_EXC, a_exc + o->tab[q]); }
     for (u32 q = 0; q < o->ndef; q++) {
         snprintf(s, sizeof s, "_%s%llx", o->in->def, (unsigned long long)(o->in->base + o->def[q].start));
         sym(&syms, string(&names, s), N_SECT | N_EXT | N_PEXT, SEC_TEXT, o->def[q].at);
-        if (o->same) defat[S_FIXED + o->def[q].start / 4] = WHYN + q + 1;
+        if (o->same) defat[S_FIXED + o->def[q].start / 4] = nloc + q + 1;
     }
     u32 nund = 0;
     for (u32 q = 0; q < o->nref; q++) {
         u32 r = o->ref[q]; if (o->same && defat[r]) { place[q] = defat[r] - 1; continue; }
         if (r >= S_FIXED) snprintf(s, sizeof s, "_f_%llx", (unsigned long long)(o->in->base + 4ull * (r - S_FIXED)));
-        place[q] = WHYN + o->ndef + nund++; sym(&syms, string(&names, r < S_FIXED ? RT[r] : s), N_UNDF | N_EXT, 0, 0);
+        place[q] = nloc + o->ndef + nund++; sym(&syms, string(&names, r < S_FIXED ? RT[r] : s), N_UNDF | N_EXT, 0, 0);
     }
     while (names.n & 7) put1(&names, 0);
     /* where everything is in the file */
@@ -154,7 +159,7 @@ static int obj_write(Obj *o, const char *path) {
         {"__gcc_except_tab", "__TEXT", a_exc, o->exc.n, data + a_exc, 2, r_exc, o->rexc.n, S_REGULAR}};
     struct build_version_command v = {LC_BUILD_VERSION, sizeof v, PLATFORM_MACOS, 14 << 16, 0, 0};
     struct symtab_command st = {LC_SYMTAB, sizeof st, symoff, syms.n / (u32)sizeof(struct nlist_64), stroff, names.n};
-    struct dysymtab_command d = {.cmd = LC_DYSYMTAB, .cmdsize = sizeof d, .nlocalsym = WHYN, .iextdefsym = WHYN, .nextdefsym = o->ndef, .iundefsym = WHYN + o->ndef, .nundefsym = nund};
+    struct dysymtab_command d = {.cmd = LC_DYSYMTAB, .cmdsize = sizeof d, .nlocalsym = nloc, .iextdefsym = nloc, .nextdefsym = o->ndef, .iundefsym = nloc + o->ndef, .nundefsym = nund};
     put_n(&out, &h, sizeof h); put_n(&out, &g, sizeof g); put_n(&out, c, (u32)(nsec * sizeof *c)); put_n(&out, &v, sizeof v); put_n(&out, &st, sizeof st); put_n(&out, &d, sizeof d);
     while (out.n < data) put1(&out, 0);
     put_rels(&rels, &o->rtext, place, o->of); put_rels(&rels, &o->runwind, place, o->of); put_rels(&rels, &o->rexc, place, o->of);
