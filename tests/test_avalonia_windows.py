@@ -206,7 +206,7 @@ class WindowsLauncherTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(p.returncode, 0, self.said(root))
         self.assertEqual(seen, [])
-        self.assertIn("made-up game ['--status', '30', '--online']", (root / 'build' / 'opensmash-play.log').read_text())
+        self.assertIn("made-up game ['--status', '30', '--online']", (root / 'build' / 'play.log').read_text())   # (as OpenSmash.exe names it: MainWindow.Play.cs GameLog)
 
     @unittest.skipUnless(OLD.exists(), 'needs OpenSmash.exe too (dotnet publish OpenSmash.Launcher into bin/publish)')
     def test_opensmash_exe_updates_itself_to_it(self):

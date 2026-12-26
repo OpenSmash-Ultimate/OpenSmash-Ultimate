@@ -304,8 +304,9 @@ class OldInstallTests(unittest.TestCase):
         print('asked:\n' + '\n'.join(self.server.asked))
 
     def answered(self, p):
-        """p's question at the start, which its update waits for"""
-        # (the made-up game lacks the plugin that mods need: that question comes first, and the update waits for its answer)
+        """what p may ask at the start: the update waits for no answer"""
+        # (it begins before anything is asked, the shaders of the made-up game or the plugin that mods need, and brings Python;
+        # a launcher from before that asked first, and Later went on)
         self.wait('Python is ready', 240, lambda: (self.root / 'deps/venv/.opensmash-ready').is_file())
         time.sleep(8)
         self.picture('5-asks')

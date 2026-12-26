@@ -350,7 +350,8 @@ while True:
         Made(root); string In(string file) => Path.Combine(root, file); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", null); net.Way = Way.Good;
         net.Text[Repo + "/releases/latest"] = ("{\"tag_name\":\"v99.0.0\"}", ""); net.Text[Repo + "/compare/" + Mine + "..." + Newer] = ("{\"status\":\"ahead\",\"ahead_by\":3}", "");
         const string fine = "{\"mods\":[],\"needs_build\":\"\",\"needs_refresh\":\"\",\"needs_build_vanilla\":\"\"}", stale = "{\"mods\":[],\"needs_build\":\"runtime/a.c is newer than the game\",\"needs_refresh\":\"\",\"needs_build_vanilla\":\"\"}";
-        File.WriteAllText(In("tools/linux/install_linux.py"), "def step_python(options): pass\n"); File.WriteAllText(In("fine.json"), fine); File.WriteAllText(In("tools/shader_aot.py"), "");
+        // (it names what it reads the commit from, as every one since 0.5.6: without the word the launcher takes it for an older one, OldInstaller.SourcesFirst)
+        File.WriteAllText(In("tools/linux/install_linux.py"), "def step_python(options): pass  # OPENSMASH_UPDATE_COMMIT\n"); File.WriteAllText(In("fine.json"), fine); File.WriteAllText(In("tools/shader_aot.py"), "");
         File.WriteAllText(In("tools/linux/install.sh"), "cd \"$(dirname \"$0\")/../..\"\necho \"$1\" >> updated\n[ -f fails ] && exit 1\ncase \"$1\" in --update-only) echo " + Newer + " > tools/source_version.txt;; *) cp fine.json status.json;; esac\nexit 0\n");
         // (what a start of the launcher shows, in order; the question is answered with Later)
         (string Shown, bool Before) Start(string head, bool fails = false, Action<MainWindow>? meanwhile = null)

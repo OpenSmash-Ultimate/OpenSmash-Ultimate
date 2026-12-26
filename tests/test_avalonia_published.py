@@ -18,7 +18,10 @@ STARTS = 5
 # The most the one file may weigh, in bytes. 2026-12-25: 81,197,269 on Windows and 86,042,780 on Linux, published on Linux. Past
 # it, find what came along (tests/test_avalonia_weight.py lists what is meant to be in it) before raising it. macOS is a folder.
 # Raised the same day: 83,507,691 and 88,344,521 with Mods' Downloads page, the Start sign and the new checks of a start. No library came along.
-HEAVIEST = {"win32": 84_500_000, "linux": 89_500_000}
+# Raised 2026-12-27 with what 0.6.4 brought to this launcher: 87.1 MB on Windows and 91.4 MB on Linux. Most of the 3.5 MB on Windows is
+# our own code, compiled ahead (the shaders before Play, the test version's data, crashes, the launcher that replaces itself); 1.8 MB is
+# .NET's XML, which reads a crash in Windows' event log (OpenSmash.Core/FaultEvent.cs), and 0.6 MB the D-Bus of Linux' power profiles.
+HEAVIEST = {"win32": 88_200_000, "linux": 92_400_000}
 
 
 def published():
