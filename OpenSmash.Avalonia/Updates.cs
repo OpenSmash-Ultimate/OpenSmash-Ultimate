@@ -120,7 +120,7 @@ public sealed partial class MainWindow
         if(atBoot&&!_closed&&(ForcedUpdateAtBoot(_updateStatus,_releaseCommit!=null)||AfterSwap&&_updateStatus=="available"&&_releaseCommit!=null&&!Updater.Off)   // (or the player asked for it, before the launcher was replaced)
             &&!Surface.GameRunning&&!Surface.OperationRunning
             &&!_playPreflight&&!Surface.StartingGame&&_startStop==null   // (Play was pressed while GitHub took its time: the start goes on, the update waits in Settings > Update)
-            &&_project is {} mine&&!await Task.Run(()=>CompleteSave.GameRunning(mine.Root))&&!_closed&&!_playPreflight)   // (a game that another launcher or the script started: Windows' installer asks it to close)
+            &&_project is {} mine&&!await GameBeside(mine)&&!_closed&&!_playPreflight)   // (a game that another launcher or the script started: Windows' installer asks it to close)
             await ApplyUpdate();
     }
     /// <summary>(0.6.0) the boot check's answer starts the update by itself: an update available for a release copy, not switched off</summary>

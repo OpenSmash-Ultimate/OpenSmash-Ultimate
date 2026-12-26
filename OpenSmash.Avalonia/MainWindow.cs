@@ -316,7 +316,7 @@ public sealed partial class MainWindow : Window
             Surface.Shortcuts,Surface.Firewall,true,Surface.Updates,Surface.AcceptLicense);
         if(!await KeepSaid(p)||Surface.IsInstalling)return;   // (said before the player could delete a file the game will need)
         Directory.CreateDirectory(p.PathIn("build","logs"));
-        await EndFileCheck();await EndShaders();await EndStoring();if(Surface.IsInstalling)return;
+        await EndFileCheck();await EndStoring();await EndShaders();if(Surface.IsInstalling)return;
         using var alone=OneSetup.Begin(p);
         if(alone==null){Surface.Alert("OpenSmash is being built already","Another launcher is building it in this folder. Go on there, or close it first.");return;}
         ChosenFolders.Keep(p,options.Game,options.Keys,options.Firmware,options.Name);

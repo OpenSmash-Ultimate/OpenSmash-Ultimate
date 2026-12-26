@@ -183,7 +183,9 @@ static class ShaderGateDesktopChecks
             Task Tools(string command)=>(Task)typeof(MainWindow).GetMethod("Python",Own,[typeof(string),typeof(string[]),typeof(Action<string>),typeof(CancellationToken)])!.Invoke(window,["os_mods.py",new[]{command},null,CancellationToken.None])!;
             string? modToolWas=File.Exists(modTool)?File.ReadAllText(modTool):null;
             const string Looks="import pathlib,sys,time\nbeat=pathlib.Path('shader-beat');a=beat.read_text() if beat.exists() else '';time.sleep(.6)\nwith open('build-saw.txt','a') as f:f.write(('running' if (beat.read_text() if beat.exists() else '')!=a else 'gone')+'\\n')\nprint('RESULT {\"ok\": true, \"mods\": []}')\n";
-            File.WriteAllText(tool,Tool.Replace("time.sleep(.05)","((root/'shader-beat').write_text(str(time.time())),time.sleep(.05))").Replace("left_s=130","left_s=130,at=time.time()")
+            string own=project.PathIn("build","ssbu_new.exe");   // (what stands for the game's program: it waits for a word that never comes)
+            File.WriteAllText(tool,Tool.Replace("put(state='running'","own=root/'build'/'ssbu_new.exe';import subprocess;game=subprocess.Popen([str(own)],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL) if own.exists() else None;put(state='running'")
+                .Replace("time.sleep(.05)","((root/'shader-beat').write_text(str(time.time())),time.sleep(.05))").Replace("left_s=130","left_s=130,at=time.time()")
                 .Replace("print(json.dumps(now))","print(json.dumps({'state':'needed'} if now.get('state')=='running' and time.time()-(root/'shader-beat').stat().st_mtime>.4 else now))"));   // (as the real one: a run that was ended is no run)
             File.WriteAllText(builder,Looks);File.WriteAllText(modTool,Looks);
             try
@@ -206,6 +208,22 @@ static class ShaderGateDesktopChecks
                     Is(Gate().Now!=ShaderGate.Phase.Failed&&!surface.HasPrompt,"nothing is said to have failed");
                     surface.OperationRunning=false;if(gone)Until(()=>Ran().Length==2&&Gate().Fraction>.4f,"it goes on after "+way);
                     File.WriteAllText(release,"");Until(()=>Gate().Open,"to its end, and Play opens");
+                }
+                if(OperatingSystem.IsWindows())
+                {   // (it runs the game's own program: an update that begins by itself, and one that is pressed, do not take it for an open game; one that is open is seen)
+                    Directory.CreateDirectory(Path.GetDirectoryName(own)!);File.Copy(Path.Combine(Environment.SystemDirectory,"cmd.exe"),own,true);
+                    bool Beside(string method,params object?[] with){var task=(Task<bool>)Call(method,with)!;Until(()=>task.IsCompleted,method);return task.Result;}
+                    File.Delete(release);File.Delete(file);File.Delete(runs);NewGate();Until(()=>Gate().Fraction>.4f&&CompleteSave.GameRunning(project.Root),"its program runs");
+                    surface.OperationRunning=true;
+                    Is(!Beside("GameBeside",project),"an update that begins by itself begins beside the preparation");
+                    Is(!Beside("GameElsewhere")&&!surface.HasPrompt&&!CompleteSave.GameRunning(project.Root),"a pressed one too: its program is gone, no game to close is asked for");
+                    if(surface.HasPrompt)surface.Activate("modal:no");
+                    Thread.Sleep(500);   // (the made-up tool takes a run that wrote just now for one that runs)
+                    surface.OperationRunning=false;File.WriteAllText(release,"");Until(()=>Gate().Open,"and it goes on to its end");
+                    var game=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(own){RedirectStandardInput=true,RedirectStandardOutput=true,UseShellExecute=false,CreateNoWindow=true})!;
+                    try{Until(()=>CompleteSave.GameRunning(project.Root),"a game is open");Is(Beside("GameBeside",project)&&Beside("GameElsewhere")&&surface.HasPrompt,"an open game still keeps an update from beginning");surface.Activate("modal:no");}
+                    finally{game.Kill();game.WaitForExit();game.Dispose();}
+                    for(int i=0;i<50&&File.Exists(own);i++)try{File.Delete(own);}catch(Exception e)when(e is IOException or UnauthorizedAccessException){Thread.Sleep(100);}
                 }
                 // and none begins beside a build: asked for by hand, or a question answered when one has begun meanwhile
                 int ran=Ran().Length;surface.OperationRunning=true;
