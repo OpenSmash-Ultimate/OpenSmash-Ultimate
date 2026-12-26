@@ -472,8 +472,8 @@ static void bury_view(VkImageView v) { if (v) bury_grave((Grave){VK_NULL_HANDLE,
  * draws with Direct3D 11 on this card while the same driver is installed (the file holds its version): a new driver,
  * renderer = vulkan, or deleting the file tries Vulkan again (start_backend).
  * (0.6.4) On Windows a lost device changes nothing by itself any more: auto stays with Vulkan, and the file counts the losses
- * with this driver ("times <n>") and those within LOST_EARLY_S of the start ("early <n>", from 0 again after a later one). From
- * the second loss on the message offers Direct3D 11; on Intel's cards, where it draws a fight wrong (#81: red light over the
+ * with this driver ("times <n>") and those within LOST_EARLY_S of the start ("early <n>", from 0 again after a later one). The
+ * message offers Direct3D 11; on Intel's cards, where it draws a fight wrong (#81: red light over the
  * fighters, no damage numbers, no timer), only from the second early one on, with what is wrong with it. */
 #define LOST_EARLY_S 300
 static int lost_keeps;             /* (auto stays with Vulkan after a loss; SSBU_VK_LOST_KEEPS=0, a test: Direct3D 11 at the next start, as before) */
@@ -515,7 +515,8 @@ static void check(VkResult r, const char *doing) {
                      "direct3d11.", doing, lost_times);
         if (lost_keeps && !lost_intel && lost_auto)
             rt_fatal("the graphics device was lost while %s (Vulkan, VK_ERROR_DEVICE_LOST). Nothing can be drawn after that: start the game "
-                     "again. If it happens again, a newer graphics driver may cure it.", doing);
+                     "again. If it happens again, a newer graphics driver may cure it, or draw with Direct3D 11: Esc > Settings > Display > "
+                     "Renderer = direct3d11.", doing);
         if (lost_keeps && lost_intel && lost_early >= 2)
             rt_fatal("the graphics device was lost while %s (Vulkan, VK_ERROR_DEVICE_LOST), again within minutes of the start. "
                      "A newer driver from Intel may cure it. Until then the game can draw with Direct3D 11 (Esc > Settings > Display > Renderer = "
