@@ -354,7 +354,9 @@ void perf_fight_live(const PerfFightNet *n) {
 }
 
 /* The file, whole each time (written beside and renamed over: never half a file). clean: the game is closing by itself. */
+void h264_ahead_closed(void);   /* (gpu_h264.c) */
 void perf_session_write(int clean) {
+    if (clean) h264_ahead_closed();   /* (every clean end comes here: the window's X, Quit, the restart, svcExitProcess) */
     if (!is_on() || !frames) return;
     if (fights_on) {
         fight_write();

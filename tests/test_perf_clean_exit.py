@@ -22,6 +22,7 @@ SOURCE = r'''#include <windows.h>
 void perf_frame_shown(void);
 void perf_session_write(int clean);
 void perf_session_clean_exit(void);
+void h264_ahead_closed(void) {}   /* (gpu_h264.c) */
 int main(int argc, char **argv) {
     for (int i = 0; i < 5; i++) { perf_frame_shown(); Sleep(2); }
     perf_session_write(0);   /* (a 30 s write: false) */

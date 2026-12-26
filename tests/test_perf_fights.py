@@ -22,6 +22,7 @@ SOURCE = r'''#include <windows.h>
 #include "perf_fight.h"
 void perf_frame_shown(void);
 void perf_session_clean_exit(void);
+void h264_ahead_closed(void) {}   /* (gpu_h264.c) */
 void perf_rb_catch(int depth, double ms);
 void perf_shader_wait(double ms);
 static int key(unsigned long long c, char *out, size_t cap) { snprintf(out, cap, "%s", c == 1 ? "mario" : "fox"); return c != 9; }

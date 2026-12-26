@@ -276,7 +276,15 @@ static int mf_start(void) {
 /* The first decoder a process opens takes 60 to 1,600 ms, nearly all of it in MFT_MESSAGE_NOTIFY_BEGIN_STREAMING; the next
  * one 2 to 3 ms (26/12/2026). It came at the first Final Smash movie, with the match standing still for both players. So one
  * is opened while the game starts, on a thread of its own, and closed again there: only what Windows keeps for the process is
- * wanted. The movies' own decoder is opened by mf_start as ever, whether this one is through, still at it, or failed. */
+ * wanted. The movies' own decoder is opened by mf_start as ever, whether this one is through, still at it, or failed.
+ *
+ * A crash in there must not end every start: ahead_note is written before and taken away after, or when the game is closed
+ * meanwhile. A start that finds it opens nothing ahead, for good (one crash is then at most one strike against Vulkan,
+ * gpu_vk.c's trial, which takes two). */
+static char ahead_note[1100];   /* ("": none of this start's) */
+void h264_ahead_closed(void) {
+    if (ahead_note[0]) DeleteFileA(ahead_note);
+}
 static DWORD WINAPI open_ahead(void *arg) {
     (void)arg;
     double t0 = now_ms();
@@ -295,15 +303,34 @@ static DWORD WINAPI open_ahead(void *arg) {
     }
     if (own.shutdown) own.shutdown();   /* (set once MFStartup went well) */
     if (SUCCEEDED(com)) CoUninitialize();
+    h264_ahead_closed();
     if (no) fprintf(stderr, "[nvdec] H.264: not opened ahead: %s\n", no);
     else fprintf(stderr, "[nvdec] H.264: Windows' decoder opened ahead in %.0f ms, closed in %.0f\n", t1 - t0, now_ms() - t1);
     return 0;
 }
-void h264_open_ahead(void) {
+void h264_open_ahead(const char *folder) {
     const char *v = getenv("SSBU_H264_AHEAD");
     if (v && *v == '0') return;
+    char path[sizeof ahead_note];
+    CreateDirectoryA(folder, NULL);   /* (gpu_vk.c makes it too, later) */
+    snprintf(path, sizeof path, "%s/h264_opening.txt", folder);
+    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "[nvdec] H.264: not opened ahead: a start before ended while it was (%s; without that file it is tried again)\n", path);
+        return;
+    }
+    FILE *f = fopen(path, "w");
+    int written = f && fputs("Windows' H.264 decoder is being opened while the game starts. If this file stays, the game ended there, and it is\n"
+                             "not done any more: the first Final Smash movie may stop the game for up to a second or two. Delete it to try again.\n", f) >= 0;
+    if (f && fclose(f)) written = 0;
+    if (!written) {
+        if (f) DeleteFileA(path);
+        fprintf(stderr, "[nvdec] H.264: not opened ahead: no note could be written (%s)\n", path);
+        return;
+    }
+    snprintf(ahead_note, sizeof ahead_note, "%s", path);
     HANDLE t = CreateThread(NULL, 0, open_ahead, NULL, 0, NULL);
     if (t) CloseHandle(t);
+    else h264_ahead_closed();
 }
 
 /* Every picture the decoder has ready, to `got`. */
@@ -406,5 +433,6 @@ int h264_decode(const uint8_t *data, uint32_t size, uint64_t tag, H264Picture go
     return -1;
 }
 void h264_drain(H264Picture got, void *user) { (void)got; (void)user; }
-void h264_open_ahead(void) {}
+void h264_open_ahead(const char *folder) { (void)folder; }
+void h264_ahead_closed(void) {}
 #endif

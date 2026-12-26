@@ -2855,8 +2855,14 @@ int main(int argc, char **argv) {
     void mod_refresh_init(void);
     mod_refresh_init();   /* material lifetime hooks, before guest threads start */
     movie_test_start();
-    void h264_open_ahead(void);   /* (gpu_h264.c: a movie's decoder, whose first opening is slow) */
-    h264_open_ahead();
+    void h264_open_ahead(const char *folder);   /* (gpu_h264.c: a movie's decoder, whose first opening is slow) */
+    const char *warm_only = getenv("SSBU_VK_WARM_ONLY"), *shaders = getenv("SSBU_SHADER_CACHE");
+    if (!(warm_only && *warm_only == '1') && !getenv("SSBU_SKYLINE_PROBE")) {   /* (Prepare Shaders' pass, the plugins' test: no movies) */
+        char folder[1024];
+        if (shaders) snprintf(folder, sizeof folder, "%s", shaders);   /* (the shader cache's folder, as gpu_vk.c's cache_dir) */
+        else snprintf(folder, sizeof folder, "%s/../shadercache", dir);
+        h264_open_ahead(folder);
+    }
     test_fight_start();
 #ifndef _WIN32
 #ifndef __APPLE__
