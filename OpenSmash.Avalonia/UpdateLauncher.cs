@@ -15,7 +15,7 @@ public sealed partial class MainWindow
     /// window on this PC leaves it beside it</summary>
     void DropOldLauncher()
     {
-        if(_updateBusy)return;
+        if(Surface.OperationRunning&&!AfterSwap)return;   // (an update may be putting the one of before there just now. The launcher that came in its place takes none, and the opening's check, out by now, is no reason to keep it)
         if(OperatingSystem.IsWindows())Updater.CleanUp();
         else if(_project is {} p&&OwnLauncher(p))_=Task.Run(()=>UnixLauncher.DropOld(p.Root));
     }

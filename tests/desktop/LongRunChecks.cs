@@ -433,7 +433,15 @@ while True:
                 Check(Wait(Updated, 10), "opening: the update begins before it"); Wait(() => boot.IsCompleted, 20); string after = Box(w); w.Surface.Activate("modal:yes"); Check(after == "Update did not finish" && Wait(() => Box(w) == "Test version", 5), "opening: and it comes once what happened was read (\"" + after + "\", \"" + Box(w) + "\")");
             }); else Check(false, "opening: a test version's message waits for GitHub");
             string? forced = Environment.GetEnvironmentVariable("OPENSMASH_FORCED_UPDATE"); Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", "0");
-            Start("switched off", first: w => w.Surface.Alert("Not installed", "A mod."), then: (w, boot) => { Wait(() => boot.IsCompleted, 20); Check(!Updated() && Field<string>(w.Surface, "_updateState") == "available", "opening: OPENSMASH_FORCED_UPDATE=0: asked for, shown and not begun"); }); Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", forced);
+            Start("switched off", first: w => w.Surface.Alert("Not installed", "A mod."), then: (w, boot) => { Wait(() => boot.IsCompleted, 20); Check(!Updated() && Field<string>(w.Surface, "_updateState") == "available", "opening: OPENSMASH_FORCED_UPDATE=0: asked for, shown and not begun");
+                // (Play or a set-up, begun while Update still looks for a running game, goes on; Update can be pressed again)
+                foreach (var (of, field) in new (object, string)[] { (w, "_playPreflight"), (w.Surface, "_running") })
+                {
+                    var begun = of.GetType().GetField(field, Any)!; var pressed = (Task)Call(w, "ApplyUpdate")!; bool looking = !pressed.IsCompleted; begun.SetValue(of, true); Wait(() => pressed.IsCompleted, 20); begun.SetValue(of, false);
+                    Check(looking && !Updated() && Field<string>(w.Surface, "_updateState") == "available", "opening: Update gives way to what began in the same moment (" + field + ", " + Field<string>(w.Surface, "_updateState") + ")");
+                }
+                var again = (Task)Call(w, "ApplyUpdate")!; Check(Wait(Updated, 10), "opening: and does its work when pressed again"); Wait(() => again.IsCompleted, 20);
+            }); Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", forced);
         }
         finally { net.Way = Way.Good; patience?.SetValue(null, usual); Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", auto); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", "main"); }
     }

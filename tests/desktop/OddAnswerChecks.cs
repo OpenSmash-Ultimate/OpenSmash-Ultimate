@@ -349,7 +349,10 @@ static class OddAnswerChecks
                 // the new one, started so: it goes on with the game and takes no launcher
                 w = Again("0.6.4-rc.6", updated: true); threw = Boot(w);
                 Check(threw == null && files == 0 && starts == 0 && !Closed(w) && Said(w).StartsWith("Update did not finish: ") && !w.Surface.OperationRunning, on + $"the new launcher goes on with the game's update by itself ({State(w)} \"{Said(w)}\") {threw?.Message}"); w.Close();   // (the step itself cannot run in this folder)
-                UnixLauncher.DropOld(dir); Check(Left() == "", on + "and then the old one goes " + Left());
+                void Drop(MainWindow of) { typeof(MainWindow).GetMethod("DropOldLauncher", Any)!.Invoke(of, []); }   // (what the first page does)
+                w = Again("0.6.4-rc.5", updated: false); w.Surface.OperationRunning = true; Drop(w); System.Threading.Thread.Sleep(200); Check(Left() == ".OpenSmash-launcher.old", on + "an update that is running keeps what it put aside " + Left()); w.Surface.OperationRunning = false; w.Close();
+                w = Again("0.6.4-rc.6", updated: true); typeof(MainWindow).GetField("_updateBusy", Any)!.SetValue(w, true); w.Surface.OperationRunning = true; Drop(w);
+                Check(Wait(() => Left() == "", 10), on + "the new launcher's first page: the old one goes, with the game's update at work already " + Left()); w.Surface.OperationRunning = false; w.Close();
                 // the game is new, only the launcher is old
                 w = Folder(commit, "0.6.4-rc.5"); threw = Boot(w); Check(threw == null && files == 1 && starts == 1 && Closed(w) && !GameTouched(), on + $"only the launcher is old: taken by itself too, nothing of the game is touched ({files} files, {starts} starts) {threw?.Message} {Log()}");
                 w = Again("0.6.4-rc.6", updated: true); threw = Boot(w); Check(threw == null && State(w) == "uptodate" && Said(w) == "OpenSmash is up to date." && files == 0, on + $"and the new one is up to date ({State(w)} \"{Said(w)}\")"); w.Close();

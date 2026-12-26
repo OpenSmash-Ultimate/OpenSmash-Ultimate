@@ -229,9 +229,9 @@ public sealed partial class MainWindow
     {
         if(_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning||ArenaHoldsUpdate())return;
         if(_missedLauncher is {} launcher){await TakeMissedLauncher(RequireProject(),launcher);return;}   // (not on Windows: UpdateLauncher.cs)
-        if(await GameElsewhere()||_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning)return;   // (Maintenance.cs)
+        if(await GameElsewhere()||_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning||_playPreflight||Surface.IsInstalling)return;   // (Maintenance.cs. Play or a set-up, begun in that moment, goes on)
         if(_project is {IsBuilt:true} built&&!await GameSourceReady(built))return;   // (the update builds the game, which reads its data from that file: asked for first)
-        if(_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning)return;
+        if(_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning||_playPreflight||Surface.IsInstalling)return;
         BeginUpdateWork();Surface.SetOperationLabel("Updating OpenSmash");Surface.OperationRunning=true;Surface.SetUpdateResult("updating","Updating OpenSmash...");
         string failure="";bool restart=false,launcherReplaced=false;
         Exception? failureError=null;string stage="sources";   // (v0.5.5: the report's error and the step it stopped in)
