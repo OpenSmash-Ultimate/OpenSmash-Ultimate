@@ -2190,7 +2190,7 @@ function Show-Wizard {
     }
 
     $note = New-Object Windows.Forms.Label
-    $note.Text = 'Then the game is built: 5 to 30 minutes on most computers, longer on a slow one. If it stops, run OpenSmash.exe again: it carries on where it stopped.'
+    $note.Text = 'Then the game is built: about 10 minutes on a PC with 6 cores, longer on a slower one. If it stops, run OpenSmash.exe again: it carries on where it stopped.'
     $note.Location = New-Object Drawing.Point(16, ($y + 4))
     $note.Size = New-Object Drawing.Size(728, 40)
     $form.Controls.Add($note)
@@ -2501,7 +2501,7 @@ function Step-Build {
         return $true
     }
     if ($SkipBuild) { Write-Info 'the program, fonts, data, DLC and fighters; not the build itself (-SkipBuild)' }
-    else { Write-Info 'the program, fonts, data, DLC and fighters, then the build and the shaders: 5 to 30 minutes on most computers, longer on a slow one' }
+    else { Write-Info 'the program, fonts, data, DLC and fighters, then the build and the shaders: about 10 minutes on a PC with 6 cores, longer on a slower one' }
     if ($Script:CompilerLater -or ($BuildAfterUpdate -and $AcceptLicense)) { $build += '--accept-license' }   # (the second: LauncherForm.cs asked)
     $code = Invoke-Python $build
     if ($code -eq 3 -and $Script:CompilerLater) {   # (build_game.py COMPILER_FAILED: the other ways, as before the build)

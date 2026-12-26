@@ -1073,7 +1073,7 @@ namespace OpenSmash.Launcher
             _view = "build";
             SetStatus(kind == "bootstrap"
                 ? "Setting up Python for the installer (one time, about 100 MB)\u2026"
-                : "Working\u2026 this takes 5 to 30 minutes on most computers, longer on a slow one.", Theme.Muted);
+                : "Working\u2026 this takes about 10 minutes on a PC with 6 cores, longer on a slower one.", Theme.Muted);
         }
 
         void FinishJob(int code)
@@ -1831,7 +1831,7 @@ namespace OpenSmash.Launcher
             PaintOption(g, "opt:shortcuts", "Make a desktop shortcut", _optShortcuts, rx, oy, rightW, 36 * s, "A desktop shortcut that starts OpenSmash."); oy += 36 * s;
             PaintOption(g, "opt:firewall", "Allow online play through Windows Firewall", _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
             using (var f = Theme.Body(12 * s))
-                Theme.DrawWrapped(g, "Then the game is built: 5 to 30 minutes on most computers, longer on a slow one. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy + 8 * s, rightW - 32 * s, 48 * s);
+                Theme.DrawWrapped(g, "Then the game is built: about 10 minutes on a PC with 6 cores, longer on a slower one. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy + 8 * s, rightW - 32 * s, 48 * s);
             oy += 56 * s;
             using (var f = Theme.Body(12.5f * s))
                 Theme.DrawWrapped(g, "The shaders are prepared after the build, before the first start: Play opens when they are done.", f, Theme.Muted, rx + 16 * s, oy, rightW - 32 * s, oh - 8 * s);
@@ -2000,7 +2000,7 @@ namespace OpenSmash.Launcher
             string sub = _running
                 ? (_jobKind == "bootstrap" ? "Installing a private copy of Python (one time, about 100 MB). Nothing system-wide."
                    : _jobKind == "update" ? "Getting the latest version of OpenSmash."
-                   : "This takes 5 to 30 minutes on most computers, longer on a slow one. You can close the window and pick up later.")
+                   : "This takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can close the window and pick up later.")
                 : _succeeded ? _status
                 : "Nothing that finished is lost. Fix the problem below, then resume.";
             PaintHeader(g, W, "FIRST-TIME SETUP", title, sub);

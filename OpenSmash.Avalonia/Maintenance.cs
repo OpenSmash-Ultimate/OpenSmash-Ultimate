@@ -49,7 +49,7 @@ public sealed partial class MainWindow
     {
         if(Surface.GameRunning||Surface.RoomGameRunning){Surface.Alert("Close the game","Close the game before building again.");return;}
         if(_updateBusy||Surface.OperationRunning||Surface.IsInstalling)return;
-        Surface.Confirm("Rebuild OpenSmash?","This takes 5 to 30 minutes on most computers, longer on a slow one. You can't play until it's done.",()=>_=RebuildAll(),"Rebuild");
+        Surface.Confirm("Rebuild OpenSmash?","This takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can't play until it's done.",()=>_=RebuildAll(),"Rebuild");
     }
     async Task RebuildAll()
     {

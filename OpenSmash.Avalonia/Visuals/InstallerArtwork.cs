@@ -126,7 +126,7 @@ public sealed partial class ClassicSurface
     (float Down, float Foot) SetupSpan(int H) { float over = Math.Max(0, H - (720 + 90) * _s); return (over * .4f, H - StatusH * _s - over * .6f); }
     (float X, float W) SetupColumn(int W) { float w = Math.Min(W - 2 * 60 * _s, 1040 * _s); return ((W - w) / 2, w); }
 
-    const string GameHint = "With update 13.0.5 and DLC. yuzu and Ryujinx folders work.", KeysHint = "The folder with prod.keys and title.keys.", FirmwareHint = "Optional. Adds the console's own fonts.", BuildHint = "Takes 5 to 30 minutes on most computers, longer on a slow one. You can stop and pick up later.";
+    const string GameHint = "With update 13.0.5 and DLC. yuzu and Ryujinx folders work.", KeysHint = "The folder with prod.keys and title.keys.", FirmwareHint = "Optional. Adds the console's own fonts.", BuildHint = "Takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can stop and pick up later.";
     void PaintSetup(Graphics g, int W, int H)
     {
         float s = _s; var (down, foot) = SetupSpan(H); var (x, w) = SetupColumn(W);

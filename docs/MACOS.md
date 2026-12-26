@@ -49,10 +49,17 @@ the Mac it is tested on, an M4 MacBook Air with 16 GB; other Macs have been trie
 
 ## Install and build
 
-1. **Download OpenSmash.** On the [GitHub page](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate), click
-   **Code**, then **Download ZIP**. Double-click the ZIP in your Downloads folder to unpack it, then move
+1. **Download OpenSmash.** There are two versions; take one:
+
+   - **The normal version**, to play: on the [GitHub page](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate), click
+     **Code**, then **Download ZIP**.
+   - **A test version**, only for testers (its name ends in `-rc.` and a number): **not** *Code > Download ZIP*, which gives
+     you the normal version. Open the test version's own page under
+     [Releases](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases) and download **Source code (zip)** there.
+
+   Double-click the ZIP in your Downloads folder to unpack it, then move
    the folder to your home folder (the one with your name, in Finder's **Go** menu) and call it
-   `OpenSmash`. Keep it out of Desktop, Documents and Downloads: iCloud Drive may try to upload the
+   `OpenSmash` (a test version: `OpenSmash-test`). Keep it out of Desktop, Documents and Downloads: iCloud Drive may try to upload the
    build (some GB), and macOS asks for permission for those folders.
 2. **Double-click `Install OpenSmash.command`** in that folder. The first time, macOS refuses to open
    it, because it was downloaded and isn't signed by a developer Apple knows: it says
@@ -77,7 +84,7 @@ the Mac it is tested on, an M4 MacBook Air with 16 GB; other Macs have been trie
 5. **Wait for the build.** The first one translates and compiles the whole game and prepares its shaders:
    about 8 minutes on an M4 MacBook Air, longer on an older Mac. The Mac stays awake meanwhile, and you can keep using it. If the build stops,
    double-click `Install OpenSmash.command` again: it carries on where it stopped. It's finished
-   when the window says **Done**.
+   when the window says **Everything is ready**.
 6. **Play:** open **Play SSBU** from the Desktop or Spotlight, or from the Applications folder in your
    home folder (`~/Applications`, not the one in Finder's sidebar: in Finder, **Go → Home**, then
    **Applications**), or double-click `Play SSBU.command` in the OpenSmash folder.

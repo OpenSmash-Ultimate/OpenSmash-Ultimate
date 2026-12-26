@@ -1576,5 +1576,25 @@ class ScriptSyntaxTests(unittest.TestCase):
         self.assertIn('    exit "$status"', lines[-2])
 
 
+class TheLastLine(unittest.TestCase):
+    """The set-up says "ready" only when every shader is there."""
+
+    def said(self, out="", error=None):
+        with mock.patch.object(im.subprocess, "run", side_effect=error, return_value=subprocess.CompletedProcess([], 0, out, "")):
+            return im.shaders_made()
+
+    def test_ready_only_when_the_shaders_tool_says_so(self):
+        self.assertTrue(self.said('a line before\n{"state": "ready"}\n'))
+        self.assertTrue(self.said('{"state": "none"}'))   # (nothing can be made on this system)
+        for state in ("needed", "running", "failed"):
+            self.assertFalse(self.said('{"state": "%s"}' % state), state)
+
+    def test_not_told_is_not_ready(self):
+        for out in ("", "no such option", "[]", "{}"):
+            self.assertFalse(self.said(out), out)
+        self.assertFalse(self.said(error=OSError("gone")))
+        self.assertFalse(self.said(error=subprocess.TimeoutExpired("x", 1)))
+
+
 if __name__ == '__main__':
     unittest.main()

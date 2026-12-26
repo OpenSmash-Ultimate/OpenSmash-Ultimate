@@ -62,10 +62,10 @@ class CatalogTests(unittest.TestCase):
 
     def test_the_build_pages_time_is_the_same_in_both_windows_and_translated(self):
         """The time a build takes, measured (0.6.4): the pages and the question before one say the same, in every language."""
-        times = {'OpenSmash.Avalonia/Visuals/ClassicSurface.cs': 'Working… this takes 5 to 30 minutes on most computers, longer on a slow one.',
-                 'OpenSmash.Avalonia/Visuals/InstallerArtwork.cs': 'Takes 5 to 30 minutes on most computers, longer on a slow one. You can stop and pick up later.',
-                 'OpenSmash.Avalonia/Maintenance.cs': "This takes 5 to 30 minutes on most computers, longer on a slow one. You can't play until it's done.",
-                 'OpenSmash.Launcher/InstallerForm.cs': 'This takes 5 to 30 minutes on most computers, longer on a slow one. You can close the window and pick up later.'}
+        times = {'OpenSmash.Avalonia/Visuals/ClassicSurface.cs': 'Working… this takes about 10 minutes on a PC with 6 cores, longer on a slower one.',
+                 'OpenSmash.Avalonia/Visuals/InstallerArtwork.cs': 'Takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can stop and pick up later.',
+                 'OpenSmash.Avalonia/Maintenance.cs': "This takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can't play until it's done.",
+                 'OpenSmash.Launcher/InstallerForm.cs': 'This takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can close the window and pick up later.'}
         catalogs = dict(L.load_catalogs())
         for source, line in times.items():
             text = (ROOT / source).read_text(encoding='utf-8')

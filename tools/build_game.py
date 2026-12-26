@@ -2275,7 +2275,7 @@ def build(a):
     if LINUX:
         log(f"\nThe game's program is built: {exe}")   # (no "ready": the shaders come after it)
     elif MACOS:
-        log(f"\nDone: {exe} is ready. Start the game with Play SSBU.command.")
+        log(f"\nThe game's program is built: {exe}")
     else:
         log("\nDone: build\\ssbu.exe is ready. Start the game with OpenSmash.exe.")
 

@@ -144,7 +144,7 @@ public sealed partial class ClassicSurface
 
     static readonly (string Mark, string Name, string Text)[] HaveReady =
     [
-        ("opt:card", "Game files", "Your own dump, 13.0.5"), ("opt:key", "Keys", "prod.keys from your console"), ("opt:watch", "Time", "5 to 30 minutes"),
+        ("opt:card", "Game files", "Your own dump, 13.0.5"), ("opt:key", "Keys", "prod.keys from your console"), ("opt:watch", "Time", "About 10 min on 6 cores"),
     ];
 
     // What the next steps ask for, said before anything is downloaded. Flat on the page: nothing here is pressed.

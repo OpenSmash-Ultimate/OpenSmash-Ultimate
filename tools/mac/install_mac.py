@@ -1153,6 +1153,17 @@ def step_build(a, files):
     return not a.skip_build and os.path.isdir(APP)
 
 
+def shaders_made():
+    """Whether the game has every shader for this Mac (tools/shader_aot.py --state, which the launcher keeps Play shut by); False when
+    it cannot be told."""
+    try:
+        r = subprocess.run([venv_python(), os.path.join(ROOT, "tools", "shader_aot.py"), "--state"], cwd=ROOT, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=120)
+        return json.loads(r.stdout.strip().splitlines()[-1])["state"] in ("ready", "none")
+    except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError):
+        return False
+
+
 # ---- step 8: launchers -----------------------------------------------------------------------------------
 def launcher_icns():
     """The game's own icon (the build makes it), or None: make_launcher_app makes it then (icon.py)."""
@@ -1387,9 +1398,13 @@ def main(argv=None):
                                    if a.skip_build and not a.dry_run else ""))
             return 0
         desktop = app and os.path.islink(os.path.join(os.path.expanduser("~"), "Desktop", LAUNCHER_NAME + ".app"))
-        print("Done. Start the game with " + (f"{LAUNCHER_NAME} (in ~/Applications, the Applications folder in your home folder; "
-                                              "Spotlight finds it)" + (" or on the Desktop" if desktop else "")
-                                              + ", or " if app else "") + "Play SSBU.command in this folder.")
+        where = ((f"{LAUNCHER_NAME} (in ~/Applications, the Applications folder in your home folder; Spotlight finds it)"
+                  + (" or on the Desktop" if desktop else "") + ", or ") if app else "") + "Play SSBU.command in this folder"
+        if shaders_made():
+            print("Everything is ready. Start the game with " + where + ".")
+        else:
+            print("The game is built, but its shaders are not all made (see above). The next start of the game goes on with them, before "
+                  "its menu: " + where + ".")
         print(f"  the game: {os.path.relpath(APP, ROOT)}; its log: build/play.log; the other launchers are in launchers/")
         print("  the first time, macOS asks whether OpenSmash may find devices on your local network: Allow lets it "
               "open your router's port and play with players at home (docs/MACOS.md)")
