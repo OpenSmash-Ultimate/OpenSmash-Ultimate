@@ -23,6 +23,7 @@ if HERE:
 @unittest.skipUnless(HERE, 'for Apple silicon')
 class SameAsTheC(unittest.TestCase):
     """Its code and the lifter's C, statement by statement, on the same registers and memory."""
+    maxDiff = None   # (the first differences whole)
 
     def compared(self, kind, count, fault=0, stops=False, seed=11):
         with tempfile.TemporaryDirectory() as d:
