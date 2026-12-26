@@ -1048,7 +1048,7 @@ static void undo_push(Chunk *ch, u32 k, u8 *cur, int how) {
 /* ---- page copies on several threads (M4) ----
  * A save, a load and the undo records each copy some thousands of 4 KB pages: listed first (copy
  * jobs: s1 -> d1, then s2 -> d2; slot: d1 is that slot of undo_to, resolved when they run, as the
- * record may grow meanwhile), then copied by SSBU_RB_COPY_THREADS host threads (default 4) and this
+ * record may grow meanwhile), then copied by SSBU_RB_COPY_THREADS host threads (default: copy_threads_for) and this
  * one. Under 256 pages: here alone. A page is in one job at most within a batch. */
 /* THE STEADY PAGES BY HASH. A save compared each steady page (some 6,000-7,000 in a fight, written at every save, most
  * of them with the same bytes) with its copy in the shadow: two pages read, 1.3-2 ms a save on the copy threads. With this
@@ -1413,14 +1413,17 @@ void rb_copy_wait_report(void) {   /* (at the fight's end, and with hle_rb_core.
                 k ? "every thread, as before" : "only those with work, SSBU_RB_COPY_GATE", jobs_wait_sum[k], jobs_waits_long[k], jobs_wait_max[k]);
 #endif
 }
+/* How many copy threads a computer with n logical processors gets, without SSBU_RB_COPY_THREADS.
+ * Half of them, 4 to 8: the guest threads are held while they copy. 8 against 4 on a 16-thread PC: the steady pages' comparison 0.9 ms a
+ * save instead of 1.4, the hashes then reading memory alone. With 4 or fewer: 2 (it was 4). The listing thread copies as well, so 4 more were
+ * five threads for four processors. 2 against 4 on a 4-core Linux PC, 3 rounds each in turn, one fight: a load 4.78 ms instead of 5.08, 6.60
+ * instead of 7.04 with two games; a save 3.64 instead of 3.71, 5.02 instead of 5.26; the longest wait for them 12.0 ms instead of 23.5. */
+static int copy_threads_for(int n) { return n <= 4 ? 2 : n < 8 ? 4 : n > 16 ? 8 : n / 2; }
 static void jobs_workers(void) {
     if (undo_nt < 0) { const char *e = getenv("SSBU_RB_UNDO_NT"); undo_nt = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     if (nworkers < 0) {
         const char *e = getenv("SSBU_RB_COPY_THREADS");
-        /* (half the logical processors, 4 to 8: the guest threads are held while they copy. 8 against 4 on a 16-thread
-         * PC: the steady pages' comparison 0.9 ms a save instead of 1.4, the hashes then reading memory alone) */
-        int half = (int)rt_cpu_count() / 2;
-        nworkers = e && *e ? atoi(e) : half < 4 ? 4 : half > 8 ? 8 : half;
+        nworkers = e && *e ? atoi(e) : copy_threads_for((int)rt_cpu_count());
         if (nworkers > 16) nworkers = 16;
         for (int i = 0; i < nworkers; i++) {
             jobs_go[i] = CreateEventA(NULL, FALSE, FALSE, NULL);
