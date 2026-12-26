@@ -2073,6 +2073,10 @@
     "The first time, preparing the shaders of {0} can take hours, and Play stays closed until they are done.": "初回は {0} のシェーダーの準備に数時間かかることがあり、完了するまでプレイできません。",
     "Change": "変更",
     "The renderer was changed": "レンダラーが変更されました",
-    "Back to Auto": "自動に戻す"
+    "Back to Auto": "自動に戻す",
+    "This update needs a newer compiler, and with it Microsoft's C runtime and Windows SDK (about 570 MB, from Microsoft). Accept their license terms?\n\n{0}\n\nWithout it the old compiler builds the game, and mods may stop working.": "このアップデートには新しいコンパイラーと、MicrosoftのCランタイムおよびWindows SDK（約570 MB、Microsoftから）が必要です。ライセンス条項に同意しますか？\n\n{0}\n\n同意しない場合は古いコンパイラーでゲームをビルドします。Modが動かなくなることがあります。",
+    "The update needs the folder with your keys, and the one used last time is gone. Choose it now?": "アップデートにはキーのフォルダーが必要ですが、前回のフォルダーが見つかりません。今選びますか？",
+    "The update needs the folder with your game files, and the one used last time is gone. Choose it now?": "アップデートにはゲームファイルのフォルダーが必要ですが、前回のフォルダーが見つかりません。今選びますか？",
+    "Your keys": "キー"
   }
 }

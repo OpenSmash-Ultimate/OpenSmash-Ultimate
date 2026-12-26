@@ -172,6 +172,21 @@ static class ShaderGateDesktopChecks
             Chooses(drawsWith=="direct3d11"?"auto":drawsWith);if(displayWas!=null)File.WriteAllText(display,displayWas);
             if(File.Exists(file))File.Delete(file);File.WriteAllText(tool,Tool);
 
+            if(OperatingSystem.IsWindows()&&project.Platform==DesktopPlatform.Windows)
+            {   // (what a slow disk's build left to be stored: after the shaders, once, ended before a build, and taken up again after it)
+                string later=project.PathIn("build","compact_later.txt"),store=project.PathIn("tools","compact.py"),stored=project.PathIn("stored.txt");string? storeWas=File.Exists(store)?File.ReadAllText(store):null;
+                File.WriteAllText(store,"import sys,time,os\nopen('stored.txt','a').write(' '.join(sys.argv[1:])+'\\n')\nwhile not os.path.exists('store-end'):time.sleep(.05)\nos.remove('build/compact_later.txt')\n");
+                int Stores()=>File.Exists(stored)?File.ReadAllLines(stored).Length:0;
+                try
+                {
+                    File.Delete(release);NewGate();Until(()=>Gate().Fraction>.4f,"the shaders are prepared");File.WriteAllText(later,"");Quiet2();Is(Stores()==0,"nothing is stored meanwhile");
+                    File.WriteAllText(release,"");Until(()=>Stores()==1,"with them ready the rest is stored compressed");Is(File.ReadAllText(stored).Trim()=="--setting --later","the careful way");
+                    var end=(Task)Call("EndStoring")!;while(!end.IsCompleted){Dispatcher.UIThread.RunJobs();Thread.Sleep(5);}Is(Field(window,"_store")==null&&File.Exists(later),"a build ends it");
+                    File.WriteAllText(project.PathIn("store-end"),"");Until(()=>Stores()==2&&!File.Exists(later),"and it goes on after it");Quiet2();Is(Stores()==2,"to its end, once");
+                }
+                finally{foreach(string f in new[]{later,stored,project.PathIn("store-end")})if(File.Exists(f))File.Delete(f);if(storeWas!=null)File.WriteAllText(store,storeWas);else File.Delete(store);if(File.Exists(file))File.Delete(file);}
+            }
+
             background.SetValue(window,true);
             File.WriteAllText(file,"{\"state\":\"ready\"}");NewGate();Is(Gate().Now==ShaderGate.Phase.Asking&&Starts(),"started at once, before the first answer: waited for, and all is ready");
             // a disk so full that not even the failure can be written

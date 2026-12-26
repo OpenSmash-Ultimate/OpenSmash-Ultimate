@@ -52,7 +52,7 @@ public sealed partial class MainWindow
         if(_gateLater>0){if(--_gateLater==0)_=AskShaders();return;}
         if(_gateAsk is {IsCompleted:false})return;
         if(gate.Now==ShaderGate.Phase.Asking){_=AskShaders();return;}
-        if(gate.Now!=ShaderGate.Phase.Preparing)return;
+        if(gate.Now!=ShaderGate.Phase.Preparing){if(gate.Now==ShaderGate.Phase.Ready&&!busy)StoreTheRest();return;}
         var next=gate.Look(_shaderCancel!=null,DateTime.UtcNow);
         if(next==ShaderGate.Next.Nothing){ShadersShown();ShaderFailureSaid(_project!,gate);}else GateDo(next);
     }
@@ -128,6 +128,7 @@ public sealed partial class MainWindow
         if(_shaderCancel!=null||_closed)return;
         if(_project?.IsBuilt!=true){Surface.Alert("Build the game first","Finish installing the game before compiling shaders.");return;}
         var p=RequireProject();var gate=Shaders()??new ShaderGate(p.Root);using var cancel=new CancellationTokenSource();_shaderCancel=cancel;int? exit;
+        await EndStoring();
         try{exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority],p.Root),_=>{},cancel.Token,logPath:p.PathIn("build","logs","shader_window.log"));}
         catch(OperationCanceledException){exit=ShaderGate.Stopped;}
         catch(Exception){exit=null;}   // (whatever kept it from running: said as a failure, never a Play that waits)
@@ -179,6 +180,7 @@ public sealed partial class MainWindow
     async Task RebuildShaders()
     {
         if(_shaderCancel!=null||Surface.GameRunning||_closed)return;
+        await EndStoring();
         var failed=await Task.Run(()=>OpenSmash.Launcher.ShaderCache.Clear(RequireProject().Root));
         if(_closed)return;
         if(Shaders() is { } gate){gate.Built();_=AskShaders();}else if(failed.Count==0)await CompileShaders("medium");

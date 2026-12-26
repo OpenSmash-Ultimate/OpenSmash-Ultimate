@@ -3,15 +3,16 @@ using OpenSmash.Core;
 namespace OpenSmash;
 public sealed partial class MainWindow
 {
-    async Task RunUpdateStep(Command command,string log,CancellationToken stop=default)
+    async Task RunUpdateStep(Command command,string log,CancellationToken stop=default,Action<string>? said=null)
     {
+        await EndStoring();   // (MainWindow.UpdateBuild.cs)
         var lines=new List<string>();int exit;
         // (Linux: the rebuild may ask about the container, ContainerPrompt.cs)
         bool asks=RequireProject().Platform==DesktopPlatform.Linux;
         void Line(string line)
         {
             if(asks&&line.StartsWith("CONTAINER? ",StringComparison.Ordinal)){Avalonia.Threading.Dispatcher.UIThread.Post(()=>Surface.AskContainer(line));return;}
-            _beta?.Line(line);if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
+            said?.Invoke(line);_beta?.Line(line);if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
         }
         var environment=await WithReleaseTag(RequireProject(),Commands.GuiEnvironment(RequireProject()));
         try
@@ -47,9 +48,8 @@ public sealed partial class MainWindow
     {
         var p=RequireProject();string marker=UpdateState.GameMarker(p);if(!File.Exists(marker))return;
         Surface.SetOperationLabel("Rebuilding the game");
-        Command command=p.Platform==DesktopPlatform.Windows
-            ?new("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",p.Installer,"-BuildAfterUpdate"],p.Root)
-            :new("/bin/bash",new[]{p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux","install.sh"),"--yes","--no-update"}.Concat(p.Platform==DesktopPlatform.MacOS?new[]{"--no-wizard"}:Array.Empty<string>()).ToArray(),p.Root);
+        if(p.Platform==DesktopPlatform.Windows){await BuildAfterUpdate(p);File.Delete(marker);return;}   // (MainWindow.UpdateBuild.cs)
+        Command command=new("/bin/bash",new[]{p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux","install.sh"),"--yes","--no-update"}.Concat(p.Platform==DesktopPlatform.MacOS?new[]{"--no-wizard"}:Array.Empty<string>()).ToArray(),p.Root);
         try{await RunUpdateStep(command,"update_game_build.log",BuildStoppable());}finally{BuildStoppableDone();}
         File.Delete(marker);
     }

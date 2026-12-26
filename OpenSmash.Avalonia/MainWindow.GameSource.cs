@@ -42,10 +42,10 @@ public sealed partial class MainWindow
         return true;
     }
 
-    Task<bool> AskSource(string title, string text)
+    Task<bool> AskSource(string title, string text, string yes = "Yes", string no = "No")
     {
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Surface.Choose(title, text, "Yes", "No", () => answer.TrySetResult(true), () => answer.TrySetResult(false), waits: true);
+        Surface.Choose(title, text, yes, no, () => answer.TrySetResult(true), () => answer.TrySetResult(false), waits: true);
         return answer.Task;
     }
 

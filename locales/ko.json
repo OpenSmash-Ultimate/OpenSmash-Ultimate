@@ -2073,6 +2073,10 @@
     "The first time, preparing the shaders of {0} can take hours, and Play stays closed until they are done.": "처음에는 {0} 셰이더를 준비하는 데 몇 시간이 걸릴 수 있으며, 끝날 때까지 플레이할 수 없습니다.",
     "Change": "변경",
     "The renderer was changed": "렌더러가 변경되었습니다",
-    "Back to Auto": "자동으로 되돌리기"
+    "Back to Auto": "자동으로 되돌리기",
+    "This update needs a newer compiler, and with it Microsoft's C runtime and Windows SDK (about 570 MB, from Microsoft). Accept their license terms?\n\n{0}\n\nWithout it the old compiler builds the game, and mods may stop working.": "이 업데이트에는 새 컴파일러와 함께 Microsoft의 C 런타임 및 Windows SDK(약 570 MB, Microsoft 제공)가 필요합니다. 라이선스 조건에 동의하시겠습니까?\n\n{0}\n\n동의하지 않으면 이전 컴파일러로 게임을 빌드하며, 모드가 작동하지 않을 수 있습니다.",
+    "The update needs the folder with your keys, and the one used last time is gone. Choose it now?": "업데이트에 키 폴더가 필요하지만 지난번에 사용한 폴더가 없습니다. 지금 선택하시겠습니까?",
+    "The update needs the folder with your game files, and the one used last time is gone. Choose it now?": "업데이트에 게임 파일 폴더가 필요하지만 지난번에 사용한 폴더가 없습니다. 지금 선택하시겠습니까?",
+    "Your keys": "키"
   }
 }

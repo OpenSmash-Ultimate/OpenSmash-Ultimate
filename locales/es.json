@@ -2074,6 +2074,10 @@
     "The first time, preparing the shaders of {0} can take hours, and Play stays closed until they are done.": "La primera vez, preparar los shaders de {0} puede tardar horas, y no podrás jugar hasta que terminen.",
     "Change": "Cambiar",
     "The renderer was changed": "Se cambió el renderizador",
-    "Back to Auto": "Volver a Automático"
+    "Back to Auto": "Volver a Automático",
+    "This update needs a newer compiler, and with it Microsoft's C runtime and Windows SDK (about 570 MB, from Microsoft). Accept their license terms?\n\n{0}\n\nWithout it the old compiler builds the game, and mods may stop working.": "Esta actualización necesita un compilador más nuevo y, con él, el entorno de C y el Windows SDK de Microsoft (unos 570 MB, de Microsoft). ¿Aceptas sus términos de licencia?\n\n{0}\n\nSin ellos, el compilador antiguo compila el juego y los mods pueden dejar de funcionar.",
+    "The update needs the folder with your keys, and the one used last time is gone. Choose it now?": "La actualización necesita la carpeta con tus claves, y la última que se usó ya no está. ¿Elegirla ahora?",
+    "The update needs the folder with your game files, and the one used last time is gone. Choose it now?": "La actualización necesita la carpeta con los archivos del juego, y la última que se usó ya no está. ¿Elegirla ahora?",
+    "Your keys": "Tus claves"
   }
 }

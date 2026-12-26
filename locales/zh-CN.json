@@ -2732,6 +2732,10 @@
     "The first time, preparing the shaders of {0} can take hours, and Play stays closed until they are done.": "首次准备 {0} 的着色器可能需要数小时，完成之前无法开始游戏。",
     "Change": "更改",
     "The renderer was changed": "渲染器已更改",
-    "Back to Auto": "恢复为自动"
+    "Back to Auto": "恢复为自动",
+    "This update needs a newer compiler, and with it Microsoft's C runtime and Windows SDK (about 570 MB, from Microsoft). Accept their license terms?\n\n{0}\n\nWithout it the old compiler builds the game, and mods may stop working.": "此更新需要更新的编译器，以及 Microsoft 的 C 运行时和 Windows SDK（约 570 MB，来自 Microsoft）。是否接受其许可条款？\n\n{0}\n\n如果不接受，将用旧编译器构建游戏，模组可能无法使用。",
+    "The update needs the folder with your keys, and the one used last time is gone. Choose it now?": "更新需要存放密钥的文件夹，但上次使用的文件夹已不存在。现在选择吗？",
+    "The update needs the folder with your game files, and the one used last time is gone. Choose it now?": "更新需要存放游戏文件的文件夹，但上次使用的文件夹已不存在。现在选择吗？",
+    "Your keys": "你的密钥"
   }
 }

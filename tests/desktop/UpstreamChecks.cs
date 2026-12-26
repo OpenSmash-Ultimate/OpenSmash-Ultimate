@@ -49,6 +49,22 @@ static class UpstreamChecks
             try{Finish((Task)method.Invoke(window,null)!);}catch(InvalidOperationException){failed=true;}
             Check(failed&&File.Exists(UpdateState.GameMarker(project)),"failed update rebuild keeps its pending marker for retry");
             File.Delete(project.PathIn("tools","fail"));Finish((Task)method.Invoke(window,null)!);Check(!File.Exists(UpdateState.GameMarker(project)),"successful retry clears pending game update");
+            // what the update's build stops for is asked, and it runs again with the answer (MainWindow.UpdateBuild.cs)
+            string told=project.PathIn("tools","told.txt");
+            File.WriteAllText(project.PathIn("tools","install_opensmash.ps1"),"param([switch]$BuildAfterUpdate,[string]$Keys,[string]$Game,[switch]$AcceptLicense)\nAdd-Content -LiteralPath (Join-Path $PSScriptRoot 'told.txt') \"asks=$env:OPENSMASH_ASKS_LICENSE accepted=$AcceptLicense keys=$Keys\"\nif(-not $AcceptLicense -and $env:OPENSMASH_ASKS_LICENSE -eq '1'){'__OPENSMASH_NEED_LICENSE__';exit 1}\nif(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'fail')){'__OPENSMASH_NEED_FOLDER__ keys';exit 1}\nexit 0\n");
+            void Answered(params string[] answers)
+            {
+                UpdateState.Mark(UpdateState.GameMarker(project),"fixture");File.Delete(told);var task=(Task)method.Invoke(window,null)!;var until=DateTime.UtcNow.AddSeconds(20);
+                foreach(string answer in answers){while(!surface.HasPrompt){Dispatcher.UIThread.RunJobs();if(task.IsCompleted||DateTime.UtcNow>until)throw new TimeoutException("no question");Thread.Sleep(10);}surface.Activate(answer);}
+                Finish(task);
+            }
+            string Told()=>string.Join(" | ",File.ReadAllLines(told));
+            Answered("modal:yes");Check(Told()=="asks=1 accepted=False keys= | asks=0 accepted=True keys="&&!File.Exists(UpdateState.GameMarker(project)),"an update's newer compiler: the license terms are asked, and the build runs again with the yes ("+Told()+")");
+            Answered("modal:no");Check(Told()=="asks=1 accepted=False keys= | asks=0 accepted=False keys=","with a no it is built without them, and nothing is asked twice ("+Told()+")");
+            File.WriteAllText(project.PathIn("tools","fail"),"");bool gaveUp=false;try{Answered("modal:no","modal:no");}catch(InvalidOperationException){gaveUp=true;}
+            Check(gaveUp&&File.Exists(UpdateState.GameMarker(project)),"a keys folder that is gone is asked for; without one the update stops and stays pending");
+            Check(MainWindow.BuildNeeds("  __OPENSMASH_NEED_FOLDER__ game")=="game"&&MainWindow.BuildNeeds("the folder is gone")==null,"only the build's own line asks");
+            File.Delete(project.PathIn("tools","fail"));File.Delete(told);File.Delete(UpdateState.GameMarker(project));
         }
         var windowsProject=new Project(root,DesktopPlatform.Windows);
         string configured=project.PathIn("configured-python.exe"),own=project.PathIn("deps","venv","Scripts","python.exe");

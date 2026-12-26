@@ -71,7 +71,7 @@ public sealed partial class MainWindow : Window
             Surface.Focus();
             OpenAtSize();   // (MainWindow.Size.cs)
         };
-        Closed+=(_,_)=>{_closed=true;_modQueueLook?.Stop();KeepSize();_=_fileCheckCancel?.CancelAsync();ArenaClosed();CommunityStop();Surface.CancelChangePrompt();_shaderCancel?.Cancel();};
+        Closed+=(_,_)=>{_closed=true;_modQueueLook?.Stop();KeepSize();_=_fileCheckCancel?.CancelAsync();ArenaClosed();CommunityStop();Surface.CancelChangePrompt();_shaderCancel?.Cancel();_store?.Cancel();};
         if(enableBackgroundActions)Activated+=(_,_)=>{if(_opened)_=CheckExternalChanges();};
         if(enableBackgroundActions)Activated+=(_,_)=>_=ArenaLook();   // (installed, updated or started by SSBU Arena itself meanwhile)
         Activated+=(_,_)=>Surface.InvalidateVisual();   // (Pace.cs)
@@ -316,7 +316,7 @@ public sealed partial class MainWindow : Window
             Surface.Shortcuts,Surface.Firewall,true,Surface.Updates,Surface.AcceptLicense);
         if(!await KeepSaid(p)||Surface.IsInstalling)return;   // (said before the player could delete a file the game will need)
         Directory.CreateDirectory(p.PathIn("build","logs"));
-        await EndFileCheck();if(Surface.IsInstalling)return;
+        await EndFileCheck();await EndStoring();if(Surface.IsInstalling)return;
         using var alone=OneSetup.Begin(p);
         if(alone==null){Surface.Alert("OpenSmash is being built already","Another launcher is building it in this folder. Go on there, or close it first.");return;}
         ChosenFolders.Keep(p,options.Game,options.Keys,options.Firmware,options.Name);
@@ -343,6 +343,7 @@ public sealed partial class MainWindow : Window
     async Task<string> Python(string script,string[] args,Action<string>? observe,CancellationToken cancellation=default)
     {
         var p=RequireProject();var output=new StringBuilder();int exit;
+        if(ShaderGate.ChangesMods(script,args.FirstOrDefault()??"")||script is "data_location.py"&&args.Contains("--move"))await EndStoring();
         try{exit=await ProcessRunner.Run(new Command(p.Python,new[]{p.PathIn("tools",script)}.Concat(args).ToArray(),p.Root),line=>{output.AppendLine(line);observe?.Invoke(line);},cancellation);}
         finally{if(ShaderGate.ChangesMods(script,args.FirstOrDefault()??""))_gateBuild=true;}   // (however short it ran: MainWindow.ShaderGate.cs)
         if(exit!=0)throw new InvalidOperationException(output.Length>0?FetchError(output.ToString()):$"{script} failed (exit {exit}).");
