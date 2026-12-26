@@ -2479,6 +2479,18 @@ static DWORD WINAPI guest_main(LPVOID unused) {
     return 0;
 }
 
+/* The status lines' list of the guest threads and where each one waits. Making it stops them one by one and holds the kernel's
+ * lock all the while, 50 to 100 ms: in a fight against another PC, a big rollback every 30 s. There it is left out as long as
+ * frames come; a fight that stands still gets it. */
+static void status_threads(void) {
+    int rb_net_fight_now(void);   /* (hle_rb_core.c) */
+    static u64 frames_then = ~0ull;
+    u64 frames = present_frames();
+    if (rb_net_fight_now() && frames != frames_then) fprintf(stderr, "[status] the threads are not listed during a fight against another PC\n");
+    else kernel_dump_threads();
+    frames_then = frames;
+}
+
 static void print_status(void) {
     fprintf(stderr, "\n[status] %.0f s into %s; GPU: %llu submissions, %llu command lists, %llu draws, %llu clears, %llu compute launches (%llu run, %llu GPU-resident buffers made, %llu given up); %llu frames presented\n",
             (double)rt_now_ns() / 1e9, phase, gpu_stat_batches, gpu_stat_lists, gpu_stat_draws, gfx_stat_clears, gpu_stat_dispatches,
@@ -2498,7 +2510,7 @@ static void print_status(void) {
             (unsigned long long)fibers_made, fiber_slots, fibers_finalized, hosts_alive, (unsigned long long)hosts_back, (double)hosts_bytes / 1e6);
     kernel_map_status();
     kernel_thread_line("status");
-    kernel_dump_threads();
+    status_threads();
     fflush(stderr);
 }
 
