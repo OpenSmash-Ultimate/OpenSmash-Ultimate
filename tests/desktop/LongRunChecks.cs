@@ -10,7 +10,7 @@ using static OfflineChecks;
 
 // A launcher that stays open for days, on a PC that sleeps in between, and games that this launcher did not start or see end (alone:
 // --long-run). The clock is moved by hand (SteadyClock.Pc), the services are OfflineChecks' stand-in, the game a small program.
-// "--long-run unseen" is only the game that runs on without its window. "--long-run rest" also leaves a launcher alone for three days, 5000 times as fast, and measures what it holds: a minute.
+// "--long-run opening" is only what comes first when the launcher is opened, "--long-run unseen" only the game that runs on without its window. "--long-run rest" also leaves a launcher alone for three days, 5000 times as fast, and measures what it holds: a minute.
 static class LongRunChecks
 {
     const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
@@ -30,7 +30,9 @@ static class LongRunChecks
                 ("OPENSMASH_GITHUB_API", net.At), ("OPENSMASH_GITHUB_WEB", net.At), ("OPENSMASH_UPDATE_CHANNEL", "main"), (Account.TicketReuseVariable, "0") }) Environment.SetEnvironmentVariable(name, value);
             SteadyClock.Pc = () => { if (!Dispatcher.UIThread.CheckAccess()) Interlocked.Increment(ref _looks); return Began + Real.Elapsed * _fast + _gone; };
             if (args?.Contains("unseen") == true && OperatingSystem.IsLinux()) { Unseen(Path.Combine(temporary, "unseen")); if (Failed.Count > 0) throw new Exception("FAIL " + string.Join("\nFAIL ", Failed)); return; }
+            if (args?.Contains("opening") == true) { Opening(Path.Combine(temporary, "opening"), net); if (Failed.Count > 0) throw new Exception("FAIL " + string.Join("\nFAIL ", Failed)); return; }
             Awake();
+            Opening(Path.Combine(temporary, "opening"), net);
             Questions(Path.Combine(temporary, "questions"));
             Reports(Path.Combine(temporary, "reports of months"));
             Days(Path.Combine(temporary, "days"), net);
@@ -372,6 +374,67 @@ while True:
             Check(shown == "question" && before && !File.Exists(In("updated")), $"first: {name}={value}: asked at once, before GitHub is, and nothing is installed ({shown}, {before})");
         }
         Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", "main");
+    }
+
+    // Whatever a launcher that was just opened meets, GitHub is asked and the update begins (it stops at once here): before the shaders are
+    // prepared, over a message, after an answer that the player owes. On GitHub's Windows the shaders of a made-up game could not be
+    // prepared, the message about it came first, and no update began.
+    static void Opening(string root, StandIn net)
+    {
+        Made(root); string In(string file) => Path.Combine(root, file); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", null); net.Way = Way.Good; string? auto = Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO");
+        net.Text[Repo + "/releases/latest"] = ("{\"tag_name\":\"v99.0.0\"}", ""); net.Text[Repo + "/commits/v99.0.0"] = (Newer, ""); net.Text[Repo + "/compare/" + Mine + "..." + Newer] = ("{\"status\":\"ahead\",\"ahead_by\":3}", "");
+        File.WriteAllText(In("tools/linux/install_linux.py"), "# OPENSMASH_UPDATE_COMMIT\n"); File.WriteAllText(In("tools/linux/install.sh"), "cd \"$(dirname \"$0\")/../..\"\necho x > updated\nexit 1\n");
+        File.WriteAllText(In("tools/install_opensmash.ps1"), "param([switch]$UpdateOnly)\n$InstallerRevision = 99\nfunction Expand-ZipShort {}\nSet-Content -Path (Join-Path $PSScriptRoot '../updated') -Value x\nexit 1\n");
+        File.WriteAllText(In("tools/shader_aot.py"), "import sys\nif '--state' in sys.argv:\n open('shaders','a').write('x');print('{\"state\":\"needed\"}');sys.exit(0)\nsys.exit(10)\n");
+        var patience = typeof(MainWindow).GetField("OpeningPatience", Any | BindingFlags.Static); object? usual = patience?.GetValue(null); bool Updated() => File.Exists(In("updated"));
+        // first: before the launcher is there; meanwhile: once GitHub is asked, which answers after it
+        void Start(string what, Action<MainWindow>? first = null, Action<MainWindow>? meanwhile = null, Action<MainWindow, Task>? then = null, double waits = 8, bool good = true)
+        {
+            foreach (string left in new[] { "updated", "shaders", "started" }) File.Delete(In(left)); net.Way = good ? Way.Good : Way.Gone; net.Asked.Clear(); patience?.SetValue(null, TimeSpan.FromSeconds(waits));
+            var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); net.Hold = answer.Task; var window = Opened(root); Task boot = Task.CompletedTask;
+            try
+            {
+                first?.Invoke(window); boot = (Task)Call(window, "CheckExternalChanges", true, false)!; if (!Wait(() => net.Asked.Count > 0, 10)) Console.WriteLine("note: GitHub is not asked: " + what);
+                meanwhile?.Invoke(window); answer.TrySetResult();
+                if (then != null) then(window, boot); else Check(Wait(Updated, 10), "opening: " + what + ": the update begins");
+            }
+            finally { answer.TrySetResult(); net.Hold = null; for (int i = 0; i < 500 && !boot.IsCompleted; i++) { if (window.Surface.HasPrompt) window.Surface.Activate("modal:no"); Dispatcher.UIThread.RunJobs(); Thread.Sleep(20); } window.Close(); }
+        }
+        void Ticks(MainWindow window, double seconds, Func<bool>? until = null) { var clock = Stopwatch.StartNew(); while (clock.Elapsed.TotalSeconds < seconds && until?.Invoke() != true) { Call(window, "GateTick"); Still(.02); } }
+        Task Act(MainWindow window, string id) => (Task)Call(window, "Action", id)!;
+        string Box(MainWindow window) => Says(window.Surface); const string Failure = "The shaders could not be prepared.";
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", null);
+            Start("the shaders", meanwhile: w => { Ticks(w, 1.5); Check(!File.Exists(In("shaders")) && Box(w) == "", "opening: the shaders are not even asked about before GitHub has answered (\"" + Box(w) + "\")"); },
+                then: (w, boot) => { Check(Wait(Updated, 10), "opening: and the update begins"); Wait(() => boot.IsCompleted, 20); w.Surface.Activate("modal:yes"); Ticks(w, 20, () => Box(w) == Failure); Check(File.Exists(In("shaders")) && Box(w) == Failure, "opening: they come after it (\"" + Box(w) + "\")"); });
+            Start("their preparation failed while GitHub took too long", waits: .1, meanwhile: w => { Ticks(w, 20, () => Box(w) == Failure); Check(Box(w) == Failure, "opening: a GitHub that takes too long does not hold the shaders up (\"" + Box(w) + "\")"); },
+                then: (w, _) => { Check(Wait(Updated, 10), "opening: the message that the shaders could not be prepared is on screen: the update begins all the same"); Check(Box(w) != Failure, "opening: and the message is gone, for they are prepared again after it (\"" + Box(w) + "\")"); });
+            Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", "0");
+            Start("a message is on screen", first: w => w.Surface.Alert("Not installed", "A mod."));
+            Start("a message comes while GitHub is asked", meanwhile: w => w.Surface.Alert("Not installed", "A mod."));
+            Start("a question is open", first: w => w.Surface.Confirm("Remove?", "A mod.", () => { }), then: (w, _) =>
+            {
+                Still(1.5); Check(!Updated() && Box(w) == "Remove?", "opening: a question that the player has open is not taken away (\"" + Box(w) + "\")"); w.Surface.Activate("modal:no"); Check(Wait(Updated, 10), "opening: once it is answered the update begins");
+            });
+            File.WriteAllText(In("slow"), "2"); Start("the window's own look at the mods has begun", first: w => { Call(w, "CheckExternalChanges", false, true); Still(.2); }); File.Delete(In("slow"));
+            Start("a quiet look for an update is out", first: w => { Call(w, "CheckUpdates", false, true); Wait(() => net.Asked.Count > 0, 5); });
+            Start("the player asked for one already", first: w => { Call(w, "CheckUpdates", false, false); Wait(() => net.Asked.Count > 0, 5); });
+            Start("the window is left and seen again", meanwhile: w => Do(w, "CheckExternalChanges", false, false));
+            Start("another folder is chosen meanwhile", meanwhile: w => Call(w, "CheckExternalChanges", true, false));
+            Start("Play", meanwhile: w => { var play = Act(w, "play"); Still(.2); Check(play.IsCompleted && w.Surface.StartingGame, "opening: Play is seen to be pressed"); }, then: (w, _) =>
+            {
+                Check(Wait(Updated, 10), "opening: Play, pressed before GitHub answered, gives way to the update"); Check(!w.Surface.StartingGame && Field<string>(w, "_playQueued") == "" && !File.Exists(In("started")), "opening: and does not start the game after it");
+            });
+            if (OperatingSystem.IsLinux()) Start("Play without a connection", good: false, meanwhile: w => Act(w, "play"), then: (_, _) => Check(Wait(() => File.Exists(In("started")), 20) && !Updated(), "opening: without a connection the Play that was pressed goes on"));
+            if (typeof(MainWindow).GetMethod("BetaAsk", Any) is { } beta) Start("a test version's message", meanwhile: w => { beta.Invoke(w, [root, "Words."]); Still(.5); Check(Box(w) == "", "opening: a test version's message waits for GitHub (\"" + Box(w) + "\")"); }, then: (w, boot) =>
+            {
+                Check(Wait(Updated, 10), "opening: the update begins before it"); Wait(() => boot.IsCompleted, 20); string after = Box(w); w.Surface.Activate("modal:yes"); Check(after == "Update did not finish" && Wait(() => Box(w) == "Test version", 5), "opening: and it comes once what happened was read (\"" + after + "\", \"" + Box(w) + "\")");
+            }); else Check(false, "opening: a test version's message waits for GitHub");
+            string? forced = Environment.GetEnvironmentVariable("OPENSMASH_FORCED_UPDATE"); Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", "0");
+            Start("switched off", first: w => w.Surface.Alert("Not installed", "A mod."), then: (w, boot) => { Wait(() => boot.IsCompleted, 20); Check(!Updated() && Field<string>(w.Surface, "_updateState") == "available", "opening: OPENSMASH_FORCED_UPDATE=0: asked for, shown and not begun"); }); Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", forced);
+        }
+        finally { net.Way = Way.Good; patience?.SetValue(null, usual); Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", auto); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", "main"); }
     }
 
     // Three days on Play, with the lobby up: what is asked, and what is kept.

@@ -8,7 +8,10 @@ public sealed partial class ClassicSurface
     string _pluginPromptKind="update",_pluginPromptText="";
     readonly List<string> _newMods=[];
     TaskCompletionSource<string>? _changeChoice;
-    public bool HasPrompt => _modal!=null||_board!=null||_folders!=null||_sharePrompt||_checkModsPrompt||_pluginPrompt||_newModsPrompt||_rebuildPrompt||_shaderPrompt||_updatePrompt||_presetAsk!="";
+    public bool HasPrompt => _modal!=null||OtherPrompt;
+    bool OtherPrompt => _board!=null||_folders!=null||_sharePrompt||_checkModsPrompt||_pluginPrompt||_newModsPrompt||_rebuildPrompt||_shaderPrompt||_updatePrompt||_presetAsk!="";
+    /// <summary>on screen is something that the player answers, or has opened: not a message that only tells, nor the one that the shaders could not be prepared (an update prepares them again)</summary>
+    public bool AnswerOwed => OtherPrompt||_modal is {Asks:true} asked&&asked.Title!=ShaderFailure;
     public string PluginBuildReason {get;private set;}="";
     public string VanillaBuildReason {get;private set;}="";
     public bool PluginMustUpdate {get;private set;}

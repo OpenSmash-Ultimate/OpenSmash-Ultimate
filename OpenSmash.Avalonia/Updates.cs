@@ -58,9 +58,9 @@ public sealed partial class MainWindow
         // (Check for updates, pressed while a quiet one runs, did nothing that could be seen: the one that runs is shown from here on)
         if(_updateBusy)return;
         if(!quiet){_updateBusy=true;_updateStatus="checking";Surface.SetUpdateResult("checking","");}
-        if(_checkQuiet){_checkQuiet=quiet;return;}
+        if(_checkQuiet&&!atBoot){_checkQuiet=quiet;return;}   // (the start's own asks anew: the one that runs begins no update)
         _checkQuiet=quiet;int run=++_checkRun;
-        bool failed=false;
+        bool failed=false;var asked=_project;
         string local="",head="",message="";int behind=0;
         string status="";string? release=null;Release? missed=null,away=null;   // (what was found before stands until the answer is here: Update may be pressed meanwhile)
         try
@@ -123,12 +123,19 @@ public sealed partial class MainWindow
         // waits for it). Failed: the alert says why and the copy plays as it was (Settings > Update, or the next start, tries
         // again); GitHub not answering: it plays as it is. The main channel, a git checkout, OPENSMASH_UPDATE=off or OPENSMASH_FORCED_UPDATE=0: the
         // update is in Settings > Update.
-        if(atBoot&&!_closed&&(ForcedUpdateAtBoot(_updateStatus,_releaseCommit!=null)||AfterSwap&&_updateStatus=="available"&&_releaseCommit!=null&&!Updater.Off)   // (or the player asked for it, before the launcher was replaced)
-            &&!(AfterSwap&&_missedLauncher!=null)   // (not Windows: the new launcher was refused and this one put back. Not again and again)
-            &&!Surface.GameRunning&&!Surface.OperationRunning
-            &&!_playPreflight&&!Surface.StartingGame&&_startStop==null   // (Play was pressed while GitHub took its time: the start goes on, the update waits in Settings > Update)
-            &&_project is {} mine&&!await GameBeside(mine)&&!_closed&&!_playPreflight)   // (a game that another launcher or the script started: Windows' installer asks it to close)
-            await ApplyUpdate();
+        if(!atBoot||!Begins())return;
+        // (a message on screen never leaves it out: one that only tells stays where it is; what the player has to answer, or is doing, is
+        // waited for. Only a slow GitHub finds any: nothing asks by itself before its answer, ExternalChanges.cs)
+        while(!_closed&&_project==asked&&!Surface.GameRunning&&(Surface.AnswerOwed||Surface.OperationRunning||_checkingChanges))await Task.Delay(50);
+        // (Play, pressed before GitHub answered, waited for it and gives way. One that began, for GitHub took longer than that, goes on, and the update waits in Settings > Update)
+        if(!Begins()||Surface.GameRunning||Surface.IsInstalling||_playPreflight||_startStop!=null||Surface.StartingGame&&_playQueued==""
+            ||_project is not {} mine||mine!=asked||await GameBeside(mine)||_closed||_playPreflight)return;   // (a game that another launcher or the script started: Windows' installer asks it to close)
+        if(_playQueued!=""){_playQueued="";Surface.StartingGame=false;}
+        _updateBegins=true;
+        try{Surface.ShaderFailureOver();await OwnModsHome();await ApplyUpdate();}   // (they are prepared again after it; the player's own mods are what it builds the game with)
+        finally{_updateBegins=false;}
+        bool Begins()=>!_closed&&(ForcedUpdateAtBoot(_updateStatus,_releaseCommit!=null)||AfterSwap&&_updateStatus=="available"&&_releaseCommit!=null&&!Updater.Off)   // (or the player asked for it, before the launcher was replaced)
+            &&!(AfterSwap&&_missedLauncher!=null);   // (not Windows: the new launcher was refused and this one put back. Not again and again)
     }
     /// <summary>(0.6.0) the boot check's answer starts the update by itself: an update available for a release copy, not switched off</summary>
     public static bool ForcedUpdateAtBoot(string status,bool releaseCopy)=>status=="available"&&releaseCopy&&!Updater.Off&&(Environment.GetEnvironmentVariable("OPENSMASH_FORCED_UPDATE")??"").Trim()!="0";

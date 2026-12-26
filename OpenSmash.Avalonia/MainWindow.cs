@@ -68,7 +68,7 @@ public sealed partial class MainWindow : Window
             StartTimes.Mark("opened");
             Surface.StartEntrance();
             _opened=true;
-            if(enableBackgroundActions){_=AfterStoppedJob();_=GameSoundsStart();Surface.OnceOpen(()=>{if(_closed)return;DropOldLauncher();CommunityStart();if(_project!=null)ArenaInit(_project.Root);_=TidyReports();BetaAtStart();});}
+            if(enableBackgroundActions){OpeningBegins();_=AfterStoppedJob();_=GameSoundsStart();Surface.OnceOpen(()=>{if(_closed)return;DropOldLauncher();CommunityStart();if(_project!=null)ArenaInit(_project.Root);_=TidyReports();BetaAtStart();});}
             Surface.Focus();
             OpenAtSize();   // (MainWindow.Size.cs)
         };
@@ -201,8 +201,8 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            if(_checkingChanges&&id is "play" or "hdr:play" or "hdr:skip" or "room:host" or "room:join" or "arena:play" or "arena:offline")
-            {   // (pressed during the look at the mods folder: it goes on after it, and is seen to have been pressed)
+            if((_checkingChanges||_openingHolds)&&id is "play" or "hdr:play" or "hdr:skip" or "room:host" or "room:join" or "arena:play" or "arena:offline")
+            {   // (pressed during the look for an update, or at the mods folder: it goes on after it, and is seen to have been pressed)
                 _playQueued=id;if(id=="play"&&!Surface.HasPrompt&&!Surface.OperationRunning)Surface.StartingGame=true;return;
             }
             if((_checkingChanges||_playPreflight)&&id is not ("close" or "min" or "max" or "arena:cancel" or "hdr:cancel" or "play:stop"))return;
@@ -447,7 +447,7 @@ public sealed partial class MainWindow : Window
     {
         // (a note that is still there: the launcher was ended while a mod installed. Closed anyway, it cleared up and left none.)
         string? cut=null;
-        if(_project is{} project&&OpenSmash.Core.StoppedModJob.Left(project.Root)){cut=OpenSmash.Core.StoppedModJob.Name(project.Root);await Task.Run(()=>OpenSmash.Core.StoppedModJob.Clean(project.Root));}
+        if(_project is{} project&&OpenSmash.Core.StoppedModJob.Left(project.Root))try{cut=OpenSmash.Core.StoppedModJob.Name(project.Root);await Task.Run(()=>OpenSmash.Core.StoppedModJob.Clean(project.Root));}catch(Exception error) when(error is IOException or UnauthorizedAccessException){Updater.Log(project.Root,"a stopped mod install was not cleared away: "+error.Message);}
         _=Task.Run(()=>OpenSmash.Core.StoppedModJob.ClearOld());
         await CheckExternalChanges(atBoot:true);
         if(cut!=null&&!_closed&&!Surface.HasPrompt)Surface.Alert("Not installed",cut==""?OpenSmash.Launcher.UiLocale.Text("A mod wasn't installed: the launcher closed before it was done. Install it again from Browse mods."):OpenSmash.Launcher.UiLocale.Format("{0} wasn't installed: the launcher closed before it was done. Install it again from Browse mods.",cut));

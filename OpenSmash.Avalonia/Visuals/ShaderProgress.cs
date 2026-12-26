@@ -62,12 +62,15 @@ public sealed partial class ClassicSurface
         else if(was!=(_gateShown,(int)Math.Round(_shaderFrac*100),_shaderEta))base.InvalidateVisual();
     }
 
+    const string ShaderFailure="The shaders could not be prepared.";
+    /// <summary>an update begins, and they are prepared again after it: nothing to try again until then</summary>
+    public void ShaderFailureOver(){if(_modal?.Title!=ShaderFailure)return;_modal=null;UpdateNativeControls();InvalidateVisual();}
     public void ShowShaderFailure(ShaderGate gate,Action again,Action anyway)
     {
         string body=UiLocale.Text(gate.Cause);
         if(gate.Why!="")body+="\n\n"+gate.Why;
         bool offered=gate.CanPlayAnyway;
-        _modal=new Prompt{Title="The shaders could not be prepared.",Body=body,Small=offered?"Play anyway: missing shaders are made on the loading screens, which take longer then.":"",Yes="Try again",Mid=offered?"Play anyway":"",No="Close",OnYes=again,OnMid=offered?anyway:null};
+        _modal=new Prompt{Title=ShaderFailure,Body=body,Small=offered?"Play anyway: missing shaders are made on the loading screens, which take longer then.":"",Yes="Try again",Mid=offered?"Play anyway":"",No="Close",OnYes=again,OnMid=offered?anyway:null};
         UpdateNativeControls();InvalidateVisual();
     }
 }

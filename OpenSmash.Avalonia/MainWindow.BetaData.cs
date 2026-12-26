@@ -9,7 +9,7 @@ public sealed partial class MainWindow
 {
     BetaInstall? _beta;
 
-    /// <summary>told once; told before: what waits is sent. Another message on screen: the next start.</summary>
+    /// <summary>told once; told before: what waits is sent. After the opening's look for an update, and after another message on screen.</summary>
     void BetaAtStart()
     {
         if (!_backgroundActions || _project == null || !BetaReport.Active) return;
@@ -18,10 +18,16 @@ public sealed partial class MainWindow
         {
             string? text = BetaReport.Notice("Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.");
             if (text == null) { _ = Task.Run(() => BetaReport.AtStartAsync(root, s => Updater.Log(root, s))); return; }
-            if (Surface.HasPrompt) return;
-            Surface.Choose("Test version", text, "OK", "Turn off", BetaReport.SetTold, () => { BetaReport.TurnOff(root); BetaReport.SetTold(); });
+            _ = BetaAsk(root, text);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Updater.Log(root, "test data: " + e.Message); }
+    }
+
+    async Task BetaAsk(string root, string text)
+    {
+        while (!_closed && (_openingHolds || _updateFirst || Surface.HasPrompt || Surface.OperationRunning)) await Task.Delay(100);
+        if (_closed || _project?.Root != root || Surface.StartingGame || Surface.GameRunning) return;   // (the next start)
+        Surface.Choose("Test version", text, "OK", "Turn off", BetaReport.SetTold, () => { BetaReport.TurnOff(root); BetaReport.SetTold(); });
     }
 
     void BetaStart(Project p, string flow) => _beta = _backgroundActions ? BetaInstall.Start(p.Root, flow, FirstLineOf(p.PathIn("version.txt"))) : null;

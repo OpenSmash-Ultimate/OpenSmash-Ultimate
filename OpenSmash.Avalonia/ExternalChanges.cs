@@ -12,38 +12,87 @@ public sealed partial class MainWindow
     bool _updateFirst,_questionWaits;   // (at the start: a question about a build waits for GitHub's answer, and there is one)
     async Task CheckExternalChanges(bool atBoot=false,bool force=false)
     {
-        if(_closed||_checkingChanges||_playPreflight||_addingLocalMod||_project==null||!_project.IsBuilt||Surface.IsInstaller||Surface.HasPrompt||Surface.OperationRunning||Surface.GameRunning)return;
-        _checkingChanges=true;
+        if(atBoot)await AtOpening();
+        else if(!_openingHolds||force)await LookAtMods(false,force);   // (held: the opening looks itself, a moment later)
+    }
+
+    // At every opening GitHub is asked for an update before anything else begins or asks: the shaders, the mods' questions, a test
+    // version's message, a Play that was pressed. A release copy's update then begins by itself (CheckUpdates). Before, the question came
+    // after all of them, and one message on screen (the shaders could not be prepared) left it out for that opening. A GitHub that takes
+    // its time holds them no longer than OpeningPatience: they go on, and the update begins when its answer is there.
+    internal static TimeSpan OpeningPatience=TimeSpan.FromSeconds(8);
+    bool _openingHolds;   // (what begins or asks by itself waits)
+    bool _updateBegins;   // (GitHub named one, and it is on its way in)
+    int _openings;        // (another folder was opened meanwhile: the last one counts)
+    int OpeningBegins()
+    {
+        _openingHolds=true;
+        try{_updateFirst=_project is {IsBuilt:true}&&UpdateMayBeRequired();}catch(Exception error) when(error is IOException or UnauthorizedAccessException){_updateFirst=true;}   // (the check says what is wrong)
+        return ++_openings;
+    }
+    async Task AtOpening()
+    {
+        int opening=OpeningBegins();bool first=_updateFirst;var check=Task.CompletedTask;
         try
+        {
+            if(_closed||_project is not {IsBuilt:true}||Surface.IsInstaller){_openingHolds=false;await QueuedPlay();return;}
+            await Task.Delay(850);   // (the first page comes in)
+            if(_closed||opening!=_openings)return;
+            if(first)
+            {
+                check=UpdateAtOpening();await Task.WhenAny(check,Task.Delay(OpeningPatience));
+                if(_updateBegins)await check;
+                if(_closed||opening!=_openings)return;
+                if(check.IsCompleted)_updateFirst=false;
+            }
+            _openingHolds=false;
+            await LookAtMods(true);
+            // (the shaders are not asked about here: MainWindow.ShaderGate.cs does it by itself, once a second)
+            if(!first&&!_closed&&opening==_openings)check=UpdateAtOpening();
+            await check;
+        }
+        finally{if(opening==_openings)_openingHolds=_updateFirst=false;}
+        if(_questionWaits&&!_closed&&opening==_openings)await LookAtMods(false);   // (no update came, or something is left to build after it)
+    }
+    async Task UpdateAtOpening()
+    {
+        try
+        {
+            while(_updateBusy&&!Surface.OperationRunning&&!_closed)await Task.Delay(50);   // (one is out for the folder of before, or the player asked: this one still has to begin the update)
+            await CheckUpdates(atBoot:true);
+        }
+        catch(Exception error){if(!_closed)Surface.Alert("Startup check",error.Message);}
+    }
+    async Task LookAtMods(bool atBoot,bool force=false)
+    {
+        bool can=!(_closed||_checkingChanges||_playPreflight||_addingLocalMod||_project==null||!_project.IsBuilt||Surface.IsInstaller||Surface.HasPrompt||Surface.OperationRunning||Surface.GameRunning);
+        if(!can&&!atBoot)return;
+        if(can)
+        {
+            _checkingChanges=true;
+            try{await Look();}
+            catch(Exception error){if(!_closed)Surface.Alert("Could not check mods",error.Message);}
+            finally{_checkingChanges=false;}
+        }
+        await QueuedPlay();
+        async Task Look()
         {
             if(atBoot)
             {
-                await Task.Delay(850);
                 if(TryResumePendingLauncherBuild())return;
                 await EnsureToolsPython();
             }
             if(_closed||Surface.IsInstaller||Surface.HasPrompt)return;
             await OwnModsHome();   // (after a preset was played by a launcher that is gone, or a game that outlived it: MainWindow.Presets.cs)
             if(_closed||Surface.HasPrompt)return;
-            if(atBoot)_updateFirst=UpdateMayBeRequired();
             await PrepareExternalChanges(forPlay:false,force);
         }
-        catch(Exception error){if(!_closed)Surface.Alert("Could not check mods",error.Message);}
-        finally{_checkingChanges=false;}
+    }
+    async Task QueuedPlay()
+    {
         string queued=_playQueued;_playQueued="";
         if(queued!=""&&!_closed&&!Surface.HasPrompt)await Action(queued);
         if(!_playPreflight&&!Surface.GameRunning&&!_arenaStarting)Surface.StartingGame=false;
-        if(atBoot&&!_closed&&!Surface.IsInstaller&&!Surface.HasPrompt)
-        {
-            // (the shaders are not asked about here: MainWindow.ShaderGate.cs does it by itself, once a second)
-            try
-            {
-                try{await CheckUpdates(atBoot:true);}finally{_updateFirst=false;}
-                if(_questionWaits&&!_closed)await CheckExternalChanges();   // (no update came, or something is left to build after it)
-            }
-            catch(Exception error){if(!_closed)Surface.Alert("Startup check",error.Message);}
-        }
-        else if(atBoot)_updateFirst=false;
     }
     async Task<bool> PrepareExternalChanges(bool forPlay,bool force=false)
     {

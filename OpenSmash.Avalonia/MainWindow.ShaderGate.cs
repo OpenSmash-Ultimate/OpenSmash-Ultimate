@@ -42,6 +42,7 @@ public sealed partial class MainWindow
     {
         if(_closed){_gateTimer?.Stop();return;}
         if(Shaders() is not { } gate||Surface.IsInstalling)return;
+        if(_openingHolds){if(Surface.OperationRunning)_gateBuild=true;return;}   // (the launcher just opened: an update comes first, ExternalChanges.cs)
         bool busy=Surface.OperationRunning||Surface.ModsRunning||Surface.GameRunning,over=_gateBusy&&!busy;
         if(!(_gateLooks&&Surface.OperationRunning&&!Surface.ModsRunning&&!Surface.GameRunning))_gateBusy=busy;   // (one that only looks at the mods ends nothing to ask about)
         if(Surface.OperationRunning&&!_gateLooks||Surface.ModsRunning)_gateBuild=true;
