@@ -40,6 +40,23 @@ class Release(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 M.version(bad)
 
+    def test_sources_are_for_the_tag(self):
+        os.makedirs(os.path.join(self.dist, "tools"))
+        with self.assertRaisesRegex(SystemExit, "no such file"):
+            M.sources("v0.6.4", self.dist)
+        with open(os.path.join(self.dist, "tools", "release_version.txt"), "w") as f:
+            f.write("0.6.4\n")
+        for tag in ("v0.6.4", "v0.6.4-rc.5"):
+            self.assertEqual(M.sources(tag, self.dist), "0.6.4")
+        for tag in ("v0.6.3", "v0.6.5", "v0.6.5-rc.1", "v0.6.40", "main"):
+            with self.assertRaises(SystemExit, msg=tag):
+                M.sources(tag, self.dist)
+        with open(os.path.join(M.ROOT, "tools", "release_version.txt")) as f:   # (this folder's own file is one the check can take)
+            own = f.read().strip()
+        self.assertEqual(M.sources("v" + own), own)
+        with open(os.path.join(M.ROOT, ".github", "workflows", "release.yml"), encoding="utf-8") as f:
+            self.assertIn('make_release.py sources "$tag"', f.read().split("  runtime:")[0])   # (in the first job: all others need it)
+
     def test_manifest(self):
         m = M.manifest(self.dist, "v0.5.0", COMMIT, lobby="lobby.example.org:39010", min_level=1)
         with open(os.path.join(self.dist, M.MANIFEST)) as f:

@@ -51,6 +51,7 @@ jobs:
       - id: v
         run: |
           tag="${{ inputs.tag || github.ref_name }}"
+          python3 tools/release/make_release.py sources "$tag"   # (tools/release_version.txt names this version, or nothing is built)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$(python3 tools/release/make_release.py version "$tag")" >> "$GITHUB_OUTPUT"
       - name: No game data in the history
