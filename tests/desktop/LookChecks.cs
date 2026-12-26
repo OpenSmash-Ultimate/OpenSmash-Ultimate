@@ -49,5 +49,40 @@ static class LookChecks
         string script = (string)typeof(ClassicSurface).GetMethod("ColorScript",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(surface,null)!;
         Check(script.Contains("--accent") && script.Contains($"#{own.Bg.R:X2}{own.Bg.G:X2}{own.Bg.B:X2}"), "marketplace receives the launcher's colors");
         window.Close();
+        OwnColours(temporary);
+    }
+
+    // A player who had colours of their own (Settings > Theme, gone with this look): the new look, no message, and every other
+    // setting and file as it was - with a palette saved, a theme file that is broken, and values that are no colours.
+    static void OwnColours(string temporary)
+    {
+        const string Rest = "[opensmash]\ncode = friends\njoin_code = 0123456789\nupnp_warn = off\nwindow_w = 1200\n";
+        int n = 0;
+        foreach (var (what, theme, presets) in new[] {
+            ("a saved palette", "[theme]\ntheme_accent = #268BD2\ntheme_background = #FDF6E3\ntheme_text = #073642\npreset = custom%3AMine\n", "[{\"Name\":\"Mine\",\"Accent\":\"#268BD2\",\"Background\":\"#FDF6E3\",\"Text\":\"#073642\"}]"),
+            ("a broken theme file", "[theme]\ntheme_accent = blue\ntheme_background =\npreset = %ZZ\n", "[{\"Name\":"),
+            ("an old violet theme", "theme_preset = violet\n", "") })
+        {
+            string root = Path.Combine(temporary, "look-own-" + n++);
+            foreach (string folder in new[] { "tools", "runtime", "config" }) Directory.CreateDirectory(Path.Combine(root, folder));
+            File.WriteAllText(Path.Combine(root, "tools", "os_mods.py"), ""); File.WriteAllText(Path.Combine(root, "config", "version.ini"), "version = 1");
+            var project = new Project(root, Project.CurrentPlatform);
+            string ini = project.ConfigFile("launcher.ini"), saved = Path.Combine(root, "config", "launcher-themes.json"), display = project.ConfigFile("display.ini"), before = Rest + theme;
+            File.WriteAllText(ini, before); File.WriteAllText(saved, presets);
+            File.WriteAllText(display, "window = borderless\nvolume = 60\noverlay = 0\n"); File.WriteAllText(project.ConfigFile("online_server.txt"), OpenSmash.Launcher.SettingDefaults.LineFromLobby("private", "friends", "") + "\n");
+            var window = new MainWindow([], root, enableBackgroundActions: false); window.Show(); var s = window.Surface;
+            object? Private(string name) => typeof(ClassicSurface).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s);
+            var colors = (ArtworkTheme)Private("ArtworkTheme")!; var own = new ArtworkTheme();
+            foreach (string page in new[] { "play", "mods", "news", "settings" }) { s.Navigate(page); Avalonia.Threading.Dispatcher.UIThread.RunJobs(); }
+            var said = typeof(ClassicSurface).GetProperty("_modal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s);
+            Check(colors.Bg == own.Bg && colors.Text == own.Text, what + ": the launcher opens in its new look");
+            Check(said == null, what + ": and with no message" + (said == null ? "" : ": " + said.GetType().GetField("Title")!.GetValue(said)));
+            Check(File.ReadAllText(ini) == before && File.ReadAllText(saved) == presets, what + ": opening it changes neither file");
+            Check(s.GetSetting("window") == "borderless" && s.GetSetting("volume") == "60" && s.GetSetting("overlay") == "0" && s.GetSetting("lobby") == "private" && s.GetSetting("code") == "friends", what + ": the other settings are read");
+            s.ChangeSetting("volume", "40"); s.ChangeSetting("code", "rivals");
+            Check(File.ReadAllText(ini) == before.Replace("code = friends", "code = rivals") && File.ReadAllText(saved) == presets, what + ": a change writes its own line and nothing else");
+            Check(IniFile.Value(display, "", "volume") == "40" && IniFile.Value(display, "", "window") == "borderless" && IniFile.Value(display, "", "overlay") == "0", what + ": the game's settings are kept too");
+            window.Close();
+        }
     }
 }

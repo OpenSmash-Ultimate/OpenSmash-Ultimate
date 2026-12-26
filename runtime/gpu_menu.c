@@ -1225,7 +1225,7 @@ static void build(void)
         snprintf(r->value, sizeof r->value, "%s", !_stricmp(ds.gpu, "auto") ? "Auto (fastest)" : !_stricmp(ds.gpu, "warp") ? "WARP (no card, slow)" : ds.gpu);
         note_env(r, "SSBU_GPU");
 #endif
-#if !defined(__APPLE__) && !defined(__linux__) /* (Linux always draws through DXVK: the row changed nothing there) */
+#ifndef __APPLE__   /* (Linux too: since 0.6.4 it draws with Vulkan, and DXVK is the other choice) */
         r = add(R_RENDERER, K_CHOICE, W_RESTART, "Renderer",
 #ifdef _WIN32
                 "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card."

@@ -117,9 +117,9 @@ static class KeyboardChecks
             File.WriteAllText(ini, "[device default]\nstick_taunts = on\nA = east\n[device aa]\ndpad_moves = on\n"); pads.List.Add(new PadDevice(1, "Pro Controller", "switchpro", "aa"));
             s.Navigate("remap"); Step(); s.Activate("sticks:calibrate:0"); s.Sticks!.Cancel(); s.Remap!.Write("X", "south"); Check(File.ReadAllText(ini).Contains("X = south") && File.ReadAllText(ini).Contains("dpad_moves = on") && File.ReadAllText(ini).Contains("stick_taunts = on"), "controls: another change leaves them alone");
             s.Activate("remap:reset"); Check(File.ReadAllText(ini).Contains("stick_taunts"), "controls: Reset all asks first"); s.Activate("modal:yes"); string text = File.ReadAllText(ini); Check(!text.Contains("dpad_moves") && !text.Contains("stick_taunts") && text.Contains("A = east"), "controls: Reset takes them out\n" + text);
-            // (controllers always work in the background: no row for it, and an Off from the Windows launcher ends)
+            // (controllers in the background: no row for it here, and what was saved stays)
             File.AppendAllText(ini, "\n[general]\nbackground = 0\n"); typeof(ClassicSurface).GetMethod("ReadSettings", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, null); s.Navigate("remap"); Step();
-            var hits = (System.Collections.IEnumerable)typeof(ClassicSurface).GetField("_hits", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s)!; Check(File.ReadAllText(ini).Contains("background = 1") && !hits.Cast<object>().Any(h => h.ToString()!.Contains("background")), "controls: controllers work in the background, without a setting for it");
+            var hits = (System.Collections.IEnumerable)typeof(ClassicSurface).GetField("_hits", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s)!; Check(File.ReadAllText(ini).Contains("background = 0") && !hits.Cast<object>().Any(h => h.ToString()!.Contains("background")), "controls: no row for controllers in the background, and a saved Off stays");
             bool was = s.SoundsOn; s.ChangeSetting("menu_sounds", "off"); Check(!s.SoundsOn, "game: Menu sounds switches them off"); s.SoundsOn = was;
         }
         finally { window.Close(); if (saved == null) File.Delete(ini); else File.WriteAllText(ini, saved); if (!built) File.Delete(project.GameExecutable); }

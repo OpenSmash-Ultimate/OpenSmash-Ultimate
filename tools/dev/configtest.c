@@ -62,7 +62,7 @@ static void dump(void) {
     for (int p = 0; p < PAD_SLOTS; p++)
         if (cfg.pin[p][0]) printf("player %d = %s\n", p + 1, cfg.pin[p]);
     int movement = cfg.kb_movement;
-    if (movement != PAD_MOVE_LEVERLESS) printf("movement = %s\n", pad_movement_name(movement));   /* (the default is not said) */
+    if (movement != PAD_MOVE_FULL) printf("movement = %s\n", pad_movement_name(movement));   /* (the default is not said) */
     for (int s = 0; s < KB_SETS; s++) {   /* (the keyboard's keys: those that are not the default) */
         cfg.kb_movement = s == KB_LEVERLESS ? PAD_MOVE_LEVERLESS : PAD_MOVE_FULL;   /* (which set the pad_key_* functions are about) */
         for (int i = 0; i < pad_key_count(); i++) {

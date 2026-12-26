@@ -142,7 +142,7 @@ namespace OpenSmash.Launcher
             new() { Key = "keyboard_player", Tab = "Controls", Section = "Keyboard", Label = "Keyboard player", GameLabel = "Keyboard player",
                     Values = new[] { "1", "2", "3", "4", "5", "6", "7", "8", "0" },
                     Labels = new[] { "Player 1", "Player 2", "Player 3", "Player 4", "Player 5", "Player 6", "Player 7", "Player 8", "None" } },
-            new() { Key = "background", Tab = "Controls", Section = "Controllers", Label = "Controllers in background", GameLabel = "Controllers in background", In = SettingLaunchers.WinForms,   // (in Avalonia they always do)
+            new() { Key = "background", Tab = "Controls", Section = "Controllers", Label = "Controllers in background", GameLabel = "Controllers in background", In = SettingLaunchers.WinForms,   // (in Avalonia no row: the game's own menu has it)
                     Values = new[] { "1", "0" }, Labels = new[] { "On", "Off" } },
             new() { Key = "remap", Tab = "Controls", Section = "Controllers", Label = "Button layout", Kind = SettingKind.Button, In = SettingLaunchers.WinForms,   // (in Avalonia the Controls page is the controller itself: ControllerArtwork.cs)
                     Values = new[] { "open" }, Labels = new[] { "Remap" } },

@@ -521,7 +521,7 @@ class Pages(MenuTest):
         m.key('LEFT')
         self.assertEqual(m.row('Show FPS')['value'], 'Details')
 
-    @unittest.skipIf(os.name != 'nt', 'only the Windows program has a Renderer row (Linux: DXVK, the Mac: Metal)')
+    @unittest.skipIf(sys.platform == 'darwin', 'the Mac program has no Renderer row (Metal only)')
     def test_renderer_row(self):
         """Display > Renderer: auto (since 0.6.4 on Linux too), then direct3d11, then Vulkan, saved in display.ini for
         the next start (runtime/renderer.h's names). macOS has Metal alone, and no such row."""

@@ -706,9 +706,9 @@ static void test_leverless(void) {
     CHECK(keys(&lx, &ly, &rx, &ry, 1, 0xBE) == 1ull << N_A && keys(&lx, &ly, &rx, &ry, 1, 'J') == 0, "[leverless] A");
     cfg.kb_movement = PAD_MOVE_FULL;
     CHECK(keys(&lx, &ly, &rx, &ry, 1, 'J') == 1ull << N_A && !strcmp(pad_key_section(), "keyboard") && pad_key_index("WALK") == 24 && pad_key_index("MODY") < 0, "[keyboard] A");
-    /* which movement a file means: its line's; with none, the default, or full when it has keys of [keyboard] */
+    /* which movement a file means: its line's; with none, the default (full) */
     static const struct { const char *text; int movement; } MEANS[] = {
-        {"", PAD_MOVE_LEVERLESS}, {"[general]\nkeyboard_player = 1\n", PAD_MOVE_LEVERLESS}, {"[leverless]\nA = J\n", PAD_MOVE_LEVERLESS},
+        {"", PAD_MOVE_FULL}, {"[general]\nkeyboard_player = 1\n", PAD_MOVE_FULL}, {"[leverless]\nA = J\n", PAD_MOVE_FULL},
         {"[keyboard]\nA = Z\n", PAD_MOVE_FULL}, {"[keyboard]\nSTICK_L = T\n", PAD_MOVE_FULL}, {"[keyboard]\nmovement = full\n", PAD_MOVE_FULL},
         {"[keyboard]\nA = J\nmovement = leverless\nB = K\n", PAD_MOVE_LEVERLESS}, {"[keyboard]\nmovement = ssf2\nA = J\n", PAD_MOVE_SSF2}};
     for (int i = 0; i < (int)(sizeof MEANS / sizeof *MEANS); i++) {
@@ -717,7 +717,7 @@ static void test_leverless(void) {
     }
     /* the file as it is written: the defaults */
     load_text(DEFAULT_INI);
-    CHECK(cfg.kb_movement == PAD_MOVE_LEVERLESS, "the default file's movement");
+    CHECK(cfg.kb_movement == PAD_MOVE_FULL, "the default file's movement");
     for (int s = 0; s < KB_SETS; s++)
         for (int i = 0; i < PAD_KEYS; i++) {
             int d = KB_DEFAULT[s][i];

@@ -203,7 +203,7 @@ class FolderTests(ConfigTestCase):
     def test_defaults_written_in_the_folder(self):
         r = self.run_test('load')
         self.assertIn('path: ' + self.config('controllers.ini'), r.stdout)
-        self.assertIn('keyboard_player=0 background=1 rumble=1', r.stdout)
+        self.assertIn('keyboard_player=1 background=1 rumble=1', r.stdout)
         text = (self.top / 'config' / 'controllers.ini').read_text()
         self.assertTrue(text.startswith('; controllers.ini: how pads become players.'), text[:80])
         self.assertFalse((self.top / 'controllers.ini').exists())
@@ -422,7 +422,7 @@ class ControllersTests(ConfigTestCase):
         """[keyboard]: this file's keys, the default file's (today's keys: nothing differs), and ssbu-recomp's
         [keyboard] carried over by the conversion (STICK_L as LSTICK; its movement kept as written)."""
         write(self.top / 'c.ini', b'[keyboard]\nA = Space, J\nLSTICK_LEFT = A\nLSTICK_RIGHT = d\nL = none\nUP = Num8\n')
-        self.assertEqual(self.dump(self.top / 'c.ini'), 'keyboard_player=0 background=1 rumble=1\nmovement = full\nkey A = Space, J\nkey L = none\n'
+        self.assertEqual(self.dump(self.top / 'c.ini'), 'keyboard_player=1 background=1 rumble=1\nkey A = Space, J\nkey L = none\n'
                          'key UP = Num8\nkey LSTICK_LEFT = A\nkey LSTICK_RIGHT = D\n'
                          '[device default] layout=-1 style=-1 deadzone=-1 rumble=-1 trigger_threshold=-1\n')
         r = self.run_test('load')   # (the default file written: its [keyboard] is today's keys)
@@ -455,18 +455,18 @@ class ControllersTests(ConfigTestCase):
         write(self.top / 'c.ini', b'[keyboard]\nmovement = leverless\nA = J\n[leverless]\nMODX = Space\nR = LBracket\nZR = Semicolon\nWALK = Z\n')
         r = self.run_test('dump', str(self.top / 'c.ini'))
         self.assertEqual(r.stdout.split('[device default]')[0],
-                         'keyboard_player=0 background=1 rumble=1\nkey A = J\nleverless R = LBracket\nleverless MODX = Space\n')
+                         'keyboard_player=1 background=1 rumble=1\nmovement = leverless\nkey A = J\nleverless R = LBracket\nleverless MODX = Space\n')
         self.assertIn("unknown setting 'WALK'", r.stderr)
         r = self.run_test('load')   # (the default file: nothing differs there either)
         self.assertNotIn('leverless', r.stdout)
         self.assertIn('\n[leverless]\n', (self.top / 'config' / 'controllers.ini').read_text())
-        self.assertIn('\nmovement = leverless\n', (self.top / 'config' / 'controllers.ini').read_text())
+        self.assertIn('\nmovement = full\n', (self.top / 'config' / 'controllers.ini').read_text())
 
     def test_movement_default(self):
-        """Leverless is what a new file has; a file with [keyboard]'s keys and no movement line stays at full, here and
+        """Full is what a new file has, and a file with no movement line; leverless only where the line asks for it, here and
         through the conversion of ssbu-recomp's file."""
         cases = ((b'[keyboard]\nplayer = 2\nA = Z\n', 'full'), (b'[keyboard]\nSTICK_L = T\n', 'full'),
-                 (b'[keyboard]\nplayer = 2\n', 'leverless'), (b'[general]\nkeyboard_player = 2\n', 'leverless'),
+                 (b'[keyboard]\nplayer = 2\n', 'full'), (b'[general]\nkeyboard_player = 2\n', 'full'),
                  (b'[keyboard]\nA = Z\nmovement = leverless\n', 'leverless'), (b'[keyboard]\nmovement = full\n', 'full'))
         for i, (text, movement) in enumerate(cases):
             with self.subTest(text=text):
@@ -474,7 +474,7 @@ class ControllersTests(ConfigTestCase):
                 self.run_test('convert', str(self.top / 'm.ini'), str(self.top / f'to{i}.ini'))
                 self.assertIn(f'\nmovement = {movement}\n', (self.top / f'to{i}.ini').read_text())
                 for name in ('m.ini', f'to{i}.ini'):
-                    self.assertEqual('movement = full\n' in self.dump(self.top / name), movement == 'full', name)
+                    self.assertEqual('movement = leverless\n' in self.dump(self.top / name), movement == 'leverless', name)
 
     def test_unknown_keys_kept_on_rewrite(self):
         write(self.top / 'c.ini', b'[general]\r\nkeyboard_player = 1\r\nmade_up = 7   ; a key of a later version\r\n'
