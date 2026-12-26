@@ -2855,6 +2855,8 @@ int main(int argc, char **argv) {
     void mod_refresh_init(void);
     mod_refresh_init();   /* material lifetime hooks, before guest threads start */
     movie_test_start();
+    void h264_open_ahead(void);   /* (gpu_h264.c: a movie's decoder, whose first opening is slow) */
+    h264_open_ahead();
     test_fight_start();
 #ifndef _WIN32
 #ifndef __APPLE__

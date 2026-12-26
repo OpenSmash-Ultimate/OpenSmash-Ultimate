@@ -58,3 +58,5 @@ int h264_decode(const uint8_t *data, uint32_t size, uint64_t tag, H264Picture go
 /* The pictures the decoder still holds for reordering, then a fresh start (the movie ended or a
  * new one starts with an IDR picture). */
 void h264_drain(H264Picture got, void *user);
+/* While the game starts: the slow first opening of the decoder, on a thread of its own (Windows; SSBU_H264_AHEAD=0: not). */
+void h264_open_ahead(void);

@@ -1,6 +1,7 @@
 /* H.264 for the video decode engine: the parameter sets written back from a job's picture setup,
  * and the decoder the frames go to (gpu_h264.h). gpu_host1x.c drives it. */
 #define _CRT_SECURE_NO_WARNINGS
+#include <stdlib.h>
 #include <string.h>
 
 #include "gpu_h264.h"
@@ -181,77 +182,128 @@ uint32_t h264_strip_end_units(const uint8_t *d, uint32_t size) {
 #include <mftransform.h>
 #include <stdio.h>
 
-/* (defined here: mfplat.dll is loaded when a movie first needs it, and these come from no import library) */
+/* (defined here: mfplat.dll is loaded at run time, and these come from no import library) */
 DEFINE_GUID(H264_CLSID_DECODER, 0x62CE7E72, 0x4C71, 0x4D20, 0xB1, 0x5D, 0x45, 0x28, 0x31, 0xA8, 0x7D, 0x9D);   /* CLSID_CMSH264DecoderMFT */
 DEFINE_GUID(H264_IID_TRANSFORM, 0xBF94C121, 0x5B05, 0x4E6F, 0x80, 0x00, 0xBA, 0x59, 0x89, 0x61, 0x41, 0x4D);   /* IID_IMFTransform */
 DEFINE_GUID(H264_LOW_LATENCY, 0x9C27891A, 0xED7A, 0x40E1, 0x88, 0xE8, 0xB2, 0x27, 0x27, 0xA0, 0x24, 0xEE);     /* CODECAPI_AVLowLatencyMode */
 
-static struct {
+typedef struct Mf {
     int state;   /* 0 not yet, 1 ready, -1 none */
     IMFTransform *t;
     HRESULT (WINAPI *create_type)(IMFMediaType **);
     HRESULT (WINAPI *create_sample)(IMFSample **);
     HRESULT (WINAPI *create_buffer)(DWORD, IMFMediaBuffer **);
+    HRESULT (WINAPI *shutdown)(void);
     uint32_t width, height;   /* the output's (aligned) frame size */
-} mf;
+} Mf;
+static Mf mf;   /* the movies' */
 
-static int pick_output(void) {
+static double now_ms(void) {
+    LARGE_INTEGER c, f;
+    QueryPerformanceCounter(&c);
+    QueryPerformanceFrequency(&f);
+    return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+}
+
+static int pick_output(Mf *m) {
     for (DWORD i = 0;; i++) {
         IMFMediaType *type = NULL;
-        if (FAILED(IMFTransform_GetOutputAvailableType(mf.t, 0, i, &type))) return 0;
+        if (FAILED(IMFTransform_GetOutputAvailableType(m->t, 0, i, &type))) return 0;
         GUID sub;
         int ok = SUCCEEDED(IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &sub)) && IsEqualGUID(&sub, &MFVideoFormat_NV12) &&
-                 SUCCEEDED(IMFTransform_SetOutputType(mf.t, 0, type, 0));
+                 SUCCEEDED(IMFTransform_SetOutputType(m->t, 0, type, 0));
         if (ok) {
             UINT64 size = 0;
             if (FAILED(IMFMediaType_GetUINT64(type, &MF_MT_FRAME_SIZE, &size))) size = 0;   /* (0: pictures are skipped) */
-            mf.width = (uint32_t)(size >> 32);
-            mf.height = (uint32_t)size;
+            m->width = (uint32_t)(size >> 32);
+            m->height = (uint32_t)size;
         }
         IMFMediaType_Release(type);
         if (ok) return 1;
     }
 }
 
-static int mf_start(void) {
-    if (mf.state) return mf.state > 0;
-    mf.state = -1;
+/* A decoder of its own in *m, ready for a movie. NULL, or what is missing (for the log) with nothing left open but Media
+ * Foundation itself. The types before MFT_MESSAGE_NOTIFY_BEGIN_STREAMING: without them the decoder crashes there. */
+static const char *mf_open(Mf *m) {
     HMODULE lib = LoadLibraryA("mfplat.dll");
     HRESULT (WINAPI *startup)(ULONG, DWORD) = lib ? (HRESULT (WINAPI *)(ULONG, DWORD))(void *)GetProcAddress(lib, "MFStartup") : NULL;
-    mf.create_type = lib ? (HRESULT (WINAPI *)(IMFMediaType **))(void *)GetProcAddress(lib, "MFCreateMediaType") : NULL;
-    mf.create_sample = lib ? (HRESULT (WINAPI *)(IMFSample **))(void *)GetProcAddress(lib, "MFCreateSample") : NULL;
-    mf.create_buffer = lib ? (HRESULT (WINAPI *)(DWORD, IMFMediaBuffer **))(void *)GetProcAddress(lib, "MFCreateMemoryBuffer") : NULL;
-    if (!startup || !mf.create_type || !mf.create_sample || !mf.create_buffer || FAILED(startup(MF_VERSION, MFSTARTUP_NOSOCKET))) {
-        fprintf(stderr, "[nvdec] H.264: Media Foundation is not there (a Windows N edition without its Media Feature Pack?): "
-                        "H.264 movies stay black\n");
-        return 0;
-    }
-    CoInitializeEx(NULL, COINIT_MULTITHREADED);   /* (this thread's: already set up either way is fine) */
-    if (FAILED(CoCreateInstance(&H264_CLSID_DECODER, NULL, CLSCTX_INPROC_SERVER, &H264_IID_TRANSFORM, (void **)&mf.t))) {
-        fprintf(stderr, "[nvdec] H.264: Windows' H.264 decoder would not start: H.264 movies stay black\n");
-        return 0;
+    m->create_type = lib ? (HRESULT (WINAPI *)(IMFMediaType **))(void *)GetProcAddress(lib, "MFCreateMediaType") : NULL;
+    m->create_sample = lib ? (HRESULT (WINAPI *)(IMFSample **))(void *)GetProcAddress(lib, "MFCreateSample") : NULL;
+    m->create_buffer = lib ? (HRESULT (WINAPI *)(DWORD, IMFMediaBuffer **))(void *)GetProcAddress(lib, "MFCreateMemoryBuffer") : NULL;
+    if (!startup || !m->create_type || !m->create_sample || !m->create_buffer || FAILED(startup(MF_VERSION, MFSTARTUP_NOSOCKET)))
+        return "Media Foundation is not there (a Windows N edition without its Media Feature Pack?)";
+    m->shutdown = (HRESULT (WINAPI *)(void))(void *)GetProcAddress(lib, "MFShutdown");
+    if (FAILED(CoCreateInstance(&H264_CLSID_DECODER, NULL, CLSCTX_INPROC_SERVER, &H264_IID_TRANSFORM, (void **)&m->t))) {
+        m->t = NULL;
+        return "Windows' H.264 decoder would not start";
     }
     IMFAttributes *attrs = NULL;
-    if (SUCCEEDED(IMFTransform_GetAttributes(mf.t, &attrs)) && attrs) {
+    if (SUCCEEDED(IMFTransform_GetAttributes(m->t, &attrs)) && attrs) {
         IMFAttributes_SetUINT32(attrs, &H264_LOW_LATENCY, TRUE);   /* (no holding back beyond what the stream says) */
         IMFAttributes_Release(attrs);
     }
     IMFMediaType *in = NULL;
-    int ok = SUCCEEDED(mf.create_type(&in)) && SUCCEEDED(IMFMediaType_SetGUID(in, &MF_MT_MAJOR_TYPE, &MFMediaType_Video)) &&
-             SUCCEEDED(IMFMediaType_SetGUID(in, &MF_MT_SUBTYPE, &MFVideoFormat_H264)) && SUCCEEDED(IMFTransform_SetInputType(mf.t, 0, in, 0)) &&
-             pick_output();
+    int ok = SUCCEEDED(m->create_type(&in)) && SUCCEEDED(IMFMediaType_SetGUID(in, &MF_MT_MAJOR_TYPE, &MFMediaType_Video)) &&
+             SUCCEEDED(IMFMediaType_SetGUID(in, &MF_MT_SUBTYPE, &MFVideoFormat_H264)) && SUCCEEDED(IMFTransform_SetInputType(m->t, 0, in, 0)) &&
+             pick_output(m);
     if (in) IMFMediaType_Release(in);
     if (!ok) {
-        fprintf(stderr, "[nvdec] H.264: Windows' H.264 decoder takes no NV12 output: H.264 movies stay black\n");
-        IMFTransform_Release(mf.t);
-        mf.t = NULL;
+        IMFTransform_Release(m->t);
+        m->t = NULL;
+        return "Windows' H.264 decoder takes no NV12 output";
+    }
+    IMFTransform_ProcessMessage(m->t, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+    return NULL;
+}
+
+static int mf_start(void) {
+    if (mf.state) return mf.state > 0;
+    mf.state = -1;
+    double t0 = now_ms();
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);   /* (this thread's: already set up either way is fine) */
+    const char *no = mf_open(&mf);
+    if (no) {
+        fprintf(stderr, "[nvdec] H.264: %s: H.264 movies stay black\n", no);
         return 0;
     }
-    IMFTransform_ProcessMessage(mf.t, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
     IMFTransform_ProcessMessage(mf.t, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
-    fprintf(stderr, "[nvdec] H.264: decoded by Windows' H.264 decoder (Media Foundation)\n");
+    fprintf(stderr, "[nvdec] H.264: decoded by Windows' H.264 decoder (Media Foundation), opened in %.0f ms\n", now_ms() - t0);
     mf.state = 1;
     return 1;
+}
+
+/* The first decoder a process opens takes 60 to 1,600 ms, nearly all of it in MFT_MESSAGE_NOTIFY_BEGIN_STREAMING; the next
+ * one 2 to 3 ms (26/12/2026). It came at the first Final Smash movie, with the match standing still for both players. So one
+ * is opened while the game starts, on a thread of its own, and closed again there: only what Windows keeps for the process is
+ * wanted. The movies' own decoder is opened by mf_start as ever, whether this one is through, still at it, or failed. */
+static DWORD WINAPI open_ahead(void *arg) {
+    (void)arg;
+    double t0 = now_ms();
+    HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    Mf own;
+    memset(&own, 0, sizeof own);
+    const char *no = mf_open(&own);
+    double t1 = now_ms();
+    if (own.t) {
+        /* (what Windows keeps is in these: they stay loaded) */
+        HMODULE stays;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN, "msmpeg2vdec.dll", &stays);
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN, "mfperfhelper.dll", &stays);
+        IMFTransform_ProcessMessage(own.t, MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+        IMFTransform_Release(own.t);
+    }
+    if (own.shutdown) own.shutdown();   /* (set once MFStartup went well) */
+    if (SUCCEEDED(com)) CoUninitialize();
+    if (no) fprintf(stderr, "[nvdec] H.264: not opened ahead: %s\n", no);
+    else fprintf(stderr, "[nvdec] H.264: Windows' decoder opened ahead in %.0f ms, closed in %.0f\n", t1 - t0, now_ms() - t1);
+    return 0;
+}
+void h264_open_ahead(void) {
+    const char *v = getenv("SSBU_H264_AHEAD");
+    if (v && *v == '0') return;
+    HANDLE t = CreateThread(NULL, 0, open_ahead, NULL, 0, NULL);
+    if (t) CloseHandle(t);
 }
 
 /* Every picture the decoder has ready, to `got`. */
@@ -278,7 +330,7 @@ static void take_pictures(H264Picture got, void *user) {
         if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {   /* the first picture's size: the output type again */
             if (ob.pSample && ob.pSample != sample) IMFSample_Release(ob.pSample);
             if (sample) IMFSample_Release(sample);
-            if (++changes > 3 || !pick_output()) return;
+            if (++changes > 3 || !pick_output(&mf)) return;
             continue;
         }
         if (FAILED(hr)) {   /* (MF_E_TRANSFORM_NEED_MORE_INPUT: nothing ready) */
@@ -354,4 +406,5 @@ int h264_decode(const uint8_t *data, uint32_t size, uint64_t tag, H264Picture go
     return -1;
 }
 void h264_drain(H264Picture got, void *user) { (void)got; (void)user; }
+void h264_open_ahead(void) {}
 #endif
