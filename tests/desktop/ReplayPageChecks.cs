@@ -143,7 +143,8 @@ static class ReplayPageChecks
             // (the longest words: every control still in its place)
             // (another window in front: a match that plays goes on, a paused one costs next to nothing)
             double Pace() => (double)typeof(ClassicSurface).GetMethod("Pace", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, null)!;
-            object impl = typeof(Avalonia.Controls.TopLevel).GetProperty("PlatformImpl", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(window)!; void Front(bool on) => ((Action?)impl.GetType().GetInterfaces().Select(i => i.GetProperty(on ? "Activated" : "Deactivated")).First(q => q != null)!.GetValue(impl))?.Invoke();
+            // (what Avalonia itself calls when the system says so. The backend's own Activated and Deactivated, read by name, have no getter in a trimmed program: nothing else reads them)
+            void Front(bool on) => typeof(Avalonia.Controls.WindowBase).GetMethod(on ? "HandleActivated" : "HandleDeactivated", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
             Front(false); Set("_wokenAt", -99.0); Set("_replayPlays", true); double plays = Pace(); Set("_replayPlays", false); double rests = Pace(); bool behind = !window.IsActive; Front(true);
             Check(behind && plays is > 0 and < .04 && rests >= .25, $"replays: a match goes on behind another window, and rests there while paused ({behind}, {plays:0.000}, {rests:0.00})");
             Set("_replayPlays", false); foreach (string language in new[] { "de", "ja" })
