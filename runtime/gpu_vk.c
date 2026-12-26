@@ -2674,6 +2674,31 @@ static HANDLE compile_thread(SIZE_T stack, DWORD flags, LPTHREAD_START_ROUTINE f
     return vk_landing_thread(stack, flags, fn, arg);
 }
 
+/* (0.6.4) The arc of Zelda's down smash (effect P_ZeldaSmashLwArc, emitter arc1; pipeline 77f31e8d, vs 4ad57adbdfd50e81) is left out on
+ * GeForce RTX 50 cards: neither made nor drawn. 3 of the 5 fights with her on such cards in the testers' data lost the device, each with
+ * the arc in its last 4 frames; none of 299 without her did, nor any of 19 with her on older cards. Not proven: a device lost there all the same says it was
+ * something else (lost_report says whether the arc was asked for). Its pixel program draws nothing else in the game, and is told by its
+ * own hash, whatever the state it is drawn with. Only the picture lacks the arc: nothing the game computes reads it back.
+ * The cards by their PCI device numbers, a block of 128 for each chip (the PCI ID Repository's list of 25/12/2026 and the README of
+ * NVIDIA's open-gpu-kernel-modules 620.85.02 agree): GB202 2b80, GB203 2c00, GB206 2d00, GB207 2d80, GB205 2f00; laptops' and RTX PRO's
+ * lie in the same blocks. Not GB20B, 2e00: RTX Spark and GB10, no RTX 50.
+ * SSBU_VK_ZELDA_ARC=1: drawn on every card; 0: left out on every card (a test). */
+#define ZELDA_ARC_PS 0x66030d9d1ae9eecbull
+static int rtx50_card(u32 vendor, u32 id) {
+    u32 block = id & ~0x7Fu;
+    return vendor == 0x10de && (block == 0x2b80 || block == 0x2c00 || block == 0x2d00 || block == 0x2d80 || block == 0x2f00);
+}
+static int arc_out;                     /* (left out on this card: set at the start, before anything is made) */
+static u64 arc_asked, arc_asked_at;     /* (the drawing thread's: the draws left out, and the last one's frame) */
+static void arc_out_set(u32 vendor, u32 id) {
+    const char *e = getenv("SSBU_VK_ZELDA_ARC");
+    arc_out = e && *e ? *e == '0' : rtx50_card(vendor, id);
+    if (arc_out)
+        fprintf(stderr, "[vulkan] left out on this card (%04x:%04x): the arc of Zelda's down smash, pipeline 77f31e8d: %s (SSBU_VK_ZELDA_ARC=1 draws it)\n", vendor, id,
+                e && *e ? "SSBU_VK_ZELDA_ARC=0" : "GeForce RTX 50 cards lost the graphics device as it was drawn");
+    else if (rtx50_card(vendor, id)) fprintf(stderr, "[vulkan] SSBU_VK_ZELDA_ARC=1: the arc of Zelda's down smash is drawn on this GeForce RTX 50 card\n");
+}
+
 /* What each compiling thread is making: a slot per thread, set before the driver's call and cleared after. */
 #define MAKING_SLOTS 128
 static struct { volatile DWORD tid; volatile LONG busy; u32 sum; u8 kind; u64 vs, ps, since; } making[MAKING_SLOTS];
@@ -4890,6 +4915,7 @@ static volatile LONG *warm_taken;   /* (per record: one in several groups is mad
  * room), 8 the same as a program's file is missing: made when a draw asks for it, and not noted as made; 9 the driver refused it (one that
  * would have been given back); SUSPECT: made last, alone (suspects_make). */
 #define SUSPECT 10
+#define LEFT_OUT 11   /* (not for this card, arc_out: not made, and nothing is missing) */
 static Pipe **warm_pipe;            /* (per record: its pipeline, while one is kept) */
 static volatile LONG warm_match_prev;   /* (as warm_match_seq, the match before) */
 static int warm_first_only;   /* (SSBU_VK_WARM_FIRST: [0] and [1] alone) */
@@ -6269,7 +6295,7 @@ static int draw_guilty(const Pipe *e, u32 sum) {
     return is;
 }
 /* One record made (or left out, and counted).
- * keep: it stays in memory, else it is given back at once. Returns warm_taken's 2 (kept, or one the driver can not make), 3, 6, 7, 8 or 9. */
+ * keep: it stays in memory, else it is given back at once. Returns warm_taken's 2 (kept, or one the driver can not make), 3, 6, 7, 8, 9 or LEFT_OUT. */
 static LONG warm_one(u32 i, int keep) {
     if (!warm_stopped && !warm_give_back && warm_budget && (i & 15) == 0 && private_bytes() > warm_bytes0 + warm_budget) InterlockedExchange(&warm_stopped, 1);
     if (load_all() && !warm_stopped && !vk_warm_only() && (i & 15) == 0 && !load_room()) InterlockedExchange(&warm_stopped, 1);
@@ -6284,6 +6310,7 @@ static LONG warm_one(u32 i, int keep) {
     LONG made = 2;
     if (!vs || (r->ps.stage != ~0u && !ps)) { InterlockedIncrement(&warm_left); made = 8; goto out; }
     if (nguilty && rec_guilty(r)) { made = 6; goto out; }   /* (taken before the pass, which this thread waited for, found it) */
+    if (arc_out && ps && r->ps.hash == ZELDA_ARC_PS) { made = LEFT_OUT; goto out; }
     PipeKey key;
     memcpy(&key, &r->key, sizeof key);
     /* (Z24S8 is drawn as D32S8 on a card without D24S8, AMD's: depth_format. The shipped list was made on NVIDIA,
@@ -6705,11 +6732,12 @@ static void jump_table_old_files(void) {
 
 /* (load_all, the last thread out) Listed = ready + those named here, one line each: what a match may still lack. */
 static void load_all_told(void) {
-    u32 ready = 0, n[4] = {0}, said = 0;
+    u32 ready = 0, n[4] = {0}, said = 0, not_here = 0;
     const char *const why[4] = {"its program has no file", "the driver refused it", "the driver stops at it", pass_failed ? "the preparation failed" : load_safe ? "left out this time" : "no room for it"};
     for (u32 i = 0; i < warm_nrecords; i++) {
         const WarmRecord *r = &warm_records[i];
         LONG t = warm_taken[i];
+        if (t == LEFT_OUT) { not_here++; continue; }   /* (no draw asks the driver for it: nothing is missing) */
         const WarmShader *p = t == 8 ? warm_find(&r->vs) : NULL, *q = t == 8 && r->ps.stage != ~0u ? warm_find(&r->ps) : NULL;
         int bad = t == 9 || (p && p->refused) || (q && q->refused) ? 1 : t == 8 ? 0 : t == 6 ? 2 : t == 3 || (t == 2 && (r->kind != 1 || (warm_pipe[i] && warm_pipe[i]->state == 1))) ? -1 : t == 2 ? 1 : 3;
         if (bad < 0) { ready++; continue; }
@@ -6719,7 +6747,7 @@ static void load_all_told(void) {
                     (unsigned long long)r->vs.hash, (unsigned long long)(r->kind == 1 && r->ps.stage != ~0u ? r->ps.hash : 0), r->kind == 1 ? r->ps.vs_outputs : 0, r->sum, why[bad]);
     }
     fprintf(stderr, "[vulkan] load all: %u of %u listed are ready; %u without a file, %u refused, %u the driver stops at, %u not loaded; %ld compiled anew; private memory %llu MB more\n",
-            ready, warm_nrecords + warm_dropped, n[0], n[1], n[2], n[3] + warm_dropped, (long)compiled_anew, (unsigned long long)((private_bytes() - warm_bytes0) >> 20));
+            ready, warm_nrecords - not_here + warm_dropped, n[0], n[1], n[2], n[3] + warm_dropped, (long)compiled_anew, (unsigned long long)((private_bytes() - warm_bytes0) >> 20));
 }
 
 /* (Prepare Shaders' pass) A record another thread is at: a compute program, up to 5 s. This thread goes on with the next one and
@@ -8278,6 +8306,12 @@ static void vk_draw_(const u32 *regs, const CbBinding cb[STAGES][18], int indexe
         (key.blend[0][6] == VK_BLEND_FACTOR_DST_ALPHA || key.blend[0][6] == VK_BLEND_FACTOR_ONE || key.blend[0][6] == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA))
         odd_target_note(rts[0], &key, vs->hash, ps ? ps->hash : 0);
 
+    if (arc_out && ps && ps->hash == ZELDA_ARC_PS) {   /* (before the lookup: no pipeline made in play, none that failed) */
+        if (!arc_asked++) fprintf(stderr, "[vulkan] the arc of Zelda's down smash was asked for the first time, frame %llu: left out on this card\n", (unsigned long long)frame_serial);
+        arc_asked_at = frame_serial;
+        leave();
+        return;
+    }
     /* (draws after one another mostly have the same state: the last one's pipeline without the lookup) */
     VkPipeline pipe = draw_last_pipe && memo_on() && !memcmp(&draw_last_key, &key, sizeof key) ? draw_last_pipe : get_pipeline(&key, vs, ps);
     if (!pipe) { vk_stat_skip_pipeline++; leave(); return; }
@@ -9461,6 +9495,9 @@ static void lost_report(const char *doing) {
         }
         fprintf(stderr, "[vulkan]   reads of guest memory the game gave back: %llu; %s\n", (unsigned long long)vk_stat_gone_reads, fight);
     }
+    if (arc_out)   /* (where it is drawn, its programs are in the list below) */
+        fprintf(stderr, "[vulkan]   pipeline 77f31e8d (the arc of Zelda's down smash) is left out on this card: asked for %llu times, the last in frame %llu\n",
+                (unsigned long long)arc_asked, (unsigned long long)arc_asked_at);
     enum { PROGRAMS = 512 };
     static const VShader *seen[PROGRAMS];
     u32 n = 0;
@@ -10758,6 +10795,7 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     limits = props.limits;
     limits_vendor = props.vendorID;
     limits_device = props.deviceID;
+    arc_out_set(limits_vendor, limits_device);
     /* AMD: Direct3D's f32tof16 written out in the SPIR-V (glslang's PackHalf2x16 gave NaNs there: stages black, #353),
      * under SPIR-V names of its own; SSBU_EXACT_F16=0 / 1 decides for any card. Said to the shader preparation this
      * start may run (shader_aot.py's shaderaot reads the same variable), so it makes the files this start reads. */
