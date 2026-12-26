@@ -1238,6 +1238,10 @@ def put_back_marks(tree, before):
             pass
 
 
+class ProbeFell(RuntimeError):
+    """The test start ran and ended with an error code: probe.log is that start's own (not after a timeout, or an error before it)."""
+
+
 def probe(tree, log=print):
     """Start the game until its plugins have loaded (SSBU_SKYLINE_PROBE): what they add to the select
     screen goes to dump/skyline/csk.json. The window stays hidden. True if that changed."""
@@ -1297,7 +1301,7 @@ def probe(tree, log=print):
         except subprocess.TimeoutExpired:
             raise RuntimeError("The plugin probe timed out (dump/skyline/probe.log)") from None
         if ran.returncode:
-            raise RuntimeError(probe_failure(probe_log, ran.returncode))
+            raise ProbeFell(probe_failure(probe_log, ran.returncode))
     put_back_marks(tree, marks)
     return (entries(), outputs()) != before
 
@@ -1334,18 +1338,20 @@ def probe_failure(probe_log, code):
 
 
 def hdr_start_went_far(tree):
-    """After a test start that failed: it was in HDR mode, and all plugins had loaded (the game was at its own fighter modules).
-    The game is linked by then and the plugins' hooks are listed, so PLAY HDR need not stop for it: such a start fell at the
-    title screen where real ones do not (26/12, 2 of 3), and the player read "HDR couldn't start" after minutes of building.
-    A plugin that cannot load (an older Smashline: probe_failure) ends before that, and stays an error."""
+    """After a test start that fell (ProbeFell): it was in HDR mode, and had come to the title screen. The plugins have hooked
+    the game and its fighter modules by then, so hooks.txt and patches.txt are whole and PLAY HDR need not stop for it: such a
+    start fell right there where real ones do not (26/12, 2 of 3), and the player read "HDR couldn't start" after minutes of
+    building. The modules' own lines are too early: load_nro prints them before the plugins hook the module (316 hooks and 154
+    patches come after lua2cpp_common's). The title's line is HDR's own; without it the fall is an error, as before."""
     import mods
     if not mods.hdr_mode(mods.Tree(tree).load()):
         return False
     try:
         with open(os.path.join(tree, "dump", "skyline", "probe.log"), encoding="utf-8", errors="replace") as f:
-            return "[ro] loaded lua2cpp_common at " in f.read()
+            _, loaded, after = f.read().partition("[ro] loaded lua2cpp_item at ")
     except OSError:
         return False
+    return bool(loaded) and "Transitioning to scene: 'TitleScene'" in after
 
 
 def probe_and_apply(tree, log=print):
@@ -1398,7 +1404,11 @@ def probe_hdr(tree, log=print):
         probe(tree, log)
         _write_text(note, version)
     except (RuntimeError, OSError, mods.Error) as e:   # (HDR is installed all the same: its next start asks for the build, as before)
-        log(f"HDR's plugins could not be tested: {e}")
+        if isinstance(e, ProbeFell) and hdr_start_went_far(tree):   # (the lists are whole: nothing to repeat at the next build)
+            _write_text(note, version)
+            log(f"HDR's plugins are listed; their test start ended at the title screen ({e})")
+        else:
+            log(f"HDR's plugins could not be tested: {e}")
     finally:
         mode(False)
         if kept is not None:
@@ -1758,10 +1768,10 @@ def build(tree, jobs, log=print, again=True):
         log("the mod plugins are translated; the game itself was left as it is")
     try:
         probe_and_apply(tree, log)
-    except RuntimeError as e:
+    except ProbeFell as e:
         if not hdr_start_went_far(tree):
             raise
-        log(f"the test start in HDR mode ended early, after HDR's plugins had loaded: the build goes on ({e})")
+        log(f"the test start in HDR mode ended at the title screen, after all plugins had hooked the game: the build goes on ({e})")
     if again:
         probe_hdr(tree, log)
     if again and (stale_hooks(tree) or game_link_reason(tree)):

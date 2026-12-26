@@ -139,20 +139,58 @@ class ProbeHdrTests(unittest.TestCase):
             self.assertEqual(skyline.build(str(self.tree), 1, QUIET), 0)
         self.assertEqual(calls, ["play", "hdr", "play"])
 
-    def test_a_test_start_that_fell_after_the_plugins_does_not_stop_play_hdr(self):
-        tree, far, short = mods.Tree(str(self.tree)), "[ro] loaded lua2cpp_common at 0x72: 1 functions\n", "LookupSymbol smashline_x: 0\n"
-        for marker, said, goes_on in (({"workspace": True, "mods": ["hdr"]}, far, True), ({"workspace": True, "mods": ["hdr"]}, short, False), (None, far, False)):
+    # What a start in HDR mode prints, in its order (HDR 0.50.12): the modules' lines come before the hooks in them.
+    COMMON = "[ro] loaded lua2cpp_common at 0x72: 1 functions\n"
+    HOOKS = "[skyline] A64HookFunction lua2cpp_common+0x10 -> hdr+0x20\n"
+    ITEM = "[ro] loaded lua2cpp_item at 0x73: 1 functions\n"
+    TITLE = "[skyline] A64HookFunction lua2cpp_item+0x10 -> hdr+0x30\nTransitioning to scene: 'TitleScene'\n"
+    WHOLE = COMMON + HOOKS + ITEM + TITLE
+
+    def test_a_test_start_that_fell_at_the_title_does_not_stop_play_hdr(self):
+        tree, on = mods.Tree(str(self.tree)), {"workspace": True, "mods": ["hdr"]}
+        fell = skyline.ProbeFell("synthetic")
+        for marker, said, error, goes_on in (
+                (on, self.WHOLE, fell, True),
+                (on, self.COMMON, fell, False),   # (between the module's line and its last hook: the lists are partial)
+                (on, self.COMMON + self.HOOKS, fell, False),
+                (on, self.COMMON + self.HOOKS + self.ITEM, fell, False),
+                (on, "LookupSymbol smashline_x: 0\n", fell, False),
+                (on, self.WHOLE, RuntimeError("not from the start: the log is an older one's"), False),
+                (None, self.WHOLE, fell, False)):
             state = tree.load()
             state.pop("hdr_only", None)
             tree.save({**state, **({"hdr_only": marker} if marker else {})})
             (self.sky / "probe.log").write_text(said)
-            with mock.patch.multiple(skyline, sync=mock.DEFAULT, cache_mod_plugins=mock.DEFAULT, _note_left=mock.DEFAULT, probe_hdr=mock.DEFAULT,
-                                     game_link_reason=mock.Mock(return_value=None), stale_hooks=mock.Mock(return_value=[]),
-                                     probe_and_apply=mock.Mock(side_effect=RuntimeError("synthetic"))):
+            with self.subTest(said=said, error=error, marker=marker), \
+                    mock.patch.multiple(skyline, sync=mock.DEFAULT, cache_mod_plugins=mock.DEFAULT, _note_left=mock.DEFAULT, probe_hdr=mock.DEFAULT,
+                                        game_link_reason=mock.Mock(return_value=None), stale_hooks=mock.Mock(return_value=[]),
+                                        probe_and_apply=mock.Mock(side_effect=error)):
                 if goes_on:
                     self.assertEqual(skyline.build(str(self.tree), 1, QUIET), 0)
                 else:
                     self.assertRaises(RuntimeError, skyline.build, str(self.tree), 1, QUIET)
+
+    def test_after_the_install_a_start_that_fell_at_the_title_is_not_repeated(self):
+        for said, error, again in ((self.COMMON + self.HOOKS, skyline.ProbeFell("synthetic"), 1), (self.WHOLE, RuntimeError("synthetic"), 1),
+                                   (self.WHOLE, skyline.ProbeFell("synthetic"), 0)):
+            before = self.lists()
+            (self.sky / "probe.log").write_text(said)
+            self.assertEqual(len(self.run_it(error)), 1)
+            self.assertEqual(self.lists(), before)
+            self.assertFalse(mods.hdr_mode(mods.Tree(str(self.tree)).load()))
+            self.assertEqual((self.hdr / "plugins_tested.txt").exists(), not again)
+        self.assertEqual(self.run_it(), [])
+
+    def test_only_a_start_that_ended_with_a_code_is_one_that_fell(self):
+        (self.sky / "plugins.txt").write_text("arcropolis\t(standard) libarcropolis.nro\n")
+        exe = self.tree / "game.exe"
+        exe.write_text("")
+        for ran, kind in ((mock.Mock(return_value=mock.Mock(returncode=5)), skyline.ProbeFell),
+                          (mock.Mock(side_effect=subprocess.TimeoutExpired("game", 180)), RuntimeError)):
+            with mock.patch.object(skyline, "program", lambda _t: str(exe)), mock.patch.object(skyline.subprocess, "run", ran):
+                with self.assertRaises(RuntimeError) as e:
+                    skyline.probe(str(self.tree), QUIET)
+            self.assertIs(type(e.exception), kind)
 
 
 if __name__ == "__main__":
