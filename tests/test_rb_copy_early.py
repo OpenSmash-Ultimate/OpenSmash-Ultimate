@@ -81,7 +81,9 @@ int main(void) {
             if (kind[i] == 3) { jobs[njobs - 1].slot = i; jobs[njobs - 1].s1 = y; }
         }
         jobs_run();
-        CHECK(!njobs && !js_open && !jobs_gate);
+        CHECK(!njobs && !js_open && !(jobs_gate & JOBS_OPEN));
+        /* (a thread that wakes late counts itself in and out at the closed gate, touching nothing: on a busy PC it may be there right now, but goes) */
+        for (double t0 = now_ms(); jobs_gate;) { CHECK(now_ms() - t0 < 5000); SwitchToThread(); }
         for (u32 i = 0; i < n; i++) {
             u64 v = ((u64)round << 32) + i, now = *(u64 *)(b + ((size_t)i << 12) + 4088);
             if (kind[i] <= 2) CHECK(same[i] == (was[i] == v));
