@@ -836,10 +836,29 @@ void kernel_map_status(void) {
 /* (rollback build, M3) The guest ranges committed or decommitted since hle_rb_state.c last
  * cleared the list (rb_mem_nchanged = 0, while every guest thread is held): a savestate copies
  * those whole, as their pages may have changed without a write (a decommitted page comes back
- * as zeros). More than RB_CHANGES of them: rb_mem_nchanged says so, and everything is copied. */
+ * as zeros). More than RB_CHANGES of them: rb_mem_nchanged says so (see rb_mem_ovf). */
+#ifndef RB_CHANGES   /* (a test build's: -D RB_CHANGES=8, here and in hle_rb_state.c) */
 #define RB_CHANGES 256
+#endif
 u64 rb_mem_changed[RB_CHANGES][2];
 volatile LONG rb_mem_nchanged;
+/* (PR #875, qjoly) Past RB_CHANGES, the alias area's changes go on as page bits: online, saves can be a minute apart while
+ * nothing is guessed, and the game maps and gives back memory all along. rb_mem_ovf: a bit a page; rb_mem_ovf_chunks: a bit
+ * for each 2 MB with any. Only a change elsewhere past the list (rb_mem_wide) still has the next save walk everything. */
+volatile LONG64 rb_mem_ovf[(ALIAS_SIZE >> 12) / 64], rb_mem_ovf_chunks[(ALIAS_SIZE >> 21) / 64];
+volatile LONG rb_mem_wide;
+static void rb_mem_ovf_mark(u64 at, u64 size) {
+    if (!size) return;
+    if (at < ALIAS_BASE || at + size > ALIAS_BASE + ALIAS_SIZE) { rb_mem_wide = 1; return; }
+    u64 p0 = (at - ALIAS_BASE) >> 12, p1 = (at - ALIAS_BASE + size + 0xFFF) >> 12;
+    for (u64 p = p0; p < p1;) {
+        u64 e = ((p >> 6) + 1) << 6;
+        if (e > p1) e = p1;
+        InterlockedOr64(&rb_mem_ovf[p >> 6], (LONG64)(e - p == 64 ? ~0ull : ((1ull << (e - p)) - 1) << (p & 63)));
+        p = e;
+    }
+    for (u64 c = p0 >> 9; c <= (p1 - 1) >> 9; c++) InterlockedOr64(&rb_mem_ovf_chunks[c >> 6], (LONG64)(1ull << (c & 63)));
+}
 static int rb_switch = -1;   /* kernel_rb_switch(), once */
 #if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 void rb_shadow_note(u64 at, u64 size);   /* (hle_rb_state.c: the shadow's copies of pages it shares with memory, made now) */
@@ -852,6 +871,7 @@ void rb_mem_note(u64 at, u64 size) {   /* (host.c too: modules loaded) */
 #endif
     LONG i = InterlockedIncrement(&rb_mem_nchanged) - 1;
     if (i < RB_CHANGES) { rb_mem_changed[i][0] = at; rb_mem_changed[i][1] = size; }
+    else rb_mem_ovf_mark(at, size);
 }
 /* ---- the memory map's recent changes, for a crash report (kernel_fault_report) ----
  * Every commit and decommit of guest memory the kernel makes (and a rollback load's, hle_rb_state.c), the last 1024,
