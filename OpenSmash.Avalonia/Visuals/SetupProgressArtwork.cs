@@ -162,7 +162,7 @@ public sealed partial class ClassicSurface
         float s = _s; var (down, foot) = SetupSpan(H); float top = 158 * s + down, by = foot - 84 * s; var (x, w) = SetupColumn(W);
         bool over = !_running && !_succeeded, halted = over && _halted, failed = over && !halted, game = _jobKind == "install" && !_jobDry;
         string title = _stopping ? "Stopping the build" : _running ? _jobKind == "bootstrap" ? "Getting ready" : _jobKind == "update" ? "Updating" : _jobDry ? "Dry run" : "Building the game"
-            : _succeeded ? game ? "Game ready" : "Finished" : StoppedAtFiles ? "Check your game files" : "Build stopped";
+            : SetupWaits ? _shadersStopped ? "The shaders could not be prepared." : "Preparing the shaders" : _succeeded ? game ? "Game ready" : "Finished" : StoppedAtFiles ? "Check your game files" : "Build stopped";
         PaintSetupHead(g, W, title, null, ["Progress", "Log"], _logTab ? 1 : 0);
         if (_logTab) PaintSetupLog(g, x, top, w, by - 26 * s - top);
         else
@@ -171,9 +171,9 @@ public sealed partial class ClassicSurface
             {
                 "run" when st.Total > 0 && !st.EstP => st.Msg == "MB" ? Megabytes($"{OpenSmash.Launcher.UiLocale.Number(st.Done)} / {OpenSmash.Launcher.UiLocale.Number(st.Total)}") : $"{OpenSmash.Launcher.UiLocale.Number(st.Done)} / {OpenSmash.Launcher.UiLocale.Number(st.Total)}", "run" when st.T0 != null => FmtDur((OpenSmash.Core.SteadyClock.UtcNow - st.T0.Value).TotalSeconds),
                 "skip" => "Skipped", "dry" => "Would run", "fail" or "stop" => "Stopped", "done" when st.Secs >= 1 => FmtDur(st.Secs), _ => "",
-            }, st.Total > 0 ? (float)(st.Done / st.Total) : -1)).ToList();
-            string left = "", took = _running ? OpenSmash.Launcher.UiLocale.Format("Elapsed {0}", FmtDur((OpenSmash.Core.SteadyClock.UtcNow - _jobStart).TotalSeconds)) : _jobEnd > _jobStart ? OpenSmash.Launcher.UiLocale.Format("Took {0}", FmtDur((_jobEnd - _jobStart).TotalSeconds)) : "";
-            var now = _running ? _steps.FirstOrDefault(st => st.State == "run") : null;
+            }, st.Id == "shaders" ? (float)st.Share : st.Total > 0 ? (float)(st.Done / st.Total) : -1)).ToList();
+            string left = "", took = Working ? OpenSmash.Launcher.UiLocale.Format("Elapsed {0}", FmtDur((OpenSmash.Core.SteadyClock.UtcNow - _jobStart).TotalSeconds)) : _jobEnd > _jobStart ? OpenSmash.Launcher.UiLocale.Format("Took {0}", FmtDur((_jobEnd - _jobStart).TotalSeconds)) : "";
+            var now = Working ? _steps.FirstOrDefault(st => st.State == "run") : null;
             if (now is { Share: >= 0 }) { if (now.Left is double said) left = FmtLeft(said); }   // (the build knows its files and this computer's pace)
             else if (now is { Total: > 0, Done: > 0, T0: { } from })
             {
@@ -184,8 +184,8 @@ public sealed partial class ClassicSurface
             // (a build that fills the drive fails after hours: said while there is still time)
             bool full = _running && FreeSpace(Project!.Root) is < 3; if (full) took = OpenSmash.Launcher.UiLocale.Format("Only {0} GB left on this drive", Math.Floor(FreeSpace(Project!.Root)!.Value));
             if (left != "") left = char.ToUpperInvariant(left[0]) + left[1..];
-            string large = _succeeded ? game ? "Ready!" : "Done" : $"{(int)Math.Round(Progress * 100)}%";
-            PaintSetupWork(g, x, top, w, by - 30 * s - top, (float)Progress, _running || halted ? null : _succeeded, large, left, took, full, (rx, rw, room) =>
+            string large = _succeeded && !SetupWaits ? game ? "Ready!" : "Done" : $"{(int)Math.Round(Progress * 100)}%";
+            PaintSetupWork(g, x, top, w, by - 30 * s - top, (float)Progress, Working || halted ? null : _succeeded, large, left, took, full, (rx, rw, room) =>
             {
                 float y = top;
                 if (halted) { var st = PushIn(g, 0); y = PaintSetupStop(g, rx, y, rw, 250 * s, _errMsg != "" ? _errMsg : "What finished is kept. Resume goes on from there.", "", "You stopped the build", "opt:pause", PageColor()) + 26 * s; PopFade(g, st); }
@@ -203,7 +203,7 @@ public sealed partial class ClassicSurface
         if (!ByPad) SetupButton(g, "act:logs", "Open logs", "opt:page", bx, by, "The folder with the build's logs.");
         PopFade(g, last);
         if (BuildTip() is var tip and not "") _help = OpenSmash.Launcher.UiLocale.Text(tip);
-        if (_succeeded && !_running && game) { _corner = ("act:continue", Installed ? "Continue" : "Close", "play", true); if (Sel("act:continue")) _help = OpenSmash.Launcher.UiLocale.Text("The game is built."); }
+        if (_succeeded && !_running && game) { _corner = ("act:continue", Installed ? "Continue" : "Close", "play", true); if (Sel("act:continue")) _help = OpenSmash.Launcher.UiLocale.Text(SetupWaits && !_shadersStopped ? "Play opens when they are done." : "The game is built."); }
         else if (StoppedAtFiles) { _corner = ("act:back", "Choose a folder", "folder", true); if (Sel("act:back")) _help = OpenSmash.Launcher.UiLocale.Text("Choose other files or options."); }
         else if (over) { _corner = ("act:resume", _jobKind == "install" ? "Resume" : "Retry", "retry", true); if (Sel("act:resume")) _help = OpenSmash.Launcher.UiLocale.Text("Nothing that finished is lost. The bar starts lower, as some steps run again."); }
     }

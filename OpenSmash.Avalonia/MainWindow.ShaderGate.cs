@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         if(gate.Now==ShaderGate.Phase.Asking){_=AskShaders();return;}
         if(gate.Now!=ShaderGate.Phase.Preparing)return;
         var next=gate.Look(_shaderCancel!=null,DateTime.UtcNow);
-        if(next==ShaderGate.Next.Nothing){Surface.ShowShaderProgress();ShaderFailureSaid(_project!,gate);}else GateDo(next);
+        if(next==ShaderGate.Next.Nothing){ShadersShown();ShaderFailureSaid(_project!,gate);}else GateDo(next);
     }
 
     Task AskShaders()
@@ -118,8 +118,10 @@ public sealed partial class MainWindow
             case ShaderGate.Next.Later:_gateLater=_gate?.LaterSeconds??5;break;
             case ShaderGate.Next.Stop:ShaderRunHangs();break;
         }
-        Surface.ShowShaderProgress();
+        ShadersShown();
     }
+    /// <summary>how far they are, at the bottom and on the setup's page: with the last one done the setup is over, and says so</summary>
+    void ShadersShown(){Surface.ShowShaderProgress();if(Surface.SetupShaders()&&!_closed)AskForAttention();}
 
     async Task CompileShaders(string priority)
     {
@@ -161,7 +163,7 @@ public sealed partial class MainWindow
         Surface.ShowShaderFailure(gate,RetryShaders,()=>
         {
             if(gate.PlayAnyway())Updater.Log(_gateRoot,"PLAY ANYWAY chosen, shaders not all prepared: "+gate.Code);
-            Surface.InvalidateVisual();
+            ShadersShown();
         });
     }
 

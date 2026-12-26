@@ -86,7 +86,7 @@ public sealed partial class ClassicSurface
         if (left + all > right - 20 * s) return;
         for (int i = 0; i < names.Length; i++)
         {
-            float w = NameWidth(names[i], px); bool on = i == at, done = i < at || i == 2 && _view == "build" && _succeeded;
+            float w = NameWidth(names[i], px); bool on = i == at, done = i < at || i == 2 && _view == "build" && _succeeded && !SetupWaits;
             Color ink = on ? Color.White : Color.FromArgb(255, 168, 174, 180), disc = done ? SetupGreen : on ? Vivid(PageColor()) : Color.FromArgb(255, 58, 64, 70);
             using (var b = new SolidBrush(disc)) g.FillEllipse(b, left, cy - z / 2, z, z);
             if (done) DrawMarkIn(g, "check", left + z * .22f, cy - z * .28f, z * .56f, Color.White); else PaintName(g, (i + 1).ToString(), left + z / 2, cy, 14 * s, Color.White, 0, Color.Transparent);

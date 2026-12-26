@@ -3,6 +3,7 @@ using Avalonia.Threading;
 using OpenSmash;
 using OpenSmash.Core;
 using OpenSmash.Launcher;
+using OpenSmash.Visuals;
 
 // Play shut until every shader is prepared (MainWindow.ShaderGate.cs, Visuals/ShaderProgress.cs), with a tools/shader_aot.py that only
 // keeps dump/shadercache/prepared.json: the bar, the cards, a failure with TRY AGAIN, a second with PLAY ANYWAY.
@@ -146,6 +147,27 @@ static class ShaderGateDesktopChecks
             Game("direct3d11");Until(()=>surface.HasPrompt,"once more");surface.Activate("modal:no");Quiet2();Is(Set("direct3d11")&&!Gate().Open&&!surface.HasPrompt,"OK: it goes on");
             File.WriteAllText(release,"");Until(()=>Gate().Open,"to its end, and Play opens");
             Chooses("auto");Until(()=>Gate().Open&&Ran()[^1]=="vulkan","Auto again");
+
+            // a first install: the shaders come after the build, and only with the last of them is it "Ready!"
+            File.Delete(file);File.Delete(release);File.WriteAllText(tool,Tool);if(File.Exists(runs))File.Delete(runs);NewGate();surface.FrozenTime=30;
+            var heard=new List<MenuSound>();MenuSounds.Heard=heard.Add;surface.WipeWhenFrozen=true;var gateOf=surface.ShaderGate;
+            DateTime Time(string name)=>(DateTime)Field(surface,name)!;
+            string Row()=>((System.Collections.IList)Field(surface,"_steps")!).Cast<object>().Select(step=>step.GetType().GetField("Title")!.GetValue(step)+":"+step.GetType().GetField("State")!.GetValue(step)).Last();
+            void Built(){surface.BeginInstall();surface.ReceiveInstallLine("[1/2] Check this PC");surface.ReceiveInstallLine("[2/2] Build the game");surface.EndInstall(0);Gate().Built();Call("AskShaders");}
+            try
+            {
+                Built();Is(surface.SetupWaits&&surface.Progress<1&&!heard.Contains(MenuSound.Land),"the build has ended, the setup has not");
+                Until(()=>Gate().Fraction>.4f&&Row()=="Prepare the shaders:run","the shaders are its last step");double part=surface.Progress;var ended=Time("_jobEnd");
+                Is(surface.SetupWaits&&!Gate().Open&&part is >.5 and <1&&!heard.Contains(MenuSound.Land),"they have their part of the percentage, and it is not ready ("+part+")");capture("setup-shaders");
+                surface.FrozenTime=31;File.WriteAllText(release,"");Until(()=>!surface.SetupWaits,"the last one ends it");
+                Is(Gate().Open&&surface.Progress==1&&Row()=="Prepare the shaders:done"&&heard.Count(one=>one==MenuSound.Land)==1&&Time("_jobEnd")>ended,"Ready with Play open, and their time is in it");surface.FrozenTime=36;capture("setup-ready");
+                File.Delete(file);File.WriteAllText(fail,"");Built();Until(()=>Gate().Now==ShaderGate.Phase.Failed,"a failure after the build");if(surface.HasPrompt)surface.Activate("modal:no");
+                Is(surface.SetupWaits&&Row()=="Prepare the shaders:fail","is not ready either");surface.FrozenTime=40;capture("setup-shaders-failed");
+                Call("RetryShaders");Until(()=>Gate().CanPlayAnyway,"nor after the second");if(surface.HasPrompt)surface.Activate("modal:no");Call("ShowShaderFailure");surface.Activate("modal:mid");Is(!surface.SetupWaits&&Gate().Open,"Play anyway: over, as Play is open");
+                File.Delete(fail);Built();Until(()=>Gate().Now==ShaderGate.Phase.Ready&&!surface.SetupWaits,"and with every shader there it is ready at once");
+                surface.ShaderGate=()=>null;surface.BeginInstall();surface.EndInstall(0);Is(!surface.SetupWaits&&surface.Progress==1,"prepared by hand: ready with the build, as before");
+            }
+            finally{MenuSounds.Heard=null;surface.WipeWhenFrozen=false;surface.ShaderGate=gateOf;surface.Activate("act:continue");}
             void Quiet2(){var end=DateTime.UtcNow.AddSeconds(1);Until(()=>DateTime.UtcNow>end,"a moment passes");}
             Chooses(drawsWith=="direct3d11"?"auto":drawsWith);if(displayWas!=null)File.WriteAllText(display,displayWas);
             if(File.Exists(file))File.Delete(file);File.WriteAllText(tool,Tool);

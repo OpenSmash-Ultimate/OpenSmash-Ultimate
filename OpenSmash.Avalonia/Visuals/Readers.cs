@@ -243,7 +243,7 @@ public sealed partial class ClassicSurface
         if (HasPrompt) return Sentences(_asked.Values.SelectMany(a => new[] { T(a.Q.Title) }.Concat(a.Q.Words.Select(w => T(w.Text)))));
         string job = _job is { } going ? Joined(T(going.Detail), _jobLeft >= 0 && _jobDone ? T("Done") : (int)(going.Frac * 10) * 10 + "%") : "";   // (every tenth: not each step of the way)
         if (StartingGame) return T(_loadLabel);
-        if (IsInstaller) return Joined(T(_view == "build" ? "Building the game" : "Set up the game"), _running ? (int)(Progress * 10) * 10 + "%" : _succeeded ? T("Done") : "", _errShown != "" ? T(_errShown) : _errMsg != "" ? T(_errMsg) : "");
+        if (IsInstaller) return Joined(T(SetupWaits && _view == "build" ? "Preparing the shaders" : _view == "build" ? "Building the game" : "Set up the game"), Working ? (int)(Progress * 10) * 10 + "%" : _succeeded ? T("Done") : "", _errShown != "" ? T(_errShown) : _errMsg != "" ? T(_errMsg) : "");
         string page = _view switch
         {
             "play" when _playOpen != "" && MenuOf(_playOpen, PlayMenus()) is { } menu => Sentences([T(menu.Title), T(menu.Line), T(menu.Detail), menu.Percent >= 0 ? menu.Percent / 10 * 10 + "%" : ""]),
