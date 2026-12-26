@@ -103,6 +103,7 @@ public sealed partial class ClassicSurface : Control
         public double Est=10,Secs,Done,Total,Share=-1; // Share: how far the build's own bar says the step is (0 to 1, -1 without one)
         public double? Left;                           // and the seconds it says are left
         public bool EstP;
+        public bool Compiles;                          // (off Windows the C is written first, with a bar of its own: InstallerProgress.cs)
         public DateTime? T0;
     }
     readonly List<Step> _steps=[];

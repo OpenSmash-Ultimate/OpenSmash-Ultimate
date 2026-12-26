@@ -25,8 +25,29 @@ public sealed partial class ClassicSurface
             }
             // Linux shader preparation runs separately after the backend finishes (the Mac's is part of its build).
             if (Project?.Platform is not (OpenSmash.Core.DesktopPlatform.Windows or OpenSmash.Core.DesktopPlatform.MacOS)
-                && !_steps.Any(step => step.Id == "shaders")) total += 600;
+                && !_steps.Any(step => step.Id == "shaders")) total += ShaderSeconds;
             if (total > 0) _overallProgress = Math.Max(_overallProgress, Math.Min(.99, done / total));
+        }
+
+        // One step can print several bars, one after the other, each from 0 to 100 %: Linux and the Mac write the C, then compile it (Windows
+        // has one bar for both); the shaders are translated, then the graphics driver makes its pipelines; on Windows the plugins are
+        // tried in the game after the link, and on the Mac the shaders are a part of the build too, its longest. The first bar at its end stood for the whole step, and the page stayed at 90 % through nearly
+        // all the compiling. So each has its part of the step, about as long as it takes.
+        const double ShaderSeconds = 400, LinksPlugins = .8, TranslatesShaders = .08;
+        bool OnWindows => Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows;
+        bool OnMac => Project?.Platform == OpenSmash.Core.DesktopPlatform.MacOS;
+        double WritesC => OnMac ? .08 : .2;     // (up to here the C is written,)
+        double CompilesC => OnMac ? .2 : 1;     // (and up to here it is compiled)
+        static bool IsBuild(Step step) => step.Title.Contains("build the game", StringComparison.OrdinalIgnoreCase);
+        static bool IsShaders(Step step) => step.Title.Contains("shader", StringComparison.OrdinalIgnoreCase);
+        void Reached(Step step, double from, double to, double part) => step.Share = Math.Max(step.Share, from + (to - from) * Math.Clamp(part, 0, 1));
+        void ReachedByBar(Step step, double part)
+        {
+            if (IsShaders(step)) Reached(step, 0, TranslatesShaders, part);
+            else if (!IsBuild(step)) Reached(step, 0, 1, part);
+            else if (OnWindows) Reached(step, 0, LinksPlugins, part);
+            else if (step.Compiles) Reached(step, WritesC, CompilesC, part);
+            else Reached(step, 0, WritesC, part);
         }
 
         static double Fraction(Step step) => step.State is "done" or "skip" or "dry" ? 1
@@ -151,14 +172,12 @@ public sealed partial class ClassicSurface
         static double EstFor(string title)
         {
             string t = title.ToLowerInvariant();
-            if (t.Contains("build the game")) return 5400;
-            if (t.Contains("shader")) return 600;
-            if (t.Contains("compiler") || t.Contains("python package")) return 180;
-            if (t.Contains("fighter")) return 120;
-            if (t.Contains("font")) return 90;
-            if (t.Contains("connect your game")) return 45;
-            if (t.Contains("copy the game")) return 40;
-            return 30;
+            // (0.6.4's seconds in a first install, on a slow PC and on a fast one much the same parts of the whole)
+            if (t.Contains("build the game")) return 450;
+            if (t.Contains("shader")) return ShaderSeconds;
+            if (t.Contains("compiler") || t.Contains("python") || t.Contains("packages") || t.Contains("vkd3d")) return 40;
+            if (t.Contains("copy the game")) return 25;
+            return 5;
         }
 
         static bool TryCount(string s, out double n)
@@ -180,7 +199,7 @@ public sealed partial class ClassicSurface
             var s = _steps[i - 1];
             s.Title = ShortTitle(title);
             s.Est = EstFor(title);
-            s.Done = 0; s.Total = 0; s.Share = -1; s.Left = null;
+            s.Done = 0; s.Total = 0; s.Share = -1; s.Left = null; s.Compiles = false;
             _genModules.Clear();
             _genTotal = 0;
             if (s.State != "run") SetStepState(s, "run", null, "");
@@ -209,13 +228,31 @@ public sealed partial class ClassicSurface
         {
             var run = _steps.LastOrDefault(s => s.State == "run");
             if (run == null) return;
+            if (IsBuild(run) && Regex.IsMatch(line, @"^compiling it for (Linux|macOS)|\((compiling|linking)\b")) run.Compiles = true;
             var own = Regex.Match(line, @"\[[#\-]+\]\s+(\d+)\s*%\s+(.*)$");
             if (own.Success)
             {
-                run.Share = Math.Clamp(int.Parse(own.Groups[1].Value, CultureInfo.InvariantCulture) / 100.0, 0, 1);
+                ReachedByBar(run, int.Parse(own.Groups[1].Value, CultureInfo.InvariantCulture) / 100.0);
                 var time = Regex.Match(own.Groups[2].Value, @"^about (?:(\d+) h )?(\d+) min left");
                 run.Left = time.Success ? (int.TryParse(time.Groups[1].Value, out int hours) ? hours * 3600 : 0) + int.Parse(time.Groups[2].Value, CultureInfo.InvariantCulture) * 60
                     : own.Groups[2].Value.StartsWith("under a minute left", StringComparison.Ordinal) ? 30 : null;
+                if (IsBuild(run) && !OnWindows && !run.Compiles) run.Left = null;   // (only until the C is written)
+            }
+            var tried = Regex.Match(line, @"^testing the plugins in the game\D+(\d+)\s*%");
+            if (tried.Success && IsBuild(run)) { Reached(run, LinksPlugins, 1, int.Parse(tried.Groups[1].Value, CultureInfo.InvariantCulture) / 100.0); run.Left = null; return; }
+            var made = Regex.Match(line, @"^(?<n>[\d,]+)\s+of\s+(?<of>[\d,]+)\s+pipelines\b|\bshaders: (?<n>\d+) of (?<of>\d+)");   // (the second: the Mac's)
+            if (made.Success && TryCount(made.Groups["n"].Value, out double pd) && TryCount(made.Groups["of"].Value, out double pt) && pt > 0)
+            {
+                run.Done = pd; run.Total = pt; run.Msg = "compiling shaders";
+                if (IsShaders(run)) Reached(run, TranslatesShaders, 1, pd / pt); else if (IsBuild(run) && OnMac) { Reached(run, CompilesC, 1, pd / pt); run.Left = null; }
+                return;
+            }
+            // (the Mac's compile has no bar: "game: 512/664 compiled, 325s")
+            var objects = Regex.Match(line, @"^game: (\d+)/(\d+) compiled\b");
+            if (objects.Success && IsBuild(run) && !OnWindows && double.Parse(objects.Groups[2].Value, CultureInfo.InvariantCulture) is > 0 and var all)
+            {
+                run.Compiles = true; if (OnMac) ReachedByBar(run, double.Parse(objects.Groups[1].Value, CultureInfo.InvariantCulture) / all);
+                return;
             }
             var writing = Regex.Match(line, @"writing the C code:\s*([^,]+),\s*([\d,]+)\s+of\s+([\d,]+)\s+modules", RegexOptions.IgnoreCase);
             if (writing.Success && TryCount(writing.Groups[2].Value, out double idx) && TryCount(writing.Groups[3].Value, out double modules) && modules > 0)

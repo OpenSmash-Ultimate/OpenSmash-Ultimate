@@ -245,7 +245,7 @@ static class SetupChecks
         p.Key(Other()); Check(p.Get<bool>("_optShortcuts") == was, "setup: Left and Right alone change no option"); p.Set("_setupSel", "opt:shortcuts"); p.Press("south"); p.Key(Other()); Check(p.Get<bool>("_optShortcuts") == was && p.Chosen == "opt:shortcuts", "setup: a held option is not changed yet"); p.Press("east"); Check(p.Get<bool>("_optShortcuts") == was && p.Chosen == "opt:shortcuts", "setup: back leaves it as it was");
         p.Press("south"); p.Key(Other()); p.Press("south"); Check(p.Get<bool>("_optShortcuts") != was, "setup: confirm keeps the other answer"); p.Key(PhysicalKey.Enter); p.Key(Other()); p.Key(PhysicalKey.Enter); Check(p.Get<bool>("_optShortcuts") == was, "setup: and so does Enter");
         Check(p.S.Jobs == 0, "setup: the compiler jobs start on Auto, the setup's own choice");
-        p.Set("_jobs", 3); p.Set("_setupSel", "opt:jobs"); p.Press("dpright"); Check(p.Get<int>("_jobs") == 3 && p.Chosen == "opt:jobs", "setup: the arrows alone leave the compiler jobs as they are"); p.Press("south"); p.Press("dpright"); p.Press("east"); Check(p.Get<int>("_jobs") == 3, "setup: back puts them back"); p.Press("south"); p.Press("dpright"); Check(p.Get<int>("_jobs") == 4, "setup: Right is one more compiler job"); p.Key(PhysicalKey.ArrowLeft); p.Key(PhysicalKey.ArrowLeft); p.Key(PhysicalKey.ArrowLeft); p.Key(PhysicalKey.ArrowLeft); Check(p.Get<int>("_jobs") == 0 && p.Get<string>("JobsShown") == "Auto", "setup: below one is Auto, and nothing under it"); p.Clear("jobs on Auto"); p.Key(PhysicalKey.Enter);
+        p.Set("_jobs", 3); p.Set("_setupSel", "opt:jobs"); p.Press("dpright"); Check(p.Get<int>("_jobs") == 3 && p.Chosen == "opt:jobs", "setup: the arrows alone leave the compiler jobs as they are"); p.Press("south"); p.Press("dpright"); p.Press("east"); Check(p.Get<int>("_jobs") == 3, "setup: back puts them back"); p.Press("south"); p.Press("dpright"); Check(p.Get<int>("_jobs") == 4, "setup: Right is one more compiler job"); p.Key(PhysicalKey.ArrowLeft); p.Key(PhysicalKey.ArrowLeft); p.Key(PhysicalKey.ArrowLeft); p.Key(PhysicalKey.ArrowLeft); Check(p.Get<int>("_jobs") == 0 && (string)typeof(ClassicSurface).GetProperty("JobsShown", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(p.S)! == "Auto", "setup: below one is Auto, and nothing under it"); p.Clear("jobs on Auto"); p.Key(PhysicalKey.Enter);
         p.Press("leftshoulder"); Check(p.Chosen == "pick:game", "setup: a pad's L goes back to the files");
         var row = p.Hits.First(h => h.Id == "pick:keys").R; p.Window.MouseMove(new Avalonia.Point(row.X + 40, row.Y + row.Height / 2)); p.Step(); p.Step(); Check(p.Chosen == "pick:keys", "setup: the pointer chooses the row under it");
         p.Window.MouseMove(new Avalonia.Point(4, 400)); p.Step(); Check(p.Chosen == "pick:keys", "setup: the row stays chosen when the pointer leaves");
@@ -264,9 +264,47 @@ static class SetupChecks
         p.Set("_setupSel", "act:install"); p.Asked.Clear(); p.Press("south"); Check(p.Asked.Contains("act:install"), "setup: a pad starts the build");
     }
 
+    // The lines of a first install as the three systems print them (0.6.4: a Linux PC, this Windows PC, a Mac): the percentage goes on with
+    // the files and the shaders that are done, and never stands at the end of a step while most of its work is still to come.
+    static void Bars(Page p)
+    {
+        var here = p.S.Project!; void On(DesktopPlatform system) => typeof(ClassicSurface).GetProperty("Project")!.SetValue(p.S, new Project(AccountChecks.Repo(), system));   // (the names of the steps come from the setup's own scripts)
+        double Say(params string[] lines) { foreach (string line in lines) p.S.ReceiveInstallLine(line); return p.S.Progress; }
+        static string Bar(int percent, string what) => $"[{new string('#', percent * 30 / 100).PadRight(30, '-')}] {percent,3}%  {what}";
+        string? Left() => p.Get<System.Collections.IList>("_steps").Cast<object>().Where(s => (string)s.GetType().GetField("State")!.GetValue(s)! == "run").Select(s => s.GetType().GetField("Left")!.GetValue(s)?.ToString()).LastOrDefault();
+        void Climbs(string system, double[] at, double most)
+        {
+            var steps = at.Zip(at.Skip(1), (a, b) => b - a).ToList(); string all = string.Join(" ", at.Select(a => (a * 100).ToString("0.0")));
+            Check(steps.All(d => d > .004) && steps.Max() < most && at[^1] < 1, $"setup: on {system} the percentage moves with what is done, without a stop or a jump: {all}");
+        }
+        string Compiled(int n) => $"(compiling game: {n} of 664 files)";
+        try
+        {
+            On(DesktopPlatform.Linux); p.S.BeginInstall(); Say("[8/8] Build the game", "[9/9] Build the game (build-linux/ssbu)", Bar(0, "estimating the time left"));
+            var linux = new List<double> { Say(Bar(22, "about 2 min left  (writing the C code: lua2cpp_tantan, 93 of 101 modules)")) }; Check(Left() == null, "setup: the C's own time left is not the build's");
+            linux.Add(Say(Bar(69, "under a minute left  (writing the C code: lua2cpp_szerosuit, 92 of 101 modules)"))); linux.Add(Say(Bar(100, "done"))); Check(linux[^1] < .35, "setup: with the C written the compiling is still to come (" + linux[^1] + ")");
+            Say("  compiling it for Linux:", "instruction set: avx2 (this processor has AVX2)", Bar(0, "estimating the time left"), "runtime: 1/1 compiled, 0s"); Check(p.S.Progress == linux[^1], "setup: the second bar begins where the first one ended");
+            foreach (var (percent, files) in new[] { (12, 48), (28, 117), (40, 173), (52, 233), (64, 295), (76, 371), (92, 523) }) linux.Add(Say(Bar(percent, "about 5 min left  " + Compiled(files))));
+            Check(Left() == "300", "setup: and the build's time left is shown again"); linux.Add(Say(Bar(94, "under a minute left  (linking)"), Bar(100, "done"))); Climbs("Linux", [.. linux], .11);
+            Check(linux[^1] < .65, "setup: Linux's shaders, made after the build, have their part left (" + linux[^1] + ")"); p.S.EndInstall(1);
+
+            On(DesktopPlatform.Windows); p.S.BeginInstall(); Say("[9/10] Build the game"); var windows = new List<double> { p.S.Progress };
+            foreach (var (percent, files) in new[] { (24, 0), (49, 23), (62, 115), (70, 246), (81, 427) }) windows.Add(Say(Bar(percent, $"about 2 min left  (compiling the game: {files} of 817 files)")));
+            windows.Add(Say(Bar(100, "done"))); windows.Add(Say("testing the plugins in the game \u2014 46%, under a minute left")); windows.Add(Say("testing the plugins in the game \u2014 88%, under a minute left"));
+            Say("[10/10] Shaders"); windows.Add(Say(Bar(100, "6 of 6 shaders"), Bar(7, "110 of 7,429 shaders, estimating the time left"), Bar(100, "7,429 of 7,429 shaders")));
+            foreach (string made in new[] { "2,799", "6,799", "14,467", "20,034", "25,868" }) windows.Add(Say(made + " of 27,958 pipelines")); Climbs("Windows", [.. windows], .15); p.S.EndInstall(1);
+
+            On(DesktopPlatform.MacOS); p.S.BeginInstall(); Say("[7/9] Build the game"); var mac = new List<double> { p.S.Progress };
+            mac.Add(Say(Bar(50, "estimating the time left  (writing the C code: main, 1 of 101 modules)"))); mac.Add(Say(Bar(100, "done"), "  compiling it for macOS:")); mac.Add(Say("game: 64/128 compiled, 9s")); mac.Add(Say("game: 128/128 compiled, 12s"));
+            foreach (int made in new[] { 900, 2600, 4400, 6300, 8100 }) mac.Add(Say($"[metal] shaders: {made} of 9000")); Climbs("a Mac", [.. mac], .2); p.S.EndInstall(1);
+        }
+        finally { On(here.Platform); typeof(ClassicSurface).GetProperty("Project")!.SetValue(p.S, here); }
+    }
+
     // The scripts say their steps one at a time, and the game's build numbers its own inside the installer's.
     static void Steps(Page p, string root)
     {
+        Bars(p);
         string script = p.S.Project!.PathIn("tools", p.S.Project.Platform switch { DesktopPlatform.Windows => "install_opensmash.ps1", DesktopPlatform.MacOS => "mac/install_mac.py", _ => "linux/install_linux.py" });
         string build = p.S.Project.PathIn("tools", "build_game.py"); Directory.CreateDirectory(Path.GetDirectoryName(script)!); bool had = File.Exists(script), hadBuild = File.Exists(build);
         if (!had) File.WriteAllText(script, "step(\"[1/3] Check this PC\")\nstep('[2/3] Build the game')\nstep(\"[3/3] The fonts: your firmware's (dump)\")\n");
@@ -277,11 +315,11 @@ static class SetupChecks
             if (had || hadBuild) return;
             p.S.BeginInstall(); p.S.ReceiveInstallLine("[1/3] Check this PC");
             Check(Rows() == "Check this PC:run|Build the game:wait|The fonts: your firmware's:wait", "setup: the steps to come have their names");
-            p.S.ReceiveInstallLine("[2/3] Build the game"); Check(p.S.Progress < .05, "setup: the short steps before the build are a small part of it all");
+            p.S.ReceiveInstallLine("[2/3] Build the game"); Check(p.S.Progress < .1, "setup: the short steps before the build are a small part of it all");
             p.S.ReceiveInstallLine("[1/3] Check the tools"); Check(Rows() == "Check the tools:run|Your folders:wait|Build the game:wait", "setup: the build's own steps take the page");
             p.S.ReceiveInstallLine("[3/3] Build the game (build/ssbu)"); p.S.ReceiveInstallLine("[####--------------------------]  15%  about 1 h 05 min left  (writing the C code: synthetic_module, 101 of 101 modules)");
-            Check(p.S.Progress is > .1 and < .2, "setup: the share done is the build's own, not the C code's"); p.Step();
-            p.S.ReceiveInstallLine("[###############---------------]  50%  about 25 min left  (compiling the game: 1,204 of 2,660 files)"); Check(p.S.Progress is > .4 and < .55, "setup: half of the build is about half of it all"); p.Clear("build with its files");
+            Check(p.S.Progress is > .02 and < .2, "setup: the share done is the build's own, not the C code's"); p.Step();
+            p.S.ReceiveInstallLine("[###############---------------]  50%  about 25 min left  (compiling the game: 1,204 of 2,660 files)"); double half = p.S.Progress; Check(half is > .2 and < .62, "setup: half of the build is about half of it all (" + half + ")"); p.Clear("build with its files");
             p.S.ReceiveInstallLine("[3/3] The fonts: your firmware's (dump)"); Check(Rows() == "Check this PC:done|Build the game:done|The fonts: your firmware's:run" && p.S.Progress > .8, "setup: after the build the installer's own steps are back");
             p.S.EndInstall(1); p.Step();
         }
