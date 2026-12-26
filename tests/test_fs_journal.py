@@ -25,6 +25,8 @@ if os.name == 'nt':
     HAVE_CLANG = os.path.exists(cc.CLANG) or shutil.which(cc.CLANG) is not None
 else:
     HAVE_CLANG = shutil.which('clang') is not None and platform.machine() in (('arm64',) if sys.platform == 'darwin' else ('x86_64', 'AMD64'))
+# (its emmintrin.h and the like are Arm's: on Linux the folder comes after the compiler's own headers)
+MAC_TYPES = ['-I' if sys.platform == 'darwin' else '-idirafter', 'runtime/macos/include']
 CRASHED = 99   # (fstest's exit code at the step SSBU_FS_CRASH_AT names)
 
 
@@ -42,7 +44,7 @@ def build(folder, dirsync=False):
             layer += ['runtime/macos/memory.c', 'runtime/macos/platform.c']
         else:
             layer += ['-lpthread']
-        cmd = ['clang', '-O1', '-w', '-I', 'runtime/macos/include', '-I', 'runtime/linux/include', '-I', 'runtime',
+        cmd = ['clang', '-O1', '-w', *MAC_TYPES, '-I', 'runtime/linux/include', '-I', 'runtime',
                *(['-include', 'tools/dev/fstest_dirsync.h'] if dirsync else []), src, *layer, '-o', exe]
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
