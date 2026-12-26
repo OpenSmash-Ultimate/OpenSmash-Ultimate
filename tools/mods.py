@@ -941,8 +941,20 @@ def play_vanilla(tree, log=print):
     log("the game as it is (the mods stay on the list: Apply to game turns them back on)")
 
 
+def folder_moved(tree):
+    """The install's folder was moved, renamed or copied from another PC: the cfgs name the game's data by the old place. The
+    game finds it by itself (runtime/hle_fs.c), mods and HDR stopped ("No such file or directory: ... romfs.layers"): named
+    by its place here now, as the build and the shaders' preparation do."""
+    try:
+        import build_game
+        build_game.relocate_cfgs(tree.modules)
+    except (Exception, SystemExit) as e:   # (the reading that follows says what is wrong)
+        print(f"the game data's paths could not be looked at: {type(e).__name__}: {e}", flush=True)
+
+
 def vanilla_cfg(tree):
     """romfs_vanilla.cfg: the game as it is (romfs.cfg, kept the first time mods are applied)."""
+    folder_moved(tree)
     if not tree.is_modded() and os.path.exists(tree.cfg):
         shutil.copyfile(tree.cfg, tree.vanilla_cfg)
     if not os.path.exists(tree.vanilla_cfg):
