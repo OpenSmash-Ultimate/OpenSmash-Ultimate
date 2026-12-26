@@ -18,6 +18,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#define FIGHT_FULL 1000   /* (8000 in the game) */
 #ifndef FIBER_C
 #define FIBER_C "../../runtime/hle_fiber.c"
 #endif
@@ -210,6 +211,7 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     crew = _aligned_malloc(sizeof *crew * COS, 64);
     CHECK(crew); memset(crew, 0, sizeof *crew * COS);
+    CHECK(sweep_ms_most == 2.0); sweep_ms_most = 1e9;    /* (how many go in a step: not by this PC's speed) */
 
     /* no state: a slot's stack is deleted as the slot is used again */
     churn(300);
@@ -225,7 +227,8 @@ int main(void) {
     CHECK(fiber_rb_sweep(64) == 0 && alive() == 301);   /* (another one still) */
     fiber_rb_free(s2);
     CHECK(fiber_rb_sweep(64) == 64 && alive() == 237);
-    CHECK(sweep_all() == 236 && alive() == 1);
+    sweep_ms_most = 0; CHECK(fiber_rb_sweep(64) == 8 && fiber_rb_sweep(3) == 3 && alive() == 226); sweep_ms_most = 1e9;   /* (the time over: eight, no more) */
+    CHECK(sweep_all() == 225 && alive() == 1);
     { u32 n; u64 back, bytes; fiber_host_counts(&n, &back, &bytes); CHECK(back == 300 && bytes > 300ull * 20000 && bytes < 300ull * 400000); }
     churn(300);                                          /* (a state was made once: no matter now) */
     CHECK(alive() == 1);
@@ -271,6 +274,24 @@ int main(void) {
       churn(20); CHECK(!drain());
       for (int i = 0; i < SNAPS_MAX + 5; i++) fiber_rb_free(many[(i * 7) % (SNAPS_MAX + 5)]);
       CHECK(!snaps_more && nsnaps_no == 1 && fsnaps == 1 && drain() >= 38);
+      drain();                                           /* the share of a fight's frame, by how many wait and whether it has a rollback */
+      static const u32 want[][3] = { {0, 2, 0}, {128, 2, 0}, {129, 4, 0}, {512, 4, 0}, {513, 8, 0}, {FIGHT_FULL, 8, 0}, {FIGHT_FULL + 1, 8, 8} };
+      for (u32 i = 0; i < sizeof want / sizeof *want; i++) CHECK(fight_share(want[i][0], 0) == want[i][1] && fight_share(want[i][0], 1) == want[i][2]);
+      { u32 base = alive(), quiet = 0;
+        churn(700); CHECK(alive() == base + 700);
+        CHECK(!fiber_rb_sweep_fight(1) && fiber_rb_sweep_fight(0) == 8);
+        while (alive() > fib_count + 512) { CHECK(fiber_rb_sweep_fight(0) == 8 && ++quiet < 100); }
+        CHECK(fiber_rb_sweep_fight(0) == 4 && !fiber_rb_sweep_fight(1));
+        while (alive() > fib_count + 128) CHECK(fiber_rb_sweep_fight(0) == 4);
+        CHECK(fiber_rb_sweep_fight(0) == 2);
+        churn(300); fight_scale_want = 0; CHECK(fiber_rb_sweep_fight(0) == 2 && !fiber_rb_sweep_fight(1)); fight_scale_want = 1;
+        drain(); CHECK(alive() <= base + 1); CHECK(there(h, no)); }
+      { u32 base = alive(), low = 0;                     /* the valve: every frame with a rollback */
+        churn(FIGHT_FULL + 200); CHECK(alive() == base + FIGHT_FULL + 200);
+        while (fiber_rb_sweep_fight(1)) CHECK(++low < 1000);
+        CHECK(low >= 20 && alive() <= fib_count + FIGHT_FULL && alive() + 8 > fib_count + FIGHT_FULL && fight_now.busy >= 180);
+        for (int i = 0; i < 3000 && alive() > fib_count + 128; i++) fiber_rb_sweep_fight(0);
+        CHECK(alive() <= fib_count + 128); drain(); CHECK(there(h, no)); }
       fiber_rb_free(s);
       sweep_all(); CHECK(alive() <= fib_count); }
     run(&crew[0], &main_back); CHECK(crew[0].step == 4);

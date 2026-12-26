@@ -55,7 +55,7 @@ class FiberStackTests(unittest.TestCase):
     def test_in_a_fight_never_in_a_rollback(self):
         core = (ROOT / 'runtime' / 'hle_rb_core.c').read_text(encoding='utf-8')
         step = core[core.index('static void net_step(Cpu *c, u64 frame) {'):]
-        call = step.index('if (!caught_up && !rbn_peek_mismatch()) fiber_rb_sweep_states(2);')
+        call = step.index('fiber_rb_sweep_fight(caught_up || rbn_peek_mismatch());')
         self.assertLess(step.index('\n    if (rb_fast > 0) return;\n    if (net_mode == 2) {'), call, 'not while frames run again')
         self.assertLess(step.index('else net_send(key);'), call, 'the pads go first')
 

@@ -91,8 +91,9 @@ static u64 snap_no;              /* (lock) snapshots taken so far; the newest on
 static u64 snaps_no[SNAPS_MAX];  /* (lock) those alive */
 static u32 nsnaps_no, snaps_more;   /* (lock) snaps_more: alive with no room above: then every one is taken for named */
 static u32 fight_at;             /* (lock) where fiber_rb_sweep_states goes on */
-static struct { u32 n, points, most, top; u64 bytes; double ms, worst; } fight_now;
+static struct { u32 n, points, most, top, busy; u64 bytes; double ms, worst; } fight_now;   /* (busy: in frames with a rollback) */
 static struct { u32 n, steps; u64 bytes; double ms, worst; } sweep_now;
+static double sweep_ms_most = 2.0;   /* (ms) a step of the sweep outside a fight begins no more deletions past this */
 static __declspec(thread) Host *left_host;   /* what this thread last switched away from, with `left` */
 static int fiber_free_want = -1;
 static int fiber_free_on(void) {
@@ -184,36 +185,41 @@ static u64 host_bytes(LPVOID fiber) {
     return n * page;
 #endif
 }
-/* (hle_rb_core.c, each safe point outside a fight) Up to `most` (64 at most) of those left behind deleted; how many. */
+/* (hle_rb_core.c, each safe point outside a fight) Up to `most` of those left behind deleted, eight at a time and for some 2 ms
+ * (64 at once took 28 ms on a Mac, in the picture of the match's end); how many. */
 u32 fiber_rb_sweep(u32 most) {
-    LPVOID gone[64];
-    u32 n = 0, on = 0, over = 0;
+    LPVOID gone[8];
+    u32 n = 0, k, on = 0, over = 0;
     if (fsnaps || !fiber_free_on()) return 0;   /* (looked at again under the lock) */
     if (fight_now.n) {
-        fprintf(stderr, "[rb] fiber stacks given back while states were alive: %u (%.1f MB) at %u safe points, %u at most at one, %.1f ms, the longest %.2f ms; at most %u stacks at once\n",
-                fight_now.n, (double)fight_now.bytes / 1e6, fight_now.points, fight_now.most, fight_now.ms, fight_now.worst, fight_now.top);
+        fprintf(stderr, "[rb] fiber stacks given back while states were alive: %u (%.1f MB) at %u safe points, %u at most at one, %.1f ms, the longest %.2f ms; at most %u stacks at once; %u of them in frames with a rollback\n",
+                fight_now.n, (double)fight_now.bytes / 1e6, fight_now.points, fight_now.most, fight_now.ms, fight_now.worst, fight_now.top, fight_now.busy);
         memset(&fight_now, 0, sizeof fight_now);
     }
     if (!sweep_due) return 0;
-    if (most > 64) most = 64;
     LARGE_INTEGER q, a, b;
     QueryPerformanceFrequency(&q); QueryPerformanceCounter(&a);
-    AcquireSRWLockExclusive(&lock);
-    if (sweep_due && !fsnaps) {
-        while (n < most && sweep_at < nhosts) {
-            Host *h = hosts[sweep_at];
-            if (host_named(h)) { sweep_at++; continue; }
-            if (h->on) { on++; sweep_at++; continue; }
-            gone[n++] = h->fiber;
-            host_out(sweep_at);   /* (the last one here: looked at next) */
-        }
-        if (sweep_at >= nhosts) { sweep_at = 0; sweep_due = 0; over = 1; }
-    }
-    ReleaseSRWLockExclusive(&lock);
     u64 bytes = 0;
-    for (u32 i = 0; i < n; i++) { bytes += host_bytes(gone[i]); DeleteFiber(gone[i]); }   /* (no slot, state or thread has them) */
-    QueryPerformanceCounter(&b);
-    double ms = (double)(b.QuadPart - a.QuadPart) * 1e3 / (double)q.QuadPart;
+    double ms;
+    do {
+        k = 0;
+        AcquireSRWLockExclusive(&lock);
+        if (sweep_due && !fsnaps) {
+            while (k < 8 && n + k < most && sweep_at < nhosts) {
+                Host *h = hosts[sweep_at];
+                if (host_named(h)) { sweep_at++; continue; }
+                if (h->on) { on++; sweep_at++; continue; }
+                gone[k++] = h->fiber;
+                host_out(sweep_at);   /* (the last one here: looked at next) */
+            }
+            if (sweep_at >= nhosts) { sweep_at = 0; sweep_due = 0; over = 1; }
+        }
+        ReleaseSRWLockExclusive(&lock);
+        for (u32 i = 0; i < k; i++) { bytes += host_bytes(gone[i]); DeleteFiber(gone[i]); }   /* (no slot, state or thread has them) */
+        n += k;
+        QueryPerformanceCounter(&b);
+        ms = (double)(b.QuadPart - a.QuadPart) * 1e3 / (double)q.QuadPart;
+    } while (k == 8 && !over && n < most && ms < sweep_ms_most);
     swept += n; swept_bytes += bytes;
     sweep_now.n += n; sweep_now.bytes += bytes; sweep_now.steps++; sweep_now.ms += ms;
     if (ms > sweep_now.worst) sweep_now.worst = ms;
@@ -227,8 +233,7 @@ u32 fiber_rb_sweep(u32 most) {
 }
 
 /* (hle_rb_core.c) With states alive: up to `most` (8 at most) of those no state alive has deleted; how many. A few records looked at
- * a call, on from where the last one stopped. In a fight at a frame's own safe point once this game's pads are sent, never in the
- * frames of a rollback or with one waiting. */
+ * a call, on from where the last one stopped. In a fight: fiber_rb_sweep_fight, below. */
 u32 fiber_rb_sweep_states(u32 most) {
     LPVOID gone[8];
     u32 n = 0;
@@ -254,6 +259,30 @@ u32 fiber_rb_sweep_states(u32 most) {
     fight_now.n += n; fight_now.bytes += bytes; fight_now.points++; fight_now.ms += ms;
     if (n > fight_now.most) fight_now.most = n;
     if (ms > fight_now.worst) fight_now.worst = ms;
+    return n;
+}
+/* (hle_rb_core.c, an online fight's frame, once its pads are sent) How many go in it. Two a frame keep up with rollbacks of some
+ * 8 frames; not with 15 frames run again every third one: some 1.9 stacks a frame then, and 1.3 given back. So the more wait, the
+ * more go, in frames without a rollback only: some 0.04 ms each. In a frame with one (busy) none, but past FIGHT_FULL, where eight
+ * go in every frame: with a rollback in each there is no other, and Linux ends at some 32,000 (two mappings each). By how many wait
+ * and not by the rollbacks' depth: deep ones with quiet frames between leave none behind. SSBU_RB_FIBER_SCALE=0: two, never busy. */
+#ifndef FIGHT_FULL
+#define FIGHT_FULL 8000
+#endif
+static int fight_scale_want = -1;
+static u32 fight_share(u32 waiting, int busy) {
+    if (fight_scale_want < 0) { const char *e = getenv("SSBU_RB_FIBER_SCALE"); fight_scale_want = !(e && *e == '0'); }
+    if (!fight_scale_want) return busy ? 0 : 2;
+    if (waiting > FIGHT_FULL) return 8;
+    return busy ? 0 : waiting > 512 ? 8 : waiting > 128 ? 4 : 2;
+}
+u32 fiber_rb_sweep_fight(int busy) {
+    AcquireSRWLockShared(&lock);
+    u32 waiting = nhosts > fib_count ? nhosts - fib_count : 0;   /* (about: a slot has one of its own at most) */
+    ReleaseSRWLockShared(&lock);
+    u32 n = fight_share(waiting, busy);
+    if (n) n = fiber_rb_sweep_states(n);
+    if (busy) fight_now.busy += n;
     return n;
 }
 

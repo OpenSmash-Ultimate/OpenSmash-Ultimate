@@ -3708,7 +3708,7 @@ static void net_step(Cpu *c, u64 frame) {
         gen_step(key);
         if (early_send_on() == 1 && early_key && early_key + 1 == key) early_skipped++;   /* (SSBU_RB_EARLY_SEND: sent at the frame's first read) */
         else net_send(key);
-        { u32 fiber_rb_sweep_states(u32 most); if (!caught_up && !rbn_peek_mismatch()) fiber_rb_sweep_states(2); }   /* (hle_fiber.c SSBU_RB_FIBER_FIGHT: stacks no state has any more; not in a rollback's last frame, nor with one waiting) */
+        { u32 fiber_rb_sweep_fight(int busy); fiber_rb_sweep_fight(caught_up || rbn_peek_mismatch()); }   /* (hle_fiber.c SSBU_RB_FIBER_FIGHT: stacks no state has any more; busy: a rollback's last frame, or one waiting) */
         net_gone_check(key, 0);
         rb_io_gate(key);   /* (SSBU_RB_IO_BARRIER: a guest thread's irreversible event let go here) */
         if (!rbn_can_run(key + 1)) {
