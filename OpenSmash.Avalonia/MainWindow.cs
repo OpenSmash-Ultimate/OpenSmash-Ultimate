@@ -54,6 +54,8 @@ public sealed partial class MainWindow : Window
             else if(Surface.IsInstalling){e.Cancel=true;Surface.Confirm("Stop the build?","Nothing that finished is lost. The next start goes on from where it stopped.",()=>{_closeAfterInstall=true;StopInstall();},"Stop","Keep going");}
             else if(_hdrCancel!=null){e.Cancel=true;Surface.Confirm("Stop and close?","HDR isn't ready yet. What it already downloaded is kept for next time.",()=>{if(_hdrCancel==null){Close();return;}_closeAfterHdr=true;HdrStop();},"Stop","Keep going");}
             else if(_pythonStop is { } python)python.Cancel();
+            else if(_closeAfterBuild&&_buildStop==null){}   // (the game's build was stopped: BuildStoppableDone)
+            else if(_buildStop!=null){e.Cancel=true;Surface.Confirm("Stop the build?","Nothing that finished is lost. The next start goes on from where it stopped.",StopBuildAndClose,"Stop","Keep going");}
             else if(Surface.OperationRunning&&_closingAnyway){}   // (the mod's install was stopped and cleared away: below)
             else if(Surface.OperationRunning&&_modStop!=null){e.Cancel=true;Surface.Confirm("Not done yet","Closing now stops this. What is half done is cleared away, and your other mods stay as they are.",()=>_=CloseAnyway(),"Close anyway","Wait");}
             else if(Surface.OperationRunning){e.Cancel=true;Surface.Alert("Not done yet","Wait until this is done, then close the launcher.");}
@@ -390,6 +392,12 @@ public sealed partial class MainWindow : Window
     // that leaves, here and, where something was still held, at the next start before the mods are read.
     // The Downloads page stops one the same way, and the launcher stays open.
     CancellationTokenSource? _modStop;bool _closingAnyway,_modStopped;
+    // The game being built again, after an update or for its plugins, takes minutes: closing the launcher stops it, asked first. What is
+    // waiting to be built stays written down, so the next start asks for it again and goes on.
+    CancellationTokenSource? _buildStop;bool _closeAfterBuild;
+    CancellationToken BuildStoppable(){_buildStop=new();return _buildStop.Token;}
+    void StopBuildAndClose(){_closeAfterBuild=true;if(_buildStop is not{} stop){Close();return;}Surface.SetOperationLabel("Stopping");_=stop.CancelAsync();}
+    void BuildStoppableDone(){_buildStop?.Dispose();_buildStop=null;if(_closeAfterBuild&&!_closed)Close();}
     CancellationToken ModStoppable(string name="")
     {
         // (what an earlier one left has to go first: a new note would take it for mods that were there before)
@@ -453,7 +461,7 @@ public sealed partial class MainWindow : Window
         if(installs)Surface.ModBegins(new("","",char.ToUpper(title[0])+title[1..]));   // (the Downloads page shows it too)
         try
         {
-        var stop=command is "install" or "add" or "update"?ModStoppable():default;
+        var stop=command is "install" or "add" or "update"?ModStoppable():command=="build"?BuildStoppable():default;
         var result=ModResult(await Python("os_mods.py",new[]{command}.Concat(names??[]).ToArray(),line=>{if(command is "install" or "update")ModProgress(line,title);if(line.StartsWith("LOG "))Dispatcher.UIThread.Post(()=>{if(command=="fetch")Surface.PluginActivity(true,line[4..]);if(pluginJob&&Surface.OperationRunning)Surface.PluginBuildActivity(true,line[4..]);});},stop));   // (ModLists.cs)
         if(command=="enable"&&names!=null)new ModChanges(RequireProject()).Remember(names);
         if(command is "install" or "add" or "update"&&result.TryGetProperty("names",out var added))
@@ -469,7 +477,7 @@ public sealed partial class MainWindow : Window
             try{await RefreshMods();}catch(Exception e) when(e is IOException or InvalidOperationException or JsonException){}
             throw;
         }
-        finally{ModStoppableDone();if(installs)Surface.ModEnds(outcome,ok);if(pluginJob)Surface.PluginBuildActivity(false);if(!_closingAnyway)Surface.OperationRunning=false;Surface.InvalidateVisual();LookAtModQueue(NextMod);}
+        finally{ModStoppableDone();if(installs)Surface.ModEnds(outcome,ok);if(pluginJob)Surface.PluginBuildActivity(false);if(!_closingAnyway)Surface.OperationRunning=false;Surface.InvalidateVisual();if(command=="build")BuildStoppableDone();LookAtModQueue(NextMod);}
     }
     /// <summary>the player stopped it: nothing went wrong</summary>
     sealed class ModStoppedException:Exception;

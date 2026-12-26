@@ -35,6 +35,9 @@ if cmd in ('install','update'):
  name='mod-'+id;(root/'mods'/name).mkdir(exist_ok=True)
  state=json.loads(index.read_text());state['mods'][name]={'id':id,'file':sys.argv[3] if len(sys.argv)>3 else '1'};index.write_text(json.dumps(state))
  print('LOG percent 100');print('RESULT '+json.dumps({'ok':True,'names':[name]}));sys.exit()
+if cmd=='build' and (root/'slow-build').exists():
+ print('LOG compiling',flush=True)
+ time.sleep(30)
 print('RESULT '+json.dumps({'ok':True}))
 """;
 
@@ -144,5 +147,25 @@ print('RESULT '+json.dumps({'ok':True}))
             Check(s.ModQueue.Count == 0 && !Directory.Exists(Path.Combine(root, "mods", ".new-mod")) && !StoppedModJob.Left(root) && !Calls().Contains("install 7"), "downloads: Close anyway drops the queue and leaves nothing half done");
         }
         finally { window.Close(); }
+        ClosingDuringABuild(root);
+    }
+
+    /// <summary>The game being built again for its plugins, or after an update, takes minutes: the launcher can be closed, asked first, and what it ran ends.</summary>
+    static void ClosingDuringABuild(string root)
+    {
+        File.WriteAllText(Path.Combine(root, "slow-build"), "");
+        var window = new MainWindow([], root, enableBackgroundActions: false); bool closed = false; window.Closed += (_, _) => closed = true;
+        try
+        {
+            window.Show(); var s = window.Surface;
+            void Until(Func<bool> done, string what) { var clock = Stopwatch.StartNew(); while (!done()) { if (clock.Elapsed.TotalSeconds > 20) throw new Exception("FAIL not in time: " + what); Dispatcher.UIThread.RunJobs(); Thread.Sleep(10); } }
+            var build = (Task)typeof(MainWindow).GetMethod("ModCommand", Any)!.Invoke(window, ["build", null, true, null])!;
+            Until(() => File.ReadAllLines(Path.Combine(root, "calls.txt")).Contains("build"), "the build");
+            window.Close(); Check(!closed && s.HasPrompt, "a build of the game: closing asks first");
+            s.Activate("modal:no"); Check(!closed && !s.HasPrompt && !build.IsCompleted, "a build of the game: Keep going lets it go on");
+            var clock = Stopwatch.StartNew(); window.Close(); s.Activate("modal:yes"); Until(() => closed, "closing during a build");
+            Until(() => build.IsCompleted, "the build's end"); Check(build.IsCanceled && clock.Elapsed.TotalSeconds < 15, "a build of the game: Stop ends it and closes the launcher");
+        }
+        finally { File.Delete(Path.Combine(root, "slow-build")); if (!closed) window.Close(); }
     }
 }
