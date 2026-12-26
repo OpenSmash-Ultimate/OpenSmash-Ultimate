@@ -232,6 +232,7 @@ static void fight_write(void) {
     CreateDirectoryA("reports", NULL);
     FILE *f = lines_n < 200 ? fopen("reports\\perf_fights.jsonl", "a") : NULL;
 #else
+    CreateDirectoryA("reports", NULL);
     FILE *f = lines_n < 200 ? fopen("reports/perf_fights.jsonl", "a") : NULL;
 #endif
     if (f) { lines_n++; fight_line(f, &done, !done.end_quit); }
@@ -372,6 +373,7 @@ void perf_session_write(int clean) {
     CreateDirectoryA("reports", NULL);
     const char *tmp = "reports\\perf_session.tmp", *path = "reports\\perf_session.json";
 #else
+    CreateDirectoryA("reports", NULL);
     const char *tmp = "reports/perf_session.tmp", *path = "reports/perf_session.json";
 #endif
     FILE *f = fopen(tmp, "w");
