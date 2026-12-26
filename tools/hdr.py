@@ -205,6 +205,8 @@ def ssl_context():
         import certifi   # (python.org's Python has no certificates of its own until it is told)
         return ssl.create_default_context(cafile=certifi.where())
     except ImportError:
+        import certs
+        certs.use_system()
         return ssl.create_default_context()
 
 

@@ -42,7 +42,6 @@ import plistlib
 import re
 import shlex
 import shutil
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -304,16 +303,9 @@ def ssl_certificates(dry=False):
     """Python's downloads (GitHub's API, the update, SDL3) check each server's certificate against a
     list of trusted ones; a Python that has no such list of its own (some do not read macOS's) gets
     macOS's, exported into deps/ (a dry run: the temporary folder) for this run and the build's."""
-    paths = ssl.get_default_verify_paths()
-    if os.environ.get("SSL_CERT_FILE") or (paths.cafile and os.path.isfile(paths.cafile)) or (
-            paths.capath and os.path.isdir(paths.capath) and os.listdir(paths.capath)):
-        return
-    r = subprocess.run(["security", "find-certificate", "-a", "-p", "/System/Library/Keychains/SystemRootCertificates.keychain"],
-                       capture_output=True, text=True)
-    if r.returncode == 0 and "BEGIN CERTIFICATE" in r.stdout:
-        pem = os.path.join(tempfile.gettempdir() if dry else DEPS, "macos-root-certificates.pem")
-        il.write_atomic(pem, r.stdout.encode())
-        os.environ["SSL_CERT_FILE"] = pem
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import certs
+    certs.use_system(os.path.join(tempfile.gettempdir(), "macos-root-certificates.pem") if dry else certs.PEM)
 
 
 def typed_path(text):

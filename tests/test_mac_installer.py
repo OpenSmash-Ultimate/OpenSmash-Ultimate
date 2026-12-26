@@ -365,7 +365,7 @@ class CertificateTests(unittest.TestCase):
         import ssl
         nowhere = ssl.DefaultVerifyPaths('/no/cert.pem', '/no/certs', 'SSL_CERT_FILE', '/no/cert.pem', 'SSL_CERT_DIR', '/no/certs')
         env = {k: v for k, v in os.environ.items() if k != 'SSL_CERT_FILE'}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(im.ssl, 'get_default_verify_paths', lambda: nowhere):
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(ssl, 'get_default_verify_paths', lambda: nowhere):
             im.ssl_certificates(dry=True)
             pem = os.environ.get('SSL_CERT_FILE')
         self.assertEqual(pem, os.path.join(tempfile.gettempdir(), 'macos-root-certificates.pem'))   # (a dry run: not deps/)

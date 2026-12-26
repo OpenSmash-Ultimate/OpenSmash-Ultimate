@@ -519,6 +519,8 @@ def install(tree, archive, name=None, meta=None):
 
 
 def gamebanana_get(path):
+    import certs
+    certs.use_system()
     ctx = ssl.create_default_context()
     try:
         import certifi   # (python.org's Python has no certificates of its own until it is told)

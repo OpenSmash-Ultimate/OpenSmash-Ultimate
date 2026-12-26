@@ -234,6 +234,8 @@ def download(url, progress, log):
     req = urllib.request.Request(url, headers={"User-Agent": "OpenSmash mod manager"})
     tmp = tempfile.mkdtemp(prefix="opensmash-dl-")
     try:
+        import certs
+        certs.use_system()
         ctx = ssl.create_default_context()
         try:
             import certifi   # (python.org's Python has no certificates of its own until it is told)

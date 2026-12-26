@@ -128,6 +128,8 @@ def write_menu_file(tree, member, data):
 
 
 def download(url, timeout=120):
+    import certs
+    certs.use_system()
     req = urllib.request.Request(url, headers={"User-Agent": "OpenSmash"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
