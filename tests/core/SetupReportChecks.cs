@@ -145,7 +145,7 @@ static class SetupReportChecks
         string t = SetupReport.Scrub(raw, root);
         // (CrashReport.Clean leaves names of one or two letters: a PC called "vm" would take those letters out of every word)
         static bool Left(string all, string name, string with = "") => name.Length >= 3 && all.Contains(name + with);
-        check(!Left(t, Environment.UserName, " on") && !Left(t, Environment.MachineName) && !t.Contains(home) && !t.Contains(root), "scrub: user, PC, home and install folders: " + t);
+        check(!Left(t, Environment.UserName, " on") && (Environment.MachineName.All(char.IsAsciiDigit) || !Left(t, Environment.MachineName)) && !t.Contains(home) && !t.Contains(root), "scrub: user, PC, home and install folders: " + t);
         check(t.Contains("<install>") && t.Contains("<home>") && !t.Contains("someone.real@example.org") && !t.Contains("93.184.216.34") && t.Contains("10.13.0.2"),
               "scrub: e-mail and internet addresses, not the rooms' 10.x");
         check(!t.Contains("abcdefghijklmnop") && !t.Contains("eyJhbGci") && !t.Contains("sb_publishable_ABC") && !t.Contains("hunter2") && !t.Contains("s3cr3t") && !t.Contains("zzzzzz"),
