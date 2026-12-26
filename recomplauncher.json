@@ -143,7 +143,7 @@
       },
       "minimum": {
         "os": "64-bit Windows 10 or 11",
-        "cpu": "SSE4.2 works but is slower"
+        "cpu": "A processor with SSE4.2 (works, but slower)"
       },
       "recommended": {
         "cpu": "A processor with AVX2",
