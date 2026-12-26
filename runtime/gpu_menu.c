@@ -4985,12 +4985,13 @@ void menu_draw(float w, float h)
     }
     else if (capture_key >= 0)
     {
-        float bw = 900 * s, bh = 200 * s, bx = (w - bw) / 2, by = (h - bh) / 2;
+        static const char *const KEYS = "a letter, digit, arrow, Enter, Space, Shift, Ctrl, Alt, Tab or the number pad";
+        float want = text_w(KEYS, 26 * s) + 72 * s, bw = want > 900 * s ? want : 900 * s, bh = 200 * s, bx = (w - bw) / 2, by = (h - bh) / 2; /* (as wide as its longest line) */
         modal_box(w, h, bx, by, bw, bh, s);
         char t[480];
         snprintf(t, sizeof t, ui_text("Press the key for %s"), pad_key_label(capture_key));
         ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, t);
-        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, ui_text("a letter, digit, arrow, Enter, Space, Shift, Ctrl, Alt, Tab or the number pad"));
+        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, ui_text(KEYS));
         ULONGLONG now = GetTickCount64();
         snprintf(t, sizeof t, ui_text("Esc: cancel   (%d s)"), capture_until > now ? (int)((capture_until - now + 999) / 1000) : 0);
         ovl_text(bx + 36 * s, by + 140 * s, 26 * s, AMBER, t);
