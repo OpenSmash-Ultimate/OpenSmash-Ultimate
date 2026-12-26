@@ -41,6 +41,7 @@
     <EmbeddedResource Include="Assets/MarketplaceHtml.html" LogicalName="MarketplaceHtml.html" />
     <EmbeddedResource Include="Layout/linux/askpass.sh" LogicalName="layout.linux.askpass.sh" />
     <EmbeddedResource Include="Layout/linux/install.sh" LogicalName="layout.linux.install.sh" />
+    <EmbeddedResource Include="Layout/linux/sources.sh" LogicalName="layout.linux.sources.sh" />
     <EmbeddedResource Include="Layout/mac/install.sh" LogicalName="layout.mac.install.sh" />
     <EmbeddedResource Include="Layout/linux/play.sh" LogicalName="layout.linux.play.sh" />
     <EmbeddedResource Include="Layout/mac/play.sh" LogicalName="layout.mac.play.sh" />

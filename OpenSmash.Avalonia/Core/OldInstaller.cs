@@ -34,4 +34,18 @@ public static class OldInstaller
         }
         catch (Exception error) when (TakesUpdateOnly(text)) { Updater.Log(project.Root, "update: the old installer kept (" + error.Message + ")"); }
     }
+
+    /// <summary>(Linux) whether tools/linux/install_linux.py reads OPENSMASH_UPDATE_COMMIT (0.5.6 on)</summary>
+    public static bool TakesCommit(string text) => text.Contains("OPENSMASH_UPDATE_COMMIT", StringComparison.Ordinal);
+
+    /// <summary>(Linux) what brings the folder to commit before its own installer runs, when that one is too old to be told which
+    /// (Layout/linux/sources.sh); null where there is nothing to do.</summary>
+    public static Command? SourcesFirst(Project project, string commit)
+    {
+        string script = project.PathIn("tools", "linux", "install_linux.py");
+        if (project.Platform != DesktopPlatform.Linux || !File.Exists(script) || Directory.Exists(project.PathIn(".git")) || File.Exists(project.PathIn(".git"))
+            || Updater.InstalledCommit(project.Root) is not { } have || have == commit || TakesCommit(File.ReadAllText(script))) return null;
+        using var text = new StreamReader(typeof(OldInstaller).Assembly.GetManifestResourceStream("layout.linux.sources.sh")!);
+        return new("/bin/bash", ["-c", text.ReadToEnd(), "opensmash", commit], project.Root);
+    }
 }

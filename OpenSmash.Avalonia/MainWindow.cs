@@ -325,7 +325,15 @@ public sealed partial class MainWindow : Window
         try
         {
             var environment=await WithReleaseTag(p,Commands.GuiEnvironment(p,options.Shortcuts,options.Firewall,shadersNext:true),firstBuild:!p.IsBuilt);
-            exit=await ProcessRunner.Run(Commands.Install(p,options),line=>{_beta?.Line(line);Dispatcher.UIThread.Post(()=>Surface.ReceiveInstallLine(line));},_installerCancel.Token,
+            void Line(string line){_beta?.Line(line);Dispatcher.UIThread.Post(()=>Surface.ReceiveInstallLine(line));}
+            int ready=0;
+            if(await OwnSources(p,options.Updates) is {} commit)
+            {
+                environment=new Dictionary<string,string>(environment){["OPENSMASH_UPDATE_COMMIT"]=commit};
+                if(OldInstaller.SourcesFirst(p,commit) is {} first)
+                    ready=await ProcessRunner.Run(first,Line,_installerCancel.Token,logPath:p.PathIn("build","logs","sources_first.log"),environment:environment,started:alone.Runs);
+            }
+            exit=ready!=0?ready:await ProcessRunner.Run(Commands.Install(p,options),Line,_installerCancel.Token,
                 logPath:p.PathIn("build","logs","installer_window.log"),inputReady:writer=>_installerInput=writer,
                 environment:environment,started:alone.Runs);
             // (the shaders after it, with the bar at the bottom and Play shut until they are done: MainWindow.ShaderGate.cs)

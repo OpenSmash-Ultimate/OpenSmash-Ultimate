@@ -172,6 +172,8 @@ static class OddFilesChecks
         }
         finally { a.Window.Close(); b.Window.Close(); }
 
+        if (OperatingSystem.IsLinux()) OlderFolder(root, script, Open);
+
         // ended hard (the system's own kill), at the first step and in the middle of a quiet one; opened again it goes on
         File.WriteAllText(Path.Combine(root, "keep.txt"), "mine");
         foreach (string step in new[] { "[1/2] Check this PC", "[2/2] Build the game" })
@@ -188,6 +190,43 @@ static class OddFilesChecks
                 File.WriteAllText(script, "echo done\n"); var next = (Task)Do(again.Window, "Install")!; Until(() => next.IsCompleted, "the resumed build"); Check(!Alive(left) && File.Exists(Path.Combine(root, "keep.txt")), "Resume ends the one that was left, and nothing of the player's is touched");
             }
             finally { again.Window.Close(); }
+        }
+    }
+    // (0.6.4-rc.5 on a folder of November: the set-up took v0.6.3's files and installer) a test version's launcher brings an older
+    // folder to its own release's files before that folder's installer runs, and tells the installer which they are; Resume too.
+    static void OlderFolder(string root, string script, Func<SetupChecks.Page> open)
+    {
+        string older = new('d', 40), mine = new('5', 40), said = Path.Combine(root, "said.txt"), version = Path.Combine(root, "tools", "source_version.txt"), python = Path.Combine(root, "tools", "linux", "install_linux.py");
+        // (as those installers were: the main branch, and an update step of their own)
+        string installer = "import os\nROOT = os.getcwd()\nREPO_API = 'http://127.0.0.1:9/repos/a/b'\nclass Stop(Exception): pass\n"
+            + "def api(url): return None, (False, '')\ndef local_commit(): return open('tools/source_version.txt').read().split()[0]\n"
+            + "def write_atomic(path, data): open(path, 'wb').write(data)\n"
+            + "def update_from_zip(old, new, date):\n    if os.path.exists('offline'): raise Stop('no download')\n    write_atomic(os.path.join(ROOT, 'tools', 'linux', 'install_linux.py'), b'# OPENSMASH_UPDATE_' b'COMMIT')\n"
+            + "    write_atomic(os.path.join(ROOT, 'tools', 'source_version.txt'), (new + ' ' + date).encode())\n";
+        using var listener = new System.Net.HttpListener(); var free = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); free.Start(); int port = ((System.Net.IPEndPoint)free.LocalEndpoint).Port; free.Stop();
+        string at = $"http://127.0.0.1:{port}"; listener.Prefixes.Add(at + "/"); listener.Start();
+        _ = Task.Run(async () => { while (true) { try { var c = await listener.GetContextAsync(); bool own = c.Request.Url!.AbsolutePath.EndsWith("/v0.6.4-rc.2/" + OpenSmash.Core.Releases.ManifestName);
+            byte[] body = System.Text.Encoding.UTF8.GetBytes(own ? "{\"schema\":1,\"version\":\"0.6.4-rc.2\",\"commit\":\"" + mine + "\"}" : "{}"); c.Response.StatusCode = own ? 200 : 404; c.Response.OutputStream.Write(body); c.Response.Close(); } catch (Exception) { return; } } });
+        var before = new[] { "OPENSMASH_GITHUB_API", "OPENSMASH_GITHUB_WEB", "OPENSMASH_UPDATE", "OPENSMASH_UPDATE_CHANNEL" }.ToDictionary(v => v, Environment.GetEnvironmentVariable);
+        var page = open();
+        try
+        {
+            foreach (string v in before.Keys) Environment.SetEnvironmentVariable(v, v.Contains("GITHUB") ? at : null);
+            OpenSmash.Core.Updater.TestCurrent = OpenSmash.Core.SemVer.Parse("0.6.4-rc.2");
+            typeof(MainWindow).GetField("_backgroundActions", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(page.Window, true);
+            File.WriteAllText(script, "echo \"$OPENSMASH_UPDATE_COMMIT $(cut -c1-40 tools/source_version.txt)\" >> said.txt\n");
+            void Build() { var run = (Task)Do(page.Window, "Install")!; Until(() => run.IsCompleted, "the set-up of an older folder"); page.Step(); }
+            File.WriteAllText(version, older + " 2026-11-12\n"); File.WriteAllText(python, installer); File.WriteAllText(Path.Combine(root, "offline"), "");
+            Build(); Check(!File.Exists(said) && File.ReadAllText(version).StartsWith(older), "an older folder whose files cannot be had is not built as it is");
+            File.Delete(Path.Combine(root, "offline"));
+            Build(); Check(File.ReadAllLines(said).SequenceEqual([mine + " " + mine]), "Resume: this launcher's own files are there before the set-up runs");
+            Build(); Check(File.ReadAllLines(said).Length == 2 && File.ReadAllLines(said)[1] == mine + " " + mine, "and stay with the next one");
+        }
+        finally
+        {
+            typeof(MainWindow).GetField("_backgroundActions", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(page.Window, false);
+            page.Window.Close(); OpenSmash.Core.Updater.TestCurrent = null; foreach (var (v, was) in before) Environment.SetEnvironmentVariable(v, was);
+            File.Delete(version); File.Delete(python); File.Delete(said); listener.Stop();
         }
     }
     static bool Alive(int id) { try { using var p = Process.GetProcessById(id); return !p.HasExited; } catch (ArgumentException) { return false; } }

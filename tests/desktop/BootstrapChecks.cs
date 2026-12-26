@@ -62,6 +62,27 @@ static class BootstrapChecks
             check((await Told("0.6.4-rc.2",old,false)).Item2=="","a folder with a built game is never moved by that: its update asks");
             check(await Told("0.6.3",old,true)==("v0.6.3",""),"0.6.3's own folder: its release is named");
             check(await Told("0.6.3",new string('7',40),true)==("",""),"0.6.3 in a folder of other files: no release named");
+            // (Linux: what the set-up is told of this launcher's own version, Updater.OwnSourcesAsync)
+            async Task<string> Own(string v,string files,string? says=null)
+            {
+                Updater.TestCurrent=SemVer.Parse(v);File.WriteAllText(Path.Combine(dir,"tools","source_version.txt"),files+" 2026-12-23\n");
+                string file=Path.Combine(dir,"tools","release_version.txt");if(says==null)File.Delete(file);else File.WriteAllText(file,says+"\n");
+                try{return await Updater.OwnSourcesAsync(dir)??"";}catch(InvalidOperationException e){return e.Message;}
+            }
+            string november=new('d',40);
+            check(await Own("0.6.4-rc.2",november)==rc&&await Own("0.6.4-rc.2",old)==rc,"rc.2's launcher in an older folder: its own files, not the latest stable ones");
+            check(await Own("0.6.4-rc.2",rc,"0.6.4")==rc,"in its own folder: they stay");
+            check(await Own("0.6.3",november)=="","a final version's launcher: as before");
+            check(await Own("0.6.4-rc.9",old)=="","one that is not published: as before");
+            published["0.6.4-rc.3"]=rc3;check(await Own("0.6.4-rc.2",rc3,"0.6.4")==""&&await Own("0.6.4-rc.2",rc,"0.6.4")==rc&&await Own("0.6.4-rc.2",november)==rc,"rc.3 out too: its folder is not taken back, rc.2's stays rc.2's");published.Remove("0.6.4-rc.3");
+            api=web=false;check(await Own("0.6.4-rc.2",rc,"0.6.4")=="","GitHub not answering: this version's own folder goes on");
+            check((got=await Own("0.6.4-rc.2",november)).Contains("GitHub did not answer"),"an older one is not built as it is ("+got+")");api=web=true;
+            Directory.CreateDirectory(Path.Combine(dir,"runtime"));File.WriteAllText(Path.Combine(dir,"tools","os_mods.py"),"");var linux=new Project(dir,DesktopPlatform.Linux);string installer=Path.Combine(dir,"tools","linux","install_linux.py");Directory.CreateDirectory(Path.GetDirectoryName(installer)!);
+            await Own("0.6.4-rc.2",november);check(OldInstaller.SourcesFirst(linux,rc)==null,"a folder without the Linux installer: nothing to run");
+            File.WriteAllText(installer,"BRANCH = 'main'");
+            check(OldInstaller.SourcesFirst(linux,rc) is {Executable:"/bin/bash"} first1&&first1.Arguments[^1]==rc&&first1.Arguments[1].Contains("update_from_zip"),"an installer that cannot be told the commit: the launcher brings the files first");
+            check(OldInstaller.SourcesFirst(new Project(dir,DesktopPlatform.Windows),rc)==null&&OldInstaller.SourcesFirst(new Project(dir,DesktopPlatform.MacOS),rc)==null&&OldInstaller.SourcesFirst(linux,november)==null,"only on Linux, and only for another commit");
+            File.WriteAllText(installer,"commit = env.get(\"OPENSMASH_UPDATE_COMMIT\")");check(OldInstaller.SourcesFirst(linux,rc)==null,"one that can be told does it itself");Directory.Delete(Path.GetDirectoryName(installer)!,true);
             none="0.6.4-rc.2";check((got=await Fetch("0.6.4-rc.2")).Contains("does not say how to check"),"a release without a checksum for its files: nothing is downloaded ("+got+")");none="";
             api=false;check(await Told("0.6.4-rc.2",rc,true)==("v0.6.4-rc.2",""),"the API at its limit: rc.2's own runtime all the same");
             web=false;got=await Fetch("0.6.4-rc.2");check(got.Contains("GitHub answered with an error"),"GitHub not answering: a message, nothing older ("+got+")");

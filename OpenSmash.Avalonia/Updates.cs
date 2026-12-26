@@ -238,6 +238,7 @@ public sealed partial class MainWindow
             if(_releaseCommit!=null)command=command with {Environment=new Dictionary<string,string>{["OPENSMASH_UPDATE_COMMIT"]=_releaseCommit}};
             if(p.Platform==DesktopPlatform.Windows)
                 await OldInstaller.Refresh(p,()=>Http.GetByteArrayAsync(GitHubBase("OPENSMASH_GITHUB_RAW","https://raw.githubusercontent.com")+"/"+(_releaseCommit??"main")+"/tools/install_opensmash.ps1"));
+            if(_releaseCommit!=null&&OldInstaller.SourcesFirst(p,_releaseCommit) is {} first)await RunUpdateStep(first,"sources_first.log");   // (Linux)
             await RunUpdateStep(command,"source_update.log");
             ProjectLayout.Normalize(p.Root);
             string after=await LocalSourceCommit();
