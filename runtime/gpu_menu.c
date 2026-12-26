@@ -139,7 +139,7 @@ static void private_play_notices(void)
     int kind = net_private_play();
     if (!kind)
         return;
-    char why[480];
+    char why[480], old_why[300];   /* (net_too_old empties its own when this game is not the old one) */
     int state = net_join_state(why, sizeof why);
     if (kind == 1)
     {
@@ -166,7 +166,7 @@ static void private_play_notices(void)
         said = 0;
         old = 0;
     }
-    else if (state == NET_JOIN_REFUSED && (old || net_too_old(why, sizeof why)))
+    else if (state == NET_JOIN_REFUSED && (old || net_too_old(old_why, sizeof old_why)))
     { /* (once, as only an update helps; not over a fight on this PC that goes on meanwhile: after it) */
         if (!old && !(game_fight_on() && !game_fight_stale()))
             old = menu_too_old();
