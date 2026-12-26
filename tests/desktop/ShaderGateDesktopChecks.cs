@@ -74,7 +74,7 @@ static class ShaderGateDesktopChecks
             Call("AskShaders");Until(()=>Gate().Now==ShaderGate.Phase.Failed,"a failure is seen");
             surface.CancelChangePrompt();if(surface.HasPrompt)surface.Activate("modal:no");
             surface.Activate("play:vanilla");Is(!Gate().Open&&asked.SequenceEqual(["shaders:why"]),"a card says why instead");asked.Clear();
-            capture("launcher-play-shaders-failed");
+            surface.Navigate("play");capture("launcher-play-shaders-failed");Is((string)Field(surface,"_helpShown")! =="The shaders could not be prepared.","the Play page says it before a panel is opened");
             Call("ShowShaderFailure");capture("launcher-shaders-failed");
             surface.Activate("modal:mid");Is(!Gate().Open&&Call("WithShaderWord",[null])==null,"no PLAY ANYWAY after the first failure");
             Call("ShowShaderFailure");surface.Activate("modal:yes");

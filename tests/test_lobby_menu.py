@@ -546,7 +546,7 @@ class Pages(MenuTest):
         self.assertIn('renderer = vulkan', (m.dir / 'display.ini').read_text())
         m.key('RIGHT')
         self.assertEqual(m.row('Renderer')['value'], own)
-        self.assertIn(f'renderer = {saved}', (m.dir / 'display.ini').read_text())
+        self.assertIn('renderer = auto', (m.dir / 'display.ini').read_text())
         m.key('LEFT')
         self.assertEqual(m.row('Renderer')['value'], 'Vulkan')
 
