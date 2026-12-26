@@ -5,6 +5,8 @@
  *   configtest paths              the folder made (the first time), then each file's path
  *   configtest load               controllers.ini read as the game reads it (written when missing),
  *                                 then what it says (as dump)
+ *   configtest start              pad_start as the game calls it (SSBU_VK_WARM_ONLY=1: no controller opened), then what it left unset
+ *                                 and whether the menu's reading of the file again changes anything
  *   configtest dump <file>        a controllers.ini as the game reads it: every setting it ends up with
  *   configtest convert <from> <to>  an ssbu-recomp controllers.ini rewritten in this port's terms
  *   configtest set <file> <section|-> <key> <value|->   one change as the settings menu makes it
@@ -79,6 +81,18 @@ static void dump(void) {
 
 int main(int argc, char **argv) {
     const char *what = argc > 1 ? argv[1] : "";
+    if (!strcmp(what, "start")) {   /* (before config_defaults below: start_once has to do that itself) */
+        static unsigned char first[sizeof cfg];
+        pad_start();
+        memcpy(first, &cfg, sizeof cfg);
+        const DevCfg *d = &cfg.def;
+        printf("deadzone=%d outer=%d deadzone_r=%d outer_r=%d invert=%d stick_taunts=%d dpad_moves=%d\n", d->deadzone, d->outer, d->deadzone_r, d->outer_r,
+               d->invert, d->stick_taunts, d->dpad_moves);
+        config_defaults();
+        config_load();
+        printf("read again: %s\n", memcmp(first, &cfg, sizeof cfg) ? "different" : "the same");
+        return 0;
+    }
     config_defaults();
     if (!strcmp(what, "paths")) {
         static const char *const NAMES[CONFIG_FILES] = {"display", "controllers", "launcher", "online_server", "online_name", "online_direct",
@@ -103,7 +117,7 @@ int main(int argc, char **argv) {
     if (!strcmp(what, "convert") && argc == 4) return pad_ini_convert(argv[2], argv[3]) ? 0 : 2;
     if (!strcmp(what, "set") && argc == 6)
         return settings_ini_set(argv[2], strcmp(argv[3], "-") ? argv[3] : NULL, argv[4], strcmp(argv[5], "-") ? argv[5] : NULL) ? 0 : 2;
-    fprintf(stderr, "usage: configtest paths | load | dump <file> | convert <from> <to> | set <file> <section|-> <key> <value|->\n");
+    fprintf(stderr, "usage: configtest paths | load | start | dump <file> | convert <from> <to> | set <file> <section|-> <key> <value|->\n");
     return 3;
 }
 

@@ -2058,6 +2058,7 @@ static DWORD WINAPI input_thread(LPVOID unused) {
 
 static BOOL CALLBACK start_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
+    config_defaults();   /* (as config_reload: a setting the file lacks is unset, -1, also one added after cfg's own start values were written) */
     config_load();
     /* (#665) SSBU_VK_WARM_ONLY=1, tools/shader_aot.py's windowless start that only fills the driver's pipeline cache: no
      * controller is opened. A GameCube adapter over WinUSB is one process's at a time, so the player's game found it

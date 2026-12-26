@@ -76,7 +76,6 @@ SR_PADS = '\r\n'.join([
 SR_PADS_READ = f'''keyboard_player=2 background=1 rumble=1
 player 2 = {GUID}
 player 3 = none
-movement = full
 [device default] layout=0 style=1 deadzone=15 rumble=50 trigger_threshold=40
 [device {GUID}] layout=1 style=-1 deadzone=20 rumble=0 trigger_threshold=-1
   A = south
@@ -164,8 +163,8 @@ class ConfigTestCase(unittest.TestCase):
         self.top = Path(t.name) / 'Win Smash'
         self.top.mkdir()
 
-    def run_test(self, *args, ok=True):
-        env = {k: v for k, v in os.environ.items() if not k.startswith('SSBU_')}
+    def run_test(self, *args, ok=True, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('SSBU_')} | extra
         r = subprocess.run([self.exe, *args], cwd=self.top, capture_output=True, text=True, env=env, timeout=60)
         if ok:
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -449,6 +448,19 @@ class ControllersTests(ConfigTestCase):
         self.assertNotIn('key L =', self.dump(self.top / 'c2.ini'))
         self.run_test('set', str(self.top / 'c2.ini'), 'keyboard', 'A', 'Space')   # (the menu's new key)
         self.assertIn('key A = Space\n', self.dump(self.top / 'c2.ini'))
+
+    def test_first_start(self):
+        """pad_start itself, not only the parser: what the file does not say is unset (-1) from the first start on, the right
+        stick's own outer zone too, and reading the file again (the settings menu) changes nothing."""
+        unset = 'deadzone_r=-1 outer_r=-1 invert=-1 stick_taunts=-1 dpad_moves=-1\nread again: the same\n'
+        self.top.joinpath('config').mkdir()
+        file = self.top / 'config' / 'controllers.ini'
+        for text, left in ((b'[general]\nrumble = 1\n', 'deadzone=-1 outer=-1 '), (b'[device default]\ndeadzone = 5\n', 'deadzone=5 outer=-1 ')):
+            with self.subTest(text=text):
+                write(file, text)
+                self.assertEqual(self.run_test('start', SSBU_VK_WARM_ONLY='1').stdout, left + unset)
+        write(file, b'[device default]\nouter_zone_right = 80\n')
+        self.assertIn('deadzone_r=-1 outer_r=80 ', self.run_test('start', SSBU_VK_WARM_ONLY='1').stdout)
 
     def test_leverless_keys(self):
         """[leverless]: the keys of movement = leverless, apart from [keyboard]'s, whichever is in use."""
