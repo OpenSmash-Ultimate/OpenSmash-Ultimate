@@ -141,6 +141,12 @@ class GitHub(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
 
+# WebView2 takes no WEBVIEW2_* variable from a process with administrator rights, by design since its version 150
+# (MicrosoftEdge/WebView2Feedback issue 5640). GitHub's machines run with them. On your own PC run this test without them:
+# the earlier launcher's mod browser otherwise writes into your own %LOCALAPPDATA%\OpenSmash\WebView2.
+ELEVATED = WINDOWS and bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
 @unittest.skipUnless(WINDOWS and NEW.is_file() and OLD.is_file(), 'needs Windows and both published launchers')
 class OldInstallTests(unittest.TestCase):
     def setUp(self):
@@ -153,7 +159,7 @@ class OldInstallTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.base = f'http://127.0.0.1:{self.server.server_port}'
         self.env = dict(os.environ, OPENSMASH_SETTINGS_DIR=str(self.dir / 'settings'), OPENSMASH_SETUP_REPORTS='0',
-                        WEBVIEW2_USER_DATA_FOLDER=str(self.dir / 'webview'),   # (else the launchers' pages write into this PC's own)
+                        WEBVIEW2_USER_DATA_FOLDER=str(self.dir / 'webview'),   # (else the launchers' pages write into this PC's own; see ELEVATED)
                         OPENSMASH_GITHUB_API=self.base + '/api', OPENSMASH_GITHUB_WEB=self.base + '/web', OPENSMASH_SUPABASE_URL=self.base,
                         SSBU_BUILD_COMMIT_CHECK='0')   # (the made-up game does not say what it was built from)
         self.started = []
@@ -280,7 +286,7 @@ class OldInstallTests(unittest.TestCase):
     def test_both_launchers_in_turn(self):
         self.install()
         self.commit(AFTER)   # (nothing to update: only what each does to the other's files)
-        self.turn('OpenSmash.exe', '1-old', lambda: self.wait('its mod browser in the made-up folder', 60, lambda: (self.dir / 'webview').is_dir()))
+        self.turn('OpenSmash.exe', '1-old', lambda: ELEVATED or self.wait('its mod browser in the made-up folder', 60, lambda: (self.dir / 'webview').is_dir()))
         self.turn('OpenSmash.Avalonia.exe', '2-new')
         self.turn('OpenSmash.exe', '3-old-again')
         self.turn('OpenSmash.Avalonia.exe', '4-new-again')
