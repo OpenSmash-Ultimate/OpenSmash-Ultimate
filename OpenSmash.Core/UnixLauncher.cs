@@ -3,7 +3,7 @@
 // (Updater.ReplaceLauncherAsync, StartUpdated, RestoreOld). There a release's launcher is an archive (tar.gz) with one program, or the
 // .app, in it. It is unpacked beside the one that runs, has to run once without a window, and only then takes its place; the one of before
 // stays beside it until the new one has shown its first page.
-//   macOS: opened with `open -n`. Linux: the new program goes on in this same process (execv), so that what waits for it - the start
+//   macOS: opened with `open -n`. Linux: the new program goes on in this same process (execve), so that what waits for it - the start
 //   script, Steam in Game Mode, a container - sees no end.
 using System;
 using System.Collections.Generic;
@@ -165,20 +165,56 @@ namespace OpenSmash.Core
             using var p = Process.Start(straight) ?? throw new IOException("the new launcher did not start");
         }
 
-        /// <summary>(Linux, at the very end of the program) the new launcher in this same process. It does not come back; when the system refuses it,
-        /// the old one is put back and goes on with the update</summary>
+        /// <summary>(Linux, at the very end of the program) the new launcher in this same process. It does not come back; when that fails, it is started
+        /// beside this one, which ends; when the system refuses it, the old one is put back and started. A player is never left with nothing open</summary>
         public static void GoOn()
         {
             if (s_next.Program == null) return;
             var (root, program) = s_next; s_next = default;
-            string[] args = [program, .. Arguments(root), null];
-            execv(program, args);
-            int error = Marshal.GetLastPInvokeError();
-            Updater.Log(root, "the new launcher did not start (error " + error + "); old one " + (RestoreOld(root, false) ? "put back" : "NOT put back"));
-            execv(program, args);
+            string why;
+            try { why = "error " + Become(program, [program, .. Arguments(root)]); }
+            catch (Exception e) { why = e.GetType().Name + ": " + e.Message; }
+            Updater.Log(root, "the new launcher could not go on in this process (" + why + "): started beside it");
+            try { Beside(program, root); return; }
+            catch (Exception e) { why = e.Message; }
+            Updater.Log(root, "the new launcher did not start (" + why + "); old one " + (RestoreOld(root, false) ? "put back" : "NOT put back"));
+            try { Beside(program, root); }
+            catch (Exception e) { Updater.Log(root, "nor did that one: " + e.Message); }
         }
-        [DllImport("libc", SetLastError = true)]
-        static extern int execv([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [In, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPUTF8Str)] string[] argv);
+        static void Beside(string program, string root)
+        {
+            var info = new ProcessStartInfo(program) { UseShellExecute = false, WorkingDirectory = root };
+            foreach (string a in Arguments(root)) info.ArgumentList.Add(a);
+            using var p = Process.Start(info) ?? throw new IOException("it did not start");
+        }
+
+        /// <summary>(tests) the C library's name and its execve's: Windows' has one that does the same</summary>
+        public static (string Library, string Execve) Native = ("libc.so.6", "execve");
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, SetLastError = true)] delegate int Execve(IntPtr path, IntPtr argv, IntPtr environment);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr Signal(int signal, IntPtr handler);
+
+        /// <summary>program in the place of this one; comes back only when the system refuses, with its error. The environment is .NET's copy, as every
+        /// program started from here gets it (WebViewStart.cs sets a variable for the web view alone)</summary>
+        static int Become(string program, string[] args)
+        {
+            IntPtr library = NativeLibrary.Load(Native.Library);
+            var execve = Marshal.GetDelegateForFunctionPointer<Execve>(NativeLibrary.GetExport(library, Native.Execve));
+            var environment = new List<string>();
+            foreach (System.Collections.DictionaryEntry v in Environment.GetEnvironmentVariables()) environment.Add(v.Key + "=" + v.Value);
+            IntPtr path = Marshal.StringToCoTaskMemUTF8(program), argv = Strings(args), envp = Strings(environment);
+            // (.NET ignores SIGPIPE, and what a program ignores the next one goes on ignoring, down to the game and the setup's scripts)
+            if (OperatingSystem.IsLinux()) Marshal.GetDelegateForFunctionPointer<Signal>(NativeLibrary.GetExport(library, "signal"))(13, IntPtr.Zero);
+            execve(path, argv, envp);
+            return Marshal.GetLastPInvokeError();
+        }
+        /// <summary>a C list of strings, ended by a null (never given back: the program ends here)</summary>
+        static IntPtr Strings(IReadOnlyList<string> texts)
+        {
+            IntPtr list = Marshal.AllocCoTaskMem((texts.Count + 1) * IntPtr.Size);
+            for (int i = 0; i < texts.Count; i++) Marshal.WriteIntPtr(list, i * IntPtr.Size, Marshal.StringToCoTaskMemUTF8(texts[i]));
+            Marshal.WriteIntPtr(list, texts.Count * IntPtr.Size, IntPtr.Zero);
+            return list;
+        }
 
         /// <summary>the launcher of before in its place again; false: there is none, or it cannot be moved</summary>
         public static bool RestoreOld(string root, bool mac)

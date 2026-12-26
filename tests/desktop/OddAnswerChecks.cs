@@ -120,6 +120,7 @@ static class OddAnswerChecks
             Ends(Path.Combine(temporary, "ends"), net);
             Players(Path.Combine(temporary, "players"), pictures);
             Updates(Path.Combine(temporary, "updates"), net, pictures);
+            HandsOver(Path.Combine(temporary, "hands-over"));
             LauncherItself(Path.Combine(temporary, "launcher-itself"), net, pictures);
             Slow(Path.Combine(temporary, "slow"), net);
             PcDates(Path.Combine(temporary, "dates"));
@@ -261,6 +262,38 @@ static class OddAnswerChecks
     }
 
     // Settings > Update on a release's copy, asked of a GitHub that answers oddly, and with releases of every kind of name.
+    // Linux: the hand-over itself, in a program of its own that ends with it: this one as the old launcher, a copy of it as the new one. (On
+    // Windows with the C library that has the same call; so a mistake in how it is made is seen here.)
+    public const string GoOnFile = "OPENSMASH_TEST_GO_ON";
+    static string GoOnRoot => AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+    public static void GoOnHere(string way)
+    {
+        if (way == "no such call") UnixLauncher.Native = ("no-such-library", "execve"); else if (OperatingSystem.IsWindows()) UnixLauncher.Native = ("msvcrt.dll", "_execve");
+        UnixLauncher.Start(GoOnRoot, false); UnixLauncher.GoOn(); Console.WriteLine("came back");
+    }
+    static void HandsOver(string temporary)
+    {
+        Directory.CreateDirectory(temporary); Directory.CreateDirectory(Path.Combine(GoOnRoot, "build")); string place = UnixLauncher.Place(GoOnRoot, false), old = Path.Combine(GoOnRoot, ".OpenSmash-launcher.old"), log = Path.Combine(GoOnRoot, "build", "launcher_update.log"), me = Environment.ProcessPath!;
+        string[] made = [place, place + ".exe", old, log];   // (the second: Windows' call wants the ending)
+        bool Cleared() { foreach (string f in made) try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; } return true; }   // (not while it is still ending)
+        try
+        {
+            foreach (string way in new[] { "in this process", "no such call", "refused" })
+            {
+                Wait(Cleared, 10);
+                if (way == "refused") { File.WriteAllText(place, "not a program"); File.Copy(me, old); if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(place, File.GetUnixFileMode(me)); }
+                else { File.Copy(me, place); if (OperatingSystem.IsWindows()) File.Copy(me, place + ".exe"); }
+                string said = Path.Combine(temporary, way.Replace(' ', '-') + ".txt"); string Said() { try { return File.Exists(said) ? File.ReadAllText(said) : ""; } catch (IOException) { return ""; } }
+                var start = new ProcessStartInfo(me, ["--go-on", way]) { UseShellExecute = false, RedirectStandardOutput = true }; start.Environment[GoOnFile] = said;
+                using var first = Process.Start(start)!; var words = first.StandardOutput.ReadToEndAsync(); first.WaitForExit(30000); Wait(() => Said().Length > 0, 30); Wait(() => words.IsCompleted, 10);
+                string got = Said(), wrote = File.Exists(log) ? File.ReadAllText(log) : ""; bool back = words.IsCompleted && words.Result.Contains("came back");
+                Check(got.EndsWith("|--updated|--project|" + GoOnRoot) && back == (way != "in this process") && (way == "in this process") == (wrote == "") && (OperatingSystem.IsWindows() || way != "in this process" || got.StartsWith(first.Id + "|"))
+                    && (way != "refused" || wrote.Contains("old one put back")), $"Linux: the new launcher goes on ({way}): \"{got}\"{(back ? ", started beside it" : "")} {wrote}");
+            }
+        }
+        finally { Wait(Cleared, 10); }
+    }
+
     // Linux and macOS: at the opening the launcher takes the release's launcher by itself, restarts into it and goes on with the game, as on
     // Windows; and what happens when it cannot. (Here on every system, with the project of one of those, an archive like the release's, and
     // the new program's own run and start stood in for.)

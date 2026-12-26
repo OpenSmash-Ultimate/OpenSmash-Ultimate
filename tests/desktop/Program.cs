@@ -6,6 +6,8 @@ using OpenSmash;
 using OpenSmash.Core;
 using OpenSmash.Visuals;
 
+if (args.Length == 2 && args[0] == "--go-on") { OddAnswerChecks.GoOnHere(args[1]); return; }
+if (args.Contains("--updated") && Environment.GetEnvironmentVariable(OddAnswerChecks.GoOnFile) is { } goesOn) { File.WriteAllText(goesOn, Environment.ProcessId + "|" + string.Join("|", args)); return; }   // (this program as the new launcher)
 MainWindow.AsksForController = false;   // (NewPlayerChecks.cs asks for it)
 ClassicSurface.EmulatorsIn = (Path.Combine(Path.GetTempPath(), "opensmash-no-emulators"), Path.Combine(Path.GetTempPath(), "opensmash-no-emulators"));   // (not this PC's own: SetupChecks.cs)
 ClassicSurface.Motion = "full";   // (Pace.cs: --frame-rate leaves it to the launcher)
