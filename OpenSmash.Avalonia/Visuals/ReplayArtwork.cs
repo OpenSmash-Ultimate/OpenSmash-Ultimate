@@ -45,6 +45,7 @@ public sealed partial class ClassicSurface
         }
     }
     string _replayFile = "";
+    string? ReplayHome => Project?.PathIn("build");   // (what is made for a replay stays in OpenSmash's own folder, never in SSBU Arena's)
 
     // The match begins with the game's own fighters and stage in it, not before: they are read within a second. The first time with a
     // fighter SSBU Arena's tool makes their files, some seconds, which ReplayPrepares mostly has done by then. Without them, plain figures.
@@ -52,12 +53,12 @@ public sealed partial class ClassicSurface
     internal Task ReplayModelWork { get; private set; } = Task.CompletedTask;
     async Task ReplayModel(string path, ReplayFile r, int asked)
     {
-        if (Arena.State?.InstallDir is not { Length: > 0 } install) { ReplayBegins(); return; }
+        if (Arena.State?.InstallDir is not { Length: > 0 } install || ReplayHome is not { } home) { ReplayBegins(); return; }
         var stop = _replayStop = new();
         try
         {
             void Making() => Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (asked == _replayAsked) { _replayMaking = _replayScene == null; InvalidateVisual(); } });
-            var (scene, why) = await Task.Run(async () => { var (models, said) = await ReplayModels.Load(install, path, Making, stop.Token); return (models == null ? null : new ReplayScene(models, r), said); });
+            var (scene, why) = await Task.Run(async () => { var (models, said) = await ReplayModels.Load(install, home, path, Making, stop.Token); return (models == null ? null : new ReplayScene(models, r), said); });
             if (asked != _replayAsked) { scene?.Dispose(); return; }
             if (why != null) ReplayLog?.Invoke("Replay models: " + why);
             (_replayScene, _replaySceneAt) = (scene, Now);
@@ -77,11 +78,11 @@ public sealed partial class ClassicSurface
     {
         string path = _view == "profile" && _boardTab == "replays" && _replayAt < _replayList.Count ? _replayList[_replayAt].Path : "";
         if (path == _replayFor) return; _replayFor = path; _replayAheadStop?.Cancel(); _replayAheadStop = null;
-        if (path == "" || Busy || Arena.State?.GameRunning == true || Arena.State?.InstallDir is not { Length: > 0 } install) return;
+        if (path == "" || Busy || Arena.State?.GameRunning == true || Arena.State?.InstallDir is not { Length: > 0 } install || ReplayHome is not { } home) return;
         var stop = _replayAheadStop = new(); ReplayAheadWork = Make();
         async Task Make()
         {
-            try { await Task.Delay(700, stop.Token); await Task.Run(() => ReplayModels.Prepare(install, path, stop.Token), stop.Token); }
+            try { await Task.Delay(700, stop.Token); await Task.Run(() => ReplayModels.Prepare(install, home, path, stop.Token), stop.Token); }
             catch (OperationCanceledException) { }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException or NotSupportedException or AggregateException) { ReplayLog?.Invoke("Replay models, ahead: " + e.Message); }
         }

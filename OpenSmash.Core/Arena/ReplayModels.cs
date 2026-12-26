@@ -312,7 +312,8 @@ namespace OpenSmash.Core.Arena
         public bool Any => Stage != null || Fighters.Any(f => f != null);
         /// <summary>the fighters of a frame and their Kind, without one of them: who may throw that one</summary>
         public IEnumerable<(ReplayBody Body, string Kind)> Throwers(ReplayFrame fr, int but) => Enumerable.Range(0, Math.Min(Fighters.Length, fr.Main.Length)).Where(k => k != but && Fighters[k] != null && fr.Main[k] != null).Select(k => (fr.Main[k], Fighters[k].Kind));
-        // (the version of the files: what an older tool made is not read. Ours first, then what SSBU Arena's own viewer uses)
+        // (the version of the files: what an older tool made is not read. Ours first, then what SSBU Arena's own viewer uses. Both are made
+        // in OpenSmash's own folder, `home` below; in SSBU Arena's nothing is ever written, what its viewer made there is only read)
         static readonly (string Folder, string List)[] Kept = { ("replay_assets_opensmash", "replays7"), ("replay_assets", "replays5") };
         internal static float Number(string s) => float.Parse(s, NumberStyles.Float, CultureInfo.InvariantCulture);
 
@@ -330,7 +331,7 @@ namespace OpenSmash.Core.Arena
 
         /// <summary>wrapper: tools/arena_replay.py, which runs SSBU Arena's tool and keeps what a picture's see-through parts need.
         /// The program and what it is given to make this match's files; null: this install can't (its tools or the game's files are not there)</summary>
-        public static ProcessStartInfo Tool(string installDir, string build, string replay, string wrapper = null)
+        public static ProcessStartInfo Tool(string installDir, string build, string home, string replay, string wrapper = null)
         {
             string python = null, script = null;
             foreach (string at in new[] { installDir, Path.GetDirectoryName(Path.GetFullPath(build)) }.Where(d => !string.IsNullOrEmpty(d)).SelectMany(d => new[] { d, Path.Combine(d, "repo"), Path.Combine(d, "ssbu-arena") }))
@@ -343,7 +344,7 @@ namespace OpenSmash.Core.Arena
             if (script == null || romfs == null) return null;
             string arc = Path.GetFullPath(Path.Combine(romfs, "data.arc")); if (!File.Exists(arc) && !File.Exists(arc + "l")) return null;
             var start = new ProcessStartInfo(python) { WorkingDirectory = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(script))), UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (string a in new[] { "-B", wrapper ?? script, "--arc", arc, "--out", Path.Combine(build, Kept[wrapper != null ? 0 : 1].Folder), "--replay", replay }) start.ArgumentList.Add(a);
+            foreach (string a in new[] { "-B", wrapper ?? script, "--arc", arc, "--out", Path.Combine(Path.GetFullPath(home), Kept[wrapper != null ? 0 : 1].Folder), "--replay", replay }) start.ArgumentList.Add(a);
             if (wrapper != null) start.Environment["OPENSMASH_ARENA_TOOLS"] = Path.GetDirectoryName(script);
             return start;
             static string Romfs(JsonElement e)
@@ -357,40 +358,40 @@ namespace OpenSmash.Core.Arena
         // (one match at a time: what is made ahead for one is most of what the next one needs)
         static readonly SemaphoreSlim Making = new SemaphoreSlim(1);
         /// <summary>makes a match's files ahead, so that it opens at once later. Nothing is read, and nothing said when it can't be done</summary>
-        public static async Task Prepare(string installDir, string replay, CancellationToken stop)
+        public static async Task Prepare(string installDir, string home, string replay, CancellationToken stop)
         {
-            string build = ArenaReplays.Build(installDir); if (Made(build, replay, true) == null) await Make(installDir, build, replay, true, null, stop);
+            if (Made(home, replay, true) == null) await Make(installDir, home, replay, true, null, stop);
         }
         // the list, null where it could not be made, and why; tried: there is a tool for it
-        static async Task<(string List, string Said, bool Tried)> Make(string installDir, string build, string replay, bool ours, Action making, CancellationToken stop)
+        static async Task<(string List, string Said, bool Tried)> Make(string installDir, string home, string replay, bool ours, Action making, CancellationToken stop)
         {
-            string wrapper = ours ? Path.Combine(build, Kept[0].Folder, "arena_replay.py") : null;
-            if (Tool(installDir, build, replay, wrapper) is not { } start) return (null, "SSBU Arena's replay tool or the game's files are not there", false);
+            string wrapper = ours ? Path.Combine(Path.GetFullPath(home), Kept[0].Folder, "arena_replay.py") : null;
+            if (Tool(installDir, ArenaReplays.Build(installDir), home, replay, wrapper) is not { } start) return (null, "SSBU Arena's replay tool or the game's files are not there", false);
             making?.Invoke(); await Making.WaitAsync(stop);
             try
             {
-                if (Made(build, replay, ours) is { } already) return (already, null, true);
+                if (Made(home, replay, ours) is { } already) return (already, null, true);
                 if (ours)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(wrapper));
                     using var from = typeof(ReplayModels).Assembly.GetManifestResourceStream("OpenSmash.Core.arena_replay.py"); using var to = File.Create(wrapper); from.CopyTo(to);
                 }
-                string now = await Run(start, stop); return (Made(build, replay, ours), (ours ? "with OpenSmash's additions: " : "") + now, true);
+                string now = await Run(start, stop); return (Made(home, replay, ours), (ours ? "with OpenSmash's additions: " : "") + now, true);
             }
             finally { Making.Release(); }
         }
 
-        /// <summary>makes what is missing (the first time with a fighter some seconds to a minute) and reads it; null: there are no models for this match, and why</summary>
-        public static async Task<(ReplayModels Models, string Why)> Load(string installDir, string replay, Action making, CancellationToken stop)
+        /// <summary>home: the folder of OpenSmash's own that the files go into. Makes what is missing (the first time with a fighter some seconds to a minute) and reads it; null: there are no models for this match, and why</summary>
+        public static async Task<(ReplayModels Models, string Why)> Load(string installDir, string home, string replay, Action making, CancellationToken stop)
         {
-            string build = ArenaReplays.Build(installDir), said = null; bool tried = false;
+            string said = null; bool tried = false;
             // (an SSBU Arena whose tool ours does not fit any more: its own, as it is)
             foreach (bool with in new[] { true, false })
             {
-                string list = Made(build, replay, with);
+                string list = Made(home, replay, with) ?? (with ? null : Made(ArenaReplays.Build(installDir), replay));
                 if (list == null)
                 {
-                    string now; bool can; (list, now, can) = await Make(installDir, build, replay, with, making, stop); if (!can) { said = now; continue; }
+                    string now; bool can; (list, now, can) = await Make(installDir, home, replay, with, making, stop); if (!can) { said = now; continue; }
                     tried = true; if (list == null) { said = (said == null ? "" : said + "\n") + now; continue; }
                 }
                 stop.ThrowIfCancellationRequested();

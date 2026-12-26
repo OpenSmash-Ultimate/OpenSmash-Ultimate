@@ -23,7 +23,7 @@ static class ModelChecks
     {
         string install = Path.Combine(dir, "read"), build = Path.Combine(install, "build"), match = Path.Combine(dir, "a.ssbv"); ReplayChecks.Small(match);
         check(ReplayModels.Made(build, match) == null, "models: none are there yet"); ModelSample.Make(build, match);
-        var (m, why) = ReplayModels.Load(install, match, () => check(false, "models: what is there is not made again"), default).Result;
+        var (m, why) = ReplayModels.Load(install, Path.Combine(dir, "own"), match, () => check(false, "models: what is there is not made again"), default).Result;
         check(why == null && m.Fighters.Length == 2 && m.Fighters.All(f => f != null) && m.Stage != null && m.Objects.ContainsKey((5, 3)) && m.Fighters[1].Scale == 1.1f, "models: fighters, stage and item of a match are read " + why);
         var a = m.Fighters[0]; var body = a.Model.Meshes[0]; var skin = new Matrix4x4[a.Model.Parent.Length];
         check(a.Model.Meshes.Count == 4 && a.Model.Meshes[3].Eye && body.Points.Length == body.Weights.Length / 4 && a.Motions.Count == 16, "models: meshes, weights and motions");
@@ -175,27 +175,31 @@ static class ModelChecks
 
     static void Tool(Action<bool, string> check, string dir)
     {
-        string install = Path.Combine(dir, "tool"), build = Path.Combine(install, "build"), match = Path.Combine(dir, "with space.ssbv"); ReplayChecks.Small(match); Directory.CreateDirectory(build);
-        (ReplayModels Models, string Why) Load(CancellationToken stop = default, Action making = null) => ReplayModels.Load(install, match, making, stop).Result;
-        check(ReplayModels.Tool(install, build, match) == null && Load().Why.Contains("not there"), "models: an install without the tool says so");
+        string install = Path.Combine(dir, "tool"), build = Path.Combine(install, "build"), home = Path.Combine(dir, "OpenSmash", "build"), match = Path.Combine(dir, "with space.ssbv"); ReplayChecks.Small(match); Directory.CreateDirectory(build);
+        (ReplayModels Models, string Why) Load(CancellationToken stop = default, Action making = null) => ReplayModels.Load(install, home, match, making, stop).Result;
+        check(ReplayModels.Tool(install, build, home, match) == null && Load().Why.Contains("not there"), "models: an install without the tool says so");
         string python = Path.Combine(install, "deps", "python", "python.exe"), script = Path.Combine(install, "tools", "replay", "replay_assets.py"), romfs = Path.Combine(dir, "game files", "romfs");
         foreach (string f in new[] { python, script, Path.Combine(romfs, "data.arcl") }) { Directory.CreateDirectory(Path.GetDirectoryName(f)); File.WriteAllText(f, ""); }
-        check(ReplayModels.Tool(install, build, match) == null, "models: nor without the game's files");
+        check(ReplayModels.Tool(install, build, home, match) == null, "models: nor without the game's files");
         File.WriteAllText(Path.Combine(build, "state.json"), "{\"version\":1,\"dump\":{\"title\":\"x\",\"romfs\":" + System.Text.Json.JsonSerializer.Serialize(romfs) + "}}");
-        var start = ReplayModels.Tool(install, build, match); check(start != null && start.FileName == python && start.WorkingDirectory == install && start.CreateNoWindow && start.ArgumentList.SequenceEqual(new[] { "-B", script, "--arc", Path.Combine(romfs, "data.arc"), "--out", Path.Combine(build, "replay_assets"), "--replay", match }), "models: the tool gets the game's files, also when they are only linked");
+        var start = ReplayModels.Tool(install, build, home, match); check(start != null && start.FileName == python && start.WorkingDirectory == install && start.CreateNoWindow && start.ArgumentList.SequenceEqual(new[] { "-B", script, "--arc", Path.Combine(romfs, "data.arc"), "--out", Path.Combine(home, "replay_assets"), "--replay", match }), "models: the tool gets the game's files, also when they are only linked");
+        // (SSBU Arena's folder is only read, by ours and by the way back to its own tool: the same files before and after)
+        string[] Files() => Directory.EnumerateFileSystemEntries(install, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal).ToArray(); var before = Files();
+        void Same(string when) => check(Files().SequenceEqual(before), "models: nothing is written into SSBU Arena's folder, " + when + " " + string.Join(", ", Files().Except(before)));
+        Load(); Same("with a tool that does not start"); check(File.Exists(Path.Combine(home, "replay_assets_opensmash", "arena_replay.py")), "models: what OpenSmash adds is put in its own folder");
         if (OperatingSystem.IsWindows()) return;
         void Says(string text) { File.WriteAllText(python, "#!/bin/sh\n" + text + "\n"); File.SetUnixFileMode(python, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
         ModelSample.Make(Path.Combine(dir, "made"), match); bool told = false;
         Says("echo it broke >&2; exit 3"); var broke = Load(); check(broke.Models == null && broke.Why.Contains("exit code 3") && broke.Why.Contains("it broke"), "models: a tool that fails is quoted");
         Says("sleep 30"); using (var stop = new CancellationTokenSource(300)) { var t = System.Diagnostics.Stopwatch.StartNew(); bool left = false; try { Load(stop.Token); } catch (AggregateException e) when (e.InnerException is OperationCanceledException) { left = true; } check(left && t.ElapsedMilliseconds < 8000, "models: a replay that is left stops the tool"); }
-        Says("cp -r '" + Path.Combine(dir, "made", "replay_assets") + "' \"$6\""); var made = Load(making: () => told = true); check(told && made.Why.Contains("with OpenSmash's additions") && made.Models.Fighters.Length == 2 && made.Models.Fighters[0].Model.Meshes[0].Look == ModelLook.Unknown, "models: made by the tool, then read; without what ours adds when only its own way works " + made.Why);
+        Says("cp -r '" + Path.Combine(dir, "made", "replay_assets") + "' \"$6\""); var made = Load(making: () => told = true); check(told && made.Why.Contains("with OpenSmash's additions") && made.Models.Fighters.Length == 2 && made.Models.Fighters[0].Model.Meshes[0].Look == ModelLook.Unknown, "models: made by the tool, then read; without what ours adds when only its own way works " + made.Why); Same("made by its own tool"); check(Directory.Exists(Path.Combine(home, "replay_assets")), "models: its own tool writes into OpenSmash's folder too");
         // (ours: a folder and a list of its own, and how each mesh is seen through)
         string ours = Path.Combine(dir, "ours"); Directory.Move(Path.Combine(dir, "made", "replay_assets"), ours); File.WriteAllLines(Path.Combine(ours, "red_c00_v5", "looks.txt"), new[] { "cut front", "blend both", "solid both", "blend front" });
         Directory.CreateDirectory(Path.Combine(ours, "red_m5", "blue_m5")); File.Copy(Directory.GetFiles(Path.Combine(ours, "red_m5"), "*.rva")[0], Path.Combine(ours, "red_m5", "blue_m5", "0000001234.rva"));
         Directory.Move(Path.Combine(ours, "replays5"), Path.Combine(ours, "replays7"));
         Says("test -s \"$2\" && test \"$OPENSMASH_ARENA_TOOLS\" = '" + Path.GetDirectoryName(script) + "' && cp -r '" + ours + "/.' \"$6\""); var better = Load(); var meshes = better.Models?.Fighters[0].Model.Meshes;
         check(better.Models?.Fighters[0] is { Kind: "red_m5" } red && red.ThrownBy("blue_m5", 0x1234) != null && red.Motion(0x1234) == null, "models: the motions a fighter is thrown with are read");
-        check(better.Why == null && meshes != null && meshes.Select(m => (m.Look, m.BothSides)).SequenceEqual(new[] { (ModelLook.Cut, false), (ModelLook.Blend, true), (ModelLook.Solid, true), (ModelLook.Blend, false) }), "models: made by the tool with OpenSmash's additions " + better.Why);
+        check(better.Why == null && meshes != null && meshes.Select(m => (m.Look, m.BothSides)).SequenceEqual(new[] { (ModelLook.Cut, false), (ModelLook.Blend, true), (ModelLook.Solid, true), (ModelLook.Blend, false) }), "models: made by the tool with OpenSmash's additions " + better.Why); Same("made with ours");
         told = false; Load(making: () => told = true); check(!told, "models: the second time they are there");
     }
 }

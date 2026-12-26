@@ -40,7 +40,7 @@ static class ReplayModelChecks
 
     public static void Poses(string[] a)
     {
-        var (models, why) = Task.Run(() => ReplayModels.Load(a[0], a[1], () => Console.WriteLine("made by the tool"), default)).Result; Console.WriteLine(why ?? "read"); if (models == null) return;
+        var (models, why) = Task.Run(() => ReplayModels.Load(a[0], Path.GetDirectoryName(Path.GetFullPath(a[2]))!, a[1], () => Console.WriteLine("made by the tool"), default)).Result; Console.WriteLine(why ?? "read"); if (models == null) return;
         var r = ReplayFile.Read(a[1]); using var to = new StreamWriter(a[2]); to.WriteLine("frame,slot,bone,x,y");
         foreach (var (actor, body) in models.Fighters.Select((m, i) => (m, (Func<ReplayFrame, ReplayBody?>)(f => f.Main[i]))).Concat(models.Others.Select(o => ((ReplayActor?)o.Value, (Func<ReplayFrame, ReplayBody?>)(f => f.Others?.FirstOrDefault(b => b.Body.Slot == o.Key).Body)))))
         {
@@ -58,7 +58,7 @@ static class ReplayModelChecks
 
     public static void Paint(string[] a)
     {
-        var (models, why) = Task.Run(() => ReplayModels.Load(a[0], a[1], () => Console.WriteLine("made by the tool"), default)).Result; Console.WriteLine(why ?? "read"); if (models == null) return;
+        var (models, why) = Task.Run(() => ReplayModels.Load(a[0], Path.GetDirectoryName(Path.GetFullPath(a[2]))!, a[1], () => Console.WriteLine("made by the tool"), default)).Result; Console.WriteLine(why ?? "read"); if (models == null) return;
         var t = Stopwatch.StartNew(); var r = ReplayFile.Read(a[1]); using var scene = new ReplayScene(models, r); Console.WriteLine($"pictures {t.ElapsedMilliseconds} ms");
         foreach (var (name, m) in models.Fighters.Select((f, i) => ("fighter " + i, f?.Model)).Append(("stage", models.Stage?.Model))) if (m != null) Console.WriteLine($"{name}: {m.Meshes.Count} meshes, {m.Meshes.Sum(q => q.Points.Length)} points, {m.Meshes.Sum(q => q.Index.Length) / 3} triangles, {m.Textures} pictures, {m.Parent.Length} bones");
         Directory.CreateDirectory(a[2]); int w = 1440, h = 640; var ink = new uint[w * h]; TimeSpan painted = default; int n = r.Frames.Count;
