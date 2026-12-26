@@ -481,18 +481,15 @@ SDL mappings for pads SDL doesn't know.
 
 | Switch button | Keyboard |
 | :--- | :--- |
-| Left stick | W / A / S / D |
-| Modifier (walk, tilts) | Hold Shift |
-| A / B | U / O |
-| X / Y (jump) | Space / N |
-| L / R (grab) | Q / P |
-| ZL / ZR (shield) | E / ; |
+| Left stick | Arrow keys |
+| A / B / X / Y | Z / X / C / V |
+| L / R | A / S |
+| ZL / ZR | Q / W |
 | + / − | Enter (not with Alt) / Backspace |
 | Right stick | I / J / K / L |
-| D-pad (taunts) | Arrow keys |
 
-Settings from before this layout keep the [standard keys](PLAYING.md#standard-keyboard-controls); **Controllers > Keyboard
-controls** in the game's settings switches between them.
+**Controllers > Keyboard controls** in the game's settings switches to the
+[leverless layout](PLAYING.md#leverless-keyboard-controls) (W A S D) instead.
 
 | Key | What it does |
 | :--- | :--- |
