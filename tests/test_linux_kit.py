@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tools" / "linux"))
 import install_linux as i  # noqa: E402
 import kit  # noqa: E402
 
+IMAGE_SYSTEM = i.image_system
 ADDRESS = kit.URL   # (the tests put "" there, so that none of them downloads)
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "the Linux installer")
@@ -47,6 +48,16 @@ class KitTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as out:
             i.step_packages(a)
         return out.getvalue()
+
+    def test_read_only_system_of_another_name(self):
+        # (a SteamOS that does not call itself steamos: the kit, and never sudo)
+        with mock.patch.object(i, "image_system", IMAGE_SYSTEM), mock.patch.object(i, "read_text", lambda p: "ID=holoiso\nID_LIKE=arch\n"), \
+                mock.patch.object(i, "in_container", lambda: False), mock.patch.object(i, "read_only", lambda path="/usr": True), \
+                mock.patch.object(i, "sudo_run", side_effect=AssertionError("sudo")):
+            real = os.path.exists
+            with mock.patch.object(i.os.path, "exists", lambda p: p != "/run/ostree-booted" and real(p)):
+                self.assertIn("build kit", self.packages())
+        self.assertTrue(kit.here())
 
     def test_unpacked_and_used(self):
         self.assertTrue(kit.offered())

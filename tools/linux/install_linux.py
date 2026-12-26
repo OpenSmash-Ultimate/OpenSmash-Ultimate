@@ -28,6 +28,7 @@ A step whose result is there already is skipped, so running it again carries on 
 --yes takes the folders found (or given) without asking; --dry-run says what each step would do.
 """
 import argparse
+import errno
 import glob
 import hashlib
 import http.client as http_client   # (http is a function here)
@@ -961,18 +962,27 @@ def header_fix(manager, pkgs, is_installed):
 
 
 def read_only(path="/usr"):
-    """Whether the system's folders are mounted read-only (SteamOS's are, for one)."""
+    """Whether the system's folders are read-only (SteamOS's are, for one). A btrfs volume with its ro property set is not
+    mounted read-only: only a write says so, before it says that the folder is not the player's. The file it would make has
+    no name and is gone at once."""
     try:
-        return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
-    except (AttributeError, OSError):
-        return False
+        if os.statvfs(path).f_flag & os.ST_RDONLY:
+            return True
+        os.close(os.open(path, os.O_TMPFILE | os.O_RDWR))
+    except OSError as e:
+        return e.errno == errno.EROFS
+    except AttributeError:   # (not Linux: the tests)
+        pass
+    return False
 
 
-def need_writable_system():
+def need_writable_system(names):
+    """Before sudo asks for a password that would not help."""
     if read_only():
-        raise Stop("The system's folders are read-only, so packages can't be added or put back. Run bash "
-                   "install-opensmash.sh in a terminal without --host-packages: it sets OpenSmash up in a container, which "
-                   "a system update leaves alone. To add them to the system all the same (SteamOS: sudo steamos-readonly "
+        kit_off = "" if kit.offered() else "OpenSmash's build kit brings them instead, but it is switched off: leave out SSBU_KIT=0. "
+        raise Stop(f"This system is read-only, so packages can't be added or put back, and a password would not help. Missing: {', '.join(names)}. "
+                   f"{kit_off}Or run bash install-opensmash.sh in a terminal without --host-packages: it sets OpenSmash up in a "
+                   "container, which a system update leaves alone. To add them to the system all the same (SteamOS: sudo steamos-readonly "
                    "disable; its next update removes them), make it writable and run this again with --host-packages.")
 
 
@@ -1011,7 +1021,7 @@ def step_headers(manager, a):
     if manager in REINSTALL and not a.no_packages:
         info(f"missing from {INCLUDE}, although the build needs them: {names}. Putting back {', '.join(pkgs)}")
         if not a.dry_run:
-            need_writable_system()
+            need_writable_system(pkgs)
         for cmd in header_fix(manager, pkgs, lambda p: installed(manager, p)):
             sudo_run(cmd, a.dry_run)
         if a.dry_run:
@@ -1114,9 +1124,9 @@ def step_packages(a):
                 raise Stop(layer_failed(needed))
             info(f"not added, and not needed for the build: {', '.join(missing)}")
     else:
-        info(f"installing {', '.join(missing)} with {manager}; sudo asks for your password")
         if not a.dry_run:
-            need_writable_system()
+            need_writable_system(missing)
+        info(f"installing {', '.join(missing)} with {manager}; sudo asks for your password")
         if manager == "apt" and not sudo_run(["apt-get", "update"], a.dry_run):
             raise Stop("apt-get update failed (see above). Fix that, then run this again.")
         # (a container's Arch may be months old, and pacman can't install from an old list: brought up to date with it)
@@ -1518,8 +1528,11 @@ def refresh_layout(root=None):
 
 
 def image_system():
-    """Whether container.sh may have something to ask here: a system that comes as an image, outside a container."""
-    return (os.path.exists("/run/ostree-booted") or os_release(read_text("/etc/os-release")).get("ID") == "steamos") and not in_container()
+    """A system that comes as an image, outside a container: container.sh may have something to ask, and the build kit is
+    used. Any with read-only folders too, whatever its name (a SteamOS under another one: sudo pacman asked for a password
+    and then could not write)."""
+    return not in_container() and (os.path.exists("/run/ostree-booted")
+                                   or os_release(read_text("/etc/os-release")).get("ID") == "steamos" or read_only())
 
 
 def through_install_sh(a, args):

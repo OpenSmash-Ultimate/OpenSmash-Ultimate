@@ -3,6 +3,7 @@ Linux host (tools/linux/toolchain.py, build_game.py's step 9, recomp.py all --ge
 launchers of a folder built on Linux. What runs only on Linux is stood in for; no game files."""
 from pathlib import Path
 import contextlib
+import errno
 import io
 import json
 import os
@@ -382,6 +383,45 @@ class SystemTests(unittest.TestCase):
             self.step_3({'opus/opus.h'}, no_packages=True)
         self.assertIn('opus/opus.h', str(stop.exception))
         self.assertIn(': opus,', str(stop.exception))
+
+    def test_read_only_btrfs(self):
+        # (its ro property: not mounted read-only, statvfs says writable, and only a write is refused)
+        m, flags = unittest.mock, types.SimpleNamespace(f_flag=0)
+
+        def ask(answer, mounted=flags):
+            with m.patch.object(il.os, 'statvfs', lambda p: mounted, create=True), m.patch.object(il.os, 'close', lambda fd: None), \
+                    m.patch.object(il.os, 'O_TMPFILE', 0x410000, create=True), m.patch.object(il.os, 'ST_RDONLY', 1, create=True), \
+                    m.patch.object(il.os, 'open', side_effect=answer):
+                return il.read_only()
+        self.assertTrue(ask(OSError(errno.EROFS, 'Read-only file system')))
+        self.assertFalse(ask(OSError(errno.EACCES, 'Permission denied')))        # (an ordinary system, as a player)
+        self.assertFalse(ask(OSError(errno.EOPNOTSUPP, 'Operation not supported')))
+        self.assertFalse(ask([3]))                                               # (as root)
+        self.assertTrue(ask(OSError(errno.EACCES, ''), types.SimpleNamespace(f_flag=1)))
+        with tempfile.TemporaryDirectory() as d:                                 # (for real: writable, and nothing is left there)
+            self.assertFalse(il.read_only(d))
+            self.assertEqual(os.listdir(d), [])
+
+    def test_read_only_system_of_any_name(self):
+        m = unittest.mock
+        for name, ro, image in (('ID=holoiso\nID_LIKE=arch\n', True, True), ('ID=arch\n', False, False), ('ID=steamos\n', False, True)):
+            with m.patch.multiple(il, read_text=lambda path, text=name: text, read_only=lambda path='/usr', ro=ro: ro), \
+                    m.patch('os.path.exists', return_value=False):
+                self.assertEqual(il.image_system(), image, name)
+
+    def test_read_only_system_is_told_before_the_password(self):
+        said, calls = [], []
+        m = unittest.mock
+        with m.patch.multiple(il, read_text=lambda path: 'ID=holoiso\nID_LIKE=arch\n', installed=lambda manager, p: False,
+                              sudo_run=lambda cmd, dry: calls.append(cmd), info=said.append, step=said.append,
+                              read_only=lambda path='/usr': True, build_tools=lambda: {'python'}, gpu_vendors=list), self.no_kit(), \
+                m.patch('shutil.which', return_value='/usr/bin/pacman'), m.patch('os.path.exists', return_value=False):
+            with self.assertRaises(il.Stop) as stop:
+                il.step_packages(types.SimpleNamespace(no_packages=False, dry_run=False, host_packages=False))
+        self.assertEqual(calls, [])
+        self.assertFalse([t for t in said if 'password' in t], said)
+        self.assertTrue(str(stop.exception).startswith('This system is read-only'), stop.exception)
+        self.assertIn('clang', str(stop.exception))
 
     def test_packages_cover_the_build(self):
         for manager, pkgs in il.PACKAGES.items():

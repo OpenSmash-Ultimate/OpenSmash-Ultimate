@@ -84,7 +84,8 @@ in a dialog (`tools/linux/askpass.sh`: zenity, kdialog or ssh-askpass). The note
 [Installing on Linux](#installing-on-linux) apply as they are:
 
 - **Steam Deck (SteamOS), Bazzite, Bluefin, Aurora, Silverblue, Kinoite:** OpenSmash downloads a build kit of its own (54 MB)
-  and adds nothing to the system: no packages, no password, no terminal. See [Image-based systems](#image-based-systems).
+  and adds nothing to the system: no packages, no password, no terminal. So does any other system whose own folders are
+  read-only. See [Image-based systems](#image-based-systems).
 
 Run the first setup in Desktop Mode: on a system that asks for your password, the dialog may not show in Game Mode.
 
