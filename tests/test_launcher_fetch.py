@@ -500,6 +500,29 @@ class LauncherFetch(unittest.TestCase):
         with mock.patch.object(lf, "platform_key", return_value=None):   # (no build for this computer: the web launcher)
             self.assertFalse(lf.ensure(self.root, log=logs.append, get=get))
 
+    def test_left_alone_while_it_replaces_itself(self):
+        # (0.6.4: an update begun by the launcher, which has taken the release's already: not built or fetched a second time)
+        from unittest import mock
+        asked = []
+
+        def get(url):
+            asked.append(url)
+            raise lf.Error("no network here")
+        program = os.path.join(self.root, "OpenSmash-Launcher")
+        with mock.patch.object(lf, "platform_key", return_value="linux-x64"), mock.patch.object(lf, "can_build", return_value=False):
+            with mock.patch.dict(os.environ, {"OPENSMASH_LAUNCHER_REBUILDS": "1"}):
+                self.assertFalse(lf.ensure(self.root, log=lambda s: None, get=get))   # (none there: fetched as ever)
+                self.assertEqual(len(asked), 1)
+                with open(program, "w") as f:
+                    f.write("the new one")
+                self.assertTrue(lf.ensure(self.root, log=lambda s: None, get=get))
+                self.assertEqual(len(asked), 1)
+                lf.ensure(self.root, "release", log=lambda s: None, get=get)          # (asked for by name)
+                self.assertEqual(len(asked), 2)
+            with mock.patch.dict(os.environ, {"OPENSMASH_LAUNCHER_REBUILDS": ""}):
+                lf.ensure(self.root, log=lambda s: None, get=get)                     # (the setup in a terminal)
+                self.assertEqual(len(asked), 3)
+
     def test_launch_scripts_prefer_it(self):
         for path, needle in (("opensmash-launcher.sh", '"$launcher" --project "$root"'),
                              ("OpenSmash Launcher.command", 'open "$root/OpenSmash.Avalonia.app" --args --project "$root"')):

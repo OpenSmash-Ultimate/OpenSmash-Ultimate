@@ -62,7 +62,7 @@ public sealed partial class MainWindow
         _checkQuiet=quiet;int run=++_checkRun;
         bool failed=false;
         string local="",head="",message="";int behind=0;
-        string status="";string? release=null;   // (what was found before stands until the answer is here: Update may be pressed meanwhile)
+        string status="";string? release=null;Release? missed=null,away=null;   // (what was found before stands until the answer is here: Update may be pressed meanwhile)
         try
         {
             local=await LocalSourceCommit();
@@ -83,7 +83,13 @@ public sealed partial class MainWindow
                     UpdateState.Mark(UpdateState.GameMarker(p),local);
                     status="available";behind=1;message="The game was not rebuilt after the last update. Press Update to build it.";
                 }
-                else if(release!=null&&await NewerLauncher(p) is {} newer){status="available";behind=1;message=OpenSmash.Launcher.UiLocale.Format("OpenSmash {0} is ready to install.",newer.Tag??"v"+newer.Version);}
+                else if(release!=null&&await NewerLauncher(p) is {} newer){status="available";behind=1;message=OpenSmash.Launcher.UiLocale.Format("OpenSmash {0} is ready to install.",newer.Tag??"v"+newer.Version);if(p.Platform!=DesktopPlatform.Windows)missed=newer;}
+                else if(release!=null&&await GameWithoutLauncher(p) is {} whole)   // (never on Windows: UpdateLauncher.cs)
+                {
+                    if(LauncherHere(p)){status="uptodate";message=LauncherWaits;}
+                    else if(OwnLauncher(p)&&whole.Launcher.ContainsKey(Releases.Platform)){status="available";behind=1;missed=whole;message=LauncherOlder(whole);}   // (after a start that was refused: by the button)
+                    else{status="uptodate";away=whole;message=LauncherElsewhere(whole);}
+                }
                 else{status="uptodate";message="OpenSmash is up to date.";}
             }
             else
@@ -108,7 +114,7 @@ public sealed partial class MainWindow
                 bool unseen=_checkQuiet&&failed;   // (the page still offers the update that was found before)
                 if(!_checkQuiet)_updateBusy=false;
                 _checkQuiet=false;if(!failed)_updateUnknown=false;
-                if(!unseen){_updateStatus=status;_releaseCommit=release;if(!_closed)Surface.SetUpdateResult(status,message,Commit(local),Commit(head),behind);}
+                if(!unseen){_updateStatus=status;_releaseCommit=release;_missedLauncher=missed;_launcherAway=away;if(!_closed)Surface.SetUpdateResult(status,message,Commit(local),Commit(head),behind);}
             }
         }
         if(run!=_checkRun)return;
@@ -118,6 +124,7 @@ public sealed partial class MainWindow
         // again); GitHub not answering: it plays as it is. The main channel, a git checkout, OPENSMASH_UPDATE=off or OPENSMASH_FORCED_UPDATE=0: the
         // update is in Settings > Update.
         if(atBoot&&!_closed&&(ForcedUpdateAtBoot(_updateStatus,_releaseCommit!=null)||AfterSwap&&_updateStatus=="available"&&_releaseCommit!=null&&!Updater.Off)   // (or the player asked for it, before the launcher was replaced)
+            &&!(AfterSwap&&_missedLauncher!=null)   // (not Windows: the new launcher was refused and this one put back. Not again and again)
             &&!Surface.GameRunning&&!Surface.OperationRunning
             &&!_playPreflight&&!Surface.StartingGame&&_startStop==null   // (Play was pressed while GitHub took its time: the start goes on, the update waits in Settings > Update)
             &&_project is {} mine&&!await GameBeside(mine)&&!_closed&&!_playPreflight)   // (a game that another launcher or the script started: Windows' installer asks it to close)
@@ -214,6 +221,7 @@ public sealed partial class MainWindow
     async Task ApplyUpdate()
     {
         if(_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning||ArenaHoldsUpdate())return;
+        if(_missedLauncher is {} launcher){await TakeMissedLauncher(RequireProject(),launcher);return;}   // (not on Windows: UpdateLauncher.cs)
         if(await GameElsewhere()||_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning)return;   // (Maintenance.cs)
         if(_project is {IsBuilt:true} built&&!await GameSourceReady(built))return;   // (the update builds the game, which reads its data from that file: asked for first)
         if(_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning)return;
@@ -269,7 +277,9 @@ public sealed partial class MainWindow
         }
         if(restart){try{ScheduleLauncherBuildAndRestart();return;}catch(Exception error){Surface.Alert("The launcher was not updated",error.Message);return;}}
         await CheckUpdates();
-        if(!_closed)Surface.Alert("OpenSmash updated",launcherReplaced
+        if(!_closed&&_missedLauncher is {} missing)Surface.Alert("The launcher was not updated",LauncherOlder(missing));
+        else if(!_closed&&_launcherAway is {} outside)SayWithPage("OpenSmash updated",OpenSmash.Launcher.UiLocale.Text("Your game files, settings and save were kept.")+"\n\n"+LauncherElsewhere(outside),LauncherPage(outside));
+        else if(!_closed)Surface.Alert("OpenSmash updated",launcherReplaced
             ?"Your game files, settings and save were kept. Close the launcher and open it again to use the new one."
             :"Your game files, settings and save were kept.");
     }

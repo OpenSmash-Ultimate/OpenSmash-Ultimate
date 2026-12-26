@@ -512,6 +512,10 @@ def ensure(root=ROOT, how="auto", force=False, log=print, dry_run=False, get=dow
         log("would put the OpenSmash launcher here: " + ("built with the .NET SDK" if how != "release" and can_build(root)
                                                           else "the newest release's") + f" ({key})")
         return os.path.exists(installed(root, key))
+    if how == "auto" and not force and os.environ.get("OPENSMASH_LAUNCHER_REBUILDS") == "1" and os.path.exists(installed(root, key)):
+        # (0.6.4: a step of its own update; it takes the release's by itself, OpenSmash.Core/UnixLauncher.cs, as on Windows)
+        log("the OpenSmash launcher replaces itself: left alone")
+        return True
     errors = []
     if how in ("auto", "build") and can_build(root):
         try:

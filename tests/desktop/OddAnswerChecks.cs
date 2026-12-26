@@ -120,6 +120,7 @@ static class OddAnswerChecks
             Ends(Path.Combine(temporary, "ends"), net);
             Players(Path.Combine(temporary, "players"), pictures);
             Updates(Path.Combine(temporary, "updates"), net, pictures);
+            LauncherItself(Path.Combine(temporary, "launcher-itself"), net, pictures);
             Slow(Path.Combine(temporary, "slow"), net);
             PcDates(Path.Combine(temporary, "dates"));
             GC.Collect(); GC.WaitForPendingFinalizers(); Dispatcher.UIThread.RunJobs();
@@ -135,6 +136,8 @@ static class OddAnswerChecks
         File.WriteAllText(Path.Combine(root, "tools", "os_mods.py"), "");
         string exe = new Project(root, Project.CurrentPlatform).GameExecutable; Directory.CreateDirectory(Path.GetDirectoryName(exe)!); File.WriteAllText(exe, "stand-in");
     }
+    // the stand-in for a game built from that commit (on Windows the program says it: OpenSmash.Core/BuildCommit.cs)
+    static void BuiltFrom(string root, string commit) => File.WriteAllText(new Project(root, Project.CurrentPlatform).GameExecutable, "stand-in SSBU-BUILD-COMMIT:" + commit);
     static MainWindow Opened(string root, int w = 960, int h = 540)
     {
         var window = new MainWindow([], root, enableBackgroundActions: false) { Width = w, Height = h }; window.Show(); window.Surface.FrozenTime = 10; return window;
@@ -258,10 +261,120 @@ static class OddAnswerChecks
     }
 
     // Settings > Update on a release's copy, asked of a GitHub that answers oddly, and with releases of every kind of name.
+    // Linux and macOS: at the opening the launcher takes the release's launcher by itself, restarts into it and goes on with the game, as on
+    // Windows; and what happens when it cannot. (Here on every system, with the project of one of those, an archive like the release's, and
+    // the new program's own run and start stood in for.)
+    static void LauncherItself(string root, Service net, string? pictures)
+    {
+        string? forced = Environment.GetEnvironmentVariable("OPENSMASH_FORCED_UPDATE"), reports = Environment.GetEnvironmentVariable("OPENSMASH_SETUP_REPORTS");
+        string[] before = global::OpenSmash.Program.Arguments; string? own = MainWindow.OwnProgram;
+        string mine = new('4', 40), commit = new('5', 40);
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", null); Environment.SetEnvironmentVariable("OPENSMASH_SETUP_REPORTS", "0");
+            int n = 0, shots = 0;
+            foreach (var platform in new[] { DesktopPlatform.Linux, DesktopPlatform.MacOS, DesktopPlatform.Windows })
+            {
+                bool mac = platform == DesktopPlatform.MacOS; string on = platform + ": ", dir = "", place = "", program = ""; byte[] archive = Archive(mac, "new"); string named = Releases.Sha256(archive);
+                int files = 0, starts = 0; Reply? odd = null; string cannot = ""; bool refused = false;
+                string In(params string[] p) => Path.Combine([dir, .. p]);
+                // a folder at that commit with the old launcher in it; the release is 0.6.4-rc.6 at the other
+                MainWindow Folder(string at, string launcher, bool updated = false)
+                {
+                    dir = Path.Combine(root, platform + "-" + ++n); Made(dir); File.WriteAllText(In("tools", "source_version.txt"), at + " 2026-12-26\n"); BuiltFrom(dir, at); Directory.CreateDirectory(In("config")); File.WriteAllText(In("config", "version.ini"), "1");
+                    place = UnixLauncher.Place(dir, mac); program = mac ? Path.Combine(place, "Contents", "MacOS", "OpenSmash.Avalonia") : place; Directory.CreateDirectory(Path.GetDirectoryName(program)!); File.WriteAllText(program, "old"); if (mac) File.WriteAllText(Path.Combine(place, "Contents", "gone.txt"), "of the old one");
+                    MainWindow.OwnProgram = program; return Again(launcher, updated);
+                }
+                MainWindow Again(string launcher, bool updated)
+                {
+                    files = starts = 0; Updater.TestCurrent = SemVer.Parse(launcher); global::OpenSmash.Program.Arguments = updated ? ["--updated"] : [];
+                    var window = Opened(dir); typeof(MainWindow).GetField("_project", Any)!.SetValue(window, new Project(dir, platform)); typeof(MainWindow).GetField("_backgroundActions", Any)!.SetValue(window, true); return window;
+                }
+                UnixLauncher.TestRun = p => File.ReadAllText(p) != "new" ? "not the new one" : cannot.Length > 0 ? cannot : null;
+                UnixLauncher.TestStart = p => { starts++; if (refused) throw new IOException("refused"); };
+                string Release() => $"{{\"tag_name\":\"v0.6.4-rc.6\",\"prerelease\":true,\"html_url\":\"https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/tag/v0.6.4-rc.6\",\"assets\":[{{\"name\":\"{Releases.ManifestName}\",\"browser_download_url\":\"{net.At}/manifest\"}},{{\"name\":\"launcher.tar.gz\",\"browser_download_url\":\"{net.At}/launcher.tar.gz\"}}]}}";
+                net.Odd = (p, _) => p.Contains("/commits/") ? Text(commit) : p.Contains("/compare/") ? Text("{\"status\":\"ahead\",\"ahead_by\":3}") : p.Contains("/releases?") ? Text("[" + Release() + "]")
+                    : p == "/manifest" ? Text($"{{\"schema\":1,\"version\":\"0.6.4-rc.6\",\"commit\":\"{commit}\",\"launcher\":{{\"{Releases.Platform}\":{{\"file\":\"launcher.tar.gz\",\"sha256\":\"{named}\"}}}}}}")
+                    : p == "/launcher.tar.gz" ? Counted() : null;
+                Reply Counted() { Interlocked.Increment(ref files); return odd ?? new(200, archive); }
+                string State(MainWindow w) => Field<string>(w.Surface, "_updateState"); string Said(MainWindow w) => Field<string>(w.Surface, "_updateMessage"); bool Closed(MainWindow w) => Field<bool>(w, "_closed");
+                string Box(MainWindow w) { var f = typeof(ClassicSurface).GetField("_modalShown", Any)!; var shown = f.GetValue(w.Surface); if (shown != null && pictures != null && ++shots <= 2) using (var frame = Frame(w)) frame.Save(Path.Combine(pictures, $"launcher-not-updated-{shots}.png"));
+                    f.SetValue(w.Surface, null); return shown == null ? "" : string.Join(" ", shown.GetType().GetFields(Any).Select(x => x.GetValue(shown)).Concat(shown.GetType().GetProperties(Any).Select(x => x.GetValue(shown))).OfType<string>().Distinct()); }
+                bool Old() => File.Exists(program) && File.ReadAllText(program) == "old"; string Left() => string.Join(",", Directory.GetFileSystemEntries(dir, ".OpenSmash-*").Select(Path.GetFileName)); bool GameTouched() => Directory.Exists(In("build", "logs")) && File.Exists(In("build", "logs", "source_update.log"));
+                string Log() => File.Exists(In("build", "launcher_update.log")) ? File.ReadAllText(In("build", "launcher_update.log")) : "";
+                Exception? Boot(MainWindow w) => Do(w, "CheckUpdates", true, false);
+
+                if (platform == DesktopPlatform.Windows)
+                {
+                    var win = Folder(commit, "0.6.4-rc.5"); var bad = Boot(win);
+                    Check(bad == null && State(win) == "uptodate" && Said(win) == "OpenSmash is up to date." && files == 0 && starts == 0, on + $"as before, an older launcher that is not the folder's own is not offered one ({State(win)} \"{Said(win)}\") {bad?.Message}"); win.Close(); continue;
+                }
+                // the game and the launcher are old: the launcher first, nobody pressing anything
+                var w = Folder(mine, "0.6.4-rc.5"); var threw = Boot(w);
+                Check(threw == null && files == 1 && starts == 1 && Closed(w) && File.Exists(program) && File.ReadAllText(program) == "new" && !GameTouched(), on + $"opened with a newer release out: it takes the launcher first, starts it and closes ({files} files, {starts} starts, closed {Closed(w)}) {threw?.Message} {Log()}");
+                Check(Left() == ".OpenSmash-launcher.old" && (!mac || !File.Exists(Path.Combine(place, "Contents", "gone.txt"))) && (mac || File.Exists(In("opensmash-fighter-icons.zip"))), on + $"the old one is kept beside it, whole ({Left()})");
+                // the new one, started so: it goes on with the game and takes no launcher
+                w = Again("0.6.4-rc.6", updated: true); threw = Boot(w);
+                Check(threw == null && files == 0 && starts == 0 && !Closed(w) && Said(w).StartsWith("Update did not finish: ") && !w.Surface.OperationRunning, on + $"the new launcher goes on with the game's update by itself ({State(w)} \"{Said(w)}\") {threw?.Message}"); w.Close();   // (the step itself cannot run in this folder)
+                UnixLauncher.DropOld(dir); Check(Left() == "", on + "and then the old one goes " + Left());
+                // the game is new, only the launcher is old
+                w = Folder(commit, "0.6.4-rc.5"); threw = Boot(w); Check(threw == null && files == 1 && starts == 1 && Closed(w) && !GameTouched(), on + $"only the launcher is old: taken by itself too, nothing of the game is touched ({files} files, {starts} starts) {threw?.Message} {Log()}");
+                w = Again("0.6.4-rc.6", updated: true); threw = Boot(w); Check(threw == null && State(w) == "uptodate" && Said(w) == "OpenSmash is up to date." && files == 0, on + $"and the new one is up to date ({State(w)} \"{Said(w)}\")"); w.Close();
+                // it cannot be had: said with the page, the old one stays, the game can be played, Update tries again
+                foreach (var (name, reply) in new (string, Reply)[] { ("the file is not there", Text("", 404)), ("another file than the release names", Text("x")) })
+                {
+                    odd = reply; w = Folder(commit, "0.6.4-rc.5"); threw = Boot(w); string box = Box(w);
+                    Check(threw == null && files == 1 && starts == 0 && !Closed(w) && Old() && Left() == "" && State(w) == "available" && !w.Surface.OperationRunning && box.Contains("Open in browser"), on + $"{name}: said with its page a button away, the old launcher stays and Play is open ({files} files, {State(w)}, \"{box}\", {Left()}) {threw?.Message}");
+                    odd = null; threw = Do(w, "ApplyUpdate"); Check(threw == null && starts == 1 && Closed(w), on + $"{name}: Update takes it once it is there ({files} files) {threw?.Message}");
+                }
+                // the new one does not run here, or the system refuses to start it
+                cannot = "exit 127"; w = Folder(commit, "0.6.4-rc.5"); threw = Boot(w); string why = Box(w); Check(threw == null && starts == 0 && Old() && Left() == "" && !Closed(w) && why.Contains("exit 127"), on + $"a new launcher that does not run on this computer never takes the place ({why}) {threw?.Message}"); w.Close(); cannot = "";
+                refused = true; w = Folder(commit, "0.6.4-rc.5"); threw = Boot(w); Box(w); Check(threw == null && starts == 1 && Old() && Left() == "" && !Closed(w) && Log().Contains("old one put back"), on + $"a new launcher that is refused: the old one is put back {Left()} {threw?.Message}"); w.Close();
+                w = Again("0.6.4-rc.5", updated: true); threw = Boot(w); Check(threw == null && files == 0 && starts == 0 && State(w) == "available", on + $"and, started again by itself, it does not try again and again ({State(w)}, {files} files)"); w.Close(); refused = false;
+                refused = true; w = Folder(mine, "0.6.4-rc.5"); threw = Boot(w); Check(threw == null && starts == 1 && Old() && Said(w).StartsWith("Update did not finish: "), on + $"without the new launcher the game's update goes on ({Said(w)}) {threw?.Message}"); w.Close(); refused = false;
+                // one that lies elsewhere
+                w = Folder(commit, "0.6.4-rc.5"); MainWindow.OwnProgram = Path.Combine(root, "elsewhere", "OpenSmash-Launcher"); threw = Boot(w);
+                Check(threw == null && files == 0 && Old() && State(w) == "uptodate" && Said(w) == "This launcher (0.6.4-rc.5) is older than the game (0.6.4-rc.6) and can't replace itself where it is. Get the new one from its page.", on + $"a launcher outside the folder says so ({State(w)} \"{Said(w)}\")");
+                bool Play() { var task = (Task<bool>)typeof(MainWindow).GetMethod("CheckStaleGame", Any)!.Invoke(w, [new Project(dir, platform)])!; Wait(() => task.IsCompleted, 20); return task.Result; }
+                bool stopped = Play(); string told = Box(w); Check(stopped && told.Contains("can't replace itself") && told.Contains("Open in browser") && !Play(), on + $"Play says it once with the page a button away, and pressed again starts the game ({told})"); w.Close();
+                w = Folder(mine, "0.6.4-rc.5"); MainWindow.OwnProgram = Path.Combine(root, "elsewhere", "OpenSmash-Launcher"); threw = Boot(w); Check(threw == null && files == 0 && Said(w).StartsWith("Update did not finish: "), on + $"and the game's update still runs ({Said(w)})"); w.Close();
+                // no answer; an older release than the folder's files; nowhere to write
+                w = Folder(commit, "0.6.4-rc.5"); var answers = net.Odd; net.Odd = (_, _) => Text("busy", 503); threw = Boot(w); Check(threw == null && files == 0 && starts == 0 && !w.Surface.OperationRunning && Box(w) == "" && !Closed(w), on + $"GitHub does not answer: it plays as it is, without a word over it {threw?.Message}"); net.Odd = answers; w.Close();
+                w = Folder(commit, "0.0.0-dev"); File.WriteAllText(In("tools", "release_version.txt"), "0.6.5\n"); Check(UnixLauncher.OlderThanFolder(dir, SemVer.Parse("0.6.4")) && !UnixLauncher.OlderThanFolder(dir, SemVer.Parse("0.6.5-rc.1")), on + "an older version's launcher is not put beside newer files"); w.Close();
+                var release = new Release { Version = SemVer.Parse("0.6.4-rc.6") }; release.Launcher[Releases.Platform] = new ReleaseFile { File = "launcher.tar.gz", Sha256 = named, Url = net.At + "/launcher.tar.gz" };
+                files = 0; Check(Thrown(() => UnixLauncher.TakeAsync(release, In("config", "version.ini"), mac)) is IOException or UnauthorizedAccessException && files == 0, on + "a folder that cannot be written to is known before the download");
+                foreach (string evil in new[] { "../evil.txt", "link" })
+                {
+                    byte[] bytes = Archive(mac, "new", evil); release.Launcher[Releases.Platform] = new ReleaseFile { File = "launcher.tar.gz", Sha256 = Releases.Sha256(bytes), Url = net.At + "/launcher.tar.gz" }; odd = new(200, bytes);
+                    Check(Thrown(() => UnixLauncher.TakeAsync(release, dir, mac)) is InvalidDataException && Old() && Left() == "" && !File.Exists(Path.Combine(root, "evil.txt")), on + $"an archive with {evil} is not used"); odd = null;
+                }
+            }
+        }
+        finally { MainWindow.OwnProgram = own; global::OpenSmash.Program.Arguments = before; UnixLauncher.TestRun = null; UnixLauncher.TestStart = null; Updater.TestCurrent = null; net.Odd = (_, _) => null; Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", forced); Environment.SetEnvironmentVariable("OPENSMASH_SETUP_REPORTS", reports); }
+
+        static Exception? Thrown(Func<Task> what) { try { Task.Run(what).Wait(); return null; } catch (Exception e) { return e.GetBaseException(); } }
+        // as tools/publish_avalonia.py packs it
+        static byte[] Archive(bool mac, string says, string evil = "")
+        {
+            using var bytes = new MemoryStream();
+            using (var zip = new System.IO.Compression.GZipStream(bytes, System.IO.Compression.CompressionLevel.Fastest, true))
+            using (var tar = new System.Formats.Tar.TarWriter(zip, System.Formats.Tar.TarEntryFormat.Pax))
+            {
+                void Folder(string name) => tar.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.Directory, name));
+                void Plain(string name, string text) => tar.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, name) { DataStream = new MemoryStream(Encoding.UTF8.GetBytes(text)), Mode = (UnixFileMode)0b111_101_101 });
+                Folder("./"); Plain("./NOTICE.md", "words");
+                if (mac) { foreach (string f in new[] { "", "/Contents", "/Contents/MacOS" }) Folder("./OpenSmash.Avalonia.app" + f + "/"); Plain("./OpenSmash.Avalonia.app/Contents/Info.plist", "plist"); Plain("./OpenSmash.Avalonia.app/Contents/MacOS/OpenSmash.Avalonia", says); }
+                else { Plain("./OpenSmash.Avalonia", says); Plain("./opensmash-fighter-icons.zip", "icons"); }
+                if (evil == "link") tar.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.SymbolicLink, mac ? "./OpenSmash.Avalonia.app/Contents/x" : "./OpenSmash.Avalonia/x") { LinkName = "/etc" }); else if (evil.Length > 0) Plain(evil, "evil");
+            }
+            return bytes.ToArray();
+        }
+    }
+
     static void Updates(string root, Service net, string? pictures)
     {
         Made(root); const string mine = "1111111111111111111111111111111111111111", other = "2222222222222222222222222222222222222222", at = "/repos/OpenSmash-Ultimate/OpenSmash-Ultimate"; string version = Path.Combine(root, "tools", "source_version.txt");
-        File.WriteAllText(version, mine); string tag = "v99.0.0", status = "ahead", commit = other;
+        File.WriteAllText(version, mine); BuiltFrom(root, mine); string tag = "v99.0.0", status = "ahead", commit = other;
         Reply? Good(string p, string b) => p.EndsWith("/releases/latest") ? Text(JsonSerializer.Serialize(new { tag_name = tag })) : p.Contains("/commits/") ? Text(commit) : p.Contains("/compare/") ? Text($"{{\"status\":\"{status}\",\"ahead_by\":3}}") : null;
         var window = Opened(root, 1280, 720); var s = window.Surface; string State() => Field<string>(s, "_updateState"); string Said() => Field<string>(s, "_updateMessage");
         void Shot(string name) { var fell = Drawn(window); s.FrozenTime += 2; s.InvalidateVisual(); using var frame = Frame(window); if (pictures != null) frame.Save(Path.Combine(pictures, name + ".png")); Check(fell == null, "Update page is drawn: " + name); }

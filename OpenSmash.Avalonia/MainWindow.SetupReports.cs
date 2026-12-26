@@ -107,7 +107,10 @@ public sealed partial class MainWindow
         if(found==null)return false;
         _staleSaid=true;ReportLog(p.Root,"stale game: "+found.Detail);
         string line=ReportSetup(StaleGame.Failure(p.Root,found),(before,now)=>Surface.ShowReportLine(before,now));
-        Surface.Alert("Update not finished",OpenSmash.Launcher.UiLocale.Text(found.Message)+" "+OpenSmash.Launcher.UiLocale.Text("Press Play again to start it as it is.")+(line.Length>0?"\n\n"+line:""));
+        string said=found.Message;bool away=false;
+        if(found.Reason=="launcher_older"&&p.Platform!=DesktopPlatform.Windows&&release!=null){away=!OwnLauncher(p);said=LauncherHere(p)?LauncherWaits:away?LauncherElsewhere(release):said;}   // (UpdateLauncher.cs)
+        said=OpenSmash.Launcher.UiLocale.Text(said)+" "+OpenSmash.Launcher.UiLocale.Text("Press Play again to start it as it is.")+(line.Length>0?"\n\n"+line:"");
+        if(away)SayWithPage("Update not finished",said,LauncherPage(release!));else Surface.Alert("Update not finished",said);
         return true;
     }
 

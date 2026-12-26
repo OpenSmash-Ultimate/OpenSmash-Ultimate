@@ -26,6 +26,7 @@ public sealed partial class MainWindow
             said?.Invoke(line);_beta?.Line(line);if(System.Text.RegularExpressions.Regex.Match(line,@"^\[\d{1,2}/\d{1,2}\] (.{1,70})") is{Success:true} at)step=at.Groups[1].Value.Trim();if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
         }
         var environment=await WithReleaseTag(RequireProject(),Commands.GuiEnvironment(RequireProject()));
+        if(TakesItself(RequireProject()))environment=new Dictionary<string,string>(environment){["OPENSMASH_LAUNCHER_REBUILDS"]="1"};   // (never on Windows, where GuiEnvironment says it: UpdateLauncher.cs)
         try
         {
             exit=await ProcessRunner.Run(command,Line,stop,logPath:RequireProject().PathIn("build","logs",log),

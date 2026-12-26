@@ -17,7 +17,8 @@ internal static class Program
         StartTimes.Mark("main");
         if(OperatingSystem.IsWindows())Core.Updater.ClearPythonVariables();
         if(args.Contains("--licenses")) { Core.LegalNotices.Open(); return; }
-        if(args.Contains("--source-info")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(Core.BootstrapSource.Bundled())); return; }
+        if(args.Contains("--source-info")) {   // (asked too of a new launcher before it takes the old one's place: OpenSmash.Core/UnixLauncher.cs)
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(Core.BootstrapSource.Bundled())); return; }
         // (no window) --online-pass --project <folder>: a fresh lobby ticket in <folder>/build/cache/online_pass.txt from
         // the session signed in here, for a game started without this launcher (tools/mac/launch.sh, the web launcher)
         if(args.Contains("--online-pass"))
@@ -38,6 +39,7 @@ internal static class Program
         LauncherCrash.Install();   // (v0.5.5: the launcher's own crashes written and reported; MainWindow.SetupReports.cs)
         int code = Builder().StartWithClassicDesktopLifetime(args);
         MainWindow.KeepBetaData();
+        if (OperatingSystem.IsLinux()) Core.UnixLauncher.GoOn();   // (after an update of the launcher: the new one, in this same process)
         if (OperatingSystem.IsLinux() && Visuals.ClassicSurface.WebViewUsed) AppDomain.CurrentDomain.ProcessExit += (_, _) => EndNow(code);   // (the last of .NET's own steps)
     }
     /// <summary>Linux: WebKitGTK aborts while it is cleared away at the end of a program, and the desktop would report a crash of the
