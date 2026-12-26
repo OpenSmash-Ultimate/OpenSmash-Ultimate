@@ -50,6 +50,7 @@ sys.path.insert(0, HERE)                          # (toolchain, also under a Pyt
 sys.path.insert(1, os.path.dirname(HERE))         # a script's folder off sys.path; codec_libs)
 from toolchain import (AR, CFLAGS, CLANG, CODESIGN, CXXFLAGS, MIN_MACOS, NM, REPO, RUNTIME, SDL3_DIR,  # noqa: E402
                        SDL3_FRAMEWORK, TARGET, compile_command, run, wrapped)
+import build_commit  # noqa: E402
 import game_dll  # noqa: E402
 import icon  # noqa: E402
 import localization  # noqa: E402
@@ -712,6 +713,27 @@ def tables_apart(objs):
     return not why
 
 
+def stamp_commit():
+    """The sources' commit written into the program and the game library just linked (tools/build_commit.py: the log and the
+    crash reports name it). Before the app is signed: a signature covers these bytes. No build_commit.txt here: the launcher
+    reads one of build/ only. Written as a file, not by build_commit.stamp's writable mapping: macOS kills a program at its start
+    when pages of its file were mapped so (signing.py signs in place), good as its signature is. A failure is said, never a reason
+    to stop the build."""
+    commit = build_commit.source_commit(REPO) if build_commit.on() else None
+    if not commit:
+        return
+    for path in (EXE, LIBRARY):
+        try:
+            at = build_commit.read(path)[1]   # (None: no such file, or no place for it)
+            if at is not None:
+                with open(path, "r+b") as f:
+                    f.seek(at)
+                    f.write(commit.encode())
+                build_commit.say(f"{os.path.basename(path)}: commit {commit}")
+        except (OSError, ValueError) as e:
+            build_commit.say(f"{os.path.basename(path)}: could not be written ({e})")
+
+
 def bundle():
     """The rest of the app around the program: Info.plist, SDL3.framework, the icon; then the
     whole signed (ad hoc: no identity), as macOS runs nothing unsigned on Apple silicon."""
@@ -802,6 +824,7 @@ def link():
     if not tables_apart(objs if library is None else library):
         os.remove(EXE)
         return False
+    stamp_commit()
     if not bundle():
         os.remove(EXE)   # (not a finished app: the next build makes it again, and no launcher starts it)
         return False

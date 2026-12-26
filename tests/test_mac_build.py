@@ -578,6 +578,49 @@ class BuildMacOnMacTests(unittest.TestCase):
         self.assertIn('Identifier=io.github.sno2207.windowsmash', r.stderr)
         self.assertIn('Signature=adhoc', r.stderr)
 
+    @unittest.skipUnless((ROOT / 'deps' / 'SDL3' / 'SDL3.framework' / 'SDL3').exists(), 'needs deps/SDL3')
+    def test_commit_in_the_app(self):
+        """link(), with the runtime's own hle_build_commit.c in a small program, as one file and with a game library: the
+        commit is in both, the signature is good, and the program starts and names it. With the check off, or no commit
+        known, the app is made all the same and says "not recorded"."""
+        commit = 'abc1234' + '5' * 33
+        top = Path(self.temp.name)
+        write(top / 'main.c', '#include <stdio.h>\nvoid rt_build_commit_boot(void);\nconst char *rt_build_commit(void);\n'
+              'int main(void) { rt_build_commit_boot(); const char *c = rt_build_commit(); printf("report: %s\\n", c ? c : "-"); return 0; }\n')
+        write(top / 'game.c', 'extern const volatile char mark[];\nconst volatile char mark[] = "SSBU-BUILD-COMMIT:' + '?' * 40 + '";\n'
+              'const volatile char *rt_game_tables(void) { return mark; }\n')
+        write(top / 'landing.c', 'int landing_made_up;\n')
+        objs = {}
+        for name, src in (('main', top / 'main.c'), ('commit', ROOT / 'runtime' / 'hle_build_commit.c'), ('game', top / 'game.c'),
+                          ('landing', top / 'landing.c')):
+            objs[name] = str(top / (name + '.o'))
+            code, out = self.tc.run([self.tc.CLANG, '-c', *self.tc.CFLAGS, str(src), '-o', objs[name]])
+            self.assertEqual(code, 0, out)
+        write(self.tree / 'tools' / 'source_version.txt', commit + ' 2026-12-26\n')
+        exe, library = Path(self.ns['EXE']), Path(self.ns['LIBRARY'])
+        self.ns.update(runtime_objects=lambda: [objs['main'], objs['commit']], library_sources=lambda: [(None, objs['game'], None)],
+                       landing_source=lambda: (None, objs['landing'], None), modules=lambda: [], codecs=lambda: [])
+        read, source = self.ns['build_commit'].read, self.ns['build_commit'].source_commit
+        for dll, check, known in ((True, '1', True), (False, '1', True), (True, '0', True), (True, '1', False)):
+            with self.subTest(dll=dll, check=check, known=known), mock.patch.dict(os.environ, {'SSBU_BUILD_COMMIT_CHECK': check}), \
+                    mock.patch.object(self.ns['build_commit'], 'source_commit', lambda _tree: source(str(self.tree)) if known else None):
+                self.ns['GAME_DLL'] = dll
+                os.makedirs(self.ns['OUT'], exist_ok=True)
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    self.assertTrue(self.ns['link'](), said.getvalue())
+                want = commit if check == '1' and known else ''
+                self.assertEqual(read(str(exe))[0], want)
+                self.assertEqual(library.exists(), dll)
+                if dll:
+                    self.assertEqual(read(str(library))[0], want)
+                r = subprocess.run(['codesign', '--verify', '--deep', '--strict', self.ns['APP']], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                r = subprocess.run([str(exe)], cwd=self.tree, capture_output=True, text=True, timeout=60)
+                self.assertEqual((r.returncode, r.stdout), (0, f'report: {want or "-"}\n'), r.stderr)
+                if want:
+                    self.assertIn(f"[boot] build commit {commit}, the sources' too", r.stderr)
+                self.assertEqual(list(Path(self.ns['OUT']).rglob('build_commit.txt')), [])
+
 
 # ---- codecs ------------------------------------------------------------------------------------
 class CodecListsTests(unittest.TestCase):
