@@ -186,6 +186,27 @@ namespace OpenSmash.Core
             return best;
         }
 
+        /// <summary>(0.6.4) whether commit is that of a release newer than version, of any channel; null: GitHub's list could not be read</summary>
+        public static async Task<bool?> NewerThanAsync(SemVer version, string commit, CancellationToken cancel)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            limit.CancelAfter(TimeSpan.FromSeconds(ApiTimeoutSeconds));
+            bool? newer = false;
+            try
+            {
+                using var list = await GetJsonAsync(ApiBase + "/repos/" + Repo + "/releases?per_page=15", limit.Token).ConfigureAwait(false);
+                foreach (var rel in list.RootElement.EnumerateArray())
+                {
+                    if (rel.TryGetProperty("draft", out var d) && d.GetBoolean()) continue;
+                    if (!SemVer.TryParse(rel.GetProperty("tag_name").GetString(), out var v) || !(v > version)) continue;
+                    try { if ((await FromGitHubAsync(JsonDocument.Parse(rel.GetRawText()), limit.Token).ConfigureAwait(false))?.Commit == commit) return true; }
+                    catch (Exception) { newer = null; }   // (one that is newer and does not say its commit)
+                }
+                return newer;
+            }
+            catch (Exception) { return null; }
+        }
+
         /// <summary>(0.6.4) whether a release's version is for a copy on channel with the launcher current: "testing" every one;
         /// "prerelease" the final versions and the pre-releases of current's own version (0.6.4-rc.2: 0.6.4-rc.3 and 0.6.4, not
         /// 0.6.5-rc.1: nobody is a tester of the next version without having chosen it); "stable" the final ones</summary>

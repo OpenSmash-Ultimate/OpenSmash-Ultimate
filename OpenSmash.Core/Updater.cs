@@ -154,7 +154,7 @@ namespace OpenSmash.Core
             return said;
         }
 
-        /// <summary>(0.6.4, Linux) the commit a pre-release's launcher has its folder brought to at every set-up: its own release's, or
+        /// <summary>(0.6.4, Linux and macOS) the commit a pre-release's launcher has its folder brought to at every set-up: its own release's, or
         /// the newest it may have when that one was taken back; null: nothing to say (a final version's launcher, a build that is not
         /// published, a git checkout, updates off). Without it the installer took the latest stable release, or main (0.6.4-rc.5 on a
         /// folder of November: v0.6.3's files and installer). Throws when GitHub does not answer and the folder is another version's.</summary>
@@ -171,15 +171,22 @@ namespace OpenSmash.Core
                 try { newest = await Releases.LatestAsync(Channel(root), limit.Token).ConfigureAwait(false); }
                 catch (Exception e) when (own != null && (e is System.Net.Http.HttpRequestException or IOException or OperationCanceledException)) { }
                 if (newest?.Commit == have) return null;   // (a newer test version's folder is not taken back)
+                bool? newer = await Releases.NewerThanAsync(Current, have, limit.Token).ConfigureAwait(false);   // (nor one between this launcher's and the newest)
+                if (newer == true || newer == null && SameVersion(root)) return null;
                 var r = own ?? newest;
                 return r == null || Current > r.Version ? null : r.Commit;
             }
             catch (Exception e) when (e is System.Net.Http.HttpRequestException or IOException or OperationCanceledException)
             {
-                string f = Path.Combine(root, "tools", "release_version.txt"), said = File.Exists(f) ? File.ReadAllText(f).Trim() : "";   // ("0.6.4", for its pre-releases too)
-                if (said.Length > 0 && Current.ToString().Split('-')[0] == said) return null;
+                if (SameVersion(root)) return null;
                 throw new InvalidOperationException("This folder's files are an older version's, and GitHub did not answer. Check your internet connection, then press Resume.", e);
             }
+        }
+
+        static bool SameVersion(string root)
+        {
+            string f = Path.Combine(root, "tools", "release_version.txt");   // ("0.6.4", for its pre-releases too)
+            return File.Exists(f) && Current.ToString().Split('-')[0] == File.ReadAllText(f).Trim();
         }
 
         /// <summary>(0.6.4) a pre-release's launcher started outside the OpenSmash folder (from Downloads) while that folder's own

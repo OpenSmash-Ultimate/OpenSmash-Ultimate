@@ -35,8 +35,16 @@ public static class OldInstaller
         catch (Exception error) when (TakesUpdateOnly(text)) { Updater.Log(project.Root, "update: the old installer kept (" + error.Message + ")"); }
     }
 
-    /// <summary>(Linux) whether tools/linux/install_linux.py reads OPENSMASH_UPDATE_COMMIT (0.5.6 on)</summary>
+    /// <summary>whether tools/linux/install_linux.py (the Mac's update step too) reads OPENSMASH_UPDATE_COMMIT (0.5.6 on)</summary>
     public static bool TakesCommit(string text) => text.Contains("OPENSMASH_UPDATE_COMMIT", StringComparison.Ordinal);
+
+    /// <summary>whether the set-up of this folder can be brought to a commit. Linux: always, SourcesFirst does it for an older installer.
+    /// macOS: from 0.5.6 on; an older folder's set-up is as before. Windows: its installer is told by Updater.ForInstallerAsync.</summary>
+    public static bool GoesToCommit(Project project)
+    {
+        string script = project.PathIn("tools", "linux", "install_linux.py");
+        return project.Platform == DesktopPlatform.Linux || project.Platform == DesktopPlatform.MacOS && File.Exists(script) && TakesCommit(File.ReadAllText(script));
+    }
 
     /// <summary>(Linux) what brings the folder to commit before its own installer runs, when that one is too old to be told which
     /// (Layout/linux/sources.sh); null where there is nothing to do.</summary>
