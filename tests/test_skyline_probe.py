@@ -108,6 +108,24 @@ class ProbeTests(unittest.TestCase):
             self.probe()
         run.assert_not_called()
 
+    def test_it_leaves_no_mark_of_a_start_that_failed(self):
+        cache = self.tree / "dump/shadercache"
+        cache.mkdir(parents=True)
+        one, two = cache / "vulkan_1002_73bf.warm.warming", cache / "vulkan_10de_2684.warm.warming"
+        two.write_text("2")   # (the player's own, of a start that did fail)
+        code = 0
+        def boot(command, **kwargs):
+            for f in (one, two, cache / "vulkan_1002_73bf.warm.at-driver"):
+                f.write_text("3")
+            return subprocess.CompletedProcess(command, code)
+        with mock.patch.object(subprocess, "run", side_effect=boot):
+            self.assertFalse(self.probe())
+            self.assertEqual({f.name: f.read_text() for f in cache.iterdir()}, {two.name: "2"})
+            code = 5   # (a crash: what it noted stays)
+            with self.assertRaises(RuntimeError):
+                self.probe()
+            self.assertEqual(one.read_text(), "3")
+
     def test_data_is_fresh_plugin_free_and_removed_after_each_boot(self):
         roots = []
         def boot(command, **kwargs):

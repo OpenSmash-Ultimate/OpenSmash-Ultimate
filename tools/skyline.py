@@ -1178,6 +1178,33 @@ def windows_game_dll(tree):
     return bool(re.match(r"^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$", os.environ.get("OPENSMASH_RELEASE_TAG", "")))
 
 
+def loading_marks(tree):
+    """What a start of the game notes while it loads the shaders, and leaves if it ends before they are loaded (runtime/gpu_vk.c)."""
+    folder, out = os.path.join(tree, "dump", "shadercache"), {}
+    for n in os.listdir(folder) if os.path.isdir(folder) else []:
+        if n.endswith((".warm.warming", ".warm.at-driver")):
+            try:
+                with open(os.path.join(folder, n), "rb") as f:
+                    out[os.path.join(folder, n)] = f.read()
+            except OSError:
+                pass
+    return out
+
+
+def put_back_marks(tree, before):
+    """The plugins' test boot ended by itself, on a new PC in the middle of that loading: no start that failed. (Five in a row, and
+    the game loads the menus' shaders alone. Every new install had one.)"""
+    for path, now in loading_marks(tree).items():
+        try:
+            if path not in before:
+                os.remove(path)
+            elif now != before[path]:
+                with open(path, "wb") as f:
+                    f.write(before[path])
+        except OSError:
+            pass
+
+
 def probe(tree, log=print):
     """Start the game until its plugins have loaded (SSBU_SKYLINE_PROBE): what they add to the select
     screen goes to dump/skyline/csk.json. The window stays hidden. True if that changed."""
@@ -1226,6 +1253,7 @@ def probe(tree, log=print):
         env["SSBU_SKYLINE_PROBE_EARLY"] = "1"
     log("loading the plugins once, with no window, for their select-screen entries")
     probe_log = os.path.join(p.skyline, "probe.log")
+    marks = loading_marks(tree)
     with tempfile.TemporaryDirectory(prefix="skyline-probe-") as data:
         env["SSBU_DATA_ROOT"] = data
         try:
@@ -1237,6 +1265,7 @@ def probe(tree, log=print):
             raise RuntimeError("The plugin probe timed out (dump/skyline/probe.log)") from None
         if ran.returncode:
             raise RuntimeError(probe_failure(probe_log, ran.returncode))
+    put_back_marks(tree, marks)
     return (entries(), outputs()) != before
 
 
