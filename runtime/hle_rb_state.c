@@ -297,8 +297,9 @@ static int hold(void *self, u32 *n) {
  *    takes their content and presence; a load puts both back: a page present in the shadow is
  *    committed again, one not present is decommitted, so a load gives memory its layout of then.
  * Windows is asked about the whole layout (some 16 ms) only at the first save and when the kernel's
- * map changed with nothing in the list to say where. SSBU_RB_CHECKLOAD=1: after each save and load,
- * every present page is compared with the shadow, and presence with the layout (2: loads only). */
+ * map changed with nothing in the list to say where, or a change outside the alias area overflowed it.
+ * SSBU_RB_CHECKLOAD=1: after each save and load, every present page is compared with the shadow, and
+ * presence with the layout (2: loads only). */
 #define CH_SHIFT 21
 #define CH_PAGES 512
 #define CH_COUNT (0x8000000000ull >> CH_SHIFT)
@@ -314,6 +315,8 @@ static struct { u64 pages, whole_pages, undo_pages, hot, calls, steady, span, g_
 extern u64 rb_mem_changed[][2];
 extern volatile LONG rb_mem_nchanged;
 #define RB_CHANGES 256
+extern volatile LONG64 rb_mem_ovf[], rb_mem_ovf_chunks[];
+extern volatile LONG rb_mem_wide;
 u64 watch_rb_take(u64 lo, u64 hi);
 u64 watch_rb_next(u64 p, u64 hi, u64 seen);
 u64 watch_rb_begin(void);
@@ -1619,6 +1622,36 @@ static void census_pages(void) {
     }
 }
 
+/* The alias pages kernel.c marked past its list (rb_mem_ovf), settled by runs. */
+static void settle_overflow(int to_shadow) {
+    for (u32 w = 0; w < (ALIAS_SIZE >> 21) / 64; w++)
+        for (u64 bits = (u64)rb_mem_ovf_chunks[w]; bits; bits &= bits - 1) {
+            unsigned long z;
+            _BitScanForward64(&z, bits);
+            u64 p = (((u64)w << 6) + z) << 9, end = p + CH_PAGES;
+            while (p < end) {
+                if (!(rb_mem_ovf[p >> 6] >> (p & 63) & 1)) { p++; continue; }
+                u64 q = p;
+                while (q < end && (rb_mem_ovf[q >> 6] >> (q & 63) & 1)) q++;
+                settle_range(G2H(ALIAS_BASE + (p << 12)), G2H(ALIAS_BASE + (q << 12)), to_shadow);
+                p = q;
+            }
+        }
+}
+static void mem_changes_clear(void) {
+    if (rb_mem_nchanged > RB_CHANGES)
+        for (u32 w = 0; w < (ALIAS_SIZE >> 21) / 64; w++) {
+            for (u64 bits = (u64)rb_mem_ovf_chunks[w]; bits; bits &= bits - 1) {
+                unsigned long z;
+                _BitScanForward64(&z, bits);
+                memset((void *)&rb_mem_ovf[(((u64)w << 6) + z) << 3], 0, CH_PAGES / 8);
+            }
+            rb_mem_ovf_chunks[w] = 0;
+        }
+    rb_mem_wide = 0;
+    rb_mem_nchanged = 0;
+}
+
 /* ---- the sync ---- */
 /* Brings memory and the shadow together: to_shadow (a save) copies memory into the shadow, else (a
  * load) the shadow into memory. The write watches then start again from here. */
@@ -1689,9 +1722,10 @@ static void sync(int to_shadow) {
     LONG nch = rb_mem_nchanged;
     u32 ng;
     u64 sig = kmap(guest, &ng);
-    if (nch > RB_CHANGES || (sig != kmap_sig && !nch)) { settle_all(to_shadow); mstat.whole = 1; }
+    if ((nch > RB_CHANGES && rb_mem_wide) || (sig != kmap_sig && !nch)) { settle_all(to_shadow); mstat.whole = 1; }
     else {
-        for (LONG i = 0; i < nch; i++) {
+        if (nch > RB_CHANGES) settle_overflow(to_shadow);
+        for (LONG i = 0; i < nch && i < RB_CHANGES; i++) {
             u8 *lo = (u8 *)G2H(rb_mem_changed[i][0] & ~0xFFFull), *hi = (u8 *)G2H((rb_mem_changed[i][0] + rb_mem_changed[i][1] + 0xFFF) & ~0xFFFull);
             settle_range(lo, hi, to_shadow);
         }
@@ -1817,7 +1851,7 @@ static void sync(int to_shadow) {
     if (sm_on && to_shadow) { if (sm_cmp > 0) sm_cool(); else sm_streaks(clock); }
     mstat.t[7] = now_ms() - t;
     if (clock) shadow_seen = clock;   /* (a page a load writes back is stamped later: copied again next time, the same bytes) */
-    rb_mem_nchanged = 0;
+    mem_changes_clear();
     mstat.pages = n + mstat.whole_pages;
 }
 
@@ -2066,7 +2100,7 @@ static int memory_save(int *lost) {
         settle_all(1);
         undo_to = keep;
         watches_reset();
-        rb_mem_nchanged = 0;
+        mem_changes_clear();
         mstat.t[0] = now_ms() - t0;
         mstat.whole = 1; mstat.pages = mstat.whole_pages;
         undo_lost = 1;
@@ -2641,7 +2675,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
      * logged one walked every page bit for the line (present_runs, ~500 000 pages) on top: twopc20, 3330 of
      * 5715 saves logged. The net work line has every save's parts, a second at a time.) */
     static long long slow_logged;
-    int slow = total > 8 && saves - slow_logged >= 60;
+    int slow = total > 8 && (saves - slow_logged >= 60 || total > 100);   /* (a stall the player sees: always) */
     if (slow) slow_logged = saves;
     if (!quiet || slow || barrier || !(saves % 600)) {
         present_runs();
