@@ -3,6 +3,9 @@ namespace OpenSmash.Visuals;
 public sealed partial class ClassicSurface
 {
     bool _shaderUi,_pluginBuildUi;
+    /// <summary>their preparation runs. It ends for an update's build and goes on after it: meanwhile the bar, and what a screen reader says, is the build's</summary>
+    public Func<bool> ShadersAtWork {get;set;}=()=>true;
+    bool ShaderStrip=>_shaderUi&&(!OperationRunning||ShadersAtWork());
     float _shaderFrac,_pluginFrac=-1;
     string _shaderDetail="",_shaderEta="",_pluginDetail="",_pluginEta="";
     public void PluginBuildActivity(bool active,string line="")

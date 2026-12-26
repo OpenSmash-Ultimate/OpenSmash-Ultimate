@@ -1,4 +1,5 @@
 using System.Reflection;
+using Avalonia.Headless;
 using Avalonia.Threading;
 using OpenSmash;
 using OpenSmash.Core;
@@ -208,6 +209,9 @@ static class ShaderGateDesktopChecks
                     bool gone=File.ReadAllText(saw).Trim()=="gone";
                     Is(gone==ends&&Ran().Length==1,way+(ends?": the preparation is gone before it runs, and does not come back meanwhile":" leaves it running"));
                     Is(Gate().Now!=ShaderGate.Phase.Failed&&!surface.HasPrompt,"nothing is said to have failed");
+                    surface.SetOperationLabel("Rebuilding the game");surface.ShowShaderProgress();surface.InvalidateVisual();using(window.CaptureRenderedFrame()){}
+                    string bar=(((string Detail,float,string)?)Field(surface,"_job"))?.Detail??"",reader=(string)typeof(OpenSmash.Visuals.ClassicSurface).GetMethod("PageWords",Own)!.Invoke(surface,null)!;
+                    Is(bar==(ends?"Rebuilding the game":"Preparing shaders")&&reader.Contains(bar),"the bar and a screen reader name what runs ("+bar+"; "+reader+")");
                     surface.OperationRunning=false;if(gone)Until(()=>Ran().Length==2&&Gate().Fraction>.4f,"it goes on after "+way);
                     File.WriteAllText(release,"");Until(()=>Gate().Open,"to its end, and Play opens");
                 }

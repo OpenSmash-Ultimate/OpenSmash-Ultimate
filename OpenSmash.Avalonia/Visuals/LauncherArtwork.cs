@@ -165,8 +165,8 @@ public sealed partial class ClassicSurface
         {
             float s = _s, h = StatusH * s, y = H - h, was = _ringWide; _ringWide = 0;
             (string, float, string)? job = null;
-            if (_shaderUi || _pluginBuildUi)
-                job = (_shaderUi ? _shaderDetail : _pluginDetail, _shaderUi ? _shaderFrac : _pluginFrac, _shaderUi ? _shaderEta : _pluginEta);
+            if (ShaderStrip || _pluginBuildUi)
+                job = (ShaderStrip ? _shaderDetail : _pluginDetail, ShaderStrip ? _shaderFrac : _pluginFrac, ShaderStrip ? _shaderEta : _pluginEta);
             else if (_loadOn && !_startOn && !StartingGame && !(HdrJob != "" && _view == "play"))   // (there the HDR panel and its menu show it: HdrArtwork.cs)
                 job = (_loadLabel, _loadProgress, "");
             if (JobStrip(job) is { } shown)   // (Feel.cs)
@@ -198,7 +198,7 @@ public sealed partial class ClassicSurface
             var under = g.Save(); g.SetClip(new RectangleF(x - 6 * s, y, wide + 6 * s, h), CombineMode.Intersect); Hatch(g, 0, y, W, h, .07f); g.Restore(under);   // (the bar's own lines go on)
 
             using (var track = new SolidBrush(ArtworkTheme.Fade(Color.White, .16f))) g.FillRectangle(track, 0, y, right, line);
-            if (!_shaderUi || ready > 0 || frac < 0 && Life > 0) KeepsMoving();   // (the shaders take minutes, and all the PC has: their strip changes with its number)
+            if (!ShaderStrip || ready > 0 || frac < 0 && Life > 0) KeepsMoving();   // (the shaders take minutes, and all the PC has: their strip changes with its number)
             float turn = (float)(Now % 1.3 / 1.3), span = .28f * right, from = frac < 0 ? turn * (right + span) - span : 0, to = frac < 0 ? from + span : right * Clamp01(frac);
             (from, to) = (Math.Max(0, from), Math.Min(right, to));
             if (to > from) using (var fill = new SolidBrush(FrameYellow)) g.FillRectangle(fill, from, y, to - from, line);
