@@ -72,7 +72,10 @@ static inline void dcd_take(DcDefer *d, uint64_t i0, uint64_t i1, int fight, int
 
 /* The fight's end. mode 1: each run of KEPT pages the game has not mapped again goes to release(first, end) to be
  * decommitted, and loses both bits; mode 2: they stay KEPT and ZERO (zeros when the game maps them). Pages mapped
- * again lose their ZERO bit either way. Returns the pages released. */
+ * again lose their ZERO bit either way. A ZERO page neither KEPT nor mapped is one given back too: the game had mapped
+ * it anew (dcd_take: not KEPT any more), then a load brought back a frame from before that. Taken for a mapped one it
+ * stayed committed with its old bytes and no bit, and the game got those bytes, not zeros, when it mapped the page
+ * after the fight. Returns the pages released. */
 static inline long long dcd_end(DcDefer *d, int mode, int (*mapped)(uint64_t, void *),
                                 void (*release)(uint64_t, uint64_t, void *), void *ctx) {
     long long freed = 0;
@@ -80,7 +83,10 @@ static inline long long dcd_end(DcDefer *d, int mode, int (*mapped)(uint64_t, vo
         if (!(i & 63) && !d->kept[i >> 6] && !d->zero[i >> 6]) { i += 64; continue; }   /* (a word of nothing) */
         int k = dcd_bit(d->kept, i);
         if (!k && !dcd_bit(d->zero, i)) { i++; continue; }
-        if (!k) { dcd_unset(d->zero, i); i++; continue; }                     /* (mapped again since) */
+        if (!k) {
+            if (mapped(i, ctx)) { dcd_unset(d->zero, i); i++; continue; }     /* (mapped again since) */
+            dcd_set(d->kept, i); d->now++;                                    /* (and a load went back to before that) */
+        }
         if (mode == 2 || mapped(i, ctx)) { if (mapped(i, ctx)) { dcd_unset(d->kept, i); dcd_unset(d->zero, i); d->now--; } i++; continue; }
         uint64_t j = i;
         while (j < d->hi && dcd_bit(d->kept, j) && !mapped(j, ctx)) { dcd_unset(d->kept, j); dcd_unset(d->zero, j); d->now--; j++; }
