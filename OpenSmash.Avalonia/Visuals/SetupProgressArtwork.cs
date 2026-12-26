@@ -174,7 +174,7 @@ public sealed partial class ClassicSurface
             }, st.Id == "shaders" ? (float)st.Share : st.Total > 0 ? (float)(st.Done / st.Total) : -1)).ToList();
             string left = "", took = Working ? OpenSmash.Launcher.UiLocale.Format("Elapsed {0}", FmtDur((OpenSmash.Core.SteadyClock.UtcNow - _jobStart).TotalSeconds)) : _jobEnd > _jobStart ? OpenSmash.Launcher.UiLocale.Format("Took {0}", FmtDur((_jobEnd - _jobStart).TotalSeconds)) : "";
             var now = Working ? _steps.FirstOrDefault(st => st.State == "run") : null;
-            if (now is { Share: >= 0 }) { if (now.Left is double said) left = FmtLeft(said); }   // (the build knows its files and this computer's pace)
+            if (now is { Share: >= 0 }) { if (now.Left is double said) left = FmtLeft(said + ShadersToCome(now)); }   // (the build knows its files and this computer's pace)
             else if (now is { Total: > 0, Done: > 0, T0: { } from })
             {
                 double part = Math.Clamp(now.Done / now.Total, 0, .999), gone = (OpenSmash.Core.SteadyClock.UtcNow - from).TotalSeconds;

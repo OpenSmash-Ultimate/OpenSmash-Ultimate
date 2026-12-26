@@ -71,6 +71,35 @@ static class SetupReportChecks
             b=Request(request);
             Check(line.StartsWith("Error code ")&&b.GetProperty("kind").GetString()=="update_error"&&b.GetProperty("exception").GetString()!.Contains("Access to the path is denied"),"setup report: an update stopped by access denied");
             File.Delete(request);
+            // ... ended from outside, or without a word: the first line says so, not whatever stood last in the output
+            var own=typeof(MainWindow).Assembly;var kind=own.GetType("OpenSmash.UpdateStepStopped")!;
+            Exception Ended(int exit,string at,params string[] lines)=>(Exception)Activator.CreateInstance(kind,flags|BindingFlags.Public,null,[exit,at,lines],null)!;
+            string Told(Exception? e)=>SetupReport.FirstLine((string)typeof(MainWindow).GetMethod("UpdateWrong",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[e])!);
+            string Says(Exception e)=>(string)typeof(MainWindow).GetMethod("StepSays",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[e.Message])!;
+            var outside=Ended(-1,"Build the game","[9/9] Build the game","mod cache has none of it: could not be read","a line");var silent=Ended(3,"","one","two");var named=Ended(1,"Build the game","one","ERROR: The build stopped","two");
+            Check(Told(outside)=="ended from outside (exit -1), no error text; last step: Build the game","update stop: ended from outside: "+Told(outside));
+            Check(Told(silent)=="exit 3, no error text; last step: none"&&Told(named)=="ERROR: The build stopped","update stop: another exit code: "+Told(silent)+" | "+Told(named));
+            Check(Told(new OperationCanceledException("The operation was canceled."))=="stopped"&&Told(new TaskCanceledException("too long"))=="too long"&&Told(null)=="","update stop: only the player's own stop is \"stopped\"");
+            Check(Says(outside)=="Another program ended the build, perhaps an antivirus. Try again."&&Says(named).Contains("The build stopped")&&!Says(silent).Contains("antivirus"),"update stop: what the player reads: "+Says(outside));
+            typeof(MainWindow).GetMethod("ReportUpdateStop",flags)!.Invoke(window,[project,outside,"rebuild"]);
+            Until(()=>File.Exists(request),"setup report: the report of a build ended from outside written");
+            Check(Request(request).GetProperty("exception").GetString()!.Contains("ended from outside (exit -1)"),"setup report: ended from outside");
+            File.Delete(request);
+            // ... and stopped by closing the launcher: its data is in the queue before the window closes, sent then or at the next start
+            var had=new[]{BetaReport.Variable,SetupReport.Variable,"OPENSMASH_SUPABASE_URL"}.ToDictionary(n=>n,Environment.GetEnvironmentVariable);string queue=Path.Combine(repo,"beta");
+            try
+            {
+                Environment.SetEnvironmentVariable(BetaReport.Variable,null);Environment.SetEnvironmentVariable(SetupReport.Variable,null);Environment.SetEnvironmentVariable("OPENSMASH_SUPABASE_URL","http://127.0.0.1:9");
+                SemVer.TryParse("0.6.4-rc.9",out BetaReport.TestVersion);BetaReport.TestFolder=queue;
+                var beta=typeof(MainWindow).GetField("_beta",flags)!;beta.SetValue(window,BetaInstall.Start(repo,"update","0.6.3"));Check(beta.GetValue(window)!=null,"update stop: a pre-release collects it");
+                using var stop=new CancellationTokenSource();var waits=OperatingSystem.IsWindows()?new Command("powershell.exe",["-NoProfile","-Command","'[9/9] Build the game'; Start-Sleep 60"],repo):new Command("/bin/sh",["-c","echo '[9/9] Build the game'; sleep 60"],repo);
+                bool began=false;var run=(Task)typeof(MainWindow).GetMethod("RunUpdateStep",flags)!.Invoke(window,[waits,"update_game_build.log",stop.Token,(Action<string>)(l=>began|=l.Contains("Build the game"))])!;
+                Until(()=>began,"update stop: the build runs");stop.Cancel();Until(()=>run.IsCompleted,"update stop: the build is stopped");
+                typeof(MainWindow).GetMethod("KeepBetaData",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,null);
+                var kept=Directory.Exists(Path.Combine(queue,"queue"))?Directory.GetFiles(Path.Combine(queue,"queue"),"*.gz").Select(f=>{using var z=new System.IO.Compression.GZipStream(File.OpenRead(f),System.IO.Compression.CompressionMode.Decompress);return new StreamReader(z).ReadToEnd();}).ToList():[];
+                Check(run.IsCanceled&&beta.GetValue(window)==null&&kept.Count(k=>k.Contains("\"error_code\":\"stopped\"")&&k.Contains("\"failed_step\":\"rebuild\""))==1,"update stop: closing the launcher keeps the data: "+string.Join(" ",kept.Select(k=>k[..Math.Min(400,k.Length)])));
+            }
+            finally{BetaReport.TestVersion=null;BetaReport.TestFolder=null;foreach(var (n,v) in had)Environment.SetEnvironmentVariable(n,v);}
             // a game that could not use its game library
             string log=Path.Combine(repo,"build","opensmash-play.log");Directory.CreateDirectory(Path.GetDirectoryName(log)!);
             File.WriteAllText(log,"[boot] cannot use the game library "+Path.Combine(repo,"build","ssbu_game.dll")+": it could not be loaded (error 126)\nThis OpenSmash's game library is missing.\n");

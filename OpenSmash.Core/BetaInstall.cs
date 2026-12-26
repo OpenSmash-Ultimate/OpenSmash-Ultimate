@@ -25,6 +25,10 @@ namespace OpenSmash.Core
         readonly Timer _timer;
         double _least = double.MaxValue, _downloaded, _downloadS, _waited, _askedAt = -1;   // (seconds the shaders' question waited for the player: not the setup's time)
         bool _done;
+        readonly TaskCompletionSource _kept = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>done once FinishAsync has written its numbers into the queue: from then on they are sent, at the next start if not now</summary>
+        public Task Kept => _kept.Task;
 
         /// <summary>null unless this is a pre-release and the player's setting is on. flow: install, update, build</summary>
         public static BetaInstall Start(string root, string flow, string from) => root != null && BetaReport.Installs(root) ? new BetaInstall(root, flow, from) : null;
@@ -134,6 +138,7 @@ namespace OpenSmash.Core
                     log("test data: 1 " + _flow + " to send");
                 }
                 catch (Exception e) { log("test data: the " + _flow + " not collected: " + e.Message); }
+                finally { _kept.TrySetResult(); }
                 await BetaReport.SendQueueAsync(_root, log);
             });
         }
@@ -158,7 +163,7 @@ namespace OpenSmash.Core
             if (_downloaded > 0) { _d["download_mb"] = Math.Round(_downloaded, 1); if (_downloadS > 0) _d["download_mbps"] = Math.Round(_downloaded / _downloadS, 1); }   // (MB a second)
             if (_least < double.MaxValue) _d["free_least_gb"] = Math.Round(_least, 2);
             if (after >= 0) _d["free_after_gb"] = Math.Round(after, 2);
-            var (size, disk) = SizeGb(_root);
+            var (size, disk) = !ok && error == "stopped" ? (0, 0) : SizeGb(_root);   // (tens of thousands of files, and the launcher may be closing)
             if (size > 0) _d["size_gb"] = Math.Round(size, 2);
             if (disk > 0) _d["disk_gb"] = Math.Round(disk, 2);
             foreach (string k in new[] { "runtime_why", "shader_tool_why", "compiler_why" }) if (_d.TryGetValue(k, out var why)) _d[k] = BetaClean.Text((string)why, _root, own);

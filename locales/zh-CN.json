@@ -2738,6 +2738,7 @@
     "The update needs the folder with your game files, and the one used last time is gone. Choose it now?": "更新需要存放游戏文件的文件夹，但上次使用的文件夹已不存在。现在选择吗？",
     "Your keys": "你的密钥",
     "The Vulkan part is missing": "缺少 Vulkan 组件",
-    "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "OpenSmash 的 Vulkan 组件无法下载，也无法构建。没有它游戏仍可运行，但会更慢，联机也可能受影响。准备着色器也需要更长时间。\n\n请检查网络连接，然后在“设置”的“更新”中点击“重新构建 OpenSmash”。"
+    "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "OpenSmash 的 Vulkan 组件无法下载，也无法构建。没有它游戏仍可运行，但会更慢，联机也可能受影响。准备着色器也需要更长时间。\n\n请检查网络连接，然后在“设置”的“更新”中点击“重新构建 OpenSmash”。",
+    "Another program ended the build, perhaps an antivirus. Try again.": "另一个程序结束了构建，可能是杀毒软件。请重试。"
   }
 }

@@ -31,7 +31,18 @@ public sealed partial class MainWindow
         var b = _beta;
         _beta = null;
         if (b != null)
+        {
+            s_betaKept = b.Kept;
             _ = b.FinishAsync(ok, exit, error, step, logs.Prepend(p.PathIn("install.log")), Updater.InstalledCommit(p.Root), new[] { _account?.Me?.Username }, s => Updater.Log(p.Root, s));
+        }
+    }
+
+    static Task s_betaKept = Task.CompletedTask;
+    /// <summary>(Program, the window is gone) an install or update that was stopped by closing the launcher: its data was collected in the
+    /// background, and the program ended before it was in the queue</summary>
+    internal static void KeepBetaData()
+    {
+        try { s_betaKept.Wait(TimeSpan.FromSeconds(5)); } catch (AggregateException) { }
     }
 
     static string? FirstLineOf(string file)

@@ -567,7 +567,7 @@ public sealed partial class ClassicSurface : Control
     public void Choose(string title,string message,string yes,string no,Action onYes,Action onNo,bool waits=false) { _modal=new Prompt{Title=title,Body=message,Yes=yes,No=no,OnYes=onYes,OnNo=onNo,Waits=waits};UpdateNativeControls();InvalidateVisual(); }
     public void BeginInstall()
     {
-        ResetSteps();_vulkan=new();_running=true;_succeeded=_stopping=_halted=_noContainer=_logTab=SetupWaits=false;_jobStart=SteadyClock.UtcNow;_view="build";IsInstaller=true;_log.Clear();_logAt++;_status="Working… this takes about 10 minutes on a PC with 6 cores, longer on a slower one.";UpdateNativeControls();InvalidateVisual();
+        ResetSteps();_vulkan=new();_firstShaders=!_jobDry&&Project is{} here&&!File.Exists(here.PathIn("dump","shadercache","prepared.json"));_running=true;_succeeded=_stopping=_halted=_noContainer=_logTab=SetupWaits=false;_jobStart=SteadyClock.UtcNow;_view="build";IsInstaller=true;_log.Clear();_logAt++;_status="Working… this takes about 10 minutes on a PC with 6 cores, longer on a slower one.";UpdateNativeControls();InvalidateVisual();
     }
     OpenSmash.Core.VulkanPart _vulkan=new();
     /// <summary>after a build that worked: without its Vulkan part, told once and nothing asked; after what is being said already</summary>

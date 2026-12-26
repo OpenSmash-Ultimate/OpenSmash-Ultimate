@@ -37,6 +37,7 @@ internal static class Program
         if (OperatingSystem.IsLinux()) Core.WebViewStart.Prepare();
         LauncherCrash.Install();   // (v0.5.5: the launcher's own crashes written and reported; MainWindow.SetupReports.cs)
         int code = Builder().StartWithClassicDesktopLifetime(args);
+        MainWindow.KeepBetaData();
         if (OperatingSystem.IsLinux() && Visuals.ClassicSurface.WebViewUsed) AppDomain.CurrentDomain.ProcessExit += (_, _) => EndNow(code);   // (the last of .NET's own steps)
     }
     /// <summary>Linux: WebKitGTK aborts while it is cleared away at the end of a program, and the desktop would report a crash of the

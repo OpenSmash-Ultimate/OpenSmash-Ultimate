@@ -2080,6 +2080,7 @@
     "The update needs the folder with your game files, and the one used last time is gone. Choose it now?": "La actualización necesita la carpeta con los archivos del juego, y la última que se usó ya no está. ¿Elegirla ahora?",
     "Your keys": "Tus claves",
     "The Vulkan part is missing": "Falta la parte de Vulkan",
-    "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "No se pudo descargar ni compilar la parte de Vulkan de OpenSmash. El juego funciona sin ella, pero más lento, y el juego en línea puede resentirse. Preparar los shaders también tarda más.\n\nRevisa tu conexión a internet y luego pulsa Recompilar OpenSmash en Ajustes, en Actualizar."
+    "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "No se pudo descargar ni compilar la parte de Vulkan de OpenSmash. El juego funciona sin ella, pero más lento, y el juego en línea puede resentirse. Preparar los shaders también tarda más.\n\nRevisa tu conexión a internet y luego pulsa Recompilar OpenSmash en Ajustes, en Actualizar.",
+    "Another program ended the build, perhaps an antivirus. Try again.": "Otro programa terminó la compilación, quizá un antivirus. Inténtalo de nuevo."
   }
 }

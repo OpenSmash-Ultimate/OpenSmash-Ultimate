@@ -725,6 +725,7 @@ class DraggedFolderTests(unittest.TestCase):
         with unittest.mock.patch("builtins.input", return_value=text):
             return il.ask("Keys folder", "/before", True)
 
+    @unittest.skipIf(os.name == "nt", "a Linux terminal's paths")
     def test_as_konsole_and_others_write_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name in ("keys", "La mia cartella", "L'altra", "Nonni'", 'the "best" one'):

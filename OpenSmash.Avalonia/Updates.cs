@@ -34,13 +34,14 @@ public sealed partial class MainWindow
     internal static string StepSays(string message)
     {
         string[] lines=message.Replace("\r","").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+        if(lines.Length>0&&lines[0].EndsWith("(exit -1).",StringComparison.Ordinal))return OpenSmash.Launcher.UiLocale.Text("Another program ended the build, perhaps an antivirus. Try again.");
         if(lines.Length<3)return message;
         if(ClassicSurface.DriveFull(message))return PlainLine(message);
         string said=LastError(lines);if(said.Length==0)return lines[0]+"\n"+string.Join("\n",lines[^2..]);
         string plain=PlainLine(said);
         return plain!=said?plain:lines[0]+"\n"+said;
     }
-    static string LastError(string[] lines)=>lines.Skip(1).LastOrDefault(l=>Regex.IsMatch(l,@"\b(\w*error|failed|fatal|cannot|could not|denied|in use)\b",RegexOptions.IgnoreCase))??"";
+    internal static string LastError(string[] lines)=>lines.Skip(1).LastOrDefault(l=>Regex.IsMatch(l,@"\b(\w*error|failed|fatal|cannot|could not|denied|in use)\b",RegexOptions.IgnoreCase))??"";
     /// <summary>what the player reads of a check that failed; the log has the rest</summary>
     internal static string UpdateSays(Exception error)=>(error is InvalidOperationException?error.InnerException:error) switch
     {
@@ -255,7 +256,7 @@ public sealed partial class MainWindow
         }
         catch(Exception error){failure=error.Message;failureError=error;}
         finally{_updateBusy=false;Surface.OperationRunning=false;Surface.InvalidateVisual();if(successor)Close();}
-        if(!successor)BetaOver(p,failure.Length==0,null,failure,failure.Length>0?stage:"",p.PathIn("build","logs","source_update.log"),p.PathIn("build","logs","update_game_build.log"));
+        if(!successor)UpdateOver(p,UpdateWrong(failureError),stage);
         if(_closed||successor)return;
         if(failure.Length>0)
         {

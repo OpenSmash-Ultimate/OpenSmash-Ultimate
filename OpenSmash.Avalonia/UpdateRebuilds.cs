@@ -1,18 +1,29 @@
 using System.Diagnostics;
 using OpenSmash.Core;
 namespace OpenSmash;
+/// <summary>a step of an update or a rebuild that ended with another exit code than 0, and why as far as its output says</summary>
+sealed class UpdateStepStopped(int exit,string lastStep,IReadOnlyList<string> lines):InvalidOperationException("Update step stopped (exit "+exit+").\n"+string.Join("\n",lines))
+{
+    /// <summary>what a program gives that ends another one, as an antivirus does: the setup's own script says "ERROR: ..." and ends with 1</summary>
+    public bool FromOutside=>exit==-1;
+    /// <summary>true when Why is made here, as the output names no error</summary>
+    public bool Silent=>FromOutside||MainWindow.LastError(Message.Split('\n')).Length==0;
+    /// <summary>one line for the reports, whose code is made of the first line: the error, else the exit code and the step it was in
+    /// (0.6.4-rc.5: two rebuilds ended with -1, and an old line of the output stood there as the error)</summary>
+    public string Why=>!Silent?MainWindow.LastError(Message.Split('\n')):(FromOutside?"ended from outside (exit -1)":"exit "+exit)+", no error text; last step: "+(lastStep.Length>0?lastStep:"none");
+}
 public sealed partial class MainWindow
 {
     async Task RunUpdateStep(Command command,string log,CancellationToken stop=default,Action<string>? said=null)
     {
         await EndStoring();   // (MainWindow.UpdateBuild.cs)
-        var lines=new List<string>();int exit;
+        var lines=new List<string>();int exit;string step="";
         // (Linux: the rebuild may ask about the container, ContainerPrompt.cs)
         bool asks=RequireProject().Platform==DesktopPlatform.Linux;
         void Line(string line)
         {
             if(asks&&line.StartsWith("CONTAINER? ",StringComparison.Ordinal)){Avalonia.Threading.Dispatcher.UIThread.Post(()=>Surface.AskContainer(line));return;}
-            said?.Invoke(line);_beta?.Line(line);if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
+            said?.Invoke(line);_beta?.Line(line);if(System.Text.RegularExpressions.Regex.Match(line,@"^\[\d{1,2}/\d{1,2}\] (.{1,70})") is{Success:true} at)step=at.Groups[1].Value.Trim();if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
         }
         var environment=await WithReleaseTag(RequireProject(),Commands.GuiEnvironment(RequireProject()));
         try
@@ -20,10 +31,18 @@ public sealed partial class MainWindow
             exit=await ProcessRunner.Run(command,Line,stop,logPath:RequireProject().PathIn("build","logs",log),
                 inputReady:asks?writer=>_installerInput=writer:null,environment:environment);
         }
+        // (the launcher closes as soon as the build has ended, before ApplyUpdate gets to its own end)
+        catch(OperationCanceledException) when(stop.IsCancellationRequested){UpdateOver(RequireProject(),"stopped","rebuild");throw;}
         finally{if(asks){_installerInput=null;Surface.ContainerOver();}}
         if(asks&&exit==130)throw new OperationCanceledException("Nothing was made. OpenSmash needs the container to be built on this system; the next rebuild asks again.");
-        if(exit!=0)throw new InvalidOperationException("Update step stopped (exit "+exit+").\n"+string.Join("\n",lines));
+        if(exit!=0)throw new UpdateStepStopped(exit,step,lines);
     }
+    void UpdateOver(Project p,string wrong,string stage)=>BetaOver(p,wrong.Length==0,null,wrong,wrong.Length>0?stage:"",p.PathIn("build","logs","source_update.log"),p.PathIn("build","logs","update_game_build.log"));
+    /// <summary>an update's error as the test data takes it: "stopped" by the player (a TaskCanceledException is a download that took too long)</summary>
+    internal static string UpdateWrong(Exception? error)=>error switch
+    {
+        null=>"",OperationCanceledException and not TaskCanceledException=>"stopped",UpdateStepStopped step=>step.Why+"\n"+step.Message,_=>error.Message
+    };
     /// <summary>(Windows) with the release's tag when p's sources are a release's (Updater.ForInstallerAsync):
     /// tools/install_opensmash.ps1 then builds the game as a library of its own and takes the release's prebuilt runtime. Without
     /// it an update here would rebuild such an install the other way.</summary>

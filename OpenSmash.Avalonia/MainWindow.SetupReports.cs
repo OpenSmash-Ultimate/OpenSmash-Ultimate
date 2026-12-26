@@ -81,7 +81,7 @@ public sealed partial class MainWindow
         var f=new SetupFailure
         {
             Kind=stage=="rebuild"?"build_error":SetupReport.KindFor("update",null,said),
-            Where="update: "+stage,Error=SetupReport.Describe(error)+(said.Length>0?" — "+said:""),Root=p.Root,
+            Where="update: "+stage,Error=error is UpdateStepStopped{Silent:true} step?step.Why:SetupReport.Describe(error)+(said.Length>0?" — "+said:""),Root=p.Root,
             Output=message,Detail=error.ToString(),
             Logs=[p.PathIn("build","logs","source_update.log"),p.PathIn("build","logs","update_game_build.log"),p.PathIn("build","logs","python_setup.log")],
         };

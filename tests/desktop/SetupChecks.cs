@@ -322,6 +322,20 @@ static class SetupChecks
             p.S.ReceiveInstallLine("[###############---------------]  50%  about 25 min left  (compiling the game: 1,204 of 2,660 files)"); double half = p.S.Progress; Check(half is > .2 and < .62, "setup: half of the build is about half of it all (" + half + ")"); p.Clear("build with its files");
             p.S.ReceiveInstallLine("[3/3] The fonts: your firmware's (dump)"); Check(Rows() == "Check this PC:done|Build the game:done|The fonts: your firmware's:run" && p.S.Progress > .8, "setup: after the build the installer's own steps are back");
             p.S.EndInstall(1); p.Step();
+            // a first setup's time left has the shaders in it, which come after the build; once they were made they take seconds
+            string prepared = p.S.Project.PathIn("dump", "shadercache", "prepared.json"); if (File.Exists(prepared)) return;
+            double Later(params string[] lines)
+            {
+                p.S.BeginInstall(); foreach (string line in lines) p.S.ReceiveInstallLine(line);
+                object now = ((System.Collections.IEnumerable)typeof(ClassicSurface).GetField("_steps", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(p.S)!).Cast<object>().Last(step => (string)step.GetType().GetField("State")!.GetValue(step)! == "run");
+                double more = (double)typeof(ClassicSurface).GetMethod("ShadersToCome", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(p.S, [now])!; p.S.EndInstall(1); return more;
+            }
+            double first = Later("[1/3] Check this PC", "[2/3] Build the game"), before = Later("[1/3] Check this PC");
+            string made = p.S.Project.PathIn("dump"), under = Path.GetDirectoryName(prepared)!; bool dump = Directory.Exists(made), cache = Directory.Exists(under);
+            Directory.CreateDirectory(under); File.WriteAllText(prepared, "{}");
+            double again = Later("[1/3] Check this PC", "[2/3] Build the game"); File.Delete(prepared);
+            if (!cache) Directory.Delete(under); if (!dump) Directory.Delete(made);   // (they count for the room a build needs)
+            Check((p.S.Project.Platform == DesktopPlatform.MacOS ? first == 0 : first is > 200 and < 400) && before == 0 && again == 0, $"setup: the shaders are in a first setup's time left ({first}, {before}, {again})");
         }
         finally { if (!had) File.Delete(script); if (!hadBuild) File.Delete(build); }
     }

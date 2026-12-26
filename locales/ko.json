@@ -2079,6 +2079,7 @@
     "The update needs the folder with your game files, and the one used last time is gone. Choose it now?": "업데이트에 게임 파일 폴더가 필요하지만 지난번에 사용한 폴더가 없습니다. 지금 선택하시겠습니까?",
     "Your keys": "키",
     "The Vulkan part is missing": "Vulkan 부분이 없습니다",
-    "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "OpenSmash의 Vulkan 부분을 다운로드하지도 빌드하지도 못했습니다. 게임은 작동하지만 더 느리고 온라인 플레이에도 영향이 있을 수 있습니다. 셰이더 준비도 더 오래 걸립니다.\n\n인터넷 연결을 확인한 뒤 설정의 업데이트에서 OpenSmash 다시 빌드를 누르세요."
+    "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "OpenSmash의 Vulkan 부분을 다운로드하지도 빌드하지도 못했습니다. 게임은 작동하지만 더 느리고 온라인 플레이에도 영향이 있을 수 있습니다. 셰이더 준비도 더 오래 걸립니다.\n\n인터넷 연결을 확인한 뒤 설정의 업데이트에서 OpenSmash 다시 빌드를 누르세요.",
+    "Another program ended the build, perhaps an antivirus. Try again.": "다른 프로그램이 빌드를 종료했습니다. 백신일 수 있습니다. 다시 시도하세요."
   }
 }

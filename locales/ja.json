@@ -2079,6 +2079,7 @@
     "The update needs the folder with your game files, and the one used last time is gone. Choose it now?": "アップデートにはゲームファイルのフォルダーが必要ですが、前回のフォルダーが見つかりません。今選びますか？",
     "Your keys": "キー",
     "The Vulkan part is missing": "Vulkan 用の部品がありません",
-    "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "OpenSmash の Vulkan 用の部品をダウンロードもビルドもできませんでした。ゲームは動きますが遅くなり、オンラインにも影響することがあります。シェーダーの準備にも時間がかかります。\n\nインターネット接続を確認してから、設定の「更新」で「OpenSmash を再ビルド」を押してください。"
+    "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "OpenSmash の Vulkan 用の部品をダウンロードもビルドもできませんでした。ゲームは動きますが遅くなり、オンラインにも影響することがあります。シェーダーの準備にも時間がかかります。\n\nインターネット接続を確認してから、設定の「更新」で「OpenSmash を再ビルド」を押してください。",
+    "Another program ended the build, perhaps an antivirus. Try again.": "別のプログラムがビルドを終了させました。ウイルス対策ソフトかもしれません。もう一度お試しください。"
   }
 }

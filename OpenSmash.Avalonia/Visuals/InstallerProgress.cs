@@ -169,6 +169,12 @@ public sealed partial class ClassicSurface
             return p > 2 ? title[..p] : title;
         }
 
+        // The build says its own time left, and a first setup makes the shaders after it: about as long on 12 processors with a fast
+        // graphics card (271 s) as on 4 with a slow one (276 s). Made once already: seconds, not counted. (The Mac makes them in the build.)
+        const double FirstShaders = 275;
+        bool _firstShaders;
+        double ShadersToCome(Step now) => _firstShaders && !OnMac && IsBuild(now) ? FirstShaders : 0;
+
         static double EstFor(string title)
         {
             string t = title.ToLowerInvariant();
