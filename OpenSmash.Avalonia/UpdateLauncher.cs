@@ -16,8 +16,8 @@ public sealed partial class MainWindow
     void DropOldLauncher()
     {
         if(Surface.OperationRunning&&!AfterSwap)return;   // (an update may be putting the one of before there just now. The launcher that came in its place takes none, and the opening's check, out by now, is no reason to keep it)
-        if(OperatingSystem.IsWindows())Updater.CleanUp();
-        else if(_project is {} p&&OwnLauncher(p))_=Task.Run(()=>UnixLauncher.DropOld(p.Root));
+        if(_project is {} p&&p.Platform!=DesktopPlatform.Windows){if(OwnLauncher(p))_=Task.Run(()=>UnixLauncher.DropOld(p.Root));}
+        else if(OperatingSystem.IsWindows())Updater.CleanUp();
     }
 
     /// <summary>the release whose launcher is newer than this one, or null (this is not the install's own, a git checkout, main)</summary>
