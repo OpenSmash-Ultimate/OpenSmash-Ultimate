@@ -111,10 +111,15 @@ def is_current(lib, root, folders, includes):
 
 
 def archiver(clang):
-    """llvm-lib next to clang-cl (Visual Studio's Clang tools and LLVM both ship it), or lib.exe."""
-    candidate = os.path.join(os.path.dirname(clang), "llvm-lib.exe")
-    if os.path.isfile(candidate):
-        return [candidate]
+    """llvm-lib next to clang-cl (Visual Studio's Clang tools and LLVM both ship it), else lld-link there, which is the same
+    program with /lib, else those of the LLVM the setup fetched (deps/llvm), or lib.exe."""
+    for folder in (os.path.dirname(clang), os.path.join(ROOT, "deps", "llvm", "bin")):
+        candidate = os.path.join(folder, "llvm-lib.exe")
+        if os.path.isfile(candidate):
+            return [candidate]
+        candidate = os.path.join(folder, "lld-link.exe")
+        if os.path.isfile(candidate):
+            return [candidate, "/lib"]
     for name in ("llvm-lib", "lib"):
         if shutil.which(name):
             return [shutil.which(name)]
@@ -122,10 +127,10 @@ def archiver(clang):
 
 
 def write_archive_rsp(ar, rsp, objs):
-    """The archiver's response file (cc.write_response_file): UTF-8 for llvm-lib, which reads it as clang-cl does;
-    the ANSI code page for Microsoft's lib.exe."""
+    """The archiver's response file (cc.write_response_file): UTF-8 for llvm-lib and lld-link, which read it as clang-cl
+    does; the ANSI code page for Microsoft's lib.exe."""
     import cc
-    llvm = os.path.basename(ar[0]).lower().startswith("llvm-lib")
+    llvm = os.path.basename(ar[0]).lower().startswith(("llvm-lib", "lld-link"))
     cc.write_response_file(rsp, objs, "utf-8" if llvm else None)
 
 

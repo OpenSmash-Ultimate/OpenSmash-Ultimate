@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -60,6 +61,41 @@ class StalenessTests(unittest.TestCase):
             now = time.time() + 100
             os.utime(source, (now, now))
             self.assertFalse(codec_libs.is_current(str(lib), str(root), ('src',), ()))
+
+
+class ArchiverTests(unittest.TestCase):
+    """(F17684EE, "no llvm-lib.exe or lib.exe") A clang-cl without llvm-lib beside it, and no lib.exe in the PATH."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='codec-libs-test-')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for patch in (mock.patch.object(codec_libs, 'ROOT', str(self.root)), mock.patch.object(codec_libs.shutil, 'which', lambda name: None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def program(self, *parts):
+        path = self.root.joinpath(*parts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'')
+        return str(path)
+
+    def test_each_place_in_turn(self):
+        clang = self.program('vs', 'clang-cl.exe')
+        self.assertIsNone(codec_libs.archiver(clang))
+        fetched_link = self.program('deps', 'llvm', 'bin', 'lld-link.exe')
+        self.assertEqual(codec_libs.archiver(clang), [fetched_link, '/lib'])
+        fetched = self.program('deps', 'llvm', 'bin', 'llvm-lib.exe')
+        self.assertEqual(codec_libs.archiver(clang), [fetched])
+        link = self.program('vs', 'lld-link.exe')
+        self.assertEqual(codec_libs.archiver(clang), [link, '/lib'])
+        beside = self.program('vs', 'llvm-lib.exe')
+        self.assertEqual(codec_libs.archiver(clang), [beside])   # (as before)
+
+    def test_response_file_for_lld_link(self):
+        rsp, objs = str(self.root / 'x.rsp'), [str(self.root / 'Spi\u00e8le' / 'a.obj')]
+        codec_libs.write_archive_rsp([os.path.join('C:\\llvm\\bin', 'lld-link.exe'), '/lib'], rsp, objs)
+        self.assertEqual(Path(rsp).read_text(encoding='utf-8'), f'"{objs[0]}"')
 
 
 class ResponseFileTests(unittest.TestCase):
