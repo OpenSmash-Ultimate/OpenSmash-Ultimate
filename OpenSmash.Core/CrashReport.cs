@@ -98,13 +98,16 @@ namespace OpenSmash.Core
 
         /// <summary>what identifies the player or the PC removed from a text (paths, user and PC names, tickets, long
         /// signatures, internet addresses but the rooms' own 10.x, e-mail addresses)</summary>
-        public static string Clean(string t, params string[] paths)
+        public static string Clean(string t, params string[] paths) => CleanOn(Environment.MachineName, t, paths);
+
+        /// <summary>(for the tests: the PC's name given)</summary>
+        public static string CleanOn(string pc, string t, params string[] paths)
         {
             var words = new List<KeyValuePair<string, string>>();
             void Add(string w, string to) { if (!string.IsNullOrEmpty(w) && w.Length >= 3) words.Add(new KeyValuePair<string, string>(w, to)); }
             foreach (var p in paths) Add(p?.TrimEnd('\\', '/'), "<install>");
             Add(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "<home>");
-            Add(Environment.UserName, "<user>"); Add(Environment.MachineName, "<pc>");
+            Add(Environment.UserName, "<user>"); if (pc != null && !pc.All(char.IsAsciiDigit)) Add(pc, "<pc>");   // (a Mac named by its address, "192": it made "<pc>0x1080" of 1920x1080, and digits alone name nobody)
             foreach (var w in words.OrderByDescending(w => w.Key.Length))
             {
                 t = Regex.Replace(t, Regex.Escape(w.Key), w.Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

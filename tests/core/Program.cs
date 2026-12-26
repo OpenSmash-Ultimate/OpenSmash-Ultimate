@@ -1162,6 +1162,8 @@ static class Program
         string clean = CrashReport.Clean(dirty, "C:\\Games\\OpenSmash");
         Check(!clean.Contains(home) && !clean.Contains("93.184.216.34") && clean.Contains("10.13.0.5") && !clean.Contains("example.com") &&
               clean.Contains("<pass>") && clean.Contains("<install>\\build"), "report cleaned: " + clean);
+        Check(CrashReport.CleanOn("192", "window 1920x1080, 192 fps") == "window 1920x1080, 192 fps", "report cleaned: a PC's name of digits only is no name to hide");
+        Check(CrashReport.CleanOn("ALICE-PC2", "on alice-pc2, window 1920x1080") == "on <pc>, window 1920x1080", "report cleaned: any other PC's name is hidden");
 
         // ---- a report longer than what is sent: its start (with "Why:") and its end, a line saying what was left out
         string rroot = Path.Combine(Path.GetTempPath(), "os-core-report-" + Guid.NewGuid().ToString("N"));
