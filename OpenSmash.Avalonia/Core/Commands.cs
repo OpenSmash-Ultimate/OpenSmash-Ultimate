@@ -69,7 +69,7 @@ public static class Commands
         var unix=new List<string>{p.Platform==DesktopPlatform.MacOS?p.PathIn("tools","mac","install.sh"):p.PathIn("tools","linux","install.sh"),
             "--yes","--game",options.Game,"--keys",options.Keys,"--online-name",options.Name};
         if(options.Jobs>0)unix.AddRange(["--jobs",options.Jobs.ToString()]);
-        if(p.Platform==DesktopPlatform.MacOS){unix.Add("--no-wizard");if(!options.Shortcuts)unix.Add("--no-launcher");}
+        if(p.Platform==DesktopPlatform.MacOS){unix.Add("--no-wizard");if(!options.Shortcuts&&OldInstaller.TakesNoLauncher(p))unix.Add("--no-launcher");}
         if(options.Firmware=="")unix.Add("--no-firmware");else unix.AddRange(["--firmware",options.Firmware]);
         if(!options.Updates)unix.Add("--no-update");
         return new("/bin/bash",unix,p.Root);

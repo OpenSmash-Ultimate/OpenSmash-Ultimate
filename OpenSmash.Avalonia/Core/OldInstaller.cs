@@ -38,6 +38,14 @@ public static class OldInstaller
     /// <summary>whether tools/linux/install_linux.py (the Mac's update step too) reads OPENSMASH_UPDATE_COMMIT (0.5.6 on)</summary>
     public static bool TakesCommit(string text) => text.Contains("OPENSMASH_UPDATE_COMMIT", StringComparison.Ordinal);
 
+    /// <summary>(macOS) whether this folder's set-up knows --no-launcher (0.6.4 on). An older one stops at once at a word it does not know;
+    /// without it, it makes its shortcut.</summary>
+    public static bool TakesNoLauncher(Project project)
+    {
+        string script = project.PathIn("tools", "mac", "install_mac.py");
+        return !File.Exists(script) || File.ReadAllText(script).Contains("--no-launcher", StringComparison.Ordinal);
+    }
+
     /// <summary>whether the set-up of this folder can be brought to a commit. Linux: always, SourcesFirst does it for an older installer.
     /// macOS: from 0.5.6 on; an older folder's set-up is as before. Windows: its installer is told by Updater.ForInstallerAsync.</summary>
     public static bool GoesToCommit(Project project)
