@@ -1349,6 +1349,46 @@ def probe_and_apply(tree, log=print):
             return
 
 
+def probe_hdr(tree, log=print):
+    """After HDR's install, once for each release of it: a test start in HDR mode, so what its plugins hook and patch is
+    listed and goes into the build's second link. The usual test start leaves them out (write_mods_list, write_list), and
+    the first PLAY HDR ran without 138 hooks and 123 code patches, the second one behind another build. Nothing without
+    HDR. The marker (hdr_only) goes on first, and off before the lists: a stop in between always leaves it or HDR's folders in
+    mods.txt, and the launcher turns HDR mode off before any start that isn't HDR's (HdrInstall.cs MustLeave)."""
+    import arc_workspace
+    import hdr
+    import mods
+    t = mods.Tree(tree)
+    version, note = hdr.installed(t), os.path.join(tree, "dump", "hdr", "plugins_tested.txt")
+    if not version or mods.hdr_mode(t.load()) or (os.path.exists(note) and open(note, encoding="utf-8").read() == version):
+        return
+    csk = os.path.join(tree, "dump", "skyline", "csk.json")   # (HDR mode's select-screen entries aren't Play's)
+    kept = open(csk, encoding="utf-8").read() if os.path.exists(csk) else None
+
+    def mode(on):
+        if not on:
+            arc_workspace.activate(tree, False, log)
+        state = t.load()
+        state.pop("hdr_only", None)
+        if on:
+            state["hdr_only"] = {"workspace": True, "mods": list(hdr.own_mods(t))}
+        t.save(state)
+        write_list(tree, log)
+        write_mods_list(tree, log)
+        if on:
+            arc_workspace.activate(tree, True, log)
+    try:
+        mode(True)
+        probe(tree, log)
+        _write_text(note, version)
+    except RuntimeError as e:   # (HDR is installed all the same: its next start asks for the build, as before)
+        log(f"HDR's plugins could not be tested: {e}")
+    finally:
+        mode(False)
+        if kept is not None:
+            _write_text(csk, kept)
+
+
 _BAR = re.compile(r"^\[[#-]+\]\s+(\d+)%\s+(.*?)\s*(?:\(\s*(.*?)\s*\))?\s*$")
 # A plugin build relinking the game (main's hooks, the plugins, the link), before its own bar has a time left.
 # (one guess for every PC: 3-4 min on a fast one; the build's own bar replaces it as soon as it has a time left)
@@ -1701,6 +1741,8 @@ def build(tree, jobs, log=print, again=True):
     else:
         log("the mod plugins are translated; the game itself was left as it is")
     probe_and_apply(tree, log)
+    if again:
+        probe_hdr(tree, log)
     if again and (stale_hooks(tree) or game_link_reason(tree)):
         log("the plugins asked for more hook points: building once more")
         return build(tree, jobs, log, again=False)
