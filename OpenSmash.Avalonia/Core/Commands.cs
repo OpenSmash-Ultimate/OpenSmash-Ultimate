@@ -41,10 +41,16 @@ public static class Commands
         return new(p.Python, ["-c", code], p.Root);
     }
 
-    /// <param name="Jobs">how many files to compile at a time, when the player set a number; 0: none is passed and the setup chooses by
-    /// this computer's memory and processors (tools/build_game.py jobs_for_pc), as it does when it is started from a terminal</param>
+    /// <param name="Jobs">how many files to compile at a time, when the player set a number; 0: Auto. On Linux and the Mac none is passed then
+    /// and the setup chooses by this computer's memory and processors (tools/build_game.py jobs_for_pc), as when it is started from a
+    /// terminal; on Windows AutoJobs</param>
     public sealed record InstallOptions(string Game,string Keys,string Firmware,string Name,int Jobs,
         bool Shortcuts=true,bool Firewall=true,bool Shaders=true,bool Updates=true,bool AcceptLicense=true);
+
+    /// <summary>Auto on Windows: two processors are left to the player. A build takes as long as with all of them (12 threads: 9 min 28 s),
+    /// and the PC stays usable and needs less memory. Never more than the memory holds (tools/build_game.py jobs_for_pc), and 0, none is
+    /// passed, on a PC with less than 8 GB: the setup compiles one file at a time there.</summary>
+    public static int AutoJobs(int processors,double gb)=>Math.Round(gb)<8?0:Math.Max(1,Math.Min(processors-2,(int)((gb*1024-3072)/600)));
 
     public static Command Install(Project p,InstallOptions options)
     {
@@ -52,7 +58,8 @@ public static class Commands
         {
             var args=new List<string>{"-NoProfile","-ExecutionPolicy","Bypass","-File",p.Installer,
                 "-NoWizard","-Game",options.Game,"-Keys",options.Keys,"-OnlineName",options.Name};
-            if(options.Jobs>0)args.AddRange(["-Jobs",options.Jobs.ToString()]);
+            int jobs=options.Jobs>0?options.Jobs:AutoJobs(Environment.ProcessorCount,GC.GetGCMemoryInfo().TotalAvailableMemoryBytes/1073741824.0);
+            if(jobs>0)args.AddRange(["-Jobs",jobs.ToString()]);
             if(options.Firmware=="")args.Add("-NoFirmware");else args.AddRange(["-Firmware",options.Firmware]);
             if(options.Shortcuts)args.Add("-Shortcut");if(options.Firewall)args.Add("-Firewall");if(options.Shaders)args.Add("-Shaders");
             if(!options.Updates)args.Add("-NoUpdate");if(options.AcceptLicense)args.Add("-AcceptLicense");
