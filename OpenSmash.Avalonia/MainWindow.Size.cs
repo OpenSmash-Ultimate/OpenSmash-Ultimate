@@ -48,6 +48,7 @@ public sealed partial class MainWindow
             if (OperatingSystem.IsMacOS()) DispatcherTimer.RunOnce(() => { if (!_closed && WindowState == WindowState.Normal) WindowState = WindowState.Maximized; }, TimeSpan.FromMilliseconds(50));
             else WindowState = WindowState.Maximized;
         }
+        if (OperatingSystem.IsLinux()) FillWhenMaximized(4);
         // Looked at a moment later: while it is being maximized, the size may change before the state does.
         Resized += (_, _) => Dispatcher.UIThread.Post(NoteSize, DispatcherPriority.Background);
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) Dispatcher.UIThread.Post(NoteSize, DispatcherPriority.Background); };
@@ -83,6 +84,27 @@ public sealed partial class MainWindow
         (Width, Height, Position) = (screen.Bounds.Width / screen.Scaling, screen.Bounds.Height / screen.Scaling, screen.Bounds.Position);
         WindowState = WindowState.FullScreen;
     }
+
+    // Linux with scaling: a window made larger than the screen (1440 x 810 at 150 %) is maximized by the desktop itself, and the size it is
+    // given above then only made it small, in the corner, still called maximized. Taken out of that and maximized again it fills the screen.
+    void FillWhenMaximized(int times) => DispatcherTimer.RunOnce(() =>
+    {
+        if (_closed || !IsVisible) return;
+        if (WindowState == WindowState.Maximized && OwnScreen() is { } screen && !Fills(PixelSize.FromSize(ClientSize, DesktopScaling), screen.WorkingArea.Size))
+        {
+            bool window = !_openedMaximized && KeptSize().Maximized == false;   // (the player closed it as a window: it is one again)
+            if (!window) _openedMaximized = true;   // (nobody chose it: not kept as a choice)
+            WindowState = WindowState.Normal;
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (_closed || WindowState != WindowState.Normal) return;
+                if (window) { Position = _normal.At; Settle(4); } else WindowState = WindowState.Maximized;
+            }, TimeSpan.FromMilliseconds(200));
+        }
+        if (times > 1) FillWhenMaximized(times - 1);
+    }, TimeSpan.FromMilliseconds(500));
+    /// <summary>(a title bar's or a panel's height may be missing)</summary>
+    internal static bool Fills(PixelSize window, PixelSize area) => window.Width >= area.Width * .9 && window.Height >= area.Height * .85;
 
     void Settle(int times) => DispatcherTimer.RunOnce(() =>
     {

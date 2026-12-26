@@ -40,6 +40,20 @@ static class WindowChecks
         Check(window.WindowState == WindowState.Normal && window.Width <= area.Width && window.Height <= area.Height, $"window: a size from a larger screen is fitted to this one: {window.Width} x {window.Height}");
         window.Width = 1280; window.Height = 720; Jobs();
 
+        // Linux with scaling: the desktop maximizes the window, and it stays small in the corner (here the stand-in screen leaves it as small as it is)
+        Check(!MainWindow.Fills(new(1580, 889), new(1920, 1011)) && MainWindow.Fills(new(1920, 1011), new(1920, 1011)) && MainWindow.Fills(new(1920, 980), new(1920, 1011)) && MainWindow.Fills(new(1850, 1011), new(1920, 1011)), "window: 1580 x 889 does not fill a screen of 1920 x 1011; without a title bar or a panel it does");
+        var states = new List<WindowState>(); window.PropertyChanged += (_, e) => { if (e.Property == Window.WindowStateProperty) states.Add(window.WindowState); };
+        void Loop(int ms) { using var over = new CancellationTokenSource(ms); Avalonia.Threading.Dispatcher.UIThread.MainLoop(over.Token); }
+        void Look() { states.Clear(); typeof(MainWindow).GetMethod("FillWhenMaximized", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [1]); }
+        Look(); Loop(900); Check(states.Count == 0, "window: one that is not maximized is left alone");
+        IniFile.Set(ini, "opensmash", "window_maximized", "");   // (nobody has chosen yet)
+        window.WindowState = WindowState.Maximized; Jobs(); bool little = window.ClientSize.Width < area.Width * .9; Look();
+        for (var end = DateTime.UtcNow.AddSeconds(10); states.Count < 2 && DateTime.UtcNow < end;) Loop(100);
+        Check(little && states.SequenceEqual([WindowState.Normal, WindowState.Maximized]), $"window: maximized and still small, it is maximized once more ({little}: {string.Join(", ", states)})");
+        IniFile.Set(ini, "opensmash", "window_maximized", "off"); typeof(MainWindow).GetField("_openedMaximized", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, false); Look(); Loop(1500);
+        Check(states.SequenceEqual([WindowState.Normal]), $"window: closed as a window last time, it is one again ({string.Join(", ", states)})");
+        window.WindowState = WindowState.Normal; window.Width = 1280; window.Height = 720; Loop(300);
+
         var s = window.Surface; s.FrozenTime = 50;
         void Frame() { s.FrozenTime += 5; s.InvalidateVisual(); Jobs(); using (window.CaptureRenderedFrame()) { } }
         void Back() { window.MouseDown(new Point(640, 400), MouseButton.XButton1); window.MouseUp(new Point(640, 400), MouseButton.XButton1); Frame(); }
