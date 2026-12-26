@@ -222,8 +222,8 @@ public sealed partial class MainWindow
         var p=RequireProject();
         string launcherBefore=LauncherStamp();
         bool successor=false;   // (another launcher took this one's place and is starting: UpdateLauncher.cs)
-        using(WorksAlone())   // (WindowsChrome.cs)
         BetaStart(p,"update");   // (a pre-release's own data: MainWindow.BetaData.cs)
+        using(WorksAlone())   // (WindowsChrome.cs; right before the try: it is held for all of it)
         try
         {
             if(_releaseCommit!=null&&await ReplaceLauncher(p)){successor=true;return;}

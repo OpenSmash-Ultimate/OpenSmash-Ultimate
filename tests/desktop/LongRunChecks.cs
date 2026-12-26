@@ -75,6 +75,10 @@ static class LongRunChecks
         first.Dispose(); first.Dispose(); Check(told is [true], "awake: of two jobs the first one ends, twice even: the PC stays awake for the other (" + string.Join(", ", told) + ")");
         second.Dispose(); Check(told is [true, false], "awake: and may sleep after the last (" + string.Join(", ", told) + ")");
         new KeepAwake(pc).Dispose(); Check(told is [true, false, true, false], "awake: a job after that keeps it awake again");
+        // (a merge once put a line between the two: the update went on without it)
+        string here = AppContext.BaseDirectory; while (!Directory.Exists(Path.Combine(here, "OpenSmash.Avalonia"))) here = Path.GetDirectoryName(here)!;
+        var held = Directory.GetFiles(Path.Combine(here, "OpenSmash.Avalonia"), "*.cs").Select(f => (Name: Path.GetFileName(f), After: System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"\busing ?\(WorksAlone\(\)\)[^\n]*\n\s*(\S+)").Select(m => m.Groups[1].Value).ToArray())).Where(f => f.After.Length > 0).ToArray();
+        Check(held.Any(f => f.Name == "Updates.cs") && held.All(f => f.After.All(a => a == "try" || a.StartsWith("try{") || a == "{")), "awake: an update, and each job like it, is held awake to its end (" + string.Join(", ", held.Select(f => f.Name + ": " + string.Join(" ", f.After))) + ")");
     }
 
     static void Questions(string root)
