@@ -53,7 +53,7 @@ static class UpstreamChecks
         }
         var windowsProject=new Project(root,DesktopPlatform.Windows);
         string configured=project.PathIn("configured-python.exe"),own=project.PathIn("deps","venv","Scripts","python.exe");
-        Directory.CreateDirectory(Path.GetDirectoryName(own)!);File.WriteAllText(configured,"fixture");File.WriteAllText(own,"fixture");File.WriteAllText(project.PathIn("build","python_path.txt"),configured);
+        Directory.CreateDirectory(Path.GetDirectoryName(own)!);File.WriteAllText(configured,"fixture");File.WriteAllText(own,"fixture");Directory.CreateDirectory(project.PathIn("build"));File.WriteAllText(project.PathIn("build","python_path.txt"),configured);
         Check(windowsProject.Python==configured,"an unfinished venv does not displace configured tools Python");
         File.WriteAllText(project.PathIn("deps","venv",".opensmash-ready"),"");Check(windowsProject.Python==own,"ready project-owned Python takes precedence over old configured Python");
         window.Close();
