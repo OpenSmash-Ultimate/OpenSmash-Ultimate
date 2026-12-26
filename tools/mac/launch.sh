@@ -119,7 +119,7 @@ game_folder() {
         /*) tree=$SSBU_TREE ;;
         *) tree="$root/$SSBU_TREE" ;;
     esac
-    app="$tree/build-mac/OpenSmash.app"
+    app="${SSBU_APP:-$tree/build-mac/OpenSmash.app}"   # (SSBU_APP: another build, e.g. OpenSmash-rb.app)
     [ -x "$app/Contents/MacOS/ssbu" ] || [ ! -x "$tree/build-mac/WindowSmash.app/Contents/MacOS/ssbu" ] ||
         app="$tree/build-mac/WindowSmash.app"
     [ -x "$app/Contents/MacOS/ssbu" ] ||
