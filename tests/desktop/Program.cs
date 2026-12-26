@@ -323,6 +323,18 @@ if(args.Contains("--input-fixture"))
     Console.WriteLine("PROMPT");Console.WriteLine(Console.ReadLine());Console.WriteLine(Environment.GetEnvironmentVariable("SSBU_GUI_INSTALL"));return;
 }
 if(args.Contains("--wait-fixture")){await Task.Delay(TimeSpan.FromSeconds(30));return;}
+// (a process whose parent ends at once: what a stop has to find all the same)
+if(args.Contains("--orphan-fixture"))
+{
+    var next=new System.Diagnostics.ProcessStartInfo("dotnet"){UseShellExecute=false};next.ArgumentList.Add(typeof(App).Assembly.Location.Replace("OpenSmash.Avalonia.dll","OpenSmash.Tests.dll"));next.ArgumentList.Add("--orphan-middle");
+    using(var middle=System.Diagnostics.Process.Start(next)!)middle.WaitForExit();
+    Console.WriteLine("middle ended");await Task.Delay(TimeSpan.FromSeconds(30));return;
+}
+if(args.Contains("--orphan-middle"))
+{
+    var next=new System.Diagnostics.ProcessStartInfo("dotnet"){UseShellExecute=false};next.ArgumentList.Add(typeof(App).Assembly.Location.Replace("OpenSmash.Avalonia.dll","OpenSmash.Tests.dll"));next.ArgumentList.Add("--wait-fixture");
+    using var left=System.Diagnostics.Process.Start(next)!;Console.WriteLine("left "+left.Id);return;
+}
 if(args.Length==3&&args[0]=="--game-launch-fixture")
 {
     Console.WriteLine(args[2]);Console.WriteLine("RENDERER="+(Environment.GetEnvironmentVariable("SSBU_RENDERER")??"cleared"));Console.Error.WriteLine("[gfx] window ready (synthetic fixture)");
@@ -429,6 +441,13 @@ try
     {
         bool stopped=false;try{await ProcessRunner.Run(new Command("dotnet",[fixture,"--wait-fixture"],root),_=>{},cancel.Token);}catch(OperationCanceledException){stopped=true;}
         Check(stopped,"Stop cancels an installer process without waiting for completion");
+    }
+    if(OperatingSystem.IsWindows())
+    {
+        using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(20));int left=0;bool stopped=false,ready=false;
+        try{await ProcessRunner.Run(new Command("dotnet",[fixture,"--orphan-fixture"],root),line=>{if(line.StartsWith("left "))left=int.Parse(line[5..]);else if(line=="middle ended"){ready=true;cancel.Cancel();}},cancel.Token);}catch(OperationCanceledException){stopped=true;}
+        bool gone=false;try{using var process=System.Diagnostics.Process.GetProcessById(left);gone=process.WaitForExit(2000);if(!gone)process.Kill();}catch(ArgumentException){gone=true;}
+        Check(stopped&&ready&&left!=0&&gone,"Stop also ends what a process that has already ended had started");
     }
     foreach(var platform in Enum.GetValues<DesktopPlatform>())
     {

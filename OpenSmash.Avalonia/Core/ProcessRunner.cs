@@ -19,6 +19,7 @@ public static class ProcessRunner
         using var log = logPath == null ? null : new StreamWriter(logPath, false) { AutoFlush = true };
         object gate = new(); bool left = false;
         if (!process.Start()) throw new InvalidOperationException("The process could not start.");
+        using var job = game ? null : WholeJob.Of(process);
         started?.Invoke(process);
         if(inputReady==null) process.StandardInput.Close();
         else {process.StandardInput.AutoFlush=true;inputReady(process.StandardInput);}
@@ -31,6 +32,7 @@ public static class ProcessRunner
             {
                 try { process.Kill(); } catch (Exception) { }
             }
+            job?.End();
         });
         async Task Read(StreamReader reader)
         {
