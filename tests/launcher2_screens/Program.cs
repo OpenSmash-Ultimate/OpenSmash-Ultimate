@@ -29,11 +29,45 @@ ArenaLink? arena = jsonAt >= 0 ? ArenaLink.Recorded(File.ReadAllText(args[jsonAt
 Directory.CreateDirectory(output);
 
 SlashBackground.SkipEntrance = true;
+// (the Play page's fighters: at rest, and only the silhouettes kept in the copy; none is taken from a game)
+FighterStage.Still = true;
+Environment.SetEnvironmentVariable("OPENSMASH_FIGHTER_ART", "0");
 AppBuilder.Configure<App>()
     .UseSkia()
     .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
     .With(new FontManagerOptions { DefaultFamilyName = "avares://OpenSmash.Launcher2/Assets/Fonts#Inter" })
     .SetupWithoutStarting();
+
+// --decode-bntx: every .bntx in the first folder to a .png in the second (the fighter art reader, looked at by eye)
+if (args.Contains("--decode-bntx"))
+{
+    int unread = 0;
+    foreach (string file in Directory.GetFiles(project, "*.bntx"))
+    {
+        var image = Bntx.Decode(File.ReadAllBytes(file));
+        if (image == null) { Console.Error.WriteLine("not read: " + file); unread++; continue; }
+        string png = Path.Combine(output, Path.GetFileNameWithoutExtension(file) + ".png");
+#pragma warning disable CS0618
+        using (var bitmap = FighterArt.ToBitmap(image)) bitmap.Save(png);
+#pragma warning restore CS0618
+        Console.WriteLine($"{png} {image.Width}x{image.Height}");
+    }
+    return unread;
+}
+
+// --make-fighter-art: the Play page's silhouettes taken from the first folder's game, as the launcher does, into its
+// build\work\fighter_art
+if (args.Contains("--make-fighter-art"))
+{
+    Environment.SetEnvironmentVariable("OPENSMASH_FIGHTER_ART", null);
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    string[] wanted = FighterArt.Pool;
+    var made = FighterArt.LoadAsync(project, wanted).GetAwaiter().GetResult();
+    int stages = FighterArt.Stages.Count(s => FighterArt.LoadStageAsync(project, s).GetAwaiter().GetResult() != null);
+    Console.WriteLine($"{made.Count} of {wanted.Length} fighters, {stages} of {FighterArt.Stages.Length} stages in {sw.ElapsedMilliseconds} ms; missing: "
+                      + string.Join(" ", wanted.Where(k => !made.ContainsKey(k))));
+    return made.Count > 0 ? 0 : 1;
+}
 
 // The controller panels read a simulated pad (never the PC's own: SDL is not opened)
 var pad = new FakePads();
@@ -113,7 +147,131 @@ model.Show("Play");
 foreach (var mode in model.Play.Modes)
 {
     model.Play.SelectedMode = mode;
+    for (int i = 0; i < 100 && model.Play.IsStageLoading; i++) { Thread.Sleep(20); Settle(); }
     Capture("play-" + mode.Title.ToLowerInvariant());
+}
+// --stage-lineup N: the stage's next N fighters of Ranked and of Vanilla, each at rest (a mode come back to shows its
+// next one): how each fighter's size and place come out (play-lineup-<mode>-NN.png)
+int lineupAt = Array.IndexOf(args, "--stage-lineup");
+if (lineupAt >= 0 && lineupAt + 1 < args.Length && int.TryParse(args[lineupAt + 1], out int lineup))
+{
+    foreach (string id in new[] { "ranked", "vanilla" })
+        for (int n = 0; n < lineup; n++)
+        {
+            model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == (id == "ranked" ? "hdr" : "ranked"));
+            Settle();
+            model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == id);
+            for (int i = 0; i < 100 && model.Play.IsStageLoading; i++) { Thread.Sleep(20); Settle(); }
+            Capture($"play-lineup-{id}-{n:D2}");
+        }
+    return failures;
+}
+// --stage-perf: the stage in motion at 60 frames a second on its own clock: Vanilla's first fighter landing, its cut
+// to the next, then a change of mode to Ranked and to HDR, 4 s each (a cut comes 5.2 s after a landing, so the first
+// one is at 5.7 s). How long the stage's own Render takes each frame (FighterStage.TestRenderMs), drawn alone into a
+// picture its size - in software here, far slower than a graphics card, so what counts is a frame over the resting
+// ones: a fighter's coloring (50 to 90 ms each, about nine a cut) made in Render was a cut's stutter. Then each
+// coloring's cost on its own. Wants a copy with fighter art (build\work\fighter_art). Fails when a frame takes 30 ms
+// more than the resting frames' median.
+if (args.Contains("--stage-perf"))
+{
+    double clock = 0;
+    FighterStage.Still = false;
+    FighterStage.TestClock = () => clock;
+    var plan = new (double At, string Mode)[] { (0, "vanilla"), (8, "ranked"), (12, "hdr") };
+    var times = new List<(double At, double Ms)>();
+    double worst = 0, rendered = 0, resting = 0;
+    FighterStage.TestRenderMs = ms => rendered += ms;
+    void Span(string what, double from, double to)
+    {
+        var span = times.Where(x => x.At >= from && x.At < to).Select(x => x.Ms).ToList();
+        if (span.Count == 0) return;
+        worst = Math.Max(worst, span.Max());
+        Console.WriteLine($"  {what,-22} worst {span.Max(),5:F1} ms, median {span.OrderBy(x => x).ElementAt(span.Count / 2),4:F1} ms, over 8 ms: {span.Count(x => x > 8)} of {span.Count}");
+    }
+    int step = 0;
+    for (int frame = 0; frame < 60 * 16; frame++)
+    {
+        clock = frame / 60.0;
+        if (step < plan.Length && clock >= plan[step].At)
+        {
+            model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == plan[step].Mode);
+            // (the new mode's fighters and stage are read off the UI thread, as in the launcher: waited for, not timed)
+            for (int i = 0; i < 200 && model.Play.IsStageLoading; i++) { Thread.Sleep(20); Dispatcher.UIThread.RunJobs(); }
+            step++;
+        }
+        // (its Render into a picture the size of the page: the stage alone, timed in its Render)
+        rendered = 0;
+        Dispatcher.UIThread.RunJobs();
+        var stage = window.GetVisualDescendants().OfType<FighterStage>().First();
+        using (var target = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(Math.Max(1, (int)stage.Bounds.Width), Math.Max(1, (int)stage.Bounds.Height))))
+        using (var ctx = target.CreateDrawingContext())
+            stage.Render(ctx);
+        times.Add((clock, rendered));
+        if (frame == 60 * 4) Span("landing (0-1 s)", 0, 1);
+        if (frame == 60 * 4)
+        {
+            Span("resting (2-4 s)", 2, 4);
+            var rest = times.Where(x => x.At >= 2 && x.At < 4).Select(x => x.Ms).OrderBy(x => x).ToList();
+            resting = rest[rest.Count / 2];
+        }
+        if (frame == 60 * 8 - 1) Span("cut (5-7 s)", 5, 7);
+        if (frame == 60 * 12 - 1) Span("change to Ranked", 8, 10);
+    }
+    Span("change to HDR", 12, 14);
+    {
+        // (the colorings made: each one's cost, made here on its own - a cut wants about nine)
+        var stageControl = window.GetVisualDescendants().OfType<FighterStage>().First();
+        var tints = (System.Collections.IDictionary)typeof(FighterStage).GetField("_tints", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(stageControl)!;
+        Console.WriteLine($"  colorings kept now: {tints.Count}");
+        var make = typeof(FighterStage).GetMethod("Make", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        string artDir = Directory.GetDirectories(Path.Combine(project, "build", "work", "fighter_art")).First();
+        foreach (string key in new[] { "mario", "cloud", "bayonetta" })
+        {
+            string png = Path.Combine(artDir, key + ".png");
+            if (!File.Exists(png)) continue;
+            var art = new Avalonia.Media.Imaging.Bitmap(png);
+            var red = Avalonia.Media.Color.Parse("#ff3b30");
+            var line = new List<string>();
+            foreach (var (kind, name) in new[] { (0, "figure"), (2, "aura"), (3, "echo") })
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                make.Invoke(null, [(art, red, kind == 0 ? Avalonia.Media.Colors.White : Avalonia.Media.Colors.Transparent, kind == 0 ? Avalonia.Media.Colors.Black : Avalonia.Media.Colors.Transparent, kind)]);
+                line.Add($"{name} {sw.Elapsed.TotalMilliseconds:F0} ms");
+            }
+            Console.WriteLine($"  one coloring of {key} ({art.PixelSize.Width}x{art.PixelSize.Height}): " + string.Join(", ", line));
+        }
+    }
+    FighterStage.TestClock = null;
+    FighterStage.TestRenderMs = null;
+    FighterStage.Still = true;
+    if (worst > resting + 30) { Console.Error.WriteLine($"stage perf: a frame took {worst - resting:F0} ms more than the resting ones"); failures++; }
+    return failures;
+}
+// --play-only: the Play page's modes and nothing else (a quick look while working on its art)
+if (args.Contains("--play-only") && !args.Contains("--stage-frames")) return failures;
+// --stage-frames: the stage in motion on its own clock, a frame each 0.1 s for 12 s: Vanilla landing, a cut to its next
+// fighter at 5.7 s, then a change to Ranked at 9 s (play-motion-NNN.png)
+if (args.Contains("--stage-frames"))
+{
+    double clock = 0;
+    FighterStage.Still = false;
+    FighterStage.TestClock = () => clock;
+    model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "vanilla");
+    for (int i = 0; i < 100 && model.Play.IsStageLoading; i++) { Thread.Sleep(20); Settle(); }
+    for (int frame = 0; frame <= 120; frame++)
+    {
+        clock = frame * 0.1;
+        if (frame == 90)
+        {
+            model.Play.SelectedMode = model.Play.Modes.First(m => m.Id == "ranked");
+            for (int i = 0; i < 100 && model.Play.IsStageLoading; i++) { Thread.Sleep(20); Settle(); }
+        }
+        Capture($"play-motion-{frame:D3}");
+    }
+    FighterStage.TestClock = null;
+    FighterStage.Still = true;
+    return failures;
 }
 // the server picker (the official servers): the stubbed pings, its list open, then NA East chosen and back to Auto
 {

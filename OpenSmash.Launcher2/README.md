@@ -146,7 +146,98 @@ Arena's state (`PlayViewModel.Plan`): a fix of its own for each error it offers 
 Rebuild, Link again, Check game files, Choose a folder, Try again, Play with the original menu), with Send logs,
 Details and Cancel as links; at its right is the ranked
 leaderboard (`ViewModels/LeaderboardViewModel.cs`: the accounts service's public `ranked_board`, top 10 for every region
-or one, the player's own row marked or pinned under them, Full leaderboard opens ssbuarena.com's).
+or one, the player's own row marked or pinned under them, Full leaderboard opens ssbuarena.com's). Under its buttons a
+line says the player's mods stay off (`PlayViewModel.ModsNote`): SSBU Arena plays OpenSmash's unmodded game files and
+refuses modded ones (`docs/ARENA.md`, exit 11). The reference's "Incompatible mods are skipped for Ranked" is not used
+because no mods load for Ranked at all, so nothing is filtered. Vanilla's and HDR's descriptions already say what
+happens to the mods, so they have no such line.
+
+### The Play page's look
+
+The look follows `docs/launcher-refresh/Ranked.png` and `Play-First.md`. Each mode has its own color
+(`PlayModeViewModel.Accent`: Ranked red-orange, Vanilla gold, Modded blue, HDR green). On this page it takes the place
+of the theme's accent: `PlayView.SetAccent` puts the `Accent*` colors and brushes in the view's resources. It fades
+between modes, and on light themes it is darkened. The nav and the other pages keep the theme's accent. The mode tabs
+and the Play buttons are slanted (`Button.slant`, `ListBox.modes`), and the title is slanted too
+(`TextBlock.display.hero.slant`), with a hard shadow under it in the mode's color (a `DropShadowEffect` without blur).
+The mode tabs' list has a little padding: a skewed tab's corners reach past its own box, and the list would cut them
+off.
+
+The icons of the modes, of the top bar's pages and of the Play button are solid ones (`Icon.Filled`; `Icons.TrophySolid`,
+`GamepadSolid`, `MailSolid`, and the closed line shapes filled: `Puzzle`, `Zap`, `Play`, `Gear`). The pages' icons
+(`Icons.ForPage`) are left out when the top bar is narrower than 1180. Everything else keeps its line icons.
+
+Behind the words is a stage (`Controls/FighterStage.cs`), run like a fighting game's attract mode. One fighter at a
+time holds it: a silhouette in the mode's color with a thin light rim (the lighter of the theme's text and background),
+its glow breathing, sparks rising and the camera slowly pushing in. Behind it:
+
+- its after-images: its outline, peeling off back along the slant and fading, in the theme's own accent (`Second`,
+  which `PlayView.axaml.cs` takes from the app's `AccentColor`, since this page's `Accent*` are the mode's). The floor's
+  line, a stripe of the name plate and a share of the sparks and streaks take the theme's accent too: the mode's color
+  and the theme's together;
+- its name as a wall: rows of it, huge, running along the page's slant, each row the other way from the one above,
+  one in outline and the next a faint fill, so it reads wherever the fighter does not cover it. It is gone behind the
+  hero's words;
+- a stage from the game (`FighterArt.Stages`: Final Destination for Ranked, Battlefield for Vanilla, Skyloft for
+  Modded, Pokemon Stadium 2 for HDR), faded into the background and tinted the mode's color, with a light pooled on
+  the floor, streaks and halftone patches.
+
+In front, by its feet, is its name plate, made as the tabs are: a dark slanted plate edged in the mode's color, a slab
+of the color at its head, wiping in after the fighter lands and out before the cut. Every few seconds comes a cut: a
+slash of light rips across at the page's slant, the fighter is blasted off along it, a few others from the roster
+streak through, and the next one slams in with a white flash, speed lines and a ring along the floor. Changing the
+mode cuts at once, to that mode's roster and color; a mode come back to goes on with the fighter after the one it last
+showed, not its first again.
+
+The fighter stands in the band the page leaves free: right of the hero's words (`Words`, their right edge) and left of
+the leaderboard (`Reserve`), both set by `PlayView.axaml.cs` from where those are. Its size and place come from its
+shape, measured once per picture (`FighterStage.Shape`), not from its picture's box, since the game's renders differ a
+lot (a small fighter whole, a tall one from the waist up with a sword held far out):
+
+- its size is by the area it covers (`Weight`): each is as much of a figure as the others, and none taller than
+  `Tallest` of the page;
+- it stands with its body in the middle of the band. The body is the middle 84% of its weight across, so a sword or
+  a cape held out does not push it off to one side;
+- in a band too narrow for it (Ranked beside the board, in the window's first size) it is as big as keeps its body in
+  the band. What is held out beyond may run behind the words, where it is dim so they always read, and a little under
+  the board, which is a dark glass over the stage (`GlassBrush`);
+- a render that is cut off (at the waist or the knees, as the taller fighters' are; sometimes at a side) fades out
+  toward its cut, by how much of it is cut, and stands a little into the floor: no cut shows as a straight edge. One
+  cut straight across has no reflection and no ring.
+
+The name plate is set smaller for a long name in a narrow band, and left out only where it would be too small to
+read (the smallest window, on Ranked). A change of the band (another mode's words, the board) is glided to. The stage
+stops drawing while the game runs, while the window is minimized or hidden, and holds one fighter still when Windows'
+animations are off or `OPENSMASH_REDUCED_MOTION=1`.
+
+Who is on the stage (`PlayViewModel.StageKeys`): Ranked shows the player's own ranked fighters and no one else
+(SSBU Arena's `RankedRow.Fighters`, the most played first, DLC too). Until SSBU Arena has answered, the ones it gave
+last time are used (`build\work\fighter_art\mains.txt`), so the stage does not start with someone else and then
+change. With fewer than three, others follow them so there is still a cut to make; with none (not signed in, not
+placed yet) Ranked is as the other modes. Those are dealt from one shuffle of `FighterArt.Pool` made when the launcher
+starts, each mode its own part of it, so no fighter is on two modes' stages and every start is different. Pyra and
+Mythra are one fighter, the two together (`FighterArt.Stands`), however SSBU Arena or the game names them.
+
+The silhouettes come from the player's own game, never from this repository or the web. `Services/FighterArt.cs`
+asks `tools\arc.py get` for each fighter's `chara_3_<name>_00.bntx`, in `ui/replace/chara/chara_3/` and, for the DLC
+fighters, `ui/replace_patch/chara/chara_3/` (every updated game has those, whether the DLC is owned or not; Pyra and
+Mythra together are `eflame_first`). It is one call, logged to `fighter_art.log`.
+It decodes them itself (`Services/Bntx.cs`: Tegra swizzle and BC7), keeps only their shape (white, alpha from the
+render's alpha), crops them, shrinks them to at most 640 pixels high with an area filter (smooth edges when drawn
+smaller) and saves them as PNGs in `build\work\fighter_art\<data.arc version>-m3\` (the `data.arc` line of
+`version.txt`, so a game update makes them again; the folders of earlier versions are removed). The stages' backdrops
+come the same way from `ui/replace/stage/stage_2/stage_2_<name>.bntx`, kept as their light only (`stage.<name>.png`).
+A fighter that is in neither place gets a `<name>.none` mark and is not asked for again. The modes other than Ranked
+pick from `FighterArt.Pool` (61 fighters, the DLC's among them). The first time, this takes some ten seconds. Until it
+is done, or with no tools, no game or `OPENSMASH_FIGHTER_ART=0` (only what is already made is used), the stage draws
+three drawn stand-in figures.
+The harness uses only what is already made (`OPENSMASH_FIGHTER_ART=0`) and holds the stage still; `--stage-frames`
+(with `--play-only`) runs it on its own clock instead and saves a frame each 0.1 s for 12 s (`play-motion-NNN.png`: a
+landing, a cut, and a change to Ranked at 9 s), and `--stage-lineup N` saves Ranked's and Vanilla's next N fighters at
+rest (`play-lineup-<mode>-NN.png`: how each one's size and place come out; worth a look at `--size 1366x768`, a
+window a little smaller than the one it opens with, where Ranked's band beside the board is narrow). `--make-fighter-art`
+(`<game folder> <out> --make-fighter-art`) makes them for a folder and says which are missing. Copy
+`build\work\fighter_art` into the harness's copy to draw the real silhouettes.
 
 ## At the start
 

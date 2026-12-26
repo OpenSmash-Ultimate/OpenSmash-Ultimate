@@ -153,30 +153,48 @@
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
   </Style>
 
-  <!-- ============================================================ play page: mode pills -->
+  <!-- ============================================================ play page: mode tabs
+       (slanted, as the Play page's art leans: the whole tab is skewed, which also gives its words their italic lean;
+       the chosen one is filled with its mode's color, Views/PlayView.axaml.cs; each icon is in its own mode's color) -->
+  <!-- (room around the tabs inside the list: a skewed tab's corners reach past its own box, and the list cuts at its edge) -->
   <Style Selector="ListBox.modes">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="0" />
+    <Setter Property="Padding" Value="10,2" />
   </Style>
   <Style Selector="ListBox.modes > ListBoxItem">
-    <Setter Property="Padding" Value="22,12" />
-    <Setter Property="Margin" Value="0,0,12,0" />
+    <Setter Property="Padding" Value="26,11" />
+    <Setter Property="Margin" Value="0,0,10,0" />
     <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="RenderTransform" Value="skewX(-14deg)" />
   </Style>
   <Style Selector="ListBox.modes > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="2" />
-    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
   </Style>
   <Style Selector="ListBox.modes > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
   </Style>
   <Style Selector="ListBox.modes > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+  </Style>
+  <!-- the hero's big name and its buttons, leaning with the tabs (origin at the foot, so the words stay where they start) -->
+  <Style Selector="TextBlock.display.hero.slant">
+    <Setter Property="RenderTransformOrigin" Value="0%,100%" />
+    <Setter Property="RenderTransform" Value="skewX(-9deg)" />
+  </Style>
+  <Style Selector="Button.slant">
+    <Setter Property="RenderTransform" Value="skewX(-12deg)" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="Button.primary.slant">
+    <Setter Property="FontWeight" Value="Bold" />
   </Style>
 
   <!-- ============================================================ play page: the hero's other buttons, the panels, the strip -->
@@ -311,7 +329,7 @@
   </Style>
   <!-- Ranked's leaderboard, at the right of the Play page -->
   <Style Selector="Border.board">
-    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    <Setter Property="Background" Value="{DynamicResource GlassBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
@@ -1083,6 +1101,11 @@
        this file on purpose: in Avalonia the later of two matching styles wins (not the more specific one, as in CSS). -->
   <ContainerQuery Name="topbar" Query="max-width:1240">
     <Style Selector="TextBlock.account-name"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="ListBox.topnav > ListBoxItem"><Setter Property="Padding" Value="16,0" /></Style>
+  </ContainerQuery>
+  <!-- (the pages by their names only: their icons need the room) -->
+  <ContainerQuery Name="topbar" Query="max-width:1180">
+    <Style Selector="ListBox.topnav c|Icon.nav-icon"><Setter Property="IsVisible" Value="False" /></Style>
   </ContainerQuery>
   <ContainerQuery Name="topbar" Query="max-width:1100">
     <Style Selector="TextBlock.brand-suffix"><Setter Property="IsVisible" Value="False" /></Style>

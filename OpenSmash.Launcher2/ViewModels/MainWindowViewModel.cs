@@ -13,6 +13,7 @@ internal sealed partial class NavItemViewModel(string english, PageViewModel pag
 {
     public string English { get; } = english;
     public PageViewModel Page { get; } = page;
+    public Geometry Icon { get; } = Controls.Icons.ForPage(english);
     [ObservableProperty] private string _title = UiText.T(english);
     /// <summary>Something waits on the page (Settings: an update).</summary>
     [ObservableProperty] private bool _hasDot;

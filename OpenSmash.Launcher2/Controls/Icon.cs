@@ -5,34 +5,39 @@ using Avalonia.Media;
 
 namespace OpenSmash.Launcher2.Controls;
 
-/// <summary>A line icon: a path drawn in a 24 x 24 box with a round 1.8 stroke, scaled to the control's size and drawn in
-/// the inherited Foreground (so it follows the text color of the button or row it sits in).</summary>
+/// <summary>An icon: a path in a 24 x 24 box, scaled to the control's size and drawn in the inherited Foreground (so it
+/// follows the text color of the button or row it sits in). A line icon, drawn with a round 1.8 stroke; Filled, a solid
+/// one (the top bar's pages, the Play page's modes and its Play button): the path filled, no stroke.</summary>
 public sealed class Icon : Control
 {
     public static readonly StyledProperty<Geometry?> DataProperty = AvaloniaProperty.Register<Icon, Geometry?>(nameof(Data));
     public static readonly StyledProperty<IBrush?> ForegroundProperty = TemplatedControl.ForegroundProperty.AddOwner<Icon>();
     public static readonly StyledProperty<double> StrokeThicknessProperty = AvaloniaProperty.Register<Icon, double>(nameof(StrokeThickness), 1.8);
+    public static readonly StyledProperty<bool> FilledProperty = AvaloniaProperty.Register<Icon, bool>(nameof(Filled));
 
-    static Icon() => AffectsRender<Icon>(DataProperty, ForegroundProperty, StrokeThicknessProperty);
+    static Icon() => AffectsRender<Icon>(DataProperty, ForegroundProperty, StrokeThicknessProperty, FilledProperty);
 
     public Icon() { Width = 20; Height = 20; }
 
     public Geometry? Data { get => GetValue(DataProperty); set => SetValue(DataProperty, value); }
     public IBrush? Foreground { get => GetValue(ForegroundProperty); set => SetValue(ForegroundProperty, value); }
     public double StrokeThickness { get => GetValue(StrokeThicknessProperty); set => SetValue(StrokeThicknessProperty, value); }
+    public bool Filled { get => GetValue(FilledProperty); set => SetValue(FilledProperty, value); }
 
     public override void Render(DrawingContext context)
     {
         if (Data == null || Foreground == null) return;
         double scale = Math.Min(Bounds.Width, Bounds.Height) / 24;
-        var pen = new Pen(Foreground, StrokeThickness, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        var pen = Filled ? null : new Pen(Foreground, StrokeThickness, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
         double dx = (Bounds.Width - 24 * scale) / 2, dy = (Bounds.Height - 24 * scale) / 2;
         using (context.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(dx, dy)))
-            context.DrawGeometry(null, pen, Data);
+            context.DrawGeometry(Filled ? Foreground : null, pen, Data);
     }
 }
 
-/// <summary>The icons the launcher draws (24 x 24, stroke only). Use from XAML: Data="{x:Static c:Icons.Monitor}".</summary>
+/// <summary>The icons the launcher draws (24 x 24). Use from XAML: Data="{x:Static c:Icons.Monitor}". Line icons are
+/// stroked; the ones named Solid are made to be filled (Filled="True"), their holes cut by the fill rule. Zap, Play,
+/// Puzzle, Gear and Star are closed shapes that do as either.</summary>
 public static class Icons
 {
     static Geometry P(string data) => Geometry.Parse(data);
@@ -42,6 +47,7 @@ public static class Icons
     public static readonly Geometry Gamepad = P("M6 11h4 M8 9v4 M15 12h.01 M18 10h.01 M17.32 5H6.68a4 4 0 0 0-3.98 3.59l-.6 5.4A3 3 0 0 0 5.08 17.3l.94-.94A2 2 0 0 1 7.44 16h9.12a2 2 0 0 1 1.41.59l.94.94a3 3 0 0 0 2.98-3.31l-.6-5.4A4 4 0 0 0 17.32 5z");
     public static readonly Geometry Wifi = P("M5 12.55a11 11 0 0 1 14.08 0 M1.42 9a16 16 0 0 1 21.16 0 M8.53 16.11a6 6 0 0 1 6.95 0 M12 20h.01");
     public static readonly Geometry Shield = P("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z");
+    public static readonly Geometry ShieldCheck = P("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z M9 12l2 2 4-4");
     public static readonly Geometry Trophy = P("M8 21h8 M12 17v4 M7 4h10v5a5 5 0 0 1-10 0z M17 5h3v2a3 3 0 0 1-3 3 M7 5H4v2a3 3 0 0 0 3 3");
     public static readonly Geometry Layers = P("M12 2l10 5-10 5L2 7z M2 17l10 5 10-5 M2 12l10 5 10-5");
     public static readonly Geometry Zap = P("M13 2L3 14h9l-1 8 10-12h-9z");
@@ -77,6 +83,22 @@ public static class Icons
     public static readonly Geometry Warning = P("M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01");
     public static readonly Geometry More = P("M5 12h.01 M12 12h.01 M19 12h.01");
     public static readonly Geometry User = P("M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z");
+
+    // solid ones (F1: nonzero, the holes wound the other way)
+    public static readonly Geometry TrophySolid = P("F1 M6.5 3H17.5V9.5A5.5 5.5 0 0 1 6.5 9.5Z M17 4.5H21.5V7A4.5 4.5 0 0 1 17 11.5Z M17.5 6.5V9.4A2.5 2.5 0 0 0 19.5 7V6.5Z "
+        + "M7 4.5V11.5A4.5 4.5 0 0 1 2.5 7V4.5Z M6.5 6.5H4.5V7A2.5 2.5 0 0 0 6.5 9.4Z M10.5 14.5H13.5V18.2H10.5Z M7.5 18H16.5V21H7.5Z");
+    public static readonly Geometry GamepadSolid = P("F0 M17.32 5H6.68a4 4 0 0 0-3.98 3.59l-.6 5.4A3 3 0 0 0 5.08 17.3l.94-.94A2 2 0 0 1 7.44 16h9.12a2 2 0 0 1 1.41.59l.94.94a3 3 0 0 0 2.98-3.31l-.6-5.4A4 4 0 0 0 17.32 5z "
+        + "M7.1 8.4h1.8v1.7h1.7v1.8H8.9v1.7H7.1v-1.7H5.4v-1.8h1.7z M15 10.8a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z M18 8.3a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z");
+    public static readonly Geometry MailSolid = P("F1 M3 4.5H21L12 11.2Z M2 6.4L12 13.8L22 6.4V18.5A1 1 0 0 1 21 19.5H3A1 1 0 0 1 2 18.5Z");
+
+    /// <summary>The solid icon of a page of the top bar (by its English name).</summary>
+    public static Geometry ForPage(string page) => page switch
+    {
+        "Play" => Play,
+        "Mods" => Puzzle,
+        "News" => MailSolid,
+        _ => Gear,
+    };
 
     /// <summary>The icon of a Settings tab (SettingsLayout.Tabs) or a Mods tab.</summary>
     public static Geometry ForTab(string tab) => tab switch

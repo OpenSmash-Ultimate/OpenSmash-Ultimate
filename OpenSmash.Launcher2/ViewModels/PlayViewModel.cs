@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Input.Platform;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -12,13 +13,16 @@ using OpenSmash.Launcher2.Services;
 
 namespace OpenSmash.Launcher2.ViewModels;
 
-/// <summary>One of the Play page's modes (the tabs over the hero): Ranked, Vanilla, Modded, HDR.</summary>
-internal sealed partial class PlayModeViewModel(string id, string title, Geometry icon) : ObservableObject
+/// <summary>One of the Play page's modes (the tabs over the hero): Ranked, Vanilla, Modded, HDR. Each has a color of its
+/// own, the Play page's accent while it is chosen (Views/PlayView.axaml.cs) and its tab's icon's.</summary>
+internal sealed partial class PlayModeViewModel(string id, string title, Geometry icon, Color accent) : ObservableObject
 {
     public string Id { get; } = id;
     public Geometry Icon { get; } = icon;
     [ObservableProperty] private string _title = UiText.T(title);
     public string English { get; } = title;
+    public Color Accent { get; } = accent;
+    public IBrush AccentBrush { get; } = new SolidColorBrush(accent);
 }
 
 /// <summary>A launch preset in the Play page's preset pill's list.</summary>
@@ -116,6 +120,10 @@ internal sealed partial class PlayViewModel : PageViewModel
     public string PresetFieldLabel => UiText.T("Preset").ToUpperInvariant();
     public string PresetsTitle => UiText.T("Preset");
     public bool HasLinks => Links.Count > 0;
+    /// <summary>What this start does with the player's mods, under the buttons when the description does not say it
+    /// (Ranked: SSBU Arena plays the unmodded game files and refuses modded ones, ARENA.md exit 11); "" for none.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasModsNote))] private string _modsNote = "";
+    public bool HasModsNote => ModsNote.Length > 0;
     [ObservableProperty] private PresetChoice? _selectedPreset;
     public ObservableCollection<PresetChoice> Presets { get; } = new();
     /// <summary>The preset pill's list (Modded): the presets, the one played marked.</summary>
@@ -188,10 +196,10 @@ internal sealed partial class PlayViewModel : PageViewModel
         _arena = play?.Arena?.Handoff;
         Modes =
         [
-            new("ranked", "Ranked", Icons.Trophy),
-            new("vanilla", "Vanilla", Icons.Gamepad),
-            new("modded", "Modded", Icons.Layers),
-            new("hdr", "HDR", Icons.Zap),
+            new("ranked", "Ranked", Icons.TrophySolid, Color.Parse("#FF502E")),
+            new("vanilla", "Vanilla", Icons.GamepadSolid, Color.Parse("#FFBD45")),
+            new("modded", "Modded", Icons.Puzzle, Color.Parse("#469BFF")),
+            new("hdr", "HDR", Icons.Zap, Color.Parse("#46DD99")),
         ];
         // (the mode played last, as every launcher keeps it: build\launch_mode.txt)
         string? lastMode = play != null ? LastMode.Load(play.Root) : null;
@@ -354,10 +362,93 @@ internal sealed partial class PlayViewModel : PageViewModel
         foreach (var option in PresetOptions) option.IsCurrent = option.Choice == SelectedPreset;
     }
 
+    // ---------------------------------------------------------------- the stage behind the hero
+
+    /// <summary>The fighters on the stage (Controls/FighterStage.cs), in the order they take it.</summary>
+    [ObservableProperty] private IReadOnlyList<StageFigure> _stageFigures = [];
+    /// <summary>The mode's stage behind the fighters (FighterArt.Stages), or none.</summary>
+    [ObservableProperty] private Bitmap? _stageBackdrop;
+    /// <summary>(tests) the stage's art is being looked for</summary>
+    [ObservableProperty] private bool _isStageLoading;
+    /// <summary>The game is running: the stage stops moving.</summary>
+    [ObservableProperty] private bool _isGameRunning;
+
+    const int StageCount = 12, FewestOnStage = 3;
+    // (the pool shuffled once for the launcher's run and dealt to the modes in turn, so no fighter is on two modes' stages)
+    string[]? _deck;
+    readonly Dictionary<string, string[]> _stagePicks = new();
+    IReadOnlyList<string>? _mains;
+    string _stageAsked = "";
+    int _stageAsk;
+
+    static string BackdropOf(string mode) => mode switch
+    {
+        "ranked" => "end",
+        "vanilla" => "battlefield",
+        "modded" => "zelda_skyward",
+        _ => "poke_stadium2",
+    };
+
+    // Ranked: the player's own ranked fighters and no one else, the most played first (SSBU Arena's; until it has
+    // answered, the ones it gave last time, so the stage does not start with someone else). With fewer than three, others
+    // after them, so there is still a cut to make; with none (not signed in, not placed), as the other modes.
+    // The other modes: fighters dealt at random, kept for the mode while the launcher runs. A few more than shown, for
+    // any without art.
+    IReadOnlyList<string> StageKeys(string mode)
+    {
+        if (mode != "ranked") return Picks(mode);
+        _mains ??= FighterArt.KeptMains(_play?.Root).Select(Fighters.Key).OfType<string>().Select(FighterArt.Stands).Distinct().ToList();
+        if (_online?.Ranked is { } row)
+        {
+            var now = row.Fighters.OrderByDescending(f => f.Games).Select(f => Fighters.Key(f.Fighter)).OfType<string>()
+                .Select(FighterArt.Stands).Distinct().ToList();
+            if (!now.SequenceEqual(_mains)) FighterArt.KeepMains(_play?.Root, _mains = now);
+        }
+        if (_mains.Count == 0) return Picks(mode);
+        return _mains.Concat(Picks(mode).Where(k => !_mains.Contains(k)).Take(Math.Max(0, FewestOnStage - _mains.Count))).ToList();
+    }
+
+    string[] Picks(string mode)
+    {
+        if (_stagePicks.TryGetValue(mode, out var picks)) return picks;
+        _deck ??= FighterArt.Pool.OrderBy(_ => Random.Shared.Next()).ToArray();
+        int from = _stagePicks.Count * (StageCount + 2);
+        return _stagePicks[mode] = Enumerable.Range(from, StageCount + 2).Select(i => _deck[i % _deck.Length]).ToArray();
+    }
+
+    void UpdateStage()
+    {
+        var keys = StageKeys(SelectedMode.Id);
+        string backdrop = BackdropOf(SelectedMode.Id);
+        string ask = backdrop + ":" + string.Join(",", keys);
+        if (ask == _stageAsked) return;
+        _stageAsked = ask;
+        int asked = ++_stageAsk;
+        IsStageLoading = true;
+        _ = LoadStageAsync(keys, backdrop, asked);
+    }
+
+    async Task LoadStageAsync(IReadOnlyList<string> keys, string backdrop, int asked)
+    {
+        var art = await FighterArt.LoadAsync(_play?.Root, keys);
+        var stage = await FighterArt.LoadStageAsync(_play?.Root, backdrop);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (asked != _stageAsk) return;
+            // (the ones with art; the stage's own figures only when none has any, rather than a mix of the two)
+            var withArt = keys.Where(art.ContainsKey).Select(k => new StageFigure(k, art[k], Fighters.Name(k))).Take(StageCount).ToList();
+            StageFigures = withArt.Count > 0 ? withArt : keys.Take(3).Select(k => new StageFigure(k, null)).ToList();
+            StageBackdrop = stage;
+            IsStageLoading = false;
+        });
+    }
+
     // ---------------------------------------------------------------- what the hero says
 
     void Refresh()
     {
+        UpdateStage();
+        ModsNote = "";
         if (_play == null)
         {
             (Heading, Description, Detail) = (SelectedMode.Title.ToUpperInvariant(), NoProjectText, "");
@@ -365,6 +456,7 @@ internal sealed partial class PlayViewModel : PageViewModel
             return;
         }
         bool busy = _play.Busy || _play.Playing;
+        IsGameRunning = _play.Playing;
         bool room = _play.RoomMode;
         Links.Clear();
         HasSecondary = false;
@@ -401,6 +493,8 @@ internal sealed partial class PlayViewModel : PageViewModel
                 chips.Clear();
                 if (place != null && _online != null) chips.AddRange(RankedChips(place, _online, server: !HasServerPicker));
                 if (_arena?.State.Version is { } arenaVersion) chips.Add(new HeroChip("SSBU Arena v" + arenaVersion, Muted: true));
+                // (not "incompatible mods are skipped": Ranked loads none of them, compatible or not)
+                ModsNote = UiText.T("Your mods stay off in Ranked: SSBU Arena plays the unmodded game.");
                 break;
             case "vanilla":
                 Heading = UiText.T("Vanilla").ToUpperInvariant();

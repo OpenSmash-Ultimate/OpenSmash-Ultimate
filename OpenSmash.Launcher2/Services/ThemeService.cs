@@ -51,12 +51,11 @@ public static class ThemeService
         }
 
         Put("Accent", accent);
-        Put("AccentHover", Mix(accent, Colors.White, 0.12));
-        Put("AccentPressed", Mix(accent, Colors.Black, 0.15));
-        Put("AccentSoft", WithAlpha(accent, 0.18));
-        Put("AccentForeground", ContrastWithWhite(accent) >= 2.4 ? Colors.White : Color.Parse("#0B0B10"));
+        foreach (var (name, color) in AccentSet(accent)) Put(name, color);
         Put("Background", background);
         Put("Surface", Mix(background, text, 0.04));
+        // (the Play page's board: the surface, a little see-through, the stage behind it showing as through dark glass)
+        Put("Glass", WithAlpha(Mix(background, text, 0.04), 0.93));
         Put("SurfaceRaised", Mix(background, text, 0.08));
         Put("SurfaceHover", Mix(background, text, 0.12));
         Put("Text", text);
@@ -144,7 +143,17 @@ public static class ThemeService
         }
     }
 
-    static Color Mix(Color a, Color b, double t) => Color.FromRgb(
+    /// <summary>The names an accent decides besides "Accent" itself (its hover and pressed shades, its tint, the text on
+    /// it). Also the Play page's own, per mode (Views/PlayView.axaml.cs).</summary>
+    internal static IEnumerable<(string Name, Color Color)> AccentSet(Color accent)
+    {
+        yield return ("AccentHover", Mix(accent, Colors.White, 0.12));
+        yield return ("AccentPressed", Mix(accent, Colors.Black, 0.15));
+        yield return ("AccentSoft", WithAlpha(accent, 0.18));
+        yield return ("AccentForeground", ContrastWithWhite(accent) >= 2.4 ? Colors.White : Color.Parse("#0B0B10"));
+    }
+
+    internal static Color Mix(Color a, Color b, double t) => Color.FromRgb(
         (byte)Math.Round(a.R + (b.R - a.R) * t), (byte)Math.Round(a.G + (b.G - a.G) * t), (byte)Math.Round(a.B + (b.B - a.B) * t));
 
     static Color WithAlpha(Color c, double alpha) => Color.FromArgb((byte)Math.Round(255 * alpha), c.R, c.G, c.B);

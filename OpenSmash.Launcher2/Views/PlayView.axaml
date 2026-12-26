@@ -42,25 +42,38 @@
     </DataTemplate>
   </UserControl.DataTemplates>
 
+  <UserControl.Styles>
+    <!-- each tab's icon in its own mode's color; the chosen tab's in the words' color -->
+    <Style Selector="ListBox.modes > ListBoxItem c|Icon.mode-icon" x:DataType="vm:PlayModeViewModel">
+      <Setter Property="Foreground" Value="{Binding AccentBrush}" />
+    </Style>
+    <Style Selector="ListBox.modes > ListBoxItem:selected c|Icon.mode-icon">
+      <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}" />
+    </Style>
+  </UserControl.Styles>
+
   <Panel>
-    <!-- the background art: the current launcher's slashes, drawn in the palette's colors -->
-    <c:SlashBackground Accent="{DynamicResource AccentColor}" Foreground="{DynamicResource TextColor}" IsHitTestVisible="False" />
     <!-- (a shade on the left in the theme's background color, so the text reads over the art: ThemeService.cs) -->
     <Border IsHitTestVisible="False" Background="{DynamicResource PageShadeBrush}" />
+    <!-- the background art: fighters as silhouettes in the mode's color (Controls/FighterStage.cs, Services/FighterArt.cs),
+         over the shade, as bright as the reference has them; kept clear of the board and dim behind the words
+         (PlayView.axaml.cs) -->
+    <c:FighterStage x:Name="Stage" Accent="{Binding SelectedMode.Accent}" Figures="{Binding StageFigures}"
+                    Backdrop="{Binding StageBackdrop}" Ground="{DynamicResource BackgroundColor}" IsPaused="{Binding IsGameRunning}" />
 
     <Grid RowDefinitions="Auto,*,Auto">
       <!-- the modes -->
       <!-- how busy the official servers are, where the start plays (OnlineStatus), at the right of the modes -->
       <ListBox Classes="modes" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" HorizontalAlignment="Left"
-               Margin="52,24,52,0">
+               Margin="42,22,42,0">
         <ListBox.ItemsPanel>
           <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
         </ListBox.ItemsPanel>
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="vm:PlayModeViewModel">
             <StackPanel Orientation="Horizontal" Spacing="12">
-              <c:Icon Data="{Binding Icon}" Width="26" Height="26" />
-              <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="Medium" VerticalAlignment="Center" />
+              <c:Icon Classes="mode-icon" Filled="True" Data="{Binding Icon}" Width="24" Height="24" />
+              <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" />
             </StackPanel>
           </DataTemplate>
         </ListBox.ItemTemplate>
@@ -69,7 +82,7 @@
       <Grid Grid.Row="1" Margin="72,0,52,24" ColumnDefinitions="*,Auto">
 
         <!-- ======================== the chosen mode: its name, what it is, and its buttons -->
-        <StackPanel VerticalAlignment="Center" MaxWidth="900" HorizontalAlignment="Left" Margin="0,0,0,24">
+        <StackPanel x:Name="Hero" VerticalAlignment="Center" MaxWidth="900" HorizontalAlignment="Left" Margin="0,0,0,24">
           <StackPanel.IsVisible>
             <MultiBinding Converter="{x:Static BoolConverters.And}">
               <Binding Path="!IsPrivateOpen" />
@@ -77,8 +90,14 @@
             </MultiBinding>
           </StackPanel.IsVisible>
           <!-- (a long name, HEWDRAW REMIX, goes onto two lines rather than being cut off) -->
-          <TextBlock Classes="display hero" Text="{Binding Heading}" TextWrapping="Wrap" />
-          <TextBlock Text="{Binding Description}" FontSize="22" Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="680" HorizontalAlignment="Left" />
+          <!-- (under it, a hard shadow in the mode's color, as the game's own menus set their words) -->
+          <TextBlock Classes="display hero slant" Text="{Binding Heading}" TextWrapping="Wrap">
+            <TextBlock.Effect>
+              <DropShadowEffect OffsetX="5" OffsetY="5" BlurRadius="0" Opacity="1" Color="{DynamicResource AccentColor}" />
+            </TextBlock.Effect>
+          </TextBlock>
+          <TextBlock Text="{Binding Description}" FontSize="22" FontStyle="Italic" FontWeight="Medium" Margin="0,4,0,0"
+                     TextWrapping="Wrap" MaxWidth="600" HorizontalAlignment="Left" />
           <!-- the facts, as chips: the mods on, the online mode, Ranked's tier, rating and rank -->
           <ItemsControl ItemsSource="{Binding Chips}" IsVisible="{Binding HasChips}" Margin="0,16,0,0">
             <ItemsControl.ItemsPanel>
@@ -206,21 +225,27 @@
           </StackPanel>
 
           <StackPanel Orientation="Horizontal" Spacing="14" Margin="0,22,0,0">
-            <Button Classes="primary" MinWidth="380" Command="{Binding PrimaryCommand}" IsEnabled="{Binding CanPrimary}">
+            <Button Classes="primary slant" MinWidth="380" Command="{Binding PrimaryCommand}" IsEnabled="{Binding CanPrimary}">
               <StackPanel Orientation="Horizontal" Spacing="16">
-                <c:Icon Data="{x:Static c:Icons.Play}" Width="26" Height="26" />
+                <c:Icon Filled="True" Data="{x:Static c:Icons.Play}" Width="24" Height="24" />
                 <TextBlock Text="{Binding PrimaryText}" />
               </StackPanel>
             </Button>
-            <Button Classes="hero-alt" Command="{Binding OpenPrivateCommand}" IsVisible="{Binding HasPrivate}">
+            <Button Classes="hero-alt slant" Command="{Binding OpenPrivateCommand}" IsVisible="{Binding HasPrivate}">
               <StackPanel Orientation="Horizontal" Spacing="10">
                 <c:Icon Data="{x:Static c:Icons.Users}" Width="20" Height="20" />
                 <TextBlock Text="{Binding PrivateText}" />
               </StackPanel>
             </Button>
-            <Button Classes="hero-alt" Command="{Binding SecondaryCommand}" IsVisible="{Binding HasSecondary}">
+            <Button Classes="hero-alt slant" Command="{Binding SecondaryCommand}" IsVisible="{Binding HasSecondary}">
               <TextBlock Text="{Binding SecondaryText}" />
             </Button>
+          </StackPanel>
+
+          <!-- what this start does with the mods, when the description does not say it (Ranked) -->
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="2,16,0,0" IsVisible="{Binding HasModsNote}">
+            <c:Icon Data="{x:Static c:Icons.ShieldCheck}" Width="20" Height="20" VerticalAlignment="Center" Foreground="{DynamicResource GoodBrush}" />
+            <TextBlock Classes="help" Text="{Binding ModsNote}" FontSize="15" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560" />
           </StackPanel>
 
           <!-- (what a start is doing: applying the mods, checking the plugins, starting the game) -->
@@ -343,7 +368,7 @@
         </Border>
 
         <!-- ======================== Ranked: SSBU Arena's leaderboard (ViewModels/LeaderboardViewModel.cs) -->
-        <Border Grid.Column="1" Classes="board" IsVisible="{Binding ShowsBoard}">
+        <Border x:Name="BoardPanel" Grid.Column="1" Classes="board" IsVisible="{Binding ShowsBoard}">
           <DockPanel DataContext="{Binding Board}" x:DataType="vm:LeaderboardViewModel">
             <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
               <TextBlock Classes="section" Text="{Binding Title}" VerticalAlignment="Center" />
