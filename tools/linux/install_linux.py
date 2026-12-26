@@ -556,6 +556,15 @@ def update_from_zip(old, new, new_date):
             raise Stop("The downloaded OpenSmash does not look complete; nothing was changed. Run this again.")
         top = next(iter(tops)) + "/"
         files = {n[len(top):]: n for n in names if n.startswith(top) and n != top}
+        import launcher_fetch
+        said = files.get("tools/release_version.txt")
+        if launcher_fetch.older_than_sources(ROOT, z.read(said).decode("utf-8", "replace") if said else None):
+            # (0.6.4: an older launcher in this folder asks for its own release's files)
+            info(f"OpenSmash {new[:7]} is older than the version in this folder: nothing was changed.")
+            info(f"If a launcher asked for this update, it is an older version's: get this version's from "
+                 f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases")
+            shutil.rmtree(work, ignore_errors=True)
+            return False
         tree, _err = api(f"{REPO_API}/git/trees/{old}?recursive=1")
         removed = []
         if tree and not tree.get("truncated"):

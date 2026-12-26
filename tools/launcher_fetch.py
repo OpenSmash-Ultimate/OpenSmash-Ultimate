@@ -257,6 +257,28 @@ def published(tag, commit, get=download):
     return manifest if isinstance(manifest, dict) and manifest.get("commit") == commit else None
 
 
+# (0.6.4) The version these sources are for: tools/release_version.txt, raised with the first commit of the next version. An
+# older release's launcher goes by its own number: beside newer files it sees "not the release's sources" and puts its release
+# back by itself at its next start (a folder of 0.6.4 not released yet: its setup took 0.6.3's launcher, which replaced 274 files
+# and removed 245). So no older launcher is put here, and an update never writes older files over newer ones
+# (install_linux.py, install_mac.py; install_opensmash.ps1 has the same).
+def read_version(text):
+    """(x, y, z) of "0.6.4", "v0.6.4-rc.5"; None: no version"""
+    m = re.match(r"\s*v?(\d+)\.(\d+)\.(\d+)(?![\d.])", text or "")
+    return (int(m[1]), int(m[2]), int(m[3])) if m else None
+
+
+def older_than_sources(root, text):
+    """whether text (a release's version, or another version's release_version.txt; None: it has none, so before 0.6.4) is
+    older than this folder's sources. A folder that does not say its version: never."""
+    try:
+        with open(os.path.join(root, "tools", "release_version.txt"), encoding="utf-8", errors="replace") as f:
+            mine = read_version(f.read())
+    except OSError:
+        return False
+    return mine is not None and (read_version(text) or (0, 0, 0)) < mine
+
+
 def follows_testing(root):
     """config/update_channel.txt says testing: every pre-release, chosen by the player"""
     try:
@@ -404,6 +426,9 @@ def fetch_release(root, key, get=download, force=False, log=print, dry_run=False
             if manifest is None:
                 raise Error(f"this folder is {tag}'s, which is not published any more: no launcher for it")
     version, name, sha = pick(manifest, key)
+    if older_than_sources(root, version):
+        raise Error(f"the latest release ({version}) is older than this folder's files, and its launcher would put its own files "
+                    f"back: not used. This version's launcher, once it is out: https://github.com/{REPO}/releases")
     if not force and read_stamp(root, "launcher_release.txt") == f"{version} {sha}" and os.path.exists(installed(root, key)):
         log(f"the OpenSmash launcher {version} is already here")
         return None

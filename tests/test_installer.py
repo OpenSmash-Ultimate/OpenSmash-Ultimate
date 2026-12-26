@@ -902,6 +902,50 @@ class InstallerDecisionTests(unittest.TestCase):
         for tag, want in (('v0.6.4-rc.2', 'v0.6.4-rc.2'), ('v0.6.2', 'v0.6.3'), ('', 'v0.6.3'), ('v0.6.4-rc.2; x', 'v0.6.3')):
             self.assertIn('ref=' + want, ps_text(f"$Root = 'C:\\none'; $env:OPENSMASH_UPDATE_CHANNEL = ''; $env:OPENSMASH_RELEASE_TAG = '{tag}'; " + mock + "'ref=' + (Get-UpdateRef)"), tag)
 
+    def test_never_older_than_the_folder(self):
+        # (0.6.3's launcher beside files of 0.6.4 put 0.6.3's files back by itself: no older launcher here, no older files)
+        new_hash = __import__('hashlib').sha256(b'MZ release').hexdigest()
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, 'tools'))
+            Path(root, 'tools', 'recomp.py').write_text('mine')
+            here = f"$Root = '{root}'; $env:OPENSMASH_LAUNCHER_REBUILDS = ''; "
+            cases = [('', True), ('0.6.3', True), ('v0.6.3-rc.9', True), ('v0.6.4-rc.5', False), ('0.6.4', False), ('v0.6.10', False), ('v1.0.0', False)]
+            ask = '; '.join(f"'{i}=' + (Test-OlderThanSources '{v}')" for i, (v, _) in enumerate(cases))
+            self.assertNotIn('=True', ps_text(here + ask))   # (a folder of before 0.6.4 does not say its version: as before)
+            Path(root, 'tools', 'release_version.txt').write_text('0.6.4\n')
+            out = ps_text(here + ask)
+            for i, (v, want) in enumerate(cases):
+                self.assertIn(f'{i}={want}', out, v)
+            # the launcher: a local build's stays, and none is fetched where there is none; the version's own is
+            fetch = (f"function Get-Command {{ }}; function Get-Text {{ '{new_hash}  OpenSmash.exe' }}; "
+                     "function Invoke-Download { param($Url, $Dest, $What) 'from ' + $Url | Out-Host; [IO.File]::WriteAllText($Dest, 'MZ release') }; ")
+            exe = Path(root, 'OpenSmash.exe')
+            out = ps_text(here + fetch + "$Script:UpdateRef = 'v0.6.3'; Step-Launcher")
+            self.assertIn("the latest release, v0.6.3, is older than this folder's files", out)
+            self.assertFalse(exe.exists(), out)
+            out = ps_text(here + fetch + "$Script:UpdateRef = 'v0.6.4'; Step-Launcher")
+            self.assertIn('/releases/download/v0.6.4/OpenSmash.exe', out)
+            self.assertEqual(exe.read_bytes(), b'MZ release')
+            exe.write_bytes(b'MZ built here')
+            out = ps_text(here + fetch + "$Script:UpdateRef = 'v0.6.3'; 'swapped=' + (Update-LauncherExe)")
+            self.assertIn('swapped=False', out)
+            self.assertEqual(exe.read_bytes(), b'MZ built here')
+            # the files: an update asked for by an older launcher
+            made = os.path.join(root, 'made.zip')
+            for theirs, want in ((None, False), ('0.6.3\n', False), ('0.6.4\n', True)):
+                with zipfile.ZipFile(made, 'w') as z:
+                    z.writestr('OpenSmash-x/tools/recomp.py', 'theirs')
+                    if theirs:
+                        z.writestr('OpenSmash-x/tools/release_version.txt', theirs)
+                Path(root, 'tools', 'source_version.txt').write_text('a' * 40 + '\n')
+                out = ps_text(here + "function Invoke-Api { @{ Ok = $false } }; function Invoke-Http { @{ Code = 0 } }; "
+                              f"function Invoke-Download {{ param($Url, $Dest, $What) Copy-Item -LiteralPath '{made}' -Destination $Dest }}; "
+                              f"'updated=' + (Update-FromZip '{'a' * 40}' '{'b' * 40}' '2026-12-26')")
+                self.assertIn(f'updated={want}', out, theirs)
+                self.assertEqual('older than the version in this folder' in out, not want, out)
+                self.assertEqual(Path(root, 'tools', 'recomp.py').read_text(), 'theirs' if want else 'mine', out)
+                self.assertTrue(Path(root, 'tools', 'source_version.txt').read_text().startswith(('b' if want else 'a') * 40), out)
+
     def test_launcher_exe_refresh(self):
         # An OpenSmash.exe that is not the latest release's is swapped for it (the old one kept as .old); the release's
         # own, a copy following main, and a git checkout are left alone. Downloads are made up.

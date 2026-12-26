@@ -15,6 +15,7 @@ import tempfile
 import types
 import unittest
 import unittest.mock
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools' / 'linux'))
@@ -160,6 +161,36 @@ class UpdateTests(unittest.TestCase):
         }
         for k, (local, was, now, want) in cases.items():
             self.assertEqual(il.merge_online_server(local, was, now).replace('\r\n', '\n'), want, k)
+
+
+class NeverOlderFilesTests(unittest.TestCase):
+    def test_update_never_puts_an_older_version_back(self):
+        # (0.6.3's launcher in a folder of 0.6.4 not released yet asked for 0.6.3: 274 files replaced, 245 removed)
+        for theirs, want in ((None, False), ("0.6.3\n", False), ("0.6.4\n", True), ("0.6.5\n", True)):
+            with self.subTest(theirs=theirs), tempfile.TemporaryDirectory() as root:
+                os.makedirs(os.path.join(root, "tools"))
+                for name, text in (("recomp.py", "mine"), ("release_version.txt", "0.6.4\n"), ("source_version.txt", "a" * 40 + "\n")):
+                    with open(os.path.join(root, "tools", name), "w", newline="\n") as f:
+                        f.write(text)
+
+                def download(_url, to, _what):
+                    os.makedirs(os.path.dirname(to))
+                    with zipfile.ZipFile(to, "w") as z:
+                        z.writestr("OpenSmash-x/", "")
+                        z.writestr("OpenSmash-x/tools/recomp.py", "theirs")
+                        if theirs:
+                            z.writestr("OpenSmash-x/tools/release_version.txt", theirs)
+                said = []
+                with unittest.mock.patch.object(il, 'ROOT', root), unittest.mock.patch.object(il, 'DEPS', os.path.join(root, "deps")), \
+                        unittest.mock.patch.object(il, 'download', download), unittest.mock.patch.object(il, 'info', said.append), \
+                        unittest.mock.patch.object(il, 'api', lambda _u: (None, (0, "no"))), \
+                        unittest.mock.patch.object(il, 'http', lambda _u: (404, None, "no")):
+                    self.assertEqual(il.update_from_zip("a" * 40, "b" * 40, "2026-12-26"), want)
+                with open(os.path.join(root, "tools", "recomp.py")) as f:
+                    self.assertEqual(f.read(), "theirs" if want else "mine")
+                with open(os.path.join(root, "tools", "source_version.txt")) as f:
+                    self.assertTrue(f.read().startswith(("b" if want else "a") * 40))
+                self.assertEqual(any("older than the version in this folder" in s for s in said), not want)
 
 
 class SystemTests(unittest.TestCase):
