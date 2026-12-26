@@ -43,6 +43,7 @@ static struct { volatile LONG alone, ended; u64 last_alone, sum[MAKING_SLOTS]; }
 typedef struct WarmGroup { u32 n; volatile LONG done; } WarmGroup;
 enum { WG_BOOT, WG_COMMON };
 static WarmGroup warm_groups[2];
+static int vk_gated;
 static volatile LONG warm_running, warm_stopped, warm_ndone, warm_urgent, suspects_left;
 static u32 warm_ngroups = 2, warm_nrecords = 100, warm_threads_all = 4, warm_threads_wait, warm_threads_bg = 1;
 static int load_tries, load_no_room, pass_failed, load_safe; static u64 warm_t0;
@@ -89,7 +90,7 @@ int main(int argc, char **argv) {
         gate(50, 20, stands ? 49 : 99, stands ? 40020 : 0);                   /* (stands: one more is finished right after the close, and the gate ends) */
         vk_closing();                                                         /* (closed twice, the gate over by now: the Quit, then the window's X) */
         if (!saves || gate_still) return 20;
-        return stands ? (trial_open || trial_read() || at_file.ended ? 21 : 0) : (!at_file.ended ? 22 : 0);   /* (stood still: no strike, the note kept; a close of a loading that goes on: clean) */
+        return stands ? (trial_open || trial_read() || at_file.ended ? 21 : 0) : (trial_open || trial_read() || !at_file.ended ? 22 : 0);   /* (stood still: no strike, the note kept; a close of a loading that goes on: no strike either, and clean) */
     }
     u32 s = gate(50, 20, 99, 0);                                              /* (a good start) */
     if (s > 3 || reported || began || gate_still || trial_read() != 1 || paused) return 1;

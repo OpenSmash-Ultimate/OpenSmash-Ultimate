@@ -10450,11 +10450,12 @@ static void trial_lift(int on) {
  * with Direct3D 11 (DXVK on Linux) from then on, whose shaders are not prepared. Nor is it one while the game draws (a
  * second's frames shown, the last of them less than two seconds ago): somebody who opened the game and closed it at once,
  * twice, played every later match that way, stopping for each new shader (on Windows until 0.6.4-rc.4). A game that shows
- * nothing any more, a crash and a killed one count as before. */
+ * nothing any more, a crash and a killed one count as before. (<= !vk_gated: none yet, or the first one, which is counted before
+ * vk_warm_gate waits; a close at "Shaders N%" was a strike until 0.6.4-rc.4, and two on a slow PC gave Direct3D 11.) */
 static void trial_closed(void) {
     AcquireSRWLockExclusive(&trial_lock);
     trial_shut = 1;
-    if (!gfx_stat_presented || (gfx_stat_presented >= 60 && rt_clock_ns() - shown_last < 2000000000ull)) trial_undo();
+    if (gfx_stat_presented <= !vk_gated || (gfx_stat_presented >= 60 && rt_clock_ns() - shown_last < 2000000000ull)) trial_undo();
     ReleaseSRWLockExclusive(&trial_lock);
 }
 

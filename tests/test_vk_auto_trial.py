@@ -27,7 +27,7 @@ class AutoTrialTests(unittest.TestCase):
 #include <stdio.h>
 #include <stdlib.h>
 typedef struct GfxBackend { void *x; } GfxBackend;
-static int warm_only, fails;
+static int warm_only, fails, vk_gated;
 static int vk_warm_only(void) { return warm_only; }
 static void vk_warm_only_go(void) {}
 static const char *cache_dir(void) { return "."; }
@@ -89,15 +89,21 @@ int main(void) {
     if (game(RENDERER_DEFAULT) || trial_read()) return 33;                    /* (no Vulkan on this PC: no strike) */
     fails = 0; old_count(2); now = 100000000000ull;                           /* (an old version's count before them, too) */
     for (int i = 0; i < 3; i++) {                                             /* (closed by the player: no strike, however often ...) */
-        gfx_stat_presented = 0; if (!start(0, 1)) return 40; trial_closed(); if (trial_read()) return 41;                                  /* (... while it loads) */
-        gfx_stat_presented = 300; shown_last = now - 16000000; if (!start(0, 1)) return 42; trial_closed(); if (trial_read()) return 43;   /* (... while it draws) */
+        vk_gated = 0; gfx_stat_presented = 0; if (!start(0, 1)) return 40; trial_closed(); if (trial_read()) return 41;                    /* (... while it loads) */
+        gfx_stat_presented = 1; if (!start(0, 1)) return 49; trial_closed(); if (trial_read()) return 50;                                  /* (... at "Shaders N%": the first picture is counted, and waits) */
+        vk_gated = 1; gfx_stat_presented = 300; shown_last = now - 16000000; if (!start(0, 1)) return 42; trial_closed(); if (trial_read()) return 43;   /* (... while it draws) */
     }
     gfx_stat_presented = 300; shown_last = now - 3000000000ull;               /* (nothing shown any more for 3 s, and closed for that) */
     if (!start(0, 1)) return 44;
     trial_closed(); if (trial_read() != 1) return 45;
+    trial_forget(); gfx_stat_presented = 1; if (!start(0, 1)) return 52;      /* (still after its first picture was shown: the same) */
+    trial_closed(); if (trial_read() != 1) return 53;
+    gfx_stat_presented = 300;
     shown_last = now; if (!start(0, 1)) return 46;                            /* (a close that is none leaves the strike before it) */
     trial_closed(); if (trial_read() != 1) return 47;
     if (!start(0, 1) || trial_read() != 2 || start(0, 1)) return 48;          /* (a crash: the second) */
+    trial_forget(); vk_gated = 0; gfx_stat_presented = 1;                     /* (a crash or a kill while it loads: nobody closed it, so they count) */
+    if (!start(0, 1) || trial_read() != 1 || !start(0, 1) || trial_read() != 2 || start(0, 1)) return 51;
     return 0;
 }
 """
