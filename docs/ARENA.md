@@ -528,6 +528,7 @@ nothing is written.
 | Installing | a running `--setup-from-opensmash` | phase title, a bar from `percent`, "about N min left" from `eta_s` (hide when `null`), the player may keep playing OpenSmash. Button **Cancel** = end the process (it resumes next time) |
 | Error | last line `ev:error` | `msg` and the offer of 5.2 / its `action`; **Retry** runs the same command again |
 | Update available | installed `version` < latest release `version` | **Update** = `--setup-from-opensmash` again; when `required` is true, Play waits for it |
+| Update needed (the game left behind) | the same `version` as the latest release, but `update_pending` is true or `commit` is not the release's: an update replaces the launcher first, and this one stopped after that | **Update**, the same; Play stays; never started by itself |
 | Ready | `--os-status` `ready:true` | version, **Play** = `--play --ticket-stdin` with a fresh ticket (protocol 2), `--play-ranked --ticket-stdin` (protocol 1) |
 | Playing | `play` lines `game_started` .. `game_exited` | "SSBU Arena running" |
 | Settings | protocol 2 | the rows of `--settings-get` (3.4); with protocol 1 only a button "Open SSBU Arena's settings" (`--page settings`, SSBU Arena's normal window) |

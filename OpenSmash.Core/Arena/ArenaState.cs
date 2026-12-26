@@ -15,7 +15,7 @@ namespace OpenSmash.Core.Arena
         Incomplete,        // installed but not built (a setup stopped or was cancelled): Install resumes it
         Installing,        // a setup runs (Operation install / update): Progress, Cancel
         Error,             // the last setup ended with an error line: Message, Offer, Retry = the same Install / Update again
-        UpdateAvailable,   // Installed < Latest (UpdateRequired: Play stays off): Update
+        UpdateAvailable,   // Installed < Latest (UpdateRequired: Play stays off), or its game was left behind (GameBehind): Update
         Ready,             // Play
         Starting,          // PlayAsync: before the game (Progress: check, relink, shaders, ticket, launch; Indeterminate when no percent)
         Playing,           // PlayAsync: the game runs (Play: Online, GamePid; Play.Exited once it ended, until the run's last line)
@@ -130,6 +130,12 @@ namespace OpenSmash.Core.Arena
         public SemVer LatestVersion => Latest?.Version;
         /// <summary>the update is needed to play: the install is older than the hand-off (0.2.80), or the release says so</summary>
         public bool UpdateRequired { get; internal set; }
+        /// <summary>(--os-status update_pending) an update of SSBU Arena's game began and has not ended well</summary>
+        public bool UpdatePending { get; internal set; }
+        /// <summary>SSBU Arena's launcher is the latest, its game is not: an update replaces the launcher first, and one that stopped after
+        /// that (cancelled, no space, the game data refused) left the old game under the new version's number. The lobby refuses that game
+        /// (error 2618-0201). Update brings it along; nothing starts it but the player</summary>
+        public bool GameBehind { get; internal set; }
         /// <summary>GitHub did not answer the last look (the card still works with what is installed)</summary>
         public string ReleaseError { get; internal set; }
 
@@ -208,7 +214,7 @@ namespace OpenSmash.Core.Arena
             s.InstallDir = status.InstallDir;
             s.Exe = status.Exe ?? exe;
             s.Version = SemVer.TryParse(status.Version, out var v) ? v : exeVersion;
-            s.Commit = status.Commit; s.GameVersion = status.GameVersion; s.SharedFrom = status.SharedFrom;
+            s.Commit = status.Commit; s.UpdatePending = status.UpdatePending == true; s.GameVersion = status.GameVersion; s.SharedFrom = status.SharedFrom;
             s.Protocol = status.Protocol ?? 1;
             s.Commands = status.Commands ?? Array.Empty<string>();
             s.GameRunning = status.GameRunning == true; s.LauncherOpen = status.LauncherOpen == true;
@@ -222,8 +228,21 @@ namespace OpenSmash.Core.Arena
         {
             bool newer = s.Latest != null && s.Version != null && s.Latest.Version > s.Version;
             s.UpdateRequired = newer && (s.Latest.Required || s.Latest.MinProtocol > s.Protocol);
-            s.Kind = !s.Ready ? ArenaStateKind.Incomplete : newer ? ArenaStateKind.UpdateAvailable : ArenaStateKind.Ready;
+            s.GameBehind = s.Ready && Behind(s);
+            s.Kind = !s.Ready ? ArenaStateKind.Incomplete : newer || s.GameBehind ? ArenaStateKind.UpdateAvailable : ArenaStateKind.Ready;
         }
+
+        /// <summary>the same version as the latest release, but an update that did not end, or files of another commit. SSBU Arena's own rule
+        /// for its game (Updater.GameOutdated), so that its update has something to do. Not known (no release, no commit), or a version newer
+        /// than the published one: no</summary>
+        static bool Behind(ArenaState s)
+        {
+            if (s.Latest?.Version == null || s.Version == null || s.Latest.Version > s.Version || s.Version > s.Latest.Version) return false;
+            return s.Latest.Commit != null && (s.UpdatePending || IsCommit(s.Commit) && IsCommit(s.Latest.Commit)
+                                                                 && !string.Equals(s.Commit, s.Latest.Commit, StringComparison.OrdinalIgnoreCase));
+        }
+
+        static bool IsCommit(string c) => c != null && c.Length == 40 && c.All(Uri.IsHexDigit);
 
         /// <summary>a setup begins: Installing, nothing of the last one's end kept</summary>
         public static ArenaState Begin(ArenaState s, string operation, ArenaProgress first = null)
@@ -360,6 +379,7 @@ namespace OpenSmash.Core.Arena
                     n.Installed = true; n.Ready = l.Result != "dry_run" || n.Ready;
                     n.InstallDir = l.InstallDir ?? n.InstallDir; n.Exe = l.Exe ?? n.Exe;
                     if (SemVer.TryParse(l.Version, out var v)) n.Version = v;
+                    n.Commit = l.Commit; n.UpdatePending = false;   // (not the ones from before the setup)
                     n.GameVersion = l.GameVersion ?? n.GameVersion; n.SharedFrom = l.SharedFrom ?? n.SharedFrom;
                     n.Result = l.Result;
                     n.Removed = l.Removed ?? l.Remove; n.Kept = l.Kept; n.Left = l.Left;

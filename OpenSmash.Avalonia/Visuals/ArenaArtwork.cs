@@ -93,7 +93,7 @@ public sealed partial class ClassicSurface
             case ArenaStateKind.Incomplete:
                 return UiLocale.Text(s.Cancelled ? "The install was cancelled. It goes on where it stopped." : "The install of SSBU Arena did not finish. It goes on where it stopped.");
             case ArenaStateKind.UpdateAvailable:
-                return UiLocale.Text(s.UpdateRequired ? "This version can no longer play online. Update it to play ranked." : "A new version of SSBU Arena: a few minutes.");
+                return UiLocale.Text(s.UpdateRequired || s.GameBehind ? "This version can no longer play online. Update it to play ranked." : "A new version of SSBU Arena: a few minutes.");
             case ArenaStateKind.Playing:
                 return UiLocale.Text("OpenSmash stays hidden and keeps you online. It comes back when the game closes.");
             case ArenaStateKind.Error:

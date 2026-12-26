@@ -322,8 +322,8 @@ namespace OpenSmash.Launcher
                     return (title, "", s.Operation is "install" or "update" ? "You can keep playing OpenSmash meanwhile. Cancel: it goes on where it stopped next time." : "");
                 }
                 case ArenaStateKind.UpdateAvailable:
-                    return (s.UpdateRequired ? "UPDATE NEEDED" : "UPDATE AVAILABLE",
-                        s.UpdateRequired ? "This version can no longer play online. Update it to play ranked." : "A new version of SSBU Arena: a few minutes.",
+                    return (s.UpdateRequired || s.GameBehind ? "UPDATE NEEDED" : "UPDATE AVAILABLE",
+                        s.UpdateRequired || s.GameBehind ? "This version can no longer play online. Update it to play ranked." : "A new version of SSBU Arena: a few minutes.",
                         s.Protocol < 2 ? "Updated, it plays without SSBU Arena's own window." : "");
                 case ArenaStateKind.Ready:
                 {

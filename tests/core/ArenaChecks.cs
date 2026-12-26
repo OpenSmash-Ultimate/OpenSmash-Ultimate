@@ -108,6 +108,7 @@ static class ArenaChecks
         check(ArenaCard.FromInstall(status, null, status.Exe, Rel("0.2.81", required: true)).UpdateRequired
               && ArenaCard.FromInstall(status, null, status.Exe, Rel("0.2.81", minProtocol: 2)).UpdateRequired, "arena state: a release that says so: Update required");
         check(ArenaCard.FromInstall(status, null, status.Exe, null).Kind == ArenaStateKind.Ready, "arena state: the release not known: Ready all the same");
+        GameLeftBehind(check, status);
         var notReady = ArenaLine.Parse(status.Raw.Replace("\"ready\":true", "\"ready\":false"));
         check(ArenaCard.FromInstall(notReady, null, status.Exe, Rel("0.2.81")).Kind == ArenaStateKind.Incomplete, "arena state: installed, not built: Incomplete (Install resumes)");
         check(ArenaCard.FromInstall(null, null, null, Rel("0.2.80")).Kind == ArenaStateKind.NotInstalled, "arena state: nothing found: Not installed");
@@ -148,6 +149,37 @@ static class ArenaChecks
         var again = ArenaCard.Begin(se, "install");
         check(again.Kind == ArenaStateKind.Installing && again.ErrorCode == null && again.Message == null && !again.Cancelled, "arena: Retry starts clean");
         check(ArenaCard.Apply(st, ArenaLine.Parse("{\"v\":1,\"ev\":\"something_new\"}")) == st, "arena: an unknown ev changes nothing");
+    }
+
+    // An update of SSBU Arena replaces its launcher first, then its game. One that stopped in between left the new version's number on the
+    // old game: the card said Ready, the lobby refused the game (error 2618-0201), and nothing offered the update again.
+    static void GameLeftBehind(Action<bool, string> check, ArenaLine status)
+    {
+        string published = new string('c', 40);
+        ArenaRelease Latest(string v, string commit) { var r = Rel(v); r.Commit = commit; return r; }
+        ArenaState Look(string raw, ArenaRelease r) => ArenaCard.FromInstall(ArenaLine.Parse(raw), null, status.Exe, r);
+        string pending = status.Raw.Replace("\"update_pending\":false", "\"update_pending\":true"), noCommit = status.Raw.Replace("\"commit\":\"" + status.Commit + "\",", "");
+        check(status.Commit.Length == 40 && pending != status.Raw && noCommit != status.Raw && ArenaLine.Parse(noCommit).Commit == null, "arena behind: the samples are what they say");
+
+        var s = Look(status.Raw, Latest("0.2.80", published));
+        check(s.Kind == ArenaStateKind.UpdateAvailable && s.GameBehind && !s.UpdateRequired, "arena behind: the latest launcher over another commit's game: Update (" + s + ")");
+        var b = ArenaText.Buttons(s, new ArenaButtonInputs { CanPlay = true, SignedIn = true, AccountMode = true });
+        check(b[0].Id == "arena:update" && b[0].On && b.Any(x => x.Id == "arena:play" && x.On), "arena behind: Update first, Play stays (a local build of SSBU Arena is not locked out)");
+        s = Look(pending, Latest("0.2.80", status.Commit));
+        check(s.Kind == ArenaStateKind.UpdateAvailable && s.GameBehind, "arena behind: an update that did not end, the commit already the new one: Update (" + s + ")");
+
+        check(Look(status.Raw, Latest("0.2.80", status.Commit.ToUpperInvariant())) is { Kind: ArenaStateKind.Ready, GameBehind: false }, "arena behind: a good install: Ready");
+        check(Look(status.Raw, Latest("0.2.79", published)).Kind == ArenaStateKind.Ready && Look(pending, Latest("0.2.79", published)).Kind == ArenaStateKind.Ready,
+              "arena behind: an install newer than the published one: Ready");
+        check(Look(noCommit, Latest("0.2.80", published)).Kind == ArenaStateKind.Ready && Look(status.Raw, Latest("0.2.80", null)).Kind == ArenaStateKind.Ready
+              && Look(status.Raw.Replace(status.Commit, "b5fd7f0"), Latest("0.2.80", published)).Kind == ArenaStateKind.Ready, "arena behind: no commit, or not a whole one, on either side: Ready");
+        check(Look(pending, null).Kind == ArenaStateKind.Ready, "arena behind: the release not known: Ready, as before");
+        check(Look(status.Raw, Latest("0.2.81", published)) is { Kind: ArenaStateKind.UpdateAvailable, GameBehind: false }, "arena behind: a newer release is an ordinary update");
+        check(Look(pending.Replace("\"ready\":true", "\"ready\":false"), Latest("0.2.80", published)) is { Kind: ArenaStateKind.Incomplete, GameBehind: false }, "arena behind: not built: Resume install, as before");
+
+        // the update's own last line: nothing kept of the commit from before it
+        s = ArenaCard.Apply(ArenaCard.Begin(Look(pending, Latest("0.2.80", published)), "update"), ArenaLine.Parse("{\"v\":1,\"ev\":\"done\",\"ok\":true,\"code\":0,\"result\":\"updated\",\"version\":\"0.2.80\"}"));
+        check(s is { Kind: ArenaStateKind.Ready, GameBehind: false, Result: "updated" }, "arena behind: updated: Ready (" + s + ")");
     }
 
     /// <summary>a setup's lines into the state: the last state, the starts, how often the bar went back after a start</summary>
@@ -317,7 +349,7 @@ static class ArenaChecks
             string st = Environment.GetEnvironmentVariable(FakeStatus);
             if (st == "none") { Console.WriteLine("{\"v\":1,\"ev\":\"status\",\"installed\":false,\"ready\":false,\"version\":\"0.2.80\"}"); return 40; }
             string line = File.ReadAllLines(Path.Combine(Path.GetDirectoryName(rec), st == "v2" ? "status_v2.jsonl" : "status.jsonl")).First(x => x.StartsWith("{"));
-            Console.WriteLine(Here(line).Replace("\"ready\":true", "\"ready\":" + (st == "not_ready" ? "false" : "true")));
+            Console.WriteLine(Here(line).Replace("\"ready\":true", "\"ready\":" + (st == "not_ready" ? "false" : "true")).Replace("\"update_pending\":false", "\"update_pending\":" + (st == "behind" ? "true" : "false")));
             return 0;
         }
         if (ArenaPlayChecks.Fake(args, Path.GetDirectoryName(rec), Here) is int v2) return v2;      // (--play, --settings-*, --action, --uninstall)
@@ -401,6 +433,31 @@ static class ArenaChecks
             Env("update_up_to_date.jsonl");
             end = await a.UpdateAsync();
             check(end.Kind == ArenaStateKind.Ready && end.Result == "up_to_date" && end.ErrorCode == null, "arena run: Retry, up to date (" + end + ")");
+
+            // the game left behind by an update that stopped: Update is offered; one that fails says why, one that changes nothing ends too
+            string local = Path.Combine(dir, "release");
+            Directory.CreateDirectory(local);
+            File.WriteAllText(Path.Combine(local, "arena-release.json"), "{\"version\":\"0.2.80\",\"commit\":\"" + new string('c', 40) + "\",\"launcher\":{\"file\":\"SSBU-Arena.exe\",\"sha256\":\"" + new string('a', 64) + "\"}}");
+            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR", local);
+            Env("error.jsonl", "behind");
+            var behind = await a.RefreshAsync(forceRelease: true);
+            check(behind.Kind == ArenaStateKind.UpdateAvailable && behind.GameBehind, "arena run: the game left behind: Update (" + behind + ")");
+            int setups = 0;
+            a.Line += (_, l) => { if (l.Msg == "a child") setups++; };
+            end = await a.UpdateAsync();
+            check(end.Kind == ArenaStateKind.Error && end.ErrorCode == 10 && ArenaText.Buttons(end, new ArenaButtonInputs()).Any(x => x.Id == "arena:retry" && x.On), "arena run: its update fails: what is missing, and Retry (" + end + ")");
+            Env("update_up_to_date.jsonl", "behind");
+            end = await a.UpdateAsync();
+            await Task.Delay(1500);
+            check(end.Kind == ArenaStateKind.UpdateAvailable && end.GameBehind && !a.Busy && setups == 2 && a.State.Kind == ArenaStateKind.UpdateAvailable,
+                  "arena run: still behind after its update: offered again, never started by itself (" + setups + " setups, " + a.State + ")");
+            Env("update_up_to_date.jsonl", "ready");
+            File.WriteAllText(Path.Combine(local, "arena-release.json"), File.ReadAllText(Path.Combine(local, "arena-release.json")).Replace(new string('c', 40), end.Commit));
+            await a.RefreshAsync(forceRelease: true);
+            end = await a.UpdateAsync();
+            check(end.Kind == ArenaStateKind.Ready && !end.GameBehind, "arena run: brought along: Ready (" + end + ")");
+            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR", null);
+            File.Delete(Path.Combine(cache, "release.json"));
 
             // Cancel: the whole tree ends, the install is looked at again
             Env("setup.jsonl", "not_ready", 300);

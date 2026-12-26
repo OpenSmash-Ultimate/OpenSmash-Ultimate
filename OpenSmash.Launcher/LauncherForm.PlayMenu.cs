@@ -365,7 +365,7 @@ namespace OpenSmash.Launcher
             // the top row: badge, version; the folder / free space small at the right
             float bw = Badge(g, "SSBU ARENA", ix, y + 32 * s, Theme.Accent, Color.White);
             string ver = a.Version != null ? "v" + a.Version : "";
-            if (a.Kind == ArenaStateKind.UpdateAvailable && a.LatestVersion != null) ver = (a.Version != null ? a.Version + "  →  " : "") + a.LatestVersion;
+            if (a.Kind == ArenaStateKind.UpdateAvailable && a.LatestVersion != null && !a.GameBehind) ver = (a.Version != null ? a.Version + "  →  " : "") + a.LatestVersion;
             float verEnd = ix + bw;
             if (ver != "")
             {
