@@ -4,7 +4,8 @@
  * from) and saves some as BMPs; with --stream it also writes the stream it fed, for any other
  * decoder (ffmpeg, PyAV) to compare with.
  *   h264test <dump dir> <out dir> [jobs to save, e.g. 0,60,120] [--stream]
- * Build (from the repo): clang-cl /O2 /I runtime tools/dev/h264test.c runtime/gpu_h264.c ole32.lib */
+ * Build (from the repo): clang-cl /O2 /I runtime tools/dev/h264test.c runtime/gpu_h264.c ole32.lib
+ * Linux: clang -O2 -I runtime tools/dev/h264test.c runtime/gpu_h264.c -ldl */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>

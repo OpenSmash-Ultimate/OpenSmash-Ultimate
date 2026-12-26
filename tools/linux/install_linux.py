@@ -96,18 +96,20 @@ PARTS = [
 # What the build and the game need from the distribution, by package manager
 PACKAGES = {
     "apt": ["clang", "lld", "llvm", "g++", "bison", "flex", "libsdl2-dev", "libopus-dev", "libvpx-dev", "libvulkan1",
-            "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3-venv", "fontconfig", "fonts-dejavu-core"],
+            "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3-venv", "fontconfig", "fonts-dejavu-core", "libavcodec-dev"],
     "dnf": ["clang", "lld", "llvm", "gcc-c++", "bison", "flex", "SDL2-devel", "opus-devel", "libvpx-devel", "vulkan-loader",
             "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3", "python3-devel", "fontconfig", "dejavu-sans-mono-fonts"],
     "pacman": ["clang", "lld", "llvm", "gcc", "bison", "flex", "sdl2", "opus", "libvpx", "vulkan-icd-loader",
-               "vulkan-tools", "zenity", "python", "fontconfig", "ttf-dejavu"],
+               "vulkan-tools", "zenity", "python", "fontconfig", "ttf-dejavu", "ffmpeg"],
     "zypper": ["clang", "lld", "llvm", "gcc-c++", "bison", "flex", "SDL2-devel", "libopus-devel", "libvpx-devel",
                "libvulkan1", "vulkan-tools", "zenity", "python3", "fontconfig", "dejavu-fonts"],
 }
-# Those the build does without (the game needs a Vulkan driver, but which one is the graphics card's)
+# Those the build does without (the game needs a Vulkan driver, but which one is the graphics card's; without FFmpeg's
+# libavcodec the few H.264 movies stay black: runtime/gpu_h264.c. Not in dnf's and zypper's lists: untested there)
 OPTIONAL = {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-drivers", "vulkan-tools", "zenity",
             "python3-devel",   # (py7zr's parts are compiled where they have no wheel for this Python yet: 3.15)
-            "fontconfig", "fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts"}
+            "fontconfig", "fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts",
+            "libavcodec-dev", "ffmpeg"}
 # In a container (tools/linux/container.sh), also what a desktop has and a container's image has not: the window's and
 # the sound's libraries, which SDL and the launcher load as they start. And, where each card has a package of its own,
 # the graphics card's Vulkan driver (container_packages; NVIDIA's comes from the system: distrobox --nvidia, Toolbx)
@@ -907,7 +909,8 @@ def build_tools():
     for name, code, libraries in (("c++", "#include <stdio.h>\n#include <string>\n#include <mutex>", []),
                                   ("sdl2", "#include <SDL2/SDL_version.h>", ["-l:libSDL2-2.0.so.0"]),
                                   ("opus", "#include <opus/opus.h>", ["-lopus"]),
-                                  ("vpx", "#include <vpx/vpx_decoder.h>", ["-lvpx"])):
+                                  ("vpx", "#include <vpx/vpx_decoder.h>", ["-lvpx"]),
+                                  ("avcodec", "#include <libavcodec/avcodec.h>", ["-lavcodec"])):
         if links(code, *libraries):
             have.add(name)
     return have
@@ -917,7 +920,7 @@ def build_tools():
 SERVES = {
     "llvm": {"clang", "lld", "llvm"}, "c++": {"g++", "gcc-c++", "gcc"}, "bison": {"bison"}, "flex": {"flex"},
     "sdl2": {"libsdl2-dev", "SDL2-devel", "sdl2"}, "opus": {"libopus-dev", "opus-devel", "opus", "libopus-devel"},
-    "vpx": {"libvpx-dev", "libvpx-devel", "libvpx"},
+    "vpx": {"libvpx-dev", "libvpx-devel", "libvpx"}, "avcodec": {"libavcodec-dev", "ffmpeg"},
     "vulkan": {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-drivers", "vulkan-radeon", "vulkan-intel"},
     "vulkaninfo": {"vulkan-tools"}, "zenity": {"zenity"}, "python": {"python3-venv", "python3", "python"},
     "python.h": {"python3-devel"},
