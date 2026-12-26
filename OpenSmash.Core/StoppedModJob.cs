@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A mod's install that was stopped half way, because the player closed the launcher anyway: what it left behind is cleared
-// away, right then and, where a file was still held, at the launcher's next start. Before such a job a note says which mod
-// folders were there; it goes when the job ends by itself.
+// away, right then and, where a file was still held, at the launcher's next start. Before such a job a note is written; it goes
+// when the job ends by itself.
 //
 // What tools/mods.py can leave when it is ended: its folders in the system's temporary files (the download, the unpacked
 // archive), "mods/.new-mod" (a copy that was not whole yet), "mods/.old-mod" (the copy from before, moved aside while the new
-// one took its place) and a mod's folder that is whole but not yet in mods.json, which the list would show as a mod of the
-// player's own, turned off and without its name.
+// one took its place) and a mod's folder that is whole but not yet in mods.json. That last one stays, and the list shows it as a
+// mod of the player's own, turned off: nothing tells it from a folder that the player put in "mods" by hand meanwhile.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -19,9 +19,7 @@ public static class StoppedModJob
     static string Note(string root) => Path.Combine(root, "build", "work", "mod-job.json");
     static readonly string[] TempStarts = ["opensmash-dl-", "opensmash-mod-"];
 
-    static string[] Folders(string mods) => Directory.Exists(mods) ? [.. Directory.GetDirectories(mods).Select(d => Path.GetFileName(d)!).Where(n => !n.StartsWith('.'))] : [];
-
-    /// <summary>before the job: which mods are there now. False where the note can't be written, and the job can't be stopped then.</summary>
+    /// <summary>before the job: which of the tool's temporary folders are there now. False where the note can't be written, and the job can't be stopped then.</summary>
     public static bool Begin(string root, string? temp = null, string name = "")
     {
         try
@@ -29,7 +27,7 @@ public static class StoppedModJob
             temp ??= Path.GetTempPath();
             var there = Directory.Exists(temp) ? Directory.GetDirectories(temp).Select(d => Path.GetFileName(d)!).Where(n => TempStarts.Any(n.StartsWith)).ToArray() : [];
             Directory.CreateDirectory(Path.GetDirectoryName(Note(root))!);
-            File.WriteAllText(Note(root), JsonSerializer.Serialize(new { name, before = Folders(Path.Combine(root, "mods")), temp = there }));
+            File.WriteAllText(Note(root), JsonSerializer.Serialize(new { name, temp = there }));
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
@@ -66,15 +64,14 @@ public static class StoppedModJob
     {
         if (!Left(root)) return true;
         string mods = Path.Combine(root, "mods"); bool all = true;
-        string[] before, tempBefore;
+        string[] tempBefore;
         try
         {
             using var note = JsonDocument.Parse(File.ReadAllText(Note(root)));
-            before = [.. note.RootElement.GetProperty("before").EnumerateArray().Select(n => n.GetString() ?? "")];
             tempBefore = [.. note.RootElement.GetProperty("temp").EnumerateArray().Select(n => n.GetString() ?? "")];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
-        {   // (a note that can't be read says nothing about which folders are new: only the half copy goes)
+        {   // (a note that can't be read says nothing about which temporary folders are new: only the half copy goes)
             all &= Gone(Path.Combine(mods, ".new-mod")); if (all) End(root); return all && !Left(root);
         }
         void Try(Func<bool> step) { try { all &= step(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { all = false; } }
@@ -86,10 +83,7 @@ public static class StoppedModJob
         if (Directory.Exists(old) && listed != null && listed.Where(n => !Directory.Exists(Path.Combine(mods, n))).ToArray() is [var lost])
             Try(() => { Directory.Move(old, Path.Combine(mods, lost)); return true; });
         else if (Directory.Exists(old) && listed != null && listed.All(n => Directory.Exists(Path.Combine(mods, n)))) Try(() => Gone(old));   // (the new one took its place)
-        // A folder that came with the job and is not in the list: whole, but nothing says what it is.
-        if (listed != null) foreach (string name in Folders(mods).Except(before, StringComparer.OrdinalIgnoreCase).Where(n => !listed.Contains(n, StringComparer.OrdinalIgnoreCase)))
-            Try(() => Gone(Path.Combine(mods, name)));
-        else all = false;   // (the list can't be read now)
+        if (listed == null) all = false;   // (the list can't be read now, and with it not what .old-mod is)
         temp ??= Path.GetTempPath();
         if (Directory.Exists(temp)) foreach (string dir in Directory.GetDirectories(temp).Where(d => TempStarts.Any(Path.GetFileName(d)!.StartsWith) && !tempBefore.Contains(Path.GetFileName(d))))
             Try(() => Gone(dir));

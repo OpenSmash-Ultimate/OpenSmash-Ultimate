@@ -20,10 +20,11 @@ static class StoppedModJobChecks
 
             // (stopped while the new mod's folder was whole but not in the list yet, with the download and the unpacked archive still there)
             check(StoppedModJob.Begin(root, temp) && StoppedModJob.Left(root), "stopped job: the note is written before the job");
-            Mod("Dry Bowser"); Mod(".new-mod"); Directory.CreateDirectory(Path.Combine(temp, "opensmash-dl-abc")); File.WriteAllText(Path.Combine(temp, "opensmash-dl-abc", "dry.zip"), "x");
+            Mod("Dry Bowser"); Mod("Copied in by hand"); Mod(".new-mod"); Directory.CreateDirectory(Path.Combine(temp, "opensmash-dl-abc")); File.WriteAllText(Path.Combine(temp, "opensmash-dl-abc", "dry.zip"), "x");
             File.SetAttributes(Path.Combine(temp, "opensmash-dl-abc", "dry.zip"), FileAttributes.ReadOnly); Directory.CreateDirectory(Path.Combine(temp, "opensmash-mod-def", "x"));
             check(StoppedModJob.Clean(root, temp), "stopped job: everything could be cleared away");
-            check(!There("Dry Bowser") && !There(".new-mod"), "stopped job: the mod that is not in the list and the half copy are gone");
+            check(!There(".new-mod"), "stopped job: the half copy is gone");
+            check(File.Exists(Path.Combine(mods, "Copied in by hand", "a.txt")) && There("Dry Bowser"), "stopped job: a whole folder that came meanwhile stays, for it may be the player's own");
             check(There("Kept") && There("Off") && File.Exists(Path.Combine(mods, "mods.json")), "stopped job: the mods from before and the list stay");
             check(!Directory.Exists(Path.Combine(temp, "opensmash-dl-abc")) && !Directory.Exists(Path.Combine(temp, "opensmash-mod-def")), "stopped job: its download and unpacked files are gone, a read-only one too");
             check(Directory.Exists(Path.Combine(temp, "opensmash-dl-older")) && Directory.Exists(Path.Combine(temp, "other")), "stopped job: temporary folders from before it, and other programs', stay");
