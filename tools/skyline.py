@@ -1360,7 +1360,8 @@ def probe_hdr(tree, log=print):
     import mods
     t = mods.Tree(tree)
     version, note = hdr.installed(t), os.path.join(tree, "dump", "hdr", "plugins_tested.txt")
-    if not version or mods.hdr_mode(t.load()) or (os.path.exists(note) and open(note, encoding="utf-8").read() == version):
+    # (any marker there already: HDR mode on, or an old version's, which holds every mod's switch: hdr.py _restore_legacy)
+    if not version or t.load().get("hdr_only") or (os.path.exists(note) and open(note, encoding="utf-8").read() == version):
         return
     csk = os.path.join(tree, "dump", "skyline", "csk.json")   # (HDR mode's select-screen entries aren't Play's)
     kept = open(csk, encoding="utf-8").read() if os.path.exists(csk) else None
@@ -1381,7 +1382,7 @@ def probe_hdr(tree, log=print):
         mode(True)
         probe(tree, log)
         _write_text(note, version)
-    except RuntimeError as e:   # (HDR is installed all the same: its next start asks for the build, as before)
+    except (RuntimeError, OSError, mods.Error) as e:   # (HDR is installed all the same: its next start asks for the build, as before)
         log(f"HDR's plugins could not be tested: {e}")
     finally:
         mode(False)

@@ -66,10 +66,20 @@ class ProbeHdrTests(unittest.TestCase):
 
     def test_a_failed_test_start_does_not_stop_the_build_and_is_tried_again(self):
         before = self.lists()
-        self.assertEqual(len(self.run_it(RuntimeError("synthetic"))), 1)
-        self.assertEqual(self.lists(), before)
-        self.assertFalse(mods.hdr_mode(mods.Tree(str(self.tree)).load()))
+        for fail in (RuntimeError("synthetic"), OSError("synthetic"), mods.Error("synthetic")):
+            self.assertEqual(len(self.run_it(fail)), 1)
+            self.assertEqual(self.lists(), before)
+            self.assertFalse(mods.hdr_mode(mods.Tree(str(self.tree)).load()))
         self.assertEqual(len(self.run_it()), 1)
+
+    def test_hdr_mode_left_on_is_not_touched(self):
+        # (an old version's marker holds every mod's switch from before HDR: hdr.py _restore_legacy puts them back)
+        tree = mods.Tree(str(self.tree))
+        for marker in ({"enabled": {"Mine": True, "hdr": False}}, {"workspace": True, "mods": ["hdr"]}):
+            tree.save({**tree.load(), "hdr_only": marker})
+            before = (self.tree / "mods/mods.json").read_bytes(), self.lists()
+            self.assertEqual(self.run_it(), [])
+            self.assertEqual(((self.tree / "mods/mods.json").read_bytes(), self.lists()), before)
 
     def test_any_other_stop_puts_all_back_too(self):
         before = self.lists()
