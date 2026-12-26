@@ -197,6 +197,7 @@ __attribute__((constructor)) static void rb_init(void) {
         const char *l = getenv("SSBU_RB_LINUX");
         fprintf(stderr, "[rb] rollback netplay off: the game's own netcode (%s)\n", l && *l == '0' ? "SSBU_RB_LINUX=0" :
                 "this Linux kernel can't list written pages, 6.7 or newer does; SSBU_RB_LINUX=1 turns it on anyway");
+        if (!(l && *l == '0')) perf_fight_left("kernel", 0, 0);   /* (a word of its own in a pre-release's data, not "off") */
     }
 #endif
     if (!rb_on) return;   /* (off: no hook, no line; the wraps only call the game's functions) */
@@ -231,6 +232,7 @@ static int net_leftover;
 static int net_online, online_match;              /* (SSBU_RB_NET=online: defined with its section below) */
 static void online_forget(const char *why);
 static void online_here(void);
+static void online_left_over(int fight);
 static int fight_flag(void) {
     static u64 inst = 1;
     if (inst == 1) {
@@ -1553,6 +1555,7 @@ static double net_w_ms[3], net_w_max[3]; static long long net_w_n[3];
 static void net_work(int k, double t0) { double ms = now_ms() - t0; net_w_ms[k] += ms; if (ms > net_w_max[k]) net_w_max[k] = ms; net_w_n[k]++; }
 int rbl_open(int local, int my_port, const char *host, int peer_port);
 #include "hle_rb_link.h"   /* (R7: the link through the netplay relay, SSBU_RB_NET=relay) */
+#include "hle_rb_match.h"   /* (an Online match's players and the other one's address: online_setup_try) */
 /* (R7) SSBU_RB_NET=relay,auto: this game's number comes from the room's order (rbl_relay_number), once every player is
  * in it; until then net_local is -1 and the handshake waits (net_hello) */
 static int net_pending;
@@ -5603,6 +5606,7 @@ static void savestates(Cpu *c, u64 frame) {
      * games. (Until a handshake agrees on the seed between two PCs: the same SSBU_RB_SEED on both.) */
     if (net_mode == 2 && !S.in_fight) net_hello(0);
     if (net_mode == 2 && !S.in_fight && net_online && !online_match) online_here();
+    if (net_mode == 2 && net_online) online_left_over(S.in_fight || fight_flag());
     if (net_mode == 2 && !S.in_fight) net_seed_global("menus");
     if (net_mode == 2 && !S.in_fight && frame % 30 == 0) { void online_penalty_watch(const char *where); online_penalty_watch("menus"); }   /* (hle_online_delay.c) */
     if (net_mode == 2 && !S.in_fight) { void online_penalty_test(Cpu *c); online_penalty_test(c); }   /* (hle_online_delay.c: SSBU_NET_PENALTY_TEST) */
@@ -6281,6 +6285,9 @@ static void perf_net_live(void) {
  * match (the scene's, code 1) takes the result for its report. Rollback's net_gone_* say nothing of that match: not read.
  * SSBU_NET_GAME_OVER=0: not read (as 0.5.8). */
 static int ms_gn;   /* (such a fight under way) */
+/* (online_setup) the match this game has left to the game's own netcode: said to the addresses its other player may have
+ * until its fight begins, as long as it could wait for this one at most */
+static struct { double until; int n, off; u32 ip[8]; RblMatch say; } online_left;   /* (off: the fight flag seen clear since) */
 static void quit_watch_arm_gn(void);   /* (the opponent-quit notice for such a fight, below) */
 static void ms_gn_end(void) {
     if (!ms_gn) return;
@@ -6426,6 +6433,7 @@ static void online_forget(const char *why) {
 }
 /* (player 1's record about to be built) 1: this set-up is an Online match, now this game's rollback match */
 int ldn_in_network(u32 ip);   /* (net.h) */
+void net_note_peer(u32 ip);
 u32 net_local_ip(void);
 int net_room_members(u32 *out, int max);
 /* (a match of another melee mode) the other players of this game's Local Wireless room: the room's members (the lobby's
@@ -6452,8 +6460,9 @@ int net_match_on(void) {
 }
 /* (outside a match of rollback's, a safe point: Online mode) every 250 ms a HERE message to each game this one's Pia
  * talks to now - from the matchmaking on, through the loading - so a game whose set-up came first waits for this one's
- * (online_setup). Nothing goes out while this game talks to no other. */
-static double here_quiet_until;   /* (this game's set-up left the match to the game's own netcode: no HERE meanwhile) */
+ * (online_setup). Nothing goes out while this game talks to no other. A match this game has left to the game's own netcode:
+ * its players hear that instead (online_left), all others the HERE. */
+static double here_quiet_until;   /* (SSBU_RB_ONLINE_COUNT=0: no HERE for a minute after such a match's set-up, as up to 0.6.4-rc.5) */
 /* (10/12) The opponent-quit notice. After a 1-on-1 Online or Local Wireless room match whose fight ended normally, the
  * other game closing or losing its connection at or right after the last KO (a crash, its window closed, a rage quit) leaves
  * the game's own results waiting for a player whose game is gone: ~15 s on the last frame, then the game's own connection
@@ -6773,57 +6782,150 @@ static int rt_ww_whole(void) { return 1; }
 static void online_here(void) {
     static double last;
     double t = now_ms();
-    if (t - last < 250.0 || t < here_quiet_until || !rb_movie_ready() || !rt_ww_whole()) return;
+    if (t - last < 250.0 || t < here_quiet_until) return;
     last = t;
     u32 ips[8];
-    int n = net_recent_peers(ips, 8, 3000);
-    for (int i = 0; i < n; i++) rbl_relay_here(ips[i], RBN_VERSION);
+    int n = net_recent_peers(ips, 8, 3000), k = t < online_left.until ? online_left.n : 0;
+    for (int i = 0; i < k; i++) rbl_relay_match(online_left.ip[i], RBN_VERSION, &online_left.say);
+    if (!n || !rb_movie_ready() || !rt_ww_whole()) return;
+    for (int i = 0; i < n; i++) {
+        int left = 0;
+        for (int j = 0; j < k; j++) left |= online_left.ip[j] == ips[i];
+        if (!left) rbl_relay_here(ips[i], RBN_VERSION);
+    }
+}
+/* (each safe point) its fight has begun: the other game waits for nothing any more. The flag must have been clear since the match was
+ * left: the controls screen leaves it set (net_leftover). */
+static void online_left_over(int fight) {
+    if (!fight) online_left.off = 1;
+    else if (online_left.off) online_left.until = 0;
 }
 static int online_setup_try(u64 st);
+/* The match being set up (hle_rb_match.h): its players by the game's own table, the addresses the other one may have, and what
+ * this game says to them. SSBU_RB_ONLINE_COUNT=0: the players counted by the addresses sent to in the last 30 s, nothing said
+ * to the other game and no HERE for a minute, as up to 0.6.4-rc.5. */
+static struct { int n, why, players; RbmPeer p[8]; RblMatch say; } online_up;
+static int online_count_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_RB_ONLINE_COUNT"); on = !(e && *e == '0'); }
+    return on;
+}
+static void online_say(int state) {
+    if (!online_count_on()) return;
+    online_up.say.state = state;
+    for (int i = 0; i < online_up.n; i++) rbl_relay_match(online_up.p[i].ip, RBN_VERSION, &online_up.say);
+}
+static void online_listen(void) {   /* (what they said, as of now) */
+    for (int i = 0; i < online_up.n; i++) online_up.p[i].said_ago = online_count_on() ? rbl_relay_match_said(online_up.p[i].ip, &online_up.p[i].said) : 1e12;
+}
 static int online_setup(u64 st) {
-    /* (a match this game leaves to the game's own netcode: no HERE for a minute, so the other game does not wait on) */
+    /* (every set-up starts anew: nothing kept of the last match's, whoever it was with) */
+    online_left.until = 0;
+    memset(&online_up, 0, sizeof online_up);
+    perf_fight_left("", 0, 0);
+    {   const char *e = getenv("SSBU_RB_TEST_LATE_MS"); if (e && atoi(e) > 0) Sleep((DWORD)atoi(e)); }   /* (tests: this set-up comes that much later, nothing said meanwhile) */
     int ok = online_setup_try(st);
-    if (!ok) here_quiet_until = now_ms() + 60000.0;
-    return ok;
+    if (ok || !online_up.why) { if (!ok && !online_count_on()) here_quiet_until = now_ms() + 60000.0; return ok; }
+    /* a match this game leaves to the game's own netcode: the other game is told, so that it leaves it too and does not wait */
+    fprintf(stderr, "[rb] online: left to the game's own netcode: %s; players %d, addresses %d\n", rbm_word(online_up.why), online_up.players, online_up.n);
+    perf_fight_left(rbm_word(online_up.why), online_up.players, online_up.n);
+    if (!online_count_on()) { here_quiet_until = now_ms() + 60000.0; return 0; }
+    online_up.say.reason = online_up.why & 63;
+    online_say(RBL_MATCH_LEFT);
+    online_left.n = online_up.n; online_left.say = online_up.say; online_left.until = now_ms() + ONLINE_WAIT_MAX_MS; online_left.off = 0;
+    for (int i = 0; i < online_up.n; i++) online_left.ip[i] = online_up.p[i].ip;
+    return 0;
+}
+/* The game's own table of the match's 8 places (13.0.5 main+0x5308770, 0x1c8 bytes each: the panel being built is made from it,
+ * main+0x1787690; +0x30 who plays there, +0x40 the fighter), read and never written. 0: not there, or not this match's. */
+#define PLACES_TYPE 0x71053087a0ull
+#define PLACES_CHARA 0x71053087b0ull
+#define PLACES_STEP 0x1c8
+static int online_places(u64 st, u32 *key, int *people) {
+    unsigned type[RBM_PLACES]; unsigned long long chara[RBM_PLACES];
+    *key = 0; *people = 0;
+    if (!readable(PLACES_TYPE, RBM_PLACES * PLACES_STEP)) return 0;
+    for (int i = 0; i < RBM_PLACES; i++) { type[i] = ld32(PLACES_TYPE + (u64)i * PLACES_STEP); chara[i] = ld64(PLACES_CHARA + (u64)i * PLACES_STEP); }
+    int n = rbm_players(type, chara, ld32(st + 0x78), ld64(st + 0x88));
+    if (n) { *key = rbm_key(type, chara); *people = rbm_people(type); }
+    char t[RBM_PLACES * 12 + 1]; size_t k = 0;
+    for (int i = 0; i < RBM_PLACES; i++) k += (size_t)snprintf(t + k, sizeof t - k, " %x", type[i]);
+    fprintf(stderr, "[rb] online: the match's places by the game's table:%s: %d players, %d people%s\n", t, n, *people, n ? "" : " (NOT this match's table: the addresses are counted)");
+    return n;
+}
+/* (the other player's address chosen: this match's link is with it) */
+static int online_take(int own, u32 ip) {
+    u32 ips[RBN_PLAYERS] = {0};
+    ips[1 - own] = ip;
+    net_n = 2;
+    if (!rbl_relay_online(own, net_n, ips)) return 0;
+    net_local = own; net_pending = 0;
+    online_peer_ip = ip;   /* (the opponent-quit notice: quit_watch) */
+    if (own == 0) rbl_players(net_n);
+    return 1;
 }
 static int online_setup_try(u64 st) {
     online_forget("a new match set-up");
     u8 mode = ld8(MELEE_INFO);
-    u32 ips[RBN_PLAYERS] = {0}, seen[8];
-    int peers;
+    u32 seen[8];
+    int peers, room = 0;
     const char *what = mode == ARENA_MELEE ? "a Battle Arena match" : "an Online match";
     if (mode != ONLINE_MELEE && mode != ARENA_MELEE) {
         /* (a Local Wireless room's match: set up by both games from the room's own, as an Online one is; the same
          * rollback, the room's other game the peer) */
         peers = lw_room_others(seen, 8);
         if (!peers) { fprintf(stderr, "[rb] online: a match of melee mode %u (not an Online one, no Local Wireless room): played here alone\n", mode); return 0; }
-        what = "a Local Wireless room's match";
-    } else peers = net_recent_peers(seen, 8, 30000);
+        what = "a Local Wireless room's match"; room = 1;
+    } else {
+        /* (SSBU_RB_TEST_OLD_PEERS=<n>, tests: n other games sent to a moment ago, as after another match or a search) */
+        const char *e = getenv("SSBU_RB_TEST_OLD_PEERS");
+        for (int i = 0, k = e ? atoi(e) : 0; i < k && i < 6; i++) net_note_peer(0x0A0D4D01u + (u32)i);
+        peers = net_recent_peers(seen, 8, 30000);
+    }
+    if (!readable(st, 0x460)) { online_up.why = RBM_PANEL; return 0; }
+    int own = ld32(st + 0x78) == 0 && !ld8(st + 0x451) ? 0 : 1;   /* (player 1's panel is this game's own, or the network player's) */
+    u32 key = 0;
+    online_up.n = peers;
+    for (int i = 0; i < peers; i++) { online_up.p[i].ip = seen[i]; online_up.p[i].heard = net_heard_ago(seen[i]); }
+    int people = 0, players = online_count_on() ? online_places(st, &key, &people) : 0, may = rbm_may(room ? people : players, mode == ARENA_MELEE, room, online_up.p, peers, &online_up.players);
+    if (!online_count_on()) { online_up.players = peers + 1; may = peers == 1 ? RBM_OK : RBM_PLAYERS; }
+    online_up.say = (RblMatch){RBL_MATCH_WAITS, 0, online_up.players, own, key};
+    {   char t[200]; size_t k = 0; t[0] = 0;
+        for (int i = 0; i < peers; i++)
+            k += online_up.p[i].heard > 1e11 ? (size_t)snprintf(t + k, sizeof t - k, "%snever", i ? ", " : "") : (size_t)snprintf(t + k, sizeof t - k, "%s%.1f", i ? ", " : "", online_up.p[i].heard / 1000);
+        fprintf(stderr, "[rb] online: %s: %d players; %d addresses sent to in the last 30 s, last heard (s ago): %s\n", what, online_up.players, peers, peers ? t : "none");
+    }
     if (!rb_movie_ready()) {
+        online_up.why = RBM_MOVIE;
         fprintf(stderr, "[rb] online: Final Smash movies cannot follow the logic frame here (movie frames: NOT on): the game's own netcode plays this match\n");
         return 0;
     }
     if (!rt_ww_whole()) {
+        online_up.why = RBM_MEMORY;
         fprintf(stderr, "[rb] online: some of the game's memory is not watched for writes ([mem] above): the game's own netcode plays this match\n");
         return 0;
     }
-    if (!readable(st, 0x460)) return 0;
-    if (peers != 1) {
-        fprintf(stderr, "[rb] online: %s with %d other players' games: left to the game's own netcode (rollback plays 2)\n", what, peers);
+    {   const char *e = getenv("SSBU_RB_TEST_LEAVE"); if (e && *e == '1' && may == RBM_OK) may = RBM_PLAYERS; }   /* (tests: this game leaves the match, the other one hears it) */
+    if (may != RBM_OK) {
+        online_up.why = may;
+        fprintf(stderr, "[rb] online: %s with %d other players' games%s: left to the game's own netcode (rollback plays 2)\n", what, online_up.players - 1,
+                may == RBM_WATCHER ? " and others looking on" : "");
         return 0;
     }
-    int own = ld32(st + 0x78) == 0 && !ld8(st + 0x451) ? 0 : 1;   /* (player 1's panel is this game's own, or the network player's) */
-    ips[1 - own] = seen[0];
-    net_n = 2;
-    if (!rbl_relay_online(own, net_n, ips)) {
+    /* Which address: the only one; or, with others from before this match, the one that says it is in it (RblMatch: both games
+     * say so while they set up), and after RBM_HOLD_MS without a word the one the game itself last heard. */
+    int sure = 0, at;
+    online_say(RBL_MATCH_WAITS); online_listen();
+    at = rbm_pick(online_up.p, peers, own, key, &sure);
+    if (!online_count_on()) at = 0;
+    int held = peers > 1 && !sure;
+    if (!online_take(own, seen[at])) {
+        online_up.why = RBM_LINK;
         fprintf(stderr, "[rb] online: %s: the rollback link could not take this match's players (the link is %s): the game's own netcode plays it\n",
                 what, rbl_relay ? "open" : "not open");
         return 0;
     }
-    net_local = own; net_pending = 0;
-    online_peer_ip = seen[0];   /* (the opponent-quit notice: quit_watch) */
     quit_errq_install();   /* (SSBU_QUIT_NOERR) */
-    if (own == 0) rbl_players(net_n);
     fprintf(stderr, "[rb] online: %s (melee mode %u): this game is player %d; waiting for the other game's rollback (up to %.0f s)\n",
             what, mode, own + 1, ONLINE_WAIT_MS / 1000);
     /* (#389 follow-up) The wait: ONLINE_WAIT_MS, and up to ONLINE_WAIT_MAX_MS while the other game's rollback is heard -
@@ -6837,17 +6939,33 @@ static int online_setup_try(u64 st) {
             fprintf(stderr, "[rb] online: SSBU_RB_TEST_SETUP_DELAY_MS: this game's set-up held %d ms (HERE still sent)\n", atoi(e));
             double t1 = now_ms(), last = 0;
             while (now_ms() - t1 < atoi(e)) {
-                if (now_ms() - last >= 250.0) { rbl_relay_here(seen[0], RBN_VERSION); last = now_ms(); }
+                if (now_ms() - last >= 250.0) { rbl_relay_here(seen[at], RBN_VERSION); last = now_ms(); }
                 Sleep(16);
             }
         }
     }
-    rbl_relay_here(seen[0], RBN_VERSION);   /* (also sets the version the peer's HEREs are checked against) */
-    double t0 = now_ms(), extended = 0;
+    rbl_relay_here(seen[at], RBN_VERSION);   /* (also sets the version the peer's HEREs are checked against) */
+    double t0 = now_ms(), extended = 0, said_at = 0;
     for (;;) {
-        net_hello(1);
+        if (!held) net_hello(1);
         if (hs_agreed) break;
-        double waited = now_ms() - t0, heard = rbl_relay_heard_ago(seen[0]);
+        if (online_count_on() && now_ms() - said_at >= 100) {
+            said_at = now_ms();
+            online_say(RBL_MATCH_WAITS); online_listen();
+            if ((online_up.why = rbm_refused(online_up.p, peers, own, key)) != 0) break;
+            int now_sure = 0, k = rbm_pick(online_up.p, peers, own, key, &now_sure);
+            if (!sure && (now_sure || (held && said_at - t0 >= RBM_HOLD_MS))) {
+                if (k != at) {
+                    online_forget("another of the addresses is the other player's");
+                    if (!online_take(own, seen[k])) { online_up.why = RBM_LINK; break; }
+                    at = k;
+                }
+                if (peers > 1) fprintf(stderr, "[rb] online: the other player's game is address %d of %d (%s), after %.1f s\n", at + 1, peers,
+                                       now_sure ? "it says so itself" : "none has said so: the last one heard", (said_at - t0) / 1000);
+                sure = now_sure; held = 0;
+            }
+        }
+        double waited = now_ms() - t0, heard = rbl_relay_heard_ago(seen[at]);
         if (waited >= ONLINE_WAIT_MS) {
             if (heard > ONLINE_HEARD_MS || waited >= ONLINE_WAIT_MAX_MS) break;
             if (!extended) {
@@ -6868,12 +6986,20 @@ static int online_setup_try(u64 st) {
         Sleep(16);
     }
     net_wait_say(NULL);
+    if (!hs_agreed && online_up.why) {
+        fprintf(stderr, "[rb] online: the other player's game leaves this match to the game's own netcode (%s), said after %.1f s: so does this one\n",
+                rbm_word(online_up.why), (now_ms() - t0) / 1000);
+        online_forget("no rollback on the other side");
+        return 0;
+    }
     if (!hs_agreed) {
-        double heard = rbl_relay_heard_ago(seen[0]);
+        double heard = rbl_relay_heard_ago(seen[at]);
+        online_up.why = heard > 1e11 ? RBM_NO_ANSWER : RBM_NO_AGREEMENT;
         fprintf(stderr, "[rb] online: no answer from the other game's rollback in %.0f s (%s): the game's own netcode plays this match\n",
                 (now_ms() - t0) / 1000, heard > 1e11 ? "nothing heard from it: rollback off there, or another build" : "heard, but no agreement");
-        int theirs = rbl_relay_other_version(seen[0]);   /* (a room without this project's relay lets every version in) */
+        int theirs = rbl_relay_other_version(seen[at]);   /* (a room without this project's relay lets every version in) */
         if (theirs) {
+            online_up.why = RBM_VERSION;
             fprintf(stderr, "[rb] online: the other game's rollback speaks version %d, this one %d: no rollback between them\n", theirs, RBN_VERSION);
             menu_toast_for(theirs < RBN_VERSION ? "No rollback: the other player must update OpenSmash" : "No rollback: update OpenSmash, yours is older", 15000);
         }

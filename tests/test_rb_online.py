@@ -42,8 +42,15 @@ class OnlineMatch(unittest.TestCase):
         self.assertIn('#define ARENA_MELEE 20', core)
         self.assertIn('if (mode != ONLINE_MELEE && mode != ARENA_MELEE)', core,
                       'other matches (not Quickplay or a Battle Arena) are played alone or as a room match')
-        self.assertIn('peers = net_recent_peers(seen, 8, 30000);', core, 'the other game: the one Pia talks to')
-        self.assertIn('if (peers != 1)', core, 'more than 2 players: the game\'s own netcode')
+        self.assertIn('peers = net_recent_peers(seen, 8, 30000);', core, 'the other game: one of those Pia talks to')
+        up = core[core.index('static int online_setup_try(u64 st) {'):]
+        up = up[:up.index('\n}\n')]
+        self.assertLess(up.index('online_places(st, &key, &people)'), up.index('if (may != RBM_OK) {'), 'how many play: the match says it (tests/test_rb_match.py), not the traffic')
+        self.assertLess(up.index('if (may != RBM_OK) {'), up.index('online_take(own, seen[at])'))
+        whole = core[core.index('static int online_setup(u64 st) {'):]
+        whole = whole[:whole.index('\n}\n')]
+        self.assertLess(whole.index('online_left.until = 0;'), whole.index('online_setup_try(st)'), 'a new match starts anew')
+        self.assertIn('online_say(RBL_MATCH_LEFT);', whole, 'a match left to the game\'s own netcode: the other game is told')
         self.assertIn('int own = ld32(st + 0x78) == 0 && !ld8(st + 0x451) ? 0 : 1;', core, 'player 1 is the network player or this game')
         self.assertIn('if (waited >= ONLINE_WAIT_MS) {', core, 'a bounded wait for the other side')
         self.assertIn('if (heard > ONLINE_HEARD_MS || waited >= ONLINE_WAIT_MAX_MS) break;', core,

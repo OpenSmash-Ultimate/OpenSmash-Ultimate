@@ -45,7 +45,7 @@ class LinuxRollback(unittest.TestCase):
         here = c[c.index("static void online_here(void) {"):]
         self.assertIn("|| !rt_ww_whole()) return;", here[:here.index("\n}\n")])
         setup = c[c.index("static int online_setup_try(u64 st) {"):]
-        self.assertLess(setup.index("if (!rt_ww_whole()) {"), setup.index("rbl_relay_online("))
+        self.assertLess(setup.index("if (!rt_ww_whole()) {"), setup.index("online_take("))
 
     def test_menu(self):
         m = read("runtime", "gpu_menu.c")

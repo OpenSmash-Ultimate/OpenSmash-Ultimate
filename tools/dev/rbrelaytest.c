@@ -20,6 +20,8 @@
  *                          (rbl_relay_online: this game player P, the other at address PEER): "online OK NUMBER"
  *   offline                the Online match over (rbl_relay_online_end): "offline NUMBER" (-1)
  *   here IP VERSION        rbl_relay_here, this game's message version VERSION from now on: "ok"
+ *   match IP VERSION STATE REASON PLAYERS SLOT KEY   rbl_relay_match: "ok"
+ *   said IP                rbl_relay_match_said: "said 0", or "said 1 STATE REASON PLAYERS SLOT KEY"
  *   greet IP VERSION       one HELLO of message version VERSION, to that address: "ok"
  *   heard IP               "heard H OTHER": H 1 when that game's rollback was heard, OTHER rbl_relay_other_version
  *   note IP / recent MS    net_note_peer (as hle_net.c for each datagram sent) / net_recent_peers: "recent N IP..."
@@ -249,6 +251,16 @@ int main(void) {
             rbl_relay_online_end();
             say("offline %d", rbl_relay_number());
         } else if (!strcmp(what, "here") && sscanf(line, "here %u %d", &u1, &a) == 2) { rbl_relay_here(u1, a); say("ok"); }
+        else if (!strcmp(what, "match")) {
+            RblMatch m = {0};
+            int n = sscanf(line, "match %u %d %d %d %d %d %u", &u1, &a, &m.state, &m.reason, &m.players, &m.slot, &m.key);
+            if (n == 7) rbl_relay_match(u1, a, &m);
+            say(n == 7 ? "ok" : "error");
+        } else if (!strcmp(what, "said") && sscanf(line, "said %u", &u1) == 1) {
+            RblMatch m = {0};
+            if (rbl_relay_match_said(u1, &m) > 1e11) say("said 0");
+            else say("said 1 %d %d %d %d %u", m.state, m.reason, m.players, m.slot, m.key);
+        }
         else if (!strcmp(what, "greet") && sscanf(line, "greet %u %d", &u1, &a) == 2) {
             RbnHello h = {me, a};
             u8 out[RBN_HELLO_BYTES];

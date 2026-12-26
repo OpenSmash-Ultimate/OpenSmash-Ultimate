@@ -52,6 +52,15 @@ int main(int argc, char **argv) {
         perf_fight_flag(0, 0, 0); show(100);
         return 0;
     }
+    if (argc > 1 && !strcmp(argv[1], "left")) {   /* online fights of the game's own netcode, and why */
+        perf_frame_shown();
+        setup(0); perf_fight_flag(1, 1, 7); show(5); perf_fight_flag(0, 1, 7); show(100);                                     /* rollback never asked */
+        setup(0); perf_fight_left("players", 3, 2); perf_fight_flag(1, 1, 7); show(5); perf_fight_flag(0, 1, 7); show(100);
+        setup(0); perf_fight_left("no_answer", 2, 1); perf_fight_flag(1, 0, 7); show(5); perf_fight_flag(0, 0, 7); show(100);   /* (no online one) */
+        setup(0); perf_fight_left("", 0, 0); perf_fight_flag(1, 1, 7); show(5);
+        PerfFightNet r = {3}; perf_fight_net(&r); perf_fight_flag(0, 1, 7); show(100);                                        /* rollback's */
+        return 0;
+    }
     if (cost) {   /* what a frame costs with it: the bench's number (tests print it, no limit but a loose one) */
         LARGE_INTEGER f, a, b;
         QueryPerformanceFrequency(&f);
@@ -147,6 +156,11 @@ class PerfFights(unittest.TestCase):
         m = f[2]['pipelines_missing']
         self.assertEqual([(x['s'], x['w'], x['ms']) for x in m], [('%08x' % (0x100 + i), int(i % 4 != 0), 1 + i) for i in
                                                                   [*range(196, -1, -4), *[i for i in range(199, 0, -1) if i % 4][:14]]])
+
+    def test_why_not_rollback(self):
+        _, f, _ = self.run_it('left', SSBU_PERF_FIGHTS='1')
+        self.assertEqual([[x['mode'], *(x.get(k) for k in ('rb_left', 'rb_players', 'rb_seen'))] for x in f],
+                         [['online', 'off', None, None], ['online', 'players', 3, 2], ['offline', None, None, None], ['rollback', None, None, None]])
 
     def test_fights(self):
         s, f, _ = self.run_it('quit', SSBU_PERF_FIGHTS='1')

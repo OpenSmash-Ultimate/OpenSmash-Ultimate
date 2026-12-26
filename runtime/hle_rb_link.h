@@ -45,5 +45,15 @@ double rbl_relay_heard_ago(unsigned ip);
 /* the message version that address last named (its HERE, its HELLO) when it is another than this game's, 0 else: no
  * rollback with it, and the player is told which side has the older OpenSmash */
 int rbl_relay_other_version(unsigned ip);
+/* (RBL_ONLINE) What this game says of the match it sets up, to each address the other player may have (hle_rb_match.h): it
+ * waits for rollback, or it leaves the match to the game's own netcode and why, so that the other game does not wait for
+ * nothing. Not queued by the receiver, and older builds drop it as an unknown message. rbl_relay_match_said: ms since that
+ * address last said one (1e12: never), and what. */
+#define RBL_MATCH_MSG 11
+#define RBL_MATCH_BYTES 16   /* (type | "MTCH" | rollback's message version | state | reason | players | slot | key u32 | 0 0) */
+enum { RBL_MATCH_WAITS, RBL_MATCH_LEFT };
+typedef struct RblMatch { int state, reason, players, slot; unsigned key; } RblMatch;   /* (slot: the sender's, 0 player 1; key: rbm_key, 0 not known) */
+void rbl_relay_match(unsigned ip, int version, const RblMatch *m);
+double rbl_relay_match_said(unsigned ip, RblMatch *m);
 
 #endif

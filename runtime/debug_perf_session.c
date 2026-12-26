@@ -95,6 +95,7 @@ typedef struct {
     unsigned long long tex_back, tex_back_mb, tex_again, tex_again_before;   /* (fight_textures) */
     unsigned long long shaders, rollbacks, again_frames, over, rtts, max_at;   /* (max_at: the longest frame, counted from the first after GO) */
     PerfFightNet net;
+    const char *left; int left_players, left_seen;   /* (perf_fight_left) */
     struct Pipes {   /* the pipelines its draws needed and were not ready, from its set-up on: all counted, PIPES different ones named */
         unsigned long long made;
         double ms, max;
@@ -122,6 +123,7 @@ static volatile LONG flag_on, flag_online; /* the ready-go flag, and an online m
 static int in_fight, off_frames, fights_n, lines_n;
 static struct { unsigned long long stage, chara[8]; double t; volatile LONG fresh, loading; } setup;
 static double load_max;
+static struct { const char *why; int players, seen; } left_next = {"off", 0, 0};   /* (perf_fight_left: this word until it is told) */
 static long long skipped_before;
 static PerfFightNet live;                  /* the rollback's totals so far in the fight under way (perf_fight_live) */
 static volatile LONG live_on;
@@ -205,6 +207,10 @@ static void fight_line(FILE *f, const Fight *x, int over) {
         if (x->net.upper >= 0 && x->net.own_same) fprintf(f, "\"rb_upper\":%lld,\"rb_upper_unmarked\":%lld,", x->net.upper, x->net.upper_unmarked);
         if (x->net.mem_mb) fprintf(f, "\"rb_mem_mb\":%u,", x->net.mem_mb);
         if (x->net.match) fprintf(f, "\"match\":\"%016llx\",", x->net.match);
+    }
+    if (x->online && !x->have_net && x->left && *x->left) {   /* (an online fight of the game's own netcode: why it is not rollback's) */
+        fprintf(f, "\"rb_left\":\"%s\",", x->left);
+        if (x->left_players) fprintf(f, "\"rb_players\":%d,\"rb_seen\":%d,", x->left_players, x->left_seen);
     }
     if (x->end_quit || x->net.end) fprintf(f, "\"end\":\"%s\",", x->end_quit ? "quit" : x->net.end);
     /* (Direct3D's own figure costs a call to the driver: asked after a fight alone, never in one nor as the game closes) */
@@ -315,6 +321,7 @@ static void fight_frame(double now, double dt) {
         cur.n = fights_n; cur.stage = setup.stage; cur.stage_id = flag_stage;
         memcpy(cur.chara, setup.chara, sizeof cur.chara);
         cur.online = (int)flag_online; cur.t_go = cur.t_end = now;
+        cur.left = left_next.why; cur.left_players = left_next.players; cur.left_seen = left_next.seen;
         setup.loading = 0; load_max = 0; off_frames = 0; in_fight = 1;
         fight_textures(0);
     }
@@ -337,6 +344,7 @@ void perf_fight_flag(int fight, int online, unsigned stage_id) {
     if (fight) { flag_stage = stage_id; InterlockedExchange(&flag_online, online); }
     InterlockedExchange(&flag_on, fight);
 }
+void perf_fight_left(const char *why, int players, int addresses) { left_next.why = why; left_next.players = players; left_next.seen = addresses; }
 /* hle_rb_core.c: a round trip measured; the fight over, with what the rollback says of it (skipped: since the game's start) */
 void perf_fight_rtt(double ms) {
     if (!fights_on || !in_fight || ms < 0) return;

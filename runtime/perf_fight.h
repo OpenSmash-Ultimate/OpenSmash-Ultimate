@@ -19,6 +19,10 @@ int perf_loading(void);   /* 1: a match is set up and its fight has not begun (0
 void perf_fight_keys(int (*key)(unsigned long long ui_chara, char *out, size_t cap));
 void perf_fight_flag(int fight, int online, unsigned stage_id);   /* (stage_id: ~0u not known) */
 void perf_fight_rtt(double ms);
+/* (hle_rb_core.c, a match's set-up) why rollback leaves the next fight to the game's own netcode ("" it does not, or no matter of
+ * netcode), its players and the addresses the other one could have. Never told: rollback is off in this game ("kernel": this Linux's
+ * kernel is too old for it, told once at the start). */
+void perf_fight_left(const char *why, int players, int addresses);
 void perf_fight_net(const PerfFightNet *n);
 void perf_fight_live(const PerfFightNet *n);   /* (the same while the fight runs, once a second: a copy in memory, nothing else) */
 /* gpu_vk.c, the drawing thread: a pipeline a draw needed that was not ready (listed: it was in the list). Only with perf_pipe_list told. */
