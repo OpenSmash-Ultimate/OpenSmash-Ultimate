@@ -87,6 +87,8 @@ def set_tested():
 def first_build(env=None):
     """How long the first build takes, for the log."""
     if mode(env):
+        if sys.platform.startswith("linux"):   # (measured: an i5-7400, everything from the first question to the last shader)
+            return "about 12 minutes on a PC with 4 cores, with the shaders"
         return "from a few minutes to an hour"
     if (env or os.environ).get("SSBU_OCC", "").strip() != "0" and not set_tested():
         return "one to a few hours, because this processor has no AVX2: OpenSmash's own fast compiler is not tested for it yet, so clang makes the whole game"

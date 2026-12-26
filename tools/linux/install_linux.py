@@ -783,10 +783,11 @@ def step_check_pc():
         held["dump"] = max(0, held["dump"] - sum(folder_gb(os.path.join(ROOT, "dump", d)) for d in ("shadercache", "aot")))
     free = shutil.disk_usage(ROOT).free / 2**30
     need = build_need_gb(held, os.path.isfile(venv_python()) and files_ready())
-    info(f"{free:,.1f} GB free here, {need:,.1f} GB still needed for the build")
+    gb = 2**30 / 1e9   # (shown as the guide and the release page count: 1 GB is 1,000,000,000 bytes)
+    info(f"{free * gb:,.1f} GB free here, {need * gb:,.1f} GB still needed for the build")
     if free < need:
-        raise Stop(f"Only {free:,.1f} GB are free in {ROOT}, and the build still needs {need:,.1f} GB there: free at least "
-                   f"{max(0.1, need - free):,.1f} GB more, or move OpenSmash to a disk with room.")
+        raise Stop(f"Only {free * gb:,.1f} GB are free in {ROOT}, and the build still needs {need * gb:,.1f} GB there: free at least "
+                   f"{max(0.1, (need - free) * gb):,.1f} GB more, or move OpenSmash to a disk with room.")
     libc = platform.libc_ver()
     if libc[0]:
         info(f"{libc[0]} {libc[1]}")
@@ -1330,6 +1331,22 @@ def files_ready():
                           cwd=ROOT, capture_output=True).returncode == 0
 
 
+def questions_text(a):
+    """What is about to be asked (what was given on the command line is not), before the first question."""
+    asked = [text for given, text in (
+        (a.keys, "the keys folder: the one with prod.keys and title.keys, for example ~/MyKeys"),
+        (a.firmware is not None, "the firmware folder: optional, Enter goes on without it"),
+        (a.game, "the game folder: your game's files with the 13.0.5 update, for example ~/MyGame"),
+        (a.online_name, "your online name: what other players see")) if not given]
+    if not asked:
+        return "Nothing to ask: all of it was given."
+    return "\n  ".join([("One question" if len(asked) == 1 else f"{len(asked)} questions") + ", then the rest goes on by itself:",
+                        *(f"  {n}. {text}" for n, text in enumerate(asked, 1)),
+                        *(["Type the folder's path and press Enter. In KDE you can also drag the folder from the file manager into this window."]
+                          if any("folder" in text for text in asked) else []),
+                        "Enter alone keeps what stands in [brackets]."])
+
+
 def step_files(a):
     step("[6/8] Your game files")
     if not (a.game or a.keys or a.firmware) and not a.dry_run and os.path.isfile(venv_python()) and files_ready():
@@ -1351,7 +1368,7 @@ def step_files(a):
         found["firmware"] = None
     interactive = sys.stdin.isatty() and not a.yes
     if interactive:
-        info("Press Enter to keep the folder in [brackets], or type another.")
+        info(questions_text(a))
     name_file = config_file("online_name.txt")
     default_name = a.online_name or read_text(name_file).strip() or f"Player{int.from_bytes(os.urandom(2), 'big') % 9000 + 1000}"
     if a.dry_run:
@@ -1516,13 +1533,14 @@ def step_shaders():
     PLAY shut until they are made. Stopped or failed: what is made is kept, and the game waits for the rest before its menu."""
     if not shaders_follow():
         return
-    print("\nThe shaders are made now, before the first start (Ctrl+C stops it; what is made is kept).", flush=True)
+    print("\nThe game is built. Its shaders are made now, about 5 minutes on a PC with 4 cores (Ctrl+C stops it; what is made is kept).",
+          flush=True)
     try:
         made = subprocess.call(["bash", os.path.join(ROOT, "launchers", "prepare-shaders.sh"), "--priority", "high"]) == 0
     except KeyboardInterrupt:   # (the set-up itself is done: this is no "stopped")
         made = False
-    if not made:
-        print("The shaders are not all made (see above). The next start of the game goes on with them.")
+    print("\nEverything is ready. Start OpenSmash from your applications menu." if made else
+          "\nThe game is built, but its shaders are not all made (see above). The next start of the game goes on with them, before its menu.")
 
 
 def main(argv=None):
@@ -1587,10 +1605,12 @@ def main(argv=None):
         files = step_files(a)
         step_launchers(a)
         built = step_build(a, files)
-        print()
-        print("Done. Start the game with ./play-ssbu.sh, or OpenSmash in your applications menu." if built else "Setup done.")
-        if built:
+        if not built:
+            print("\nSetup done.")
+        elif shaders_follow():
             step_shaders()
+        else:   # (the launcher makes the shaders itself, or OPENSMASH_SHADERS_AUTO=0)
+            print("\nThe game is built. Its shaders are made next, or at the first start, before the menu.")
         return 0
     except Stop as e:
         print(f"\nERROR: {e}")

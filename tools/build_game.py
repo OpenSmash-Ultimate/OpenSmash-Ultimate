@@ -2273,7 +2273,7 @@ def build(a):
     # (Discord's files: tools/online_files.py)
     online_files(log)
     if LINUX:
-        log(f"\nDone: {exe} is ready. Start the game with ./play-ssbu.sh, or OpenSmash in your applications menu.")
+        log(f"\nThe game's program is built: {exe}")   # (no "ready": the shaders come after it)
     elif MACOS:
         log(f"\nDone: {exe} is ready. Start the game with Play SSBU.command.")
     else:

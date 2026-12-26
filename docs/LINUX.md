@@ -63,7 +63,7 @@ launcher is a small server on your own computer (`tools/weblauncher/launcher.py`
 library only, reachable from this computer alone and only with the key it opens the page with).
 
 To start it, double-click **`OpenSmash Launcher`** in the OpenSmash folder. On KDE (SteamOS's and
-Bazzite's Desktop Mode) choose *Continue* when it asks. On GNOME, right-click it and choose *Allow
+Bazzite's Desktop Mode) choose *Launch* when it asks what to do with the file. On GNOME, right-click it and choose *Allow
 Launching*. You can also run `bash opensmash-launcher.sh`. It needs Python 3.10 or newer, which
 almost every distribution has. The first start adds **OpenSmash Launcher** to your applications menu.
 The window is a Chrome, Chromium, Brave or Edge app window if one is installed (from the distribution
@@ -176,7 +176,9 @@ the build needs, finds your game files, and builds the game. It needs:
 - **An x86-64 PC with AVX2** (recommended) **or at the least SSE4.2** (x86-64-v2: the game is built for it, and is
   expected to run slower; [the instruction set](BUILDING.md#the-instruction-set)), a Vulkan driver, and 8 GB of RAM or
   more (16 GB builds faster).
-- **About 20 GB of free space** (30 with *Save disk space* off), and an internet connection. Your game files stay where they are.
+- **15 GB of free space**, and an internet connection. The installer checks it and stops when there is less. Installed, OpenSmash
+  takes about 8.1 GB. Your game files are not in that: they stay where they are. It needs 32 GB free with *Save disk space* off,
+  and 22 GB when clang has to make the whole game. (1 GB is 1,000,000,000 bytes.)
 - **Your password for `sudo`**, to install packages. It knows the package managers of Ubuntu,
   Debian, Linux Mint, Fedora, Arch, Manjaro and openSUSE, and the families built on them. It first looks at what is
   there already (a compiler that works, each library with its headers), whatever package it came from, and installs
@@ -187,38 +189,44 @@ the build needs, finds your game files, and builds the game. It needs:
   (`prod.keys` and `title.keys`); and your firmware's `.nca` files. An emulator's own folders work
   as they are, with the game updated to 13.0.5 there.
 
-1. **Download OpenSmash.** On the [GitHub page](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate), click
-   **Code > Download ZIP**, then unpack it in your home folder, for example as `~/OpenSmash`.
+1. **Download OpenSmash.** There are two versions; take one:
+
+   - **The normal version**, to play: on the [GitHub page](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate), click
+     **Code > Download ZIP**, then unpack it in your home folder, for example as `~/OpenSmash`.
+   - **A test version**, only for testers (its name ends in `-rc.` and a number): **not** *Code > Download ZIP*, which gives
+     you the normal version. Open the test version's own page under
+     [Releases](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases), download **Source code (zip)** there, and unpack it
+     in a folder of its own, for example `~/OpenSmash-test`.
 2. **Open a terminal in that folder.** Open the folder in your file manager, right-click an empty
-   area, and choose **Open in Terminal**.
+   area, and choose **Open Terminal Here** (KDE) or **Open in Terminal** (GNOME).
 3. **Run the installer:**
 
    ```bash
    bash install-opensmash.sh
    ```
 
-4. **Answer its questions.** It asks for three folders, and fills in yuzu's, its forks' (Eden,
-   Citron, Sudachi, Suyu) or Ryujinx's own folders when it finds them, Flatpak installs included.
-   Press <kbd>Enter</kbd> to keep a folder in [brackets], or type another:
+4. **Answer its four questions.** They come in this order:
 
-   | Folder | What's in it | For example |
+   | Question | What to give | For example |
    | :--- | :--- | :--- |
-   | Keys | `prod.keys` and `title.keys` | `~/MyKeys` |
-   | Firmware | your firmware's `.nca` files | `~/MyFirmware` |
-   | Game | the game's files, with its 13.0.5 update and DLC | `~/MyDump` |
+   | 1. Keys folder | the folder with `prod.keys` and `title.keys` | `~/MyKeys` |
+   | 2. Firmware folder | optional: the folder with your firmware's `.nca` files; <kbd>Enter</kbd> goes on without it | `~/MyFirmware` |
+   | 3. Game folder | the folder with the game's files, with its 13.0.5 update and DLC | `~/MyGame` |
+   | 4. Online name | the name other players see | `Mario64` |
 
-   It checks each one and says what it found, then asks for the name other players see online. A
-   game that isn't version 13.0.5 is refused, with what to add.
-5. **Wait for the build.** The first one compiles the whole game: with the shaders, 5 to 30 minutes on
-   most PCs, longer on a slow one. (OpenSmash's own compiler makes most of it. When that one cannot
+   Type the folder's path and press <kbd>Enter</kbd>. In KDE you can also drag the folder from the file manager into the
+   terminal. It fills in yuzu's, its forks' (Eden, Citron, Sudachi, Suyu) or Ryujinx's own folders in [brackets] when it finds
+   them, Flatpak installs included: <kbd>Enter</kbd> alone keeps what stands there. It checks each folder and says what it
+   found. A game that isn't version 13.0.5 is refused, with what to add.
+5. **Wait for "Everything is ready."** The first time it compiles the whole game and then makes the shaders: about
+   12 minutes in all on a PC with 4 cores (measured on an i5-7400), longer on a slower one. (OpenSmash's own compiler makes most of it. When that one cannot
    run on your PC, the build says so and clang makes all of it, which takes one to a few hours; `SSBU_OCC=0` before the
    command asks for that.) Later ones redo only what changed. If it stops, run
    `bash install-opensmash.sh` again: it carries on where it stopped. Everything it says also
    goes to `install.log`. While it writes the game's code as C, then while it compiles it, a line
    now and then shows how far it has got and the time left. The time left appears once the first
    files are compiled. Most terminals also show it in the window's title.
-6. **Play:** run `./play-ssbu.sh` in the folder, or choose **OpenSmash** in your applications
-   menu.
+6. **Play:** choose **OpenSmash** in your applications menu, or run `./play-ssbu.sh` in the folder.
 
 The installer's steps:
 
@@ -231,7 +239,7 @@ The installer's steps:
 | 5. DXVK and vkd3d | Downloads DXVK 3.1.1, vkd3d 2.1 and their headers into `deps/linux-toolchain`, each checked against its SHA-256. |
 | 6. Your files | Asks for the three folders and the online name. |
 | 7. Launchers | Adds OpenSmash to the applications menu. |
-| 8. Build | Takes the program, fonts, data, DLC and fighters out of your files, then builds `build-linux/ssbu`. |
+| 8. Build | Takes the program, fonts, data, DLC and fighters out of your files, builds `build-linux/ssbu`, then makes the shaders. |
 
 Running it again later updates OpenSmash and builds again what the update changed. Its options:
 
@@ -285,7 +293,7 @@ The game's graphics programs (*shaders*) are made the first time each one is nee
 a new effect can show a moment late once. To make them all in advance, run
 `bash launchers/prepare-shaders.sh` from a terminal (on a Steam Deck: in Desktop Mode). It shows a
 progress bar with the time left, runs at low priority, and keeps the PC awake meanwhile. A first run
-takes 2 to 20 minutes on most PCs, longer on a slow one. You can stop it with Ctrl+C and
+takes about 5 minutes on a PC with 4 cores, longer on a slower one. You can stop it with Ctrl+C and
 start it again later; what is done stays done. It
 needs the game built first, and the game files where they were. It prepares the first step, the
 shader programs themselves.

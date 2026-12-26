@@ -5,7 +5,7 @@
 # GPU code are made too. That runs after every successful compile (--no-warm skips it), and a
 # Mesa/RADV, DXVK or other driver update draws the whole cache again by itself; --rewarm forces
 # that by hand.
-# Run it once after the build. It takes 2 to 20 minutes on most computers,
+# Run it once after the build. It takes about 5 minutes on a PC with 4 cores,
 # at low priority; stop it with Ctrl+C and run it again: what is done stays done.
 # Needs the game built (bash install-opensmash.sh) and the game files where they were.
 root="$(dirname "$(dirname "$(readlink -f "$0")")")"   # (the folder above this one)
