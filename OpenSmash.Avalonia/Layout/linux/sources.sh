@@ -1,7 +1,8 @@
 # The launcher's, for a folder whose installer is older than 0.5.6 (OldInstaller.cs): bash -c <this> opensmash <commit>, in that folder.
 # Such an installer does not know OPENSMASH_UPDATE_COMMIT and goes to the main branch: a test version's launcher got v0.6.3's files
 # and installer. Its own update step brings the folder to the commit here; tools/linux/install_linux.py comes last, so that a
-# stopped one is done again and never leaves a new installer beside older parts.
+# stopped one is done again and never leaves a new installer beside older parts. And for a set-up of a folder from before the
+# build kit, whose own container.sh stops before anything is brought up to date.
 echo "[1/8] Get the newest OpenSmash"
 for py in python3 python3.14 python3.13 python3.12 python3.11 python3.10 none; do
     command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null && break

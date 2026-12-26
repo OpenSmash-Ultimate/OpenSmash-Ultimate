@@ -54,13 +54,23 @@ public static class OldInstaller
         return project.Platform == DesktopPlatform.Linux || project.Platform == DesktopPlatform.MacOS && File.Exists(script) && TakesCommit(File.ReadAllText(script));
     }
 
-    /// <summary>(Linux) what brings the folder to commit before its own installer runs, when that one is too old to be told which
-    /// (Layout/linux/sources.sh); null where there is nothing to do.</summary>
-    public static Command? SourcesFirst(Project project, string commit)
+    /// <summary>(Linux) whether the folder's set-up is older than the build kit (0.6.4-rc.5). On a system that comes as an image (SteamOS,
+    /// Bazzite) its tools/linux/container.sh decides about a container before anything is brought up to date, and 0.6.3's stops there,
+    /// under a launcher, for want of a terminal: a folder of 0.6.3 whose game was never built could not be set up any more. By the
+    /// installer, which an update writes last.</summary>
+    public static bool BeforeKit(Project project)
+    {
+        string script = project.PathIn("tools", "linux", "install_linux.py");
+        return project.Platform == DesktopPlatform.Linux && File.Exists(script) && !File.ReadAllText(script).Contains("--check-kit", StringComparison.Ordinal);
+    }
+
+    /// <summary>(Linux) what brings the folder to commit before its own installer runs, when that one is too old to be told which, or,
+    /// for a set-up, BeforeKit (Layout/linux/sources.sh); null where there is nothing to do.</summary>
+    public static Command? SourcesFirst(Project project, string commit, bool setup = false)
     {
         string script = project.PathIn("tools", "linux", "install_linux.py");
         if (project.Platform != DesktopPlatform.Linux || !File.Exists(script) || Directory.Exists(project.PathIn(".git")) || File.Exists(project.PathIn(".git"))
-            || Updater.InstalledCommit(project.Root) is not { } have || have == commit || TakesCommit(File.ReadAllText(script))) return null;
+            || Updater.InstalledCommit(project.Root) is not { } have || have == commit || TakesCommit(File.ReadAllText(script)) && !(setup && BeforeKit(project))) return null;
         using var text = new StreamReader(typeof(OldInstaller).Assembly.GetManifestResourceStream("layout.linux.sources.sh")!);
         return new("/bin/bash", ["-c", text.ReadToEnd(), "opensmash", commit], project.Root);
     }

@@ -16,7 +16,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = (ROOT / "OpenSmash.Avalonia" / "Layout" / "linux" / "sources.sh").read_text(encoding="utf-8")
 OWN = "tools/linux/install_linux.py"
-OLD = {"the first one": "1ed8fa21", "of 25 October": "a533b1da", "of November": "df947945", "the last one": "b84c5791"}
+OLD = {"the first one": "1ed8fa21", "of 25 October": "a533b1da", "of November": "df947945", "the last one": "b84c5791",
+       "0.6.3, which knows it (a set-up: its container.sh would stop first)": "8bf99afd"}
 BEFORE, WANTED = "a" * 40, "c" * 40
 
 

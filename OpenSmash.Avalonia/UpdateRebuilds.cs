@@ -59,9 +59,9 @@ public sealed partial class MainWindow
         catch(Exception error){Updater.Log(p.Root,"the release's tag is not known: "+error.Message);return environment;}
     }
     /// <summary>(Linux and macOS) the commit this launcher's folder is brought to first: Updater.OwnSourcesAsync. Null too for a player who
-    /// switched the update off, and on the main channel.</summary>
+    /// switched the update off, and on the main channel. (Linux) also a final version's launcher, for a folder from before the build kit.</summary>
     async Task<string?> OwnSources(Project p,bool updates)=>
-        _backgroundActions&&updates&&OldInstaller.GoesToCommit(p)&&UpdateChannel(p)!="main"?await Updater.OwnSourcesAsync(p.Root):null;
+        _backgroundActions&&updates&&OldInstaller.GoesToCommit(p)&&UpdateChannel(p)!="main"?await Updater.OwnSourcesAsync(p.Root)??(OldInstaller.BeforeKit(p)?await Updater.NewestSourcesAsync(p.Root):null):null;
     bool CanBuildSharedLauncher()=>File.Exists(RequireProject().PathIn("OpenSmash.Avalonia","OpenSmash.csproj"))&&File.Exists(RequireProject().PathIn("tools","build_avalonia.py"));
     async Task<bool> DotnetSdkAvailable()
     {

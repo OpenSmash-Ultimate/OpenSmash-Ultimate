@@ -205,8 +205,10 @@ static class OddFilesChecks
             + "    write_atomic(os.path.join(ROOT, 'tools', 'source_version.txt'), (new + ' ' + date).encode())\n";
         using var listener = new System.Net.HttpListener(); var free = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); free.Start(); int port = ((System.Net.IPEndPoint)free.LocalEndpoint).Port; free.Stop();
         string at = $"http://127.0.0.1:{port}"; listener.Prefixes.Add(at + "/"); listener.Start();
-        _ = Task.Run(async () => { while (true) { try { var c = await listener.GetContextAsync(); bool own = c.Request.Url!.AbsolutePath.EndsWith("/v0.6.4-rc.2/" + OpenSmash.Core.Releases.ManifestName);
-            byte[] body = System.Text.Encoding.UTF8.GetBytes(own ? "{\"schema\":1,\"version\":\"0.6.4-rc.2\",\"commit\":\"" + mine + "\"}" : "{}"); c.Response.StatusCode = own ? 200 : 404; c.Response.OutputStream.Write(body); c.Response.Close(); } catch (Exception) { return; } } });
+        string release = "0.6.4-rc.2";   // (a final one is also what releases/latest names, on github.com's page; the API is at its limit)
+        _ = Task.Run(async () => { while (true) { try { var c = await listener.GetContextAsync(); string asked = c.Request.Url!.AbsolutePath; bool own = asked.EndsWith("/v" + release + "/" + OpenSmash.Core.Releases.ManifestName), final = !release.Contains('-');
+            byte[] body = System.Text.Encoding.UTF8.GetBytes(own ? "{\"schema\":1,\"version\":\"" + release + "\",\"commit\":\"" + mine + "\"}" : "{}"); c.Response.StatusCode = own ? 200 : final && asked.StartsWith("/repos/") ? 403 : final && asked.EndsWith("/releases/latest") ? 302 : 404;
+            if (c.Response.StatusCode == 302) c.Response.RedirectLocation = at + asked.Replace("/latest", "/tag/v" + release); c.Response.OutputStream.Write(body); c.Response.Close(); } catch (Exception) { return; } } });
         var before = new[] { "OPENSMASH_GITHUB_API", "OPENSMASH_GITHUB_WEB", "OPENSMASH_UPDATE", "OPENSMASH_UPDATE_CHANNEL" }.ToDictionary(v => v, Environment.GetEnvironmentVariable);
         var page = open();
         try
@@ -221,6 +223,17 @@ static class OddFilesChecks
             File.Delete(Path.Combine(root, "offline"));
             Build(); Check(File.ReadAllLines(said).SequenceEqual([mine + " " + mine]), "Resume: this launcher's own files are there before the set-up runs");
             Build(); Check(File.ReadAllLines(said).Length == 2 && File.ReadAllLines(said)[1] == mine + " " + mine, "and stay with the next one");
+
+            // a folder of 0.6.3 whose game was never built, on SteamOS or Bazzite: that set-up can be told the commit, but its container.sh
+            // stops before anything is brought up to date. A final version's launcher too.
+            File.WriteAllText(script, "if ! grep -q check-kit tools/linux/install_linux.py; then echo \"ERROR: the container is not made without asking you. Open a terminal and run:\"; exit 1; fi\necho \"$OPENSMASH_UPDATE_COMMIT $(cut -c1-40 tools/source_version.txt)\" >> said.txt\n");
+            foreach (string launcher in new[] { "0.6.4-rc.2", "0.6.4" })
+            {
+                release = launcher; OpenSmash.Core.Updater.TestCurrent = OpenSmash.Core.SemVer.Parse(launcher); File.Delete(said); File.WriteAllText(version, older + " 2026-12-18\n");
+                File.WriteAllText(python, "# --update-only: OPENSMASH_UPDATE_COMMIT\n" + installer.Replace("b'COMMIT')", "b'COMMIT --check-' b'kit')")); File.WriteAllText(Path.Combine(root, "offline"), "");
+                Build(); Check(!File.Exists(said) && File.ReadAllText(version).StartsWith(older), launcher + " in a folder of 0.6.3 never built: not set up as it is without its files"); File.Delete(Path.Combine(root, "offline"));
+                Build(); Check(File.Exists(said) && File.ReadAllLines(said).SequenceEqual([mine + " " + mine]), launcher + " in a folder of 0.6.3 never built: the release's files are there before the set-up that would stop"); Build(); Check(File.ReadAllLines(said).Length == 2, "and the next one goes on");
+            }
         }
         finally
         {

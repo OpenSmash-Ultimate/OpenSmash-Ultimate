@@ -179,8 +179,26 @@ namespace OpenSmash.Core
             catch (Exception e) when (e is System.Net.Http.HttpRequestException or IOException or OperationCanceledException)
             {
                 if (SameVersion(root)) return null;
-                throw new InvalidOperationException("This folder's files are an older version's, and GitHub did not answer. Check your internet connection, then press Resume.", e);
+                throw new InvalidOperationException(OlderFiles, e);
             }
+        }
+        const string OlderFiles = "This folder's files are an older version's, and GitHub did not answer. Check your internet connection, then press Resume.";
+
+        /// <summary>(0.6.4, Linux) the commit an older folder is brought to before its set-up runs, for a final version's launcher too: the
+        /// newest release's, as that set-up would take it itself, or this launcher's own where that one is older; null: nothing to
+        /// say. Throws when GitHub does not answer.</summary>
+        public static async Task<string> NewestSourcesAsync(string root)
+        {
+            string have = InstalledCommit(root);
+            if (Off || (Current.Major | Current.Minor | Current.Patch) == 0 || have == null || Directory.Exists(Path.Combine(root, ".git")) || File.Exists(Path.Combine(root, ".git"))) return null;
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                var r = await Releases.LatestAsync(Channel(root), limit.Token).ConfigureAwait(false);
+                if (r == null || Current > r.Version) r = await Releases.OwnAsync(limit.Token).ConfigureAwait(false);
+                return r == null || r.Commit == have ? null : r.Commit;
+            }
+            catch (Exception e) when (e is System.Net.Http.HttpRequestException or IOException or OperationCanceledException) { throw new InvalidOperationException(OlderFiles, e); }
         }
 
         static bool SameVersion(string root)

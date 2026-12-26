@@ -331,7 +331,7 @@ public sealed partial class MainWindow : Window
             if(await OwnSources(p,options.Updates) is {} commit)
             {
                 environment=new Dictionary<string,string>(environment){["OPENSMASH_UPDATE_COMMIT"]=commit};
-                if(OldInstaller.SourcesFirst(p,commit) is {} first)
+                if(OldInstaller.SourcesFirst(p,commit,setup:true) is {} first)
                     ready=await ProcessRunner.Run(first,Line,_installerCancel.Token,logPath:p.PathIn("build","logs","sources_first.log"),environment:environment,started:alone.Runs);
             }
             exit=ready!=0?ready:await ProcessRunner.Run(Commands.Install(p,options),Line,_installerCancel.Token,
