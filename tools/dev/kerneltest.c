@@ -486,6 +486,10 @@ static int always(void) { return 1; }
 static u32 alive_now(Cpu *c) { u32 a, w, s, n; u64 b[1]; kernel_rb_census(c->thread, &a, &w, &s, b, 0, &n); return a; }
 static int alive_is(void *n) { u32 a = 0; for (u32 i = 0; i < nthreads; i++) a += !ended[i] && threads[i]->started && threads[i]->host && i; return a == (u32)(uintptr_t)n; }
 static int leaving_is(void *n) { return kernel_rb_leaving() == (u32)(uintptr_t)n; }
+/* (a thread let go says so a moment before it is out of the lock, and only then is it out of the counts: they are read after it; one
+ * that does not get the processor for 100 ms goes later still, so their count is waited for) */
+static void let_go(void *const *states, int n) { kernel_rb_let_go(states, n); EnterCriticalSection(&klock); LeaveCriticalSection(&klock); }
+static void load(const void *state) { kernel_rb_load(state); kernel_rb_load_done(); }   /* (as every load of the game: until then signals wake nobody) */
 static void late_ends(Cpu *c) {
     enum { N = 12 };
     u32 t[N], gone[3], ev = new_event(c), base = alive_now(c);
@@ -506,18 +510,18 @@ static void late_ends(Cpu *c) {
     CHECK(!kernel_rb_never(before) && !kernel_rb_check(before) && !kernel_rb_left(before), "the state from before their ends can be loaded");
     void *after = kernel_rb_save();
     void *both[2] = {after, before};
-    kernel_rb_let_go(both, 2);
+    let_go(both, 2);
     CHECK(kernel_rb_leaving() == N, "a state kept has them alive: they stay (%u)", kernel_rb_leaving());
-    kernel_rb_load(before);
+    load(before);
     CHECK(!kernel_rb_leaving() && !thread_of(t[0])->exited && !objects[index_of(t[0])].signaled, "that state loaded: not ended");
-    kernel_rb_load(after);
+    load(after);
     CHECK(kernel_rb_leaving() == N && thread_of(t[0])->exited && objects[index_of(t[0])].signaled, "the later one: ended and parked");
-    kernel_rb_let_go(both, 1);
-    CHECK(!kernel_rb_leaving() && alive_now(c) == base, "no state has them alive: gone (%u, %u alive)", kernel_rb_leaving(), alive_now(c));
+    let_go(both, 1);
+    CHECK(until(leaving_is, (void *)0) && alive_now(c) == base, "no state has them alive: gone (%u, %u alive)", kernel_rb_leaving(), alive_now(c));
     for (int i = 0; i < N; i++) CHECK(WaitForSingleObject(thread_of(t[i])->host, 10000) == WAIT_OBJECT_0, "host thread %d ended", i);
     CHECK(kernel_rb_never(before) != NULL, "the state from before can never be loaded again");
     CHECK(kernel_rb_left(after) == N && !kernel_rb_check(after) && !kernel_rb_never(after), "the one from after can, without them (%u)", kernel_rb_left(after));
-    kernel_rb_load(after);
+    load(after);
     CHECK(!kernel_rb_leaving() && alive_now(c) == base, "loaded: nobody parked (%u)", kernel_rb_leaving());
     for (u32 i = 0; i < N; i++) CHECK(ended[thread_of(t[i])->place], "thread %u's place marked as ended", i);
     kernel_rb_free(before); kernel_rb_free(after);
@@ -541,12 +545,12 @@ static void late_both_ways(Cpu *c) {
     void *none = kernel_rb_save();
     waiting_thread(c, ev, &t);
     CHECK(!kernel_rb_check(none) && !kernel_rb_never(none), "it never ran: a state from before it can be loaded");
-    kernel_rb_load(none);
+    load(none);
     kernel_rb_leaving_said(now);
     CHECK(nthreads == n && !kernel_rb_late() && !kernel_rb_leaving() && kernel_rb_dropped() == drops + 1 && now[0] == was[0], "dropped, and no late end (%u threads, %u parked)", nthreads, kernel_rb_leaving());
     waiting_thread(c, ev, &t);
     void *waits = kernel_rb_save();
-    kernel_rb_load(waits);
+    load(waits);
     CHECK(kernel_rb_late() == 1 && !thread_of(t)->host, "a state in which it is put off: put off again");
     CHECK(kernel_rb_start_late() == 1 && !kernel_rb_late() && until(is_waiting, thread_of(t)), "started at a safe point, and it runs");
     void *runs = kernel_rb_save();
@@ -556,15 +560,15 @@ static void late_both_ways(Cpu *c) {
     CHECK((why = kernel_rb_check(none)) && strstr(why, "made since") && kernel_rb_never(none), "it has run: a state without it: %s", why ? why : "taken");
     CHECK((why = kernel_rb_check(waits)) && strstr(why, "started since") && kernel_rb_never(waits), "it has run: a state in which it had not: %s", why ? why : "taken");
     CHECK(!kernel_rb_check(runs) && !kernel_rb_never(runs) && !kernel_rb_check(over) && !kernel_rb_never(over), "the states since can be loaded");
-    kernel_rb_load(runs);
+    load(runs);
     CHECK(!kernel_rb_late() && !kernel_rb_leaving() && !thread_of(t)->exited && nthreads == n + 1 && kernel_rb_dropped() == drops + 2, "back to before its end, and the second one dropped (%u parked, %u threads)", kernel_rb_leaving(), nthreads);
-    kernel_rb_load(over);
+    load(over);
     CHECK(kernel_rb_leaving() == 1 && thread_of(t)->exited && nthreads == n + 1, "ended and parked again (%u)", kernel_rb_leaving());
     void *both[2] = {over, runs};
-    kernel_rb_let_go(both, 2);
+    let_go(both, 2);
     CHECK(kernel_rb_leaving() == 1, "a state has it alive: it stays");
-    kernel_rb_let_go(both, 1);
-    CHECK(!kernel_rb_leaving() && alive_now(c) == base && WaitForSingleObject(thread_of(t)->host, 10000) == WAIT_OBJECT_0, "gone (%u parked, %u alive)", kernel_rb_leaving(), alive_now(c));
+    let_go(both, 1);
+    CHECK(until(leaving_is, (void *)0) && alive_now(c) == base && WaitForSingleObject(thread_of(t)->host, 10000) == WAIT_OBJECT_0, "gone (%u parked, %u alive)", kernel_rb_leaving(), alive_now(c));
     kernel_rb_leaving_said(now);
     CHECK(now[0] == was[0] + 1 && now[1] == was[1] + 1, "one late end, put back once (%lld, %lld)", now[0] - was[0], now[1] - was[1]);
     kernel_rb_free(none); kernel_rb_free(waits); kernel_rb_free(runs); kernel_rb_free(over);
