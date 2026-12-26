@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
         WindowStartupLocation=WindowStartupLocation.CenterScreen;Content=Surface;
         InitializeWindowsChrome();MacMenu.ForWindow(this,()=>{if(!Surface.IsInstaller&&!Surface.HasPrompt&&!Surface.StartingGame&&!Surface.GameRunning)Surface.Navigate("settings");},MinimizeWindow);
         Surface.ShadersPending=()=>_project?.IsBuilt==true&&(ShadersByHand||Shaders() is {Now:ShaderGate.Phase.Failed});
+        Surface.RendererChanged+=ShadersOfAnotherRenderer;
         if(enableBackgroundActions)WatchShaders();   // (MainWindow.ShaderGate.cs)
         if(enableBackgroundActions)Surface.ActionRequested+=async id=>await Action(id);
         Surface.DragRequested+=e=>

@@ -26,6 +26,23 @@ static class ShaderGateDesktopChecks
         put(state='ready',done=100,total=100);sys.exit(0)
         """;
 
+    // one that knows two renderers: Direct3D 11's shaders take "hours" (until shader-release), the other's are made at once
+    const string ByRenderer="""
+        import json,pathlib,sys,time
+        root=pathlib.Path('.');cache=root/'dump'/'shadercache';file=cache/'prepared.json'
+        ini=[p for p in (root/'config'/'display.ini',root/'display.ini') if p.exists()]
+        draws='direct3d11' if ini and 'renderer = direct3d11' in ini[0].read_text(encoding='utf-8') else 'vulkan'
+        def put(**k):
+            new=cache/'prepared.new';new.write_text(json.dumps(dict(k,draws=draws)).ljust(1024));new.replace(file)
+        now=json.loads(file.read_text()) if file.exists() else {}
+        if '--state' in sys.argv:
+            print(json.dumps(now if now.get('draws')==draws and now['state']=='ready' else {'state':'needed'}));sys.exit(0)
+        with (root/'shader-runs.txt').open('a') as f:f.write(draws+'\n')
+        put(state='running',done=1,total=100,left_s=9000,what='direct3d11')
+        while draws=='direct3d11' and not (root/'shader-release').exists():time.sleep(.05)
+        put(state='ready',done=100,total=100);sys.exit(0)
+        """;
+
     public static void Run(MainWindow window,Project project,Action<bool,string> check,Action<string> capture)
     {
         void Is(bool good,string what)=>check(good,"shaders before Play: "+what);
@@ -107,8 +124,34 @@ static class ShaderGateDesktopChecks
             }
             finally{if(modsBefore!=null)File.WriteAllText(mods,modsBefore);else File.Delete(mods);if(File.Exists(asks))File.Delete(asks);}
 
+            // Direct3D 11 (Linux: DXVK) takes hours: asked before, and going back ends it and opens Play
+            string display=project.ConfigFile("display.ini"),drawsWith=surface.GetSetting("renderer");string? displayWas=File.Exists(display)?File.ReadAllText(display):null;
+            bool Set(string value)=>OpenSmash.Core.IniFile.Value(display,null,"renderer",last:true)==value;
+            string[] Ran()=>File.ReadAllLines(runs);
+            void Chooses(string value){surface.ChangeSetting("renderer",value);}
+            File.Delete(release);File.WriteAllText(tool,ByRenderer);File.Delete(runs);Chooses("auto");NewGate();
+            Until(()=>Gate().Open,"Auto's shaders are made");Is(!surface.HasPrompt&&Ran().SequenceEqual(["vulkan"]),"Auto asks nothing");
+            Chooses("direct3d11");Is(surface.HasPrompt&&Set("auto")&&surface.GetSetting("renderer")=="auto","Direct3D 11 is asked about before anything is changed");
+            capture("launcher-renderer-hours");
+            surface.Activate("modal:no");UiLocale.Select("de");Chooses("direct3d11");capture("launcher-renderer-hours-de");UiLocale.Select(language);
+            surface.Activate("modal:no");Quiet2();Is(Set("auto")&&Gate().Open&&Ran().Length==1,"Cancel: nothing is changed, Play is open");
+            Chooses("direct3d11");surface.Activate("modal:yes");Is(Set("direct3d11")&&!surface.HasPrompt,"Change: it is set");
+            Until(()=>!Gate().Open&&Ran().Length==2&&Gate().LeftS>=9000,"its preparation runs, for hours, Play shut");
+            Quiet2();Is(!surface.HasPrompt,"and what was asked is not said again");
+            Chooses("auto");Is(Set("auto")&&!surface.HasPrompt,"back to Auto without a question");
+            Until(()=>Gate().Open,"Play is open again");Is(Field(window,"_shaderCancel")==null&&Ran().SequenceEqual(["vulkan","direct3d11","vulkan"]),"the long preparation was ended ("+string.Join(" ",Ran())+")");
+            void Game(string value){foreach(string key in new[]{"renderer","renderer_menu"})OpenSmash.Core.IniFile.Set(display,null,key,value,every:true);Call("AskShaders");}   // (as the game's menu writes it; asked after every game)
+            Game("direct3d11");Until(()=>surface.HasPrompt&&!Gate().Open,"chosen in the game's menu: said, with the way back");capture("launcher-renderer-changed");
+            surface.Activate("modal:yes");Is(Set("auto"),"Back to Auto");Until(()=>Gate().Open,"and Play is open again");
+            Game("direct3d11");Until(()=>surface.HasPrompt,"once more");surface.Activate("modal:no");Quiet2();Is(Set("direct3d11")&&!Gate().Open&&!surface.HasPrompt,"OK: it goes on");
+            File.WriteAllText(release,"");Until(()=>Gate().Open,"to its end, and Play opens");
+            Chooses("auto");Until(()=>Gate().Open&&Ran()[^1]=="vulkan","Auto again");
+            void Quiet2(){var end=DateTime.UtcNow.AddSeconds(1);Until(()=>DateTime.UtcNow>end,"a moment passes");}
+            Chooses(drawsWith=="direct3d11"?"auto":drawsWith);if(displayWas!=null)File.WriteAllText(display,displayWas);
+            if(File.Exists(file))File.Delete(file);File.WriteAllText(tool,Tool);
+
             background.SetValue(window,true);
-            NewGate();Is(Gate().Now==ShaderGate.Phase.Asking&&Starts(),"started at once, before the first answer: waited for, and all is ready");
+            File.WriteAllText(file,"{\"state\":\"ready\"}");NewGate();Is(Gate().Now==ShaderGate.Phase.Asking&&Starts(),"started at once, before the first answer: waited for, and all is ready");
             // a disk so full that not even the failure can be written
             NewGate();File.Delete(file);File.WriteAllText(full,"");
             Is(!Starts(),"needed: no start");

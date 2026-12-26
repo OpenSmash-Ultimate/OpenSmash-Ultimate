@@ -2727,6 +2727,11 @@
     "OpenSmash {0} is no longer published. Download the current version from GitHub.": "OpenSmash {0} 已不再提供。请从 GitHub 下载当前版本。",
     "The release does not say how to check its files. Nothing was installed.": "此版本没有用于校验文件的校验和。未安装任何内容。",
     "This is OpenSmash {0}, a test version. OpenSmash is already in {1}.\n\nYes: update that OpenSmash to the test version. Its save, settings and mods stay.\nNo: leave it as it is and make a new install in another folder.": "这是 OpenSmash {0} 测试版。OpenSmash 已在 {1} 中。\n\n是：将该 OpenSmash 更新为测试版。存档、设置和模组会保留。\n否：保持不变，并在另一个文件夹中全新安装。",
-    "The test version could not be put in {0}: {1}\n\nClose OpenSmash there and try again. Nothing was changed.": "无法将测试版放入 {0}：{1}\n\n请关闭那里的 OpenSmash 后重试。未做任何更改。"
+    "The test version could not be put in {0}: {1}\n\nClose OpenSmash there and try again. Nothing was changed.": "无法将测试版放入 {0}：{1}\n\n请关闭那里的 OpenSmash 后重试。未做任何更改。",
+    "Change the renderer?": "要更改渲染器吗？",
+    "The first time, preparing the shaders of {0} can take hours, and Play stays closed until they are done.": "首次准备 {0} 的着色器可能需要数小时，完成之前无法开始游戏。",
+    "Change": "更改",
+    "The renderer was changed": "渲染器已更改",
+    "Back to Auto": "恢复为自动"
   }
 }

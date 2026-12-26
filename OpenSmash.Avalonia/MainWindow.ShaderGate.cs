@@ -15,6 +15,9 @@ public sealed partial class MainWindow
     Task? _gateAsk;
     int _gateLater;           // (seconds until it is asked again; 0: not waited for)
     bool _gateBusy,_gateBuild,_gateLooks;   // (_gateBuild: something was built, or the mods changed, since it was asked. _gateLooks: what runs changes no mod)
+    bool _gateAnew;           // (another renderer was chosen: asked again as soon as nothing runs)
+    string? _drawnBy;         // (the renderer the last answer was for)
+    bool _hoursSaid;          // (the game's own menu chose Direct3D 11: said once its preparation has begun)
     DispatcherTimer? _gateTimer;
     static bool ShadersByHand=>Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO")=="0";
 
@@ -42,6 +45,8 @@ public sealed partial class MainWindow
         bool busy=Surface.OperationRunning||Surface.ModsRunning||Surface.GameRunning,over=_gateBusy&&!busy;
         if(!(_gateLooks&&Surface.OperationRunning&&!Surface.ModsRunning&&!Surface.GameRunning))_gateBusy=busy;   // (one that only looks at the mods ends nothing to ask about)
         if(Surface.OperationRunning&&!_gateLooks||Surface.ModsRunning)_gateBuild=true;
+        if(_gateAnew&&!busy&&_shaderCancel==null&&_gateAsk is not {IsCompleted:false}){_gateAnew=_gateBuild=false;gate.Built();_=AskShaders();return;}
+        if(_hoursSaid&&gate.Now==ShaderGate.Phase.Preparing&&!busy&&IsVisible&&!Surface.HasPrompt){_hoursSaid=false;SayHours();}
         if(_gateBuild&&!busy&&_gateAsk is not {IsCompleted:false}){_gateBuild=false;gate.Built();_=AskShaders();return;}   // (an answer still on its way is from before the change)
         if(over&&gate.Now==ShaderGate.Phase.Ready){_=AskShaders();return;}   // (an update or a build may have brought new ones, a game may have changed the renderer)
         if(_gateLater>0){if(--_gateLater==0)_=AskShaders();return;}
@@ -59,11 +64,32 @@ public sealed partial class MainWindow
         return _gateAsk=Ask();
         async Task Ask()
         {
-            _gateLater=0;
+            _gateLater=0;string draws=RendererSet();
             var state=await ShaderAnswer(_project!);
-            if(!_closed&&gate==_gate&&_shaderCancel==null)GateDo(gate.Answered(state,DateTime.UtcNow));
+            if(_closed||gate!=_gate||_shaderCancel!=null||_gateAnew)return;   // (_gateAnew: the answer is for the renderer of before)
+            GateDo(gate.Answered(state,DateTime.UtcNow));
+            _hoursSaid=draws=="direct3d11"&&_drawnBy is { } before&&before!=draws&&gate.Now==ShaderGate.Phase.Preparing&&!ShaderGate.Off;_drawnBy=draws;
         }
     }
+
+    /// <summary>the renderer in display.ini, which the game's own menu writes too</summary>
+    string RendererSet()
+    {
+        string display=_project!.ConfigFile("display.ini");string? Of(string key)=>IniFile.Value(display,null,key,last:true);
+        return OpenSmash.Launcher.SettingDefaults.RendererShown(Of("renderer")??"",Of("renderer_menu"));
+    }
+
+    /// <summary>another renderer was chosen in the settings: what is being prepared may be for the one before, for hours, with Play shut.
+    /// Ended, and asked what this one needs: nothing, and Play is open again. What was made is kept</summary>
+    void ShadersOfAnotherRenderer()
+    {
+        if(Shaders()==null||RendererSet()==_drawnBy)return;
+        _drawnBy=RendererSet();_hoursSaid=false;_gateAnew=true;_shaderCancel?.Cancel();
+    }
+
+    /// <summary>chosen in the game's own menu, where nothing asks: said here, with the way back</summary>
+    void SayHours()=>Surface.Confirm("The renderer was changed",OpenSmash.Launcher.UiLocale.Format(Visuals.ClassicSurface.RendererTakesHours,Visuals.ClassicSurface.OwnShadersOf),
+        ()=>Surface.ChangeSetting("renderer","auto"),"Back to Auto","OK");
 
     bool _olderShaderTool;   // (said once in the log)
     async Task<ShaderState?> ShaderAnswer(Project p)
@@ -161,8 +187,8 @@ public sealed partial class MainWindow
     async Task<bool> ShadersLetPlay()
     {
         if(!_backgroundActions||Shaders() is not { } gate||OpenSmash.Core.ShaderGate.Off)return true;
-        bool changed=_gateBuild;   // (mods changed just before)
-        if(changed){if(_gateAsk is {IsCompleted:false} old)await old;_gateBuild=false;gate.Built();}
+        bool changed=_gateBuild||_gateAnew;   // (mods or the renderer changed just before)
+        if(changed){if(_gateAsk is {IsCompleted:false} old)await old;_gateBuild=false;if(_shaderCancel==null)_gateAnew=false;gate.Built();}
         if(gate.Anyway)return true;
         if(!gate.Open&&gate.Now!=OpenSmash.Core.ShaderGate.Phase.Asking&&!(changed&&gate.Now==OpenSmash.Core.ShaderGate.Phase.Failed))return false;   // (Asking: the first answer is waited for, below; --play comes here before it)
         await AskShaders();

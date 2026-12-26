@@ -2069,6 +2069,11 @@
     "OpenSmash {0} is no longer published. Download the current version from GitHub.": "OpenSmash {0} wird nicht mehr angeboten. Lade die aktuelle Version von GitHub herunter.",
     "The release does not say how to check its files. Nothing was installed.": "Für die Dateien dieser Version fehlt die Prüfsumme. Es wurde nichts installiert.",
     "This is OpenSmash {0}, a test version. OpenSmash is already in {1}.\n\nYes: update that OpenSmash to the test version. Its save, settings and mods stay.\nNo: leave it as it is and make a new install in another folder.": "Dies ist OpenSmash {0}, eine Testversion. OpenSmash ist bereits in {1}.\n\nJa: Dieses OpenSmash auf die Testversion aktualisieren. Spielstand, Einstellungen und Mods bleiben erhalten.\nNein: Es so lassen und in einem anderen Ordner neu installieren.",
-    "The test version could not be put in {0}: {1}\n\nClose OpenSmash there and try again. Nothing was changed.": "Die Testversion konnte nicht in {0} abgelegt werden: {1}\n\nSchließe OpenSmash dort und versuche es erneut. Es wurde nichts geändert."
+    "The test version could not be put in {0}: {1}\n\nClose OpenSmash there and try again. Nothing was changed.": "Die Testversion konnte nicht in {0} abgelegt werden: {1}\n\nSchließe OpenSmash dort und versuche es erneut. Es wurde nichts geändert.",
+    "Change the renderer?": "Renderer wechseln?",
+    "The first time, preparing the shaders of {0} can take hours, and Play stays closed until they are done.": "Beim ersten Mal kann die Vorbereitung der Shader für {0} Stunden dauern, und bis sie fertig ist, kannst du nicht spielen.",
+    "Change": "Wechseln",
+    "The renderer was changed": "Der Renderer wurde gewechselt",
+    "Back to Auto": "Zurück zu Automatisch"
   }
 }

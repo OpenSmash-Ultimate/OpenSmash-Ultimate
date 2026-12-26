@@ -135,6 +135,8 @@ void InitializeSettings() {
         public Func<bool> ShadersPending {get;set;}=()=>false;
         /// <summary>(v0.5.0) the server region was saved here</summary>
         public event Action RegionChangedRequested;
+        /// <summary>another renderer was saved here: its shaders are other ones (MainWindow.ShaderGate.cs)</summary>
+        public event Action RendererChanged;
         /// <summary>(v0.5.0) the regions were measured: the row shows the pick ("Closest (Europe)")</summary>
         public void RegionMeasured() { _fileAnswers = null; InvalidateVisual(); }
         // (the Online rows a lobby choice does not use are not shown at all - OpenSmash.Core.OnlineSettings.Listed: the official
@@ -444,7 +446,7 @@ void InitializeSettings() {
             if (_changedSettings.Contains("telemetry")) OpenSmash.Core.PerfReport.SetEnabled(Project.Root, _iniValues.GetValueOrDefault("telemetry", "on") != "off");
             if (_changedSettings.Contains("complete_save")) OpenSmash.Core.CompleteSave.SetSetting(Project.Root, _iniValues.GetValueOrDefault("complete_save", "on") != "off");
             if (_changedSettings.Contains("unlock_fighters")) OpenSmash.Core.CompleteSave.SetUnlockSetting(Project.Root, _iniValues.GetValueOrDefault("unlock_fighters", "on") != "off");
-            bool regionChanged = _changedSettings.Contains("region");
+            bool regionChanged = _changedSettings.Contains("region"), rendererChanged = _changedSettings.Contains("renderer");
             if (regionChanged) OpenSmash.Core.ServerRegion.SetSetting(Project.Root, _iniValues.GetValueOrDefault("region", OpenSmash.Core.ServerRegion.Auto));
             string launcherIni = Project.ConfigFile("launcher.ini");
             // (the room's rows: config/yuzu_client.json once all three are valid - YuzuRoomSettings.Save; until then kept here,
@@ -459,6 +461,7 @@ void InitializeSettings() {
             _changedSettings.Clear();   // (written: the game's later changes stay)
             _settingsStamp = SettingsFilesStamp();   // (what was just written is what the page shows)
             if (roomPending) _changedSettings.UnionWith(RoomFileKeys);
+            if (rendererChanged) RendererChanged?.Invoke();
             if (regionChanged) RegionChangedRequested?.Invoke();   // (MainWindow.Discord.cs: measured when Auto, the lobby asked again)
             if (serverChanged && !serverReady) _changedSettings.UnionWith(["lobby", "code", "server"]);
             // (only when changed here: a stale copy once hid the lobby the game's menu had picked)

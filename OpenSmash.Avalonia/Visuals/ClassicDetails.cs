@@ -155,6 +155,17 @@ public sealed partial class ClassicSurface
         _iniValues.Clear();foreach(var (key,value) in before)_iniValues[key]=value;
         _changedSettings.Clear();_changedSettings.UnionWith(were);ReadSettingsAgain();
     }
+    // Direct3D 11 (on Linux: DXVK) has shaders of its own, and Play stays shut until they are made: asked before anything is changed.
+    internal const string RendererQuestion="Change the renderer?",RendererTakesHours="The first time, preparing the shaders of {0} can take hours, and Play stays closed until they are done.";
+    internal static string OwnShadersOf=>RowsOf==DesktopPlatform.Linux?"DXVK":"Direct3D 11";
+    bool _rendererAgreed;
+    bool AsksForRenderer(string key,string value)
+    {
+        if(key!="renderer"||value!="direct3d11"||_rendererAgreed||GetSetting(key)==value||OpenSmash.Core.ShaderGate.Off||ShaderGate()==null)return false;
+        _openDropdownKey=null;
+        Confirm(RendererQuestion,UiLocale.Format(RendererTakesHours,OwnShadersOf),()=>{_rendererAgreed=true;try{ChangeSetting(key,value);}finally{_rendererAgreed=false;}},"Change");
+        InvalidateVisual();return true;
+    }
     public void ChangeSetting(string key,string value)
     {
         if(IsArenaRow(key)){ArenaRowSet(key,value);_openDropdownKey=null;return;}   // (SSBU Arena's own: ArenaSettingsArtwork.cs)
@@ -184,6 +195,7 @@ public sealed partial class ClassicSurface
             InvalidateVisual();return;
         }
         if(GameRunning) { Alert("Close the game","Close the game before changing its settings.");return; }
+        if(AsksForRenderer(key,value))return;
         // (written at once and only on a choice here: closing after a game keeps the game's own language choice)
         if(key=="ui_language")
         {

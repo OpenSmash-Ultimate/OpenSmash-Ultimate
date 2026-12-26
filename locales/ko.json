@@ -2068,6 +2068,11 @@
     "OpenSmash {0} is no longer published. Download the current version from GitHub.": "OpenSmash {0} 버전은 더 이상 제공되지 않습니다. GitHub에서 현재 버전을 다운로드하세요.",
     "The release does not say how to check its files. Nothing was installed.": "이 버전의 파일을 확인할 체크섬이 없습니다. 아무것도 설치되지 않았습니다.",
     "This is OpenSmash {0}, a test version. OpenSmash is already in {1}.\n\nYes: update that OpenSmash to the test version. Its save, settings and mods stay.\nNo: leave it as it is and make a new install in another folder.": "테스트 버전인 OpenSmash {0}입니다. OpenSmash가 이미 {1}에 있습니다.\n\n예: 해당 OpenSmash를 테스트 버전으로 업데이트합니다. 세이브, 설정, 모드는 유지됩니다.\n아니요: 그대로 두고 다른 폴더에 새로 설치합니다.",
-    "The test version could not be put in {0}: {1}\n\nClose OpenSmash there and try again. Nothing was changed.": "테스트 버전을 {0}에 넣을 수 없습니다: {1}\n\n해당 OpenSmash를 닫고 다시 시도하세요. 변경된 내용은 없습니다."
+    "The test version could not be put in {0}: {1}\n\nClose OpenSmash there and try again. Nothing was changed.": "테스트 버전을 {0}에 넣을 수 없습니다: {1}\n\n해당 OpenSmash를 닫고 다시 시도하세요. 변경된 내용은 없습니다.",
+    "Change the renderer?": "렌더러를 변경할까요?",
+    "The first time, preparing the shaders of {0} can take hours, and Play stays closed until they are done.": "처음에는 {0} 셰이더를 준비하는 데 몇 시간이 걸릴 수 있으며, 끝날 때까지 플레이할 수 없습니다.",
+    "Change": "변경",
+    "The renderer was changed": "렌더러가 변경되었습니다",
+    "Back to Auto": "자동으로 되돌리기"
   }
 }

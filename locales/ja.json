@@ -2068,6 +2068,11 @@
     "OpenSmash {0} is no longer published. Download the current version from GitHub.": "OpenSmash {0}は公開が終了しました。GitHubから現在のバージョンをダウンロードしてください。",
     "The release does not say how to check its files. Nothing was installed.": "このバージョンのファイルを確認するためのチェックサムがありません。何もインストールされていません。",
     "This is OpenSmash {0}, a test version. OpenSmash is already in {1}.\n\nYes: update that OpenSmash to the test version. Its save, settings and mods stay.\nNo: leave it as it is and make a new install in another folder.": "これはテスト版のOpenSmash {0}です。OpenSmashはすでに{1}にあります。\n\nはい：そのOpenSmashをテスト版に更新します。セーブデータ、設定、MODはそのまま残ります。\nいいえ：そのままにして、別のフォルダーに新しくインストールします。",
-    "The test version could not be put in {0}: {1}\n\nClose OpenSmash there and try again. Nothing was changed.": "テスト版を{0}に置けませんでした：{1}\n\nそのフォルダーのOpenSmashを閉じて、もう一度お試しください。何も変更されていません。"
+    "The test version could not be put in {0}: {1}\n\nClose OpenSmash there and try again. Nothing was changed.": "テスト版を{0}に置けませんでした：{1}\n\nそのフォルダーのOpenSmashを閉じて、もう一度お試しください。何も変更されていません。",
+    "Change the renderer?": "レンダラーを変更しますか？",
+    "The first time, preparing the shaders of {0} can take hours, and Play stays closed until they are done.": "初回は {0} のシェーダーの準備に数時間かかることがあり、完了するまでプレイできません。",
+    "Change": "変更",
+    "The renderer was changed": "レンダラーが変更されました",
+    "Back to Auto": "自動に戻す"
   }
 }
