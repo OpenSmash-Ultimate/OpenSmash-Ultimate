@@ -34,7 +34,7 @@ static class SetupReportChecks
         SetupReport.UseLimiter(new SetupReport.Limiter(null,100));   // (more than a run's 3 here; the limits are tests/core's)
         try
         {
-            Check(LauncherCrash.Expected(new HttpRequestException("x"))&&LauncherCrash.Expected(new AggregateException(new OperationCanceledException()))&&!LauncherCrash.Expected(new NullReferenceException()),
+            Check(LauncherCrash.Expected(new HttpRequestException("x"))&&LauncherCrash.Expected(new System.Runtime.InteropServices.COMException("x",unchecked((int)0x80004004)))&&!LauncherCrash.Expected(new System.Runtime.InteropServices.COMException("x",unchecked((int)0x80004005)))&&LauncherCrash.Expected(new AggregateException(new OperationCanceledException()))&&!LauncherCrash.Expected(new NullReferenceException()),
                   "launcher crash: a lost connection or a cancel is not reported, the rest is");
             var window=new MainWindow(["--project",repo],repo,enableBackgroundActions:false);
             var surface=window.Surface;var flags=BindingFlags.Instance|BindingFlags.NonPublic;

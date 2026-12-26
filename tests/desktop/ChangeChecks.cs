@@ -7,8 +7,18 @@ using OpenSmash.Core;
 static class ChangeChecks
 {
     static void Check(bool ok,string message){if(!ok)throw new Exception(message);Console.WriteLine("PASS "+message);}
+    // (windows by number: 1 the game's, 2 and 3 other programs')
+    static void Front()
+    {
+        var there=new HashSet<IntPtr>{1,2,3};FrontWatch Watch(){there.UnionWith([1,2,3]);return new(there.Contains);}
+        var w=Watch();w.Look(1);there.Remove(1);Check(!w.Look(2)&&!w.Look(2),"front: a window that only lay under the game may be covered by the launcher");
+        w=Watch();w.Look(1);Check(w.Look(2)&&w.Look(2),"front: a window the player went to during the game is left in front");there.Remove(1);Check(w.Look(2),"front: also once the game is over");
+        w=Watch();w.Look(1);w.Look(2);there.Remove(2);Check(!w.Look(1),"front: back in the game after the other window closed");there.Remove(1);Check(!w.Look(3),"front: and the launcher may come to the front after it");
+        w=Watch();w.Look(1);there.Remove(1);w.Look(0);Check(!w.Look(2),"front: a moment with no window in front is none the player chose");
+    }
     public static void Tracker(string root)
     {
+        Front();
         string fixture=Path.Combine(root,"change-tracker");Directory.CreateDirectory(Path.Combine(fixture,"runtime"));Directory.CreateDirectory(Path.Combine(fixture,"tools"));File.WriteAllText(Path.Combine(fixture,"tools","os_mods.py"),"");
         var project=new Project(fixture,Project.CurrentPlatform);var changes=new ModChanges(project);
         string mods=project.PathIn("mods");Directory.CreateDirectory(Path.Combine(mods,"existing"));
@@ -26,7 +36,11 @@ static class ChangeChecks
         string first=project.PathIn("first-indexed");Directory.CreateDirectory(Path.Combine(first,"runtime"));Directory.CreateDirectory(Path.Combine(first,"tools"));File.WriteAllText(Path.Combine(first,"tools","os_mods.py"),"");Directory.CreateDirectory(Path.Combine(first,"mods","old"));Directory.CreateDirectory(Path.Combine(first,"mods","dropped"));File.WriteAllText(Path.Combine(first,"mods","mods.json"),"{\"mods\":{\"old\":{}}}");
         Check(new ModChanges(new Project(first,Project.CurrentPlatform)).Scan().SequenceEqual(["dropped"]),"first shared-launcher scan detects additions absent from existing index");
     }
-    static Task Invoke(MainWindow window,string method,params object[] arguments)=>(Task)typeof(MainWindow).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,arguments)!;
+    static Task Invoke(MainWindow window,string method,params object[] arguments)
+    {   // (what is not given stays as the method has it)
+        var m=typeof(MainWindow).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic)!;
+        return (Task)m.Invoke(window,[..arguments,..m.GetParameters().Skip(arguments.Length).Select(p=>p.DefaultValue)])!;
+    }
     static void PumpUntil(Func<bool> done)
     {
         var deadline=DateTime.UtcNow.AddSeconds(20);
@@ -58,7 +72,7 @@ else:
         void Status(string build="",string refresh="",string vanilla="")=>File.WriteAllText(p.PathIn("status.json"),JsonSerializer.Serialize(new {mods=Array.Empty<object>(),needs_build=build,needs_refresh=refresh,needs_build_vanilla=vanilla}));
         File.WriteAllText(p.PathIn("retain-status"),"");
         Status(refresh:"newly imported plugin");
-        Finish(Invoke(window,"ModCommand","enable",new[]{"imported"},true));
+        Finish(Invoke(window,"ModCommand","enable",new[]{"imported"},true,null!));
         Status(refresh:"newly imported plugin");
         Finish(Invoke(window,"CheckExternalChanges",false,false));
         Check(!surface.HasPrompt,"launcher import does not immediately show an update warning");
@@ -74,7 +88,7 @@ else:
         var racing=Invoke(window,"CheckExternalChanges",false,false);
         PumpUntil(()=>File.Exists(p.PathIn("status-started")));
         File.WriteAllText(p.PathIn("retain-status"),"");
-        var importing=Invoke(window,"ModCommand","enable",new[]{"linked-import"},true);
+        var importing=Invoke(window,"ModCommand","enable",new[]{"linked-import"},true,null!);
         File.Delete(p.PathIn("hold-status"));
         PumpUntil(()=>racing.IsCompleted||surface.HasPrompt);
         Check(!surface.HasPrompt,"an in-flight pre-import status check cannot show an update prompt");
@@ -97,6 +111,7 @@ else:
         calls=File.ReadAllLines(p.PathIn("calls.txt"));Check(calls.Contains("refresh")&&!calls.Contains("build"),"DLL-only change refreshes plugins without rebuilding game");
         Status(refresh:"plugin DLL stale");check=Invoke(window,"CheckExternalChanges",false,true);PumpUntil(()=>surface.HasPrompt||check.IsCompleted);surface.Activate("plugin_prompt:cancel");Finish(check);
         check=Invoke(window,"CheckExternalChanges",false,false);Finish(check);Check(!surface.HasPrompt,"cancelled prompt is not repeated on every focus event");
+        Finish(Invoke(window,"Action","mods:refresh"));Check(!surface.HasPrompt,"nor with every visit to Mods");
         var playCheck=(Task<bool>)typeof(MainWindow).GetMethod("PrepareExternalChanges",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,[true,false])!;
         PumpUntil(()=>surface.HasPrompt||playCheck.IsCompleted);Check(surface.HasPrompt,"Play rechecks a dismissed stale-plugin warning");surface.Activate("plugin_prompt:play");Finish(playCheck);Check(playCheck.Result,"Play anyway preserves original bypass choice");
         surface.SetLaunchMode("vanilla");Status("mod plugin needs linking");

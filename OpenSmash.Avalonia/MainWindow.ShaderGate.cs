@@ -98,7 +98,7 @@ public sealed partial class MainWindow
     async Task CompileShaders(string priority)
     {
         if(_shaderCancel!=null||_closed)return;
-        if(_project?.IsBuilt!=true){Surface.Alert("BUILD THE GAME FIRST","Finish installing the game before compiling shaders.");return;}
+        if(_project?.IsBuilt!=true){Surface.Alert("Build the game first","Finish installing the game before compiling shaders.");return;}
         var p=RequireProject();var gate=Shaders()??new ShaderGate(p.Root);using var cancel=new CancellationTokenSource();_shaderCancel=cancel;int? exit;
         try{exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority],p.Root),_=>{},cancel.Token,logPath:p.PathIn("build","logs","shader_window.log"));}
         catch(OperationCanceledException){exit=ShaderGate.Stopped;}
@@ -137,6 +137,24 @@ public sealed partial class MainWindow
             if(gate.PlayAnyway())Updater.Log(_gateRoot,"PLAY ANYWAY chosen, shaders not all prepared: "+gate.Code);
             Surface.InvalidateVisual();
         });
+    }
+
+    // Settings > Storage > Rebuild shaders: this install's compiled shaders deleted (ShaderCache.cs, shared with the Windows
+    // launcher), then all prepared again, with Play shut until they are done.
+    void AskRebuildShaders()
+    {
+        if(_shaderCancel!=null){Surface.Alert("Rebuild shaders","The shaders are still being prepared. Try again when they are done.");return;}
+        if(Surface.GameRunning||Surface.RoomGameRunning){Surface.Alert("Close the game","Close the game before rebuilding the shaders.");return;}
+        if(Surface.OperationRunning||Surface.IsInstalling||_project?.IsBuilt!=true)return;
+        Surface.Confirm("Rebuild the shaders?","The shaders are deleted and prepared again. Play opens when they are done.",()=>_=RebuildShaders(),"Rebuild");
+    }
+    async Task RebuildShaders()
+    {
+        if(_shaderCancel!=null||Surface.GameRunning||_closed)return;
+        var failed=await Task.Run(()=>OpenSmash.Launcher.ShaderCache.Clear(RequireProject().Root));
+        if(_closed)return;
+        if(Shaders() is { } gate){gate.Built();_=AskShaders();}else if(failed.Count==0)await CompileShaders("medium");
+        if(failed.Count>0)Surface.Alert("Some shaders could not be deleted",OpenSmash.Launcher.UiLocale.Text("Close the game, then try again.")+"\n\n"+string.Join("\n",failed.Take(8)));
     }
 
     /// <summary>asked once more before a start (a new driver, card or renderer since the last answer): false, and Play is shut again</summary>

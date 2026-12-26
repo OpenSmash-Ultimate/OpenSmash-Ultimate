@@ -259,11 +259,11 @@ namespace OpenSmash.Core
         /// <summary>what the player reads when it failed (message ids of locales/*.json); Why, in English, stands under it</summary>
         public string Cause => Code switch
         {
-            "disk_full" => "The disk is full. Free some space, then press TRY AGAIN. What is done is kept.",
-            "driver" => "The graphics driver stopped while it prepared the shaders. Update the driver or restart the PC, then press TRY AGAIN.",
-            "program" => "The preparation could not start: a file of OpenSmash is missing or blocked. Press TRY AGAIN, or run the update again.",
-            "no_vulkan" => "No graphics card with Vulkan was found. Update the graphics driver, then press TRY AGAIN.",
-            _ => "The preparation of the shaders stopped. Press TRY AGAIN: it goes on where it stopped.",
+            "disk_full" => "The disk is full. Free some space, then press Try again. What is done is kept.",
+            "driver" => "The graphics driver stopped while it prepared the shaders. Update the driver or restart the PC, then press Try again.",
+            "program" => "The preparation could not start: a file of OpenSmash is missing or blocked. Press Try again, or run the update again.",
+            "no_vulkan" => "No graphics card with Vulkan was found. Update the graphics driver, then press Try again.",
+            _ => "The preparation of the shaders stopped. Press Try again: it goes on where it stopped.",
         };
     }
 }

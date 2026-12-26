@@ -394,7 +394,7 @@ namespace OpenSmash.Core
             return free >= need ? "" : string.Format(CultureInfo.CurrentCulture, t("Not enough free space: the copy needs {0:0.0} GB, {1:0.0} GB are free."), need, free);
         }
 
-        public const string KeepTitle = "KEEP YOUR GAME FILES";
+        public const string KeepTitle = "Keep your game files";
         /// <summary>said before an install that will read the player's files in place</summary>
         public const string KeepBefore = "OpenSmash reads the game from your own files, the game and its update. That saves a lot of disk space.\n\nDo not delete, move or rename these files after the install: the game does not start without them.";
         public const string KeepAfter = "The game needs these files to start. Do not delete, move or rename them:";

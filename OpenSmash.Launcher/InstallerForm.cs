@@ -171,7 +171,7 @@ namespace OpenSmash.Launcher
                 ForeColor = Color.FromArgb(236, 236, 236),
                 MaxLength = 32,
                 Visible = false,
-                PlaceholderText = "type username here",
+                PlaceholderText = "Shown to other players online",
                 Font = new Font("Segoe UI", 15f, FontStyle.Regular, GraphicsUnit.Pixel),
             };
             _nameBox.TextChanged += (_, _) => _onlineName = _nameBox.Text;
@@ -1503,7 +1503,7 @@ namespace OpenSmash.Launcher
             _gamePath = saved.TryGetValue("game", out string? sg) ? sg : PickGameFolder(EmulatorGameDirs(app), game);
             _keysPath = saved.TryGetValue("keys", out string? sk) ? sk : keys.FirstOrDefault(p => File.Exists(Path.Combine(p, "prod.keys"))) ?? "";
             _fwPath = saved.TryGetValue("firmware", out string? sf) ? sf : firmware.FirstOrDefault(p => Directory.Exists(p) && Directory.EnumerateFiles(p, "*.nca").Any()) ?? "";
-            SetStatus("Folders found on this PC are filled in. Change any of them with Browse.", Theme.Muted);
+            SetStatus("Folders found on this PC are filled in. Use Browse to change one.", Theme.Muted);
         }
 
         // Ryujinx plays a game from where its file is (Config.json game_dirs) and never puts it in bis\user\Contents\registered,
@@ -1798,13 +1798,13 @@ namespace OpenSmash.Launcher
             float rx = left + leftW + gap;
 
             PaintHeader(g, W, "FIRST-TIME SETUP", "BUILD THE GAME",
-                "Folders found on this PC are filled in. Change any of them with Browse.");
+                "Folders found on this PC are filled in. Use Browse to change one.");
 
             SectionLabel(g, "YOUR FILES", left, 138 * s);
             float y = 158 * s;
-            y = PaintPathRow(g, "game", "GAME FILES", "yuzu's or Ryujinx's game folder, or yours: the game (.xci / .nsp / .nca), its 13.0.5 update, DLC", _gamePath, _gameStatus, _gameOk, left, y, leftW);
+            y = PaintPathRow(g, "game", "GAME FILES", "The game, its 13.0.5 update and DLC. A yuzu or Ryujinx folder works too.", _gamePath, _gameStatus, _gameOk, left, y, leftW);
             y = PaintPathRow(g, "keys", "KEYS", "The folder with prod.keys and title.keys", _keysPath, _keysStatus, _keysOk, left, y, leftW);
-            y = PaintPathRow(g, "firmware", "FIRMWARE", "Optional: its .nca files give the console's own fonts (with Chinese, Japanese and Korean text)", _fwPath, _fwStatus, _fwOk, left, y, leftW);
+            y = PaintPathRow(g, "firmware", "FIRMWARE", "Optional. Adds the console's own fonts, including Chinese, Japanese and Korean.", _fwPath, _fwStatus, _fwOk, left, y, leftW);
 
             float nameY = y + 8 * s;
             using (var f = Theme.Body(16 * s, true))
@@ -1826,10 +1826,10 @@ namespace OpenSmash.Launcher
             float oy = 158 * s;
             float cardH = 392 * s;
             Theme.Card(g, rx, oy, rightW, cardH, 10 * s, s);
-            float oh = 52 * s;
+            float oh = 36 * s;
             oy += 10 * s;
             PaintOption(g, "opt:shortcuts", "Make a desktop shortcut", _optShortcuts, rx, oy, rightW, 36 * s, "A desktop shortcut that starts OpenSmash."); oy += 36 * s;
-            PaintOption(g, "opt:firewall", "Allow the game through Windows Firewall now (asks for administrator rights once; needed for playing online)", _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
+            PaintOption(g, "opt:firewall", "Allow online play through Windows Firewall", _optFirewall, rx, oy, rightW, oh, "Needed for playing online. Asks for administrator rights once."); oy += oh;
             using (var f = Theme.Body(12 * s))
                 Theme.DrawWrapped(g, "Then the game is built: 5 to 30 minutes on most computers, longer on a slow one. If it stops, run it again: it carries on where it stopped.", f, Theme.Dim, rx + 16 * s, oy + 8 * s, rightW - 32 * s, 48 * s);
             oy += 56 * s;
@@ -1973,7 +1973,10 @@ namespace OpenSmash.Launcher
                 }
             }
             using (var f = Theme.Body(12.5f * s))
-                Theme.DrawWrapped(g, label, f, on ? Theme.Text : Theme.Muted, x + 40 * s, y + 2 * s, w - 52 * s, h - 4 * s);
+            {   // (centred on the checkbox: drawn from the row's top, a one-line label sat about 8 px above it)
+                float th = Math.Min(h - 4 * s, g.MeasureString(UiLocale.Text(label), f, (int)(w - 52 * s)).Height);
+                Theme.DrawWrapped(g, label, f, on ? Theme.Text : Theme.Muted, x + 40 * s, y + (h - th) / 2, w - 52 * s, th + 2 * s);
+            }
             Hit(id, x, y, w, h);
             _tips[id] = tip;
         }
@@ -1995,9 +1998,9 @@ namespace OpenSmash.Launcher
                     ? (_jobKind == "install" && !_jobDry ? "READY TO PLAY" : what + " FINISHED")
                     : StoppedAtFiles ? "CHECK YOUR GAME FILES" : what + " STOPPED";
             string sub = _running
-                ? (_jobKind == "bootstrap" ? "Setting up a private Python for the installer (one time, about 100 MB). Nothing is installed system-wide."
+                ? (_jobKind == "bootstrap" ? "Installing a private copy of Python (one time, about 100 MB). Nothing system-wide."
                    : _jobKind == "update" ? "Getting the latest version of OpenSmash."
-                   : "This takes 5 to 30 minutes on most computers, longer on a slow one. You can close the window: the next start goes on from where it stopped.")
+                   : "This takes 5 to 30 minutes on most computers, longer on a slow one. You can close the window and pick up later.")
                 : _succeeded ? _status
                 : "Nothing that finished is lost. Fix the problem below, then resume.";
             PaintHeader(g, W, "FIRST-TIME SETUP", title, sub);
@@ -2161,11 +2164,7 @@ namespace OpenSmash.Launcher
             Color dot = text != _status ? Theme.Muted : _running ? Theme.Accent : _statusColor == Theme.Muted ? Theme.Ready : _statusColor;
             StatusMark(g, dot, left, bottom + 14 * s);
             using (var f = Theme.Body(13.5f * s))
-                Theme.DrawText(g, text, f, col, left + 15 * s, bottom, W - 2 * left - 340 * s, 28 * s);
-            using (var f = Theme.Body(13.5f * s))
-                Theme.DrawText(g, "First-time setup", f, Theme.Muted, W - left - 260 * s, bottom - 14 * s, 260 * s, 22 * s, StringAlignment.Far);
-            using (var f = Theme.Body(12 * s))
-                Theme.DrawText(g, "OpenSmash-Ultimate \u2014 native PC port", f, Theme.Dim, W - left - 320 * s, bottom + 8 * s, 320 * s, 20 * s, StringAlignment.Far);
+                Theme.DrawText(g, text, f, col, left + 15 * s, bottom, W - 2 * left - 15 * s, 28 * s);
         }
 
         void PaintModal(Graphics g, int W, int H)

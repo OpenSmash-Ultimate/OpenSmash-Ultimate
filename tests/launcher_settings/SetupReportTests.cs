@@ -20,9 +20,9 @@ static partial class Tests
             Check(values["setup_reports"] == "on", "setup reports: on by default");
             var flags = BindingFlags.Instance | BindingFlags.NonPublic;
             var tabs = (System.Collections.IEnumerable)typeof(LauncherForm).GetField("_settingsTabs", flags)!.GetValue(form)!;
-            bool listed = tabs.Cast<object>().Any(t => (string)t.GetType().GetField("Name")!.GetValue(t)! == "Online"
+            bool listed = tabs.Cast<object>().Any(t => (string)t.GetType().GetField("Name")!.GetValue(t)! == "Privacy"
                                                        && ((string[])t.GetType().GetField("SettingKeys")!.GetValue(t)!).Contains("setup_reports"));
-            Check(listed, "setup reports: the setting is on the Online tab");
+            Check(listed, "setup reports: the setting is on the Privacy tab");
             values["setup_reports"] = "off";
             ((HashSet<string>)typeof(LauncherForm).GetField("_changed", flags)!.GetValue(form)!).Add("setup_reports");
             call("PersistSettings");

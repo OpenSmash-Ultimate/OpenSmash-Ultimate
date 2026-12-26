@@ -56,7 +56,7 @@ static class ShaderGateChecks
             g.Answered(ShaderState.Parse(Json("needed")), t);
             File.WriteAllText(file, Json("failed", 5, 10, code: "disk_full", tries: 1, why: "No space left on device"));
             Is(g.Ended(10) == ShaderGate.Next.Nothing && g.Now == ShaderGate.Phase.Failed && g.Code == "disk_full" && g.Why == "No space left on device" && !g.Open, "a full disk is said");
-            Is(g.Cause.Contains("disk is full") && g.Cause.Contains("TRY AGAIN"), "in plain words, with what to do");
+            Is(g.Cause.Contains("disk is full") && g.Cause.Contains("Try again"), "in plain words, with what to do");
             Is(!g.CanPlayAnyway && !g.PlayAnyway() && !g.Open, "the first failure: TRY AGAIN alone");
             File.Delete(file);   // (the full disk took the file too)
             Is(g.Retry() == ShaderGate.Next.Start && g.Ended(10) == ShaderGate.Next.Nothing && g.CanPlayAnyway, "the second in a row, counted without the file: PLAY ANYWAY is there");
@@ -90,7 +90,7 @@ static class ShaderGateChecks
             foreach (var (exit, code) in new[] { (10, "disk_full"), (11, "driver"), (12, "program"), (13, "no_vulkan"), (1, "other"), (-1073741819, "other") })
             {
                 g = new ShaderGate(root); g.Answered(ShaderState.Parse(Json("needed")), t); g.Ended(exit);
-                Is(g.Code == code && g.Cause.Contains("TRY AGAIN"), "exit " + exit + " is " + code);
+                Is(g.Code == code && g.Cause.Contains("Try again"), "exit " + exit + " is " + code);
             }
 
             // PLAY ANYWAY holds when the question before the start is answered "needed" (the disk was full: nothing was written) or not at all

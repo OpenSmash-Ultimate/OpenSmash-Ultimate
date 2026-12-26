@@ -14,7 +14,17 @@ public sealed partial class ClassicSurface
 
     bool ShadersFailed=>ShaderGate() is {Open:false,Now:OpenSmash.Core.ShaderGate.Phase.Failed};
 
-    /// <summary>a card that starts the game, pressed while Play is shut: true, and why is said if the preparation failed</summary>
+    /// <summary>the choices that start OpenSmash's own game (not Ranked's: SSBU Arena is another program)</summary>
+    static bool StartsGame(string id)=>id is "play:vanilla" or "play:mods" or "play:vanilla:room" or "play:mods:room" or "hdr:play" or "hdr:skip" or "hdr:room" or "play:room:host" or "play:room:go";
+
+    /// <summary>a Play menu as it is while Play is shut: what starts the game is grey and says why; after a failure it can be pressed, and tells more</summary>
+    PlayMenu WhileShut(PlayMenu menu)
+    {
+        if(!PlayShut||ShutCard() is not { } shut)return PlayShut?menu with{Items=[..menu.Items.Select(i=>StartsGame(i.Id)?i with{On=false}:i)]}:menu;
+        return menu with{Items=[..menu.Items.Select(i=>!StartsGame(i.Id)?i:i with{Label=i.Id is "play:vanilla" or "play:mods" or "hdr:play"?shut.Title:i.Label,Help=shut.Line,On=i.On&&ShadersFailed})]};
+    }
+
+    /// <summary>a choice that starts the game, pressed while Play is shut: true, and why is said if the preparation failed</summary>
     bool StartShut()
     {
         if(!PlayShut)return false;
@@ -28,8 +38,8 @@ public sealed partial class ClassicSurface
         if(ShaderGate() is not {Open:false} gate)return null;
         return gate.Now switch
         {
-            OpenSmash.Core.ShaderGate.Phase.Failed=>("TRY AGAIN","The shaders could not be prepared. Press to see why."),
-            OpenSmash.Core.ShaderGate.Phase.Preparing=>("PREPARING SHADERS","Play opens when they are done."),
+            OpenSmash.Core.ShaderGate.Phase.Failed=>("Try again","The shaders could not be prepared. Press to see why."),
+            OpenSmash.Core.ShaderGate.Phase.Preparing=>("Preparing shaders","Play opens when they are done."),
             _=>null,   // (being asked, under a second at the start: only grey)
         };
     }
@@ -37,10 +47,11 @@ public sealed partial class ClassicSurface
     public void ShowShaderProgress()
     {
         var gate=ShaderGate();
+        _fileAnswers=null;   // (Settings: whether there are shaders left to prepare is looked up again)
         _shaderUi=gate is {Open:false,Now:OpenSmash.Core.ShaderGate.Phase.Preparing};
         if(_shaderUi)
         {
-            _shaderFrac=gate!.Fraction;_shaderDetail="PREPARING SHADERS  ·  Play opens when they are done";
+            _shaderFrac=gate!.Fraction;_shaderDetail="Preparing shaders";
             var (left,args)=gate.Left();_shaderEta=left==""?"":UiLocale.Format(left,args);
         }
         InvalidateVisual();
@@ -51,8 +62,7 @@ public sealed partial class ClassicSurface
         string body=UiLocale.Text(gate.Cause);
         if(gate.Why!="")body+="\n\n"+gate.Why;
         bool offered=gate.CanPlayAnyway;
-        if(offered)body+="\n\n"+UiLocale.Text("PLAY ANYWAY: missing shaders are made on the loading screens, which take longer then.");
-        _modal=new Prompt{Title="The shaders could not be prepared.",Body=body,Yes="TRY AGAIN",Mid=offered?"PLAY ANYWAY":"",No="CLOSE",OnYes=again,OnMid=offered?anyway:null};
+        _modal=new Prompt{Title="The shaders could not be prepared.",Body=body,Small=offered?"Play anyway: missing shaders are made on the loading screens, which take longer then.":"",Yes="Try again",Mid=offered?"Play anyway":"",No="Close",OnYes=again,OnMid=offered?anyway:null};
         UpdateNativeControls();InvalidateVisual();
     }
 }

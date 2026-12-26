@@ -16,10 +16,10 @@ public sealed partial class MainWindow
         string root = _project.Root;
         try
         {
-            string? text = BetaReport.Notice("Press TURN OFF to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.");
+            string? text = BetaReport.Notice("Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.");
             if (text == null) { _ = Task.Run(() => BetaReport.AtStartAsync(root, s => Updater.Log(root, s))); return; }
             if (Surface.HasPrompt) return;
-            Surface.Choose("TEST VERSION", text, "OK", "TURN OFF", BetaReport.SetTold, () => { BetaReport.TurnOff(root); BetaReport.SetTold(); });
+            Surface.Choose("Test version", text, "OK", "Turn off", BetaReport.SetTold, () => { BetaReport.TurnOff(root); BetaReport.SetTold(); });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Updater.Log(root, "test data: " + e.Message); }
     }

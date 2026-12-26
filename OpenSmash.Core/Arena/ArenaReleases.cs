@@ -295,19 +295,7 @@ namespace OpenSmash.Core.Arena
         {
             if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsFile) return await File.ReadAllBytesAsync(u.LocalPath, cancel);
             using var rq = new HttpRequestMessage(HttpMethod.Get, url);
-            using var rs = await http.SendAsync(rq, HttpCompletionOption.ResponseHeadersRead, cancel);
-            rs.EnsureSuccessStatusCode();
-            long total = rs.Content.Headers.ContentLength ?? -1;
-            using var s = await rs.Content.ReadAsStreamAsync(cancel);
-            using var m = new MemoryStream();
-            var buf = new byte[1 << 16];
-            int n;
-            while ((n = await s.ReadAsync(buf, cancel)) > 0)
-            {
-                m.Write(buf, 0, n);
-                if (total > 0) progress?.Report((double)m.Length / total);
-            }
-            return m.ToArray();
+            return await Releases.ReadAsync(http, rq, cancel, progress);
         }
 
         /// <summary>the release's SSBU-Arena.exe in &lt;cacheDir&gt;\exe\&lt;tag&gt;\ (kept and used again while its SHA-256 matches),

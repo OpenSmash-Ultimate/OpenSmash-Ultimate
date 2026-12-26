@@ -257,8 +257,8 @@ namespace OpenSmash.Core
             catch { return ""; }
         }
 
-        /// <summary>a game of this folder runs: a live save/&lt;user&gt;.work.&lt;pid&gt; (the game's mounted save, runtime/hle_fs.c) or, on
-        /// Windows, an ssbu process started from this folder's build</summary>
+        /// <summary>a game of this folder runs: a live save/&lt;user&gt;.work.&lt;pid&gt; (the game's mounted save, runtime/hle_fs.c) or
+        /// an ssbu process started from this folder's build</summary>
         public static bool GameRunning(string root)
         {
             try
@@ -266,16 +266,16 @@ namespace OpenSmash.Core
                 string saves = Path.Combine(root, "save");
                 if (Directory.Exists(saves))
                     foreach (string w in Directory.GetDirectories(saves, User + ".work.*"))
-                        if (int.TryParse(Path.GetExtension(w).TrimStart('.'), out int pid) && Alive(pid)) return true;
+                        if (int.TryParse(Path.GetExtension(w).TrimStart('.'), out int pid) && Alive(pid, w)) return true;
             }
             catch { }
-            if (OperatingSystem.IsWindows())
+            // (a game that is still starting has no save mounted yet. Off Windows it is build-linux/ssbu or in build-mac)
             {
-                string build = Path.GetFullPath(Path.Combine(root, "build")) + Path.DirectorySeparatorChar;
+                string build = Path.GetFullPath(Path.Combine(root, "build")) + (OperatingSystem.IsWindows() ? Path.DirectorySeparatorChar : '-');
                 foreach (string name in new[] { "ssbu", "ssbu_new" })
                     foreach (var p in Process.GetProcessesByName(name))
                     {
-                        try { if ((p.MainModule?.FileName ?? "").StartsWith(build, StringComparison.OrdinalIgnoreCase)) return true; }
+                        try { if ((p.MainModule?.FileName ?? "").StartsWith(build, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return true; }
                         catch { }
                         finally { p.Dispose(); }
                     }
@@ -283,9 +283,17 @@ namespace OpenSmash.Core
             return false;
         }
 
-        static bool Alive(int pid)
+        // A game that was ended with the PC's power leaves its folder behind, and the system gives its number to another program some day:
+        // with that one open, no game could be started any more ("already open"). So a program that is not called as the game is, and
+        // began after the folder was last written in, is not the game. Both: neither a renamed game nor a clock that was set is enough.
+        static bool Alive(int pid, string work)
         {
-            try { using var p = Process.GetProcessById(pid); return !p.HasExited; }
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                if (p.HasExited) return false;
+                return p.ProcessName.StartsWith("ssbu", StringComparison.OrdinalIgnoreCase) || p.StartTime.ToUniversalTime() <= Directory.GetLastWriteTimeUtc(work).AddSeconds(2);
+            }
             catch (ArgumentException) { return false; }
             catch { return true; }      // (one we may not look at is running)
         }
@@ -325,7 +333,7 @@ namespace OpenSmash.Core
                 string f = LogFile(root);
                 Directory.CreateDirectory(Path.GetDirectoryName(f));
                 if (File.Exists(f) && new FileInfo(f).Length > 256 * 1024) File.Delete(f);
-                File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + s + Environment.NewLine);
+                File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ", System.Globalization.CultureInfo.InvariantCulture) + s + Environment.NewLine);
             }
             catch { }
         }
@@ -364,7 +372,7 @@ namespace OpenSmash.Core
                 if (c == null || c.Total == 0) return "";
                 string backups = Path.Combine(root, "save_backups");
                 Directory.CreateDirectory(backups);
-                string backup = Path.Combine(backups, "system_data.bin.before-" + (complete ? "complete-" : "unlock-") + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                string backup = Path.Combine(backups, "system_data.bin.before-" + (complete ? "complete-" : "unlock-") + DateTime.Now.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture));
                 if (File.Exists(backup)) backup += "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
                 File.WriteAllBytes(backup, before);
                 string tmp = file + ".complete.tmp";

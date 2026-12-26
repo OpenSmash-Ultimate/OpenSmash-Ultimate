@@ -1,7 +1,9 @@
 param(
     [int]$LauncherPid = 0,
     [string]$Configuration = "Release",
-    [int]$Jobs = 0
+    [int]$Jobs = 0,
+    # Only the game: the launcher that asks stays open and rebuilds itself afterwards.
+    [switch]$GameOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,7 +42,8 @@ if ($games.Count -gt 0) {
     throw "The game is still running. Close it before building again."
 }
 
-if ($LauncherPid -gt 0) {
+if ($GameOnly) { }
+elseif ($LauncherPid -gt 0) {
     $launcher = Get-Process -Id $LauncherPid -ErrorAction SilentlyContinue
     if (-not $launcher -or $launcher.ProcessName -ne "OpenSmash") {
         throw "The launcher process to restart was not found."
@@ -58,6 +61,7 @@ $buildArgs = @("-u", $GameBuild, "--no-input")
 if ($Jobs -gt 0) { $buildArgs += @("--jobs", $Jobs.ToString()) }
 & $python @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "The game build failed ($LASTEXITCODE)." }
+if ($GameOnly) { Write-Output "Build complete."; exit 0 }
 
 function Invoke-ReleaseLauncher {
     <# The latest release's OpenSmash.exe, checked against its published SHA-256 (install_opensmash.ps1 -LauncherOnly):

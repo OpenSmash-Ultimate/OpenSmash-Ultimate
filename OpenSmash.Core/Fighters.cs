@@ -200,7 +200,7 @@ namespace OpenSmash.Core
             try
             {
                 var info = new FileInfo(file);
-                if (!info.Exists || DateTime.UtcNow - info.LastWriteTimeUtc > CacheAge) return null;
+                if (!info.Exists || (DateTime.UtcNow - info.LastWriteTimeUtc).Duration() > CacheAge) return null;
                 if (info.Length <= MaxIcon && File.ReadAllBytes(file) is var b && IsPng(b)) return b;
                 File.Delete(file);
             }
@@ -269,6 +269,20 @@ namespace OpenSmash.Core
             if (changed != null && Asked.TryAdd("pack:" + folder, 0)) PackWaiting.Enqueue(changed);
             if (t.IsCompleted) CallWaiting();   // (it ended meanwhile: nobody else would call this one)
             return null;
+        }
+
+        /// <summary>the icons were asked for and none came: no connection, or no release that has them</summary>
+        public static bool IconsFailed
+        {
+            get { lock (PackLock) return PackOn && packLoad is { IsCompleted: true } t && (t.Status != TaskStatus.RanToCompletion || t.Result.Count == 0); }
+        }
+
+        /// <summary>after a failure: the next icon that is painted asks for them once more</summary>
+        public static void AskAgain()
+        {
+            if (!IconsFailed) return;
+            lock (PackLock) packLoad = null;
+            foreach (string asked in Asked.Keys) if (asked.StartsWith("pack:", StringComparison.Ordinal)) Asked.TryRemove(asked, out _);
         }
 
         static void CallWaiting()

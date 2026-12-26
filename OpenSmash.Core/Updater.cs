@@ -126,6 +126,69 @@ namespace OpenSmash.Core
             catch { return null; }
         }
 
+        /// <summary>what the installer is told of the release: OPENSMASH_RELEASE_TAG when this copy's sources are its commit (the
+        /// game as a library of its own and the release's prebuilt runtime); nothing for another commit, a git checkout, updates off.
+        /// (0.6.4) a pre-release's launcher: its own release first (its files are here after a first start), also when a newer one
+        /// is out: files, runtime and launcher of one version, then the update. firstBuild: a folder of another version, never
+        /// built, with this launcher put in it: OPENSMASH_UPDATE_COMMIT too, so the installer brings its files to the release
+        /// first (Step-Update) and no old game is built under this version's number. The release's lobby is written here.
+        /// Throws when GitHub cannot be reached.</summary>
+        public static async Task<System.Collections.Generic.Dictionary<string, string>> ForInstallerAsync(string root, bool firstBuild)
+        {
+            var said = new System.Collections.Generic.Dictionary<string, string>();
+            if (Off || Directory.Exists(Path.Combine(root, ".git"))) return said;
+            bool pre = IsPreRelease(Current);
+            string have = InstalledCommit(root);
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(pre ? 30 : 15));
+            Release r = null;
+            if (pre) { try { r = await Releases.OwnAsync(limit.Token).ConfigureAwait(false); } catch (Exception e) when (e is System.Net.Http.HttpRequestException or IOException) { } }
+            if (r == null || r.Commit != have) r = await Releases.LatestAsync(Channel(root), limit.Token).ConfigureAwait(false) ?? r;
+            if (r == null || have == null) return said;
+            if (r.Commit != have)
+            {
+                if (!firstBuild || !pre || Current > r.Version) return said;
+                said["OPENSMASH_UPDATE_COMMIT"] = r.Commit;
+            }
+            said["OPENSMASH_RELEASE_TAG"] = r.Tag;
+            WriteLobby(r, root);
+            return said;
+        }
+
+        /// <summary>(0.6.4) a pre-release's launcher started outside the OpenSmash folder (from Downloads) while that folder's own
+        /// OpenSmash.exe is older: there is that launcher's version, "" or null when it says none. The game's files would go to
+        /// the pre-release, and the older launcher, started from its shortcut the next time, would take them back.</summary>
+        public static bool TakesOver(SemVer me, string there) => IsPreRelease(me) && (!SemVer.TryParse(there, out var old) || me > old);
+
+        /// <summary>the version the OpenSmash.exe in folder says, null without one</summary>
+        public static string LauncherVersion(string folder)
+        {
+            string exe = Path.Combine(folder, "OpenSmash.exe");
+            try { return File.Exists(exe) ? FileVersionInfo.GetVersionInfo(exe).ProductVersion ?? "" : null; }
+            catch { return ""; }
+        }
+
+        /// <summary>this launcher in the place of folder's OpenSmash.exe (the one of before: OpenSmash.exe.old, deleted at the
+        /// next start); throws when it cannot, with the old one back in its place</summary>
+        public static void PutLauncher(string folder, string self)
+        {
+            string exe = Path.Combine(folder, "OpenSmash.exe"), old = exe + ".old", fresh = exe + ".new";
+            File.Copy(self, fresh, true);
+            bool was = File.Exists(exe);
+            try { if (was) File.Move(exe, old, true); }
+            catch { try { File.Delete(fresh); } catch { } throw; }
+            try { InstallFiles.Move(fresh, exe); }
+            catch { if (was) File.Move(old, exe, true); throw; }
+        }
+
+        /// <summary>the PC's variables that send a Python to other modules or start it differently, off for this program and what
+        /// it starts (the tools, the game's Mods menu); the installer does the same (install_opensmash.ps1, Clear-PythonVariables)</summary>
+        public static void ClearPythonVariables()
+        {
+            foreach (string name in new[] { "PYTHONHOME", "PYTHONPATH", "PYTHONPLATLIBDIR", "PYTHONSAFEPATH", "PYTHONSTARTUP", "PYTHONEXECUTABLE",
+                "PYTHONINSPECT", "PYTHONOPTIMIZE", "PYTHONCASEOK", "PYTHONWARNINGS", "PYTHONVERBOSE" })
+                Environment.SetEnvironmentVariable(name, null);
+        }
+
         /// <summary>an update of the game that began and did not end well (the launcher writes it, the installer's success removes it)</summary>
         public static string PendingMarker(string root) => Path.Combine(root, "config", "update-game-build.pending");
 
@@ -152,7 +215,7 @@ namespace OpenSmash.Core
                 Directory.CreateDirectory(dir);
                 string f = Path.Combine(dir, "launcher_update.log");
                 if (File.Exists(f) && new FileInfo(f).Length > 256 * 1024) File.Delete(f);
-                File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + s + Environment.NewLine);
+                File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ", System.Globalization.CultureInfo.InvariantCulture) + s + Environment.NewLine);
             }
             catch { }
         }
@@ -212,7 +275,7 @@ namespace OpenSmash.Core
             say?.Invoke("Unpacking...");
             Unpack(zip, root);
             // (the commit, as the installer's own updater records it: the next update knows where the sources are)
-            File.WriteAllText(Path.Combine(root, "tools", "source_version.txt"), r.Commit + " " + DateTime.UtcNow.ToString("yyyy-MM-dd") + "\n");
+            File.WriteAllText(Path.Combine(root, "tools", "source_version.txt"), r.Commit + " " + DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + "\n");
             WriteLobby(r, root);
         }
 

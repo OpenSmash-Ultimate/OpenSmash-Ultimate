@@ -27,5 +27,6 @@
     <Compile Include="ForcedUpdateTests.cs" />
     <Compile Include="PresetTests.cs" />
     <Compile Include="SaveTabTests.cs" />
+    <Compile Include="SaveErrorTests.cs" />
   </ItemGroup>
 </Project>

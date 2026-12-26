@@ -260,7 +260,7 @@ namespace OpenSmash.Core
     /// long as it is so. It never keeps Play shut.</summary>
     public static class UnconfirmedFiles
     {
-        public const string Title = "SOME GAME FILES ARE NOT CONFIRMED";
+        public const string Title = "Some game files are not confirmed";
         public const string Text = "Some of your game files could not be confirmed, because an older update is merged into your game. A few fighters may look wrong, and online matches may go out of sync. Fix: use your own dump of the original version with the 13.0.5 update beside it, or a dump that already has 13.0.5.";
 
         static string Report(string root) => Path.Combine(root, "dump", "modules", "romfs.unverified.txt");

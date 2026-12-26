@@ -62,9 +62,8 @@ namespace OpenSmash.Core.Arena
     {
         public static TimeSpan RenewIn(string ticket, long nowUnix)
         {
-            long exp = OnlinePass.Expiry(ticket);
-            long wait = exp > nowUnix ? Math.Max((exp - nowUnix) / 2, 30) : 60;
-            return TimeSpan.FromSeconds(Math.Min(wait, 3600));
+            long wait = OnlinePass.HalfLeft(ticket, nowUnix, just: true);   // (one just given, always)
+            return TimeSpan.FromSeconds(wait == 0 ? 60 : Math.Min(wait, 3600));
         }
 
         /// <summary>a ticket's expiry as a time for the log ("HH:mm"); never the ticket</summary>
@@ -187,7 +186,8 @@ namespace OpenSmash.Core.Arena
     {
         Task<ArenaState> playing;
         Process playProc;
-        bool playCancelled;
+        bool playCancelled, playUp;      // (playUp: this play's game was there)
+        CancellationTokenSource playStop = new CancellationTokenSource();      // (what Cancel ends while there is no process yet)
 
         /// <summary>a play runs (from Starting until SSBU Arena's process ended)</summary>
         public bool PlayBusy { get { lock (gate) return playing != null; } }
@@ -202,7 +202,7 @@ namespace OpenSmash.Core.Arena
                 if (disposed) return Task.FromResult(state);
                 if (playing != null) return playing;
                 if (running != null || proc != null) return Task.FromResult(state);
-                playCancelled = false;
+                playCancelled = playUp = false; playStop = new CancellationTokenSource();
                 var o = options ?? new ArenaPlayOptions();
                 playing = Task.Run(async () =>
                 {
@@ -246,7 +246,11 @@ namespace OpenSmash.Core.Arena
                 // (mastery only online: SSBU Arena writes mastery.txt only for an online play, OsPlay.cs; the avatar goes to the save both ways)
                 Task<IReadOnlyList<string>> mt = online && o.SendMastery ? Quiet(() => account.MasteryLinesAsync(default), "mastery") : Task.FromResult<IReadOnlyList<string>>(null);
                 Task<string> at = o.SendAvatar ? Quiet(() => account.AvatarAsync(default), "avatar") : Task.FromResult<string>(null);
-                mastery = await mt; avatar = await at;
+                // (they are extras: a start waits for them a moment, not the minute that a connection with no answer takes)
+                try { await Task.WhenAny(Task.WhenAll(mt, at), Task.Delay(online ? ExtrasWait : OfflineExtrasWait, playStop.Token)).WaitAsync(playStop.Token); }
+                catch (OperationCanceledException) when (playCancelled) { }     // (the first try below ends it)
+                if (mt.IsCompletedSuccessfully) mastery = mt.Result;
+                if (at.IsCompletedSuccessfully) avatar = at.Result;
             }
             for (int attempt = 1; ; attempt++)
             {
@@ -256,6 +260,9 @@ namespace OpenSmash.Core.Arena
                 Set(ArenaCard.BeginPlay(State, mode, online));
             }
         }
+
+        /// <summary>how long a start waits for the mastery points and the profile icon, which it can go without</summary>
+        static readonly TimeSpan ExtrasWait = TimeSpan.FromSeconds(6), OfflineExtrasWait = TimeSpan.FromSeconds(1.5);
 
         async Task<T> Quiet<T>(Func<Task<T>> f, string what) where T : class
         {
@@ -287,10 +294,12 @@ namespace OpenSmash.Core.Arena
                                                      IReadOnlyList<string> mastery, string avatar, int attempt)
         {
             string ticket = null;
+            if (playCancelled) return await PlayEndAsync(account, o, null, 0, attempt, online);
             if (online)
             {
                 Set(Starting("ticket", "Getting your online pass"));
-                try { ticket = await account.NewTicketAsync(default); }
+                try { ticket = await account.NewTicketAsync(playStop.Token).WaitAsync(playStop.Token); }
+                catch (OperationCanceledException) when (playCancelled) { return await PlayEndAsync(account, o, null, 0, attempt, online); }
                 catch (Exception e)
                 {
                     Say("SSBU Arena: play: no online pass from the accounts server: " + e.Message);
@@ -310,7 +319,9 @@ namespace OpenSmash.Core.Arena
             {
                 return (Fail(ArenaCodes.LaunchFailed, "SSBU-Arena.exe did not start (" + e.Message + "): an antivirus may hold it"), false);
             }
-            lock (gate) playProc = p;
+            bool late;
+            lock (gate) { playProc = p; late = playCancelled; }
+            if (late) try { p.Kill(true); } catch (Exception e) { Say("SSBU Arena: cancel: " + e.Message); }     // (Cancel came as it started)
             Say("SSBU Arena: " + exe + " " + string.Join(" ", args) + " (pid " + p.Id + ")");
             var gone = new CancellationTokenSource();
             var writeGate = new object();
@@ -346,6 +357,7 @@ namespace OpenSmash.Core.Arena
                         if (playCancelled) continue;
                         var n = ArenaCard.ApplyPlay(State, l);
                         if (l.Ev == "done" || l.Ev == "error") continue;      // (settled below, after the process ended)
+                        if (n.Kind == ArenaStateKind.Playing) lock (gate) playUp = true;
                         Set(n);
                     }
                     await p.WaitForExitAsync();
@@ -377,7 +389,7 @@ namespace OpenSmash.Core.Arena
             string have = ticket;
             while (!gone.IsCancellationRequested)
             {
-                try { await Task.Delay(opt.RenewEvery ?? ArenaTickets.RenewIn(have, DateTimeOffset.UtcNow.ToUnixTimeSeconds()), gone); }
+                try { await OnlinePass.WaitAsync(opt.RenewEvery ?? ArenaTickets.RenewIn(have, DateTimeOffset.UtcNow.ToUnixTimeSeconds()), gone); }
                 catch (OperationCanceledException) { return; }
                 string t;
                 try { t = await account.NewTicketAsync(gone); }
@@ -437,10 +449,12 @@ namespace OpenSmash.Core.Arena
             Process p;
             lock (gate)
             {
-                if (playing == null || playProc == null || state.Kind != ArenaStateKind.Starting) return false;
+                if (playing == null || playUp && state.Kind != ArenaStateKind.Starting) return false;
                 playCancelled = true;
                 p = playProc;
             }
+            playStop.Cancel();
+            if (p == null) { Say("SSBU Arena: play cancelled before SSBU-Arena.exe started"); return true; }
             Say("SSBU Arena: play cancelled while starting (pid " + SafeId(p) + ")");
             Task.Run(() => { try { p.Kill(true); } catch (Exception e) { Say("SSBU Arena: cancel: " + e.Message); } });
             return true;

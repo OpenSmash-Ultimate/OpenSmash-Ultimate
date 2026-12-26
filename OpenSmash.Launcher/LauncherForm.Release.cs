@@ -22,28 +22,8 @@ namespace OpenSmash.Launcher
         {
             try
             {
-                if (Updater.Off || Directory.Exists(Path.Combine(repo, ".git"))) return;
-                bool pre = Updater.IsPreRelease(Updater.Current);
-                string? have = Updater.InstalledCommit(repo);
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(pre ? 30 : 15));
-                // (0.6.4) a pre-release's launcher: its own release first (its files are here after a first start), also
-                // when a newer one is out: files, runtime and launcher of one version, then the update
-                Release? r = null;
                 // (Task.Run: this is the window thread, which waits: an answer that wants it back would never come)
-                if (pre) { try { r = Task.Run(() => Releases.OwnAsync(cts.Token)).GetAwaiter().GetResult(); } catch (HttpRequestException) { } }
-                if (r == null || r.Commit != have) r = Task.Run(() => Releases.LatestAsync(Updater.Channel(repo), cts.Token)).GetAwaiter().GetResult() ?? r;
-                if (r != null && r.Commit == have)
-                {
-                    Environment.SetEnvironmentVariable("OPENSMASH_RELEASE_TAG", r.Tag);
-                    Updater.WriteLobby(r, repo);
-                }
-                else if (pre && r != null && have != null && !(Updater.Current > r.Version))
-                {   // (a folder of another version, never built, with this OpenSmash.exe put in it: the installer brings its files
-                    // to the release first - Step-Update - so no old game is built under this version's number)
-                    Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_COMMIT", r.Commit);
-                    Environment.SetEnvironmentVariable("OPENSMASH_RELEASE_TAG", r.Tag);
-                    Updater.WriteLobby(r, repo);
-                }
+                foreach (var (name, value) in Task.Run(() => Updater.ForInstallerAsync(repo, true)).GetAwaiter().GetResult()) Environment.SetEnvironmentVariable(name, value);
             }
             catch { }
         }

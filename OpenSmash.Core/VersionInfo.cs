@@ -42,12 +42,17 @@ namespace OpenSmash.Core
             return "";
         }
 
-        /// <summary>the line the launchers show: "LAUNCHER 0.5.0 · RECOMP abc1234 2026-11-24 · GAME 13.0.5"</summary>
+        /// <summary>the line the launchers show: "LAUNCHER 0.5.0 · RECOMP abc1234 2026-11-24 · GAME 13.0.5", without the parts not known</summary>
         public static string Line(string root)
         {
             string s = Source(root), g = Game(root);
             // (the build's own commit after it when it is another: BuildCommit, SSBU_BUILD_COMMIT_CHECK)
-            return "LAUNCHER " + Launcher + "   ·   RECOMP " + (s.Length > 0 ? s : "?") + BuildCommit.Shown(root) + "   ·   GAME " + (g.Length > 0 ? g : "?");
+            // (a part that is not known yet - no sources' commit, no built game - is left out rather than shown as "?")
+            string line = "LAUNCHER " + Launcher;
+            if (s.Length > 0) line += "   ·   RECOMP " + s;
+            line += BuildCommit.Shown(root);
+            if (g.Length > 0) line += "   ·   GAME " + g;
+            return line;
         }
 
         /// <summary>the environment variable the launchers give the game at Play: their version, for its Esc menu</summary>

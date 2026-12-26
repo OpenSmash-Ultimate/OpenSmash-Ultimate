@@ -5,6 +5,8 @@
 //    "launcher": {"windows-x64": {"file": "OpenSmash.exe", "sha256": "..."}},
 //    "runtime": {"windows-avx2": {"file": "opensmash-runtime-windows-avx2.zip", "sha256": "..."}, ...},
 //    "lobby": "<official lobby host:port>", "min_client_level": 1,
+//    "source": {"file": "opensmash-source.zip", "sha256": "..."},           (0.6.4 on: the project's files at that commit, what a
+//                                                                            first install downloads; without it none is made)
 //    "icons": {"file": "opensmash-fighter-icons.zip", "sha256": "..."}}     (0.5.5 on: the fighter icons, Fighters.cs)
 // Channels: "stable" = GitHub's latest release (never a pre-release); "testing" = the newest release, pre-releases too.
 // "prerelease" (0.6.4) = what a pre-release's launcher follows by itself: its own version's pre-releases and every final one.
@@ -48,6 +50,8 @@ namespace OpenSmash.Core
         public Dictionary<string, ReleaseFile> Runtime = new Dictionary<string, ReleaseFile>();    // by platform and ISA
         /// <summary>the fighter icons' zip (0.5.5 on: Fighters.cs), or null</summary>
         public ReleaseFile Icons;
+        /// <summary>the project's files at the release's commit (0.6.4 on), or null: what a first install downloads, checked</summary>
+        public ReleaseFile Source;
         /// <summary>the source archive of the release's commit (the first install and the game's updates)</summary>
         public string SourceZipUrl => "https://codeload.github.com/" + Releases.Repo + "/zip/" + Commit;
     }
@@ -69,25 +73,39 @@ namespace OpenSmash.Core
         });
         internal static HttpClient Http => client.Value;
 
+        /// <summary>A connection that says nothing for this long is given up: the client's own limit ends where the answer's body
+        /// begins, and a download whose network dropped then waited for ever.</summary>
+        public static TimeSpan Silence = TimeSpan.FromSeconds(60);
+
         /// <summary>the bytes at url: https, or a local file (OPENSMASH_RELEASE_DIR's)</summary>
         public static async Task<byte[]> GetAsync(string url, CancellationToken cancel = default, string accept = null, IProgress<double> progress = null)
         {
             if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsFile) return await File.ReadAllBytesAsync(u.LocalPath, cancel);
             using var rq = new HttpRequestMessage(HttpMethod.Get, url);
             if (accept != null) rq.Headers.Accept.ParseAdd(accept);
-            using var rs = await Downloads.Within(c => Http.SendAsync(rq, HttpCompletionOption.ResponseHeadersRead, c), cancel);
-            rs.EnsureSuccessStatusCode();
-            long total = rs.Content.Headers.ContentLength ?? -1;
-            using var s = await rs.Content.ReadAsStreamAsync(cancel);
-            using var m = new MemoryStream();
-            var buf = new byte[1 << 16];
-            int n;
-            while ((n = await Downloads.Within(c => s.ReadAsync(buf, c).AsTask(), cancel)) > 0)
+            return await ReadAsync(Http, rq, cancel, progress);
+        }
+
+        internal static async Task<byte[]> ReadAsync(HttpClient http, HttpRequestMessage rq, CancellationToken cancel, IProgress<double> progress)
+        {
+            using var quiet = CancellationTokenSource.CreateLinkedTokenSource(cancel); quiet.CancelAfter(Silence);
+            try
             {
-                m.Write(buf, 0, n);
-                if (total > 0) progress?.Report((double)m.Length / total);
+                using var rs = await Downloads.Within(c => http.SendAsync(rq, HttpCompletionOption.ResponseHeadersRead, c), quiet.Token);
+                rs.EnsureSuccessStatusCode();
+                long total = rs.Content.Headers.ContentLength ?? -1;
+                using var s = await rs.Content.ReadAsStreamAsync(quiet.Token);
+                using var m = new MemoryStream();
+                var buf = new byte[1 << 16];
+                int n;
+                while ((n = await Downloads.Within(c => s.ReadAsync(buf, c).AsTask(), quiet.Token)) > 0)
+                {
+                    m.Write(buf, 0, n); quiet.CancelAfter(Silence);
+                    if (total > 0) progress?.Report((double)m.Length / total);
+                }
+                return m.ToArray();
             }
-            return m.ToArray();
+            catch (OperationCanceledException e) when (!cancel.IsCancellationRequested) { throw new HttpRequestException("Check your internet connection, then try again.", e); }
         }
 
         public static string Sha256(byte[] b) => Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant();
@@ -278,6 +296,7 @@ namespace OpenSmash.Core
             Files(root, "launcher", r.Launcher, url);
             Files(root, "runtime", r.Runtime, url);
             if (root.TryGetProperty("icons", out var icons) && icons.ValueKind == JsonValueKind.Object) r.Icons = File1(icons, url);
+            if (root.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.Object) r.Source = File1(source, url);
             return r;
         }
 

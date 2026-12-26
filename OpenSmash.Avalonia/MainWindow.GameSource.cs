@@ -22,7 +22,7 @@ public sealed partial class MainWindow
             string ask = GameSource.MissingText(p.Root, old, OpenSmash.Launcher.UiLocale.Text) + "\n\n" + OpenSmash.Launcher.UiLocale.Text(GameSource.MissingPick);
             while (true)
             {
-                if (!await AskSource("GAME FILE NOT FOUND", ask)) return false;
+                if (!await AskSource("Game file not found", ask)) return false;
                 var picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
                 {
                     Title = "Where is " + Path.GetFileName(old) + " now?", AllowMultiple = false,
@@ -45,7 +45,7 @@ public sealed partial class MainWindow
     Task<bool> AskSource(string title, string text)
     {
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Surface.Choose(title, text, "YES", "NO", () => answer.TrySetResult(true), () => answer.TrySetResult(false), waits: true);
+        Surface.Choose(title, text, "Yes", "No", () => answer.TrySetResult(true), () => answer.TrySetResult(false), waits: true);
         return answer.Task;
     }
 
@@ -55,26 +55,26 @@ public sealed partial class MainWindow
     {
         if (_keepAsked || !GameSource.WillKeep(p.Root)) return true;
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Surface.Choose(GameSource.KeepTitle, OpenSmash.Launcher.UiLocale.Text(GameSource.KeepBefore), "INSTALL", "CANCEL", () => answer.TrySetResult(true), () => answer.TrySetResult(false), waits: true);
+        Surface.Choose("Keep your game files", OpenSmash.Launcher.UiLocale.Text(GameSource.KeepBefore), "Install", "Cancel", () => answer.TrySetResult(true), () => answer.TrySetResult(false), waits: true);
         return _keepAsked = await answer.Task;
     }
 
-    /// <summary>Settings > Storage > MAKE MY OWN COPY (as LauncherForm.GameSource.cs): the update's data copied into the install
+    /// <summary>Settings > Storage > Make my own copy (as LauncherForm.GameSource.cs): the update's data copied into the install
     /// (tools/own_copy.py), so that the player's update file can go</summary>
     async Task MakeOwnCopy()
     {
         var p = RequireProject();
         string file = GameSource.Spare(p.Root);
         if (file == "") { Surface.ReadSaveRow(); return; }
-        if (Surface.GameRunning || Surface.RoomGameRunning) { Surface.Alert("CLOSE THE GAME", OpenSmash.Launcher.UiLocale.Text("Close the game first.")); return; }
+        if (Surface.GameRunning || Surface.RoomGameRunning) { Surface.Alert("Close the game", OpenSmash.Launcher.UiLocale.Text("Close the game first.")); return; }
         if (_updateBusy || Surface.OperationRunning || Surface.IsInstalling || Surface.ModsRunning || Surface.HasPrompt || !await GameSourceReady(p)) return;
         long bytes = GameSource.UpdateBytes(p.Root);
         string why = GameSource.CopyProblem(p.Root, OpenSmash.Launcher.UiLocale.Text);
-        if (why != "") { Surface.Alert("MAKE MY OWN COPY", why); return; }
+        if (why != "") { Surface.Alert("Make my own copy", why); return; }
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Surface.Choose("MAKE MY OWN COPY", OpenSmash.Launcher.UiLocale.Format(GameSource.CopyAsk, bytes / 1e9), "OK", "CANCEL", () => answer.TrySetResult(true), () => answer.TrySetResult(false), waits: true);
+        Surface.Choose("Make my own copy", OpenSmash.Launcher.UiLocale.Format(GameSource.CopyAsk, bytes / 1e9), "OK", "Cancel", () => answer.TrySetResult(true), () => answer.TrySetResult(false), waits: true);
         if (!await answer.Task || _updateBusy || Surface.OperationRunning || Surface.GameRunning) return;
-        _updateBusy = true; Surface.SetOperationLabel("COPYING THE UPDATE'S DATA"); Surface.OperationRunning = true;
+        _updateBusy = true; Surface.SetOperationLabel("Copying the update's data"); Surface.OperationRunning = true;
         string said = "";
         try
         {

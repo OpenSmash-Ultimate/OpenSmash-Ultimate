@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using OpenSmash.Core;
 
 namespace OpenSmash.Launcher
 {
@@ -16,92 +16,7 @@ namespace OpenSmash.Launcher
     // .nsz, or an installed-content folder of .nca files): it opens only each package's metadata NCA, checks that it is an
     // add-on content of this game (01006A800016E000), and adds it to the list. The files are not copied anywhere.
     // The build's step 7 (tools/build_game.py) reads the game folder's DLC again with --merge too, so what is added here stays.
-    static class DlcList
-    {
-        public const string App = "01006A800016E000";
-        public static readonly string[] Extensions = { ".nsp", ".xci", ".nsz", ".nca" };
-
-        public sealed class Entry
-        {
-            public int Index, Version = -1;
-            public string TitleId = "";
-        }
-
-        public static string File(string repo) => Path.Combine(repo, "dump", "modules", "aoc.cfg");
-
-        // The entries of an aoc.cfg (the runtime takes a line's first number; anything else on it is for people).
-        public static List<Entry> Parse(IEnumerable<string> lines)
-        {
-            var list = new Dictionary<int, Entry>();
-            foreach (string raw in lines)
-            {
-                string[] w = raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (w.Length == 0 || w[0].StartsWith("#") || !int.TryParse(w[0], out int index) || index <= 0) continue;
-                var e = new Entry { Index = index };
-                if (w.Length > 1 && Regex.IsMatch(w[1], "^[0-9A-Fa-f]{16}$")) e.TitleId = w[1].ToUpperInvariant();
-                if (w.Length > 2 && w[2].StartsWith("v") && int.TryParse(w[2].Substring(1), out int v)) e.Version = v;
-                list[index] = e;
-            }
-            return list.Values.OrderBy(e => e.Index).ToList();
-        }
-
-        public static List<Entry> Read(string path)
-        {
-            try { return System.IO.File.Exists(path) ? Parse(System.IO.File.ReadAllLines(path)) : new List<Entry>(); }
-            catch (IOException) { return new List<Entry>(); }
-            catch (UnauthorizedAccessException) { return new List<Entry>(); }
-        }
-
-        // "1-12, 15, 20-22": the indices, runs of consecutive ones as a-b.
-        public static string Ranges(IEnumerable<int> indices)
-        {
-            var all = indices.Distinct().OrderBy(i => i).ToList();
-            var parts = new List<string>();
-            for (int i = 0; i < all.Count;)
-            {
-                int j = i;
-                while (j + 1 < all.Count && all[j + 1] == all[j] + 1) j++;
-                parts.Add(j > i ? $"{all[i]}-{all[j]}" : $"{all[i]}");
-                i = j + 1;
-            }
-            return string.Join(", ", parts);
-        }
-
-        // The keys folder the install used (dump\build_folders.txt, "keys=<folder>"), when it still holds prod.keys; else null.
-        public static string? SavedKeys(string repo)
-        {
-            try
-            {
-                string saved = Path.Combine(repo, "dump", "build_folders.txt");
-                if (!System.IO.File.Exists(saved)) return null;
-                foreach (string line in System.IO.File.ReadAllLines(saved))
-                {
-                    int eq = line.IndexOf('=');
-                    if (eq <= 0 || line.Substring(0, eq).Trim() != "keys") continue;
-                    string dir = Environment.ExpandEnvironmentVariables(line.Substring(eq + 1).Trim());
-                    return HasKeys(dir) ? dir : null;
-                }
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
-            return null;
-        }
-
-        public static bool HasKeys(string? dir)
-        {
-            try { return !string.IsNullOrEmpty(dir) && System.IO.File.Exists(Path.Combine(dir, "prod.keys")); }
-            catch (ArgumentException) { return false; }
-        }
-
-        // What tools/nca.py aoc-cfg --merge said: (found in the files, now in the list, new), or null when it said neither.
-        public static (int Found, int Total, int New)? Result(string output)
-        {
-            var m = Regex.Match(output, @"found (\d+) add-on contents; wrote .*: (\d+) add-on contents \((\d+) new\)");
-            if (m.Success) return (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value));
-            if (output.Contains("no add-on content (DLC) of")) return (0, -1, 0);
-            return null;
-        }
-    }
-
+    // (the list, the keys folder and the tool's answer: OpenSmash.Core DlcList.cs, shared with OpenSmash.Avalonia)
     public partial class LauncherForm
     {
         List<DlcList.Entry>? _dlc;   // (null: not read yet - read when the tab is shown)
@@ -119,10 +34,10 @@ namespace OpenSmash.Launcher
         {
             var list = _dlc ?? new List<DlcList.Entry>();
             if (list.Count == 0)
-                return "No DLC is turned on. Add the DLC you dumped from your Switch: .nsp or .nsz files, an .xci with the DLC in it, or an installed-content folder. "
-                     + "The launcher checks that they are this game's DLC and turns on what they hold. The files are not copied: the DLC's fighters, stages and music are already in the 13.0.5 update.";
-            return UiLocale.Interpolate($"Turned on: add-on contents {DlcList.Ranges(list.Select(e => e.Index))}.") + " "
-                 + UiLocale.Text("The game reads this list when it starts. To add more, pick your other DLC files: the ones already on stay on.");
+                return "Add the DLC you dumped from your Switch (.nsp, .nsz or .xci files, or an installed-content folder). "
+                     + "Nothing is copied; the fighters, stages and music are already in the 13.0.5 update.";
+            return UiLocale.Interpolate($"Turned on: DLC {DlcList.Ranges(list.Select(e => e.Index))}.") + " "
+                 + UiLocale.Text("To add more, pick your other DLC files. The ones already on stay on.");
         }
 
         // ADD DLC FILES / ADD A FOLDER: the files or the folder picked, read by tools/nca.py aoc-cfg --merge.
@@ -221,41 +136,41 @@ namespace OpenSmash.Launcher
             try { stamp = File.GetLastWriteTimeUtc(DlcList.File(_repo)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { stamp = default; }
             if (_dlc == null || stamp != _dlcStamp) { _dlcStamp = stamp; _dlc = DlcList.Read(DlcList.File(_repo)); }
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
-            float cwIn = Math.Min(cw, 720 * s);
-            float ch = Math.Min(viewH, 420 * s);
+            float cwIn = cw;   // (2026-12-20: as wide as the other tabs' rows, so the group's row at the right sits over its edge; the text keeps a readable width)
             float pad = 30 * s;
-            using (var p = Theme.CutCorners(x, listTop, cwIn, ch, 18 * s))
+            float textW = Math.Min(cwIn - pad * 2, 660 * s);
+            // (as tall as what it holds, as the Update card: the last add's answer, the list, the buttons)
+            float MeasureText(string t) => g.MeasureString(UiLocale.Text(t), FB(14 * s), (int)Math.Max(1, textW)).Height;
+            float answerPart = _dlcText.Length > 0 ? Math.Min(64 * s, MeasureText(_dlcText) + 2 * s) + 12 * s : 0;
+            float ch = Math.Min(viewH, 76 * s + answerPart + Math.Max(44 * s, MeasureText(DlcStatus()) + 4 * s) + 16 * s + 44 * s + 28 * s);
+            using (var p = Theme.RoundRect(x, listTop, cwIn, ch, 6 * s))
             {
-                using (var b = new SolidBrush(A(White(10)))) g.FillPath(b, p);
-                using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
+                using (var b = new SolidBrush(A(Theme.Fade(Theme.Text, 0.03f)))) g.FillPath(b, p);
+                using (var pen = new Pen(A(Theme.Fade(Theme.Text, 0.2f)), Math.Max(1, s))) g.DrawPath(pen, p);
             }
-            Font hf = FM(12 * s);
-            float hsp = 12 * s * 0.16f;
-            Theme.Label(g, "DLC", hf, A(Theme.Accent), x + pad, listTop, 52 * s, hsp);
-            float rule = x + pad + Theme.TextWidth(g, "DLC", hf, hsp) + 14 * s;
-            if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
             int n = _dlc.Count;
-            string big = _dlcBusy ? "READING THE DLC…" : n == 0 ? "NO DLC ON" : n == 1 ? "1 DLC PACKAGE ON" : UiLocale.Interpolate($"{n} DLC PACKAGES ON");
-            Theme.Label(g, big, FD(34 * s), A(n > 0 && !_dlcBusy ? Theme.Text : Theme.Muted), x + pad, listTop + 38 * s, 34 * s, 0.34f * s);
-            float ty = listTop + 90 * s;
+            string big = _dlcBusy ? "Reading the DLC…" : n == 0 ? "No DLC on" : n == 1 ? "1 DLC package on" : UiLocale.Interpolate($"{n} DLC packages on");
+            Theme.Label(g, big, FB(24 * s, true), A(n > 0 && !_dlcBusy ? Theme.Text : Theme.Muted), x + pad, listTop + 24 * s, 34 * s);
+            float ty = listTop + 76 * s;
             float bh = 44 * s, by = listTop + ch - bh - 28 * s;
             float textH = by - ty - 16 * s;
             if (_dlcText.Length > 0)
             {   // (the last add's answer first, the list under it)
-                float answerH = Math.Min(Math.Min(textH, 64 * s), g.MeasureString(UiLocale.Text(_dlcText), FB(14 * s), (int)(cwIn - pad * 2)).Height + 2 * s);
-                Theme.DrawWrapped(g, _dlcText, FB(14 * s), A(Theme.Text), x + pad, ty, cwIn - pad * 2, answerH);
+                float answerH = Math.Min(Math.Min(textH, 64 * s), g.MeasureString(UiLocale.Text(_dlcText), FB(14 * s), (int)textW).Height + 2 * s);
+                Theme.DrawWrapped(g, _dlcText, FB(14 * s), A(Theme.Text), x + pad, ty, textW, answerH);
                 ty += answerH + 12 * s;
                 textH = by - ty - 16 * s;
             }
-            Theme.DrawWrapped(g, DlcStatus(), FB(14 * s), A(Theme.Muted), x + pad, ty, cwIn - pad * 2, Math.Max(0, textH));
-            float wFiles = 230 * s, wFolder = 190 * s, wRef = 130 * s, gap = 12 * s;
+            Theme.DrawWrapped(g, DlcStatus(), FB(14 * s), A(Theme.Muted), x + pad, ty, textW, Math.Max(0, textH));
+            float gap = 12 * s, k = Math.Min(1, (cwIn - pad * 2 - gap * 2) / (550 * s));   // (smaller in a narrow window)
+            float wFiles = 230 * s * k, wFolder = 190 * s * k, wRef = 130 * s * k;
             float xFiles = x + cwIn - pad - wFiles, xFolder = xFiles - gap - wFolder, xRef = xFolder - gap - wRef;
             bool can = !_dlcBusy;
-            Theme.ButtonAnimated(g, "REFRESH", xRef, by, wRef, bh, s, false, Hov("dlc:refresh", can && _hover == "dlc:refresh"), can, 12 * s, _alpha, press: Press("dlc:refresh"));
+            SettingsButton(g, "Refresh", xRef, by, wRef, bh, false, Hov("dlc:refresh", can && _hover == "dlc:refresh"), can, 14 * s, Press("dlc:refresh"));
             if (can) AddHit("dlc:refresh", xRef, by, wRef, bh);
-            Theme.ButtonAnimated(g, "ADD A FOLDER…", xFolder, by, wFolder, bh, s, false, Hov("dlc:folder", can && _hover == "dlc:folder"), can, 12 * s, _alpha, press: Press("dlc:folder"));
+            SettingsButton(g, "Add a folder…", xFolder, by, wFolder, bh, false, Hov("dlc:folder", can && _hover == "dlc:folder"), can, 14 * s, Press("dlc:folder"));
             if (can) AddHit("dlc:folder", xFolder, by, wFolder, bh);
-            Theme.ButtonAnimated(g, _dlcBusy ? "WORKING…" : "ADD DLC FILES…", xFiles, by, wFiles, bh, s, true, Hov("dlc:files", can && _hover == "dlc:files"), can, 13 * s, _alpha, press: Press("dlc:files"));
+            SettingsButton(g, _dlcBusy ? "Working…" : "Add DLC files…", xFiles, by, wFiles, bh, true, Hov("dlc:files", can && _hover == "dlc:files"), can, 14 * s, Press("dlc:files"));
             if (can) AddHit("dlc:files", xFiles, by, wFiles, bh);
             PopFade(g, st);
         }

@@ -46,8 +46,8 @@ namespace OpenSmash.Core
 
         static string Str(JsonElement o, string n, int max = 40)
         {
-            if (!o.TryGetProperty(n, out var v) || v.ValueKind != JsonValueKind.String) return "";
-            string s = (v.GetString() ?? "").Trim();
+            if (!o.TryGetProperty(n, out var v)) return "";
+            string s = v.Text().Trim();
             return s.Length > max ? s.Substring(0, max) : s;
         }
 
@@ -56,7 +56,7 @@ namespace OpenSmash.Core
             if (!o.TryGetProperty(n, out var v)) return 0;
             if (v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long l)) return l;
             if (v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double d)) return (long)d;
-            if (v.ValueKind == JsonValueKind.String && long.TryParse(v.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long s)) return s;
+            if (v.ValueKind == JsonValueKind.String && long.TryParse(v.Text(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long s)) return s;
             return 0;
         }
 
@@ -64,7 +64,7 @@ namespace OpenSmash.Core
         {
             if (!o.TryGetProperty(n, out var v)) return 0;
             if (v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double d)) return d;
-            if (v.ValueKind == JsonValueKind.String && double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double s)) return s;
+            if (v.ValueKind == JsonValueKind.String && double.TryParse(v.Text(), NumberStyles.Float, CultureInfo.InvariantCulture, out double s)) return s;
             return 0;
         }
 
@@ -108,19 +108,29 @@ namespace OpenSmash.Core
                         }
                     list.Add(row);
                 }
+                if (list.Count == 0 && d.RootElement.GetArrayLength() > 0) return null;   // (rows, and not one that is a player's: not an empty board)
                 return list;
             }
             catch (JsonException) { return null; }
         }
 
         /// <summary>the board's first rows for a region (null: every region); null when the service did not answer with one</summary>
-        public static async Task<List<RankedRow>> TopAsync(Account account, string region, int limit = 10)
+        public static Task<List<RankedRow>> TopAsync(Account account, string region, int limit = 10) => AskAsync(account, region, null, limit);
+
+        /// <summary>one player's own row over every region, found by name and number; null when there is none, or no answer</summary>
+        public static async Task<RankedRow> PlayerAsync(Account account, string username, int tag) =>
+            string.IsNullOrEmpty(username) ? null : Player(await AskAsync(account, null, username, 50), username, tag);
+
+        public static RankedRow Player(List<RankedRow> rows, string username, int tag) =>
+            rows?.FirstOrDefault(r => r.Placed && r.Tag == tag && string.Equals(r.Username, username, StringComparison.OrdinalIgnoreCase));
+
+        static async Task<List<RankedRow>> AskAsync(Account account, string region, string search, int limit)
         {
             if (account == null || !account.Service.Configured) return null;
             if (region != null && !Regions.Contains(region)) region = null;
             try
             {
-                string body = JsonSerializer.Serialize(new Dictionary<string, object> { ["p_region"] = region, ["p_search"] = null, ["p_fighter"] = null, ["p_limit"] = Math.Clamp(limit, 1, 50), ["p_offset"] = 0 });
+                string body = JsonSerializer.Serialize(new Dictionary<string, object> { ["p_region"] = region, ["p_search"] = search, ["p_fighter"] = null, ["p_limit"] = Math.Clamp(limit, 1, 50), ["p_offset"] = 0 });
                 return Parse(await account.AnonRpcAsync(Rpc, body))?.Take(Math.Max(0, limit)).ToList();
             }
             catch (Exception e) when (e is AccountException || e is HttpRequestException || e is TaskCanceledException || e is InvalidOperationException) { return null; }

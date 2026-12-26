@@ -111,8 +111,9 @@ static class ArenaChecks
         var notReady = ArenaLine.Parse(status.Raw.Replace("\"ready\":true", "\"ready\":false"));
         check(ArenaCard.FromInstall(notReady, null, status.Exe, Rel("0.2.81")).Kind == ArenaStateKind.Incomplete, "arena state: installed, not built: Incomplete (Install resumes)");
         check(ArenaCard.FromInstall(null, null, null, Rel("0.2.80")).Kind == ArenaStateKind.NotInstalled, "arena state: nothing found: Not installed");
-        var old = ArenaCard.FromInstall(null, SemVer.Parse("0.2.79"), @"D:\Old\SSBU-Arena.exe", Rel("0.2.80"));
-        check(old.Kind == ArenaStateKind.UpdateAvailable && old.UpdateRequired && old.Installed && old.InstallDir == @"D:\Old", "arena state: an install older than the hand-off: Update required");
+        string oldDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Old");   // (a path of this system: D:\Old has no folder in it off Windows)
+        var old = ArenaCard.FromInstall(null, SemVer.Parse("0.2.79"), System.IO.Path.Combine(oldDir, "SSBU-Arena.exe"), Rel("0.2.80"));
+        check(old.Kind == ArenaStateKind.UpdateAvailable && old.UpdateRequired && old.Installed && old.InstallDir == oldDir, "arena state: an install older than the hand-off: Update required");
         check(ArenaCard.FromInstall(status, null, null, null, windows: false).Kind == ArenaStateKind.NotSupported, "arena state: not Windows");
 
         // a new install from the release's exe, cancelled after 150 s: two starts (the exe copied itself into the install folder)

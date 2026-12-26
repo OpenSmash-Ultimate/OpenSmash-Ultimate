@@ -59,7 +59,7 @@ This is what `OpenSmash.exe` does by default. Every Local Wireless room that any
    - **To join:** open **Rooms List** and pick a room. Open rooms come first, fuller ones before emptier ones. The list shows up to 24 rooms (the game on its own stops at 10); scroll down for the rest. With more rooms than that in the lobby, any of them can be reached from the settings' **Lobby** page (version 3, below): pick a room there and it comes first in your Rooms List, or page the Rooms List 24 rooms at a time.
 4. Press <kbd>F1</kbd> to see the connection, for example `Online: 37 players, 4 rooms - you are Alpha, ping 48 ms`. A second line lists the other players in your room and how each one is reached ([see below](#direct-connections-and-your-internet-address)).
 
-`online_server.txt`, in the OpenSmash folder, names the lobby. Its first line that doesn't start with `#` is the lobby's address. The default, `auto`, joins the official lobby of your **server region**: EU (`eu.lobby.opensmashultimate.com:39421`), NA East (`na.lobby.opensmashultimate.com:39421`) or South America (`sa.lobby.opensmashultimate.com:39421`). The region is its own setting (Online > Server region in the launcher and in the game's settings menu, kept in `config/server_region.txt`): `auto`, the default, asks every region's lobby when the launcher or the game starts and plays on the one that answers soonest (shown as "Auto (EU, 24 ms)"); `eu`, `na-east` or `sa` picks one. One account works on all of them, but matchmaking, rooms, the players online and the GSP leaderboard (`/leaderboard.json`) are each lobby's own: **players on another region are not listed**, so friends who want to meet pick the same region (a Discord invite carries the region, and the friend's game joins it). Any region's lobby address in `online_server.txt` means "the official lobby" as `auto` does; the older public lobbies' (`smash.recomps.wtf`, `opensmash-lobby.duckdns.org`), `na` and `eu` (a lobby code after them is kept) mean it too. Port 39421 is the lobby with the game server for [Online mode](#online-mode-quickplay); port 39420 is the older lobby without it, which older OpenSmash versions use. Rooms on one don't show up on the other, so everyone in a group should use the same one.
+`online_server.txt`, in the OpenSmash folder, names the lobby. Its first line that doesn't start with `#` is the lobby's address. The default, `auto`, joins the official lobby of your **server region**: EU (`eu.lobby.opensmashultimate.com:39421`), NA East (`na.lobby.opensmashultimate.com:39421`) or South America (`sa.lobby.opensmashultimate.com:39421`). The region is its own setting (Online > Server region in the launcher and in the game's settings menu, kept in `config/server_region.txt`): `auto`, the default, asks every region's lobby when the launcher or the game starts and plays on the one that answers soonest (shown as "Auto (Europe, 24 ms)"); `eu`, `na-east` or `sa` picks one. One account works on all of them, but matchmaking, rooms, the players online and the GSP leaderboard (`/leaderboard.json`) are each lobby's own: **players on another region are not listed**, so friends who want to meet pick the same region (a Discord invite carries the region, and the friend's game joins it). Any region's lobby address in `online_server.txt` means "the official lobby" as `auto` does; the older public lobbies' (`smash.recomps.wtf`, `opensmash-lobby.duckdns.org`), `na` and `eu` (a lobby code after them is kept) mean it too. Port 39421 is the lobby with the game server for [Online mode](#online-mode-quickplay); port 39420 is the older lobby without it, which older OpenSmash versions use. Rooms on one don't show up on the other, so everyone in a group should use the same one.
 
 **Epic Online Services (EOS) are gone (OpenSmash 0.5.0).** The official lobbies relay every match and take only signed-in players (a lobby ticket from the launcher's account), so no player's internet address reaches another game. An `eos` line in `online_server.txt` (from an older version, a lobby code may follow), `SSBU_NET_RELAY=eos` or an older game's Discord invite naming `eos` now means the official lobby. With a lobby of your own, `SSBU_NET_DIRECT=1` allows direct paths.
 
@@ -68,7 +68,7 @@ This is what `OpenSmash.exe` does by default. Every Local Wireless room that any
 A lobby code hides your rooms from everyone who doesn't use the same code.
 
 1. Press <kbd>Esc</kbd> in the game and go to **Online**.
-2. Set **Play online in** to **private lobby**, choose **Lobby code**, and type your code.
+2. Set **Online mode** to **private lobby**, choose **Lobby code**, and type your code.
 3. Choose **Restart now**. Everyone in your group does the same, with the same code.
 
 The window `OpenSmash.exe` opens before the game does the same: set **Lobby** to **Private lobby (a code)** and type your code.
@@ -99,7 +99,7 @@ With version 3 set, a lobby or private room of version 2 still works: the game j
 ### Playing offline
 
 - the launcher's Offline lobby setting never goes online.
-- To make `OpenSmash.exe` start offline too, set **Play online in** to **offline** in the settings (**Online** page), or write `off` in `online_server.txt` in place of the address.
+- To make `OpenSmash.exe` start offline too, set **Online mode** to **offline** in the settings (**Online** page), or write `off` in `online_server.txt` in place of the address.
 - If the lobby doesn't answer for five seconds, the game plays offline by itself and keeps trying in the background.
 
 ## Online mode (Quickplay)
@@ -221,9 +221,9 @@ No batch files and no server. In the launcher, **PLAY → Host / Join** starts t
 - **Host:** open **Host / Join**, then press **Host**. The game copies your room code to the clipboard (settings menu: **Online → Copy room code** copies it again). In the game: **Local Wireless → Create a Room**. The code contains your internet address: share it only with people you trust.
 - **Friends:** open **Host / Join**, type or paste the host's room code, then **Join**. In the game: **Local Wireless → Rooms List**.
 
-To host or join at every start instead, set **Play online in** in the game's settings menu (below); a typed room code also works as the launcher's **Your own server**.
+To host or join at every start instead, set **Online mode** in the game's settings menu (below); a typed room code also works as the launcher's **Your own server**.
 
-In the game's settings menu these are **Online → Play online in → host a room (this PC)** and **your own server**; in `online_server.txt`, the host's line is `host` (or `host ourroom`). The router and firewall notes below apply the same way.
+In the game's settings menu these are **Online → Online mode → Host a room** and **Your own server**; in `online_server.txt`, the host's line is `host` (or `host ourroom`). The router and firewall notes below apply the same way.
 
 ### The host
 
@@ -258,7 +258,7 @@ The host's game only lets in players whose game matches its own: the same game b
 Players on the host's own network (the same home router, or one PC running two games) can skip the address and the room code. The host's game announces its room on the local network every second while it hosts, and a game set to look for it joins it by itself.
 
 1. The host starts hosting as above.
-2. Each other player sets the settings' **Online → Play online in** to **this network (LAN)** and restarts the game (or writes `lan` in `online_server.txt`, or starts the game with `SSBU_NET_RELAY=lan`).
+2. Each other player sets the settings' **Online → Online mode** to **LAN** and restarts the game (or writes `lan` in `online_server.txt`, or starts the game with `SSBU_NET_RELAY=lan`).
 3. The game listens for about a second and a half, then joins the first room it heard from a game of the same version, in that host's room. The overlay (<kbd>F2</kbd>) and **Online → Now** say which, and the **Lobby** page shows **Rooms on this network** with the count. If no host has started yet, it says `no room on this network yet (still looking)` and keeps listening: it joins as soon as a host starts, and moves to the next host if its host leaves.
 
 To join only one room among several hosts, give the room name too: `lan ourroom` in `online_server.txt`, or `SSBU_NET_ROOM=ourroom`. A room of another game build or OpenSmash version is heard but not joined (the Lobby page counts it apart). The host's game still checks the mods as for any joining player.
@@ -271,7 +271,7 @@ The announcement is a small UDP packet to the multicast group `239.255.13.13` an
 
 | Where the players are | Address the others type | What the host sets up |
 | :--- | :--- | :--- |
-| Same home network | Nothing: Play online in > this network ([above](#on-the-same-network-no-address-needed)), or the host PC's local address and port | Let incoming UDP through the host's firewall. |
+| Same home network | Nothing: Online mode > LAN ([above](#on-the-same-network-no-address-needed)), or the host PC's local address and port | Let incoming UDP through the host's firewall. |
 | Different homes, UPnP works | The public address the launcher shows | Nothing more: the launcher opened the port. |
 | Different homes, port forwarded by hand | The host's public address and port | Forward **UDP 39420** on the router to the host PC; allow it in the firewall. |
 | Everyone on one VPN or virtual LAN | The host's VPN address and port | Everyone joins the same virtual network and allows traffic between its members. |

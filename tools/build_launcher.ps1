@@ -1,6 +1,6 @@
 # Builds OpenSmash.exe (the launcher) and copies it to the folder root.
 # The root exe is a build product. *.exe is gitignored, so GitHub shows the
-# project (OpenSmash.Launcher) and this script, not the 72 MB file.
+# project (OpenSmash.Avalonia) and this script, not the program.
 # Close OpenSmash first. Windows will not replace an exe that is still running.
 param(
     [string]$Configuration = "Release",
@@ -9,14 +9,21 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
-$Project = Join-Path $Root "OpenSmash.Launcher\OpenSmash.Launcher.csproj"
-$Out = Join-Path $Root "OpenSmash.Launcher\bin\publish"
+$Publisher = Join-Path $PSScriptRoot "publish_avalonia.py"
+$Out = Join-Path $Root ("dist\launcher-" + [guid]::NewGuid().ToString("N").Substring(0, 12))
 $Exe = Join-Path $Root "OpenSmash.exe"
 $StagedExe = Join-Path $Root "OpenSmash.new.exe"
 
-if (-not (Test-Path $Project)) { throw "Launcher project not found: $Project" }
+if (-not (Test-Path -LiteralPath $Publisher)) { throw "Launcher build script not found: $Publisher" }
 $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $dotnet) { throw "dotnet was not found. Install the .NET 8 SDK, then run this again." }
+$python = @("deps\venv\Scripts\python.exe", "deps\python\python.exe") | ForEach-Object { Join-Path $Root $_ } |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $python) {
+    $command = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $command) { throw "Python 3.10 or newer was not found. Run the setup first." }
+    $python = $command.Source
+}
 
 if ($LauncherPid -gt 0) {
     $launcher = Get-Process -Id $LauncherPid -ErrorAction SilentlyContinue
@@ -29,12 +36,14 @@ elseif (Get-Process -Name OpenSmash -ErrorAction SilentlyContinue) {
 }
 
 Write-Output "Publishing the launcher..."
-& dotnet publish $Project -c $Configuration -o $Out
-if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)." }
-
-$built = Join-Path $Out "OpenSmash.exe"
-if (-not (Test-Path $built)) { throw "Publish finished but $built is missing." }
-Copy-Item -LiteralPath $built -Destination $StagedExe -Force
+try {
+    & $python $Publisher --rid win-x64 --configuration $Configuration --output-root $Out
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)." }
+    $built = Join-Path $Out "win-x64\OpenSmash.Avalonia.exe"
+    if (-not (Test-Path -LiteralPath $built)) { throw "Publish finished but $built is missing." }
+    Copy-Item -LiteralPath $built -Destination $StagedExe -Force
+}
+finally { if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Recurse -Force -ErrorAction SilentlyContinue } }
 
 if ($LauncherPid -gt 0) {
     Write-Output "__OPENSMASH_RESTART__"
