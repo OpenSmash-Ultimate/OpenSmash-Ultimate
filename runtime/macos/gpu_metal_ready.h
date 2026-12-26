@@ -21,6 +21,7 @@
  * makes that many and ends (tests). */
 #include <dirent.h>
 #include <dispatch/dispatch.h>
+#include <os/lock.h>
 #include <removefile.h>
 #include <sys/file.h>
 
@@ -90,7 +91,12 @@ static int ready_open(Prewarm *table, u32 i) {
     NSError *err = nil;
     MTLBinaryArchiveDescriptor *d = [MTLBinaryArchiveDescriptor new];
     d.url = url;
+    /* One archive at a time: Metal grows blocks of up to 125 MB for each it opens, 0.35 GB in all, and malloc keeps them (macOS 27.2). Opened
+     * together, two threads had such a set each, and the game some 0.35 GB more for the whole run. The pipelines are made side by side. */
+    static os_unfair_lock one_at_a_time = OS_UNFAIR_LOCK_INIT;
+    os_unfair_lock_lock(&one_at_a_time);
     id<MTLBinaryArchive> archive = [dev newBinaryArchiveWithDescriptor:d error:&err];
+    os_unfair_lock_unlock(&one_at_a_time);
     id<MTLLibrary> lib = archive ? [dev newLibraryWithURL:url error:&err] : nil;
     if (!lib) {
         fprintf(stderr, "[gfx] %s: %s\n", path, first_error(err));
