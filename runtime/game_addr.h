@@ -38,6 +38,11 @@
  *                         (0 normal, 1 battlefield, 2 omega), + 0xc flags, + 0x10 a second id.
  *   STAGE_CHOICE_INDEX    u32: the entry in use.
  *   STAGE_HAZARDS         u8: stage hazards on / off (ssbu-recomp wrote it; not verified there).
+ *   BATTLE_OBJECTS        -> five tables of what is in a match, by category (an object's id >> 28: 0 fighters,
+ *                         1 projectiles, 4 items): + 8 the entries, + 0x18 how many. An entry (0xf940, 0x3c30,
+ *                         0x60c0, 0x300, 0x2b0 bytes): + 8 id (category << 28 | its place << 16 | ...), + 0xc
+ *                         kind, + 0x20 module accessor, + 0x3a state (over 3: active); its virtual function at
+ *                         + 0x3e8 gives the id of whose it is (as SSBU Arena's match recorder reads them).
  *   CLOCK_READ_n          return addresses of the clock reads the game turns into random seeds
  *                         (ssbu-recomp's SSBU_FIXED_SEED answers them with a constant): compared
  *                         with a caller's link register, not called.
@@ -62,6 +67,7 @@
     X(STAGE_CHOICES,         0x71053097c0, 0x710530a7c0)   /* data */ \
     X(STAGE_CHOICE_INDEX,    0x7105309968, 0x710530a968)   /* data */ \
     X(STAGE_HAZARDS,         0x7105309985, 0x710530a985)   /* data */ \
+    X(BATTLE_OBJECTS,        0x71052b7548, 0x71052b8548)   /* data */ \
     X(CLOCK_READ_1,          0x7100047d20, 0x7100047d20)   /* code: a return address */ \
     X(CLOCK_READ_2,          0x7100138534, 0x7100138534)   /* code: a return address */ \
     X(CLOCK_READ_3,          0x710366d1f0, 0x710366d7a0)   /* code: a return address */ \

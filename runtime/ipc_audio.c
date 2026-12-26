@@ -459,14 +459,15 @@ static void open_device(void) {
 
 /* TEST ONLY (ported from ssbu-recomp's nnaudio.c), nothing without the variables; both see the game's
  * own samples as it appends them, before the volume and with or without a device (muted headless runs too):
- *   SSBU_WAV=<file>         the first 30 s written to a 48 kHz stereo 16-bit WAV file
+ *   SSBU_WAV=<file>         the first 30 s written to a 48 kHz stereo 16-bit WAV file; of a replay that
+ *                           starts hidden (SSBU_REPLAY_HIDE) from when its window is there
+ *   SSBU_WAV_SECONDS=<n>    that many seconds of it (up to an hour)
  *   SSBU_AUDIO_HASH=<file>  one line per buffer: index, frames, peak, FNV-1a 64 of its bytes (two builds'
  *                           mixer output compared line by line). Rollback replays are recorded again. */
-#define WAV_SECONDS 30
 static void test_tap(const u8 *pcm, u64 size) {
     static int tried;
     static FILE *wav, *hash;
-    static u64 wav_bytes, index;
+    static u64 wav_bytes, index, wav_most;
     if (!tried) {
         tried = 1;
         const char *w = getenv("SSBU_WAV"), *h = getenv("SSBU_AUDIO_HASH");
@@ -477,6 +478,9 @@ static void test_tap(const u8 *pcm, u64 size) {
             fwrite(header, 1, sizeof header, wav);
         }
         if (h && *h) hash = fopen(h, "w");
+        const char *s = getenv("SSBU_WAV_SECONDS");
+        int seconds = s ? atoi(s) : 0;
+        wav_most = (u64)(seconds < 1 ? 30 : seconds > 3600 ? 3600 : seconds) * RATE * FRAME;
     }
     if (hash) {
         u64 fnv = 0xcbf29ce484222325ull;
@@ -487,12 +491,12 @@ static void test_tap(const u8 *pcm, u64 size) {
         if (!(index & 63)) fflush(hash);
     }
     index++;
-    if (wav && wav_bytes < (u64)WAV_SECONDS * RATE * FRAME) {
-        u64 k = size < (u64)WAV_SECONDS * RATE * FRAME - wav_bytes ? size : (u64)WAV_SECONDS * RATE * FRAME - wav_bytes;
+    if (wav && !display_hidden()) {
+        u64 k = size < wav_most - wav_bytes ? size : wav_most - wav_bytes;
         fwrite(pcm, 1, (size_t)k, wav);
         wav_bytes += k;
         /* (the sizes written every 64 buffers and at the end, so a game that is killed leaves a playable file) */
-        int last = wav_bytes >= (u64)WAV_SECONDS * RATE * FRAME;
+        int last = wav_bytes >= wav_most;
         if (!(index & 63) || last) {
             u32 data = (u32)wav_bytes, riff = data + 36;
             u8 le[4];
@@ -502,7 +506,7 @@ static void test_tap(const u8 *pcm, u64 size) {
             fseek(wav, at, SEEK_SET);
             fflush(wav);
         }
-        if (last) { fclose(wav); wav = NULL; fprintf(stderr, "[audio] SSBU_WAV: %d s written\n", WAV_SECONDS); }
+        if (last) { fclose(wav); wav = NULL; fprintf(stderr, "[audio] SSBU_WAV: %d s written\n", (int)(wav_most / (RATE * FRAME))); }
     }
 }
 
@@ -528,7 +532,7 @@ static void append(u64 desc, u64 tag) {
             u32 at = (u32)((audio.wpos + done) % RING), k = (u32)(size - done);
             if (k > RING - at) k = RING - at;
             memcpy(audio.ring + at, src + done, k);
-            f32 gain = audio.volume * (f32)audio_master_volume() / 100.0f;
+            f32 gain = display_hidden() ? 0 : audio.volume * (f32)audio_master_volume() / 100.0f;
             if (gain != 1.0f) {
                 i16 *s = (i16 *)(audio.ring + at);
                 for (u32 i = 0; i < k / 2; i++) {

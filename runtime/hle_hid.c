@@ -103,6 +103,11 @@ void input_seq_mark(const char *what) {
     else if (!known) fprintf(stderr, "[seq] mark %s not kept: %d marks already, so a step waiting for it waits for ever\n", what, SEQ_MARKS);
 }
 
+int input_seq_waits(const char *what) {
+    int at = seq_on ? seq.index : 0;   /* (a look without its lock: one tick early or late is the same) */
+    return seq_on && at < seq.count && seq.steps[at].kind == SEQ_MARK && !strcmp(seq.steps[at].mark, what) && !seq_seen(what, NULL);
+}
+
 void input_seq_set_steps(SeqStepsFn *steps_per_poll) { seq_steps = steps_per_poll; }
 
 void input_seq_presented(u64 draws_total) {   /* (the vsync thread only) */

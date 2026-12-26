@@ -368,6 +368,7 @@ static void show_held(int hold) {   /* (hold: the buffer event is left to ll_rel
 static void speed_loop(void) {
     u64 frames = 0, second = GetTickCount64();
     for (;;) {
+        if (display_speed() == 1) { speed_mode = 0; return; }   /* (display_unhide: at the display's pace from here on) */
         queue_lock();
         int queued = 0;
         for (;;) {

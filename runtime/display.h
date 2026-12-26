@@ -110,6 +110,12 @@ void display_set_motion(int mode);
  * n x 60 a second (display_speed_tick waits for the next one's time), 0 = uncapped. */
 double display_speed(void);
 void display_speed_tick(void);
+/* (hle_replay.c) Until there is something to watch: no window, no sound, and frames as fast as they come. display_hide before
+ * the window is made, display_unhide once, on any thread. Only Windows; elsewhere the window is there from the start. */
+void display_hide(void);
+void display_unhide(void);
+int display_hidden(void);
+#define REPLAY_CALL "replay"   /* (hle_replay.c) SSBU_SEQ's mark for a hidden game that waits: it has been told which match to play */
 
 /* The settings menu (gpu_menu.c), which saves display.ini itself: the settings in effect, and
  * changes that take effect now. The window's size and the graphics card count at the next start. */

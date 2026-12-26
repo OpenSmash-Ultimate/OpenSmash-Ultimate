@@ -179,19 +179,21 @@ static inline uint64_t fixed_entropy(uint64_t n, uint64_t sub) { return fixed_mi
 
 /* ---- SSBU_DEBUG_MATCH ------------------------------------------------------------------- */
 /* "p1=<fighter>,p2=<fighter>|cpu|human,p3=..,p4=..,c1=<colour>..c4=<colour>,stage=<name>,
- * form=omega|battlefield|normal,hazards=on|off,cpu=<level>,items=on|off|low|high|<0-4>,stock=<n>,time=<min>"
+ * form=omega|battlefield|normal,hazards=on|off,cpu=<level>,items=on|off|low|high|<0-4>,stock=<n>,time=<min>,
+ * rule=stock|time,seconds=<n>"
  * (items: the match block's item appearance word, 0 none, on = 2 as before, high = 3; round 7)
  * (ssbu-recomp's debug match; c1..c4: a player's costume, 0-7, as ssbu-recomp's c1..c8). A
  * key left out keeps what it was (a list's lines add up); -1: not set. time: the time limit in
  * minutes (the match block's +0x48, in frames). tag1..tag4=<n>: the player plays with the save's
- * name tag n (1: the list's first slot, 0: none), as if picked on the select screen (#152). */
+ * name tag n (1: the list's first slot, 0: none), as if picked on the select screen (#152). rule: the kind of match,
+ * whatever the screens' rule is; without it the stocks count only in one that is on stocks already. seconds: the time limit too. */
 typedef struct DebugMatch {
     char name[4][32], stage[48];
-    int p2type, form, hazards, cpu, items, time, stock, colour[4], tag[4];
+    int p2type, form, hazards, cpu, items, time, stock, rule, seconds, colour[4], tag[4];
 } DebugMatch;
 static inline void dm_init(DebugMatch *m) {
     memset(m, 0, sizeof *m);
-    m->p2type = m->form = m->hazards = m->cpu = m->items = m->time = m->stock = -1;
+    m->p2type = m->form = m->hazards = m->cpu = m->items = m->time = m->stock = m->rule = m->seconds = -1;
     for (int i = 0; i < 4; i++) m->colour[i] = m->tag[i] = -1;
 }
 static inline void dm_parse(DebugMatch *m, const char *text) {
@@ -215,6 +217,8 @@ static inline void dm_parse(DebugMatch *m, const char *text) {
         else if (!strcmp(k, "items")) m->items = !strcmp(v, "on") ? 2 : !strcmp(v, "low") ? 1 : !strcmp(v, "high") ? 3 : v[0] >= '0' && v[0] <= '4' && !v[1] ? v[0] - '0' : 0;
         else if (!strcmp(k, "time")) m->time = atoi(v);
         else if (!strcmp(k, "stock")) m->stock = atoi(v);
+        else if (!strcmp(k, "rule")) m->rule = !strcmp(v, "stock") ? 1 : !strcmp(v, "time") ? 0 : -1;
+        else if (!strcmp(k, "seconds")) m->seconds = atoi(v);
     }
 }
 
@@ -231,6 +235,7 @@ static inline void dm_chara(uint8_t *st, const char *name) {
     fight_put64(st + 0x88, 0xc100000000000000ull | fight_hash40(nm));
 }
 static inline uint32_t dm_player(const DebugMatch *m, int idx, uint8_t *st, uint32_t type_was, const uint8_t *p2) {
+    if (m->rule >= 0 && type_was != 3) st[5] = (uint8_t)m->rule;
     if (m->stock > 0 && type_was != 3 && st[5] == 1) st[0xa] = (uint8_t)m->stock;
     if ((idx == 2 || idx == 3) && m->name[idx][0] && p2) {
         if (type_was == 3 || fight_get32(st + 0x78) != 1) {
@@ -273,6 +278,19 @@ static inline void dm_stage(const DebugMatch *m, uint8_t *sel, uint8_t *hazards,
     if (m->form >= 0) fight_put32(sel + 8, (uint32_t)m->form);
     if (m->hazards >= 0) *hazards = (uint8_t)m->hazards;
     if (m->items >= 0) fight_put32(items, (uint32_t)m->items);
+}
+
+/* The match block's rule, 0x4d bytes taken: the screens have put theirs into it. +2 the kind (0 time, 1 stock), +0x48 the limit in
+ * frames, +0x4c the stocks; +0x14, +0x1a and +0x1e are as a stock match has them (without them it plays on stocks but shows points). */
+static inline void dm_rule(const DebugMatch *m, uint8_t *block) {
+    if (m->rule >= 0) {
+        block[2] = block[0x14] = block[0x1e] = (uint8_t)m->rule;
+        block[0x1a] = (uint8_t)!m->rule;
+        if (!m->rule) block[0x4c] = 0;
+        else if (m->stock > 0) block[0x4c] = (uint8_t)m->stock;
+    }
+    if (m->time > 0) fight_put32(block + 0x48, (uint32_t)m->time * 3600);      /* (25200 is 7 minutes) */
+    if (m->seconds > 0) fight_put32(block + 0x48, (uint32_t)m->seconds * 60);
 }
 
 /* The next line of SSBU_DEBUG_MATCH_LIST at a new match set-up: a blank line keeps the match
