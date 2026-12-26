@@ -24,6 +24,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
@@ -245,16 +246,34 @@ def ensure(dll, zip_path=None, log=print, get=None):
         return False
 
 
+def published(get=None, log=print):
+    """For a release (.github/workflows/release.yml; by hand before the tag): whether players can download the library of
+    this source. 0.6.4-rc.5 went out without it, and every setup built it on the player's own PC."""
+    tag = prebuilt_tag()
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            fetch_prebuilt(os.path.join(d, DLL_NAME), get=get, log=lambda *_: None)
+    except Exception as e:
+        log(f"{tag}: {DLL_NAME} cannot be downloaded ({e}). Start the workflow \"glslang release\" on this commit's branch "
+            "or tag, and go on when it is done.")
+        return False
+    log(f"{tag}: {DLL_NAME} is out, and its SHA-256 is right")
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--zip", help="a copy of " + ASSET + " already on this PC")
     ap.add_argument("--out", default=os.path.join(ROOT, "build", DLL_NAME), help="the DLL to make")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--key", action="store_true", help="the prebuilt release's tag for this source")
+    ap.add_argument("--published", action="store_true", help="fails when the prebuilt release for this source is not out")
     a = ap.parse_args()
     if a.key:
         print(prebuilt_tag())
         return 0
+    if a.published:
+        return 0 if published() else 1
     if a.status:
         print(f"glslang {VERSION} in {DIR}: {'there' if have() else 'missing'}")
         print(f"{a.out}: {'current' if have() and dll_current(a.out) else 'missing or stale'}")
