@@ -56,6 +56,8 @@ jobs:
           python3 tools/release/make_release.py sources "$tag"   # (tools/release_version.txt names this version, or nothing is built)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$(python3 tools/release/make_release.py version "$tag")" >> "$GITHUB_OUTPUT"
+      - name: The shader library for Windows is out   # (its own release, glslang-release.yml: started by hand before the tag)
+        run: python3 tools/glslang_lib.py --published
       - name: No game data in the history
         run: python3 .github/scripts/check_no_game_data.py
       - name: Release tools' own tests

@@ -37,6 +37,19 @@ class PrebuiltTests(unittest.TestCase):
             self.assertTrue(glslang_lib.fetch_prebuilt(dll, get=get, log=lambda *a: None))
             self.assertEqual(len(calls), n)   # (current: nothing downloaded)
 
+    def test_a_release_without_it_is_stopped(self):
+        said = []
+        self.assertTrue(glslang_lib.published(get=release(b'MZ prebuilt')[0], log=said.append))
+        self.assertFalse(glslang_lib.published(get=release(b'MZ prebuilt', b'MZ other')[0], log=said.append))
+        def missing(url):
+            raise OSError('HTTP Error 404: Not Found')
+        self.assertFalse(glslang_lib.published(get=missing, log=said.append))
+        self.assertIn(glslang_lib.prebuilt_tag(), said[-1])
+        self.assertIn('glslang release', said[-1])
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.github', 'workflows', 'release.yml'), encoding='utf-8') as f:
+            check = f.read().split('\n  runtime:')[0]
+        self.assertIn('tools/glslang_lib.py --published', check)   # (in the first job: nothing is built without it)
+
     def test_wrong_hash_refused(self):
         with tempfile.TemporaryDirectory() as d:
             dll = os.path.join(d, 'ssbu_glslang.dll')
