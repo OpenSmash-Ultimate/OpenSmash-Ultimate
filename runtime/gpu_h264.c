@@ -346,11 +346,110 @@ void h264_drain(H264Picture got, void *user) {
     IMFTransform_ProcessMessage(mf.t, MFT_MESSAGE_COMMAND_FLUSH, 0);
     IMFTransform_ProcessMessage(mf.t, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
 }
+#elif defined(__linux__) && __has_include(<libavcodec/avcodec.h>)
+/* ---- the decoder on Linux: FFmpeg's libavcodec, loaded when a movie first needs it (as ssbu-recomp's mf_ffmpeg.c
+ * does), so the program starts without it. A build without its headers has no decoder (below). After #853's proposal. */
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <libavcodec/avcodec.h>
+
+#define STR_HELPER(x) #x
+#define STR(x) STR_HELPER(x)
+
+static struct {
+    int state;   /* 0 not yet, 1 ready, -1 none */
+    AVCodecContext *ctx;
+    AVPacket *pkt;
+    AVFrame *frm;
+    uint8_t *uv;      /* the chroma plane, interleaved */
+    size_t uv_cap;
+    H264Picture got;  /* where the picture being decoded goes */
+    void *user;
+    uint64_t tag;
+    int (*send_packet)(AVCodecContext *, const AVPacket *);
+    int (*receive_frame)(AVCodecContext *, AVFrame *);
+    void (*flush_buffers)(AVCodecContext *);
+} ff;
+
+/* Part of the picture being decoded is done (libavcodec's draw_horiz_band, in decoding order). With its last
+ * rows the picture is whole and goes to `got`: at once, B pictures too, as the engine and Media Foundation do.
+ * libavcodec's own output would hold pictures back for display order, or drop B pictures with the SPS above.
+ * (Its H.264 decoder calls this but does not list AV_CODEC_CAP_DRAW_HORIZ_BAND: checked with FFmpeg 4.4, 6.1, 7.1 and 9.1.) */
+static void ff_band(AVCodecContext *ctx, const AVFrame *frm, int offset[AV_NUM_DATA_POINTERS], int y, int type, int height) {
+    (void)offset; (void)type;
+    uint32_t w = (uint32_t)ctx->width, h = (uint32_t)ctx->height, cw = (w + 1) / 2, ch = (h + 1) / 2;
+    if (y + height < ctx->height || ctx->pix_fmt != AV_PIX_FMT_YUV420P || frm->linesize[0] < (int)(2 * cw)) return;
+    uint32_t pitch = (uint32_t)frm->linesize[0];
+    if ((size_t)pitch * ch > ff.uv_cap) {
+        uint8_t *p = realloc(ff.uv, (size_t)pitch * ch);
+        if (!p) return;
+        ff.uv = p;
+        ff.uv_cap = (size_t)pitch * ch;
+    }
+    for (uint32_t r = 0; r < ch; r++) {
+        const uint8_t *u = frm->data[1] + (ptrdiff_t)r * frm->linesize[1], *v = frm->data[2] + (ptrdiff_t)r * frm->linesize[2];
+        uint8_t *to = ff.uv + (size_t)r * pitch;
+        for (uint32_t x = 0; x < cw; x++) { to[2 * x] = u[x]; to[2 * x + 1] = v[x]; }
+    }
+    ff.got(ff.user, ff.tag, w, h, frm->data[0], ff.uv, pitch);
+}
+
+static int ff_start(void) {
+    if (ff.state) return ff.state > 0;
+    ff.state = -1;
+    void *lib = dlopen("libavcodec.so." STR(LIBAVCODEC_VERSION_MAJOR), RTLD_LAZY | RTLD_LOCAL);   /* (the headers' version: the structs are its) */
+    const AVCodec *(*find_decoder)(const char *) = lib ? dlsym(lib, "avcodec_find_decoder_by_name") : NULL;
+    AVCodecContext *(*alloc_ctx)(const AVCodec *) = lib ? dlsym(lib, "avcodec_alloc_context3") : NULL;
+    int (*open2)(AVCodecContext *, const AVCodec *, AVDictionary **) = lib ? dlsym(lib, "avcodec_open2") : NULL;
+    AVPacket *(*pkt_alloc)(void) = lib ? dlsym(lib, "av_packet_alloc") : NULL;
+    AVFrame *(*frm_alloc)(void) = lib ? dlsym(lib, "av_frame_alloc") : NULL;   /* (libavutil's, found through libavcodec) */
+    ff.send_packet = lib ? dlsym(lib, "avcodec_send_packet") : NULL;
+    ff.receive_frame = lib ? dlsym(lib, "avcodec_receive_frame") : NULL;
+    ff.flush_buffers = lib ? dlsym(lib, "avcodec_flush_buffers") : NULL;
+    if (!find_decoder || !alloc_ctx || !open2 || !pkt_alloc || !frm_alloc || !ff.send_packet || !ff.receive_frame || !ff.flush_buffers) {
+        fprintf(stderr, "[nvdec] H.264: libavcodec.so." STR(LIBAVCODEC_VERSION_MAJOR) " (FFmpeg) is not there: H.264 movies stay black\n");
+        return 0;
+    }
+    const AVCodec *codec = find_decoder("h264");   /* (FFmpeg's own: another one, libopenh264 say, would not call ff_band) */
+    if (!codec || !(ff.ctx = alloc_ctx(codec)) || !(ff.pkt = pkt_alloc()) || !(ff.frm = frm_alloc())) {
+        fprintf(stderr, "[nvdec] H.264: this libavcodec comes without FFmpeg's own H.264 decoder: H.264 movies stay black\n");
+        return 0;
+    }
+    ff.ctx->thread_count = 1;   /* (more would hold pictures back) */
+    ff.ctx->slice_flags = SLICE_FLAG_CODED_ORDER;
+    ff.ctx->draw_horiz_band = ff_band;
+    if (open2(ff.ctx, codec, NULL) < 0) {
+        fprintf(stderr, "[nvdec] H.264: libavcodec's H.264 decoder would not start: H.264 movies stay black\n");
+        return 0;
+    }
+    fprintf(stderr, "[nvdec] H.264: decoded by libavcodec %d (FFmpeg), each picture at once\n", LIBAVCODEC_VERSION_MAJOR);
+    ff.state = 1;
+    return 1;
+}
+
+int h264_decode(const uint8_t *data, uint32_t size, uint64_t tag, H264Picture got, void *user) {
+    if (!ff_start()) return -1;
+    ff.got = got;
+    ff.user = user;
+    ff.tag = tag;
+    ff.pkt->data = (uint8_t *)data;   /* (no buffer of its own: libavcodec copies it, with the padding it wants) */
+    ff.pkt->size = (int)size;
+    int r = ff.send_packet(ff.ctx, ff.pkt);
+    while (ff.receive_frame(ff.ctx, ff.frm) == 0) {}   /* (ff_band had them) */
+    return r == 0;
+}
+
+/* (ff_band leaves nothing held back) */
+void h264_drain(H264Picture got, void *user) {
+    (void)got; (void)user;
+    if (ff.state > 0) ff.flush_buffers(ff.ctx);
+}
 #else
 #include <stdio.h>
 int h264_decode(const uint8_t *data, uint32_t size, uint64_t tag, H264Picture got, void *user) {
     (void)data; (void)size; (void)tag; (void)got; (void)user;
-    fprintf(stderr, "[nvdec] H.264: no decoder in this build (Windows only so far): H.264 movies stay black\n");
+    fprintf(stderr, "[nvdec] H.264: no decoder in this build (Windows, and Linux built with FFmpeg's headers): H.264 movies stay black\n");
     return -1;
 }
 void h264_drain(H264Picture got, void *user) { (void)got; (void)user; }
