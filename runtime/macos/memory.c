@@ -504,3 +504,49 @@ SIZE_T VirtualQuery(LPCVOID address, MEMORY_BASIC_INFORMATION *info, SIZE_T leng
     info->Type = MEM_PRIVATE;
     return sizeof *info;
 }
+
+/* VirtualQuery as Windows would answer for the guest's reservations: 4 KiB-granular commit state
+ * from the bits, and a watched page committed is read-write whether armed or not. (Rollback's
+ * view; VirtualQuery itself is left as it was for everything else.) */
+SIZE_T rt_vquery(LPCVOID address, MEMORY_BASIC_INFORMATION *info, SIZE_T length) {
+    if (length < sizeof *info) return 0;
+    u64 a = round_down((u64)(uintptr_t)address, GPAGE);
+    pthread_mutex_lock(&mem_lock);
+    Reservation *r = reservation_of(a, a + 1);
+    if (!r) {   /* (outside: the host's answer, stopped at the next reservation) */
+        u64 next = ~0ull;
+        for (int i = 0; i < nreservations; i++) if (reservations[i].base > a && reservations[i].base < next) next = reservations[i].base;
+        pthread_mutex_unlock(&mem_lock);
+        if (!VirtualQuery(address, info, length)) return 0;
+        u64 b = (u64)(uintptr_t)info->BaseAddress;
+        if (b + info->RegionSize > next) info->RegionSize = next - b;
+        return sizeof *info;
+    }
+    u64 g = (a - r->base) / GPAGE, end = r->size / GPAGE, e = g + 1;
+    int on = bit(r->committed, g);
+    while (e < end && bit(r->committed, e) == on) e++;
+    DWORD prot = on ? PAGE_READWRITE : 0;
+    if (on && !r->watch) {   /* (not watched: the host's protection, clipped to its region) */
+        mach_vm_address_t at = round_down(a, HPAGE);
+        mach_vm_size_t size = 0;
+        vm_region_basic_info_data_64_t vi;
+        mach_msg_type_number_t n = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object = MACH_PORT_NULL;
+        if (mach_vm_region(mach_task_self(), &at, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&vi, &n, &object) == KERN_SUCCESS && at <= a) {
+            int rd = (vi.protection & VM_PROT_READ) != 0, wr = (vi.protection & VM_PROT_WRITE) != 0;
+            prot = wr ? PAGE_READWRITE : rd ? PAGE_READONLY : PAGE_NOACCESS;
+            u64 stop = (at + size - r->base) / GPAGE;
+            if (stop < e) e = stop;
+        }
+    }
+    pthread_mutex_unlock(&mem_lock);
+    memset(info, 0, sizeof *info);
+    info->BaseAddress = (void *)(uintptr_t)(r->base + g * GPAGE);
+    info->AllocationBase = (void *)(uintptr_t)r->base;
+    info->RegionSize = (e - g) * GPAGE;
+    info->State = on ? MEM_COMMIT : MEM_RESERVE;
+    info->Protect = prot;
+    info->AllocationProtect = PAGE_READWRITE;
+    info->Type = MEM_PRIVATE;
+    return sizeof *info;
+}

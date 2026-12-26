@@ -617,21 +617,32 @@ int kernel_rb_online;
  * Windows yes; Linux only with SSBU_RB_LINUX=1 (0.6.1), as up to 0.5.9. 0.6.0 turned it on there with the Online setting
  * (PR #737), and the first rollback of a Linux player's first online fight crashed - a guest thread in thread_on_scratch's
  * wait, hle_rb_state.c (CRASH_060_START_1412.md). SSBU_RB=1 turns it on anywhere, as before. The settings menu's Online >
- * Rollback netcode says so (gpu_menu.c). macOS: no (its program has the rollback stand-ins). */
+ * Rollback netcode says so (gpu_menu.c). macOS: only with SSBU_RB_MAC=1 (experimental), which SSBU_RB=1 needs there too. */
+static int rb_mac_allowed(void) {
+#ifdef __APPLE__
+    const char *m = getenv("SSBU_RB_MAC");
+    return m && *m && *m != '0';
+#else
+    return 1;
+#endif
+}
 int kernel_rb_auto_allowed(void) {
 #if defined(_WIN32)
     return 1;
 #elif defined(__linux__)
     const char *l = getenv("SSBU_RB_LINUX");
     return l && *l && *l != '0';
+#elif defined(__APPLE__)
+    return rb_mac_allowed();
 #else
     return 0;
 #endif
 }
 int kernel_rb_switch(void) {
+    if (!rb_mac_allowed()) return 0;   /* (macOS: every way in needs SSBU_RB_MAC=1) */
     const char *v = getenv("SSBU_RB");
     if (v && *v && *v != '0') return 1;
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
     if (!kernel_rb_auto_allowed()) return 0;   /* (Linux without SSBU_RB_LINUX=1: the game's own netcode, as in 0.5.9) */
     /* (Linux too: the launcher/Online setting and --online's rollback-by-default need the savestates and
      * the write watch, as run-ahead does) */
@@ -639,7 +650,7 @@ int kernel_rb_switch(void) {
     v = getenv("SSBU_RUNAHEAD");   /* (run-ahead needs the savestates) */
     return v && atoi(v) > 0;
 #else
-    return 0;   /* (macOS' arm64 program has the rollback stand-ins: hle_rb_core.c) */
+    return 0;
 #endif
 }
 
@@ -764,10 +775,26 @@ void kernel_map_status(void) {
 /* (rollback build, M3) The guest ranges committed or decommitted since hle_rb_state.c last
  * cleared the list (rb_mem_nchanged = 0, while every guest thread is held): a savestate copies
  * those whole, as their pages may have changed without a write (a decommitted page comes back
- * as zeros). More than RB_CHANGES of them: rb_mem_nchanged says so, and everything is copied. */
+ * as zeros). More than RB_CHANGES of them: rb_mem_nchanged says so (see rb_mem_ovf). */
 #define RB_CHANGES 256
 u64 rb_mem_changed[RB_CHANGES][2];
 volatile LONG rb_mem_nchanged;
+/* Past RB_CHANGES, alias changes go on as page bits (net saves can be a minute apart; the game maps memory a few
+ * times a second). Only an overflowed change elsewhere (rb_mem_wide) still makes the sync walk everything. */
+volatile LONG64 rb_mem_ovf[(ALIAS_SIZE >> 12) / 64], rb_mem_ovf_chunks[(ALIAS_SIZE >> 21) / 64];
+volatile LONG rb_mem_wide;
+static void rb_mem_ovf_mark(u64 at, u64 size) {
+    if (!size) return;
+    if (at < ALIAS_BASE || at + size > ALIAS_BASE + ALIAS_SIZE) { rb_mem_wide = 1; return; }
+    u64 p0 = (at - ALIAS_BASE) >> 12, p1 = (at - ALIAS_BASE + size + 0xFFF) >> 12;
+    for (u64 p = p0; p < p1;) {
+        u64 e = ((p >> 6) + 1) << 6;
+        if (e > p1) e = p1;
+        InterlockedOr64(&rb_mem_ovf[p >> 6], (LONG64)(e - p == 64 ? ~0ull : ((1ull << (e - p)) - 1) << (p & 63)));
+        p = e;
+    }
+    for (u64 c = p0 >> 9; c <= (p1 - 1) >> 9; c++) InterlockedOr64(&rb_mem_ovf_chunks[c >> 6], (LONG64)(1ull << (c & 63)));
+}
 static int rb_switch = -1;   /* kernel_rb_switch(), once */
 #ifdef _WIN32   /* (hle_rb_state.c is Windows-only, as rollback is) */
 void rb_shadow_note(u64 at, u64 size);   /* (hle_rb_state.c: the shadow's copies of pages it shares with memory, made now) */
@@ -780,6 +807,7 @@ void rb_mem_note(u64 at, u64 size) {   /* (host.c too: modules loaded) */
 #endif
     LONG i = InterlockedIncrement(&rb_mem_nchanged) - 1;
     if (i < RB_CHANGES) { rb_mem_changed[i][0] = at; rb_mem_changed[i][1] = size; }
+    else rb_mem_ovf_mark(at, size);
 }
 /* ---- the memory map's recent changes, for a crash report (kernel_fault_report) ----
  * Every commit and decommit of guest memory the kernel makes (and a rollback load's, hle_rb_state.c), the last 1024,

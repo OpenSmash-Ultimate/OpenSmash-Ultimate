@@ -486,8 +486,15 @@ void rt_thread_signal_stack(void) {
     if (ss.ss_sp != MAP_FAILED) sigaltstack(&ss, NULL);
 }
 
+/* Where the frames of a thread CreateThread started end: just above thread_start's own. NtCurrentTeb's
+ * StackBase stops here, where Windows' does: the rollback copies a parked thread's stack from its stack
+ * pointer up to StackBase, and above this lie the C library's thread data (glibc: the descriptor, the
+ * static thread-locals, the rseq area), which a load must not write back. */
+static __thread uintptr_t thread_frames_top;
+
 static void *thread_start(void *arg) {
     Obj *o = arg;
+    thread_frames_top = (uintptr_t)__builtin_frame_address(0) + 16;   /* (above its saved frame pointer and return address) */
     o->tid = self_tid();
     rt_thread_signal_stack();
     DWORD code = o->fn(o->param);
@@ -1715,11 +1722,12 @@ BOOL IsDebuggerPresent(void) {
 
 /* ---- context, the TEB, vectored handlers, message boxes ------------------------------------------
  * What the rollback (hle_rb_state.c, hle_rb_core.c) needs beyond the waits, threads and fibers
- * above. macOS builds this file too: the captured contexts are x86-64's, the rest is portable. */
+ * above. macOS builds this file too: the captured contexts are x86-64's or arm64's, the rest is portable. */
 
 /* This thread's stack bounds, as the TEB's (StackBase the top, StackLimit the bottom). Filled
  * once per thread, on first use: Linux from pthread_getattr_np, macOS from the thread's stack
- * address and size. gpu_vk_landing.c and hle_rb_state.c's stack_base() read them. */
+ * address and size (the top, for a thread CreateThread started: thread_frames_top). gpu_vk_landing.c
+ * and hle_rb_state.c's stack_base() read them. */
 void *NtCurrentTeb(void) {
     static __thread NT_TIB tib;
     static __thread int filled;
@@ -1746,16 +1754,17 @@ void *NtCurrentTeb(void) {
             thread_limit = base;
         }
 #endif
+        if (thread_frames_top > (uintptr_t)thread_limit && thread_frames_top < (uintptr_t)thread_base)
+            thread_base = (void *)thread_frames_top;
     }
     /* (on a fiber, the TEB's stack is the fiber's, as Windows' switches it with the fiber: the
      * rollback copies the stack from Rsp up to StackBase, and on a fiber that is its own stack) */
-#ifndef __APPLE__
-    if (current_fiber && *(u64 *)(current_fiber->blk + 0x10)) {
-        tib.StackBase = (void *)(uintptr_t)*(u64 *)(current_fiber->blk + 0x10);
-        tib.StackLimit = (void *)(uintptr_t)*(u64 *)(current_fiber->blk + 0x18);
+    const u8 *blk = GetCurrentFiber();   /* (a fiber's block is its first bytes: runtime/macos/fiber.c too) */
+    if (blk && *(const u64 *)(blk + 0x10)) {
+        tib.StackBase = (void *)(uintptr_t)*(const u64 *)(blk + 0x10);
+        tib.StackLimit = (void *)(uintptr_t)*(const u64 *)(blk + 0x18);
         return &tib;
     }
-#endif
     tib.StackBase = thread_base;
     tib.StackLimit = thread_limit;
     return &tib;
@@ -1834,9 +1843,84 @@ __attribute__((naked)) void RtlRestoreContext(CONTEXT *ctx, EXCEPTION_RECORD *re
         "retq $8\n\t"                     /* rip = [S-16]; rsp = S */
     );
 }
+#elif defined(__aarch64__)
+/* arm64 (windows.h's CONTEXT): capture saves x0-x30, sp, d8-d15, FPCR and FPSR, with the return
+ * address as Pc; restore loads them all and branches to Pc, through x16/x17 (never x18, the
+ * platform's register on Apple). */
+_Static_assert(__builtin_offsetof(CONTEXT, X) == 0x10 && __builtin_offsetof(CONTEXT, Fp) == 0xF8 &&
+               __builtin_offsetof(CONTEXT, Sp) == 0x108 && __builtin_offsetof(CONTEXT, Pc) == 0x110 &&
+               __builtin_offsetof(CONTEXT, D) == 0x118, "the offsets RtlCaptureContext uses");
+__attribute__((naked)) void RtlCaptureContext(CONTEXT *ctx) {
+    __asm__ __volatile__(
+        "stp x0, x1, [x0, #0x10]\n\t"
+        "stp x2, x3, [x0, #0x20]\n\t"
+        "stp x4, x5, [x0, #0x30]\n\t"
+        "stp x6, x7, [x0, #0x40]\n\t"
+        "stp x8, x9, [x0, #0x50]\n\t"
+        "stp x10, x11, [x0, #0x60]\n\t"
+        "stp x12, x13, [x0, #0x70]\n\t"
+        "stp x14, x15, [x0, #0x80]\n\t"
+        "stp x16, x17, [x0, #0x90]\n\t"
+        "stp x18, x19, [x0, #0xa0]\n\t"
+        "stp x20, x21, [x0, #0xb0]\n\t"
+        "stp x22, x23, [x0, #0xc0]\n\t"
+        "stp x24, x25, [x0, #0xd0]\n\t"
+        "stp x26, x27, [x0, #0xe0]\n\t"
+        "stp x28, x29, [x0, #0xf0]\n\t"
+        "mov x16, sp\n\t"
+        "stp x30, x16, [x0, #0x100]\n\t"    /* Lr, Sp (the caller's) */
+        "str x30, [x0, #0x110]\n\t"         /* Pc: the return address */
+        "stp d8, d9, [x0, #0x118]\n\t"
+        "stp d10, d11, [x0, #0x128]\n\t"
+        "stp d12, d13, [x0, #0x138]\n\t"
+        "stp d14, d15, [x0, #0x148]\n\t"
+        "mrs x16, fpcr\n\t"
+        "str w16, [x0, #0x4]\n\t"
+        "mrs x16, fpsr\n\t"
+        "str w16, [x0, #0x8]\n\t"
+        "mov w16, #0x7\n\t"
+        "movk w16, #0x10, lsl #16\n\t"     /* ContextFlags = CONTEXT_FULL */
+        "str w16, [x0]\n\t"
+        "ret\n\t"
+    );
+}
+
+/* (the record parameter is ignored: every caller passes none) */
+__attribute__((naked)) void RtlRestoreContext(CONTEXT *ctx, EXCEPTION_RECORD *record) {
+    __asm__ __volatile__(
+        "mov x16, x0\n\t"
+        "ldr w17, [x16, #0x4]\n\t"
+        "msr fpcr, x17\n\t"
+        "ldr w17, [x16, #0x8]\n\t"
+        "msr fpsr, x17\n\t"
+        "ldp d8, d9, [x16, #0x118]\n\t"
+        "ldp d10, d11, [x16, #0x128]\n\t"
+        "ldp d12, d13, [x16, #0x138]\n\t"
+        "ldp d14, d15, [x16, #0x148]\n\t"
+        "ldp x0, x1, [x16, #0x10]\n\t"
+        "ldp x2, x3, [x16, #0x20]\n\t"
+        "ldp x4, x5, [x16, #0x30]\n\t"
+        "ldp x6, x7, [x16, #0x40]\n\t"
+        "ldp x8, x9, [x16, #0x50]\n\t"
+        "ldp x10, x11, [x16, #0x60]\n\t"
+        "ldp x12, x13, [x16, #0x70]\n\t"
+        "ldp x14, x15, [x16, #0x80]\n\t"
+        "ldr x19, [x16, #0xa8]\n\t"
+        "ldp x20, x21, [x16, #0xb0]\n\t"
+        "ldp x22, x23, [x16, #0xc0]\n\t"
+        "ldp x24, x25, [x16, #0xd0]\n\t"
+        "ldp x26, x27, [x16, #0xe0]\n\t"
+        "ldp x28, x29, [x16, #0xf0]\n\t"
+        "ldr x30, [x16, #0x100]\n\t"
+        "ldr x17, [x16, #0x108]\n\t"
+        "mov sp, x17\n\t"
+        "ldr x17, [x16, #0x110]\n\t"
+        "br x17\n\t"
+    );
+}
 #else
-/* (not x86-64: what can be said portably. The registers a suspended context holds cannot be
- * reached from C here, and RtlRestoreContext cannot resume one: it says so and stops, as
+/* (neither x86-64 nor arm64: what can be said portably. The registers a suspended context holds
+ * cannot be reached from C here, and RtlRestoreContext cannot resume one: it says so and stops, as
  * hle_rb_state.c's run_on_scratch expects a restore never to return.) */
 void RtlCaptureContext(CONTEXT *ctx) {
     memset(ctx, 0, sizeof *ctx);

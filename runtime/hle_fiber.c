@@ -53,6 +53,21 @@ static u32 reclaim_from;   /* slots before reclaim looks: 1024 (SSBU_FIBER_RECLA
 static SRWLOCK lock = SRWLOCK_INIT;
 static __declspec(thread) Fib *left;   /* what this thread last switched away from: not running once the switch is done */
 volatile int rb_keep_fibers;   /* (rollback netplay, SSBU_RB: hle_rb_state.c sets it once a savestate exists) host fibers are never deleted */
+/* HOST FIBERS WITH SAVESTATES ON, USED AGAIN (Linux, macOS; after upstream PR #835). Once a state exists
+ * (rb_keep_fibers) a host fiber is never deleted: a load writes a switched-away fiber's block and host stack back where
+ * they were. So a slot used again starts its own host fiber over in place (rt_fiber_reuse), and the slots made since
+ * the save a load goes back to (none running: fiber_rb_check) wait in `pool` for the next new slots, record,
+ * registers and host fiber alike. Without it each reused slot left a 64 MB stack mapping behind. Elsewhere (Windows:
+ * no way to start a fiber over) as before. */
+#if defined(__linux__) || defined(__APPLE__)
+int rt_fiber_reuse(LPVOID fiber, LPFIBER_START_ROUTINE fn, LPVOID param);   /* (linux/win32.c, macos/fiber.c) */
+#define FIBER_REUSE 1
+#else
+static int rt_fiber_reuse(LPVOID fiber, LPFIBER_START_ROUTINE fn, LPVOID param) { (void)fiber; (void)fn; (void)param; return 0; }
+#define FIBER_REUSE 0
+#endif
+static struct Fib *pool[MAX_FIBERS];   /* (lock) made since a save that was loaded: for the next new slots */
+static u32 npool;
 
 static Fib *by_token(u64 token) {
     if ((token & 0xFFFF000000000000ull) != TOKEN_TAG) return NULL;
@@ -195,6 +210,13 @@ void fiber_rb_load(const void *p, const u64 *live, u32 nlive, u32 *skipped) {
             memcpy((void *)(uintptr_t)v->rsp, v->stack, v->n);
         }
     }
+    /* (the slots made since the save: none runs (fiber_rb_check); one a thread was made of (guest 0) stays as it is) */
+    for (u32 i = s->fib_count; FIBER_REUSE && i < fib_count; i++) {
+        Fib *f = fibs[i];
+        if (!f || !f->guest || !f->host || f->running || npool == MAX_FIBERS) continue;
+        fibs[i] = NULL;
+        pool[npool++] = f;
+    }
     fib_count = s->fib_count; nspare = s->nspare; started = s->started; reclaim_at = s->reclaim_at; reclaimed = s->reclaimed;
     memcpy(spare, s->spare, sizeof *spare * nspare);
     ReleaseSRWLockExclusive(&lock);
@@ -297,12 +319,22 @@ HLE(_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_) {
         }
         started++;
     }
+    LPVOID again = NULL;   /* (savestates on) the slot's own host fiber, to start over in place */
+    if (fresh && !next && npool) {   /* a new slot: one a load set aside, with its registers and its host fiber */
+        if (fib_count == MAX_FIBERS) rt_fatal("too many fibers");
+        next = pool[--npool];
+        next->token = TOKEN_TAG | fib_count;   /* (as new_fib names a new slot) */
+        next->finalized = 0; next->spare_on_leave = 0; next->running = 0;
+        fibs[fib_count++] = next;
+        again = next->host;
+    } else if (fresh && next && rb_keep_fibers && FIBER_REUSE) again = next->host;
     if (next) next->running++;
     ReleaseSRWLockExclusive(&lock);
     if (fresh) {
         Cpu *n;
         if (next) {
-            if (!rb_keep_fibers) DeleteFiber(next->host);   /* (SSBU_RB: a savestate may need it again; kept, leaked) */
+            /* (SSBU_RB: a savestate may need the host fiber again: never deleted; started over in place where that can be done) */
+            if (!rb_keep_fibers && !again) DeleteFiber(next->host);
             n = next->cpu;
         } else {
             n = _aligned_malloc(sizeof *n, 64);
@@ -314,7 +346,8 @@ HLE(_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_) {
         for (int q = 8; q <= 15; q++) memcpy(&n->v[q], P(void, target + 0x70 + 16ull * (q - 8)), 16);
         n->sp = target + FRAME;
         next->guest = load - CONTEXT;
-        next->host = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, next);
+        if (again && rt_fiber_reuse(again, fiber_main, next)) next->host = again;
+        else next->host = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, next);
         if (!next->host) rt_fatal("cannot create a host fiber (error %lu)", (unsigned long)GetLastError());
     } else {
         next->cpu->x[0] = 0;   /* what the frame of a suspended context holds in x0 */

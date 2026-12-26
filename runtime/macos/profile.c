@@ -496,6 +496,8 @@ void profile_start(double seconds) {
     fprintf(stderr, "[profile] sampling for %.0f s\n", seconds);
     CloseHandle(CreateThread(NULL, 0, sampler, NULL, 0, NULL));
 }
+/* (rollback, SSBU_RB: hle_rb_core.c) sampled whole, as on Linux: no gate on its re-run frames here */
+void profile_start_gated(double seconds) { profile_start(seconds); }
 
 /* ---- thread dumps, for freeze reports (as debug_profile.c's) ------------------------------- */
 const char *rt_describe_host(U64 pc, char *buf, size_t n);   /* host.c: a recompiled function's guest place */

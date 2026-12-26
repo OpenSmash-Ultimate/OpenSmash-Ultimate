@@ -18,11 +18,10 @@
  * M1 measures, per fight frame, at that point: the host stack pointer (a state that includes
  * the host stack above it needs it to be the same every frame), how long until every other
  * guest thread is asleep in kwait (kernel_rb_census), which threads were not, and the fibers. */
-#if !defined(_WIN32) && !defined(__linux__)
-/* Rollback netplay's savestates copy x86-64 host stacks and the platform layer's fiber blocks:
- * it is built for Windows and Linux only. Elsewhere (macOS' arm64 program) the switch is never
- * on, and these stand-ins keep the other files and the wraps (hle_rb_wraps.c) as they are with
- * it off. */
+#if !defined(_WIN32) && !defined(__linux__) && !defined(__APPLE__)
+/* Rollback netplay's savestates copy host stacks and the platform layer's fiber blocks: it is
+ * built for Windows, Linux and macOS only. Elsewhere the switch is never on, and these stand-ins
+ * keep the other files and the wraps (hle_rb_wraps.c) as they are with it off. */
 #include <string.h>
 #include "host.h"
 #include "net_results.h"   /* (MatchMastery: rb_mastery_take) */
@@ -63,10 +62,17 @@ int rb_gn_fight_over(void) { return -1; }   /* (hle_online_delay.c, #686: no fig
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#ifdef __APPLE__
+#define VirtualQuery rt_vquery   /* (4 KiB commit state; watched pages read-write, as on Windows) */
+#endif
 #ifdef _WIN32
 #include <intrin.h>
 #endif
+#if defined(__x86_64__) || defined(_M_X64)
 #include <xmmintrin.h>
+#elif defined(__APPLE__)
+#include <sys/sysctl.h>   /* (the processor's name for the fight start's line) */
+#endif
 #include <time.h>
 #include <stdarg.h>
 #include <math.h>
@@ -124,7 +130,11 @@ static void rb_keep_dump(const char *why) {
     last = now;
     SYSTEMTIME st; GetLocalTime(&st);
     CreateDirectoryA("reports", NULL);
+#ifdef _WIN32
     snprintf(rb_kept_path, sizeof rb_kept_path, "reports\\rollback_%04d%02d%02d_%02d%02d%02d.txt", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+#else   /* (a backslash is part of the file name elsewhere) */
+    snprintf(rb_kept_path, sizeof rb_kept_path, "reports/rollback_%04d%02d%02d_%02d%02d%02d.txt", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+#endif
     FILE *f = fopen(rb_kept_path, "w");
     if (!f) { rb_kept_path[0] = 0; return; }
     fputs("Rollback netplay report (hle_rb_core.c rb_keep_dump): the log's last [rb] lines, oldest first.\n", f);
@@ -168,6 +178,10 @@ int net_rollback_default(void);   /* (net.h) */
 
 __attribute__((constructor)) static void rb_init(void) {
     const char *log = getenv("SSBU_RB_LOG"), *q = getenv("SSBU_RB_QUIET_MS");
+#ifdef __APPLE__
+    /* (before main's chdir to SSBU_CWD: without SSBU_RB_MAC=1 no settings file is read here, as before) */
+    { int kernel_rb_auto_allowed(void); if (!kernel_rb_auto_allowed()) return; }
+#endif
     /* (run-ahead, display.ini's runahead = 1-3, needs the savestates, with the write watch on from the first module;
      * SSBU_RUNAHEAD, which kernel_rb_switch reads itself, wins, 0 included) */
     {   extern int kernel_rb_wanted; int display_runahead(void); const char *e = getenv("SSBU_RUNAHEAD");
@@ -4129,10 +4143,21 @@ static void net_gone_reset(void) {
     if (net_wait_note_on()) net_gone_last_check = net_fight_t0;
     rb_hist_n = 0;
     {   /* (v0.9.6, diagnostics: the main thread's floating-point mode and the processor, to set beside the other PC's) */
+#if defined(__x86_64__) || defined(_M_X64)
         int r[4]; char brand[49] = "";
         __cpuid(r, (int)0x80000000);
         if ((unsigned)r[0] >= 0x80000004u) for (int k = 0; k < 3; k++) { __cpuid(r, (int)(0x80000002 + k)); memcpy(brand + 16 * k, r, 16); }
         fprintf(stderr, "[rb] fight start: this thread's MXCSR %08x; processor %s\n", _mm_getcsr(), brand);
+#else
+        char brand[96] = "";
+#ifdef __APPLE__
+        size_t len = sizeof brand - 1;
+        sysctlbyname("machdep.cpu.brand_string", brand, &len, NULL, 0);
+#endif
+        u64 fpcr;
+        __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+        fprintf(stderr, "[rb] fight start: this thread's FPCR %08llx; processor %s\n", (unsigned long long)fpcr, brand);
+#endif
     }
     if (pre_frames) {
         for (int k = 0; k < 3; k++) net_pre_send_n(PRE_AT_GO);   /* (nobody waits for this game before the fight now) */
@@ -4879,7 +4904,13 @@ static long long skipf_n[6];
  * it run it as always). SSBU_RB_GC_MS=<ms>: at most that much of it in any real frame of a fight (SSBU Arena's GC_MS). */
 static int gc_catch = -1; static double gc_cap_ms = -1;
 int rb_skipf(Cpu *c, int which) {
-    if (skipf_bits < 0) { const char *e = getenv("SSBU_RB_SKIPF"); skipf_bits = e && *e ? (int)strtol(e, NULL, 0) : 53; }   /* (53: all but bits 1 and 3. Was all six, 63, since v0.5.0 round 7; 0: none. Skipping bit 3 (7101357e20) in re-run frames made the name tag above the fighter bounce in rollback room matches; bit 1 (71022dec30) also stays running, as skipping it was the v0.5.0 stutter, see #508) */
+    /* (53: all but bits 1 and 3. Was all six, 63, since v0.5.0 round 7; 0: none. Skipping bit 3 (7101357e20) in re-run frames made the name tag above the fighter bounce in rollback room matches; bit 1 (71022dec30) also stays running, as skipping it was the v0.5.0 stutter, see #508) */
+#ifdef __APPLE__
+    /* (37: bit 4 too stays running - skipping 7101358ef0 made every re-run frame of the ring test differ on macOS) */
+    if (skipf_bits < 0) { const char *e = getenv("SSBU_RB_SKIPF"); skipf_bits = e && *e ? (int)strtol(e, NULL, 0) : 37; }
+#else
+    if (skipf_bits < 0) { const char *e = getenv("SSBU_RB_SKIPF"); skipf_bits = e && *e ? (int)strtol(e, NULL, 0) : 53; }
+#endif
     if (!(skipf_bits >> which & 1) || rb_fast <= 0 || !S.in_fight || c->thread != rb_main_kthread) return 0;
     skipf_n[which]++;
     return 1;
