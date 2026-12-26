@@ -82,8 +82,6 @@ int main(void) {
         }
         jobs_run();
         CHECK(!njobs && !js_open && !(jobs_gate & JOBS_OPEN));
-        /* (a thread that wakes late counts itself in and out at the closed gate, touching nothing: on a busy PC it may be there right now, but goes) */
-        for (double t0 = now_ms(); jobs_gate;) { CHECK(now_ms() - t0 < 5000); SwitchToThread(); }
         for (u32 i = 0; i < n; i++) {
             u64 v = ((u64)round << 32) + i, now = *(u64 *)(b + ((size_t)i << 12) + 4088);
             if (kind[i] <= 2) CHECK(same[i] == (was[i] == v));
@@ -91,6 +89,9 @@ int main(void) {
             if (kind[i] == 3) CHECK(*(u64 *)(undo_rec.data + ((size_t)i << 12) + 4088) == was[i]);   /* (once: a second time would find v there) */
         }
         for (u32 i = 0; i < n; i++) memset(a + ((size_t)i << 12) + 4088, 0xEE, 8);   /* (a thread still at the list would read this) */
+        /* (a thread that wakes late counts itself in and out at the closed gate, touching nothing: on a busy PC it may be there right now, but goes; only now: the pages above are
+         * looked at first, as jobs_run left them) */
+        for (double t0 = now_ms(); jobs_gate;) { CHECK(now_ms() - t0 < 5000); SwitchToThread(); }
     }
     CHECK(opened > ROUNDS / 2 && nworkers == 4);
     puts("ok");
@@ -123,7 +124,8 @@ class Early(unittest.TestCase):
         for old, new in (('__atomic_store_n(&jobs_pub, (LONG)njobs, __ATOMIC_RELEASE);\n    jobs[njobs++]', '__atomic_store_n(&jobs_pub, (LONG)njobs + 1, __ATOMIC_RELEASE);\n    jobs[njobs++]'),   # a job shown before it is filled in
                          ('if (InterlockedCompareExchange(&jobs_next, e, j) == j) break;', 'jobs_next = e; break;'),                                                                 # taken twice
                          ('        __atomic_store_n(&jobs_pub, (LONG)njobs, __ATOMIC_RELEASE);\n', ''),                                                                             # the last ones left out
-                         ('if (open) jobs_run();', '')):                                                                                                                              # the array moved under them
+                         ('if (open) jobs_run();', ''),                                                                                                                               # the array moved under them
+                         ('jobs_gate_on ? jobs_gate != 0 : jobs_done < helpers', '0')):                                                                                               # one still at work not waited for
             def change(code, old=old, new=new):
                 self.assertEqual(code.count(old), 1, old)
                 return code.replace(old, new)
