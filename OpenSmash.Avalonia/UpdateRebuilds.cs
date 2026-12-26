@@ -79,6 +79,21 @@ public sealed partial class MainWindow
         try{await InTheOpen(async()=>{await EnsureToolsPython();await RebuildUpdatedGame();});return true;}
         finally{Surface.OperationRunning=false;Surface.InvalidateVisual();}
     }
+    /// <summary>"Update the game" and "Update plugins". An update that was stopped while it built the game is finished as Play finishes
+    /// it: os_mods.py's build knows nothing of the rest of an update, and left it pending. Then the plugins, if one still waits.</summary>
+    async Task BuildGameOrPlugins()
+    {
+        if(File.Exists(UpdateState.GameMarker(RequireProject()))&&!Surface.OperationRunning&&!Surface.ModsRunning)
+        {
+            using(WorksAlone())
+            try{await FinishPendingGameUpdate();}
+            catch(Exception error){if(!_closed)Surface.Alert("Update did not finish",StepSays(error.Message));return;}
+            if(_closed)return;
+            await RefreshMods();
+            if(_closed||Surface.PluginBuildReason.Length==0&&Surface.WaitingPlugins.Length==0)return;
+        }
+        await ModCommand("build");
+    }
     bool TryResumePendingLauncherBuild()
     {
         var p=RequireProject();if(!File.Exists(UpdateState.LauncherMarker(p))||File.Exists(UpdateState.GameMarker(p))||!CanBuildSharedLauncher())return false;

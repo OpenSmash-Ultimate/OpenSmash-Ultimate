@@ -1563,6 +1563,12 @@ def any_mod_on(tree):
     return bool(mods.seen(t, t.load()))
 
 
+def standard_needed(tree):
+    """Whether the game here needs every standard plugin (tools/std_plugins.py). macOS and Linux: their installers fetch
+    none, and the game without mods needs none; the build for a mod fetches them."""
+    return os.name == "nt" or any_mod_on(tree)
+
+
 def changed_source(tree, exe, than=None, skip=None, by_date=False):
     """Why a file of runtime/ or tools/ that goes into the program (all but skip: NOT_BUILT) means exe must be built
     again, or None. A file newer than exe (than: another time), whose content is not what exe was linked from
@@ -1600,8 +1606,7 @@ def game_link_reason(tree, mods=True):
     if mods and os.path.exists(patches) and os.path.getmtime(patches) > built:
         return "dump/skyline/patches.txt is newer than the game"
     import std_plugins
-    # (macOS and Linux: their installers fetch none, and the game without mods needs none; the build for a mod fetches them)
-    needed = os.name == "nt" or (mods and any_mod_on(tree))
+    needed = os.name == "nt" or (mods and standard_needed(tree))
     for name, plugin in std_plugins.PLUGINS.items():
         if needed and plugin[5] == "runs" and not os.path.exists(os.path.join(std_plugins.folder(tree), name)):
             return f"{name} isn't fetched"

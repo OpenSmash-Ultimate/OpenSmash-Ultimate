@@ -130,6 +130,11 @@ static class AccessChecks
             Check(Focused()?.GetName() == row.GetName(), "the reader can go to a row: " + row.GetName());
             s.Navigate("presets"); s.Activate("ps:new"); Look();
             Check(window.FocusManager!.GetFocusedElement() is Avalonia.Controls.TextBox && Focused()?.GetAutomationControlType() == AutomationControlType.Edit, "a text box keeps the keyboard");
+            // work whose progress is not known yet has no figure: it was read as "-100%"
+            s.Activate("ps:cancel"); s.Navigate("play"); s.SetOperationLabel("Updating OpenSmash"); s.OperationRunning = true; string words = All()[0].GetName();
+            Check(words.Contains("Updating OpenSmash") && !words.Contains('%'), "work of unknown length is read without a figure: " + words);
+            typeof(ClassicSurface).GetField("_loadProgress", Any)!.SetValue(s, .42f); words = All()[0].GetName();
+            Check(words.Contains("Updating OpenSmash, 40%"), "a known one is read with it: " + words); s.OperationRunning = false;
         }
         finally { window.Close(); }
     }

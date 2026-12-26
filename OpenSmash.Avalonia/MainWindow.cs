@@ -266,10 +266,10 @@ public sealed partial class MainWindow : Window
                 case "setup_add":await AddPluginFiles();break;
                 case "act:remove":
                     string[] names=Surface.SelectedModNames;if(names.Length>0)Surface.Confirm(names.Length==1?"Remove mod?":"Remove mods?",OpenSmash.Launcher.UiLocale.Format("Remove {0} from your mods?",string.Join(", ",names)),async()=>{try{await ModCommand("remove",names);}catch(Exception error){Surface.Alert("Could not remove",error.Message);}},"Remove");break;
-                case "act:build":await ModCommand("build");break;
+                case "act:build":await BuildGameOrPlugins();break;
                 case "act:rebuild":
                     string rebuild=await Surface.ShowRebuildPrompt();
-                    if(rebuild is "build" or "refresh")await ModCommand(rebuild);break;
+                    if(rebuild=="build")await BuildGameOrPlugins();else if(rebuild=="refresh")await ModCommand(rebuild);break;
                 case "settings:remap":Surface.Navigate("remap");break;   // the controller page (Visuals/ControllerArtwork.cs)
                 case "settings:pads":
                     string pads=RequireProject().ConfigFile("controllers.ini");if(!File.Exists(pads))File.WriteAllText(pads,"[general]\nkeyboard_player = 1\nbackground = 1\n");Commands.OpenPath(pads);break;

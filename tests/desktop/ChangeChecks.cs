@@ -47,6 +47,39 @@ static class ChangeChecks
         while(!done()){Dispatcher.UIThread.RunJobs();if(DateTime.UtcNow>deadline)throw new TimeoutException("Change-check UI timed out");Thread.Sleep(10);}
         Dispatcher.UIThread.RunJobs();
     }
+    /// <summary>an update stopped while it built the game, and the launcher opened again: "Update the game" finishes that update as Play
+    /// does, it does not run the plugins' build (which fetched plugins the player never had, and left the update unfinished)</summary>
+    static void StoppedUpdate(MainWindow window,Project p,Action<string,string,string> status)
+    {
+        var surface=window.Surface;string mark=UpdateState.GameMarker(p),ran=p.PathIn("installer.txt"),calls=p.PathIn("calls.txt");
+        const string changed="runtime/audio.h changed since the game was built";
+        if(p.Platform==DesktopPlatform.Windows)File.WriteAllText(p.PathIn("tools","install_opensmash.ps1"),"param([switch]$BuildAfterUpdate)\n$r=Split-Path $PSScriptRoot\nAdd-Content -LiteralPath (Join-Path $r 'installer.txt') \"after update: $BuildAfterUpdate\"\nif(Test-Path -LiteralPath (Join-Path $r 'fail')){'ERROR: the made-up compiler stopped';exit 1}\nif(-not(Test-Path -LiteralPath (Join-Path $r 'plugin-left'))){Set-Content -LiteralPath (Join-Path $r 'status.json') '{\"mods\":[]}'}\nexit 0\n");
+        else
+        {
+            string folder=p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux");Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder,"install.sh"),"cd \"$(dirname \"$0\")/../..\"\necho \"after update: True\" >> installer.txt\n[ -e fail ] && { echo 'ERROR: the made-up compiler stopped'; exit 1; }\n[ -e plugin-left ] || echo '{\"mods\":[]}' > status.json\nexit 0\n");
+        }
+        string[] Ran()=>File.Exists(ran)?File.ReadAllLines(ran):[];
+        void Press(Func<Task> way,string answer){File.WriteAllText(calls,"");File.Delete(ran);var task=way();PumpUntil(()=>surface.HasPrompt||task.IsCompleted);if(answer!="")surface.Activate(answer);Finish(task);}
+        Task Opened()=>Invoke(window,"CheckExternalChanges",false,true);
+        bool Built()=>File.ReadAllLines(calls).Contains("build");
+        UpdateState.Mark(mark,"fixture");status(changed,"","");Press(Opened,"plugin_prompt:build");
+        Check(Ran().SequenceEqual(["after update: True"])&&!Built()&&!File.Exists(mark),"a stopped update: \"Update the game\" finishes it, once, and builds no plugins");
+        Check(surface.PluginBuildReason==""&&!surface.OperationRunning,"and nothing is left to update");
+        UpdateState.Mark(mark,"fixture");status(changed,"","");Press(()=>Invoke(window,"Action","act:build"),"");
+        Check(Ran().Length==1&&!Built()&&!File.Exists(mark),"the Mods page's button does the same");
+        UpdateState.Mark(mark,"fixture");status(changed,"","");Press(()=>Invoke(window,"Action","act:rebuild"),"rebuild_prompt:update");
+        Check(Ran().Length==1&&!Built()&&!File.Exists(mark),"and \"Update plugins\" of the rebuild question");
+        File.WriteAllText(p.PathIn("plugin-left"),"");UpdateState.Mark(mark,"fixture");status("the plugin example isn't in the game","","");Press(Opened,"plugin_prompt:build");
+        Check(Ran().Length==1&&Built()&&!File.Exists(mark),"a plugin that still waits after the update is built then");
+        File.Delete(p.PathIn("plugin-left"));File.WriteAllText(p.PathIn("fail"),"");UpdateState.Mark(mark,"fixture");status(changed,"","");Press(Opened,"plugin_prompt:build");
+        Check(Ran().Length==1&&!Built()&&File.Exists(mark)&&surface.HasPrompt&&!surface.OperationRunning,"an update that fails again says so and stays to be finished");
+        surface.Activate("modal:yes");Check(!surface.HasPrompt,"(its message closes)");
+        File.Delete(p.PathIn("fail"));UpdateState.Mark(mark,"fixture");status(changed,"","");Press(Opened,"plugin_prompt:cancel");
+        Check(Ran().Length==0&&!Built()&&File.Exists(mark),"\"Later\" builds nothing, and the update stays to be finished");
+        File.Delete(mark);status(changed,"","");Press(Opened,"plugin_prompt:build");
+        Check(Ran().Length==0&&Built(),"without a stopped update the button builds as before");
+    }
     static void Finish(Task task){PumpUntil(()=>task.IsCompleted);task.GetAwaiter().GetResult();}
     public static void Controller(string root)
     {
@@ -101,6 +134,7 @@ else:
         Check(surface.PluginBuildReason.Length>0&&surface.PluginRefreshReason.Length>0&&surface.HasPrompt,"external check consumes both backend readiness reasons");
         surface.Activate("plugin_prompt:build");Finish(check);
         var calls=File.ReadAllLines(p.PathIn("calls.txt"));Check(calls.Contains("build")&&!calls.Contains("refresh"),"game-link reason takes precedence over DLL refresh");
+        StoppedUpdate(window,p,Status);
         Status("the plugin queued isn't in the game");
         check=Invoke(window,"CheckExternalChanges",false,true);
         Finish(Invoke(window,"Action","play"));

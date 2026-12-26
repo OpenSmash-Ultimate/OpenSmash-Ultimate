@@ -82,7 +82,7 @@ public sealed partial class MainWindow
         if(_closed)return false;
         if(action is "build" or "refresh")
         {
-            await InTheOpen(()=>ModCommand(action));
+            await InTheOpen(()=>action=="build"?BuildGameOrPlugins():ModCommand(action));
             _dismissedPluginState="";
             return false; // Original launcher returns to Play after a successful rebuild.
         }

@@ -369,7 +369,16 @@ def recomp_line_busy(line, root):
     return "recomp.py" in low and " all " in low and root in low
 
 
-def fetch_plugins(tree, every, log):
+def standard_wanted(tree):
+    """Whether a build of the game fetches the standard plugins that are missing: when something here can use them. Else it
+    builds what the folder has (Linux: "Update the game" put five plugins nobody asked for into a game without mods)."""
+    folder = std_plugins.folder(tree.root)
+    own = os.path.isdir(folder) and any(n.lower().endswith(".nro") and n not in std_plugins.PLUGINS for n in os.listdir(folder))
+    return skyline.standard_needed(tree.root) or own or bool(hdr.installed(tree))
+
+
+def fetch_plugins(tree, every, log, missing=True):
+    """missing False: only those that are an older release than the one pinned"""
     old = set(std_plugins.outdated(tree.root))   # (0.6.2: an older release - Smashline 1.6 - fetched again too)
     for name, plugin in std_plugins.PLUGINS.items():
         if plugin[5] != "runs":
@@ -377,7 +386,7 @@ def fetch_plugins(tree, every, log):
         have = os.path.exists(os.path.join(std_plugins.folder(tree.root), name))
         if name in old:
             log(f"{name}: an older release than OpenSmash's {plugin[0]}: fetching {plugin[0]}")
-        if every or not have or name in old:
+        if every or missing and not have or name in old:
             try:
                 std_plugins.fetch(tree.root, name, log)
             except SystemExit as e:   # (std_plugins.fetch says a refused download this way)
@@ -561,7 +570,7 @@ def main(argv):
         if cmd == "build":
             if recomp_busy():
                 raise mods.Error("plugins are already being built into the game")
-            fetch_plugins(tree, False, log)
+            fetch_plugins(tree, False, log, missing=standard_wanted(tree))
             code = skyline.build(tree.root, skyline.build_jobs(), log)
             if code:
                 raise mods.Error("the plugin build stopped")
