@@ -177,6 +177,13 @@ static class BetaChecks
                   && d0.GetProperty("screens").GetProperty("fight").GetProperty("frames").GetDouble() == 9000 && d0.TryGetProperty("os", out _), "beta data: the session's numbers, start time, mods, screens and PC kind");
             check(d2.GetProperty("n").GetInt32() == 2 && d2.GetProperty("fighters").GetArrayLength() == 2 && d2.GetProperty("match").GetString() == "00112233aabbccdd" && d2.GetProperty("desync_frame").GetInt32() == 7 && d2.GetProperty("blocks_open").GetInt32() == 12 && d2.GetProperty("rb_impossible").GetInt32() == 2 && d2.GetProperty("rb_unguarded").GetInt32() == 9 && d2.GetProperty("rb_own_same").GetInt32() == 812 && d2.GetProperty("rb_own_diff").GetInt32() == 2 && d2.GetProperty("rb_own_what").GetInt32() == 2 && d2.GetProperty("rb_upper").GetInt32() == 3 && d2.GetProperty("ft_max_at").GetInt32() == 3120 && d2.GetProperty("online").GetBoolean() && !d2.TryGetProperty("name", out _),
                   "beta data: the second fight's numbers; a fighter that is no key and an unknown field left out");
+            {   // why an online fight was not rollback's: a word of the game's own list, never other text; and its two counts
+                Dictionary<string, object> Left(string value) => BetaReport.FightData("{\"n\":1,\"online\":true,\"mode\":\"online\",\"rb_left\":" + value + ",\"rb_players\":3,\"rb_seen\":2}");
+                var why = Left("\"other_no_answer\"");
+                check(why["rb_left"] is "other_no_answer" && why["rb_players"] is 3d && why["rb_seen"] is 2d, "beta data: why an online fight had no rollback, with its players and addresses");
+                foreach (string odd in new[] { "\"\"", "\"Mario Rossi\"", "\"93.184.216.34\"", "\"player2\"", "\"off\\n\"", "\"" + new string('a', 41) + "\"", "7", "true", "null", "[\"off\"]" })
+                    check(Left(odd) is { } fight && !fight.ContainsKey("rb_left") && fight["rb_players"] is 3d, "beta data: rb_left is letters and _ alone: " + odd);
+            }
             check(!File.Exists(P("reports", "perf_session.json")) && !File.Exists(P("reports", "perf_fights.jsonl")), "beta data: the game's files are used once");
             Played(started.AddSeconds(-60), log0); BetaReport.CollectGame(root, started, 0, null, null, Log, null);
             check(Directory.GetFiles(Path.Combine(mine, "queue")).Length == 1, "beta data: files of before this game are not taken (its log is)");

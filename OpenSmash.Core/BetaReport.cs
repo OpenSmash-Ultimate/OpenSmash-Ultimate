@@ -108,7 +108,7 @@ namespace OpenSmash.Core
         {
             "n", "ft_max_at", "length_s", "load_s", "load_ft_max", "stutters", "shader_compiles", "shader_hitch_ms", "rb_rollbacks", "rb_frames_again", "rb_depth_max", "rb_tick_p50", "rb_tick_p99", "rb_over",
             "slipped", "waits", "delay", "rtt_p50", "rtt_p95", "desyncs", "desync_frame", "resyncs", "rb_impossible", "rb_unguarded", "rb_own_same", "rb_own_diff", "rb_own_diff_resync", "rb_own_frame", "rb_own_what", "rb_upper", "rb_upper_unmarked", "commit_mb", "ram_avail_mb", "stage_id",
-            "tex_back", "tex_back_mb", "tex_remade_before", "tex_remade", "card_mb", "rb_mem_mb", "pipelines", "pipelines_made", "pipelines_wait_ms", "pipelines_max_ms", "blocks_open",
+            "tex_back", "tex_back_mb", "tex_remade_before", "tex_remade", "card_mb", "rb_mem_mb", "rb_players", "rb_seen", "pipelines", "pipelines_made", "pipelines_wait_ms", "pipelines_max_ms", "blocks_open",
         }).ToArray();
 
         static Dictionary<string, object> Pick(JsonElement j, string[] numbers, string[] flags, string[] words)
@@ -162,6 +162,7 @@ namespace OpenSmash.Core
                 var o = Pick(j, FightNumbers, new[] { "online", "rollback" }, new[] { "mode", "stage", "end", "match" });
                 if (j.TryGetProperty("fighters", out var f) && f.ValueKind == JsonValueKind.Array)
                     o["fighters"] = f.EnumerateArray().Take(8).Where(x => x.ValueKind == JsonValueKind.String && Regex.IsMatch(x.GetString(), "^[a-z0-9_]{1,24}$")).Select(x => x.GetString()).ToArray();
+                if (Word(j, "rb_left", "^[a-z_]{1,40}$") is { } left) o["rb_left"] = left;   // (why an online fight was not rollback's: runtime/hle_rb_match.h rbm_word)
                 if (Word(j, "pipelines_list", "^[0-9a-f]{1,32}$") is { } list) o["pipelines_list"] = list;
                 if (j.TryGetProperty("pipelines_missing", out var m) && m.ValueKind == JsonValueKind.Array && MissingPipelines(m) is { Count: > 0 } missing) o["pipelines_missing"] = missing;
                 return o;
