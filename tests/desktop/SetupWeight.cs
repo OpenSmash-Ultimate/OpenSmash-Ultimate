@@ -6,7 +6,7 @@ using OpenSmash;
 using OpenSmash.Core;
 using OpenSmash.Visuals;
 
-// --setup-weight: what the setup pages take from the processor in a real window (about 40 s; it has to stay in front). A build runs
+// --setup-weight: what the setup pages take from the processor in a real window (about 80 s; it has to stay in front). A build runs
 // for up to hours beside this window and needs the processor itself. A measurement for a person to read, not a check.
 static class SetupWeight
 {
@@ -47,7 +47,13 @@ static class SetupWeight
                 first.Hide(); setup.Show(); setup.Activate(); await Task.Delay(1500); s = setup.Surface;
                 s.BeginInstall(); for (int n = 1; n < 9; n++) s.ReceiveInstallLine($"[{n}/9] Step {n}"); s.ReceiveInstallLine("[9/9] Build the game");
                 void Line(int i) { if (i % 10 == 0) s.ReceiveInstallLine($"[####--------------------------]  {15 + i / 40}%  about 25 min left  (compiling the game: {1200 + i} of 2,660 files)"); }
-                await Scene("build, just started", s, .5, 2, Line); await Scene("build, left alone", s, 14, 5, Line);
+                await Scene("build, just started", s, .5, 2, Line); await Scene("build, 2 to 7 s later", s, 1.5, 5, Line); await Scene("build, left alone", s, 6, 5, Line);
+                // (as MainWindow.GateTick tells it, once a second)
+                var gate = new ShaderGate(root); void Shaders(int i) { if (i % 10 != 0) return; gate.Answered(new("running", 100 + i, 1000, 300 - i / 10, "", "", "", 0, i + 1), DateTime.UtcNow); s.ShowShaderProgress(); s.SetupShaders(); }
+                string game = new Project(root, Project.CurrentPlatform).GameExecutable; Directory.CreateDirectory(Path.GetDirectoryName(game)!); File.WriteAllText(game, "stand-in");   // (else the build has failed)
+                s.ShaderGate = () => gate; Shaders(0); s.EndInstall(0); await Scene("shaders, setup page left alone", s, 4, 5, Shaders);
+                var play = new MainWindow([], root, enableBackgroundActions: false); setup.Hide(); play.Show(); play.Activate(); s = play.Surface; s.ShaderGate = () => gate; s.Navigate("play");
+                await Scene("shaders, Play page left alone", s, 15, 5, Shaders); play.Close();
             }
             catch (Exception error) { Console.WriteLine(error); }
             finally { stop.Cancel(); }

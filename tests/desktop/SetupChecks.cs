@@ -371,7 +371,7 @@ static class SetupChecks
         File.Delete(project.GameExecutable); Trouble(p); File.WriteAllText(project.GameExecutable, "synthetic test fixture");
         // the page rests during a build, and is heard like the other menus
         p.S.BeginInstall(); p.Step(); double Rest(double since, bool front = true) => (double)typeof(ClassicSurface).GetMethod("SetupPace", any)!.Invoke(p.S, [since, front])!;
-        p.Key(PhysicalKey.ArrowRight); Check(Rest(.1) == 0, "setup: the build page is drawn in full while it is used"); p.S.FrozenTime += 4; Check(Rest(5) > 0 && Rest(60) == 1 && Rest(5, false) == 1, "setup: and less often once it is left alone, less still behind other windows");
+        p.Key(PhysicalKey.ArrowRight); Check(Rest(.1) == 0, "setup: the build page is drawn in full while it is used"); p.S.FrozenTime += 4; Check(Rest(1.3) == 1 && Rest(60) == 1 && Rest(5, false) == 1, "setup: and once a second as soon as it is left alone");
         var heard = new List<MenuSound>(); MenuSounds.Heard = heard.Add; p.S.WipeWhenFrozen = true;
         try
         {

@@ -13,7 +13,7 @@ public sealed partial class ClassicSurface
     public new void InvalidateVisual() { _wokenAt = Now; base.InvalidateVisual(); if (_resting) { Rested(); NextFrame(); } }
 
     /// <summary>1 while what is selected breathes and pictures float, 0 once they rest</summary>
-    float Life => _calm ? 0 : FrozenTime != null ? 1 : Plain ? 0 : Clamp01((float)(Living - (Now - _wokenAt)) / 1.5f);
+    float Life => _calm ? 0 : FrozenTime != null ? 1 : Plain ? 0 : SetupBusy ? Clamp01((float)(Full - (Now - _wokenAt)) / .4f) : Clamp01((float)(Living - (Now - _wokenAt)) / 1.5f);
 
     /// <summary>called while painting by what goes on by itself until its work is done (a bar that runs, a light over a job): it is
     /// not left standing when the rest of the page comes to rest</summary>
@@ -53,7 +53,7 @@ public sealed partial class ClassicSurface
         bool busy = _loadOn || Now - _movesAt < 1;
         if (StartingGame) return 0;
         if (GameRunning) return since < Full && front ? 0 : 10;   // (and nothing is painted behind the game: Tick)
-        if (IsInstaller && (Working || _bootstrapBusy)) return SetupPace(since, front);   // (SetupMenu.cs)
+        if (SetupBusy) return SetupPace(since, front);   // (SetupMenu.cs)
         if (!front && ReplayReady && _replayPlays && TopLevel.GetTopLevel(this) is Window { WindowState: not WindowState.Minimized }) return WindowFrame.OnCard ? 1 / 60.0 : 1 / 30.0;   // (a match is watched, also beside another window)
         if (since < Full) return front ? 0 : 1 / 30.0;
         if (front && Plain && since < Living && Now - _madeAt < .1) return 1 / 30.0;

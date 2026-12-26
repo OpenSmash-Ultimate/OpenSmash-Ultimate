@@ -12,9 +12,11 @@ public sealed partial class ClassicSurface
     bool _logTab;            // (the build page's second tab)
     double _setupEndAt = -9;   // (when the work ended, well or not)
     readonly Dictionary<string, (string State, double At)> _stepSeen = [];   // (each step's state, and since when)
-    // Seconds between two frames while something is downloaded or built (Pace.cs). A build takes up to hours and needs the processor
-    // itself: once the page has been left alone it is drawn once a second, which is as often as the time on it changes.
-    double SetupPace(double since, bool front) => since < Full ? front ? 0 : 1 / 30.0 : !front || Working && since > Living ? 1 : 1 / 30.0;
+    bool SetupBusy => IsInstaller && (Working || _bootstrapBusy);
+    // Seconds between two frames while something is downloaded, built or prepared (Pace.cs). A build needs the processor itself, and
+    // the shaders the graphics card too: as soon as the moves after a key or a new step are over the page is drawn once a second, which
+    // is as often as the time on it changes, and nothing on it breathes, turns or shines (Life). The first download: four times.
+    double SetupPace(double since, bool front) => since < Full ? front ? 0 : 1 / 30.0 : Working || !front ? 1 : .25;
     /// <summary>a download or a build says how far it is: seen with the next frame, but it does not set a resting page moving again</summary>
     void SetupTold() { if (FrozenTime != null || !_resting) base.InvalidateVisual(); }
 
@@ -58,7 +60,7 @@ public sealed partial class ClassicSurface
         SetStepState(step, _shadersStopped ? "fail" : "run", null, "");
         if (gate.Fraction >= 0) Reached(step, 0, 1, gate.Fraction);
         step.Left = _shadersStopped ? null : gate.LeftS;
-        UpdateOverallProgress(); InvalidateVisual(); return false;
+        UpdateOverallProgress(); SetupTold(); return false;   // (once a second, for minutes: a resting page is not woken)
     }
 
     // (another tab of the same page: only the rows change, and what stands round them stays where it is)

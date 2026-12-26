@@ -69,7 +69,16 @@ static class PaceChecks
             Since(60); typeof(ClassicSurface).GetMethod("KeepsMoving", Any)!.Invoke(s, null);
             Check(Pace() is > 0 and < .04, "a bar that runs by itself goes on when the page rests"); typeof(ClassicSurface).GetField("_movesAt", Any)!.SetValue(s, -9.0);
             var running = typeof(ClassicSurface).GetField("_running", Any)!; var installer = typeof(ClassicSurface).GetProperty("IsInstaller")!; running.SetValue(s, true); installer.SetValue(s, true); double left = Pace(); Since(5); double working = Pace(); running.SetValue(s, false); installer.SetValue(s, false);
-            Check(working is > .02 and < .05 && left == 1, "a build beside its page has the processor: half the frames, and one a second once the page is left alone");
+            Check(working == 1 && left == 1, "a build beside its page has the processor: one frame a second as soon as the page is left alone");
+            // (the shaders are told of once a second, for minutes: neither the setup's page nor the Play page is kept awake by it)
+            var gate = new ShaderGate(root); gate.Answered(new("running", 1, 100, 300, "", "", "", 0, 1), DateTime.UtcNow); var gateOf = s.ShaderGate; s.ShaderGate = () => gate;
+            void Told(int from, int n, bool moves) { for (int i = 0; i < n; i++) { gate.Answered(new("running", moves ? from + i : from, 100, 300 - (moves ? i : 0) * 10, "", "", "", 0, from + i + 2), DateTime.UtcNow); s.ShowShaderProgress(); s.SetupShaders(); Painted(.5); } }
+            s.ShowShaderProgress(); Painted(.5); Rest(); from = s.Painted; Told(2, 4, false); int same2 = s.Painted - from; from = s.Painted; Told(10, 4, true); int counted = s.Painted - from;
+            Check(same2 <= 2 && counted is >= 3 and <= 6, $"Play page: shaders being prepared are painted with each new number and not between ({same2}, {counted} in 2 s each)");
+            typeof(ClassicSurface).GetProperty("SetupWaits")!.SetValue(s, true); installer.SetValue(s, true); s.SetupShaders(); Painted(.5); Rest(); from = s.Painted; Told(20, 6, true); int prepared = s.Painted - from;
+            Check(prepared <= 4 && s.SetupWaits, $"setup page: shaders being prepared leave it at rest ({prepared} times in 3 s)");   // (its own timer does not go off here)
+            gate.Answered(new("ready", 0, 0, null, "", "", "", 0, 99), DateTime.UtcNow); s.ShowShaderProgress(); bool over = s.SetupShaders(); int landed = Painted(.5); installer.SetValue(s, false); s.ShaderGate = gateOf; s.ShowShaderProgress(); Painted(3);
+            Check(over && landed > 4, $"and their end wakes it ({landed} times in half a second)");
             Since(60); double rest = Pace(); s.StartingGame = true; Since(60);
             Check(rest >= 2 && Pace() == 0, "at rest there is no frame of its own; the starting screen always moves"); s.StartingGame = false;
             // (a PC that cannot keep up: frames as late as they come there, judged as if the screen had asked for them)

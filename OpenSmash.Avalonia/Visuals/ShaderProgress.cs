@@ -44,9 +44,12 @@ public sealed partial class ClassicSurface
         };
     }
 
+    (bool? Open,OpenSmash.Core.ShaderGate.Phase? Now) _gateShown;
+    /// <summary>said once a second while they are prepared, which takes minutes: the page wakes when it begins, ends or fails (Pace.cs);
+    /// a new percent or time is painted once, and where nothing on it changed nothing is</summary>
     public void ShowShaderProgress()
     {
-        var gate=ShaderGate();
+        var gate=ShaderGate();var was=(_gateShown,(int)Math.Round(_shaderFrac*100),_shaderEta);_gateShown=(gate?.Open,gate?.Now);
         _fileAnswers=null;   // (Settings: whether there are shaders left to prepare is looked up again)
         _shaderUi=gate is {Open:false,Now:OpenSmash.Core.ShaderGate.Phase.Preparing};
         if(_shaderUi)
@@ -54,7 +57,9 @@ public sealed partial class ClassicSurface
             _shaderFrac=gate!.Fraction;_shaderDetail="Preparing shaders";
             var (left,args)=gate.Left();_shaderEta=left==""?"":UiLocale.Format(left,args);
         }
-        InvalidateVisual();
+        if(was._gateShown!=_gateShown||FrozenTime!=null)InvalidateVisual();
+        else if(SetupBusy)SetupTold();
+        else if(was!=(_gateShown,(int)Math.Round(_shaderFrac*100),_shaderEta))base.InvalidateVisual();
     }
 
     public void ShowShaderFailure(ShaderGate gate,Action again,Action anyway)
