@@ -382,7 +382,10 @@ class Run:
             if new is not None:
                 self.fresh[step] = max(self.fresh.get(step, 0), new)
                 self.r["new"] = sum(self.fresh.values())
-            self.pace.setdefault(step, (self.now(), s[0]))
+            # (the driver's first pipelines come after a wait, all at once: on 4 processors 323 of 20,930 after 42 s. With the wait in it
+            # their pace said 53 minutes where 4 were left: it is taken from the first that came)
+            if step not in self.pace or step == "pipelines" and self.pace[step][1] == 0 < s[0]:
+                self.pace[step] = (self.now(), s[0])
             self.count()
 
     def count(self):

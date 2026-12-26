@@ -305,6 +305,17 @@ class Writing(Folder):
         run.progress("files", 50)   # (never back)
         self.assertEqual(run.r["done"], 100)
 
+    def test_the_wait_for_the_first_pipelines_is_no_pace(self):
+        # (0.6.4, 4 processors: "about 53 min left" with 4 to go. As its log had it: seconds, how many of 20,930)
+        now, of = [502.8], 20930
+        run = R.Run(self.d, PARTS, now=lambda: now[0])
+        run.progress("pipelines", 0, of)
+        run.progress("pipelines", 0, new=0)
+        for at, done in ((544.9, 323), (546.9, 455), (548.9, 633), (552.9, 906), (573.0, 2445), (647.4, 8490), (722.0, 18292)):
+            now[0] = at
+            run.progress("pipelines", done, of)
+            self.assertLess(abs(run.r["left_s"] - (754 - at)), 90, (at, run.r["left_s"]))
+
     def test_a_long_wait_is_seen_to_go_on(self):
         now = [0.0]
         run = R.Run(self.d, PARTS, now=lambda: now[0])
