@@ -54,12 +54,12 @@ static FILE *report;
 
 static void to_report(const char *text) { if (report) fputs(text, report); }
 
-static void write_report(U64 since, int first) {
+static void write_report(const char *what, U64 since, int first) {   /* (what: NULL, no frame presented) */
     char path[MAX_PATH], text[300];
     rt_report_path(path, sizeof path, "freeze", "txt");
     report = fopen(path, "w");
     if (!report) return;
-    fprintf(report, "No frame presented for %.1f s (frames so far: %llu).\n\n", since / 1000.0, presented);
+    fprintf(report, "%s for %.1f s (frames so far: %llu).\n\n", what ? what : "No frame presented", since / 1000.0, presented);
     U64 held_at;
     DWORD q = present_queue_holder(&held_at);
     fprintf(report, "Locks:\n  renderer: %s%lu (last entered by thread %lu)\n", gfx_lock_owner() ? "held by thread " : "free ", (unsigned long)gfx_lock_owner(),
@@ -81,7 +81,7 @@ static void write_report(U64 since, int first) {
     char dump[MAX_PATH];
     snprintf(dump, sizeof dump, "%.*s.dmp", (int)strlen(path) - 4, path);
     int dumped = first && rt_write_dump(dump, 0, NULL, 100000);
-    snprintf(text, sizeof text, "[watchdog] no frame presented for %.0f s: report in %s%s%s\n", since / 1000.0, path, dumped ? ", minidump " : "",
+    snprintf(text, sizeof text, "[watchdog] %s for %.0f s: report in %s%s%s\n", what ? what : "no frame presented", since / 1000.0, path, dumped ? ", minidump " : "",
              dumped ? dump : "");
     fputs(text, stderr);
     {   const char *note = main_note;
@@ -109,7 +109,7 @@ static DWORD WINAPI watchdog(void *unused) {
         }
         if (paused || IsDebuggerPresent()) continue;
         switch (freeze_schedule_tick(&s, now, last_present, &len)) {
-        case FREEZE_REPORT: write_report(len, s.reports == 1); prev = wd_now(); break;   /* (the report's own time is no gap) */
+        case FREEZE_REPORT: write_report(NULL, len, s.reports == 1); prev = wd_now(); break;   /* (the report's own time is no gap) */
         case FREEZE_RESUMED:
             if (s.old) fprintf(stderr, "[watchdog] frames are presented again\n");
             else fprintf(stderr, "[watchdog] frames are presented again (after %.1f s without)\n", len / 1000.0);
@@ -139,6 +139,12 @@ void watchdog_present(void) {
         fprintf(stderr, "[test] SSBU_FREEZE_TEST: the vsync thread stops for 7 s\n");
         Sleep(7000);
     }
+}
+
+/* (gpu_vk.c vk_warm_gate, the watchdog paused) The same report at once, for a wait that is given up. */
+void watchdog_report(const char *what, U64 ms) {
+    const char *v = getenv("SSBU_WATCHDOG");
+    if (!v || atoi(v) != 0) write_report(what, ms, 1);
 }
 
 /* (Vulkan's present, #498 review) a frame shown, without starting the watchdog: Vulkan never started it before, and still

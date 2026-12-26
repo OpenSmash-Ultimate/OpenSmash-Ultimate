@@ -7122,6 +7122,27 @@ static void vk_warm_only_run(void) {
 /* (gpu_backend.c, the back end just started) The windowless pass needs the graphics card and the list, not the game: it is
  * run here and the process ends, without the game's start-up beside it. */
 void vk_warm_only_go(void) { if (vk_warm_only()) vk_warm_only_run(); }
+/* (0.6.4) One call into the graphics driver that never came back held the first frame for ever, at "Shaders 99%" and with nothing in the
+ * log. The gate now looks at the progress, not at the time: a slow PC that finishes one now and then is never cut off. With nothing
+ * finished for PASS_STILL_MS (SSBU_VK_TEST_STILL_MS) the log and a report name what is unfinished, with every thread's stack, and the game
+ * goes on without it: draws that need it are left out until the driver is through with it. From GATE_STILL_MS on a close leaves the note of
+ * what is at the driver (vk_closing), so the next start makes that one last and alone, and leaves it out if it stands still there again. */
+#define GATE_STILL_MS 10000
+static volatile LONG gate_still;     /* (1: nothing finished for GATE_STILL_MS; 2: not waited for any more) */
+static void trial_lift(int on);      /* (below, with the start) */
+static void vk_report_compiles(void (*line)(const char *text));
+void watchdog_report(const char *what, unsigned long long ms), watchdog_present(void);
+static void gate_line(const char *text) { fputs(text, stderr); }
+static void gate_give_up(const WarmGroup *b, u32 still) {
+    InterlockedExchange(&gate_still, 2);
+    fprintf(stderr, "[vulkan] shader loading: STUCK, not one more finished in %.0f s (%ld of the %u first needed are ready): the game goes on without the rest\n",
+            still / 1000.0, (long)b->done, b->n);
+    vk_report_compiles(gate_line);
+    display_loading_note("The graphics driver does not finish a shader: the game goes on without it.");
+    for (u32 i = 0; i < MAKING_SLOTS && at_driver && at_driver->alone; i++) if (at_driver->sum[i]) at_driver->last_alone = at_driver->sum[i];   /* (its second time) */
+    watchdog_report("The shader loading stands still: not one more finished", still);
+    Sleep(4000);   /* (long enough to be read) */
+}
 static void vk_warm_gate(void) {
     if (vk_warm_only()) vk_warm_only_run();
     const char *set = getenv("SSBU_SHADER_PREWARM_WAIT");
@@ -7145,8 +7166,14 @@ static void vk_warm_gate(void) {
     const WarmGroup *b = &warm_groups[WG_BOOT];
     char note[96];
     int last = -1;
+    PassRound round = {-1, 0, 0};
+    u64 look = t0;
     while ((warm_running && warm_group_left(b)) || suspects_left) {
         if (limit_s > 0 && (GetTickCount64() - t0) / 1000.0 >= limit_s) break;
+        long made = (long)warm_ndone + b->done;
+        if (made != round.at) { round.at = made; round.still = 0; InterlockedExchange(&gate_still, 0); trial_lift(0); }
+        if (pass_stuck(&round, &look)) { gate_give_up(b, round.still); break; }
+        if (round.still >= GATE_STILL_MS && !gate_still) { InterlockedExchange(&gate_still, 1); trial_lift(1); }
         int pct = (int)((long long)b->done * 100 / (b->n ? b->n : 1));
         if (pct != last && (!load_all() || (rt_clock_ns() - warm_t0) / 1000000 >= WARM_NOTE_AFTER_MS)) {
             if (load_tries >= WARM_RETRIES) snprintf(note, sizeof note, "Shaders %d%% (the last %d starts ended here)", pct, load_tries);
@@ -7163,7 +7190,10 @@ static void vk_warm_gate(void) {
         Sleep(6000);
     }
     display_loading_note(NULL);
+    trial_lift(0);
     watchdog_pause(0);
+    if (gate_still == 2) watchdog_present();   /* (it runs from here on, offline too: should the game stop at the driver as well, that is reported) */
+    else InterlockedExchange(&gate_still, 0);
     InterlockedExchange(&warm_urgent, 0);   /* (behind the menus from here: warm_threads_bg of the threads) */
     warm_threads_wait = after;
     fprintf(stderr, "[vulkan] shader loading: the first frame waited %.1f s for the warm start (%ld of the %u records first needed, "
@@ -7439,6 +7469,7 @@ static void match_pipelines_wait_(void) {
     const char *set = getenv("SSBU_SHADER_MATCH_WAIT"), *more = getenv("SSBU_SHADER_MATCH_PERHAPS");
     double limit_s = set && *set ? atof(set) : 30, perhaps_s = more && *more ? atof(more) : warm_background() ? MATCH_WAIT_PERHAPS_S : 0;
     if (limit_s <= 0 || !warm_running) return;
+    if (gate_still == 2 && limit_s > 3) limit_s = 3;   /* (one never comes: not half a minute for it at each match) */
     LONG mine = warm_match_seq;
     u64 t0 = GetTickCount64();
     long before = 0, compute = 0, perhaps = 0, perhaps_before = 0;
@@ -10026,10 +10057,12 @@ static void pc_session_told(void) {
  * for the first's save, which ExitProcess would otherwise cut: up to 90 s, as the first itself may wait 60 s for the cache to come back,
  * 15 s for a save under way and 10 s for a pipeline before it writes. The line it begins with tells the launcher to wait longer too. SSBU_VK_CACHE_QUIT=0: as before. */
 static void vk_closing(void) {
+    static volatile LONG stood = -1;   /* (read once, before warm_stopped lets the threads and the gate go on; a second close finds the first's) */
+    InterlockedCompareExchange(&stood, gate_still, -1);
     trial_closed();   /* (first: a save may be cut off) */
     /* (Closed while it warms: the threads make no more, and the marker goes - a close is not a warm start that died.) */
     if (warm_running) { InterlockedExchange(&warm_stopped, 1); DeleteFileA(warm_marker); }
-    at_driver_over();
+    if (!stood) at_driver_over();   /* (closed because the loading stood still: the next start is told at what) */
     const char *v = getenv("SSBU_VK_CACHE_QUIT");
     if (v && *v == '0') { if (!saving) pipeline_cache_save(SAVE_CLOSE_MS, 1, 0); return; }
     static volatile LONG closing;   /* (1: a close is saving, 2: done) */
@@ -10401,6 +10434,17 @@ static void trial_undo(void) {   /* (the start declined or failed: no strike) */
     if (trial_before) trial_write(trial_before);
     else trial_forget();
 }
+/* (vk_warm_gate) While the loading stands still at the driver there is no strike: whoever ends the game then, by force too, has seen one call
+ * that did not come back, and two such starts gave Direct3D 11 for good. It is there again as soon as the loading or the game goes on. */
+static SRWLOCK trial_lock = SRWLOCK_INIT;
+static int trial_shut;   /* (under the lock: the player has closed the game, whose gate may still go on while the pipelines are saved: no strike is put back) */
+static void trial_lift(int on) {
+    static int lifted;
+    AcquireSRWLockExclusive(&trial_lock);
+    if (on && trial_open && !trial_shut) { trial_undo(); lifted = 1; }
+    else if (!on && lifted) { lifted = 0; if (!trial_shut) trial_open = trial_write(trial_before + 1); }
+    ReleaseSRWLockExclusive(&trial_lock);
+}
 /* The player closed the game: the window's X, the menu's Quit, the launcher (vk_closing; linux/window.c). Before the first
  * frame there was only the shader loading to see: no word against Vulkan, so no strike - two of them and auto would draw
  * with Direct3D 11 (DXVK on Linux) from then on, whose shaders are not prepared. Nor is it one while the game draws (a
@@ -10408,7 +10452,10 @@ static void trial_undo(void) {   /* (the start declined or failed: no strike) */
  * twice, played every later match that way, stopping for each new shader (on Windows until 0.6.4-rc.4). A game that shows
  * nothing any more, a crash and a killed one count as before. */
 static void trial_closed(void) {
+    AcquireSRWLockExclusive(&trial_lock);
+    trial_shut = 1;
     if (!gfx_stat_presented || (gfx_stat_presented >= 60 && rt_clock_ns() - shown_last < 2000000000ull)) trial_undo();
+    ReleaseSRWLockExclusive(&trial_lock);
 }
 
 #ifndef _WIN32
