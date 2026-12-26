@@ -261,6 +261,33 @@ class ContainerTests(unittest.TestCase):
             nca.aoc_cfg([str(full)], str(self.dir), str(out), 0x01006A800016E000, merge=True)
         self.assertNotIn('WARNING', said.getvalue())
 
+    def test_aoc_cfg_reads_a_package_whose_path_is_over_260_characters(self):
+        # (Windows opens such a path only in its \\\\?\\ form: the package was left out, "No such file or directory")
+        self.aoc_meta(('hero.nsp', [(8, 0)]))
+        top = self.dir / 'dlc'
+        deep = os.path.join(nca.long_path(str(top)), *['a folder with a long name ' + 'x' * 60 + str(n) for n in range(4)])
+        os.makedirs(deep)
+        with open(os.path.join(deep, 'hero.nsp'), 'wb') as f:
+            f.write(b'x')
+        picked = nca.plain_path(os.path.join(deep, 'hero.nsp'))
+        self.assertGreater(len(picked), 300)
+        for given in (str(top), [picked]):   # (the folder looked through, and the file picked in the launcher)
+            out, said = self.dir / 'aoc.cfg', io.StringIO()
+            with contextlib.redirect_stdout(said):
+                nca.aoc_cfg(given, str(self.dir), str(out), 0x01006A800016E000)
+            self.assertEqual([l.split()[0] for l in out.read_text().splitlines()[1:]], ['8'], said.getvalue())
+            self.assertNotIn('WARNING', said.getvalue())
+
+    def test_long_paths_there_and_back(self):
+        if os.name == 'nt':
+            self.assertEqual(nca.long_path('C:/a/../b'), '\\\\?\\C:\\b')
+            self.assertEqual(nca.long_path('\\\\pc\\share\\x'), '\\\\?\\UNC\\pc\\share\\x')
+        else:
+            self.assertEqual(nca.long_path('/a/b'), '/a/b')
+        for path in ('C:\\b\\c', '\\\\pc\\share\\x') if os.name == 'nt' else ('/a/b',):
+            self.assertEqual(nca.plain_path(nca.long_path(path)), path)
+            self.assertEqual(nca.long_path(nca.long_path(path)), nca.long_path(path))
+
     def test_aoc_cfg_without_merge_writes_anew(self):
         # the build's first step 7: only what the folder holds
         self.aoc_meta(('hero.nsp', [(8, 0)]))

@@ -722,6 +722,21 @@ def aoc_version(line):
         return -1
 
 
+def long_path(path):
+    """A path Windows opens beyond 260 characters too (its \\\\?\\ form); as it is on the other systems."""
+    if os.name != "nt" or path.startswith("\\\\?\\"):
+        return path
+    path = os.path.abspath(path)   # (that form takes no "..", no "/" and no relative path)
+    return "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
+
+
+def plain_path(path):
+    """long_path's way back, for messages."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    return path[4:] if path.startswith("\\\\?\\") else path
+
+
 def aoc_cfg(root, keydir, out, app, merge=False):
     """Write "<index> <title id> ..." for each AddOnContent package of one application, from
     installed content (.nca files) and packages (.nsp and .xci files) anywhere under `root`.
@@ -754,6 +769,9 @@ def aoc_cfg(root, keydir, out, app, merge=False):
 
     def look(path):
         f = os.path.basename(path)
+        shown = plain_path(path)
+        if len(shown) < 240:   # (a usual path: opened as it is written)
+            path = shown
         try:
             if f.lower().endswith((".nca",) + AOC_PACKAGES) and not os.path.getsize(path):
                 raise EOFError
@@ -772,26 +790,26 @@ def aoc_cfg(root, keydir, out, app, merge=False):
             except OSError:
                 size = -1
             why = "it is empty" if size == 0 else f"{e.strerror or e}" if isinstance(e, OSError) else "it is incomplete or damaged"
-            bad.append((path, why))
-            print(f"WARNING: left out {path}: {why}. If it is DLC, copy or download that file again, then add it in the launcher: "
+            bad.append((shown, why))
+            print(f"WARNING: left out {shown}: {why}. If it is DLC, copy or download that file again, then add it in the launcher: "
                   "Settings > DLC.", flush=True)
             return
         if path in cut:
-            bad.append((path, "it is incomplete (cut short)"))
-            print(f"WARNING: {path} is incomplete (cut short): DLC in it can be missing. Copy or download that file again, then add it in "
+            bad.append((shown, "it is incomplete (cut short)"))
+            print(f"WARNING: {shown} is incomplete (cut short): DLC in it can be missing. Copy or download that file again, then add it in "
                   "the launcher: Settings > DLC.", flush=True)
 
     roots = [root] if isinstance(root, str) else list(root)
-    for r in roots:
+    for r in map(long_path, roots):   # (a package deep in folders with long names: "it is ... No such file", and its DLC left out)
         if os.path.isfile(r):   # (a package picked on its own)
             look(r)
             continue
         if not os.path.isdir(r):
-            raise SystemExit(f"{r}: no such file or folder")
+            raise SystemExit(f"{plain_path(r)}: no such file or folder")
         for dp, _dirs, files in os.walk(r):
             for f in files:
                 look(os.path.join(dp, f))
-    if bad and not found and all(os.path.isfile(r) for r in roots):   # (files the player picked, and none of them could be read)
+    if bad and not found and all(os.path.isfile(long_path(r)) for r in roots):   # (files the player picked, and none of them could be read)
         raise SystemExit("\n".join(f"{p}: {why}. Copy or download that file again." for p, why in bad))
     if app is None:
         if len(found) > 1:
