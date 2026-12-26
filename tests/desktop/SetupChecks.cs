@@ -319,7 +319,7 @@ static class SetupChecks
             p.S.ReceiveInstallLine("[1/3] Check the tools"); Check(Rows() == "Check the tools:run|Your folders:wait|Build the game:wait", "setup: the build's own steps take the page");
             p.S.ReceiveInstallLine("[3/3] Build the game (build/ssbu)"); p.S.ReceiveInstallLine("[####--------------------------]  15%  about 1 h 05 min left  (writing the C code: synthetic_module, 101 of 101 modules)");
             Check(p.S.Progress is > .02 and < .2, "setup: the share done is the build's own, not the C code's"); p.Step();
-            p.S.ReceiveInstallLine("[###############---------------]  50%  about 25 min left  (compiling the game: 1,204 of 2,660 files)"); double half = p.S.Progress; Check(half is > .2 and < .62, "setup: half of the build is about half of it all (" + half + ")"); p.Clear("build with its files");
+            p.S.ReceiveInstallLine("[###############---------------]  50%  about 25 min left  (compiling the game: 1,204 of 2,660 files)"); double half = p.S.Progress; Check(half > (OperatingSystem.IsMacOS() ? .12 : .2) && half < .62, "setup: half of the build is about half of it all (less on a Mac, where the shaders after it are the longer part) (" + half + ")"); p.Clear("build with its files");
             p.S.ReceiveInstallLine("[3/3] The fonts: your firmware's (dump)"); Check(Rows() == "Check this PC:done|Build the game:done|The fonts: your firmware's:run" && p.S.Progress > .8, "setup: after the build the installer's own steps are back");
             p.S.EndInstall(1); p.Step();
             // a first setup's time left has the shaders in it, which come after the build; once they were made they take seconds

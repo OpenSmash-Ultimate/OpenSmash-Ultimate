@@ -22,7 +22,7 @@ static class BrowseChecks
         string Child(bool game)
         {
             var said = new List<string>();
-            OpenSmash.Core.ProcessRunner.Run(new OpenSmash.Core.Command("/bin/sh", ["-c", "echo \"it has ${" + OpenSmash.Core.WebViewStart.Variable + "-none}\""], temporary), said.Add, default, game: game).GetAwaiter().GetResult();
+            Task.Run(() => OpenSmash.Core.ProcessRunner.Run(new OpenSmash.Core.Command("/bin/sh", ["-c", "echo \"it has ${" + OpenSmash.Core.WebViewStart.Variable + "-none}\""], temporary), said.Add, default, game: game)).GetAwaiter().GetResult();   // (Task.Run: waited for on the window's own thread, which its end would need)
             return string.Join(" ", said);
         }
         bool set = OpenSmash.Core.WebViewStart.Prepare(driver);
