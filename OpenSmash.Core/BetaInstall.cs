@@ -36,7 +36,7 @@ namespace OpenSmash.Core
             if (free >= 0) _d["free_before_gb"] = Math.Round(free, 2);
             try
             {
-                var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root)));
+                var drive = new DriveInfo(DriveOf(root, OperatingSystem.IsWindows()));
                 _d["file_system"] = drive.DriveFormat; _d["drive"] = drive.DriveType.ToString().ToLowerInvariant();
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
@@ -64,11 +64,15 @@ namespace OpenSmash.Core
             return n <= LogMost ? Read(from, (int)n) : Read(from, LogHead) + "\n... (" + (n - LogMost) + " bytes left out)\n" + Read(f.Length - (LogMost - LogHead), LogMost - LogHead);
         }
 
+        /// <summary>what DriveInfo is asked about: the drive on Windows, elsewhere the folder itself ("/" can be another file system than the
+        /// game's, on Bazzite a full read-only image)</summary>
+        internal static string DriveOf(string root, bool windows) => windows ? Path.GetPathRoot(Path.GetFullPath(root)) : Path.GetFullPath(root);
+
         double Free()
         {
             try
             {
-                double gb = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(_root))).AvailableFreeSpace / 1073741824.0;
+                double gb = new DriveInfo(DriveOf(_root, OperatingSystem.IsWindows())).AvailableFreeSpace / 1073741824.0;
                 lock (_lock) if (gb < _least) _least = gb;
                 return gb;
             }

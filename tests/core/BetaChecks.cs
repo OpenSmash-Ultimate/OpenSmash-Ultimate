@@ -260,7 +260,7 @@ static class BetaChecks
                 check(FaultEvent.Driver(DateTime.UtcNow, TimeSpan.Zero) is ("unreadable", null), "beta data: the System log cannot be read: said so");
                 FaultEvent.Source = null;
                 string system = FaultEvent.Driver(DateTime.UtcNow.AddYears(-20), TimeSpan.FromSeconds(1))?.Ids;
-                check(system == "none", "beta data: Windows' own System log can be asked: " + system);
+                if (OperatingSystem.IsWindows()) check(system == "none", "beta data: Windows' own System log can be asked: " + system);
                 driverAsked = null; FaultEvent.Source = q => { driverAsked = q; return Array.Empty<string>(); };
                 File.WriteAllText(f, "\n*** stopped during nnMain: cannot compile a built-in shader\n");
                 Played(DateTime.UtcNow, log0); BetaReport.CollectGame(root, started, 3, null, new[] { Me }, Log, null, 0x574);
@@ -394,6 +394,9 @@ static class BetaChecks
                 check(before.OnDisk * 1024 is > 7.99 and < 8.02 && after.Lengths == before.Lengths && after.OnDisk * 1024 < 1, $"beta data: the folder's size, {after.Lengths * 1024:0.00} MB of files, {before.OnDisk * 1024:0.00} MB on the disk, {after.OnDisk * 1024:0.00} once compressed");
                 Directory.Delete(sized, true);
             }
+            // (off Windows the folder itself is asked about: on Bazzite "/" is a full read-only image, and every install said 0 GB free, "overlay")
+            string place = Path.GetFullPath(Path.Combine(root, "games"));
+            check(BetaInstall.DriveOf(place, windows: false) == place && BetaInstall.DriveOf(place, windows: true) == Path.GetPathRoot(place), "beta data: the free space is the game folder's own: " + BetaInstall.DriveOf(place, false));
             var bi = new BetaInstall(root, "install", "0.6.3");
             string setup = "online name: " + Me + "\n  game: D:\\my private folder\\Smash.nsp\n  keys: C:\\Users\\Luigi Verdi\\keys\ninstall_opensmash.ps1 -NoWizard -Game 'D:\\my private folder' -OnlineName 'Mario Rossi'\nmail mario.rossi@example.com 93.184.216.34\n" + Me + " again\nERROR: no room on D:";
             File.AppendAllText(P("install.log"), setup);
