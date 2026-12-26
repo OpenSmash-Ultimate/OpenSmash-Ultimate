@@ -132,7 +132,7 @@ public sealed partial class ClassicSurface
         float s = _s; var (down, foot) = SetupSpan(H); var (x, w) = SetupColumn(W);
         PaintSetupHead(g, W, Installed ? "Rebuild the game" : "Set up the game", Installed ? SetupParent : null, ["Your files", "Options"], _setupTab);
         bool windows = Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows, mac = Project?.Platform == OpenSmash.Core.DesktopPlatform.MacOS, files = _setupTab == 0;
-        int n = (files ? windows ? 5 : 4 : mac ? 3 : 4) + (!files && SaveDiskSupported ? 1 : 0); float h = (n > 5 ? 56 : n > 4 && files ? 59 : n > 4 ? 64 : 68) * s, gap = (n > 5 ? 12 : n > 4 ? files ? 13 : 15 : 18) * s;
+        int n = (files ? windows ? 5 : 4 : mac ? 3 : 4) + (!files && SaveDiskSupported ? 1 : 0); float h = (n > 5 ? 56 : n > 4 ? 59 : 68) * s, gap = (n > 5 ? 12 : n > 4 ? 13 : 18) * s;
         string note = files ? windows ? "Building downloads Microsoft's compiler, about 570 MB." : "Missing build tools are installed first. Your system may ask for your password."
             : mac ? "If your firewall is on, macOS asks once about connections when you host a room: choose Allow." : "The shaders are prepared after the build: Play opens when they are done.";
         bool tight = files && ShortOfSpace, doubt = files && !tight && _unconfirmed;
