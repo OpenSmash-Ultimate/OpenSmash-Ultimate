@@ -66,6 +66,20 @@ def version(tag):
     return tag.strip().lstrip("v")
 
 
+def sources(tag, root=ROOT):
+    """(0.6.4) tools/release_version.txt must name the tag's X.Y.Z (0.6.4 for v0.6.4-rc.5 too). Higher: the setup would refuse
+    this release's own launcher as an older one; lower: a folder not released yet may get an older launcher again."""
+    want = version(tag).split("-")[0]
+    try:
+        with open(os.path.join(root, "tools", "release_version.txt"), encoding="utf-8") as f:
+            said = f.read().strip()
+    except OSError:
+        said = "nothing (no such file)"
+    if said != want:
+        raise SystemExit(f"tools/release_version.txt says {said}, the tag {tag.strip()} needs {want}: change the file, then tag again")
+    return want
+
+
 def audit(files):
     """Problems found: a game file type, a key file, a key line, in a file or in any entry of a zip."""
     types, key_name, key_line = _audit_rules()
@@ -214,6 +228,8 @@ def main(argv=None):
     sub = a.add_subparsers(dest="cmd", required=True)
     v = sub.add_parser("version")
     v.add_argument("tag")
+    so = sub.add_parser("sources")
+    so.add_argument("tag")
     s = sub.add_parser("service")
     s.add_argument("out")
     au = sub.add_parser("audit")
@@ -229,6 +245,8 @@ def main(argv=None):
     o = a.parse_args(argv)
     if o.cmd == "version":
         print(version(o.tag))
+    elif o.cmd == "sources":
+        print("the sources are for " + sources(o.tag))
     elif o.cmd == "service":
         s = service(o.out)
         print("accounts service: set")
