@@ -130,7 +130,11 @@ static void rb_keep_dump(const char *why) {
     last = now;
     SYSTEMTIME st; GetLocalTime(&st);
     CreateDirectoryA("reports", NULL);
+#ifdef _WIN32
     snprintf(rb_kept_path, sizeof rb_kept_path, "reports\\rollback_%04d%02d%02d_%02d%02d%02d.txt", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+#else   /* (a backslash is part of the file name elsewhere) */
+    snprintf(rb_kept_path, sizeof rb_kept_path, "reports/rollback_%04d%02d%02d_%02d%02d%02d.txt", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+#endif
     FILE *f = fopen(rb_kept_path, "w");
     if (!f) { rb_kept_path[0] = 0; return; }
     fputs("Rollback netplay report (hle_rb_core.c rb_keep_dump): the log's last [rb] lines, oldest first.\n", f);
