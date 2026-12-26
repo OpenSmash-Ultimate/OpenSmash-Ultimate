@@ -878,13 +878,24 @@ class CompilerDownloadTests(unittest.TestCase):
             self.ns['CompilerDownload'].ask()
 
     def test_download_failed(self):
-        for result in (1, OSError('disk full')):
+        # (the reason as it is: a tester was told "could not be downloaded" of a compiler that was there whole and that
+        # Windows refused to put in its place)
+        for result, said in ((1, 'set up: see above. '), (OSError('disk full'), 'set up: disk full. '),
+                             (PermissionError('Windows refused putting deps\\llvm in place for 30 s.'), r'set up: Windows refused putting deps.llvm in place for 30 s\. ')):
             self.deps.result = result
             download = self.ns['CompilerDownload'].ask()
             download.start()
-            with self.assertRaisesRegex(self.ns['Failed'], 'could not be downloaded'):
+            with self.assertRaisesRegex(self.ns['CompilerFailed'], 'The compiler could not be ' + said):
                 download.finish()
             self.assertIs(self.deps.log, print)
+
+    def test_broken_deps_that_cannot_be_removed(self):
+        # (row 3951 of the testers' reports: a traceback; now the installer's other ways come next)
+        def refused():
+            raise PermissionError('Windows refused deleting msvc for 30 s.')
+        self.deps.remove = refused
+        with self.assertRaisesRegex(self.ns['CompilerFailed'], 'could not be removed to set it up again: Windows refused deleting msvc'):
+            self.ns['CompilerDownload'].ask(broken=True)
 
     def test_ssbu_clang_is_not_replaced(self):
         self.problems = ['SSBU_CLANG\'s compiler could not build a test program.']

@@ -328,7 +328,7 @@ namespace OpenSmash.Core.Arena
                 try { File.Delete(tmp); } catch { }
                 throw new InvalidDataException("SSBU Arena's download is damaged (" + bad + "): try again");
             }
-            File.Move(tmp, exe, true);
+            InstallFiles.Move(tmp, exe, null, cancel, true);   // (an antivirus reading it: tried again)
             foreach (string old in Directory.GetDirectories(all).Where(x => !string.Equals(x, dir, StringComparison.OrdinalIgnoreCase)))
                 try { Directory.Delete(old, true); } catch { }      // (an older release's copy; one still running stays)
             return exe;

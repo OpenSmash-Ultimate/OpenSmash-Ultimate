@@ -22,6 +22,7 @@ import urllib.request
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (msvc_deps, glslang_lib: also under python -P)
+import patient  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "OpenSmash-Ultimate/OpenSmash-Ultimate"
@@ -106,7 +107,7 @@ def fetch(tag, build=os.path.join(ROOT, "build"), get=download, run_check=check,
                 with z.open(f) as src, open(os.path.join(build, f + ".new"), "wb") as dst:
                     shutil.copyfileobj(src, dst)
             for f in here:
-                os.replace(os.path.join(build, f + ".new"), os.path.join(build, f))
+                patient.replace(os.path.join(build, f + ".new"), os.path.join(build, f), log=log)
         finally:
             for f in here:
                 if os.path.exists(os.path.join(build, f + ".new")):

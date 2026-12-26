@@ -934,8 +934,20 @@ function Invoke-Download {
             Start-Sleep -Seconds $DownloadPauseSeconds
         }
     }
-    Invoke-WithRetry { Move-Item -LiteralPath $partial -Destination $Dest -Force }   # (S6: an antivirus reading it)
+    Move-Patiently $partial $Dest $What   # (S6: an antivirus reading it)
     Write-Info ("  {0:N1} MB" -f ((Get-Item -LiteralPath $Dest).Length / 1MB))
+}
+
+$MoveTries = 30   # (a second apart)
+function Move-Patiently {
+    <# (0.6.4) What was just downloaded or unpacked, moved to its place. While another program has one of its files open - an
+       antivirus reading what is new - Windows refuses that: tried again for half a minute (tools\patient.py does the same). #>
+    param([string]$From, [string]$To, [string]$What)
+    try { Invoke-WithRetry { Move-Item -LiteralPath $From -Destination $To -Force -ErrorAction Stop } -Tries $MoveTries }
+    catch {
+        throw ("$What is there, but Windows refused to put it in its place, $MoveTries times: $($_.Exception.Message) Another program holds it, most " +
+               "often an antivirus that reads what is new. Wait until it is done, or leave the OpenSmash folder out of its checks, then start this again.")
+    }
 }
 
 function Expand-Zip {
@@ -1991,10 +2003,9 @@ function Step-Sdl3 {
     $inner = Get-ChildItem -LiteralPath $extract -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'include\SDL3\SDL_gamepad.h') } | Select-Object -First 1
     if (-not $inner) { throw "$($asset.Name) does not hold include\SDL3 as expected." }
     if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
-    Move-Item -LiteralPath $inner.FullName -Destination $dir
+    Move-Patiently $inner.FullName $dir "SDL3 $($asset.Version)"
     Remove-SdlSymbols $dir
-    Remove-Item -LiteralPath $extract -Recurse -Force
-    Remove-Item -LiteralPath $zip -Force
+    try { Invoke-WithRetry { Remove-Item -LiteralPath $extract, $zip -Recurse -Force -ErrorAction Stop } } catch { }   # (still held: left there)
     Write-Info "deps\SDL3: SDL3 $($asset.Version)"
 }
 
@@ -2663,7 +2674,7 @@ function Update-LauncherExe {
         # the one swapped out last time: deleted once it no longer runs; put back if a swap stopped half-way
         try {
             if (Test-Path -LiteralPath $exe -PathType Leaf) { Remove-Item -LiteralPath $old -Force }
-            else { Move-Item -LiteralPath $old -Destination $exe }
+            else { Move-Patiently $old $exe 'OpenSmash.exe' }
         } catch { }
     }
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $false }
@@ -2691,9 +2702,9 @@ function Update-LauncherExe {
         if ($DryRun) { Write-Would "replace OpenSmash.exe with $($label)'s"; return $false }
         Invoke-Download "$base/OpenSmash.exe" $tmp "the OpenSmash launcher of $label"
         if (-not (Test-FileSha256 $tmp $sum)) { throw 'its SHA-256 differs from the published one' }
-        Move-Item -LiteralPath $exe -Destination $old -Force
-        try { Move-Item -LiteralPath $tmp -Destination $exe -Force }
-        catch { Move-Item -LiteralPath $old -Destination $exe -Force; throw }
+        Move-Patiently $exe $old 'the OpenSmash.exe of before'
+        try { Move-Patiently $tmp $exe "$($label)'s OpenSmash.exe" }
+        catch { Move-Patiently $old $exe 'the OpenSmash.exe of before'; throw }
         Write-Info "launcher: OpenSmash.exe is now $($label)'s. Close OpenSmash and open it again to use it."
         $Script:LauncherIsRelease = $true
         return $true
@@ -2732,7 +2743,7 @@ function Step-Launcher {
         $tmp = "$exe.download"
         Invoke-Download "$base/OpenSmash.exe" $tmp 'the OpenSmash launcher'
         if (-not (Test-FileSha256 $tmp $sum)) { Remove-Item -LiteralPath $tmp -Force; throw "its SHA-256 differs from the published one" }
-        Move-Item -LiteralPath $tmp -Destination $exe -Force
+        Move-Patiently $tmp $exe 'OpenSmash.exe'
         Write-Info 'launcher: OpenSmash.exe downloaded and checked'
     } catch {
         Write-Warn "launcher: not available ($($_.Exception.Message)); OpenSmash.exe opens its own window instead (tools\build_launcher.ps1 builds OpenSmash.exe with the .NET 8 SDK)"

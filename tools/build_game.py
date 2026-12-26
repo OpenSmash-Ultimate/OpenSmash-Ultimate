@@ -87,6 +87,7 @@ import time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
+import patient  # noqa: E402
 ROOT = os.path.dirname(TOOLS)
 # the system the game is built for, on it: Windows, Linux (tools/linux) or macOS (tools/mac)
 HOST = "linux" if sys.platform.startswith("linux") else "macos" if sys.platform == "darwin" else "windows"
@@ -539,7 +540,10 @@ class CompilerDownload:
         accepted = bool((msvc_deps.read_record(msvc_deps.MSVC_DIR) or {}).get("license_accepted"))
         if broken:   # (deps\llvm and deps\msvc there, but no good: set up afresh)
             log("  the compiler in deps\\llvm and deps\\msvc does not work: downloading it again")
-            msvc_deps.remove()
+            try:
+                msvc_deps.remove()
+            except OSError as e:   # (a traceback until 0.6.4)
+                raise CompilerFailed(f"The compiler in deps\\llvm and deps\\msvc does not work, and it could not be removed to set it up again: {e}")
         log("  getting a compiler that needs no Visual Studio: LLVM's clang from GitHub, and Microsoft's C runtime and")
         log("  Windows SDK from Microsoft's servers, into deps\\llvm and deps\\msvc (about 570 MB, while the game files are prepared)")
         try:
@@ -580,8 +584,9 @@ class CompilerDownload:
             if "% of" not in line:
                 log(line if line.startswith("  ") else "  " + line)
         if self.error is not None or self.code != 0:
-            raise CompilerFailed(f"The compiler could not be downloaded: {self.error or 'see above'}. Run this again to try again, or "
-                                 "install Visual Studio (setup guide step 4).")
+            # (not "could not be downloaded": it may be there whole and Windows refuse to put it in its place)
+            raise CompilerFailed(f"The compiler could not be set up: {str(self.error or 'see above').rstrip('. ')}. If running this again "
+                                 "does not help, install Visual Studio (setup guide step 4).")
         import cc
         importlib.reload(cc)   # (it chose its compiler when imported: deps\llvm is there now)
         problem = windows_compiler_problem(cc)
@@ -1206,7 +1211,7 @@ def extract_exefs(rec, keys):
         raise Failed(f"{gamefiles.where(rec)} has no {', '.join(missing)}: it is not the game's program.")
     os.makedirs(EXEFS, exist_ok=True)
     for n in os.listdir(partial):
-        os.replace(os.path.join(partial, n), os.path.join(EXEFS, n))
+        patient.replace(os.path.join(partial, n), os.path.join(EXEFS, n), log=log)
     os.rmdir(partial)
     write_game_source(rec)
 
@@ -1236,7 +1241,7 @@ def extract_fonts(firmware, keys):
     if os.path.isdir(partial):
         os.makedirs(FONTS, exist_ok=True)
         for n in os.listdir(partial):
-            os.replace(os.path.join(partial, n), os.path.join(FONTS, n))
+            patient.replace(os.path.join(partial, n), os.path.join(FONTS, n), log=log)
         os.rmdir(partial)
 
 

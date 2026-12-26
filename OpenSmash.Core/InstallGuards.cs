@@ -75,11 +75,11 @@ namespace OpenSmash.Core
         /// <summary>attempts and the first wait of Move's retries (the wait doubles, at most 2 s): about 10 s in all</summary>
         public static int Attempts = 10, FirstWaitMs = 250;
 
-        /// <summary>a file or a folder moved to "to" (which must not exist). A move refused for access or a file in use
+        /// <summary>a file or a folder moved to "to" (which must not exist, but for a file with overwrite). A move refused for access or a file in use
         /// (an antivirus scanning what was just unpacked) is tried again with a growing wait; then the entry is copied and
         /// the original deleted as far as it can be (a copy that worked is what counts). Returns how it went: "moved",
         /// "moved after N tries", "copied". Throws the last error when the copy fails too.</summary>
-        public static string Move(string from, string to, Action<string> log = null, CancellationToken ct = default)
+        public static string Move(string from, string to, Action<string> log = null, CancellationToken ct = default, bool overwrite = false)
         {
             bool dir = Directory.Exists(from);
             Exception last = null;
@@ -89,7 +89,7 @@ namespace OpenSmash.Core
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    if (dir) Directory.Move(from, to); else File.Move(from, to);
+                    if (dir) Directory.Move(from, to); else File.Move(from, to, overwrite);
                     return i == 1 ? "moved" : "moved after " + i + " tries";
                 }
                 catch (Exception e) when (e is UnauthorizedAccessException || e is IOException)
@@ -102,7 +102,7 @@ namespace OpenSmash.Core
             }
             try
             {
-                if (dir) CopyTree(from, to, ct); else File.Copy(from, to, false);
+                if (dir) CopyTree(from, to, ct); else File.Copy(from, to, overwrite);
             }
             catch (Exception e) when (e is UnauthorizedAccessException || e is IOException)
             {

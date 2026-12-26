@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 
@@ -1512,6 +1513,26 @@ class InstallerPatternTests(unittest.TestCase):
         self.assertEqual(rule(text), rule((ROOT / 'tools/launcher.ps1').read_text(encoding='utf-8')))
         self.assertIn("$nameFile = Get-ConfigPath $Root 'online_name.txt'", text)
         self.assertNotRegex(text, r"Join-Path \$Root '(display\.ini|controllers\.ini|launcher\.ini|online_name\.txt|online_direct\.txt)'")
+
+
+@unittest.skipUnless(PS.exists(), 'Windows PowerShell only')
+class HeldDownloadTests(unittest.TestCase):
+    """A finished download that another program, an antivirus most often, still reads: Windows refuses to rename it."""
+
+    def test_a_download_held_by_another_program_is_put_in_place_once_let_go(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            new, exe = Path(tmp, 'x.exe.partial'), Path(tmp, 'x.exe')
+            new.write_bytes(b'new')
+            with open(new, 'rb') as f:
+                out = ps_text(f"$MoveTries = 2; try {{ Move-Patiently '{new}' '{exe}' 'the launcher' }} catch {{ 'SAID: ' + $_.Exception.Message }}")
+                self.assertRegex(' '.join(out.split()), 'SAID: the launcher is there, but Windows refused to put it in its place, 2 times: .*antivirus')
+                self.assertEqual((new.exists(), exe.exists()), (True, False))
+                timer = threading.Timer(3, f.close)
+                timer.start()
+                out = ps_text(f"Move-Patiently '{new}' '{exe}' 'the launcher'; 'MOVED'")
+                timer.join()
+            self.assertIn('MOVED', out)
+            self.assertEqual(exe.read_bytes(), b'new')
 
 
 @unittest.skipUnless(PS.exists(), 'Windows PowerShell only')

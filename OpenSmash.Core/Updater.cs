@@ -173,7 +173,9 @@ namespace OpenSmash.Core
             File.WriteAllBytes(me + ".new", exe);
             if (File.Exists(me + ".old")) File.Delete(me + ".old");
             File.Move(me, me + ".old");
-            File.Move(me + ".new", me);
+            // (0.6.4: refused here - an antivirus reading the new one - there was no launcher left)
+            try { InstallFiles.Move(me + ".new", me, null, cancel); }
+            catch { RestoreOld(me); throw; }
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(me, (UnixFileMode)0b111_101_101);
             foreach (var other in otherCopies.Where(o => o != null && File.Exists(o) && !string.Equals(Path.GetFullPath(o), Path.GetFullPath(me), StringComparison.OrdinalIgnoreCase)))
                 try { File.WriteAllBytes(other, exe); } catch { }

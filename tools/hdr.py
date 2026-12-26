@@ -58,6 +58,7 @@ sys.path.insert(0, HERE)
 import hdr_motion  # noqa: E402
 import hdr_queue  # noqa: E402
 import mods  # noqa: E402
+import patient  # noqa: E402
 import std_plugins  # noqa: E402
 
 # The HDR release OpenSmash installs: tools/hdr_pin.json (version, package url/size/sha256, optional delta packages).
@@ -1007,7 +1008,7 @@ def apply_delta(tree, package, tag, log=print, progress=None, deleted=()):
             tmp = dest + ".new"
             with z.open(i) as src, open(tmp, "wb") as out:
                 shutil.copyfileobj(src, out, 1 << 20)
-            os.replace(tmp, dest)
+            patient.replace(tmp, dest, log=log)
             done += i.file_size
             if progress:
                 progress(0.9 + 0.1 * done / total)
@@ -1023,7 +1024,7 @@ def apply_delta(tree, package, tag, log=print, progress=None, deleted=()):
     os.makedirs(keep, exist_ok=True)
     for p in PLUGINS:   # (HDR's stage plugins: kept with it, then among the standard ones)
         if os.path.isfile(os.path.join(incoming, p)):
-            os.replace(os.path.join(incoming, p), os.path.join(keep, p))
+            patient.replace(os.path.join(incoming, p), os.path.join(keep, p), log=log)
     newer_standard(tree, incoming, log)
     shutil.rmtree(incoming, ignore_errors=True)
     stage_plugins(tree)

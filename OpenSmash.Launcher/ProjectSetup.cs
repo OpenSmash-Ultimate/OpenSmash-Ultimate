@@ -292,7 +292,7 @@ namespace OpenSmash.Launcher
                     zip = Path.Combine(work, "OpenSmash-Ultimate.zip");
                     string partial = zip + ".partial";
                     await DownloadAsync(source, partial, (got, total) => { onProgress("download", got, total); return Task.CompletedTask; }, ct);
-                    File.Move(partial, zip);
+                    await Task.Run(() => OpenSmash.Core.InstallFiles.Move(partial, zip, null, ct), ct);   // (an antivirus reading it: tried again)
                 }
 
                 string extract = Path.Combine(work, "extract");
@@ -372,7 +372,7 @@ namespace OpenSmash.Launcher
             bool was = File.Exists(exe);
             try { if (was) File.Move(exe, old, true); }
             catch { try { File.Delete(fresh); } catch { } throw; }
-            try { File.Move(fresh, exe); }
+            try { OpenSmash.Core.InstallFiles.Move(fresh, exe); }
             catch { if (was) File.Move(old, exe, true); throw; }
         }
 

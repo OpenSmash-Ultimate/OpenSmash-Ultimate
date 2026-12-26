@@ -53,6 +53,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)   # (for cc's test build, also under a Python that does not add it)
+import patient  # noqa: E402
 ROOT = os.path.dirname(TOOLS)
 DEPS = os.path.join(ROOT, "deps")
 LLVM_DIR = os.path.join(DEPS, "llvm")
@@ -382,6 +383,16 @@ def download(url, dest, sha256=None, size=None, what=None, progress=None):
         return 0
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     partial = dest + ".partial"
+    if sha256 and os.path.isfile(partial):   # (whole already: at an earlier try only its rename was refused)
+        try:
+            whole = sha256_of(partial) == sha256.lower()
+        except OSError:
+            whole = False
+        if whole:
+            if progress:
+                progress(os.path.getsize(partial))
+            patient.replace(partial, dest, log=log)
+            return 0
     if what:
         log(f"  downloading {what}" + (f" ({size / 1e6:.0f} MB)" if size else ""))
         log(f"    from {url}")
@@ -418,8 +429,7 @@ def download(url, dest, sha256=None, size=None, what=None, progress=None):
                 raise Failed(f"{os.path.basename(dest)} does not match its SHA-256")
             if not sha256 and size and got != size:
                 raise Failed(f"{os.path.basename(dest)}: {got} bytes downloaded, {size} expected")
-            os.replace(partial, dest)
-            return got
+            break
         except (OSError, Failed) as e:
             if progress:
                 progress(-got)
@@ -431,6 +441,8 @@ def download(url, dest, sha256=None, size=None, what=None, progress=None):
                 raise Failed(f"could not download {url}: {why}. Check the internet connection, then run this again")
             log(f"    {os.path.basename(dest)}: {why}; trying again ({attempt + 1} of 3)")
             time.sleep(3 * attempt)
+    patient.replace(partial, dest, log=log)   # (outside the tries: refused, it is no failed download)
+    return got
 
 
 def download_all(items, label):
@@ -508,8 +520,7 @@ def disk_bytes(folder):
 
 def fresh(folder):
     """An empty folder (removed first if there)."""
-    if os.path.exists(folder):
-        shutil.rmtree(folder)
+    patient.rmtree(folder, log)
     os.makedirs(folder)
     return folder
 
@@ -526,9 +537,8 @@ def store(folder):
 
 
 def put_in_place(partial, final):
-    if os.path.exists(final):
-        shutil.rmtree(final)
-    os.replace(partial, final)
+    patient.rmtree(final, log)
+    patient.replace(partial, final, "putting " + os.path.join("deps", os.path.basename(final)) + " in place", log)
 
 
 def zstd_reader(path):
@@ -785,7 +795,7 @@ def collect_sdk(unpacked, root):
             if sdk_member(rel):
                 out = os.path.join(root, *rel.split("/"))
                 os.makedirs(os.path.dirname(out), exist_ok=True)
-                shutil.move(src, out)   # (from %TEMP%: maybe another drive)
+                patient.again(lambda: shutil.move(src, out), "moving " + n, log)   # (from %TEMP%: maybe another drive)
                 if rel.split("/")[2].lower() == "include":
                     sdk_folder = sdk_folder or rel.split("/")[3]
     return sdk_folder
@@ -862,7 +872,7 @@ def status():
 def remove():
     for folder in (LLVM_DIR, MSVC_DIR, LLVM_DIR + ".partial", MSVC_DIR + ".partial", DOWNLOADS):
         if os.path.exists(folder):
-            shutil.rmtree(folder)
+            patient.rmtree(folder, log)
             log(f"removed {os.path.relpath(folder, ROOT)}")
 
 

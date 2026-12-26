@@ -42,7 +42,7 @@ public static class PluginImport
             try
             {
                 using (var o = File.Create(tmp)) data.CopyTo(o);
-                File.Move(tmp, dest, true);
+                InstallFiles.Move(tmp, dest, overwrite: true);   // (an antivirus reading it: tried again)
                 added.Add(name);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)

@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (nsz.py, unde
 from Cryptodome.Cipher import AES
 
 import aes_ctr  # noqa: E402
+import patient  # noqa: E402
 
 MEDIA_UNIT = 0x200
 CONTENT_TYPES = {0: "Program", 1: "Meta", 2: "Control", 3: "Manual", 4: "Data", 5: "PublicData"}
@@ -863,7 +864,7 @@ def decrypt_nca(nca, out, chunk=64 << 20):
                     shown = pct
             pos += length
     print(file=sys.stderr)
-    os.replace(partial, out)
+    patient.replace(partial, out)
 
 
 def main():

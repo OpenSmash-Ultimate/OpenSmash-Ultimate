@@ -32,6 +32,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aes_ctr  # noqa: E402
 import objcache  # noqa: E402
+import patient  # noqa: E402
 
 try:
     from compression.zstd import ZstdDecompressor, decompress as zstd_decompress   # Python 3.14
@@ -391,7 +392,7 @@ def convert(src_path, out_path, log=_log, split=None):
             json.dump(kept, f)
         if not Split(out_path).whole():
             raise ValueError("%s: the package ends early" % os.path.basename(src_path))
-    os.replace(partial, out_path)
+    patient.replace(partial, out_path)
 
 
 def stamp_of(path):

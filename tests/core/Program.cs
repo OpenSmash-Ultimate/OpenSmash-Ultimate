@@ -310,6 +310,16 @@ static class Program
                 how = InstallFiles.Move(Path.Combine(root, "late.txt"), Path.Combine(root, "late2.txt"));
                 free.Wait();
                 Check(how.StartsWith("moved after") && File.Exists(Path.Combine(root, "late2.txt")), "move: tried again (" + how + ")");
+                // over a file that is there (a plugin, SSBU Arena's program), only when asked
+                File.WriteAllText(Path.Combine(root, "newer.txt"), "newer");
+                using (new FileStream(Path.Combine(root, "newer.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    InstallFiles.Attempts = 2; InstallFiles.FirstWaitMs = 10;
+                    bool kept = false; try { InstallFiles.Move(Path.Combine(root, "newer.txt"), Path.Combine(root, "late2.txt")); } catch (IOException) { kept = true; }
+                    Check(kept && File.ReadAllText(Path.Combine(root, "late2.txt")) == "late", "move: a file there stays");
+                    how = InstallFiles.Move(Path.Combine(root, "newer.txt"), Path.Combine(root, "late2.txt"), overwrite: true);
+                }
+                Check(how == "copied" && File.ReadAllText(Path.Combine(root, "late2.txt")) == "newer", "move: over it when asked (" + how + ")");
             }
             Check(InstallFiles.CannotWrite(Path.Combine(root, "new", "deeper")) == null && !Directory.Exists(Path.Combine(root, "new")), "writable: a new folder, nothing left behind");
             Check(Directory.GetFiles(root).All(f => !Path.GetFileName(f).StartsWith(".opensmash-write-test")), "writable: the test file removed");
