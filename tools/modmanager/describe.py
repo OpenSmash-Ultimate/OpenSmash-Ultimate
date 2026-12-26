@@ -110,6 +110,18 @@ def describe(folder):
     return "Changes " + ", ".join(words[k] for k in kinds) + "." if kinds else ""
 
 
+def kind(folder):
+    """Its kind from its files, for the color of its row in the launcher's list: "moves", "skins", "stages", "audio",
+    "effects", "ui", or "" (a mod's category is no help there: GameBanana puts a skin under its fighter's name)."""
+    costumes, tops = scan(folder)
+    if costumes:
+        return "moves" if mods.plugins(folder) else "skins"
+    for top, name in (("stage", "stages"), ("effect", "effects"), ("ui", "ui"), ("sound", "audio"), ("stream;", "audio")):
+        if top in tops:
+            return name
+    return ""
+
+
 def _reads(path, needle):
     try:
         with open(path, "rb") as f:

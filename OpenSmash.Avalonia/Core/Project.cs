@@ -44,7 +44,7 @@ public sealed class Project
             : PathIn("build-mac", "WindowSmash.app", "Contents", "MacOS", "ssbu"),   // (built before the rename, until the next build)
         _ => PathIn("build-linux", "ssbu")
     };
-    public bool IsBuilt => File.Exists(GameExecutable);
+    public bool IsBuilt => File.Exists(GameExecutable) && ChosenFolders.Size(new(GameExecutable)) > 0;   // (0 bytes, as a full disk or a power cut leaves it: no game)
 
     // Mirrors runtime/config_folder.h, including the lobby file's migration exception.
     public string ConfigFile(string name) => ConfigFile(Root, name);
@@ -59,7 +59,7 @@ public sealed class Project
     public static string GameDirectory(string root) => Path.GetDirectoryName(new Project(root, CurrentPlatform).GameExecutable)!;
 
     public static readonly string[] ConfigNames =
-        ["display.ini", "controllers.ini", "online_name.txt", "online_server.txt", "online_direct.txt", "launcher.ini", "join_code.txt", "upnp_warn_off.txt"];
+        ["display.ini", "controllers.ini", "online_name.txt", "online_server.txt", "online_direct.txt", "online_delay.txt", "launcher.ini", "join_code.txt", "upnp_warn_off.txt", "notices_seen.txt", "news_read.txt", "no_controller_ok.txt"];
 
     public string Python
     {

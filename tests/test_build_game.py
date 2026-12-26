@@ -681,6 +681,30 @@ class UnattendedFolderTests(unittest.TestCase):
         start = launcher.index('void StartMaintenanceBuild()')
         self.assertIn('RedirectStandardInput = true', launcher[start:start + 3000])
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows only')
+    def test_only_the_game_with_the_launcher_open(self):
+        # (Settings > Update > Rebuild OpenSmash: the launcher that asks is this folder's OpenSmash.exe and stays open)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'tools').mkdir()
+            shutil.copy(ROOT / 'tools/rebuild-all.ps1', root / 'tools')
+            (root / 'tools/build_game.py').write_text("print('GAME BUILT')", encoding='utf-8')
+            (root / 'tools/build_launcher.ps1').write_text("Write-Output 'LAUNCHER BUILT'", encoding='utf-8')
+            shutil.copy(Path(os.environ['SystemRoot'], 'System32', 'PING.EXE'), root / 'OpenSmash.exe')
+            launcher = subprocess.Popen([str(root / 'OpenSmash.exe'), '-n', '120', '127.0.0.1'], stdout=subprocess.DEVNULL)
+            try:
+                run = lambda *more: subprocess.run(
+                    ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(root / 'tools/rebuild-all.ps1'), *more],
+                    capture_output=True, text=True, timeout=100)
+                only, whole = run('-GameOnly'), run()
+            finally:
+                launcher.kill()
+                launcher.wait()
+        self.assertEqual(only.returncode, 0, only.stdout + only.stderr)
+        self.assertIn('GAME BUILT', only.stdout)
+        self.assertNotIn('LAUNCHER BUILT', only.stdout)
+        self.assertNotEqual(whole.returncode, 0, whole.stdout)   # (run by hand, it still asks to close the launcher)
+
 
 class CompilerDownloadTests(unittest.TestCase):
     """Step 1 with no working compiler (Windows): the build gets one without Visual Studio (a made-up

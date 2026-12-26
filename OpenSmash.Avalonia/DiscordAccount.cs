@@ -364,9 +364,9 @@ namespace OpenSmash.Launcher
             try
             {
                 using var j = JsonDocument.Parse(json);
-                if (!j.RootElement.TryGetProperty("fighters", out var fs) || fs.ValueKind != JsonValueKind.Array) return;
+                if (j.RootElement.ValueKind != JsonValueKind.Object || !j.RootElement.TryGetProperty("fighters", out var fs) || fs.ValueKind != JsonValueKind.Array) return;
                 foreach (var f in fs.EnumerateArray())
-                    if (f.TryGetProperty("fighter", out var k) && k.TryGetInt32(out int kind) && f.TryGetProperty("gsp", out var g) && g.TryGetUInt32(out uint gsp))
+                    if (f.ValueKind == JsonValueKind.Object && f.TryGetProperty("fighter", out var k) && k.ValueKind == JsonValueKind.Number && k.TryGetInt32(out int kind) && f.TryGetProperty("gsp", out var g) && g.ValueKind == JsonValueKind.Number && g.TryGetUInt32(out uint gsp))
                         if (!best.TryGetValue(kind, out uint old) || gsp > old) best[kind] = gsp;
             }
             catch (JsonException) { }

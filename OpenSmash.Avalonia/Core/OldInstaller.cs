@@ -1,0 +1,37 @@
+using System.Text;
+using System.Text.RegularExpressions;
+namespace OpenSmash.Core;
+
+/// <summary>(Windows) an install whose tools/install_opensmash.ps1 is too old to bring it up to date by itself: one from before
+/// OpenSmash-Ultimate has no -UpdateOnly (#418), 0.5.7's unpacks past Windows' 260 characters, 0.5.9's stops at an antivirus. It
+/// is replaced first, by the one of the commit the update goes to, as the earlier Windows launcher did (LauncherForm.cs).</summary>
+public static class OldInstaller
+{
+    /// <summary>the $InstallerRevision an update needs; raised with it when a fix has to count from the very next update</summary>
+    public const int MinRevision = 2;
+
+    public static bool TakesUpdateOnly(string text) => Regex.IsMatch(text, @"\[switch\]\s*\$UpdateOnly\b", RegexOptions.IgnoreCase);
+    public static int Revision(string text) =>
+        Regex.Match(text, @"^\s*\$InstallerRevision\s*=\s*(\d+)", RegexOptions.Multiline | RegexOptions.IgnoreCase) is { Success: true } m && int.TryParse(m.Groups[1].Value, out int n) ? n : 0;
+    public static bool Outdated(string text) => !TakesUpdateOnly(text) || !Regex.IsMatch(text, @"function\s+Expand-ZipShort\b", RegexOptions.IgnoreCase) || Revision(text) < MinRevision;
+
+    /// <summary>fetch: the installer of the commit that the update goes to. It is looked at before it takes the old one's place.
+    /// Not to be had: the old one stays where it can still do an update, else this throws.</summary>
+    public static async Task Refresh(Project project, Func<Task<byte[]>> fetch)
+    {
+        string script = project.Installer;
+        if (!File.Exists(script) || Directory.Exists(project.PathIn(".git")) || File.Exists(project.PathIn(".git"))) return;
+        string text = await File.ReadAllTextAsync(script);
+        if (!Outdated(text)) return;
+        try
+        {
+            byte[] body = await fetch();
+            string now = Encoding.UTF8.GetString(body);
+            if (!TakesUpdateOnly(now) || !now.Contains("$RepoName = 'OpenSmash-Ultimate'")) throw new InvalidOperationException("The installer GitHub sent is not the one expected; nothing was changed.");
+            await File.WriteAllBytesAsync(script + ".new", body);
+            File.Move(script + ".new", script, true);
+            Updater.Log(project.Root, "update: the older installer (revision " + Revision(text) + ") was replaced first");
+        }
+        catch (Exception error) when (TakesUpdateOnly(text)) { Updater.Log(project.Root, "update: the old installer kept (" + error.Message + ")"); }
+    }
+}

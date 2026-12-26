@@ -7,7 +7,7 @@ Spanish, French and German catalogs are supplied; coverage is described below.
 The staged `ssbu-recomp/` UI is a separate upstream implementation and is not the
 menu built by this project's runtime.
 
-Choose **Settings > Display > Interface language** in the launcher, or
+Choose **Settings > Game > Interface language** in the launcher, or
 **Game > Interface language** in the external menu. The choice takes effect in
 that interface immediately and is saved as `ui_language` in the same `display.ini`
 the project already reads (under `config/` after configuration migration).
@@ -79,11 +79,27 @@ python tools/localization.py
 python tools/localization.py --check
 ```
 
+The generated table is part of the game, and every player's game is built again when it
+changes. So it holds only the messages the game can show: those whose English text is a
+string in `runtime/` (or what one of its `printf` formats writes). A translation of the
+launcher's own text leaves the table as it is and rebuilds nothing. Run the script too after
+adding a menu text to `runtime/` that the catalogs already translate; `--check` says so.
+
+`locales/game_glyphs.txt` lists the characters the game's font has besides those of the
+messages in the table, for names of players and mods. Add to it only when needed: a new
+character changes the table too.
+
 Commit the JSON and `runtime/ui_catalog.generated.h` together. Never edit the
 generated header. The check rejects duplicate JSON keys, changed `printf`
 argument sequences, changed .NET placeholder names/formats, and stale output.
 It also runs in the existing source-only CI pipeline. The tool uses Python's
 standard library; the launcher and runtime acquire no new package dependency.
+
+Errors and progress lines are written in English where they arise, so logs and
+error reports keep them that way. The Avalonia launcher translates them where it
+shows them, with `UiLocale.Message` (`OpenSmash.Avalonia/UiLocale.Messages.cs`). A
+message without a number or a path only needs an entry in the catalogs; one with such
+a part also needs its template (`Setup stopped (exit {0}).`) in the list in that file.
 
 ## Adding a language
 

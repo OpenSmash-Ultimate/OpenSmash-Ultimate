@@ -34,6 +34,7 @@ namespace OpenSmash.Launcher
         float _settingsRowH = 74;
         float[] _sectionTop = Array.Empty<float>();
         float[] _rowTop = Array.Empty<float>();
+        float[] _rowHeadH = Array.Empty<float>();   // (the height of the section heading over a row, 0: none)
         bool _settingsThumbDrag;
         float _settingsThumbGrab;
         float _settingsTrackTop;
@@ -45,39 +46,6 @@ namespace OpenSmash.Launcher
         float _modTrackH;
         float _modThumbH;
         int _modMaxScroll;
-
-        static readonly Dictionary<string, string> SettingInfo = new()
-        {
-            ["window"] = "A window you can resize, borderless over the monitor, or full screen. F11 switches while playing.",
-            ["window_size"] = "The inside of the window. The picture stays 16:9.",
-            ["pacing"] = "Steady 60 on any monitor. G-Sync / FreeSync shows each frame as soon as it is ready.",
-            ["render_scale"] = "How big the game draws. 2 is four times the pixels of 1.",
-            ["gpu"] = "Auto picks the fastest card.",
-            ["renderer"] = "Auto: Vulkan on AMD, NVIDIA and Intel cards, Direct3D 11 on others, and Direct3D 11 whenever Vulkan cannot start.",
-            ["hide_cursor"] = "Hides the pointer over the game after 2 seconds without moving it.",
-            ["overlay"] = "The frame rate in the corner. F1 shows or hides it while playing.",
-            ["theme_preset"] = "Built-in palettes and your saved themes. Manual color edits are kept as custom colors.",
-            ["theme_save"] = "Save all three colors as a named preset. Existing names ask before replacement.",
-            ["theme_accent"] = "Buttons and highlights. Click to open the color picker.",
-            ["theme_background"] = "Click to open the color picker.",
-            ["theme_text"] = "Pick a color readable against your background.",
-            ["theme_reset"] = "Restore the original launcher colors.",
-            // (Settings > Save, 0.6.0: OpenSmash.Core CompleteSave.cs; written before each start, with the game closed, after a copy in save_backups)
-            ["complete_save"] = "Everything unlocked and already shown: no unlock announcements. Off: unlock things by playing.",
-            ["unlock_fighters"] = "Every base-game fighter selectable, also with Complete save off. DLC fighters stay as the game sets them.",
-            ["ui_language"] = "The launcher and external menu share this language. The game language is set separately.",
-            ["volume"] = "The game's whole sound (display.ini volume, the same setting as the in-game menu's Volume row). 100 is full. It applies the next time you press Play.",
-            ["name"] = "What other players see. Leave it empty and the game picks one.",
-            ["lobby"] = "Official lobby: your region's server, every match relayed. Private: only players with the same code. LAN: players on this network. Offline: no network.",
-            ["region"] = "Players on another region are not listed.",   // (Europe, North America East or South America: OpenSmash.Core.OnlineSettings)
-            ["code"] = "A word your friends type too. Capital letters count.",
-            ["server"] = "host:port of a lobby you run, for example 192.168.1.20:39420.",
-            ["direct"] = "Rooms on this network and private rooms only. On is faster and announces your room. The official lobbies never connect players directly.",
-            ["keyboard_player"] = "The keyboard adds to that player's controller.",
-            ["background"] = "Off: controllers work only while the game's window is in front.",
-            ["remap"] = "Pick a connected controller, then press the button you want for each of the game's buttons. Saved for that model of controller, on any port.",
-            ["pads"] = "Pins and button layouts. Each controller is also set up in the game, under Controllers.",
-        };
 
         // ---------------------------------------------------------------------------
         // Animation clock, hover progress and the pointer for parallax
@@ -158,14 +126,14 @@ namespace OpenSmash.Launcher
         static string HeaderPageOf(string view) => view switch
         {
             "play" or "home" => "nav:play", "competitive" => "nav:competitive", "news" => "nav:news",
-            "settings" or "yuzu" or "remap" => "nav:settings", _ => "nav:mods",
+            "settings" or "yuzu" or "remap" or "sticks" => "nav:settings", _ => "nav:mods",
         };
 
         // (true: the key was PageUp / PageDown and moved the page)
         bool HeaderPageKey(Keys key)
         {
             if (key != Keys.PageUp && key != Keys.PageDown) return false;
-            if (_view == "yuzu" || _view == "remap" || _view == "mods_browser") return false;   // (pages with their own fields)
+            if (_view == "yuzu" || _view == "remap" || _view == "sticks" || _view == "mods_browser") return false;   // (pages with their own fields)
             var pages = HeaderPages;
             int i = Array.FindIndex(pages, p => p.Id == HeaderPageOf(_view));
             int next = i < 0 ? (key == Keys.PageDown ? 0 : pages.Length - 1) : Math.Clamp(i + (key == Keys.PageDown ? 1 : -1), 0, pages.Length - 1);
@@ -284,6 +252,12 @@ namespace OpenSmash.Launcher
         Font FD(float px) => Fnt(0, px);
         Font FB(float px, bool bold = false) => Fnt(bold ? 2 : 1, px);
         Font FM(float px, bool bold = false) => Fnt(bold ? 4 : 3, px);
+
+        // Prompts are as tall as their text: the title band, the body measured at the prompt's
+        // width, then the button row. Fixed heights left a tall empty gap under short messages.
+        float PromptHeight(float bodyH, float H) => Math.Min(H - 80 * _s, 84 * _s + bodyH + 32 * _s + 46 * _s + 28 * _s);
+        float BodyHeight(Graphics g, string text, Font font, float mw)
+            => string.IsNullOrEmpty(text) ? 0 : g.MeasureString(UiLocale.Text(text), font, (int)(mw - 64 * _s)).Height;
 
         GraphicsPath TextPath(string text, float px, bool localize = true)
         {
@@ -539,10 +513,14 @@ namespace OpenSmash.Launcher
                 using var raw = Theme.MakeBackground(W, H, null, slashes: !home);
                 _bg = raw.Clone(new Rectangle(0, 0, W, H), PixelFormat.Format32bppPArgb);
             }
-            g.DrawImageUnscaled(_bg, 0, 0);
-
             EnsureField(W, H);
-            DrawField(g, W, H, home ? 1f : 0.55f);
+            if (_view == "settings")   // (a plain page, nothing behind its small text)
+                using (var flat = new SolidBrush(Theme.Bg)) g.FillRectangle(flat, 0, 0, W, H);
+            else
+            {
+                g.DrawImageUnscaled(_bg, 0, 0);
+                DrawField(g, W, H, home ? 1f : 0.55f);
+            }
             if (home) DrawSlashes(g, W, H, _shownAt < 0 ? 0 : (float)(Now - _shownAt));
 
             switch (_view)
@@ -555,6 +533,7 @@ namespace OpenSmash.Launcher
                 case "yuzu": PaintYuzuRoom(g, W, H); break;
                 case "play": PaintPlayPage(g, W, H); break;
                 case "remap": PaintRemap(g, W, H); break;
+                case "sticks": PaintSticks(g, W, H); break;
                 case "news": PaintNews(g, W, H); break;   // (LauncherForm.Notices.cs)
                 case "presets": PaintPresetEditor(g, W, H); break;   // (LauncherForm.PresetEditor.cs)
                 default: PaintPlayPage(g, W, H); break;
@@ -735,20 +714,20 @@ namespace OpenSmash.Launcher
             float sp = 11 * s * 0.12f;
             float lw = Theme.Label(g, _built ? "READY" : "NOT BUILT", fb, A(Theme.Text), x + dot + 10 * s, y, h, sp);
             string info = _built
-                ? $"GAME {(_version != "" ? _version : "?")}  /  {_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"
+                ? (_version != "" ? $"GAME {_version}  /  " : "") + $"{_mods.Count} MOD{(_mods.Count == 1 ? "" : "S")}  /  {_plugins} PLUGIN{(_plugins == 1 ? "" : "S")}"   // (no "GAME ?" when the version is not known)
                 : "RUN THE INSTALLER TO BUILD THE GAME";
             if (_built && _view == "play") info += "  /  " + RendererChip() + "  /  F1  GAME MENU";   // (the old home page's chips)
-            Theme.Label(g, info, FM(11 * s), A(Theme.Dim), x + dot + 10 * s + lw + 18 * s, y, h, sp);
+            float infoX = x + dot + 10 * s + lw + 18 * s;
 
             string hint = _view switch
             {
-                "play" => _presetsOpen ? "\u2191 \u2193  PRESET     ENTER  CHOOSE     ESC  CLOSE" : "ARROWS  MOVE     ENTER  CONFIRM",
+                "play" => "ARROWS  MOVE     ENTER  CONFIRM",
                 "presets" => "ARROWS  MOVE     ENTER  TICK / CHANGE     ESC  BACK",
-                "mods" => _padRemoveSel >= 0 && _padRemoveSel == _sel && Now - _padRemoveAt < 4 ? "PRESS X AGAIN TO DELETE THIS MOD     ANY OTHER BUTTON  KEEP IT" : _modBar >= 0 ? "\u2190 \u2192  BUTTONS     ENTER  CONFIRM     \u2191  BACK TO THE LIST     ESC  BACK" : "ARROWS  SELECT     ENTER  ON / OFF     DEL  REMOVE     ESC  BACK",
+                "mods" => _padRemoveSel >= 0 && _padRemoveSel == _sel && Now - _padRemoveAt < 4 ? "PRESS X AGAIN TO DELETE THIS MOD     ANY OTHER BUTTON  KEEP IT" : "ARROWS  SELECT     ENTER  ON / OFF     DEL  REMOVE     ESC  BACK",
                 "competitive" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
                 "yuzu" => "TAB  NEXT FIELD     ENTER  CONNECT     ESC  BACK",
-                "remap" => "SET  THEN PRESS THE PAD'S BUTTON     ESC  BACK",
+                "remap" or "sticks" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 "news" => "\u2190 \u2192  POSTS     ENTER  OPEN     ESC  BACK",
                 _ => "ESC  BACK",
             };
@@ -771,7 +750,19 @@ namespace OpenSmash.Launcher
                     float vh = Hov("verify", _hover == "verify");
                     Theme.Label(g, vl, rf, A(Theme.Mix(Theme.Muted, Theme.Text, vh)), vx, y, h, sp);
                     AddHit("verify", vx - 6 * s, y, vw + 12 * s, h);
+                    rx = vx;
                 }
+                // The text after READY / NOT BUILT gets the room left of the links, cut with "..." when the window is
+                // narrow: drawn over them it was unreadable ("RUN THE INSTALLER TO BUILD THE GAME" on VERIFY GAME FILES).
+                var inf = FM(11 * s);
+                float room = rx - 28 * s - infoX;
+                string shown = UiLocale.Text(info);
+                if (Theme.TextWidth(g, shown, inf, sp, localize: false) > room)
+                {
+                    while (shown.Length > 0 && Theme.TextWidth(g, shown + "\u2026", inf, sp, localize: false) > room) shown = shown[..^1];
+                    shown = shown.Length > 0 ? shown.TrimEnd() + "\u2026" : "";
+                }
+                Theme.Label(g, shown, inf, A(Theme.Dim), infoX, y, h, sp);
             }
 
             PopFade(g, st);
@@ -893,11 +884,13 @@ namespace OpenSmash.Launcher
         // Section heading: "03 / MODS" eyebrow and the big title, which slides in skewed
         // under a white bar that wipes across it (.big.reveal)
         // "05 / SETTINGS": the number as is, the word through the catalog (a whole "NN / WORD" key wins when a catalog has one)
-        static string SectionEyebrow(string eyebrow)
+        // The section a sub-page belongs to ("MODS" above PLUGINS.), without the old "02 / " number, which followed each
+        // launcher's own nav order. A top-level page's big title already names its section, so it gets no eyebrow.
+        static string SectionEyebrow(string eyebrow, string title = "")
         {
-            string t = UiLocale.Text(eyebrow);
             int i = eyebrow.IndexOf(" / ", StringComparison.Ordinal);
-            return t != eyebrow || i < 0 ? t : eyebrow.Substring(0, i + 3) + UiLocale.Text(eyebrow.Substring(i + 3));
+            string section = i < 0 ? eyebrow : eyebrow.Substring(i + 3);
+            return section == title ? "" : UiLocale.Text(section);
         }
 
         void PaintSectionHead(Graphics g, string eyebrow, string title)
@@ -906,14 +899,27 @@ namespace OpenSmash.Launcher
 
             {
                 var st = PushFade(g, Up(t, 0), 24 * s);
-                float ey = 86 * s, eh = 16 * s, k = 2 * s * 0.577f;
-                float bw = 96 * s, bh = 32 * s, by = (HeaderH + 6) * s;
-                Theme.ButtonAnimated(g, "BACK", x, by, bw, bh, s, primary: false, Hov("nav:back", _hover == "nav:back"), true, 12 * s, _alpha, press: Press("nav:back"));
-                AddHit("nav:back", x, by, bw, bh);
-                float ex = x + bw + 18 * s;
-                using (var b = new SolidBrush(A(Theme.Accent)))
-                    g.FillPolygon(b, new[] { new PointF(ex + k, ey + eh / 2 - s), new PointF(ex + 34 * s + k, ey + eh / 2 - s), new PointF(ex + 34 * s, ey + eh / 2 + s), new PointF(ex, ey + eh / 2 + s) });
-                Theme.Label(g, SectionEyebrow(eyebrow), FM(13 * s), A(Theme.Accent), ex + 46 * s, ey, eh, 13 * s * 0.2f);
+                float ey = 86 * s, eh = 16 * s;
+                // (2026-12-20) A sub-page (PLUGINS under Mods, CALIBRATE STICKS under Settings) has a small BACK button
+                // where a page's section name would be: a slanted outline, as the page's other buttons, lit when pointed
+                // at. A top-level page has none: the header's tabs and Esc go back.
+                float ex = x;
+                if (SectionEyebrow(eyebrow, title) != "")
+                {
+                    float hv = Hov("nav:back", _hover == "nav:back");
+                    string label = UiLocale.Text("Back").ToUpperInvariant();
+                    float tw = Theme.TextWidth(g, label, FM(11 * s), 11 * s * 0.2f, localize: false), bh = 24 * s, by = 76 * s, bw = 36 * s + tw + 14 * s;   // (12 px clear of the header and of the title)
+                    using (var p = Theme.Para(ex, by, bw, bh, 6 * s))
+                    {
+                        using (var b = new SolidBrush(A(Color.FromArgb(12 + (int)(14 * hv), 255, 255, 255)))) g.FillPath(b, p);
+                        using (var pen = new Pen(A(Theme.Mix(Color.FromArgb(90, 255, 255, 255), Theme.Accent, hv)), Math.Max(1, 1.2f * s))) g.DrawPath(pen, p);
+                    }
+                    float chx = ex + 19 * s, chy = by + bh / 2, ca = 3.5f * s;
+                    using (var pen = new Pen(A(Theme.Accent), Math.Max(1.2f, 1.6f * s)))
+                        g.DrawLines(pen, new[] { new PointF(chx + ca * 0.5f, chy - ca), new PointF(chx - ca * 0.5f, chy), new PointF(chx + ca * 0.5f, chy + ca) });
+                    Theme.Label(g, label, FM(12 * s), A(Theme.Mix(Theme.Muted, Theme.Text, 0.6f + 0.4f * hv)), ex + 36 * s, by, bh, 12 * s * 0.2f);
+                    AddHit("nav:back", ex, by, bw, bh);
+                }
                 PopFade(g, st);
             }
 
@@ -974,35 +980,17 @@ namespace OpenSmash.Launcher
         }
 
         void PaintCard(Graphics g, string id, float x, float y, float w, float h, int reveal, bool keyHot,
-            string badge, Color badgeBg, Color badgeFg, string title, string desc, bool wrap = false, string? number = null)
+            string badge, Color badgeBg, Color badgeFg, string title, string desc, bool wrap = false, string? number = null, float titlePx = 0)
         {
             float s = _s;
             var st = PushReveal(g, reveal);
             bool live = id != "";
             float hv = live ? Hov(id, _hover == id || keyHot) : 0, e = Theme.Ease(hv);
-            y -= 6 * s * e;
             float cut = 22 * s;
             using var path = Theme.CutCorner(x, y, w, h, cut);
             using (var b = new SolidBrush(A(Theme.Mix(Theme.Bg2, Theme.Bg3, e)))) g.FillPath(b, path);
 
-            if (e > 0 && e < 1)
-            {
-                // .card::before: a light band sweeps across on hover
-                var cs = g.Save();
-                g.SetClip(path, CombineMode.Intersect);
-                float bw = w * 0.4f, bx = x - 0.6f * w + (-1 + 6.2f * e) * bw;
-                var band = new RectangleF(bx, y - h, bw, h * 3);
-                g.TranslateTransform(bx + bw / 2, y + h / 2);
-                g.RotateTransform(20);
-                g.TranslateTransform(-(bx + bw / 2), -(y + h / 2));
-                using var lg = new LinearGradientBrush(band, Color.Transparent, Color.Transparent, LinearGradientMode.Horizontal)
-                {
-                    InterpolationColors = new ColorBlend(3) { Colors = new[] { White(0), White(23), White(0) }, Positions = new[] { 0f, 0.5f, 1f } }
-                };
-                g.FillRectangle(lg, band);
-                g.Restore(cs);
-            }
-
+            // (2026-12-19) A hovered card only lightens: it no longer lifts, sweeps a light band or slides its arrow.
             using (var pen = new Pen(A(Theme.Mix(Theme.Line, White(102), e)), Math.Max(1, s))) g.DrawPath(pen, path);
             using (var pen = new Pen(A(Theme.Dim), Math.Max(1, 1.5f * s))) g.DrawLine(pen, x + w - cut, y, x + w, y + cut);
 
@@ -1016,19 +1004,25 @@ namespace OpenSmash.Launcher
                 return;
             }
             Badge(g, badge, x + pad, y + 20 * s, badgeBg, badgeFg, badgeBg == Color.Empty);
-            float titlePx = 30 * s;
-            float maxTitleW = w - pad - 44 * s;
-            while (titlePx > (wrap ? 15 : 18) * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > maxTitleW) titlePx -= 1 * s;
+            if (titlePx <= 0) titlePx = CardTitlePx(g, title, w, wrap);
             Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, y + 52 * s, 26 * s, 0.3f * s);
             if (wrap) Theme.DrawWrapped(g, desc, FB(13 * s), A(Theme.Muted), x + pad, y + 84 * s, w - pad * 2, h - 90 * s);   // (a narrow card: two lines)
             else Theme.DrawText(g, desc, FB(14 * s), A(Theme.Muted), x + pad, y + 88 * s, w - pad * 2 - 40 * s, 20 * s);
             if (live)
             {
-                float ax = x + w - 44 * s + 6 * s * e;
+                float ax = x + w - 44 * s;
                 DrawArrow(g, A(Theme.Mix(Theme.Dim, Theme.Accent, e)), ax, wrap ? y + 66 * s : y + h / 2 + 8 * s);   // (wrapped: by the title, over the text)
                 AddHit(id, x, y, w, h);
             }
             PopFade(g, st);
+        }
+
+        // The biggest title size (30 px down to 15 or 18) that fits a card of this width, clear of its arrow.
+        float CardTitlePx(Graphics g, string title, float w, bool wrap)
+        {
+            float s = _s, px = 30 * s, maxW = w - 24 * s - 52 * s;
+            while (px > (wrap ? 15 : 18) * s && Theme.TextWidth(g, title, FD(px), 0.3f * s) > maxW) px -= 1 * s;
+            return px;
         }
 
         void PaintTallCard(Graphics g, float x, float y, float w, float h, float e, bool live,
@@ -1045,7 +1039,7 @@ namespace OpenSmash.Launcher
             while (titlePx > 22 * s && Theme.TextWidth(g, title, FD(titlePx), 0.3f * s) > tw) titlePx -= 1 * s;
             float titleY = y + h - 132 * s;
             using (var b = new SolidBrush(A(Theme.Mix(Theme.Dim, Theme.Accent, Math.Max(e, badgeBg == Theme.Accent ? 1 : 0)))))
-                g.FillRectangle(b, x + pad, titleY - 14 * s, 28 * s + 20 * s * e, 3 * s);
+                g.FillRectangle(b, x + pad, titleY - 14 * s, 28 * s, 3 * s);
             Theme.Label(g, title, FD(titlePx), A(Theme.Text), x + pad, titleY, 40 * s, 0.3f * s);
             string d = UiLocale.Text(desc);
             float dpx = 15 * s;
@@ -1053,7 +1047,7 @@ namespace OpenSmash.Launcher
             Theme.DrawWrapped(g, desc, FB(dpx), A(Theme.Muted), x + pad, y + h - 78 * s, tw, 48 * s);
             if (live)
             {
-                float ax = x + w - 46 * s + 6 * s * e;
+                float ax = x + w - 46 * s;
                 DrawArrow(g, A(Theme.Mix(Theme.Dim, Theme.Accent, e)), ax, y + h - 56 * s);
             }
         }
@@ -1075,13 +1069,42 @@ namespace OpenSmash.Launcher
 
         // ---------------------------------------------------------------------------
         // Mods
-        int ModActionCount => 5;
-        int _modBar = -1;   // (the keys on the buttons under the list: their index, -1: not there)
-        static readonly string[] ModBarKeys = { "open", "add", "remove", "refresh", "rebuild" };
-        static readonly string[] ModActionIds = { "act:browse", "act:setup", "act:check", "act:share", "act:presets" };
+        // (2026-12-20) One toolbar: ADD MOD came up from the row of buttons under the list, which is gone (the list runs to the
+        // status strip). REMOVE is the x on a mod's row, OPEN FOLDER a link over the list, REBUILD PLUGINS is on the Plugins page.
+        int ModActionCount => 6;
+        static readonly string[] ModActionIds = { "act:browse", "act:add", "act:check", "act:setup", "act:share", "act:presets" };
         string ModActionId(int index) => ModActionIds[Math.Clamp(index, 0, ModActionIds.Length - 1)];
-        float ModListTop => 368 * _s;
-        float ModListView => Math.Max(68f, (ClientSize.Height - 118 * _s - ModListTop) / _s);
+        bool ModPresetNote => _presets.Base != null && _presets.Find(_presets.Applied) is { } applied && PresetIsOnNow(applied);
+        float ModListTop => (ModPresetNote ? 286 : 262) * _s;   // (2026-12-20: under the row of buttons and the search box; 368 under the cards)
+        // (2026-12-20) the list's search text and which mods it shows: all, the ones on, the ones off, the ones with a warning chip
+        string _modFind = "", _modShow = "all";
+        bool _modFindOn;   // (the search box was clicked: it shows its caret before a letter is typed)
+        int[] _modCounts = new int[4];
+        static readonly string[] ModShowKeys = { "all", "on", "off", "warn" };
+        static readonly string[] ModShowNames = { "All", "On", "Off", "Warnings" };
+        void ModsRefilter(bool firstRow)
+        {
+            BuildModLines();
+            _modScroll = 0;
+            if (firstRow || _sel >= ModActionCount) _sel = _modLines.Count > 0 ? ModActionCount : 0;
+            Invalidate();
+        }
+        void ModsShowStep(int step)
+        {
+            var keys = ModShowKeys.Where((k, i) => i < 3 || _modCounts[3] > 0 || _modShow == "warn").ToArray();
+            int at = Math.Clamp(Array.IndexOf(keys, _modShow) + step, 0, keys.Length - 1);
+            if (keys[at] == _modShow) return;
+            _modShow = keys[at];
+            ModsRefilter(false);
+        }
+        bool ModsSearchOff()
+        {
+            if (_modFind.Length == 0 && !_modFindOn) return false;
+            _modFind = ""; _modFindOn = false;
+            ModsRefilter(false);
+            return true;
+        }
+        float ModListView => Math.Max(68f, (ClientSize.Height - (StatusH + 14) * _s - ModListTop) / _s);
 
         void EnsureModVisible()
         {
@@ -1101,21 +1124,25 @@ namespace OpenSmash.Launcher
             float s = _s, x = Gutter * s, cw = W - 2 * x;
             PaintSectionHead(g, "03 / MODS", "MODS");
 
-            float cardY = ContentTop * s, cardH = 136 * s, gap = 16 * s;   // (0.6.0: five cards, their text on two lines)
-            int cards = ModActionCount;
-            float cardW = (cw - gap * (cards - 1)) / cards;
-            PaintCard(g, "act:browse", x, cardY, cardW, cardH, 0, _keys && _sel == 0,
-                "GAMEBANANA", Theme.Text, Theme.Bg, "BROWSE MODS", "Find and install mods from GameBanana.", wrap: true);
-            PaintCard(g, "act:setup", x + (cardW + gap), cardY, cardW, cardH, 1, _keys && _sel == 1,
-                "PLUGINS", Theme.Text, Theme.Bg, "PLUGINS", "Community plugins movesets and new characters are built on.", wrap: true);
-            // (TRLLZR's mod manager ideas, NOTICE.md: conflicts, updates, shared lists - tools/os_mods.py)
-            PaintCard(g, "act:check", x + 2 * (cardW + gap), cardY, cardW, cardH, 2, _keys && _sel == 2,
-                "CHECK", Theme.Text, Theme.Bg, "CONFLICTS & UPDATES", "Files two mods both change, and newer versions on GameBanana.", wrap: true);
-            PaintCard(g, "act:share", x + 3 * (cardW + gap), cardY, cardW, cardH, 3, _keys && _sel == 3,
-                "SHARE", Theme.Text, Theme.Bg, "MOD LIST", "Save your mods as a list, or install a friend's list.", wrap: true);
-            // (0.6.0, LauncherForm.PresetEditor.cs: the MODDED card's launch presets)
-            PaintCard(g, "act:presets", x + 4 * (cardW + gap), cardY, cardW, cardH, 4, _keys && _sel == 4,
-                "PRESETS", Theme.Accent, Color.White, "PRESETS", "Saved sets of mods for the MODDED card's PLAY.", wrap: true);
+            // (2026-12-20) One row of buttons where five cards were (their tags and lines said the titles again): BROWSE MODS
+            // filled, the others outlined; the list gets the room. The keys and pad walk them in this order.
+            {
+                var st = PushReveal(g, 0);
+                float by = ContentTop * s, bh = 36 * s, bx = x, px = 12 * s;
+                var labels = new[] { "BROWSE MODS", "ADD MOD", "CHECK MODS", "PLUGINS", "SHARE MODS", "PRESETS" };
+                for (int i = 0; i < ModActionCount; i++)
+                {
+                    string id = ModActionIds[i];
+                    float bw = Theme.TextWidth(g, labels[i], FM(px), px * 0.12f) + 40 * s;
+                    bool keyHot = _keys && _sel == i;
+                    bool enabled = id != "act:add" || !Busy;
+                    Theme.ButtonAnimated(g, labels[i], bx, by, bw, bh, s, primary: i == 0, Hov(id, enabled && (_hover == id || keyHot)), enabled, px, _alpha, press: Press(id));
+                    if (keyHot) PaintFocusRing(g, bx, by, bw, bh, Math.Min(12 * s, bh * 0.24f), 1);
+                    if (enabled) AddHit(id, bx, by, bw, bh);
+                    bx += bw + (i == 0 ? 22 : 10) * s;
+                }
+                PopFade(g, st);
+            }
 
             // List. _modScroll is a pixel offset in unscaled units; rows grow when they carry a description.
             float top = ModListTop;
@@ -1124,25 +1151,87 @@ namespace OpenSmash.Launcher
             foreach (var line in _modLines) content += line.RowH;
             int maxScroll = (int)Math.Max(0, content - view);
             if (_modScroll > maxScroll) _modScroll = maxScroll;
-            float sizeR = x + cw - 128 * s, typeX = x + cw - 96 * s;
+            float typeX = x + cw - 96 * s;
             {
                 var st = PushReveal(g, 2);
                 var hf = FM(11 * s);
-                float sp = 11 * s * 0.16f;
-                int packages = _mods.Select(m => string.IsNullOrEmpty(m.Group) ? "m:" + m.Name : "g:" + m.Group).Distinct().Count();
-                Theme.Label(g, $"INSTALLED  ({packages})", hf, A(Theme.Dim), x, top - 26 * s, 20 * s, sp);
+                float sp = 11 * s * 0.16f, hy = top - 32 * s, hh = 24 * s, hx = x;
                 // (a launch preset's set is on now: All my mods on the PLAY page brings this page's own back; only while the
-                // mods on are the preset's own: a mod turned on or off here by hand makes it a set of your own again)
-                if (_presets.Base != null && _presets.Find(_presets.Applied) is { } applied && PresetIsOnNow(applied))
+                // mods on are the preset's own: a mod turned on or off here by hand makes it a set of your own again. Its own
+                // line over the search box: ModListTop makes the room)
+                if (ModPresetNote && _presets.Find(_presets.Applied) is { } applied)
                     Theme.Label(g, UiLocale.Format("PRESET \"{0}\" IS ON  ·  ALL MY MODS BRINGS YOUR OWN BACK", applied.Name.ToUpperInvariant()), hf, A(Theme.Warn),
-                        x + Theme.TextWidth(g, $"INSTALLED  ({packages})", hf, sp) + 24 * s, top - 26 * s, 20 * s, sp);
-                Theme.Label(g, "FILES", hf, A(Theme.Dim), 0, top - 26 * s, 20 * s, sp, StringAlignment.Far, sizeR);
-                Theme.Label(g, "ON", hf, A(Theme.Dim), typeX, top - 26 * s, 20 * s, sp);
+                        x, hy - 24 * s, 20 * s, sp);
+                if (_mods.Count == 0)
+                    Theme.Label(g, "INSTALLED  (0)", hf, A(Theme.Dim), x, hy, hh, sp);
+                else
+                {
+                    // (2026-12-20) Finding a mod in a long list: a search box (typing anywhere on the page goes to it) and
+                    // ALL / ON / OFF / WARNINGS with their counts, where INSTALLED (n) was. BuildModLines keeps the rows that fit.
+                    float fw = 190 * s;
+                    bool typing = _modFind.Length > 0 || _modFindOn;
+                    float fe = Theme.Ease(Hov("modfind", _hover == "modfind" || typing));
+                    using (var p = Theme.Para(hx, hy, fw, hh, 6 * s))
+                    {
+                        using (var b = new SolidBrush(A(White(10 + (int)(8 * fe))))) g.FillPath(b, p);
+                        using (var pen = new Pen(A(typing ? Theme.Accent : Theme.Mix(Theme.Line, White(150), fe)), Math.Max(1, s))) g.DrawPath(pen, p);
+                    }
+                    float gx = hx + 17 * s, gy = hy + hh / 2 - s, gr = 4 * s;
+                    using (var pen = new Pen(A(Theme.Muted), Math.Max(1.2f, 1.4f * s)))
+                    {
+                        g.DrawEllipse(pen, gx - gr, gy - gr, gr * 2, gr * 2);
+                        g.DrawLine(pen, gx + gr * 0.75f, gy + gr * 0.75f, gx + gr * 1.8f, gy + gr * 1.8f);
+                    }
+                    float fx = hx + 32 * s, fmax = fw - 32 * s - 28 * s;
+                    if (!typing) Theme.Label(g, UiLocale.Text("Search").ToUpperInvariant(), hf, A(Theme.Dim), fx, hy, hh, sp);
+                    else
+                    {
+                        var ff = FB(13 * s);
+                        float fwid = _modFind.Length == 0 ? 0 : g.MeasureString(_modFind, ff).Width;
+                        float shown = Math.Min(fwid, fmax);
+                        var fc = g.Save();
+                        g.SetClip(new RectangleF(fx, hy, fmax, hh), CombineMode.Intersect);
+                        Theme.DrawText(g, _modFind, ff, A(Theme.Text), fx - (fwid - shown), hy, fwid + 4 * s, hh, localize: false);   // (a long one shows its end)
+                        g.Restore(fc);
+                        using var caret = new SolidBrush(A(Theme.Accent));
+                        g.FillRectangle(caret, fx + shown + s, hy + 5 * s, Math.Max(1, 1.5f * s), hh - 10 * s);
+                    }
+                    AddHit("modfind", hx, hy, fw - 28 * s, hh);
+                    if (_modFind.Length > 0)
+                    {
+                        float cxx = hx + fw - 17 * s, cyy = hy + hh / 2, ca = 3.5f * s;
+                        float ce = Theme.Ease(Hov("modfind:clear", _hover == "modfind:clear"));
+                        using var pen = new Pen(A(Theme.Mix(Theme.Muted, Theme.Text, ce)), Math.Max(1.2f, 1.4f * s));
+                        g.DrawLine(pen, cxx - ca, cyy - ca, cxx + ca, cyy + ca);
+                        g.DrawLine(pen, cxx - ca, cyy + ca, cxx + ca, cyy - ca);
+                        AddHit("modfind:clear", hx + fw - 28 * s, hy, 28 * s, hh);
+                    }
+                    hx += fw + 22 * s;
+                    for (int i = 0; i < ModShowKeys.Length; i++)
+                    {
+                        if (i == 3 && _modCounts[3] == 0 && _modShow != "warn") continue;   // (no warnings: no tab for them)
+                        string id = "modshow:" + ModShowKeys[i];
+                        bool on = _modShow == ModShowKeys[i];
+                        float te = Theme.Ease(Hov(id, _hover == id));
+                        float w1 = Theme.Label(g, UiLocale.Text(ModShowNames[i]).ToUpperInvariant(), FM(11 * s, on), A(on ? Theme.Text : Theme.Mix(Theme.Dim, Theme.Text, te)), hx, hy, hh, sp);
+                        float w2 = Theme.Label(g, _modCounts[i].ToString(), hf, A(on ? Theme.Muted : Theme.Dim), hx + w1 + 6 * s, hy, hh, sp);
+                        if (on) using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, hx, hy + hh - 2 * s, w1 - sp, Math.Max(1, 2 * s));
+                        AddHit(id, hx - 8 * s, hy, w1 + w2 + 22 * s, hh);
+                        hx += w1 + w2 + 26 * s;
+                    }
+                }
+                // (the mods folder: a link here, where the ON column's name was - the switches say ON / OFF themselves)
+                {
+                    float lw = Theme.TextWidth(g, "OPEN FOLDER", hf, sp), lx = x + cw - lw;
+                    float lh = Theme.Ease(Hov("act:open", _hover == "act:open"));
+                    Theme.Label(g, "OPEN FOLDER", hf, A(Theme.Mix(Theme.Muted, Theme.Text, lh)), lx, hy, hh, sp);
+                    AddHit("act:open", lx - 8 * s, hy, lw + 16 * s, hh);
+                }
                 HLine(g, x, x + cw, top);
                 PopFade(g, st);
             }
 
-            if (_mods.Count == 0 && _modsChecked)
+            if (_mods.Count == 0 && _modLines.Count == 0 && _modsChecked)
             {
                 var st = PushReveal(g, 3);
                 var path = TextPath("NO MODS YET.", 46 * s);
@@ -1151,7 +1240,13 @@ namespace OpenSmash.Launcher
                 g.TranslateTransform(x, top + 34 * s - b.Top);
                 using (var pen = new Pen(A(Theme.Dim), Math.Max(1, 1.5f * s))) g.DrawPath(pen, path);
                 g.Restore(ps);
-                Theme.Label(g, "Browse GameBanana above. A download is installed and turned on by itself.", FB(15 * s), A(Theme.Muted), x, top + 34 * s + b.Height + 14 * s, 22 * s);
+                Theme.Label(g, "Find some with Browse mods above. New ones turn on by themselves.", FB(15 * s), A(Theme.Muted), x, top + 34 * s + b.Height + 14 * s, 22 * s);
+                PopFade(g, st);
+            }
+            else if (_modLines.Count == 0 && _mods.Count > 0 && _modsChecked)
+            {
+                var st = PushReveal(g, 3);
+                Theme.Label(g, "No mods match.", FB(15 * s), A(Theme.Muted), x, top + 18 * s, 22 * s);
                 PopFade(g, st);
             }
 
@@ -1177,13 +1272,14 @@ namespace OpenSmash.Launcher
                 bool sel = rowIndex == _sel;
                 var st = PushReveal(g, 3 + drawn);
                 drawn++;
-                float e = Theme.Ease(Math.Max(Hov(id, _hover == id), sel ? 1 : 0));
+                string removeId = "modremove:" + i;
+                bool over = _hover == id || _hover == removeId || _hover == "modtoggle:" + i || _hover == "modpick:dd:" + i;
+                float e = Theme.Ease(Math.Max(Hov(id, over), sel ? 1 : 0));
                 RowWash(g, x, ry, cw, rowH, e, sel ? 0.2f : 0.14f);
                 if (sel) using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, x, ry, 3 * s, rowH);
-                float shift = 10 * s * e;
                 float indent = m.Child ? 36 * s : 0;
-                float thumb = m.Child ? 0 : 46 * s;
-                float tx = x + 14 * s + indent + shift;
+                float thumb = m.Child ? 0 : 24 * s;
+                float tx = x + 14 * s + indent;   // (2026-12-19) a hovered row no longer slides right
                 if (m.Header)
                 {
                     float cy = ry + rowH / 2, ca = 5 * s;
@@ -1199,7 +1295,7 @@ namespace OpenSmash.Launcher
                     float dw = thumb, dh = thumb;
                     if (!string.IsNullOrEmpty(m.Thumb) && _modThumbs.TryGetValue(m.Thumb, out var pic) && pic.Width > 0 && pic.Height > 0)
                     {
-                        float maxW = 96 * s;
+                        float maxW = 56 * s;
                         dh = thumb;
                         dw = dh * pic.Width / (float)pic.Height;
                         if (dw > maxW) { dw = maxW; dh = dw * pic.Height / (float)pic.Width; }
@@ -1214,60 +1310,55 @@ namespace OpenSmash.Launcher
                 }
                 // Pick rows: … FILES | COLOR ▾ | ON — dropdown sits just left of the toggle.
                 float pickW = m.Pick ? 120 * s : 0;
-                float pickGap = m.Pick ? 14 * s : 0;
-                float filesRight = m.Pick ? typeX - pickW - pickGap - 8 * s : sizeR;
-                bool detailed = m.HasChips || !string.IsNullOrEmpty(m.About) || !string.IsNullOrEmpty(m.Meta) || !string.IsNullOrEmpty(m.Sub);
-                float textW = Math.Max(40 * s, filesRight - tx - 108 * s);
-                if (!detailed)
-                    Theme.DrawText(g, m.Title, FB(15 * s, sel), A(m.Enabled || m.Mixed ? Theme.Text : Theme.Dim), tx, ry, textW, rowH, localize: false);
-                else
+                // (2026-12-20) the row's own remove, an x left of its switch (and of a colors list): shown on the row the pointer
+                // is on and on the picked one, so it is next to the mod it deletes. It asks first, as DEL does.
+                float removeW = 28 * s, removeX = (m.Pick ? typeX - pickW - 8 * s : typeX) - removeW - 8 * s;
+                float filesRight = removeX - 4 * s;
+                // (2026-12-20) one line per mod so a long list fits: name, then category/author and warning chips beside it
+                float textW = Math.Max(40 * s, filesRight - tx - 24 * s);
+                float limit = tx + textW;
+                var titleFont = FB(14 * s, sel);
+                float titleW = Math.Min(textW, g.MeasureString(m.Title, titleFont).Width + 6 * s);   // (DrawString's own measure: the typographic one cut names short)
+                Theme.DrawText(g, m.Title, titleFont, A(m.Enabled || m.Mixed ? Theme.Text : Theme.Dim), tx, ry, titleW, rowH, localize: false);
+                float bx = tx + titleW + 14 * s;
+                string meta = !string.IsNullOrEmpty(m.Sub) ? m.Sub : m.Meta;
+                if (!string.IsNullOrEmpty(meta) && bx < limit - 40 * s)
                 {
-                    float ty = ry + 8 * s;
-                    Theme.DrawText(g, m.Title, FB(15 * s, sel), A(m.Enabled || m.Mixed ? Theme.Text : Theme.Dim), tx, ty, textW, 22 * s, StringAlignment.Near, StringAlignment.Near, localize: false);
-                    ty += 24 * s;
-                    if (!string.IsNullOrEmpty(m.Sub))
-                    {
-                        Theme.Label(g, m.Sub, FM(12 * s), A(Theme.Dim), tx, ty, 16 * s);
-                        ty += 18 * s;
-                    }
-                    if (!string.IsNullOrEmpty(m.Meta) || m.HasChips)
-                    {
-                        float bx = tx;
-                        float limit = tx + textW;
-                        if (!string.IsNullOrEmpty(m.Meta))
-                        {
-                            Theme.Label(g, m.Meta, FM(11 * s), A(Theme.Dim), bx, ty, 20 * s, 0.08f * s);
-                            bx += Theme.TextWidth(g, m.Meta, FM(11 * s), 0.08f * s) + 10 * s;
-                        }
-                        void Chip(string text, Color bg, Color fg, bool outline = false)
-                        {
-                            if (bx >= limit - 40 * s) return;
-                            bx += Badge(g, text, bx, ty, bg, fg, outline) + 6 * s;
-                        }
-                        var ink = Color.FromArgb(36, 255, 255, 255);
-                        if (m.Online == "unsafe") Chip("NOT ONLINE SAFE", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
-                        else if (m.Online == "same") Chip("EVERYONE NEEDS IT", Color.FromArgb(48, 255, 194, 26), Theme.Warn);
-                        else if (m.Online == "caution") Chip("CHECK BEFORE ONLINE", Color.FromArgb(48, 255, 194, 26), Theme.Warn);
-                        else if (m.Online == "safe") Chip("ONLINE SAFE", Color.FromArgb(40, 61, 255, 138), Theme.Ready);
-                        if (m.NewSlots) Chip("NEW COSTUME SLOTS", Color.FromArgb(40, 59, 224, 255), Theme.Info);
-                        if (m.Code == "waiting") Chip("PLUGIN NOT BUILT", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
-                        else if (m.Code == "built") Chip("PLUGIN BUILT IN", Color.FromArgb(40, 61, 255, 138), Theme.Ready);
-                        if (m.Added > 0) Chip(m.Added + " NEW FILES", ink, Theme.Muted, true);
-                        if (m.Merged > 0) Chip(m.Merged + " PATCHES", ink, Theme.Muted, true);
-                        if (m.KeptShared > 0) Chip(m.KeptShared + " ON ALL COSTUMES", ink, Theme.Muted, true);
-                        if (m.Skipped > 0) Chip(m.Skipped + " NOT LOADED", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
-                        ty += 26 * s;
-                    }
-                    if (!string.IsNullOrEmpty(m.About))
-                        Theme.DrawWrapped(g, m.About, FB(12 * s), A(Theme.Muted), tx, ty, textW, 42 * s);
+                    var mf = FM(11 * s);
+                    float mw = Math.Min(limit - bx, Theme.TextWidth(g, meta, mf, 0.08f * s) + 4 * s);
+                    var mc = g.Save();
+                    g.SetClip(new RectangleF(bx, ry, Math.Max(1, mw), rowH), CombineMode.Intersect);
+                    Theme.Label(g, meta, mf, A(Theme.Dim), bx, ry, rowH, 0.08f * s);
+                    g.Restore(mc);
+                    bx += mw + 10 * s;
                 }
-                if (!m.Header)
-                    Theme.Label(g, (m.Files + " FILES").ToUpperInvariant(), FM(12 * s), A(Theme.Dim), 0, ry, rowH, 0, StringAlignment.Far, filesRight);
+                if (m.HasChips)
+                {
+                    float cy = ry + (rowH - 20 * s) / 2;
+                    void Chip(string text, Color bg, Color fg, bool outline = false)
+                    {
+                        if (bx >= limit - 40 * s) return;
+                        bx += Badge(g, text, bx, cy, bg, fg, outline) + 6 * s;
+                    }
+                    if (m.Online == "unsafe") Chip("NOT ONLINE SAFE", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
+                    else if (m.Online == "same") Chip("EVERYONE NEEDS IT", Color.FromArgb(48, 255, 194, 26), Theme.Warn);
+                    else if (m.Online == "caution") Chip("CHECK BEFORE ONLINE", Color.FromArgb(48, 255, 194, 26), Theme.Warn);
+                    if (m.Code == "waiting") Chip("PLUGIN NOT BUILT", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
+                    if (m.Skipped > 0) Chip(m.Skipped + " NOT LOADED", Color.FromArgb(56, 255, 59, 48), Theme.Bad);
+                }
+                if ((over || sel) && !_modsBusy)
+                {
+                    float rh = Theme.Ease(Hov(removeId, _hover == removeId));
+                    float rcx = removeX + removeW / 2, rcy = ry + rowH / 2, ra = 4.5f * s;
+                    using var pen = new Pen(A(Theme.Mix(Theme.Dim, Theme.Bad, rh)), Math.Max(1.4f, 1.6f * s));
+                    g.DrawLine(pen, rcx - ra, rcy - ra, rcx + ra, rcy + ra);
+                    g.DrawLine(pen, rcx - ra, rcy + ra, rcx + ra, rcy - ra);
+                }
                 string toggle = m.Mixed ? "MIX" : m.Enabled ? "ON" : "OFF";
                 float tw = 64 * s, txx = typeX, tyy = ry + (rowH - 24 * s) / 2;
                 if (m.Pick && m.Variants.Length > 0)
                 {
-                    float ddH = 28 * s, ddX = typeX - pickW - 8 * s, ddY = ry + (rowH - ddH) / 2;
+                    float ddH = 26 * s, ddX = typeX - pickW - 8 * s, ddY = ry + (rowH - ddH) / 2;
                     string pickKey = "modpick:" + m.GroupKey;
                     bool isOpen = _openDropdownKey == pickKey;
                     string ddId = "modpick:dd:" + i;
@@ -1301,9 +1392,9 @@ namespace OpenSmash.Launcher
                 float hitTop = Math.Max(ry, top), hitH = Math.Min(ry + rowH, listBottom) - hitTop;
                 if (hitH > 0)
                 {
-                    float hitRight = m.Pick ? filesRight - 8 * s : typeX - 8 * s;
-                    AddHit(id, x, hitTop, Math.Max(8 * s, hitRight - x), hitH);
-                    if (m.Header) AddHit("modopen:" + i, x, hitTop, typeX - x - 8 * s, hitH);
+                    AddHit(id, x, hitTop, Math.Max(8 * s, removeX - x), hitH);
+                    if (m.Header) AddHit("modopen:" + i, x, hitTop, removeX - x, hitH);
+                    if (!_modsBusy) AddHit(removeId, removeX, hitTop, removeW + 4 * s, hitH);
                     float toggleTop = Math.Max(tyy, top), toggleH = Math.Min(tyy + 24 * s, listBottom) - toggleTop;
                     if (toggleH > 0) AddHit("modtoggle:" + i, txx, toggleTop, tw + 8 * s, toggleH);
                 }
@@ -1331,28 +1422,6 @@ namespace OpenSmash.Launcher
             else
                 _modMaxScroll = 0;
 
-            // Actions
-            {
-                var st = PushReveal(g, 5);
-                float bx = x, by = H - 104 * s, bh = 38 * s;
-                var f = FB(12 * s, true);
-                bool busy = Busy;
-                int bi = -1;
-                foreach (var (key, label) in new[] { ("open", "OPEN FOLDER"), ("add", "ADD MOD"), ("remove", "REMOVE"), ("refresh", "REFRESH"), ("rebuild", "REBUILD PLUGINS") })
-                {
-                    bi++;
-                    string id = $"act:{key}";
-                    bool enabled = key == "open" || !busy;
-                    if (key == "remove" && _sel < ModActionCount) enabled = false;
-                    float bw = Theme.TextWidth(g, label, f, 1.2f * s) + 48 * s;
-                    bool keyHot = _keys && _modBar == bi;
-                    Theme.ButtonAnimated(g, label, bx, by, bw, bh, s, primary: false, Hov(id, enabled && (_hover == id || keyHot)), enabled, 12 * s, _alpha, press: Press(id));
-                    if (keyHot) PaintFocusRing(g, bx, by, bw, bh, Math.Min(12 * s, bh * 0.24f), 1);
-                    if (enabled) AddHit(id, bx, by, bw, bh);
-                    bx += bw + 10 * s;
-                }
-                PopFade(g, st);
-            }
         }
 
         void PaintSetupPrompt(Graphics g, int W, int H)
@@ -1361,7 +1430,9 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            float mw = 540 * s, mh = 262 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string body = "No mods yet. Set up modding first? It installs Skyline and ARCropolis, which all mods need.";
+            float mw = 540 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -1373,15 +1444,14 @@ namespace OpenSmash.Launcher
             }
             float pad = 32 * s;
             Theme.Label(g, "NO MODS INSTALLED", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, "You don't have any mods yet. Set up modding first? This installs Skyline and ARCropolis, which every mod needs to load.",
-                FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 70 * s);
+            Theme.DrawWrapped(g, body, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
 
-            float bh = 46 * s, by = my + mh - bh - 30 * s;
+            float bh = 46 * s, by = my + mh - bh - 28 * s;
             float w1 = 210 * s, w2 = 150 * s;
             float x1 = mx + mw - pad - w1, x2 = x1 - 12 * s - w2;
             Theme.ButtonAnimated(g, "CANCEL", x2, by, w2, bh, s, false, Hov("setup_prompt:cancel", _hover == "setup_prompt:cancel"), true, 13 * s, _alpha, press: Press("setup_prompt:cancel"));
             AddHit("setup_prompt:cancel", x2, by, w2, bh);
-            Theme.ButtonAnimated(g, "SETUP MODDING", x1, by, w1, bh, s, true, Hov("setup_prompt:setup", _hover == "setup_prompt:setup"), true, 13 * s, _alpha, press: Press("setup_prompt:setup"));
+            Theme.ButtonAnimated(g, "SET UP MODDING", x1, by, w1, bh, s, true, Hov("setup_prompt:setup", _hover == "setup_prompt:setup"), true, 13 * s, _alpha, press: Press("setup_prompt:setup"));
             AddHit("setup_prompt:setup", x1, by, w1, bh);
             PopFade(g, st);
         }
@@ -1393,7 +1463,9 @@ namespace OpenSmash.Launcher
             AddHit("shader_prompt:block", 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            float mw = 760 * s, mh = 300 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string body = "Shaders aren't done yet, so effects can stutter the first time they show up. Pick how hard this PC works on them. You can play while they compile.";
+            float mw = 760 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -1405,8 +1477,7 @@ namespace OpenSmash.Launcher
             }
             float pad = 32 * s;
             Theme.Label(g, "FINISH SHADERS", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, "Shader compile has not finished, so a new effect can stutter the first time you see it. Pick how hard this PC should work. The bar along the bottom shows the progress. You can keep playing while it runs.",
-                FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 90 * s);
+            Theme.DrawWrapped(g, body, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
 
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 10 * s;
             float wLater = 120 * s, wPri = 140 * s;
@@ -1432,7 +1503,8 @@ namespace OpenSmash.Launcher
             AddHit("plugin_prompt:block", 0, 0, W, H);
 
             var st = PushFade(g, e, 24 * s);
-            float mw = 640 * s, mh = 320 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            float mw = 640 * s, bodyH = BodyHeight(g, _pluginPromptText, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -1445,7 +1517,7 @@ namespace OpenSmash.Launcher
             float pad = 32 * s;
             bool refresh = _pluginPromptKind == "refresh";
             Theme.Label(g, refresh ? "REFRESH PLUGIN" : "UPDATE PLUGINS", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, _pluginPromptText, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 130 * s);
+            Theme.DrawWrapped(g, _pluginPromptText, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
 
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             float wBuild = 230 * s, wPlay = 160 * s, wCancel = 120 * s;
@@ -1503,7 +1575,7 @@ namespace OpenSmash.Launcher
 
             {
                 var st = PushReveal(g, 0);
-                Theme.DrawWrapped(g, "The community plugins movesets and new characters are built on. Downloading them here is the same list OpenSmash Mods keeps under Settings.",
+                Theme.DrawWrapped(g, "Plugins that some movesets and new fighters need.",
                     FB(16 * s), A(Theme.Muted), x, ContentTop * s - 4 * s, cw, 52 * s);
                 PopFade(g, st);
             }
@@ -1548,7 +1620,7 @@ namespace OpenSmash.Launcher
                 int n = Math.Max(0, (int)((logH - 20 * s) / lh));
                 var shown = lines.Skip(Math.Max(0, lines.Length - n)).ToArray();
                 if (shown.Length == 0)
-                    Theme.Label(g, "THE SETUP LOG APPEARS HERE.", FM(11.5f * s), A(Theme.Dim), x + 14 * s, logY + 10 * s, lh, 1.2f * s);
+                    Theme.Label(g, "THE LOG SHOWS UP HERE.", FM(11.5f * s), A(Theme.Dim), x + 14 * s, logY + 10 * s, lh, 1.2f * s);
                 for (int i = 0; i < shown.Length; i++)
                     Theme.DrawText(g, shown[i], FM(11.5f * s), A(Theme.Dim), x + 14 * s, logY + 10 * s + i * lh, cw - 28 * s, lh);
                 PopFade(g, st);
@@ -1558,10 +1630,11 @@ namespace OpenSmash.Launcher
                 var st = PushReveal(g, 4);
                 float bx = x, by = H - 104 * s, bh = 46 * s;
                 var f = FB(13 * s, true);
-                string a = "DOWNLOAD MISSING", b = "DOWNLOAD AGAIN", cbtn = "ADD PLUGINS";
+                string a = "DOWNLOAD MISSING", b = "DOWNLOAD AGAIN", cbtn = "ADD PLUGINS", d = "REBUILD PLUGINS";
                 float wa = Theme.TextWidth(g, a, f, 1.3f * s) + 52 * s;
                 float wb = Theme.TextWidth(g, b, f, 1.3f * s) + 52 * s;
                 float wc = Theme.TextWidth(g, cbtn, f, 1.3f * s) + 52 * s;
+                float wd = Theme.TextWidth(g, d, f, 1.3f * s) + 52 * s;
                 bool busy = _setupModding;
                 Theme.ButtonAnimated(g, a, bx, by, wa, bh, s, true, Hov("setup_start", _hover == "setup_start"), !busy, 13 * s, _alpha, press: Press("setup_start"));
                 if (!busy) AddHit("setup_start", bx, by, wa, bh);
@@ -1570,6 +1643,14 @@ namespace OpenSmash.Launcher
                 float xc = bx + wa + 12 * s + wb + 12 * s;
                 Theme.ButtonAnimated(g, cbtn, xc, by, wc, bh, s, false, Hov("setup_add", _hover == "setup_add"), !busy, 13 * s, _alpha, press: Press("setup_add"));
                 if (!busy) AddHit("setup_add", xc, by, wc, bh);
+                // (2026-12-20: from under the Mods list; it rebuilds the plugins that mods bring. Left out when the window is too narrow for it)
+                float xd = xc + wc + 12 * s;
+                bool canRebuild = !busy && !Busy;
+                if (xd + wd <= x + cw)
+                {
+                    Theme.ButtonAnimated(g, d, xd, by, wd, bh, s, false, Hov("act:rebuild", canRebuild && _hover == "act:rebuild"), canRebuild, 13 * s, _alpha, press: Press("act:rebuild"));
+                    if (canRebuild) AddHit("act:rebuild", xd, by, wd, bh);
+                }
                 PopFade(g, st);
             }
         }
@@ -1603,33 +1684,84 @@ namespace OpenSmash.Launcher
         void EnsureSettingsVisible()
         {
             if (_rowTop == null || _sel < 0 || _sel >= _rowTop.Length || _settingsViewH <= 0) return;
-            float top = _rowTop[_sel];
-            float bottom = top + _settingsRowH;
+            float top = _rowTop[_sel] - (_sel < _rowHeadH.Length ? _rowHeadH[_sel] : 0);   // (a section's first row brings its heading into view with it)
+            float bottom = _rowTop[_sel] + _settingsRowH;
             if (top < _settingsScroll) ScrollSettings(top);
             else if (bottom > _settingsScroll + _settingsViewH) ScrollSettings(bottom - _settingsViewH);
         }
 
+        float _settingsScrollScale;   // (the scale _settingsScroll was measured at)
         void PaintSettings(Graphics g, int W, int H)
         {
-            float s = _s, x = Gutter * s, cw = W - 2 * x;
+            float s = _s, navX = Gutter * s, navW = W - 2 * navX;
+            float x = SettingsPageX(navX, navW), cw = navX + navW - x;   // (the page, right of the list of tabs)
             PaintSectionHead(g, "05 / SETTINGS", "SETTINGS");
+            // (the rows grow and shrink with the window: a resize keeps the list where it was, and its scroll bar with it)
+            if (_settingsScrollScale > 0 && _settingsScrollScale != s) _settingsScroll *= s / _settingsScrollScale;
+            _settingsScrollScale = s;
 
             var vis = GetVisibleSettings();
-            float headerH = 34 * s, rowH = 74 * s;
-            _settingsRowH = rowH;
+            float headerH = 34 * s;
             int tab = _settingsTabs.Length == 0 ? 0 : Math.Clamp(_settingsTab, 0, _settingsTabs.Length - 1);
             _settingsTab = tab;
             int pageStart = SectionStart(tab);
             int pageCount = tab < _settingsTabs.Length ? _settingsTabs[tab].SettingKeys.Count(SettingVisible) : 0;
             if (pageCount > 0 && (_sel < pageStart || _sel >= pageStart + pageCount)) _sel = pageStart;
+
+            Font valueFont = FB(15 * s);
+            // (A window narrower than 16:9 - Windows Snap's halves: the scale comes from the height, so a long name ran under
+            // its control. The controls give up width, down to 42% of the page, until the longest name fits beside them; a name
+            // that still does not fit shrinks, then takes two lines (FitName). Same in OpenSmash.Avalonia's DetailsArtwork.cs.)
+            Font nameFont = FB(18 * s, true);
+            float nameGap = 24 * s, longestName = 0, ctlW = 248 * s;
+            foreach (var set in vis.Skip(pageStart).Take(pageCount))
+                if (!string.IsNullOrEmpty(set.Label)) longestName = Math.Max(longestName, Theme.TextWidth(g, set.Label, nameFont));
+            if (cw - nameGap - ctlW < longestName)
+                ctlW = Math.Max(Math.Min(ctlW, cw * 0.42f), cw - nameGap - longestName);
+            float ctlX = x + cw - ctlW, ctlH = 40 * s;
+
+            // Each row's name, with its help line under it where it has one. The rows of a page are one height: 68, or what the
+            // tallest needs when a narrow window wraps its help line.
+            Font helpFont = FB(13.5f * s);
+            float textRoom = ctlX - nameGap - x, nameH = 22 * s, helpGap = 3 * s, rowH = 68 * s;
+            var rowText = new (string[] Lines, Font Font, float Width, float HelpH)[vis.Length];
+            for (int i = pageStart; i < pageStart + pageCount && i < vis.Length; i++)
+            {
+                var set = vis[i];
+                var (lines, font, _, width) = FitName(g, set.Label, nameFont, 0, textRoom);
+                string help = UiLocale.Text(SettingHelp(set));
+                float helpH = 0;
+                if (!string.IsNullOrEmpty(help))
+                {
+                    using var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord, FormatFlags = StringFormatFlags.LineLimit };
+                    helpH = MathF.Ceiling(g.MeasureString(help, helpFont, (int)Math.Max(1, textRoom), sf).Height);
+                }
+                rowText[i] = (lines, font, width, helpH);
+                rowH = Math.Max(rowH, lines.Length * nameH + (helpH > 0 ? helpGap + helpH : 0) + 20 * s);
+            }
+            _settingsRowH = rowH;
+
             var rowTops = new float[vis.Length];
+            var rowHeads = new string[vis.Length];   // (the section heading over a row, null: none)
+            var rowHeadH = new float[vis.Length];
+            float headH = 48 * s;
+            if (tab < _settingsTabs.Length && !IsArenaTab(tab)) headerH = 0;   // (no red header over the rows: it only repeated the tab's name; SSBU Arena's tabs keep the line for their note)
             float content = headerH;
             int cursor = pageStart;
             if (tab < _settingsTabs.Length)
             {
+                // (a section's name over its first listed row - SettingCatalog.Headings: the rows a choice hides - Online
+                // mode's - take their heading with them only when the whole section is hidden)
+                string[] heads = SettingCatalog.Headings(vis.Skip(pageStart).Take(pageCount).Select(v => v.Key).ToArray());
                 foreach (var key in _settingsTabs[tab].SettingKeys)
                 {
                     if (cursor >= vis.Length || vis[cursor].Key != key) continue;
+                    if (cursor - pageStart < heads.Length && heads[cursor - pageStart] != "")
+                    {
+                        rowHeads[cursor] = heads[cursor - pageStart];
+                        rowHeadH[cursor] = content == headerH ? headH - 8 * s : headH;   // (the first sits closer to the page's name)
+                        content += rowHeadH[cursor];
+                    }
                     rowTops[cursor] = content;
                     content += rowH;
                     cursor++;
@@ -1638,8 +1770,10 @@ namespace OpenSmash.Launcher
             content += 12 * s;
             _sectionTop = new[] { 0f };
             _rowTop = rowTops;
+            _rowHeadH = rowHeadH;
 
-            float listTop = ContentTop * s + 52 * s;
+            float navTop = ContentTop * s + 12 * s;
+            float listTop = PaintSettingsTitle(g, tab < _settingsTabs.Length ? TabLabel(tab) : "", x, cw, navTop);
             float listBottom = H - StatusH * s - 8 * s;
             float viewH = Math.Max(rowH, listBottom - listTop);
             _settingsViewTop = listTop;
@@ -1647,100 +1781,42 @@ namespace OpenSmash.Launcher
             _settingsMaxScroll = Math.Max(0, content - viewH);
             if (_settingsScroll > _settingsMaxScroll) _settingsScroll = _settingsMaxScroll;
 
-            int active = tab;
-
-            {
-                float ty = ContentTop * s - 4 * s, th = 38 * s;
-                float px = 12 * s, gap = 6 * s, pad = 28 * s;
-                Font f = FM(px);
-                float total = _settingsTabs.Sum(tb => Theme.TextWidth(g, tb.Name.ToUpperInvariant(), f, px * 0.1f) + pad) + gap * (_settingsTabs.Length - 1);
-                if (total > cw) { px *= cw / total; f = FM(px); pad *= cw / Math.Max(total, 1); }
-                float tx = x;
-                for (int t = 0; t < _settingsTabs.Length; t++)
-                {
-                    string id = $"tab:{t}", name = _settingsTabs[t].Name.ToUpperInvariant();
-                    bool on = t == active;
-                    var st = PushReveal(g, t);
-                    float tw = Theme.TextWidth(g, name, f, px * 0.1f) + pad;
-                    float hv = Hov(id, _hover == id);
-                    using (var p = Theme.Para(tx, ty, tw, th, 6 * s))
-                    {
-                        if (on) using (var b = new SolidBrush(A(Theme.Text))) g.FillPath(b, p);
-                        using (var pen = new Pen(A(on ? Theme.Text : Theme.Mix(Theme.Line, Theme.Text, hv)), Math.Max(1, s))) g.DrawPath(pen, p);
-                    }
-                    Theme.Label(g, name, f, A(on ? Theme.Bg : Theme.Mix(Theme.Muted, Theme.Text, hv)), tx, ty, th, px * 0.1f, StringAlignment.Center, tw);
-                    AddHit(id, tx, ty, tw, th);
-                    PopFade(g, st);
-                    tx += tw + gap;
-                }
-            }
-
-            if (tab < _settingsTabs.Length && _settingsTabs[tab].Name == "Advanced")
-            {
-                _settingsMaxScroll = 0;
-                _settingsScroll = 0;
-                PaintAdvancedMultiplayer(g, x, cw, listTop);
-                return;
-            }
+            PaintSettingsNav(g, navX, navW, tab, navTop, listBottom - 8 * s);   // (LauncherForm.SettingsTabs.cs)
 
             if (tab < _settingsTabs.Length && string.Equals(_settingsTabs[tab].Name, "Storage", StringComparison.OrdinalIgnoreCase))
             {
                 _settingsMaxScroll = 0;
                 _settingsScroll = 0;
                 if (_storageText.Length == 0 && !_storageBusy) _ = StorageStatusAsync();
-                PaintStorageSettings(g, W, H, x, cw, listTop, viewH);
+                PaintStorageSettings(g, W, H, x, cw, listTop + 20 * s, viewH - 20 * s);
                 return;
             }
             if (tab < _settingsTabs.Length && _settingsTabs[tab].Name == "DLC")
             {
                 _settingsMaxScroll = 0;
                 _settingsScroll = 0;
-                PaintDlcSettings(g, W, H, x, cw, listTop, viewH);   // (LauncherForm.Dlc.cs)
+                PaintDlcSettings(g, W, H, x, cw, listTop + 20 * s, viewH - 20 * s);   // (LauncherForm.Dlc.cs)
                 return;
             }
             if (tab < _settingsTabs.Length && string.Equals(_settingsTabs[tab].Name, "Update", StringComparison.OrdinalIgnoreCase))
             {
                 _settingsMaxScroll = 0;
                 _settingsScroll = 0;
-                PaintUpdateSettings(g, W, H, x, cw, listTop, viewH);
+                PaintUpdateSettings(g, W, H, x, cw, listTop + 20 * s, viewH - 20 * s);
                 return;
             }
 
-            // (Settings > SSBU Arena: its schema asked when the tab is shown, as Storage asks its sizes)
-            if (IsArenaTab(tab) && _arenaSettings == null && !_arenaSettingsBusy && !_arenaSettingsFailed && _arenaState.Kind != OpenSmash.Core.Arena.ArenaStateKind.Installing)
-                _ = ArenaLoadSettings();
+            // (Settings > SSBU Arena: nothing to read since 2026-12-20; its rows open SSBU Arena's own settings window)
 
             _volTrackValid = false;
-            Font valueFont = FM(13 * s);
-            float valueSpacing = 13 * s * 0.06f;
-            float longestValue = 0;
-            foreach (var set in _settings.Where(x => IsArenaKey(x.Key) == IsArenaTab(tab)))   // (SSBU Arena's long choices size its own tab only)
-            {
-                if (set.Labels == null) continue;
-                for (int vi = 0; vi < set.Labels.Length; vi++)
-                {
-                    string lab = set.Labels[vi];
-                    if (string.IsNullOrEmpty(lab)) continue;
-                    longestValue = Math.Max(longestValue, Theme.TextWidth(g, set.Text ? lab : lab.ToUpperInvariant(), valueFont, valueSpacing));
-                }
-            }
-            float ctlW = Math.Clamp(longestValue + 72 * s, 260 * s, Math.Max(260 * s, cw - 340 * s));
-            float ctlX = x + cw - ctlW, ctlH = 40 * s;
             var clip = g.Save();
-            g.SetClip(new RectangleF(x - 8 * s, listTop, cw + 36 * s, viewH));
-            HLine(g, x, x + cw, listTop + (0 - _settingsScroll));
+            g.SetClip(new RectangleF(x - 12 * s, listTop, cw + 24 * s, viewH));
             int openIdx = -1;
             cursor = pageStart;
             if (tab < _settingsTabs.Length)
             {
                 float hy = listTop + (0 - _settingsScroll);
-                string name = _settingsTabs[tab].Name.ToUpperInvariant();
-                Font hf = FM(12 * s);
-                Theme.Label(g, name, hf, A(Theme.Accent), x, hy, headerH, 12 * s * 0.16f);
-                float rule = x + Theme.TextWidth(g, name, hf, 12 * s * 0.16f) + 14 * s;
-                if (rule < x + cw) HLine(g, rule, x + cw, hy + headerH / 2);
                 if (IsArenaTab(tab)) PaintArenaTabNote(g, x, hy, cw, headerH);   // (LauncherForm.ArenaSettings.cs)
-                int local = 0;
                 foreach (var key in _settingsTabs[tab].SettingKeys)
                 {
                     if (cursor >= vis.Length || vis[cursor].Key != key) continue;
@@ -1748,33 +1824,32 @@ namespace OpenSmash.Launcher
                     int idx = Array.IndexOf(_settings, set);
                     int i = cursor;
                     cursor++;
-                    local++;
                     string id = $"set:{idx}";
                     bool isOpen = _openDropdownKey == set.Key;
                     if (isOpen) openIdx = i;
                     bool enabled = SettingOn(set);
                     bool on = enabled && (_hover == id || _hover == id + ":dd" || isOpen || (_keys && _sel == i));
                     float e = Theme.Ease(Hov(id, on));
-                    float ry = listTop + (rowTops[i] - _settingsScroll);
-                    bool inView = ry + rowH > listTop && ry < listTop + viewH;
+                    float ry = listTop + (rowTops[i] - _settingsScroll), rh = rowH;
+                    bool inView = ry + rh > listTop && ry < listTop + viewH;
                     var st = PushReveal(g, i + 1);
 
-                    RowWash(g, x, ry, cw, rowH, e);
-                    float shift = 16 * s * e;
-                    var num = TextPath(local.ToString("00"), 40 * s);
-                    var nb = num.GetBounds();
-                    var ns = g.Save();
-                    g.TranslateTransform(x + shift, ry + (rowH - nb.Height) / 2 - nb.Top);
-                    using (var pen = new Pen(A(Theme.Mix(Theme.Dim, Theme.Accent, e)), Math.Max(1, 1.5f * s))) g.DrawPath(pen, num);
-                    g.Restore(ns);
+                    if (rowHeads[i] != null)   // (small and muted: a label for the rows under it, not a title; no hit, no highlight)
+                        Theme.Label(g, rowHeads[i], FB(14 * s, true), A(Theme.Muted), x, ry - 26 * s, 26 * s);
+                    if (e > 0)
+                    {   // (the row pointed at, or picked with the keys: those get the accent's bar too)
+                        using (var b = new SolidBrush(A(Theme.Fade(Theme.Text, 0.05f * e)))) g.FillRectangle(b, x - 12 * s, ry, cw + 24 * s, rh);
+                        if (_keys && _sel == i) using (var b = new SolidBrush(A(Theme.Fade(Theme.Accent, e)))) g.FillRectangle(b, x - 12 * s, ry, 3 * s, rh);
+                    }
 
-                    float lx = x + 76 * s + shift;
-                    Theme.Label(g, set.Label.ToUpperInvariant(), FD(24 * s), A(enabled ? Theme.Text : Theme.Dim), lx, ry + 14 * s, 22 * s, 0.24f * s);
-                    // (a checkbox row's line runs up to its box: the list column is empty there)
-                    float helpR = set.Check ? ctlX + ctlW - 140 * s : ctlX;
-                    Theme.DrawText(g, SettingHelp(set), FB(13.5f * s), A(enabled ? Theme.Muted : Theme.Dim), lx, ry + 42 * s, helpR - lx - 24 * s, 20 * s);
+                    var (names, nf, nw, helpH) = rowText[i];
+                    float textH = names.Length * nameH + (helpH > 0 ? helpGap + helpH : 0), ny = ry + (rh - textH) / 2;
+                    for (int li = 0; li < names.Length; li++)
+                        Theme.Label(g, names[li], nf, A(enabled ? Theme.Text : Theme.Dim), x, ny + li * nameH, nameH);
+                    if (helpH > 0)   // (a paragraph starts a sixth of its size in: back to the name's edge)
+                        Theme.DrawWrapped(g, SettingHelp(set), helpFont, A(enabled ? Theme.Muted : Theme.Dim), x - helpFont.Size / 6, ny + names.Length * nameH + helpGap, textRoom, helpH + 2 * s);
 
-                    float cy = ry + (rowH - ctlH) / 2;
+                    float cy = ry + (rh - ctlH) / 2;
                     string val = ShownValue(set);
                     if (set.Text && inView)
                         _editRects[set.Key] = new Rectangle((int)ctlX, (int)cy, (int)ctlW, (int)ctlH);
@@ -1782,12 +1857,16 @@ namespace OpenSmash.Launcher
                     {
                         if (inView) PaintVolume(g, ctlX, cy, ctlW, ctlH);
                     }
+                    else if (set.Button)
+                    {   // (Remap controller, controllers.ini: they act on a click, so a button, not a list with one choice)
+                        SettingsButton(g, val, ctlX, cy, ctlW, ctlH, false, Hov(id + ":dd", enabled && _hover == id + ":dd"), enabled, 15 * s, Press(id + ":dd"));
+                    }
                     else if (set.Check)
                     {   // (a checkbox - Settings > Mods > HDR: LauncherForm.Hdr.cs - the box at the right, its state beside it)
                         bool ticked = _iniValues.GetValueOrDefault(set.Key, "off") == "on";
                         float fh = Hov(id + ":dd", enabled && _hover == id + ":dd");
-                        float box = 24 * s, bx = ctlX + ctlW - box - 16 * s, by = cy + (ctlH - box) / 2;
-                        using (var p = Theme.Para(bx, by, box, box, 5 * s))
+                        float box = 24 * s, bx = ctlX + ctlW - box, by = cy + (ctlH - box) / 2;
+                        using (var p = Theme.RoundRect(bx, by, box, box, 4 * s))
                         {
                             using (var b = new SolidBrush(A(ticked ? Theme.Accent : White(14 + (int)(14 * fh))))) g.FillPath(b, p);
                             using (var pen = new Pen(A(ticked ? Theme.Accent : !enabled ? Theme.Dim : Theme.Mix(Theme.Line, White(170), fh)), Math.Max(1, 1.4f * s))) g.DrawPath(pen, p);
@@ -1795,48 +1874,43 @@ namespace OpenSmash.Launcher
                         if (ticked)
                             using (var pen = new Pen(A(Theme.Bg), Math.Max(1.6f, 2.4f * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                                 g.DrawLines(pen, new[] { new PointF(bx + box * 0.24f, by + box * 0.52f), new PointF(bx + box * 0.43f, by + box * 0.72f), new PointF(bx + box * 0.78f, by + box * 0.3f) });
-                        string state = !enabled ? "SETTING UP" : ticked ? "ON" : "OFF";
-                        float tw = Theme.TextWidth(g, state, valueFont, valueSpacing);
-                        Theme.Label(g, state, valueFont, A(!enabled ? Theme.Dim : ticked ? Theme.Text : Theme.Muted), bx - 14 * s - tw, cy, ctlH, valueSpacing);
+                        string state = !enabled ? "Setting up" : ticked ? "On" : "Off";
+                        float tw = Theme.TextWidth(g, state, valueFont);
+                        Theme.Label(g, state, valueFont, A(!enabled ? Theme.Dim : ticked ? Theme.Text : Theme.Muted), bx - 14 * s - tw, cy, ctlH);
                     }
+                    else if (ArenaButtonRow(set))
+                    {   // (an SSBU Arena row that acts on a click; its version, in the first row, is plain text)
+                        if (set.Key == "arena:_about") Theme.Label(g, FitValue(g, val, valueFont, 0, ctlW), valueFont, A(Theme.Muted), ctlX, cy, ctlH, 0, StringAlignment.Far, ctlW);
+                        else SettingsButton(g, val, ctlX, cy, ctlW, ctlH, false, Hov(id + ":dd", enabled && _hover == id + ":dd"), enabled, 15 * s, Press(id + ":dd"));
+                    }
+                    else if (set.Switch)   // (an On / Off row: a switch, flipped by a click, instead of a list of two)
+                        SettingsSwitch(g, ctlX + ctlW, cy, ctlH, _iniValues.GetValueOrDefault(set.Key, set.Values[0]) == set.Values[0], e, enabled);
                     else
                     {
                         float fh = Hov(id + ":dd", enabled && (_hover == id + ":dd" || isOpen));
-                        using (var p = Theme.Para(ctlX, cy, ctlW, ctlH, 8 * s))
-                        {
-                            using (var b = new SolidBrush(A(White(14 + (int)(10 * fh))))) g.FillPath(b, p);
-                            bool editingBox = set.Text && _editingKey == set.Key;
-                        using (var pen = new Pen(A(isOpen || editingBox ? Theme.Accent : Theme.Mix(Theme.Line, White(150), fh)), Math.Max(1, s))) g.DrawPath(pen, p);
-                        }
                         bool editing = set.Text && _editingKey == set.Key;
+                        SettingsBox(g, ctlX, cy, ctlW, ctlH, fh, isOpen || editing, enabled);
                         bool hint = set.Text && string.IsNullOrEmpty(_iniValues.GetValueOrDefault(set.Key, ""));
                         if (!editing)
                         {
-                            var valueClip = g.Save();
-                            g.SetClip(new RectangleF(ctlX + 14 * s, cy, Math.Max(1, ctlW - (set.Text ? 28 * s : 52 * s)), ctlH), CombineMode.Intersect);
-                            Theme.Label(g, set.Text ? val : val.ToUpperInvariant(), valueFont, A(!enabled ? Theme.Dim : hint ? Theme.Muted : Theme.Text), ctlX + 20 * s, cy, ctlH, valueSpacing);
-                            g.Restore(valueClip);
+                            var (vf, shown) = FitNav(g, val, 15 * s, ctlW - (set.Text ? 32 : 56) * s, false);
+                            Theme.Label(g, shown, vf, A(!enabled ? Theme.Dim : hint ? Theme.Muted : Theme.Text), ctlX + 16 * s, cy, ctlH);
                         }
-                        if (ThemeColorKeys.Contains(set.Key) && ColorTranslatorTry(_iniValues.GetValueOrDefault(set.Key, "")) is { } swatch)
-                        {   // (Settings > Theme: the color itself where the list's arrow is)
-                            float sw = ctlH - 16 * s;
-                            using (var b = new SolidBrush(A(swatch))) g.FillRectangle(b, ctlX + ctlW - 22 * s - sw, cy + 8 * s, sw, sw);
-                            using (var pen = new Pen(A(Theme.Mix(Theme.Line, Theme.Text, .4f)), Math.Max(1, s))) g.DrawRectangle(pen, ctlX + ctlW - 22 * s - sw, cy + 8 * s, sw, sw);
-                        }
-                        else if (!set.Text && set.Key is not ("theme_save" or "theme_reset") && !ArenaButtonRow(set))   // (buttons, not lists: no arrow)
+                        if (!set.Text)
                         {
-                            float chx = ctlX + ctlW - 32 * s, chy = cy + ctlH / 2, ca = 4.5f * s, dir = isOpen ? -1 : 1;
-                            using (var pen = new Pen(A(isOpen ? Theme.Accent : Theme.Mix(Theme.Muted, Theme.Text, fh)), Math.Max(1.2f, 1.6f * s)))
+                            float chx = ctlX + ctlW - 22 * s, chy = cy + ctlH / 2, ca = 5 * s, dir = isOpen ? -1 : 1;
+                            using (var pen = new Pen(A(!enabled ? Theme.Dim : isOpen ? Theme.Accent : Theme.Text), Math.Max(1.2f, 1.6f * s)))
                                 g.DrawLines(pen, new[] { new PointF(chx - ca, chy - ca * 0.5f * dir), new PointF(chx, chy + ca * 0.5f * dir), new PointF(chx + ca, chy - ca * 0.5f * dir) });
                         }
                     }
                     if (enabled && inView)
                     {
-                        AddHit(id, x, Math.Max(ry, listTop), cw, Math.Min(ry + rowH, listTop + viewH) - Math.Max(ry, listTop));
-                        if (set.Slider) AddHit("vol:" + set.Key, ctlX, cy, ctlW, ctlH);
-                        else AddHit(id + ":dd", ctlX, cy, ctlW, ctlH);
+                        AddHit(id, x - 12 * s, Math.Max(ry, listTop), cw + 24 * s, Math.Min(ry + rh, listTop + viewH) - Math.Max(ry, listTop));
+                        // (a control half under the list's bottom edge: only its visible part, not the status bar under it)
+                        float hitY = Math.Max(cy, listTop), hitH = Math.Min(cy + ctlH, listTop + viewH) - hitY;
+                        if (hitH > 0) AddHit(set.Slider ? "vol:" + set.Key : id + ":dd", ctlX, hitY, ctlW, hitH);
                     }
-                    HLine(g, x, x + cw, ry + rowH);
+                    SettingsLine(g, x, x + cw, ry + rh);
                     PopFade(g, st);
                 }
             }
@@ -1844,14 +1918,14 @@ namespace OpenSmash.Launcher
 
             if (_settingsMaxScroll > 0)
             {
-                float trackX = x + cw + 16 * s;
+                float trackX = x + cw + 20 * s;
                 float thumbH = Math.Max(28 * s, viewH * viewH / content);
                 float thumbY = listTop + (viewH - thumbH) * (_settingsScroll / _settingsMaxScroll);
                 _settingsTrackTop = listTop;
                 _settingsTrackH = viewH;
                 _settingsThumbH = thumbH;
-                using (var b = new SolidBrush(White(28))) g.FillRectangle(b, trackX, listTop, 3 * s, viewH);
-                using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, trackX, thumbY, 3 * s, thumbH);
+                using (var p = Theme.RoundRect(trackX, thumbY, 4 * s, thumbH, 2 * s))
+                using (var b = new SolidBrush(Theme.Fade(Theme.Text, 0.4f))) g.FillPath(b, p);
                 AddHit("setscroll", trackX - 10 * s, listTop, 24 * s, viewH);
             }
 
@@ -1861,7 +1935,7 @@ namespace OpenSmash.Launcher
             if (openIdx >= 0)
             {
                 float ry = listTop + (rowTops[openIdx] - _settingsScroll);
-                PaintDropdown(g, H, vis[openIdx], Array.IndexOf(_settings, vis[openIdx]), ctlX, ry + (rowH - ctlH) / 2, ctlW, ctlH);
+                PaintDropdown(g, W, H, vis[openIdx], Array.IndexOf(_settings, vis[openIdx]), ctlX, ry + (rowH - ctlH) / 2, ctlW, ctlH);
             }
         }
         void PaintNewModsPrompt(Graphics g, int W, int H)
@@ -1870,7 +1944,21 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("newmods:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 660 * s, mh = 330 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            int count = _newMods.Count;
+            bool build = _newMods.Any(n => !ModHasPlugin(n));
+            string names = string.Join(", ", _newMods.Take(4));
+            if (count > 4) names += UiLocale.Format(" and {0} more", count - 4);
+            string body = count == 1
+                ? UiLocale.Format("{0} is new in the mods folder.", names)
+                : UiLocale.Format("{0} are new in the mods folder.", names);
+            if (build)
+                body += count == 1
+                    ? UiLocale.Text(" Build its plugin now, or your other mods break. Only the plugin is built, not the game.")
+                    : UiLocale.Text(" Build their plugins now, or your other mods break. Only the plugins are built, not the game.");
+            else
+                body += count == 1 ? UiLocale.Text(" Add it now, or your other mods break.") : UiLocale.Text(" Add them now, or your other mods break.");
+            float mw = 660 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -1881,22 +1969,8 @@ namespace OpenSmash.Launcher
                 g.Restore(cs);
             }
             float pad = 32 * s;
-            int count = _newMods.Count;
-            bool build = _newMods.Any(n => !ModHasPlugin(n));
             Theme.Label(g, count == 1 ? "NEW MOD FOUND" : "NEW MODS FOUND", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            string names = string.Join(", ", _newMods.Take(4));
-            if (count > 4) names += $" and {count - 4} more";
-            string body = count == 1
-                ? UiLocale.Interpolate($"{names} was dropped straight into the mods folder, so OpenSmash has not built its plugin yet.")
-                : UiLocale.Interpolate($"{names} were dropped straight into the mods folder, so OpenSmash has not built their plugins yet.");
-            body += " This must be done now: leaving it unbuilt breaks the rest of your mods.";
-            if (build)
-                body += count == 1
-                    ? " Build the plugin now so the game loads it. Only the plugin is built, not the whole game."
-                    : " Build the plugins now so the game loads them. Only the plugins are built, not the whole game.";
-            else
-                body += count == 1 ? " Add it now so the game loads it." : " Add them now so the game loads them.";
-            Theme.DrawWrapped(g, body, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 130 * s);
+            Theme.DrawWrapped(g, body, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
             float bh = 46 * s, by = my + mh - bh - 28 * s;
             float wBuild = 260 * s;
             float xBuild = mx + (mw - wBuild) / 2;
@@ -1911,7 +1985,9 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("rebuild_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 700 * s, mh = 360 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string refresh = "REFRESH PLUGIN only rebuilds the mod plugins. Use it when a moveset or plugin changes.", update = "UPDATE PLUGINS also relinks the game. Use it when a mod hooks or patches the game, or adds a community plugin.";
+            float mw = 700 * s, h1 = BodyHeight(g, refresh, FB(14.5f * s), mw), h2 = BodyHeight(g, update, FB(14.5f * s), mw);
+            float mh = PromptHeight(h1 + 16 * s + h2, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -1923,8 +1999,8 @@ namespace OpenSmash.Launcher
             }
             float pad = 32 * s;
             Theme.Label(g, "REBUILD PLUGINS", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, "REFRESH PLUGIN rebuilds only the mod plugins' DLLs. The game program stays as it is. Use it when a moveset or plugin file changed.", FB(14.5f * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 56 * s);
-            Theme.DrawWrapped(g, "UPDATE PLUGINS rebuilds the plugins and relinks the game program too. Needed when a mod hooks a function, patches the game's code, or adds a community plugin.", FB(14.5f * s), A(Theme.Muted), mx + pad, my + 148 * s, mw - pad * 2, 64 * s);
+            Theme.DrawWrapped(g, refresh, FB(14.5f * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, h1 + 4 * s);
+            Theme.DrawWrapped(g, update, FB(14.5f * s), A(Theme.Muted), mx + pad, my + 84 * s + h1 + 16 * s, mw - pad * 2, h2 + 4 * s);
             float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             float wUp = 190 * s, wRef = 190 * s, wCancel = 120 * s;
             float xUp = mx + mw - pad - wUp;
@@ -1943,48 +2019,57 @@ namespace OpenSmash.Launcher
         {
             float s = _s;
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
-            float cwIn = Math.Min(cw, 720 * s);
+            float cwIn = cw;   // (2026-12-20: as wide as the other tabs' rows, so the group's row at the right sits over its edge; the text keeps a readable width)
             float saveH = 78 * s;   // (the Save disk space row, between the text and the buttons)
-            float ch = Math.Min(viewH, 420 * s + saveH);
             float pad = 30 * s;
-            using (var p = Theme.CutCorners(x, listTop, cwIn, ch, 18 * s))
-            {
-                using (var b = new SolidBrush(A(White(10)))) g.FillPath(b, p);
-                using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
-            }
-            Font hf = FM(12 * s);
-            float hsp = 12 * s * 0.16f;
-            Theme.Label(g, "STORAGE", hf, A(Theme.Accent), x + pad, listTop, 52 * s, hsp);
-            float rule = x + pad + Theme.TextWidth(g, "STORAGE", hf, hsp) + 14 * s;
-            if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
+            float textW = Math.Min(cwIn - pad * 2, 660 * s);
             string text = _storageText.Length > 0 ? _storageText : "The game's files (dump) and the compiled game (build) take tens of GB. They can live on another drive: the move leaves a link in their place.";
-            Theme.DrawWrapped(g, text, FB(14 * s), A(Theme.Muted), x + pad, listTop + 50 * s, cwIn - pad * 2, Math.Max(0, ch - 140 * s - saveH));
-            float bh = 44 * s, by = listTop + ch - bh - 28 * s, wMove = 260 * s, wRef = 150 * s;
-            float xMove = x + cwIn - pad - wMove, xRef = xMove - 12 * s - wRef;
+            // (as tall as what it holds, as the Update card: no empty band between the text and Save disk space)
+            float textH = Math.Max(44 * s, g.MeasureString(UiLocale.Text(text), FB(14 * s), (int)Math.Max(1, textW)).Height + 4 * s);
+            // (2026-12-19) A card narrower than its two buttons (a window narrower than 16:9): Refresh on a row of its own above
+            // Move (Rebuild shaders beside Refresh when there is room), each no wider than the card. At 16:9 they share one
+            // row as before. (Same in OpenSmash.Avalonia's DetailsArtwork.cs.)
+            float bh = 44 * s, gap = 12 * s, inner = cwIn - pad * 2, wMove = 260 * s, wRef = 150 * s;
+            bool stack = wRef + gap + wMove > inner;
+            float extra = stack ? bh + gap : 0, kMove = stack ? Math.Min(1, inner / wMove) : 1;
+            if (!stack) kMove = Math.Min(1, (inner - 2 * gap) / (640 * s));   // (all three on one row, Rebuild shaders too: smaller in a narrow window)
+            wMove *= kMove;
+            if (!stack) wRef *= kMove;
+            float ch = Math.Min(viewH, 118 * s + saveH + textH + extra);
+            using (var p = Theme.RoundRect(x, listTop, cwIn, ch, 6 * s))
+            {
+                using (var b = new SolidBrush(A(Theme.Fade(Theme.Text, 0.03f)))) g.FillPath(b, p);
+                using (var pen = new Pen(A(Theme.Fade(Theme.Text, 0.2f)), Math.Max(1, s))) g.DrawPath(pen, p);
+            }
+            Theme.DrawWrapped(g, text, FB(14 * s), A(Theme.Muted), x + pad, listTop + 28 * s, textW, Math.Max(0, ch - 118 * s - saveH - extra));
+            float by = listTop + ch - bh - 28 * s, byRef = by - extra;
+            float xMove = x + cwIn - pad - wMove, xRef = stack ? x + cwIn - pad - wRef : xMove - gap - wRef;
             bool can = !_storageBusy;
             {
                 // Save disk space: one switch (config\save_disk.txt, OpenSmash.Core DiskSpace.cs), read by the installer and
                 // every update's build. Off by default.
                 if (!_settingsLoaded) ReadSettings();
-                float sy = by - saveH, wSw = 110 * s, hSw = 38 * s, xSw = x + cwIn - pad - wSw;
-                HLine(g, x + pad, x + cwIn - pad, sy);
-                Theme.DrawText(g, "Save disk space", FB(15 * s), A(Theme.Text), x + pad, sy + 8 * s, xSw - x - pad - 16 * s, 22 * s, StringAlignment.Near, StringAlignment.Near);
-                Theme.DrawWrapped(g, "About 14 GB less: the game data is read from your game files, which must stay where they are. Counts from the next set-up or update.",
-                    FB(12 * s), A(Theme.Muted), x + pad, sy + 32 * s, xSw - x - pad - 16 * s, saveH - 36 * s);
-                Theme.ButtonAnimated(g, _saveDisk ? "ON" : "OFF", xSw, sy + (saveH - hSw) / 2, wSw, hSw, s, _saveDisk, Hov("storage:save_disk", _hover == "storage:save_disk"), true, 12 * s, _alpha, press: Press("storage:save_disk"));
-                AddHit("storage:save_disk", xSw, sy + (saveH - hSw) / 2, wSw, hSw);
+                float sy = byRef - saveH, wSw = SwitchW * s, hSw = 40 * s, xSw = x + cwIn - pad - wSw;
+                SettingsLine(g, x + pad, x + cwIn - pad, sy);
+                Theme.DrawText(g, "Save disk space", FB(15 * s, true), A(Theme.Text), x + pad, sy + 15 * s, xSw - x - pad - 16 * s, 22 * s, StringAlignment.Near, StringAlignment.Near);
+                Theme.DrawWrapped(g, "About 14 GB less. Don't move your game files. Applies at the next build.",
+                    FB(13 * s), A(Theme.Muted), x + pad, sy + 39 * s, xSw - x - pad - 16 * s, saveH - 41 * s);
+                // (the settings rows' On / Off switch)
+                float ySw = sy + (saveH - hSw) / 2;
+                SettingsSwitch(g, xSw + wSw, ySw, hSw, _saveDisk, Hov("storage:save_disk", _hover == "storage:save_disk"));
+                AddHit("storage:save_disk", xSw, ySw, wSw, hSw);
             }
-            Theme.ButtonAnimated(g, "REFRESH", xRef, by, wRef, bh, s, false, Hov("storage:refresh", can && _hover == "storage:refresh"), can, 12 * s, _alpha, press: Press("storage:refresh"));
-            if (can) AddHit("storage:refresh", xRef, by, wRef, bh);
-            Theme.ButtonAnimated(g, _storageBusy ? "WORKING…" : "MOVE TO ANOTHER DRIVE", xMove, by, wMove, bh, s, true, Hov("storage:move", can && _hover == "storage:move"), can, 13 * s, _alpha, press: Press("storage:move"));
+            SettingsButton(g, "Refresh", xRef, byRef, wRef, bh, false, Hov("storage:refresh", can && _hover == "storage:refresh"), can, 14 * s, Press("storage:refresh"));
+            if (can) AddHit("storage:refresh", xRef, byRef, wRef, bh);
+            SettingsButton(g, _storageBusy ? "Working…" : "Move to another drive", xMove, by, wMove, bh, true, Hov("storage:move", can && _hover == "storage:move"), can, 14 * s, Press("storage:move"));
             if (can) AddHit("storage:move", xMove, by, wMove, bh);
-            float xShaders = x + pad, wShaders = Math.Min(230 * s, xRef - 12 * s - xShaders);
+            float xShaders = x + pad, wShaders = Math.Min(230 * s * (stack ? 1 : kMove), xRef - 12 * s - xShaders);
             bool shadersRunning = _shaderClearing || (_shaderProc != null && !_shaderProc.HasExited);
             bool canShaders = !_storageBusy && !Busy && !shadersRunning;
-            if (wShaders >= 150 * s)   // (a narrow window: no room beside the other two)
+            if (wShaders >= 130 * s)   // (a narrow window: no room beside the other two)
             {
-                Theme.ButtonAnimated(g, shadersRunning ? "PREPARING SHADERS…" : "REBUILD SHADERS", xShaders, by, wShaders, bh, s, false, Hov("storage:shaders", canShaders && _hover == "storage:shaders"), canShaders, 12 * s, _alpha, press: Press("storage:shaders"));
-                if (canShaders) AddHit("storage:shaders", xShaders, by, wShaders, bh);
+                SettingsButton(g, shadersRunning ? "Preparing shaders…" : "Rebuild shaders", xShaders, byRef, wShaders, bh, false, Hov("storage:shaders", canShaders && _hover == "storage:shaders"), canShaders, 14 * s, Press("storage:shaders"));
+                if (canShaders) AddHit("storage:shaders", xShaders, byRef, wShaders, bh);
             }
             PopFade(g, st);
         }
@@ -1993,61 +2078,79 @@ namespace OpenSmash.Launcher
         {
             float s = _s;
             var st = PushFade(g, Up((float)(Now - _viewAt), 0.2f), 16 * s);
-            float cwIn = Math.Min(cw, 720 * s);
-            float ch = Math.Min(viewH, 420 * s);
-            float pad = 30 * s;
-            using (var p = Theme.CutCorners(x, listTop, cwIn, ch, 18 * s))
+            float cwIn = cw;   // (2026-12-20: as wide as the other tabs' rows, so the group's row at the right sits over its edge; the text keeps a readable width)
+            float pad = 30 * s, bh = 44 * s, gap = 12 * s, inner = cwIn - pad * 2;
+            float textW = Math.Min(cwIn - pad * 2, 660 * s);
+            float wBuild = 220 * s, wApply = 150 * s, wCheck = 210 * s;
+            bool showApply = _updateState == "available" || _updateApplying;
+            // (2026-12-19) A card narrower than its buttons' row (a window narrower than 16:9, Windows Snap): Build on a row of
+            // its own above the others, and a row still too wide shrinks to the card. At 16:9 the row fits as before.
+            // (Same in OpenSmash.Avalonia's DetailsArtwork.cs.)
+            float rowW = wCheck + (showApply ? gap + wApply : 0);
+            bool stack = wBuild + gap + rowW > inner;
+            float gaps = showApply ? gap : 0, k = stack ? Math.Min(1, (inner - gaps) / (rowW - gaps)) : 1, kBuild = Math.Min(1, inner / wBuild), extra = stack ? bh + gap : 0;
+            // (as tall as what it holds, top to bottom: the message, the detail, the version lines, then the buttons. A fixed
+            // height left an empty band under a one-line message)
+            string message = string.IsNullOrEmpty(_updateMessage) ? "Check GitHub for a newer version of OpenSmash. Play is paused while an update installs." : _updateMessage;
+            float Measure(string text, Font font, float cap)
             {
-                using (var b = new SolidBrush(A(White(10)))) g.FillPath(b, p);
-                using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
+                using var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord, FormatFlags = StringFormatFlags.LineLimit };
+                return Math.Min(cap, g.MeasureString(UiLocale.Text(text), font, (int)Math.Max(1, textW), sf).Height + 2 * s);
             }
-            Font hf = FM(12 * s);
-            float hsp = 12 * s * 0.16f;
-            Theme.Label(g, "UPDATE", hf, A(Theme.Accent), x + pad, listTop, 52 * s, hsp);
-            float rule = x + pad + Theme.TextWidth(g, "UPDATE", hf, hsp) + 14 * s;
-            if (rule < x + cwIn - pad) HLine(g, rule, x + cwIn - pad, listTop + 26 * s);
+            float ty = listTop + 76 * s;
+            float msgH = Measure(message, FB(15 * s), 64 * s);
+            float detailY = ty + msgH + 8 * s;
+            float detailH = string.IsNullOrEmpty(_updateDetail) ? 0 : Measure(_updateDetail, FB(13 * s), 54 * s);
+            float verY = detailY + (detailH > 0 ? detailH + 8 * s : 0) + 14 * s;
+            bool commits = _updateLocal.Length > 0 || _updateHead.Length > 0;
+            float by = verY + (commits ? 38 * s : 16 * s) + 18 * s + extra;
+            float ch = Math.Min(viewH, by + bh + 28 * s - listTop);
+            by = Math.Min(by, listTop + ch - bh - 28 * s);
+            float byBuild = by - extra;
+            using (var p = Theme.RoundRect(x, listTop, cwIn, ch, 6 * s))
+            {
+                using (var b = new SolidBrush(A(Theme.Fade(Theme.Text, 0.03f)))) g.FillPath(b, p);
+                using (var pen = new Pen(A(Theme.Fade(Theme.Text, 0.2f)), Math.Max(1, s))) g.DrawPath(pen, p);
+            }
             string status; Color color;
             switch (_updateState)
             {
-                case "checking": status = "CHECKING GITHUB\u2026"; color = Theme.Muted; break;
-                case "updating": status = "UPDATING OPENSMASH\u2026"; color = Theme.Accent; break;
-                case "available": status = _updateBehind == 1 ? "1 NEW COMMIT" : UiLocale.Interpolate($"{_updateBehind} NEW COMMITS"); color = Theme.Accent; break;
-                case "uptodate": status = "UP TO DATE"; color = Theme.Text; break;
-                case "error": status = "COULD NOT CHECK"; color = Theme.Muted; break;
-                default: status = "NOT CHECKED YET"; color = Theme.Dim; break;
+                case "checking": status = "Checking GitHub\u2026"; color = Theme.Muted; break;
+                case "updating": status = "Updating OpenSmash\u2026"; color = Theme.Accent; break;
+                case "available": status = _updateBehind == 1 ? "1 new commit" : UiLocale.Interpolate($"{_updateBehind} new commits"); color = Theme.Accent; break;
+                case "uptodate": status = "Up to date"; color = Theme.Text; break;
+                case "error": status = "Could not check"; color = Theme.Muted; break;
+                default: status = "Not checked yet"; color = Theme.Dim; break;
             }
-            Theme.Label(g, status, FD(34 * s), A(color), x + pad, listTop + 38 * s, 34 * s, 0.34f * s);
-            float ty = listTop + 90 * s;
-            string message = string.IsNullOrEmpty(_updateMessage) ? "Check GitHub for a newer version of OpenSmash. Play is paused while an update installs." : _updateMessage;
-            Theme.DrawWrapped(g, message, FB(15 * s), A(Theme.Muted), x + pad, ty, cwIn - pad * 2, 64 * s);
-            if (!string.IsNullOrEmpty(_updateDetail)) Theme.DrawWrapped(g, _updateDetail, FB(13 * s), A(Theme.Dim), x + pad, ty + 70 * s, cwIn - pad * 2, 54 * s);
-            // (the three versions a report asks for: OpenSmash.Core.VersionInfo; the game's Esc menu shows them too. The two
-            // lines end 18 px over the buttons (by = ch - 72): they touched them before)
-            Theme.Label(g, OpenSmash.Core.VersionInfo.Line(_repo), FM(12 * s), A(Theme.Dim), x + pad, listTop + ch - 128 * s, 16 * s, 12 * s * 0.08f);
-            if (_updateLocal.Length > 0 || _updateHead.Length > 0)
+            Theme.Label(g, status, FB(24 * s, true), A(color), x + pad, listTop + 24 * s, 34 * s);
+            Theme.DrawWrapped(g, message, FB(15 * s), A(Theme.Muted), x + pad, ty, textW, 64 * s);
+            if (!string.IsNullOrEmpty(_updateDetail)) Theme.DrawWrapped(g, _updateDetail, FB(13 * s), A(Theme.Dim), x + pad, detailY, textW, detailH);
+            // (the three versions a report asks for: OpenSmash.Core.VersionInfo; the game's Esc menu shows them too. The lines
+            // end 18 px over the buttons: they touched them once)
+            Theme.Label(g, OpenSmash.Core.VersionInfo.Line(_repo), FB(12.5f * s), A(Theme.Dim), x + pad, verY, 16 * s);
+            if (commits)
             {
-                Font vf = FM(12 * s);
-                string versions = UiLocale.Interpolate($"THIS COPY  {(_updateLocal.Length > 0 ? ShortCommit(_updateLocal) : "?")}   \u00B7   GITHUB  {(_updateHead.Length > 0 ? ShortCommit(_updateHead) : "?")}");
-                Theme.Label(g, versions, vf, A(Theme.Dim), x + pad, listTop + ch - 106 * s, 16 * s, 12 * s * 0.08f);
+                Font vf = FB(12.5f * s);
+                string versions = UiLocale.Interpolate($"This copy  {(_updateLocal.Length > 0 ? ShortCommit(_updateLocal) : "?")}   \u00B7   GitHub  {(_updateHead.Length > 0 ? ShortCommit(_updateHead) : "?")}");
+                Theme.Label(g, versions, vf, A(Theme.Dim), x + pad, verY + 22 * s, 16 * s);
             }
-            float bh = 44 * s, by = listTop + ch - bh - 28 * s;
-            float wBuild = 220 * s, wApply = 150 * s, wCheck = 210 * s, gap = 12 * s;
-            bool showApply = _updateState == "available" || _updateApplying;
-            float xApply = x + cwIn - pad - wApply;
-            float xBuild = x + pad;
-            float xCheck = showApply ? xApply - gap - wCheck : xBuild + wBuild + gap;
+            if (stack) { wCheck *= k; wApply *= k; wBuild *= kBuild; } else kBuild = 1;
+            float xApply = stack ? x + pad + wCheck + gap : x + cwIn - pad - wApply;
+            // (the buttons end at the card's right edge, the main one last, as on Storage and DLC)
+            float xCheck = stack ? x + pad : (showApply ? xApply - gap : x + cwIn - pad) - wCheck;
+            float xBuild = stack ? x + pad : xCheck - gap - wBuild;
             bool canBuild = !Busy && !_updateChecking && !_updateApplying;
             bool canCheck = !_updateChecking && !_updateApplying;
-            Theme.ButtonAnimated(g, _maintenanceBuildUi ? "BUILDING\u2026" : "BUILD GAME + LAUNCHER",
-                xBuild, by, wBuild, bh, s, true, Hov("update:build", canBuild && _hover == "update:build"), canBuild, 11 * s, _alpha,
-                press: Press("update:build"));
-            if (canBuild) AddHit("update:build", xBuild, by, wBuild, bh);
-            Theme.ButtonAnimated(g, _updateState == "checking" ? "CHECKING\u2026" : "CHECK FOR UPDATE", xCheck, by, wCheck, bh, s, false, Hov("update:check", canCheck && _hover == "update:check"), canCheck, 12 * s, _alpha, press: Press("update:check"));
+            SettingsButton(g, _maintenanceBuildUi ? "Building\u2026" : "Build game + launcher",
+                xBuild, byBuild, wBuild, bh, false, Hov("update:build", canBuild && _hover == "update:build"), canBuild, 14 * s, Press("update:build"));
+            if (canBuild) AddHit("update:build", xBuild, byBuild, wBuild, bh);
+            SettingsButton(g, _updateState == "checking" ? "Checking\u2026" : "Check for update", xCheck, by, wCheck, bh, !showApply,   // (the page's main action, until an update is found)
+                Hov("update:check", canCheck && _hover == "update:check"), canCheck, 14 * s, Press("update:check"));
             if (canCheck) AddHit("update:check", xCheck, by, wCheck, bh);
             bool canApply = _updateState == "available" && !_updateApplying && !_updateChecking;
             if (showApply)
             {
-                Theme.ButtonAnimated(g, _updateApplying ? "UPDATING\u2026" : "UPDATE", xApply, by, wApply, bh, s, true, Hov("update:apply", canApply && _hover == "update:apply"), canApply, 13 * s, _alpha, press: Press("update:apply"));
+                SettingsButton(g, _updateApplying ? "Updating\u2026" : "Update", xApply, by, wApply, bh, true, Hov("update:apply", canApply && _hover == "update:apply"), canApply, 14 * s, Press("update:apply"));
                 if (canApply) AddHit("update:apply", xApply, by, wApply, bh);
             }
             PopFade(g, st);
@@ -2059,7 +2162,11 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("share_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 700 * s, mh = 320 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            string body = "Send your mods to a friend as a code or a file, or install a friend's. The mods download from GameBanana.";
+            float mw = 700 * s, bodyH = BodyHeight(g, body, FB(15 * s), mw);
+            // (2026-12-20) two rows, each a code (one line of text to paste in a chat) or a file: yours out, a friend's in
+            float rowH = 54 * s;
+            float mh = Math.Min(H - 40 * s, PromptHeight(bodyH, H) + 2 * rowH), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -2070,20 +2177,22 @@ namespace OpenSmash.Launcher
                 g.Restore(cs);
             }
             float pad = 32 * s;
-            Theme.Label(g, "MOD LIST", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, "Share your installed mods as a list file a friend can install, or install the mods from a list a friend sent you.",
-                FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, 60 * s);
-            float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
-            float wInstall = 210 * s, wShare = 170 * s, wCancel = 120 * s;
-            float xInstall = mx + mw - pad - wInstall;
-            float xShare = xInstall - gap - wShare;
-            float xCancel = xShare - gap - wCancel;
-            Theme.ButtonAnimated(g, "CANCEL", xCancel, by, wCancel, bh, s, false, Hov("share_prompt:cancel", _hover == "share_prompt:cancel"), true, 13 * s, _alpha, press: Press("share_prompt:cancel"));
+            Theme.Label(g, "SHARE MODS", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
+            Theme.DrawWrapped(g, body, FB(15 * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, bodyH + 4 * s);
+            float bh = 40 * s, gap = 12 * s, ry = my + 84 * s + bodyH + 22 * s, colX = mx + pad + 210 * s, wBtn = 160 * s;
+            var rows = new[] { ("YOUR MODS", "share_prompt:copy", "COPY CODE", "share_prompt:share", "SAVE FILE"), ("A FRIEND'S MODS", "share_prompt:paste", "PASTE CODE", "share_prompt:install", "OPEN FILE") };
+            foreach (var (name, codeId, codeText, fileId, fileText) in rows)
+            {
+                Theme.Label(g, name, FM(11 * s), A(Theme.Dim), mx + pad, ry, bh, 11 * s * 0.16f);
+                Theme.ButtonAnimated(g, codeText, colX, ry, wBtn, bh, s, true, Hov(codeId, _hover == codeId), true, 12 * s, _alpha, press: Press(codeId));
+                AddHit(codeId, colX, ry, wBtn, bh);
+                Theme.ButtonAnimated(g, fileText, colX + wBtn + gap, ry, wBtn, bh, s, false, Hov(fileId, _hover == fileId), true, 12 * s, _alpha, press: Press(fileId));
+                AddHit(fileId, colX + wBtn + gap, ry, wBtn, bh);
+                ry += rowH;
+            }
+            float wCancel = 120 * s, xCancel = mx + mw - pad - wCancel, by = my + mh - bh - 26 * s;
+            Theme.ButtonAnimated(g, "CLOSE", xCancel, by, wCancel, bh, s, false, Hov("share_prompt:cancel", _hover == "share_prompt:cancel"), true, 12 * s, _alpha, press: Press("share_prompt:cancel"));
             AddHit("share_prompt:cancel", xCancel, by, wCancel, bh);
-            Theme.ButtonAnimated(g, "SHARE MODS", xShare, by, wShare, bh, s, false, Hov("share_prompt:share", _hover == "share_prompt:share"), true, 13 * s, _alpha, press: Press("share_prompt:share"));
-            AddHit("share_prompt:share", xShare, by, wShare, bh);
-            Theme.ButtonAnimated(g, "INSTALL SHARED MODS", xInstall, by, wInstall, bh, s, true, Hov("share_prompt:install", _hover == "share_prompt:install"), true, 12 * s, _alpha, press: Press("share_prompt:install"));
-            AddHit("share_prompt:install", xInstall, by, wInstall, bh);
             PopFade(g, st);
         }
 
@@ -2093,7 +2202,8 @@ namespace OpenSmash.Launcher
             using (var b = new SolidBrush(Color.FromArgb((int)(200 * e), 5, 5, 5))) g.FillRectangle(b, 0, 0, W, H);
             AddHit("check_prompt:block", 0, 0, W, H);
             var st = PushFade(g, e, 24 * s);
-            float mw = 720 * s, mh = 440 * s, mx = (W - mw) / 2, my = (H - mh) / 2;
+            float mw = 720 * s, bodyH = BodyHeight(g, _checkModsText, FB(13.5f * s), mw);
+            float mh = PromptHeight(bodyH, H), mx = (W - mw) / 2, my = (H - mh) / 2;
             using (var p = Theme.CutCorners(mx, my, mw, mh, 30 * s))
             {
                 using (var b = new SolidBrush(A(Theme.Bg2))) g.FillPath(b, p);
@@ -2105,8 +2215,8 @@ namespace OpenSmash.Launcher
             }
             float pad = 32 * s;
             Theme.Label(g, "CHECK MODS", FD(32 * s), A(Theme.Text), mx + pad, my + 34 * s, 30 * s, 0.32f * s);
-            Theme.DrawWrapped(g, _checkModsText, FB(13.5f * s), A(Theme.Muted), mx + pad, my + 80 * s, mw - pad * 2, mh - 180 * s);
-            float bh = 46 * s, by = my + mh - bh - 24 * s, gap = 12 * s;
+            Theme.DrawWrapped(g, _checkModsText, FB(13.5f * s), A(Theme.Muted), mx + pad, my + 84 * s, mw - pad * 2, mh - 84 * s - 32 * s - 46 * s - 28 * s);
+            float bh = 46 * s, by = my + mh - bh - 28 * s, gap = 12 * s;
             bool hasUpdates = _checkModsUpdates.Count > 0;
             float wClose = 130 * s, wInstall = 190 * s;
             float xClose, xInstall = 0;
@@ -2129,13 +2239,48 @@ namespace OpenSmash.Launcher
             PopFade(g, st);
         }
 
+        // A value wider than its field (a long server address or name) ends in "…" instead of being cut through a letter.
+        // (Same in OpenSmash.Avalonia's DetailsArtwork.cs.)
+        // A row's name in the room left of its control: as it is when it fits (always at 16:9), else smaller, down to 70%,
+        // then on two lines at 70% (split between words where the longer line is shortest), each ending in "…" if it
+        // still does not fit. (Same in OpenSmash.Avalonia's DetailsArtwork.cs.)
+        (string[] Lines, Font Font, float Spacing, float Width) FitName(Graphics g, string name, Font font, float spacing, float room)
+        {
+            float w = Theme.TextWidth(g, name, font, spacing);
+            if (w <= room) return (new[] { name }, font, spacing, w);
+            float k = Math.Max(0.7f, MathF.Floor(room / w * 20) / 20);   // (in 5% steps: a few cached fonts, not one per pixel)
+            Font small = FB(font.Size * k, true); float sp = spacing * k;
+            if ((w = Theme.TextWidth(g, name, small, sp)) <= room) return (new[] { name }, small, sp, w);
+            string shown = UiLocale.Text(name);
+            string[] words = shown.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            string[] lines = { shown };
+            float best = float.MaxValue;
+            for (int i = 1; i < words.Length; i++)
+            {
+                string a = string.Join(' ', words[..i]), b = string.Join(' ', words[i..]);
+                float m = Math.Max(Theme.TextWidth(g, a, small, sp, localize: false), Theme.TextWidth(g, b, small, sp, localize: false));
+                if (m < best) { best = m; lines = new[] { a, b }; }
+            }
+            lines = lines.Select(l => FitValue(g, l, small, sp, room)).ToArray();
+            return (lines, small, sp, lines.Max(l => Theme.TextWidth(g, l, small, sp, localize: false)));
+        }
+
+        string FitValue(Graphics g, string text, Font font, float spacing, float w)
+        {
+            string shown = UiLocale.Text(text);
+            if (Theme.TextWidth(g, shown, font, spacing, localize: false) <= w) return text;   // (as before: Label translates it)
+            int n = shown.Length;
+            while (n > 0 && Theme.TextWidth(g, shown[..n].TrimEnd() + "\u2026", font, spacing, localize: false) > w) n--;
+            return shown[..n].TrimEnd() + "\u2026";
+        }
+
         void PaintVolume(Graphics g, float ctlX, float cy, float ctlW, float ctlH)
         {
             float s = _s;
             int vol = 100;
             int.TryParse(_iniValues.GetValueOrDefault("volume", "100"), out vol);
             vol = Math.Clamp(vol, 0, 100);
-            float pad = 16 * s, labelW = 52 * s;
+            float pad = 8 * s, labelW = 36 * s;
             float trackX = ctlX + pad;
             float trackW = Math.Max(20 * s, ctlW - pad - labelW - 8 * s);
             float trackH = Math.Max(3 * s, 4 * s);
@@ -2145,26 +2290,36 @@ namespace OpenSmash.Launcher
             _volTrackY = cy;
             _volTrackH = ctlH;
             _volTrackValid = true;
-            using (var b = new SolidBrush(A(White(40)))) g.FillRectangle(b, trackX, mid - trackH / 2, trackW, trackH);
+            using (var b = new SolidBrush(A(Theme.Fade(Theme.Text, 0.25f)))) g.FillRectangle(b, trackX, mid - trackH / 2, trackW, trackH);
             using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, trackX, mid - trackH / 2, trackW * vol / 100f, trackH);
             float r = 7 * s, tx = trackX + trackW * vol / 100f;
             using (var b = new SolidBrush(A(Theme.Text))) g.FillEllipse(b, tx - r, mid - r, r * 2, r * 2);
-            Theme.Label(g, vol.ToString(), FM(13 * s), A(Theme.Text), ctlX + ctlW - labelW - 10 * s, cy, ctlH, 13 * s * 0.04f, StringAlignment.Far, labelW);
+            Theme.Label(g, vol.ToString(), FB(15 * s), A(Theme.Text), ctlX + ctlW - labelW, cy, ctlH, 0, StringAlignment.Far, labelW);
         }
 
-        void PaintDropdown(Graphics g, int H, Setting set, int idx, float fx, float fy, float fw, float fh)
+        void PaintDropdown(Graphics g, int W, int H, Setting set, int idx, float fx, float fy, float fw, float fh)
         {
             float s = _s;
             var vals = set.Values;
             const int MaxRows = 8;
             int count = Math.Min(vals.Length, MaxRows);
             string current = _iniValues.GetValueOrDefault(set.Key, vals.Length > 0 ? vals[0] : "");
+            {   // (the list column is capped - PaintSettings - so an open list grows to the left until its longest choice fits)
+                float want = 0;
+                for (int vi = 0; vi < vals.Length; vi++)
+                {
+                    string opt = set.Labels != null && vi < set.Labels.Length ? set.Labels[vi] : vals[vi];
+                    want = Math.Max(want, Theme.TextWidth(g, opt, FB(15 * s)) + 60 * s);
+                }
+                float wide = Math.Min(want, fx + fw - SettingsPageX(Gutter * s, W - 2 * Gutter * s));
+                if (wide > fw) { fx += fw - wide; fw = wide; }
+            }
             if (_ddFirst < 0) _ddFirst = Math.Max(0, Array.IndexOf(vals, current) - MaxRows / 2);
             if (_dropdownHoverIndex >= 0 && _dropdownHoverIndex < _ddFirst) _ddFirst = _dropdownHoverIndex;
             if (_dropdownHoverIndex >= _ddFirst + MaxRows) _ddFirst = _dropdownHoverIndex - MaxRows + 1;
             _ddFirst = Math.Clamp(_ddFirst, 0, Math.Max(0, vals.Length - MaxRows));
 
-            float itemH = 34 * s, listH = count * itemH + 8 * s;
+            float itemH = 36 * s, listH = count * itemH + 8 * s;
             float ly = fy + fh + 6 * s;
             bool up = ly + listH > H - StatusH * s - 8 * s;
             if (up) ly = fy - 6 * s - listH;
@@ -2172,11 +2327,11 @@ namespace OpenSmash.Launcher
 
             var st = g.Save();
             float shown = listH * e;
-            g.SetClip(new RectangleF(fx - 2 * s, up ? ly + listH - shown : ly, fw + 4 * s, shown + 2 * s), CombineMode.Intersect);
-            using (var p = Theme.CutCorner(fx, ly, fw, listH, 14 * s))
+            g.SetClip(new RectangleF(fx - 2 * s, up ? ly + listH - shown : ly - 2 * s, fw + 4 * s, shown + 4 * s), CombineMode.Intersect);
+            using (var p = Theme.RoundRect(fx, ly, fw, listH, 5 * s))
             {
                 using (var b = new SolidBrush(Theme.Bg2)) g.FillPath(b, p);
-                using (var pen = new Pen(White(60), Math.Max(1, s))) g.DrawPath(pen, p);
+                using (var pen = new Pen(Theme.Fade(Theme.Text, 0.35f), Math.Max(1, s))) g.DrawPath(pen, p);
             }
             for (int r = 0; r < count; r++)
             {
@@ -2184,25 +2339,22 @@ namespace OpenSmash.Launcher
                 float iy = ly + 4 * s + r * itemH;
                 bool hot = _dropdownHoverIndex == vi, sel = vals[vi] == current;
                 if (hot)
-                {
-                    using (var b = new SolidBrush(Color.FromArgb(46, Theme.Accent))) g.FillRectangle(b, fx + 1, iy, fw - 2, itemH);
-                    using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, fx + 1, iy, 3 * s, itemH);
-                }
+                    using (var b = new SolidBrush(Theme.Fade(Theme.Text, 0.1f))) g.FillRectangle(b, fx + 4 * s, iy, fw - 8 * s, itemH);
                 string opt = set.Labels != null && vi < set.Labels.Length ? set.Labels[vi] : vals[vi];
                 var optClip = g.Save();
                 g.SetClip(new RectangleF(fx + 14 * s, iy, Math.Max(1, fw - 48 * s), itemH), CombineMode.Intersect);
-                Theme.Label(g, opt.ToUpperInvariant(), FM(13 * s), hot || sel ? Theme.Text : Theme.Muted, fx + 20 * s, iy, itemH, 13 * s * 0.06f);
+                Theme.Label(g, opt, FB(15 * s), hot || sel ? Theme.Text : Theme.Muted, fx + 16 * s, iy, itemH);
                 g.Restore(optClip);
                 if (sel)
-                    using (var b = new SolidBrush(Theme.Accent))
-                        g.FillPolygon(b, new[] { new PointF(fx + fw - 28 * s, iy + itemH / 2 - 4 * s), new PointF(fx + fw - 18 * s, iy + itemH / 2 - 4 * s), new PointF(fx + fw - 21 * s, iy + itemH / 2 + 4 * s), new PointF(fx + fw - 31 * s, iy + itemH / 2 + 4 * s) });
+                    using (var pen = new Pen(Theme.Accent, Math.Max(1.6f, 2 * s)))
+                        g.DrawLines(pen, new[] { new PointF(fx + fw - 28 * s, iy + itemH / 2), new PointF(fx + fw - 23 * s, iy + itemH / 2 + 5 * s), new PointF(fx + fw - 14 * s, iy + itemH / 2 - 5 * s) });
                 AddHit($"set:{idx}:opt:{vi}", fx, iy, fw, itemH);
             }
             if (vals.Length > MaxRows)
             {
                 float trackH = count * itemH, thumbH = trackH * MaxRows / vals.Length;
                 float thumbY = ly + 4 * s + (trackH - thumbH) * _ddFirst / (vals.Length - MaxRows);
-                using var b = new SolidBrush(Theme.Accent);
+                using var b = new SolidBrush(Theme.Fade(Theme.Text, 0.4f));
                 g.FillRectangle(b, fx + fw - 5 * s, thumbY, 2 * s, thumbH);
             }
             g.Restore(st);

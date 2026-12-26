@@ -147,6 +147,22 @@ static void test_player(void) {
     memcpy(before, st[1], DM_STATE);
     dm_player(&only, 1, st[1], 1, NULL);
     CHECK(!memcmp(before, st[1], DM_STATE), "p2=cpu alone changes nothing (as in ssbu-recomp: only with p2's fighter)");
+    /* the rule: said, it is the match's, whatever the screens have; not said, stocks need a stock match */
+    DebugMatch rule;
+    unsigned char on_time[DM_PANEL] = {0}, block[0x4d] = {0};
+    dm_init(&rule);
+    dm_parse(&rule, "stock=3");
+    dm_player(&rule, 0, on_time, 0, NULL);
+    dm_rule(&rule, block);
+    CHECK(on_time[5] == 0 && on_time[0xa] == 0 && block[2] == 0 && block[0x4c] == 0, "stocks without a rule: a match on time stays one");
+    dm_parse(&rule, "rule=stock,seconds=450");
+    dm_player(&rule, 0, on_time, 0, NULL);
+    dm_rule(&rule, block);
+    CHECK(on_time[5] == 1 && on_time[0xa] == 3 && block[2] == 1 && block[0x14] == 1 && block[0x1a] == 0 && block[0x1e] == 1 && block[0x4c] == 3 && fight_get32(block + 0x48) == 27000, "rule=stock");
+    dm_parse(&rule, "rule=time,seconds=0,time=2");
+    dm_player(&rule, 0, on_time, 0, NULL);
+    dm_rule(&rule, block);
+    CHECK(on_time[5] == 0 && block[2] == 0 && block[0x14] == 0 && block[0x1a] == 1 && block[0x1e] == 0 && block[0x4c] == 0 && fight_get32(block + 0x48) == 7200, "rule=time");
     DebugMatch col;   /* c1..c4: a player's costume */
     dm_init(&col);
     dm_parse(&col, "p1=dedede,c1=0,p2=dedede,c2=4,p3=kirby,c3=6");

@@ -35,11 +35,11 @@ static class CommunityChecks
         Check(parsed is {Ranked:120} p&&p.Top.Count==10&&p.Top[0].Rank==1&&p.Top[0].Name=="Me"&&p.Top[9].Rank==10,"leaderboard.json gives the top 10, best first, names cleaned");
         Check(CommunityFeed.Who(parsed!.Value.Top[1])=="Mr. Game & Watch player","an unnamed row shows its main fighter");
         var view=new OpenSmash.Visuals.CommunityView();
-        Check(view.Headline=="ASKING THE LOBBY...","before the first answer the lobby is being asked");
+        Check(!view.Asked,"before the first answer the lobby is being asked");
         view.Apply(status,board,"id2");
-        Check(view.Headline=="ONLINE NOW"&&view.Top.Count==10&&view.Mine?.Rank==2&&view.Ranked==120,"a lobby that answers shows online numbers, the top 10 and the player's row");
+        Check(view.Asked&&view.Up&&view.Top.Count==10&&view.Mine?.Rank==2&&view.Ranked==120,"a lobby that answers shows online numbers, the top 10 and the player's row");
         view.Apply(null,null,"id2");
-        Check(view.Headline=="LOBBY OFFLINE"&&view.Lobby?.Online==12&&view.Top.Count==10,"a lobby that does not answer shows Lobby offline, the last numbers kept");
+        Check(view.Asked&&!view.Up&&view.Lobby?.Online==12&&view.Top.Count==10,"a lobby that does not answer counts as offline, the last numbers kept");
 
         string build=Path.Combine(root,"build");Directory.CreateDirectory(build);
         string? before=Environment.GetEnvironmentVariable("SSBU_DISCORD");
@@ -57,63 +57,81 @@ static class CommunityChecks
         finally{Environment.SetEnvironmentVariable("SSBU_DISCORD",before);}
     }
 
-    // The column on the home page: drawn once the feed starts, with its links hit-testable.
+    // The Play page's line of who is online, and the Profile page: the account and the leaderboards.
     public static void Render(string root,string? screenshotDir)
     {
         var window=new MainWindow([],root,enableBackgroundActions:false);window.Show();
-        var surface=window.Surface;surface.FrozenTime=10;
-        Check(surface.CurrentView=="home","the community column is checked on the home page");var c=surface.Community;
+        var surface=window.Surface;surface.FrozenTime=10;var c=surface.Community;
         c.Enabled=true;c.HasApp=true;
         c.Apply(CommunityFeed.ParseStatus("{\"online\":7,\"open_rooms\":2}"),"{\"ranked\":3,\"players\":[{\"rank\":1,\"id\":\"a\",\"gsp\":9876543,\"fighter\":29,\"name\":\"A very long player name for testing\"},{\"rank\":2,\"id\":\"b\",\"gsp\":123456,\"fighter\":0}]}","");
         var hits=(List<(string Id,System.Drawing.RectangleF R)>)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_hits",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(surface)!;
-        foreach(var (w,h) in new[]{(1440,810),(1280,720),(960,540)})
+        void Frame(string? name)
         {
-            window.Width=w;window.Height=h;surface.InvalidateVisual();
-            using var frame=window.CaptureRenderedFrame();
-            if(screenshotDir!=null)frame!.Save(Path.Combine(screenshotDir,$"community-{w}.png"));
-            // (mastery: the top mastery's full leaderboard link; SSBU Arena has its own COMPETITIVE page)
-            var board=hits.FirstOrDefault(x=>x.Id=="community:board");var signin=hits.FirstOrDefault(x=>x.Id=="community:signin");
-            var play=hits.Where(x=>x.Id.StartsWith("menu:")).MaxBy(x=>x.R.Right);
-            Check(board.Id!=null&&signin.Id!=null&&board.R.Right<=frame!.PixelSize.Width&&(signin.R.Left>play.R.Right||board.R.Bottom<play.R.Top),$"home right column stays clear of the buttons at {w}x{h}");
+            surface.InvalidateVisual();using var frame=window.CaptureRenderedFrame();
+            if(name!=null&&screenshotDir!=null)frame!.Save(Path.Combine(screenshotDir,name+".png"));
         }
-        // OPENSMASH_MASTERY_UI=0: the GSP leaderboard as before; mastery, the account's total on the card
+        System.Drawing.RectangleF Hit(string id)=>hits.LastOrDefault(x=>x.Id==id).R;
+        c.RankedRows=OpenSmash.Core.RankedBoard.Parse("[{\"rank\":1,\"username\":\"Vex\",\"tag\":7,\"rating\":2586.2,\"wins\":9,\"losses\":2,\"tier\":\"Grandmaster\",\"tier_color\":\"#FF5A6A\",\"fighters\":[{\"fighter\":\"Joker\",\"games\":9},{\"fighter\":\"Pyra / Mythra\",\"games\":2}]},{\"rank\":2,\"username\":\"A very long player name\",\"tag\":1234,\"rating\":2411.8,\"wins\":31,\"losses\":12,\"tier\":\"Master\",\"tier_color\":\"#B98CFF\",\"fighters\":[{\"fighter\":\"Fox\",\"games\":40}]}]");
+        c.RankedAsked=true;
+        c.TopMastery=[new OpenSmash.Core.MasteryRow{Id="x",Name="Xia",Points=1200,Veteran=1000}];c.TopMasteryAsked=true;
+        foreach(var (w,h) in new[]{(1440,810),(1280,720),(960,540),(960,1040),(800,1000)})
+        {
+            window.Width=w;window.Height=h;
+            surface.Navigate("play");surface.FrozenTime+=5;Frame($"play-online-{w}x{h}");
+            void Apart(string what,params string[] ids)
+            {
+                var there=hits.Where(x=>x.Id.StartsWith("play:")).ToList();
+                Check(ids.All(id=>there.Any(x=>x.Id==id))&&there.All(a=>a.R.Left>=0&&a.R.Right<=w&&a.R.Bottom<=h&&there.All(b=>a.Id==b.Id||b.Id=="play:back"||a.Id=="play:back"||!a.R.IntersectsWith(b.R))),$"{what}: everything to press is there, in the window and clear of each other at {w}x{h}");
+            }
+            Apart("the Play page's panels","play:open:vanilla","play:open:mods");
+            surface.OpenPlayMenu("mods");surface.FrozenTime+=5;Frame($"play-menu-{w}x{h}");Apart("Modded's menu","play:back","play:mods","play:mods:room");
+            surface.Navigate("profile");surface.FrozenTime+=5;Frame($"profile-out-{w}x{h}");
+            var signin=Hit("community:signin");
+            if(hits.Any(x=>x.Id=="comp:tab:me")){Check(signin.Width>0&&signin.Right<=w,$"a narrow window's Account tab offers sign-in at {w}x{h}");surface.Activate("comp:tab:ranked");Frame($"profile-ranked-{w}x{h}");signin=default;}
+            var board=Hit("community:arena-board");
+            Check(board.Width>0&&signin.Right<board.Left&&board.Bottom<=h&&hits.All(x=>x.R.Right<=w+1),$"signed out, the Profile page shows the leaderboard, clear of the sign-in, at {w}x{h}");
+            surface.Activate("comp:tab:me");
+            surface.SetNews([new OpenSmash.Core.Notice{Id="size-one",Title="Ranked season two starts today",Text="A made-up post with enough words in it to need more than one line in a narrow window.",Button="Open Play",Page="ranked",Url="https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate"},new OpenSmash.Core.Notice{Id="size-two",Title="Version 0.6.0 is out",Text="Second."}]);
+            surface.Navigate("news");surface.FrozenTime+=5;Frame($"news-{w}x{h}");
+            Check(Hit("news:1").Width>0&&hits.All(x=>x.R.Right<=w+1&&x.R.Bottom<=h+1),$"News stays in the window at {w}x{h}");
+            surface.Activate("news:0");surface.FrozenTime+=5;Frame($"news-post-{w}x{h}");
+            Check(Hit("news:open").Width>0&&Hit("nav:back").Width>0&&hits.All(x=>x.R.Right<=w+1&&x.R.Bottom<=h+1),$"an opened post stays in the window at {w}x{h}");surface.SetNews([]);
+            surface.Navigate("mods_home");surface.FrozenTime+=5;Frame($"mods-menu-{w}x{h}");surface.Navigate("mods");surface.FrozenTime+=5;Frame($"mods-{w}x{h}");
+            Check(hits.Where(x=>!x.Id.StartsWith("modscroll")).All(x=>x.R.Right<=w+1),$"the Mods page stays in the window at {w}x{h}");
+        }
+        window.Width=1440;window.Height=810;surface.Navigate("profile");surface.FrozenTime+=5;Frame(null);
+        Check(hits.Count(x=>x.Id.StartsWith("community:region:"))==4&&hits.Any(x=>x.Id=="comp:tab:mastery"),"the Profile page: the ranked board's region filter and the mastery tab");
+        surface.Activate("comp:tab:mastery");Frame("profile-mastery");
+        Check(hits.Any(x=>x.Id=="community:board")&&!hits.Any(x=>x.Id.StartsWith("community:region:")),"the top mastery and its full leaderboard");
+        surface.Activate("comp:tab:ranked");
+        c.RankedRows=new();Frame(null);
+        Check(hits.Any(x=>x.Id=="community:arena-board"),"an empty ranked board: the page still links the full leaderboard");
+        // OPENSMASH_MASTERY_UI=0: the GSP leaderboard in place of the mastery
         string? mastery=Environment.GetEnvironmentVariable("OPENSMASH_MASTERY_UI");
         try
         {
             Environment.SetEnvironmentVariable("OPENSMASH_MASTERY_UI","0");
-            surface.InvalidateVisual();using(window.CaptureRenderedFrame()){}
-            Check(hits.Any(x=>x.Id=="community:board")&&!hits.Any(x=>x.Id=="community:arena"),"OPENSMASH_MASTERY_UI=0 brings the GSP leaderboard back");
+            c.Account=new DiscordToken{Access="x",UserId="1",DisplayName="Player"};c.Records=[new FighterGsp{Fighter=29,Gsp=500000}];
+            surface.Activate("comp:tab:gsp");Frame("profile-gsp");
+            Check(hits.Any(x=>x.Id=="community:board")&&hits.Any(x=>x.Id=="community:signout")&&hits.Any(x=>x.Id=="community:shown"),"OPENSMASH_MASTERY_UI=0 brings the GSP leaderboard back; the account offers the leaderboard choice and sign out");
         }
         finally{Environment.SetEnvironmentVariable("OPENSMASH_MASTERY_UI",mastery);}
-        c.TopMastery=[new OpenSmash.Core.MasteryRow{Id="x",Name="Xia",Points=1200,Veteran=1000}];c.TopMasteryAsked=true;
-        surface.InvalidateVisual();using(var frame=window.CaptureRenderedFrame()){if(screenshotDir!=null)frame!.Save(Path.Combine(screenshotDir,"community-mastery.png"));}
-        Check(hits.Any(x=>x.Id=="community:board")&&!hits.Any(x=>x.Id=="community:arena")&&hits.Any(x=>x.Id=="nav:competitive"),"the top mastery and its full leaderboard on the home, SSBU Arena in the COMPETITIVE menu (no card on the home)");
-        // the COMPETITIVE page: SSBU Arena's ranked top 10 (fighter icons, name#tag, tier, rating), its button, the full leaderboard, the regions
-        c.RankedRows=OpenSmash.Core.RankedBoard.Parse("[{\"rank\":1,\"username\":\"Vex\",\"tag\":7,\"rating\":2586.2,\"wins\":9,\"losses\":2,\"tier\":\"Grandmaster\",\"tier_color\":\"#FF5A6A\",\"fighters\":[{\"fighter\":\"Joker\",\"games\":9},{\"fighter\":\"Pyra / Mythra\",\"games\":2}]}]");
-        c.RankedAsked=true;
-        surface.Navigate("competitive");surface.FrozenTime=10;
-        using(var frame=window.CaptureRenderedFrame()){if(screenshotDir!=null)frame!.Save(Path.Combine(screenshotDir,"competitive.png"));}
-        Check(surface.CurrentView=="competitive"&&hits.Any(x=>x.Id=="community:arena")&&hits.Any(x=>x.Id=="community:arena-board")&&hits.Count(x=>x.Id.StartsWith("community:region:"))==4,"the COMPETITIVE page: SSBU Arena's button, its full leaderboard and the region filter");
-        c.RankedRows=new();
-        surface.InvalidateVisual();using(window.CaptureRenderedFrame()){}
-        Check(hits.Any(x=>x.Id=="community:arena"),"an empty ranked board: the page still offers SSBU Arena");
-        surface.Navigate("home");
-        c.Account=new DiscordToken{Access="x",UserId="1",DisplayName="Player"};c.Open=true;c.Records=[new FighterGsp{Fighter=29,Gsp=500000}];
-        surface.InvalidateVisual();using(var frame=window.CaptureRenderedFrame()){if(screenshotDir!=null)frame!.Save(Path.Combine(screenshotDir,"community-card.png"));}
-        Check(hits.Any(x=>x.Id=="community:signout")&&hits.Any(x=>x.Id=="community:shown"),"the account card offers the leaderboard name choice and sign out");
-        // (an account: its card shows the mastery points, the show/hide choice stays)
-        c.Account=null;c.AccountMode=true;c.Me=new OpenSmash.Core.Profile{Username="Tester"};c.Open=true;c.MasteryAsked=true;
+        // an account: its mastery points, the mastery board of one fighter
+        c.Account=null;c.AccountMode=true;c.Me=new OpenSmash.Core.Profile{Username="Vex",Tag=7};c.MasteryAsked=true;
+        c.RankedRows=OpenSmash.Core.RankedBoard.Parse("[{\"rank\":1,\"username\":\"Vex\",\"tag\":7,\"rating\":2586.2,\"wins\":9,\"losses\":2,\"tier\":\"Grandmaster\",\"tier_color\":\"#FF5A6A\",\"fighters\":[{\"fighter\":\"Joker\",\"games\":9}]}]");
         c.Mastery=OpenSmash.Core.Mastery.Merge([OpenSmash.Core.Mastery.ParseMe("{\"fighters\":[{\"fighter\":\"pzenigame\",\"points\":500,\"veteran\":1000,\"games\":12,\"wins\":7}]}")]);
-        surface.InvalidateVisual();using(var frame=window.CaptureRenderedFrame()){if(screenshotDir!=null)frame!.Save(Path.Combine(screenshotDir,"community-mastery-card.png"));}
-        Check(hits.Any(x=>x.Id=="community:signout")&&hits.Any(x=>x.Id=="community:shown")&&c.Mastery.Total==1500,"the account card with mastery keeps the name choice and sign out");
-        // (the accounts service's answer: its own total, the place on the board, a long fighter name wrapped not cut)
+        surface.Activate("comp:tab:ranked");Frame("profile-account");
+        Check(hits.Any(x=>x.Id=="community:signout")&&hits.Any(x=>x.Id=="community:shown")&&c.Mastery.Total==1500,"the account with mastery keeps the name choice and sign out");
         c.Mastery=OpenSmash.Core.Mastery.ParseServiceMe("[{\"fighter\":\"gamewatch\",\"points\":800,\"veteran\":1000,\"total\":1900,\"games\":9,\"wins\":4}]")!;
         c.Mastery.Rank=OpenSmash.Core.Mastery.ParseServiceRank("[{\"pos\":12,\"id\":\"me\",\"total\":1900,\"total_count\":340,\"main_fighter\":\"gamewatch\"}]");
-        surface.InvalidateVisual();using(var frame=window.CaptureRenderedFrame()){if(screenshotDir!=null)frame!.Save(Path.Combine(screenshotDir,"community-mastery-service-card.png"));}
-        Check(hits.Any(x=>x.Id=="community:signout")&&c.Mastery.FromService&&c.Mastery.Total==1900&&OpenSmash.Core.Mastery.Place(c.Mastery.Rank)=="#12","the account card with the service's mastery and place");
-        c.Open=false;
-        surface.InvalidateVisual();using(var frame=window.CaptureRenderedFrame()){if(screenshotDir!=null)frame!.Save(Path.Combine(screenshotDir,"community-mastery-service-home.png"));}
-        Check(hits.Any(x=>x.Id=="community:me")&&hits.Any(x=>x.Id=="community:board"),"the home with the service's mastery and place");
+        Frame("profile-account-service");
+        Check(hits.Any(x=>x.Id=="community:signout")&&c.Mastery.FromService&&c.Mastery.Total==1900&&OpenSmash.Core.Mastery.Place(c.Mastery.Rank)=="#12","the account with the service's mastery and place");
+        surface.Activate("comp:tab:mastery");surface.Activate("comp:fighter");Frame("profile-fighters");
+        Check(hits.Any(x=>x.Id=="comp:pick:"),"the mastery board's fighter list opens with All fighters first");
+        string? asked=null;void Asked(string id)=>asked=id;surface.ActionRequested+=Asked;
+        string key=OpenSmash.Core.Mastery.FighterKeys[0];surface.Activate("comp:pick:"+key);surface.ActionRequested-=Asked;
+        Check(asked=="community:fighter"&&c.BoardFighter==key&&c.FighterRows==null,"a picked fighter's mastery board is asked for");
         window.Close();
+        foreach(string f in new[]{OpenSmash.Core.Notices.ReadFile,OpenSmash.Core.Notices.SeenFile})File.Delete(Path.Combine(root,"config",f));   // (NewsChecks starts with nothing read)
     }
 }

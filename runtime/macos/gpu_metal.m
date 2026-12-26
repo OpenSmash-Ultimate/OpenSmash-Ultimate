@@ -4583,9 +4583,13 @@ void gfx_present(u64 guest, u32 width, u32 height) {
     if (f4_at == -1) f4_at = getenv("SSBU_F4_AT") ? atof(getenv("SSBU_F4_AT")) : -2;
     if (f4_at >= 0 && rt_now_ns() > (u64)(f4_at * 1e9)) { f4_at = -2; keys |= 8; }
     static int overlay = -1, details;
-    if (overlay < 0) overlay = getenv("SSBU_OVERLAY") ? atoi(getenv("SSBU_OVERLAY")) != 0 : display_overlay();
+    if (overlay < 0) {
+        overlay = getenv("SSBU_OVERLAY") ? atoi(getenv("SSBU_OVERLAY")) != 0 : display_overlay();
+        details = overlay == 2;
+    }
     if (keys & 1) overlay = !overlay;
     if (keys & 2) { details = !details; overlay = 1; }
+    menu_overlay_details(&details);
     int menu_shot = menu_frame(&overlay, (keys & 4) != 0) & MENU_SHOT;   /* the settings menu (gpu_menu.c) */
     if (menu_shot) keys &= ~4;
     if (keys & 4) {   /* F3: the frame as the game drew it (without the overlay) */

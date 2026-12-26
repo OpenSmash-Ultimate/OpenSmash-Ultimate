@@ -14,7 +14,7 @@ namespace OpenSmash.Launcher
     // The PLAY page (0.6.0, the launcher's first page): RANKED · SSBU ARENA as a big panel on the left (LauncherForm.Arena.cs
     // installs, updates and starts it), and three compact cards on the right: VANILLA, MODDED (a launch preset picked from
     // its list: LauncherForm.Presets.cs) and HDR (LauncherForm.Hdr.cs). Each card's PLAY starts exactly what it
-    // says, and "Private room" hosts or joins a room by code with that card's mods. Without SSBU Arena's card
+    // says, and PRIVATE ROOM (an outlined button beside it) hosts or joins a room by code with that card's mods. Without SSBU Arena's card
     // (OPENSMASH_ARENA_CARD=0 or OPENSMASH_MASTERY_UI=0) VANILLA takes the big panel.
     // Keys and the pad (LauncherForm.Pad.cs): the arrows move between every button, link and the preset list on the page
     // (by where they are drawn), Enter presses, Esc closes the list. The last card played is marked (build\launch_mode.txt:
@@ -24,7 +24,6 @@ namespace OpenSmash.Launcher
         string _playFocus = "";   // (keys / pad: the control chosen on the page)
         readonly List<(string Id, RectangleF R)> _playFocusables = new();
         string _lastMode = "mods";   // (the card last played: marked)
-        RectangleF _presetSelRect;
 
         /// <summary>the PLAY page (the brand, the header's PLAY, the game's own news asking for RANKED)</summary>
         void OpenPlayPage()
@@ -36,7 +35,6 @@ namespace OpenSmash.Launcher
 
         void PlayEnter()
         {
-            _presetsOpen = false;
             _playFocus = "";
             PresetsReload();
             if (CompetitiveOn) { _ = ArenaLook(); _ = RankedRefresh(); }   // (the player's own row of the ranked board, when it is in it)
@@ -81,7 +79,6 @@ namespace OpenSmash.Launcher
                 case "play:vanilla:room": PlayVanilla(room: true); return true;
                 case "play:mods": PlayModded(room: false); return true;
                 case "play:mods:room": PlayModded(room: true); return true;
-                case "play:preset": PresetsToggle(); return true;
                 case "play:leaderboard": GoView("competitive"); return true;
                 case "play:hdr:about": OpenUrl(HdrPage); return true;
                 case "hdr:install": case "hdr:retry": case "hdr:update":
@@ -93,7 +90,7 @@ namespace OpenSmash.Launcher
                 case "hdr:room": SetLastMode("hdr"); HdrPrivateRoom(); return true;
                 case "hdr:uninstall": HdrUninstallAsk(); return true;
             }
-            if (ActivatePresetHit(id)) return true;   // (LauncherForm.Presets.cs: the list and the editor)
+            if (ActivatePresetHit(id)) return true;   // (LauncherForm.PresetEditor.cs)
             return false;
         }
 
@@ -121,7 +118,7 @@ namespace OpenSmash.Launcher
         {
             if (Busy) return;
             SetLastMode("mods");
-            string preset = _presetSel;
+            string preset = ModdedPreset();
             async Task<bool> prepare() => await HdrLeaveAsync() && await PresetPrepare(preset);
             if (room) StartHostJoin(withMods: true, prepare: prepare);
             else { _launchMode = "mods"; StartPlay(prepare); }
@@ -147,19 +144,19 @@ namespace OpenSmash.Launcher
                 _playFocusables.Add((h.Id, new RectangleF(h.X, h.Y, h.W, h.H)));
             }
             if (all && _keys && (_playFocus == "" || !have.Contains(_playFocus)))
-                _playFocus = have.Contains("comp:arena") ? "comp:arena" : have.Contains("setup_start") ? "setup_start" : _playFocusables.FirstOrDefault().Id ?? "";
+                _playFocus = have.Contains("comp:tab:0") ? "comp:tab:0" : have.Contains("comp:region:0") ? "comp:region:0" : have.Contains("setup_start") ? "setup_start" : _playFocusables.FirstOrDefault().Id ?? "";
         }
 
         /// <summary>PROFILE: the arrows over every control, Enter, Esc back</summary>
         bool ProfileKey(KeyEventArgs e)
         {
+            if (_view == "competitive" && _fighterPickOpen) return FighterPickKey(e);   // (LauncherForm.Competitive.cs: the open fighter list)
             if (e.KeyCode is Keys.Escape or Keys.Back) { GoBack(); return true; }
             return PlayKey(e);
         }
 
         bool PlayKey(KeyEventArgs e)
         {
-            if (_presetsOpen) return PresetsKey(e);
             if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
             {
                 if (_playFocusables.Count == 0) return true;
@@ -214,7 +211,7 @@ namespace OpenSmash.Launcher
         void AddFocus(string id, float x, float y, float w, float h) => _playFocusables.Add((id, new RectangleF(x, y, w, h)));
 
         /// <summary>a control lit: under the mouse, or chosen with the keys / pad</summary>
-        bool PlayHot(string id) => _hover == id || (_keys && !_presetsOpen && _playFocus == id);
+        bool PlayHot(string id) => _hover == id || (_keys && _playFocus == id);
 
         // ---- the page --------------------------------------------------------------------------------------------------
 
@@ -238,7 +235,6 @@ namespace OpenSmash.Launcher
                 string d = PlayDefaultFocus();
                 _playFocus = _playFocusables.Any(f => f.Id == d) ? d : _playFocusables[0].Id;
             }
-            if (_presetsOpen) PaintPresetList(g, W, H);   // (LauncherForm.Presets.cs: over the cards)
         }
 
         // ONLINE NOW · EU · 12 PLAYERS · 3 OPEN ROOMS, above the panels: what the PROFILE page's column shows (the home
@@ -324,6 +320,17 @@ namespace OpenSmash.Launcher
             if (on) { AddHit(id, x, y, w, h); AddFocus(id, x, y, w, h); }
         }
 
+        /// <summary>(2026-12-20) a card's PRIVATE ROOM: an outlined button left of its PLAY, a little smaller, so PLAY stays the
+        /// main one; right: where it ends. Returns where it starts (right when there is no room for it).</summary>
+        float RoomButton(Graphics g, string id, float right, float left, float goY, float goH, bool live)
+        {
+            float s = _s, px = 11 * s, h = goH * 0.8f;
+            float w = ButtonWidth(g, "PRIVATE ROOM", px, 0);
+            if (right - w < left) return right;
+            PaintButton(g, id, "PRIVATE ROOM", right - w, goY + (goH - h) / 2, w, h, false, live, px);
+            return right - w;
+        }
+
         void PaintFocusRing(Graphics g, float x, float y, float w, float h, float cut, float hv)
         {
             float s = _s, e = Theme.Ease(hv), o = 4 * s;
@@ -354,7 +361,7 @@ namespace OpenSmash.Launcher
             float pad = 40 * s, ix = x + pad, iw = w - 2 * pad, right = x + w - pad;
 
             // the top row: badge, version; the folder / free space small at the right
-            float bw = Badge(g, "RANKED  ·  SSBU ARENA", ix, y + 32 * s, Theme.Accent, Color.White);
+            float bw = Badge(g, "SSBU ARENA", ix, y + 32 * s, Theme.Accent, Color.White);
             string ver = a.Version != null ? "v" + a.Version : "";
             if (a.Kind == ArenaStateKind.UpdateAvailable && a.LatestVersion != null) ver = (a.Version != null ? a.Version + "  →  " : "") + a.LatestVersion;
             float verEnd = ix + bw;
@@ -421,7 +428,7 @@ namespace OpenSmash.Launcher
             {
                 float lx = bx + 8 * s, lh = 24 * s, ly = actY + (actH - lh) / 2;
                 lx += PaintLink(g, "play:leaderboard", "Leaderboard", lx, ly, lh) + 22 * s;
-                if (ArenaTabOn && a.Installed) PaintLink(g, "arena:settings", "Arena settings", lx, ly, lh);
+                if (ArenaTabOn && a.Installed) PaintLink(g, "arena:settings", "Arena settings", lx, ly, lh);   // (SSBU Arena's own settings window)
             }
 
             // what the state says; the progress; the player's tier, rating and place when the board has them
@@ -441,7 +448,7 @@ namespace OpenSmash.Launcher
                 float ih = 56 * s;
                 if (textBottom - ih - textTop > 70 * s)
                 {
-                    var cells = new List<(string Label, string Value, Color Color)> { ("MODE", "1V1 RANKED", Theme.Text) };
+                    var cells = new List<(string Label, string Value, Color Color)>();   // (no MODE cell: the title says RANKED 1V1)
                     if (_regionLabel != "") cells.Add(("SERVER", _regionMs >= 0 ? _regionLabel + "  ·  " + _regionMs.ToString(CultureInfo.InvariantCulture) + " MS" : _regionLabel, Theme.Text));
                     cells.Add(("SSBU ARENA", a.Version != null ? "v" + a.Version : "NOT INSTALLED", a.Version != null ? Theme.Text : Theme.Muted));
                     PaintCells(g, cells, ix, textBottom - ih, iw, ih, 20 * s);
@@ -523,7 +530,6 @@ namespace OpenSmash.Launcher
             var st = PushReveal(g, 0);
             PaintHeroPanel(g, x, y, w, h, _lastMode == "vanilla");
             float pad = 40 * s, ix = x + pad, iw = w - 2 * pad;
-            Badge(g, "VANILLA", ix, y + 32 * s, Color.Empty, Theme.Text, outline: true);
             float px = Math.Min(92 * s, h * 0.17f);
             while (px > 30 * s && Theme.TextWidth(g, "VANILLA", FD(px), 0.3f * s) > iw) px -= 2 * s;
             var tpath = TextPath("VANILLA", px);
@@ -532,14 +538,14 @@ namespace OpenSmash.Launcher
             g.TranslateTransform(ix, y + 66 * s - tb.Top);
             using (var b = new SolidBrush(A(Theme.Text))) g.FillPath(b, tpath);
             g.Restore(ts);
-            ArenaTextBlock(g, new[] { ("The game as it is: your mods stay off. Quickplay online and mastery points count here.", A(Theme.Mix(Theme.Muted, Theme.Text, 0.35f))) },
+            ArenaTextBlock(g, new[] { ("The game as it is. Quickplay and mastery points count here.", A(Theme.Mix(Theme.Muted, Theme.Text, 0.35f))) },
                 ix, y + 66 * s + tb.Height + 20 * s, Math.Min(iw, 520 * s), 80 * s, 15 * s);
             float actH = 58 * s, actY = y + h - 34 * s - actH;
             bool on = _built && !Busy;
             float bw = ButtonWidth(g, "PLAY", 17 * s, 230 * s);
             PaintButton(g, "play:vanilla", "PLAY", ix, actY, bw, actH, true, on, 17 * s);
-            float lh = 24 * s;
-            if (on) PaintLink(g, "play:vanilla:room", "Private room", ix + bw + 22 * s, actY + (actH - lh) / 2, lh);
+            float rh = actH * 0.72f, rpx = 13 * s;
+            PaintButton(g, "play:vanilla:room", "PRIVATE ROOM", ix + bw + 16 * s, actY + (actH - rh) / 2, ButtonWidth(g, "PRIVATE ROOM", rpx, 150 * s), rh, false, on, rpx);
             PopFade(g, st);
         }
 
@@ -573,48 +579,23 @@ namespace OpenSmash.Launcher
             {
                 case "vanilla":
                 {
-                    Badge(g, "VANILLA", ix, y + 16 * s, Color.Empty, Theme.Text, outline: true);
-                    CardTitle(g, "VANILLA", ix, y + 44 * s, iw);
-                    Theme.DrawWrapped(g, "The game as it is. Quickplay, mastery.", FB(12.5f * s), A(Theme.Muted), ix, y + 82 * s, iw, Math.Max(16 * s, goY - y - 86 * s));
+                    CardTitle(g, "VANILLA", ix, y + 18 * s, iw);
+                    CardLine(g, "OpenSmash without mods", ix, y + 64 * s);
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
                     PaintButton(g, "play:vanilla", "PLAY", x + w - pad - bw, goY, bw, goH, true, live, bpx);
-                    if (live) PaintLink(g, "play:vanilla:room", "Private room", ix, goY + (goH - 22 * s) / 2, 22 * s);
+                    RoomButton(g, "play:vanilla:room", x + w - pad - bw - 10 * s, ix, goY, goH, live);
                     break;
                 }
                 case "mods":
                 {
-                    Badge(g, "MODS", ix, y + 16 * s, Theme.Accent, Color.White);
-                    CardTitle(g, "MODDED", ix, y + 44 * s, iw);
-                    // the preset's box: its name, how many mods, the arrow; opens the list
-                    float selY = y + 78 * s, selH = Math.Min(34 * s, goY - selY - 8 * s);
-                    if (selH > 18 * s)
-                    {
-                        const string sid = "play:preset";
-                        float hv = Hov(sid, PlayHot(sid) || _presetsOpen);
-                        _presetSelRect = new RectangleF(ix, selY, iw, selH);
-                        using (var b = new SolidBrush(A(Theme.Bg))) g.FillRectangle(b, _presetSelRect);
-                        using (var pen = new Pen(A(Theme.Mix(Theme.Mix(Theme.Bg2, Theme.Text, 0.4f), Theme.Accent, hv)), Math.Max(1, (1 + 1.5f * hv) * s))) g.DrawRectangle(pen, ix, selY, iw, selH);
-                        var (name, count, _, missing) = PresetSummary(_presetSel);
-                        string countText = missing > 0 ? UiLocale.Format("{0} MISSING", missing) : UiLocale.Format(count == 1 ? "{0} MOD" : "{0} MODS", count);
-                        var cf = FM(10 * s);
-                        float cw = Theme.TextWidth(g, "  ·  " + countText, cf, 1.2f * s, localize: false);
-                        float nameW = iw - 20 * s - 22 * s - cw;
-                        float npx = 12.5f * s;
-                        while (npx > 10 * s && Theme.TextWidth(g, name, FB(npx, true), 0, localize: false) > nameW) npx -= 0.5f * s;
-                        float nw = Math.Min(nameW, Theme.TextWidth(g, name, FB(npx, true), 0, localize: false));
-                        Theme.DrawText(g, name, FB(npx, true), A(Theme.Text), ix + 10 * s, selY, nameW, selH, localize: false);
-                        Theme.Label(g, "  ·  " + countText, cf, A(missing > 0 ? Theme.Warn : Theme.Muted), ix + 10 * s + nw, selY, selH, 1.2f * s);
-                        float ax = ix + iw - 18 * s, ay = selY + selH / 2;
-                        using (var b = new SolidBrush(A(Theme.Mix(Theme.Muted, Theme.Text, hv))))
-                            g.FillPolygon(b, _presetsOpen
-                                ? new[] { new PointF(ax - 5 * s, ay + 3 * s), new PointF(ax + 5 * s, ay + 3 * s), new PointF(ax, ay - 3 * s) }
-                                : new[] { new PointF(ax - 5 * s, ay - 3 * s), new PointF(ax + 5 * s, ay - 3 * s), new PointF(ax, ay + 3 * s) });
-                        AddHit(sid, ix, selY, iw, selH);
-                        AddFocus(sid, ix, selY, iw, selH);
-                    }
+                    CardTitle(g, "MODDED", ix, y + 18 * s, iw);
+                    // (2026-12-20) a line in place of the preset list: the default preset's name when one is set
+                    string preset = ModdedPreset();
+                    CardLine(g, preset == LaunchPresets.AllId ? UiLocale.Text("OpenSmash with mods enabled")
+                        : UiLocale.Format("OpenSmash with preset \"{0}\"", PresetSummary(preset).Item1), ix, y + 64 * s);
                     float bw = ButtonWidth(g, "PLAY", bpx, 110 * s);
                     PaintButton(g, "play:mods", "PLAY", x + w - pad - bw, goY, bw, goH, true, live, bpx);
-                    if (live) PaintLink(g, "play:mods:room", "Private room", ix, goY + (goH - 22 * s) / 2, 22 * s);
+                    RoomButton(g, "play:mods:room", x + w - pad - bw - 10 * s, ix, goY, goH, live);
                     break;
                 }
                 case "hdr":
@@ -624,34 +605,47 @@ namespace OpenSmash.Launcher
             PopFade(g, st);
         }
 
-        void CardTitle(Graphics g, string title, float x, float y, float w)
+        // a card's line under its name (VANILLA, MODDED, HDR)
+        void CardLine(Graphics g, string text, float x, float y) =>
+            Theme.Label(g, text, FM(11 * _s), A(Theme.Muted), x, y, 18 * _s, 11 * _s * 0.08f);
+
+        // the card's name with a short accent bar under it; returns the name's width
+        float CardTitle(Graphics g, string title, float x, float y, float w)
         {
             float px = 32 * _s;
             while (px > 20 * _s && Theme.TextWidth(g, title, FD(px), 0.3f * _s) > w) px -= 1 * _s;
             Theme.Label(g, title, FD(px), A(Theme.Text), x, y, 30 * _s, 0.3f * _s);
+            using (var b = new SolidBrush(A(Theme.Accent))) g.FillRectangle(b, x, y + 34 * _s, 28 * _s, 3 * _s);
+            return Theme.TextWidth(g, title, FD(px), 0.3f * _s);
         }
 
-        // HDR: Not installed (INSTALL · size), Installing (percent, Cancel), Ready (PLAY HDR, Private room, Uninstall), Update
+        // HDR: Not installed (INSTALL · size), Installing (percent, Cancel), Ready (PLAY HDR, PRIVATE ROOM, Uninstall), Update
         // (UPDATE & PLAY, Play without updating), Error (the reason, Retry). All from HdrStatus() (feat/060-hdr's).
         void PaintHdrCard(Graphics g, float x, float y, float w, float h, float ix, float iw, float goY, float goH, float bpx)
         {
             float s = _s, pad = 20 * s;
             var hdr = HdrStatus();
             bool live = _built && !Busy;
-            float bw0 = Badge(g, "HEWDRAW REMIX", ix, y + 16 * s, Color.Empty, Theme.Text, outline: true);
-            string? shownVer = hdr.Phase is HdrPhase.Ready or HdrPhase.UpdateAvailable ? HdrShownVersion(hdr.InstalledVersion) : null;   // (as the game's title)
+            string? shownVer = hdr.Phase is HdrPhase.Ready or HdrPhase.UpdateAvailable ? HdrFiles.ShownVersion(hdr.InstalledVersion) : null;   // (as the game's title)
             string ver = shownVer != null ? "v" + shownVer.TrimStart('v', 'V') : "";
-            if (ver != "") Theme.Label(g, ver, FM(11 * s, true), A(Theme.Muted), ix + bw0 + 10 * s, y + 16 * s, 20 * s, 11 * s * 0.08f);
-            CardTitle(g, "HDR", ix, y + 44 * s, iw);
+            float titleW = CardTitle(g, "HDR", ix, y + 18 * s, iw);
+            // (2026-12-20) the full name and the version under the title, while nothing else is written there
+            if (hdr.Phase is HdrPhase.NotInstalled or HdrPhase.Ready)
+            {
+                string v = ver != "" ? ver : hdr.PinnedVersion is { Length: > 0 } pv ? "v" + pv.TrimStart('v', 'V') : "";
+                string sub = v != "" ? "HewDraw Remix  ·  " + v : "HewDraw Remix";
+                CardLine(g, sub, ix, y + 64 * s);
+            }
+            else if (ver != "") Theme.Label(g, ver, FM(11 * s, true), A(Theme.Muted), ix + titleW + 10 * s, y + 24 * s, 20 * s, 11 * s * 0.08f);
             string size = hdr.DownloadBytes > 0 ? FormatSize(hdr.DownloadBytes) : "";
-            float textY = y + 80 * s, textH = Math.Max(16 * s, goY - textY - 6 * s);
+            float textY = y + 64 * s, textH = Math.Max(16 * s, goY - textY - 6 * s);
             var tf = FB(12.5f * s);
             float lh = 22 * s, ly = goY + (goH - lh) / 2;
             switch (hdr.Phase)
             {
                 case HdrPhase.NotInstalled:
                 {
-                    Theme.DrawWrapped(g, size != "" ? UiLocale.Format("Not installed ({0}). Online in private rooms.", size) : UiLocale.Text("Not installed. Online in private rooms."), tf, A(Theme.Muted), ix, textY, iw, textH);
+                    // (2026-12-20: no line about HDR here; INSTALL shows the size and "What is HDR?" says the rest)
                     string label = size != "" ? UiLocale.Format("INSTALL  ·  {0}", size) : "INSTALL";
                     float bw = ButtonWidth(g, label, bpx, 110 * s);
                     PaintButton(g, "hdr:install", label, x + w - pad - bw, goY, bw, goH, false, live, bpx);
@@ -671,17 +665,14 @@ namespace OpenSmash.Launcher
                 }
                 case HdrPhase.Ready:
                 {
-                    Theme.DrawWrapped(g, "HewDraw Remix, ready. Online in private rooms with HDR players.", tf, A(Theme.Muted), ix, textY, iw, Math.Max(16 * s, textH - 20 * s));
+                    // (2026-12-20: no description line, only the queue below)
                     // (Quickplay's queue: HDR's own lobby code in HDR mode - tools/hdr_queue.py, OpenSmash.Core.HdrQueue)
                     if (textH >= 36 * s) Theme.Label(g, HdrQueueLine(), FB(11.5f * s, true), A(Theme.Text), ix, textY + textH - 18 * s, 18 * s);
                     float bw = ButtonWidth(g, "PLAY HDR", bpx, 110 * s);
                     PaintButton(g, "hdr:play", "PLAY HDR", x + w - pad - bw, goY, bw, goH, true, live, bpx);
-                    if (live)
-                    {
-                        float lx = ix + PaintLink(g, "hdr:room", "Private room", ix, ly, lh) + 16 * s;
-                        if (lx + Theme.TextWidth(g, UiLocale.Text("Uninstall") + "  →", FB(12.5f * s, true), 0.4f * s, localize: false) < x + w - pad - bw - 8 * s)
-                            PaintLink(g, "hdr:uninstall", "Uninstall", lx, ly, lh);
-                    }
+                    float rl = RoomButton(g, "hdr:room", x + w - pad - bw - 10 * s, ix, goY, goH, live);
+                    if (live && ix + Theme.TextWidth(g, UiLocale.Text("Uninstall") + "  →", FB(12.5f * s, true), 0.4f * s, localize: false) < rl - 8 * s)
+                        PaintLink(g, "hdr:uninstall", "Uninstall", ix, ly, lh);
                     break;
                 }
                 case HdrPhase.UpdateAvailable:

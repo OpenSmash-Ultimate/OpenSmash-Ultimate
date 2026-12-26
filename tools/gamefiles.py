@@ -369,10 +369,10 @@ def folder_problem(result, program, app=APP_ID):
                 "unpacking cut short, or one part of a split archive). Get the whole file again.")
     if ours and not any(c["type"] == "program" for c in ours):
         what = "DLC" if all(c["kind"] == "dlc" for c in ours) else "files"
-        return " ".join([f"there are the game's {what} here, but not the game itself (its .nsp or .xci).",
+        return " ".join([f"this folder has the game's {what}, but not the game itself (its .nsp or .xci).",
                          hint or "Put the game's .nsp or .xci and its 13.0.5 update in this folder."])
     if program and program.get("romfs") == "patch" and not base_program(contents, program):
-        return " ".join(["there is the game's update here, but not the game itself (its .nsp or .xci, or its "
+        return " ".join(["this folder has the game's update, but not the game itself (its .nsp or .xci, or its "
                          "program .nca): OpenSmash needs both in one folder.",
                          hint or "Copy the game's .nsp or .xci into this folder."])
     return None

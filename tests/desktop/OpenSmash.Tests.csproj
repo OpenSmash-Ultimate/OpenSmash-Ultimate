@@ -8,6 +8,10 @@
   <ItemGroup>
     <ProjectReference Include="../../OpenSmash.Avalonia/OpenSmash.csproj" />
     <PackageReference Include="Avalonia.Headless" Version="12.1.6" />
+    <!-- (the screen as a picture in RealWindowChecks.cs on Windows; the launcher itself draws with Skia alone) -->
+    <PackageReference Include="System.Drawing.Common" Version="9.0.0" />
+    <Compile Include="../core/ReplaySample.cs" />
+    <Compile Include="../core/ModelSample.cs" />
     <Content Include="References/*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

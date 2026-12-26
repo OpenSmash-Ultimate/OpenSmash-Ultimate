@@ -79,6 +79,8 @@ int input_seq_on(void);
  * stream is opened (hle_movie_skip.c), "module:<name>" when the game has loaded that module
  * (host.c: the name its "[ro] loaded" line gives). */
 void input_seq_mark(const char *what);
+/* Any thread: the sequence stands at @<what>, which nothing has raised yet. */
+int input_seq_waits(const char *what);
 /* The hook the sequence asks at each of player 1's polls for the ticks to move on by (seq_poll);
  * NULL, the default, is 1 a poll. */
 void input_seq_set_steps(SeqStepsFn *steps_per_poll);

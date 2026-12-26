@@ -47,6 +47,29 @@ static class Program
         return (l, "http://127.0.0.1:" + ((IPEndPoint)l.LocalEndpoint).Port);
     }
 
+    // an expired session asked for by several at once (Play's ticket, the Profile page's boards): each refresh token is used once
+    static async Task OneRenewal()
+    {
+        string root = Directory.CreateTempSubdirectory("opensmash-renewal-").FullName;
+        int renewals = 0;
+        var (listener, at) = Serve(path =>
+        {
+            if (!path.StartsWith("/auth/v1/token")) return (200, null, "[{\"username\":\"Tester\",\"tag\":1}]");
+            int n = Interlocked.Increment(ref renewals); Thread.Sleep(150);
+            // (the first answer, the start's, is already over: expires_in less the minute kept back)
+            return (200, null, "{\"access_token\":\"a" + n + "\",\"refresh_token\":\"r" + n + "\",\"expires_in\":" + (n == 1 ? 0 : 3600) + ",\"user\":{\"id\":\"u\"}}");
+        });
+        try
+        {
+            var account = new Account(root, new AccountService { Url = at, Key = "k" });
+            typeof(Account).GetMethod("SaveRefresh", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(account, new object[] { "r0" });
+            Check(await account.ResumeAsync(), "a kept session is taken up again");
+            string[] got = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(account.AccessTokenAsync)));
+            Check(renewals == 2 && got.All(a => a == "a2"), "an expired session is renewed once for all who ask at the same time (" + (renewals - 1) + ")");
+        }
+        finally { listener.Stop(); Directory.Delete(root, true); }
+    }
+
     static async Task GitHubFallbackChecks(byte[] exe)
     {
         string commit = new string('c', 40), repo = Releases.Repo;
@@ -101,6 +124,22 @@ static class Program
     static void Check(bool ok, string what)
     {
         if (ok) passed++; else { failed++; Console.WriteLine("FAIL " + what); }
+    }
+
+    // ---- why the game is built again, read back from tools/skyline.py's words (BuildReason.cs)
+    static void BuildReasonChecks()
+    {
+        string commit = "build/ssbu.exe is commit aaaaaaaaaa, the sources are at bbbbbbbbbb";
+        Check(BuildReason.ChangedFile("runtime/host.c changed since the game was built") == "runtime/host.c", "build reason: a changed file");
+        Check(BuildReason.ChangedFile("runtime/host.c is newer than it") == "runtime/host.c", "build reason: by date");
+        Check(BuildReason.ChangedFile("tools/recomp.py is newer than the game") == "tools/recomp.py", "build reason: by date, the link");
+        Check(BuildReason.ChangedFile(commit + " (tools/cc.py changed)") == "tools/cc.py", "build reason: by commit");
+        Check(BuildReason.ChangedFile(commit) == "" && BuildReason.ChangedFile(null) == "", "build reason: no file named");
+        Check(BuildReason.ChangedFile("dump/skyline/patches.txt is newer than the game") == "", "build reason: a mod's patch is not the game's code");
+        Check(BuildReason.OfUpdate("a\r\nthe game needs a build: runtime/host.c changed since the game was built\r\nb") == "runtime/host.c changed since the game was built",
+              "build reason: what an update built for");
+        Check(BuildReason.OfUpdate("    nothing that goes into the game changed: no build") == "", "build reason: an update that built nothing");
+        Check(BuildReason.OfUpdate("something else") == null && BuildReason.OfUpdate(null) == null, "build reason: not said");
     }
 
     // ---- the commit the build says it was built from (BuildCommit.cs, tools/build_commit.py), on a made-up build
@@ -458,8 +497,14 @@ static class Program
     static async Task<int> Main(string[] args)
     {
         if (ArenaChecks.Fake(args) is int fakeArena) return fakeArena;   // (this program standing in for SSBU-Arena.exe: ArenaChecks.cs)
+        if (args.Length == 3 && args[0] == "--replay-script") { var match = OpenSmash.Core.Arena.ReplayFile.Read(args[1]); OpenSmash.Core.Arena.ReplayScript.Write(match, args[2]); Console.WriteLine(OpenSmash.Core.Arena.ReplayScript.Match(match) ?? "no names for its fighters or its stage"); return 0; }   // (a recorded match for SSBU_REPLAY)
+        if (args.Length == 2 && args[0] == "--replay") { ReplayChecks.Small(args[1]); return 0; }   // (writes the match arena/replay5.ssbv is made from)
         await SetupReportChecks.Run(Check);   // (v0.5.5: SetupReportChecks.cs)
         await ArenaChecks.Run(Check);   // (SSBU Arena for the Ranked card: ArenaChecks.cs)
+        ReplayChecks.Run(Check);   // (the matches SSBU Arena recorded: ReplayChecks.cs)
+        ModelChecks.Run(Check);   // (their models: ModelChecks.cs)
+        LaunchPresetChecks.Run(Check);   // (the player's own mods around a preset: LaunchPresetChecks.cs)
+        StoppedModJobChecks.Run(Check);   // ("Close anyway" while a mod installs: StoppedModJobChecks.cs)
         // ---- versions
         Check(SemVer.Parse("0.5.0") > SemVer.Parse("0.5.0-rc.2"), "release newer than its rc");
         Check(SemVer.Parse("0.5.0-rc.10") > SemVer.Parse("0.5.0-rc.2"), "numeric pre-release parts");
@@ -471,7 +516,7 @@ static class Program
         {   // the versions the launchers and the game's Esc menu show (VersionInfo)
             string vr = Path.Combine(Path.GetTempPath(), "os-core-version-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(vr, "tools"));
-            Check(VersionInfo.Line(vr) == "LAUNCHER 0.5.0-test   ·   RECOMP ?   ·   GAME ?", "versions unknown: " + VersionInfo.Line(vr));
+            Check(VersionInfo.Line(vr) == "LAUNCHER 0.5.0-test", "versions unknown: left out: " + VersionInfo.Line(vr));
             File.WriteAllText(Path.Combine(vr, "tools", "source_version.txt"), "$Format:%H %cs$\n");
             Directory.CreateDirectory(Path.Combine(vr, ".git", "refs", "heads"));
             File.WriteAllText(Path.Combine(vr, ".git", "HEAD"), "ref: refs/heads/main\n");
@@ -579,6 +624,7 @@ static class Program
         Check(Account.Callback.Parse("GET /callback?state=abc&code=xyz HTTP/1.1", "abc").Code == null, "a code needs the path state");
         Check(Account.Callback.Parse("GET /favicon.ico HTTP/1.1", "abc").Code == null, "stray request ignored");
         Check(Account.Callback.Parse("GET /callback/abc?error=access_denied&error_description=The+user+said+no HTTP/1.1", "abc").Error == "The user said no", "error shown");
+        await OneRenewal();
         var svc = AccountService.Load(null);
         Check(svc.Configured, "the repository's build has the accounts service (every launcher built from source can sign in)");
         // the sign-in page: OpenSmash's accounts site by default, whose /launcher page answers /callback?state=..&refresh_token=..
@@ -833,6 +879,8 @@ static class Program
                   "ranked board: rows read (no name skipped, 3 fighters at most, colours checked, numeric ratings)");
             Check(RankedBoard.Parse("{\"message\":\"x\"}") == null && RankedBoard.Parse("[]")?.Count == 0, "ranked board: an error is no answer, an empty board is one");
             Check(await RankedBoard.TopAsync(null, null) == null, "ranked board: no accounts service, no answer");
+            Check(RankedBoard.Player(rb, "vex", 7) == rb[0] && RankedBoard.Player(rb, "Vex", 8) == null && RankedBoard.Player(rb, "Ann", 0) == null && RankedBoard.Player(null, "Vex", 7) == null
+                  && await RankedBoard.PlayerAsync(null, "Vex", 7) == null, "ranked board: a player's own row by name and number, once placed");
         }
         // ---- the fighter icons kept on disk (Fighters.Icon): a made-up PNG from a fake address, the requests counted
         {
@@ -918,7 +966,8 @@ static class Program
             Check(v["code"] == "", "online: hosting does not take the private code as its room name");
             Check(OnlineSettings.Shown("region", "auto") && OnlineSettings.Shown("region", "private") && !OnlineSettings.Shown("region", "auto", true) && !OnlineSettings.Shown("region", "custom")
                   && !OnlineSettings.Shown("code", "auto") && OnlineSettings.Shown("code", "private") && !OnlineSettings.Shown("direct", "auto") && !OnlineSettings.Shown("direct", "private")
-                  && OnlineSettings.Shown("direct", "lan") && OnlineSettings.Shown("server", "custom") && !OnlineSettings.Shown("name", "offline"), "online: the rows each choice shows");
+                  && OnlineSettings.Shown("direct", "lan") && OnlineSettings.Shown("server", "custom") && !OnlineSettings.Shown("name", "offline")
+                  && !OnlineSettings.Shown("net_ping", "offline") && !OnlineSettings.Shown("online_delay", "offline") && OnlineSettings.Shown("online_delay", "lan"), "online: the rows each choice shows");
             Check(OnlineSettings.Missing("private", "", "") == "code" && OnlineSettings.Missing("custom", "", "") == "server" && OnlineSettings.Missing("custom", "", "host") == "server"
                   && OnlineSettings.Missing("custom", "", "my.host:39420") == null && OnlineSettings.Missing("auto", "", "") == null, "online: what a choice still needs");
             string reg = Path.Combine(Path.GetTempPath(), "os-core-online-" + Guid.NewGuid().ToString("N"));
@@ -1200,8 +1249,10 @@ static class Program
         InstallGuardChecks();
         FileChecks();
         BuildCommitChecks();
+        BuildReasonChecks();
         CompleteSaveChecks.Run(Check);   // (0.6.0: the complete save, CompleteSaveChecks.cs)
         HdrQueueChecks.Run(Check);   // (0.6.0: the HDR card's Quickplay line, HdrQueueChecks.cs)
+        IniFileChecks.Run(Check);   // (the settings files' writer both launchers share, IniFileChecks.cs)
 
         // (OPENSMASH_RESUME_AFTER_SWAP) a launcher started by the one it replaced in the middle of an Update goes on with it,
         // the boot prompt on or off (stale_game 75F96337: "Don't show this again" left the sources at the old release)
@@ -1217,6 +1268,11 @@ static class Program
         // ---- Host / Join: a code copied out of a chat (made-up letters, no one's address)
         Check(PrivatePlay.CleanCode(" abcde-\r\n\x00A0fgh\x200Bjk") == "ABCDE-FGHJK", "room code: spaces, line breaks and invisible characters dropped");
         Check(PrivatePlay.CleanCode(null) == "", "room code: nothing pasted");
+        Check(PrivatePlay.FindCode("join me: 3z000-03f43, hurry") == "3Z000-03F43" && PrivatePlay.FindCode("3Z000\u201303F43") == "3Z000-03F43", "room code: found in a chat message, a long dash too");
+        Check(PrivatePlay.FindCode(" 3z00003f43\n") == "3Z000-03F43" && PrivatePlay.FindCode("3Z000 03F\u200B43") == "3Z000-03F43", "room code: without its dash, or with a space for it");
+        Check(PrivatePlay.FindCode("offer 12345 it") == null && PrivatePlay.FindCode("ZZZZZ-ZZZZZ") == null && PrivatePlay.FindCode(null) == null, "room code: two words, a code of no address and nothing are none");
+        Check(ModListCode.Find("my mods: OSMODS1:eJyr_-x\u200BYZ\nthanks") == "OSMODS1:eJyr_-xYZ", "mod list code: found in a chat line, invisible characters dropped, ends at the line end");
+        Check(ModListCode.Find("hello") == null && ModListCode.Find(null) == null && ModListCode.Find("OSMODS1: x") == null, "mod list code: none in the text");
 
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;

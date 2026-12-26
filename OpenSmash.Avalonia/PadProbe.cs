@@ -14,6 +14,21 @@ namespace OpenSmash.Launcher
         string Problem { get; }                 // why no pad can be read ("" when they can)
         IReadOnlyList<PadDevice> Pads();
         ISet<string> Pressed(uint id);          // the controls held now, as PadProfile.Sources names them
+        // A stick, -32768..32767 each way (SDL: +y is down), read after Pressed's update; (0, 0) for a pad not open.
+        (int X, int Y) Stick(uint id, bool right) => (0, 0);
+    }
+
+    // When a trigger is pressed: past half way, as in the game, and let go again a little further in, so that one held just there does not
+    // press over and over. SDL gives a trigger that was not read yet, or that the device does not have, as 16383: that is not pressed.
+    internal sealed class PadTriggers
+    {
+        readonly HashSet<(uint, int)> held = new();
+        public bool Held(uint pad, int trigger, int at)
+        {
+            bool on = at > (held.Contains((pad, trigger)) ? 13000 : 16500);
+            if (on) held.Add((pad, trigger)); else held.Remove((pad, trigger));
+            return on;
+        }
     }
 
     // The pad source for this platform, through the game's own SDL: Windows build\SDL3.dll; macOS the app's
@@ -24,7 +39,7 @@ namespace OpenSmash.Launcher
         public static IPadSource ForProject(string repo)
         {
             string game = OpenSmash.Core.Project.GameDirectory(repo);
-            if (OperatingSystem.IsWindows()) return new SdlPadSource(Path.Combine(game, "SDL3.dll"), repo);
+            if (OperatingSystem.IsWindows()) return new SdlPadSource(OwnCopy(Path.Combine(game, "SDL3.dll")), repo);
             if (OperatingSystem.IsMacOS())
             {
                 string app = Path.GetFullPath(Path.Combine(game, "..", "Frameworks", "SDL3.framework", "SDL3"));
@@ -33,6 +48,23 @@ namespace OpenSmash.Launcher
             }
             string own = Path.Combine(game, "lib", "libSDL2-2.0.so.0");
             return new Sdl2PadSource(File.Exists(own) ? own : "libSDL2-2.0.so.0", repo);
+        }
+
+        // Windows holds a library's file for as long as the launcher runs, and a build or a new runtime (tools/recomp.py,
+        // tools/runtime_fetch.py) writes build\SDL3.dll: the launcher reads a copy of it, one for each version.
+        internal static string OwnCopy(string library)
+        {
+            try
+            {
+                var from = new FileInfo(library); if (!from.Exists) return library;
+                string folder = Path.Combine(from.DirectoryName!, "cache", "launcher"), copy = Path.Combine(folder, $"SDL3-{from.Length:x}-{from.LastWriteTimeUtc.Ticks:x}.dll");
+                if (File.Exists(copy)) return copy;
+                Directory.CreateDirectory(folder);
+                foreach (string old in Directory.GetFiles(folder, "SDL3-*")) try { File.Delete(old); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // (one in use stays)
+                string part = copy + "." + Environment.ProcessId; from.CopyTo(part, true); File.Move(part, copy, true);
+                return copy;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return library; }
         }
 
         // SDL_GUIDToString's (SDL2: SDL_JoystickGetGUIDString's) text: the 16 bytes in order, two hex digits each.
@@ -80,6 +112,7 @@ namespace OpenSmash.Launcher
         readonly NameFn? name; readonly GuidFn? guid; readonly TypeFn? type; readonly TypeNameFn? typeName; readonly VoidFn? update;
         readonly ButtonFn? button; readonly AxisFn? axis;
         readonly Dictionary<uint, IntPtr> opened = new();
+        readonly PadTriggers triggers = new();
         bool started;
         public string Problem { get; } = "";
 
@@ -154,9 +187,16 @@ namespace OpenSmash.Launcher
             update!();
             for (int b = 0; b < 26; b++)
                 if (button!(gp, b)) held.Add(PadProfile.Sources[b]);
-            if (axis!(gp, 4) > 16000) held.Add("lefttrigger");    // (SDL_GAMEPAD_AXIS_LEFT_TRIGGER, past half way)
-            if (axis!(gp, 5) > 16000) held.Add("righttrigger");
+            if (triggers.Held(id, 4, axis!(gp, 4))) held.Add("lefttrigger");    // (SDL_GAMEPAD_AXIS_LEFT_TRIGGER, past half way)
+            if (triggers.Held(id, 5, axis!(gp, 5))) held.Add("righttrigger");
             return held;
+        }
+
+        public (int X, int Y) Stick(uint id, bool right)
+        {
+            if (!started || !opened.TryGetValue(id, out var gp)) return (0, 0);
+            int a = right ? 2 : 0;   // (SDL_GAMEPAD_AXIS_LEFTX, LEFTY / RIGHTX, RIGHTY)
+            return (axis!(gp, a), axis!(gp, a + 1));
         }
 
         public void Dispose()

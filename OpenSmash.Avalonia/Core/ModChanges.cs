@@ -11,8 +11,9 @@ public sealed class ModChanges(Project project)
     {
         string folder=project.PathIn("mods");
         if(!Directory.Exists(folder))return [];
+        var hdr=new HdrInstall(project.Root);   // (HDR's folders are its own, never turned on as mods: tools/os_mods.py refuses it)
         var present=Directory.GetDirectories(folder).Select(Path.GetFileName).OfType<string>()
-            .Where(n=>!n.StartsWith('.')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Where(n=>!n.StartsWith('.')&&!hdr.OwnsFolder(n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var known=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if(File.Exists(KnownFile))known.UnionWith(File.ReadAllLines(KnownFile).Select(n=>n.Trim()).Where(n=>n.Length>0));
         else

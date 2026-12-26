@@ -60,7 +60,7 @@ Press <kbd>Esc</kbd> in the game to open the settings. On a controller, press it
 
 **To install mods** (skins, stages, music, movesets and new characters from GameBanana, or a mod's `.zip` you have), close the game and double-click **`launchers\OpenSmash Mods.bat`**: the mod manager finds GameBanana's Smash Ultimate mods, installs them, turns them on and off and applies them to the game. Mods made for ARCropolis and Skyline plugins work; the runtime provides ARCropolis, Smashline 2, lib_paramconfig and the CSK Collection itself, so don't install those. How plugins run: [Mods and Skyline plugins](SKYLINE.md).
 
-In the OpenSmash launcher's **Mods** view, **Check** lists the files two turned-on mods both change (the game reads the later one's) and the GameBanana mods that have a newer file, and installs those on a yes; **Share** saves your mods as a list file, or installs the mods of a list a friend sent you (from GameBanana; mods that aren't there are named). These are TRLLZR's mod manager ideas (NOTICE.md); `tools/mods.py conflicts`, `updates`, `export-list` and `import-list` do the same from a terminal.
+In the OpenSmash launcher's **Mods** menu, **Check mods** under **Your mods** lists the files two turned-on mods both change (the game reads the later one's) and the GameBanana mods that have a newer file, and installs those on a yes; **Share** saves your mods as a list file, or installs the mods of a list a friend sent you (from GameBanana; mods that aren't there are named). These are TRLLZR's mod manager ideas (NOTICE.md); `tools/mods.py conflicts`, `updates`, `export-list` and `import-list` do the same from a terminal.
 
 The **Mods** page lists every installed mod with its own switch: the same switches as the launcher's mod list and the Mods app's (they share `mods\mods.json`). A change counts the next time the game starts: choose **Restart now**, and the game applies the mods before it reads them. Online, players meet only when they run the same mods, so turn off what the others don't have; the **Lobby** page says, room by room, which mods differ.
 
@@ -72,7 +72,39 @@ The settings are kept in files: `display.ini`, `controllers.ini` and the `online
 
 ## Controls
 
-The keyboard plays as player 1, together with player 1's pad if there is one. These are its default keys; change any of them in the [settings](#settings) (**Controllers → Keyboard keys...**) or in the `[keyboard]` section of [`controllers.ini`](#controllersini):
+The keyboard plays as player 1, together with player 1's pad if there is one. By default it plays like a leverless controller, with the logic of [HayBox](https://github.com/JonnyHaystack/HayBox)'s Ultimate mode: <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move and <kbd>Shift</kbd> is the modifier. **Controllers → Keyboard controls** in the [settings](#settings) switches to the [standard controls](#standard-keyboard-controls) (arrow keys) or Smash Flash 2's.
+
+If OpenSmash already saved your keyboard settings, an update keeps the controls you had: choose **Leverless (WASD)** there to switch.
+
+#### Leverless keyboard controls
+
+These are the default keys. Change any of them in the settings (**Controllers → Keyboard keys...**) or in the `[leverless]` section of [`controllers.ini`](#controllersini):
+
+| Switch button | Keyboard |
+| :--- | :--- |
+| Left stick | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> |
+| Modifier (`MODX`) | Hold <kbd>Shift</kbd> |
+| A / B | <kbd>U</kbd> / <kbd>O</kbd> |
+| X / Y (jump) | <kbd>Space</kbd> / <kbd>N</kbd> |
+| L / R (grab) | <kbd>Q</kbd> / <kbd>P</kbd> |
+| ZL / ZR (shield) | <kbd>E</kbd> / <kbd>;</kbd> |
+| Right stick | <kbd>I</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> |
+| D-pad (taunts) | Arrow keys |
+| + / − | <kbd>Enter</kbd> / <kbd>Backspace</kbd> |
+
+- **Opposite directions:** the one you pressed last wins, on both sticks. Let it go and the first one is back.
+- **Modifier** held: walk instead of dash, tilts with A, a shield tilt with ZL or ZR, and a crouch that doesn't drop through a platform. With a diagonal: an up special angle, or an angled forward smash with the right stick.
+- **Angles:** with the modifier and a diagonal held, each right stick key gives another angle; hold B too for a longer push at about the same angle.
+
+HayBox has a second modifier, `MODY`, with no key by default. Give it one and the two act as HayBox's own: `MODX` for a faster walk and shallow angles, `MODY` for a slower walk, the crouch and steep angles, and both held turn the right stick's keys into the d-pad.
+
+On Windows, tapping <kbd>Shift</kbd> five times in a row asks to turn on Sticky Keys: turn that shortcut off in Windows' accessibility settings, or move `MODX` to another key.
+
+Many keyboards can't report some sets of three or more keys held together. If a combination doesn't come out, move one of its keys.
+
+#### Standard keyboard controls
+
+**Controllers → Keyboard controls → Standard** has keys of its own, in the `[keyboard]` section of `controllers.ini`:
 
 | Switch button | Keyboard |
 | :--- | :--- |
@@ -85,6 +117,8 @@ The keyboard plays as player 1, together with player 1's pad if there is one. Th
 | Walk (left stick part way) | Hold <kbd>Shift</kbd> with the arrow keys |
 
 An arrow key pushes the stick all the way at once, which the game takes as a flick: your fighter dashes, and down drops through a platform. Hold <kbd>Shift</kbd> (the `WALK` key) to push it part way instead: sideways walks and gives tilt attacks with A, down crouches on a platform without dropping through.
+
+#### Other keys
 
 | Key | What it does |
 | :--- | :--- |
@@ -166,11 +200,12 @@ The first time the game starts, it writes **`controllers.ini`** into the OpenSma
 The file has these sections:
 
 - **`[general]`** holds `keyboard_player`, `background`, `rumble` (on or off for every controller) and `gc_switch` (`1`, the default: a GameCube adapter's sticks and triggers are scaled as a Switch console scales them, with no dead zone; `0`: the earlier scaling. The settings menu's Controllers page has it as *GameCube adapter sticks*; the environment variable `SSBU_GC_SWITCH=0` or `1` overrides the file).
-- **`[keyboard]`**'s `movement = ssf2` makes the arrow keys move as in Super Smash Flash 2: a key walks, the same key again quickly dashes, down crouches and again quickly drops through a platform, A just after a direction key is a smash attack, and up is a full hop (held) or a short hop (tapped), with A or B in it an up smash or up special; the d-pad's up key taunts in the direction held. `movement = full` (the default) pushes the stick fully at once. `SSBU_KEYBOARD_MOVEMENT=ssf2` or `full` overrides it.
-- **`[keyboard]`** holds the keyboard's keys: `<Switch button> = <key>`, for example `A = Space` or `LSTICK_LEFT = A`. The buttons are `A B X Y L R ZL ZR PLUS MINUS LSTICK RSTICK` (the last two: the sticks' clicks) and the d-pad's `UP DOWN LEFT RIGHT`; the sticks' directions are `LSTICK_LEFT LSTICK_UP LSTICK_RIGHT LSTICK_DOWN` and the same with `RSTICK_`; `WALK` (default `Shift`) is held to push the left stick part way. A key is a letter or digit, `Left Up Right Down Enter Backspace Space Tab Shift Ctrl Alt`, `F1`–`F12`, `Num0`–`Num9` (the number pad), `0x` and a Windows virtual-key code, or `none`; list several with commas (`A = Z, Space`). Removing a line puts that key's default back. An ssbu-recomp `[keyboard]` section carries over as it is (its `STICK_L` / `STICK_R` are `LSTICK` / `RSTICK`); its `movement = ssf2` is kept in the file but has no effect here yet.
+- **`[keyboard]`**'s `movement = ssf2` makes the arrow keys move as in Super Smash Flash 2: a key walks, the same key again quickly dashes, down crouches and again quickly drops through a platform, A just after a direction key is a smash attack, and up is a full hop (held) or a short hop (tapped), with A or B in it an up smash or up special; the d-pad's up key taunts in the direction held. `movement = leverless` (the default) plays as a [leverless controller](#leverless-keyboard-controls), on the keys of `[leverless]`. `movement = full` pushes the stick fully at once. A file from an older version that has keys in `[keyboard]` and no `movement` line plays as `full`. `SSBU_KEYBOARD_MOVEMENT=ssf2`, `leverless` or `full` overrides it.
+- **`[keyboard]`** holds the keyboard's keys: `<Switch button> = <key>`, for example `A = Space` or `LSTICK_LEFT = A`. The buttons are `A B X Y L R ZL ZR PLUS MINUS LSTICK RSTICK` (the last two: the sticks' clicks) and the d-pad's `UP DOWN LEFT RIGHT`; the sticks' directions are `LSTICK_LEFT LSTICK_UP LSTICK_RIGHT LSTICK_DOWN` and the same with `RSTICK_`; `WALK` (default `Shift`) is held to push the left stick part way. A key is a letter or digit, `Left Up Right Down Enter Backspace Space Tab Shift Ctrl Alt`, `F1`–`F12`, `Num0`–`Num9` (the number pad), `Comma Period Slash Semicolon Quote LBracket RBracket Backslash Minus Equals Grave`, `0x` and a Windows virtual-key code, or `none`; list several with commas (`A = Z, Space`). Removing a line puts that key's default back. An ssbu-recomp `[keyboard]` section carries over as it is (its `STICK_L` / `STICK_R` are `LSTICK` / `RSTICK`); its `movement = ssf2` is kept in the file but has no effect here yet.
+- **`[leverless]`** holds the keys of `movement = leverless`, named as in `[keyboard]`, with `MODX` and `MODY` (no key by default) in place of `WALK`.
 - **`[players]`** reserves a player for one pad, for example `2 = DualSense Wireless Controller` (the settings' **Player** row writes the pad's GUID there). The log names every pad as it connects, with its type and GUID.
 - **`[device default]`** applies to every pad.
-- **`[device ps5]`**, **`[device <name>]`** or **`[device <GUID>]`** applies to one kind of pad, or one pad. Types include `xbox360`, `xboxone`, `ps4`, `ps5`, `switchpro`, `joyconpair` and `gamecube`. A pad takes `[device default]`, then its type's section, its name's and its GUID's, each later one changing only the keys it has. The in-game settings write a controller's changes under the most exact section it already takes settings from, else `[device <its GUID>]` (that model of pad on any port; a name such as `XInput Controller #1` changes with the port). The launcher's **Settings > Controllers > Remap a controller** lists the connected pads and writes `[device <GUID>]` too: press **SET** beside a button, then the pad's button for it.
+- **`[device ps5]`**, **`[device <name>]`** or **`[device <GUID>]`** applies to one kind of pad, or one pad. Types include `xbox360`, `xboxone`, `ps4`, `ps5`, `switchpro`, `joyconpair` and `gamecube`. A pad takes `[device default]`, then its type's section, its name's and its GUID's, each later one changing only the keys it has. The in-game settings write a controller's changes under the most exact section it already takes settings from, else `[device <its GUID>]` (that model of pad on any port; a name such as `XInput Controller #1` changes with the port). The launcher's **Settings > Controls > Remap a controller** lists the connected pads and writes `[device <GUID>]` too: press **SET** beside a button, then the pad's button for it.
 
 For example, to make every pad use the printed letters, turn rumble down on a PlayStation 5 pad, and give Xbox One pads the game's GameCube controls:
 
@@ -185,10 +220,11 @@ rumble = 60
 style = gamecube
 ```
 
-And to move with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> and jump with <kbd>Space</kbd>, with L and R (on <kbd>A</kbd> and <kbd>S</kbd> by default) and ZR (on <kbd>W</kbd>) moved out of the way:
+And, with the standard controls, to move with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> and jump with <kbd>Space</kbd>, with L and R (on <kbd>A</kbd> and <kbd>S</kbd> by default) and ZR (on <kbd>W</kbd>) moved out of the way:
 
 ```ini
 [keyboard]
+movement = full
 LSTICK_LEFT = A
 LSTICK_UP = W
 LSTICK_RIGHT = D
@@ -229,10 +265,10 @@ The first start also writes **`display.ini`**, which sets how the game starts. T
 | `low_latency` | `1`: the game starts each frame as late as it can and still make the next refresh, so it reads your controller later: up to most of a frame less input delay. If a frame misses its refresh it turns itself off for a second. | `1` |
 | `hide_cursor` | `1` hides the mouse pointer after two seconds without movement. | `1` |
 | `runahead` | No longer read: run-ahead hitched at *GO!* and in fights on mid-range PCs (issue #250), so it is off for everyone. `SSBU_RUNAHEAD=1-3` still turns it on, for tests. | — |
-| `ui_language` | Launcher and external menu language: `auto` (system UI language), `en`, `zh-CN`, `ja`, `ko`, `es`, `fr`, or `de`. Missing translations use English. Change it in launcher Settings > Display or external menu Game > Interface language. Independent of game text and its firmware fonts. `SSBU_UI_LANGUAGE` overrides it for one process. See [UI languages](LOCALIZATION.md). | `auto` |
+| `ui_language` | Launcher and external menu language: `auto` (system UI language), `en`, `zh-CN`, `ja`, `ko`, `es`, `fr`, or `de`. Missing translations use English. Change it in launcher Settings > Game or external menu Game > Interface language. Independent of game text and its firmware fonts. `SSBU_UI_LANGUAGE` overrides it for one process. See [UI languages](LOCALIZATION.md). | `auto` |
 | `language` | The game's language: `auto` (the language Windows shows its menus in), or one of `ja`, `en-US`, `en-GB`, `fr`, `fr-CA`, `de`, `it`, `es`, `es-419`, `zh-Hans`, `zh-Hant`, `ko`, `nl`, `ru`. A language the game doesn't have plays in English. Chinese, Japanese and Korean text needs your console's firmware fonts. Read when the game starts; the settings menu's Game page changes it. `SSBU_LANGUAGE` overrides it. | `auto` |
 | `volume` | The game's whole sound, from `0` (silent) to `100`, over the game's own sound settings. The settings menu's Game page changes it while you play. `SSBU_VOLUME` overrides it. | `100` |
-| `overlay` | `1` shows the frame rate in the corner from the start (<kbd>F1</kbd> shows or hides it while playing). | `1` |
+| `overlay` | `1` shows the frame rate in the corner from the start (<kbd>F1</kbd> shows or hides it while playing); `2` also shows the details that <kbd>F2</kbd> adds. | `0` |
 | `gpu` | Which graphics card draws the game. `auto`: the fastest; on a laptop with two, the NVIDIA or AMD one rather than the processor's own. Or part of a card's name, such as `nvidia`, `radeon` or `intel`. `build\play.log` lists the cards found (a `[gfx] graphics cards` line). | `auto` |
 | `render_scale` | How many times bigger than 1920 × 1080 the game draws its picture, in each direction: a number from `0.5` to `4`, or `auto`. `auto` matches the picture to the screen when the game starts, for example 1.33 (2560 × 1440) on a 1440p monitor with `window = borderless`; it never goes below 1. A picture bigger than the window is shrunk to fit, which smooths edges (`2` on a 1440p monitor). Each step up costs the graphics card more: `2` draws four times the pixels and needs about 200 MB more graphics memory. | `1` |
 | `aspect` | The picture shape, for wider monitors: `16:9` (the game as made), `auto` (your monitor's), `21:9` (any 21:9 monitor: 2560 × 1080, 3440 × 1440, 3840 × 1600) or `32:9` (the widest). Wider shows more of the fight at the sides without stretching it, and the fight itself stays exactly what 16:9 has. The damage meters stay in the middle; menus and panels that sit against a side of the screen (the pause menu, the timer, Training's panels) move to that side of the picture. Online matches are played at 16:9 (the settings' Experimental tab can keep the shape online, for testing only). Not on macOS yet. The settings' Display page has it as **Aspect ratio**, and changes it without a restart; `SSBU_ASPECT` overrides it. See [Ultrawide](ULTRAWIDE-CONTEXT.md) for the words. | `16:9` |
@@ -250,7 +286,7 @@ To prepare them all before playing, double-click **`python tools\shader_aot.py`*
 
 ## Playing with yuzu-compatible clients (Windows)
 
-The optional client connects to an existing yuzu-compatible room server, then uses the game's **Local Wireless** mode. Start it from the launcher: **Settings > Yuzu room**. Eden 0.2.0 and another unnamed compatible client have been reported working in multiple complete matches. Game UDP defaults to Eden's format; historical yuzu peers can use the separate format option. See [the client guide](YUZU_CLIENT.md) for dependencies, configuration, validation and logs.
+The optional client connects to an existing yuzu-compatible room server, then uses the game's **Local Wireless** mode. Start it from the launcher: set **Settings > Online > Online mode** to **Yuzu room**, fill in the room's rows under it, and press **Play**. Eden 0.2.0 and another unnamed compatible client have been reported working in multiple complete matches. Game UDP defaults to Eden's format; historical yuzu peers can use the separate format option. See [the client guide](YUZU_CLIENT.md) for dependencies, configuration, validation and logs.
 
 ## Low frame rate
 
@@ -313,6 +349,8 @@ When the game crashes, or freezes with no new picture for five seconds, OpenSmas
 | `freeze_<time>.txt` | No new picture for 15 seconds (again at 30 and 120 seconds). A shorter stall is only a line in the log; `SSBU_FREEZE_CONFIRM=0` reports after 5 seconds, as before 0.5.4. |
 | `stopped_<time>.txt` | The game stopped with an error message. |
 | `<…>.dmp` | Next to a crash or freeze report: a minidump of the game's memory. |
+
+The launcher deletes a report, with its `.dmp`, when it is both older than 30 days and not one of the newest 20.
 
 When you report a problem, attach the `.txt` report and the end of `build\play.log`. Read them first: they can contain folder names, player names and internet addresses. **Share a `.dmp` file only privately**, with someone who asked for it, because it contains part of the game's memory. [Getting help](../README.md#getting-help) lists what else to include.
 

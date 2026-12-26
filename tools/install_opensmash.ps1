@@ -123,6 +123,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($env:SSBU_GUI_INSTALL -eq '1') {   # (the shared launcher reads UTF-8, which the Python tools write; Windows PowerShell's own words are in the PC's old code page)
+    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+}
 Set-StrictMode -Version Latest
 
 $ScriptBound = $PSBoundParameters   # (this script's own arguments, to start the updated copy with)
@@ -2001,6 +2004,10 @@ function Get-DesktopFolder {
     return [Environment]::GetFolderPath('Desktop')
 }
 
+function Get-ProgramsFolder {
+    return [Environment]::GetFolderPath('Programs')
+}
+
 function Test-FirewallRule {
     <# Whether the rule is there for this folder's ssbu.exe (another OpenSmash folder has its own). #>
     param([string]$Exe)
@@ -2015,8 +2022,11 @@ function Step-Extras {
     param([hashtable]$Answers)
     Write-Step '[8/10] Shortcut and firewall'
     # OpenSmash-Launcher (the launcher) and OpenSmash-Ultimate (--play: the game without the launcher), both with
-    # OpenSmash's icon; an older OpenSmash / Play SSBU shortcut on the desktop to this folder's exe is replaced.
+    # OpenSmash's icon; an older OpenSmash / Play SSBU shortcut on the desktop to this folder's exe is replaced. Both on
+    # the desktop and in the Start menu's OpenSmash folder.
     $desk = Get-DesktopFolder
+    $programs = Get-ProgramsFolder
+    $places = @($desk) + @(if ($programs) { Join-Path $programs 'OpenSmash' })
     $launcher = Join-Path $Root 'OpenSmash.exe'
     $shortcuts = @(
         @{ Name = 'OpenSmash-Launcher.lnk'; Args = ''; What = 'OpenSmash launcher: play, settings and mods' },
@@ -2025,7 +2035,7 @@ function Step-Extras {
     if (-not $Answers.Shortcut) {
         Write-Info 'shortcut: not wanted'
     } elseif ($DryRun) {
-        Write-Would "put OpenSmash-Launcher and OpenSmash-Ultimate on the desktop, pointing at OpenSmash.exe"
+        Write-Would "put OpenSmash-Launcher and OpenSmash-Ultimate on the desktop and in the Start menu, pointing at OpenSmash.exe"
     } else {
         $ws = New-Object -ComObject WScript.Shell
         foreach ($old in @('OpenSmash.lnk', 'Play SSBU.lnk')) {
@@ -2034,17 +2044,20 @@ function Step-Extras {
                 if ((Test-Path -LiteralPath $p) -and ($ws.CreateShortcut($p).TargetPath -ieq $launcher)) { Remove-Item -LiteralPath $p -Force }
             } catch { }
         }
-        foreach ($sc in $shortcuts) {
-            $lnk = Join-Path $desk $sc.Name
-            if (Test-Path -LiteralPath $lnk) { Write-Info "shortcut: already on the desktop ($($sc.Name))"; continue }
-            $s = $ws.CreateShortcut($lnk)
-            $s.TargetPath = $launcher
-            $s.Arguments = $sc.Args
-            $s.WorkingDirectory = $Root
-            $s.IconLocation = $launcher + ',0'
-            $s.Description = $sc.What
-            $s.Save()
-            Write-Info "shortcut: $lnk"
+        foreach ($place in $places) {
+            if (-not (Test-Path -LiteralPath $place)) { [void](New-Item -ItemType Directory -Force -Path $place) }
+            foreach ($sc in $shortcuts) {
+                $lnk = Join-Path $place $sc.Name
+                if (Test-Path -LiteralPath $lnk) { Write-Info "shortcut: already there ($lnk)"; continue }
+                $s = $ws.CreateShortcut($lnk)
+                $s.TargetPath = $launcher
+                $s.Arguments = $sc.Args
+                $s.WorkingDirectory = $Root
+                $s.IconLocation = $launcher + ',0'
+                $s.Description = $sc.What
+                $s.Save()
+                Write-Info "shortcut: $lnk"
+            }
         }
     }
     $exe = Join-Path $Root 'build\ssbu.exe'
@@ -2409,7 +2422,8 @@ function Main {
         if ($shadersFirst) { Step-Launcher }
         Write-Host ''
         if ($built) {
-            Write-Host 'Done. Start the game with OpenSmash.exe, or the shortcut on the desktop.' -ForegroundColor Green
+            $start = if ($answers.Shortcut) { 'OpenSmash.exe, or the shortcut on the desktop' } else { 'OpenSmash.exe' }
+            Write-Host "Done. Start the game with $start." -ForegroundColor Green
         } else {
             Write-Host 'Setup done.' -ForegroundColor Green
         }

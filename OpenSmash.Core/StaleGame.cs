@@ -102,7 +102,7 @@ namespace OpenSmash.Core
                     return new Finding
                     {
                         Reason = "not_rebuilt",
-                        Message = "The game was not rebuilt after the update: it was built from " + built.Substring(0, 7) + " and the sources are " + sources.Substring(0, 7) + ". Press Update (or Repair in Settings) to build it again.",
+                        Message = "The game was not rebuilt after the update: it was built from " + built.Substring(0, 7) + " and the sources are " + sources.Substring(0, 7) + ". Press Update (or Rebuild in Settings) to build it again.",
                         Detail = "stale game: built from " + Short(built) + ", sources " + Short(sources),
                     };
             }

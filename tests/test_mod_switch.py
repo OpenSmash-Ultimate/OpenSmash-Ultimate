@@ -166,6 +166,141 @@ class OsMods(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.result(lines)['updates'][0]['gamebanana'], '1234')   # (install 1234 9 updates it)
 
+    def test_a_mod_taken_down_does_not_stop_the_update_check(self):
+        state = self.tree.load()
+        state['mods']['Alpha'].update(gamebanana=1, file_id=5)
+        state['mods']['Beta'].update(gamebanana=2, file_id=5)
+        self.tree.save(state)
+        error = os_mods.mods.urllib.error.HTTPError
+
+        def answer(code):
+            def get(path):
+                if path.startswith('/Mod/1?'):
+                    raise error(path, code, 'no', {}, None)
+                return {'_aFiles': [{'_idRow': 9, '_tsDateAdded': 2, '_sFile': 'new.zip'}]}, None
+            return unittest.mock.patch.object(os_mods.mods, 'gamebanana_get', get)
+        with answer(404):
+            self.assertEqual([(u['name'], u['file_id']) for u in os_mods.mods.updates(self.tree)], [('Beta', 9)])
+        with answer(503), self.assertRaises(error):   # (GameBanana itself is down: nothing is known)
+            os_mods.mods.updates(self.tree)
+
+    def test_add_takes_a_file_and_a_folder(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as away:
+            packed = os.path.join(away, 'Red Suit.zip')
+            with zipfile.ZipFile(packed, 'w') as z:
+                z.writestr('Red Suit/fighter/mario/a.nutexb', b'x')
+            folder = os.path.join(away, 'Night v1.2')   # (the mod is one level down, as a download unpacks)
+            os.makedirs(os.path.join(folder, 'Night', 'stage'))
+            with open(os.path.join(folder, 'Night', 'stage', 'b.nutexb'), 'wb') as f:
+                f.write(b'x')
+            empty = os.path.join(away, 'notes')
+            os.makedirs(empty)
+            code, lines = self.run_cmd('add', packed, folder)
+            self.assertEqual((code, self.result(lines)['names']), (0, ['Red Suit', 'Night v1.2']))
+            self.assertIn('applied', lines)
+            self.assertTrue(os.path.isfile(os.path.join(self.dir, 'mods', 'Night v1.2', 'stage', 'b.nutexb')))
+            self.assertTrue(os.path.isfile(os.path.join(folder, 'Night', 'stage', 'b.nutexb')))   # (the player's own copy stays)
+            self.assertTrue(self.state()['mods']['Red Suit']['enabled'])
+            code, lines = self.run_cmd('add', empty)
+            self.assertEqual(code, 1)
+            self.assertEqual(self.result(lines)['error'], 'notes: There is no mod for the game in it.')
+            cut = os.path.join(away, 'cut.zip')
+            with open(packed, 'rb') as whole, open(cut, 'wb') as f:
+                f.write(whole.read()[:40])
+            os.rename(packed, os.path.join(away, 'Blue Suit.zip'))
+            code, lines = self.run_cmd('add', cut, os.path.join(away, 'Blue Suit.zip'))   # (the other one still comes in)
+            self.assertEqual(self.result(lines)['error'],
+                             'cut.zip: The file is damaged or did not finish downloading. Download it again.')
+            self.assertIn('Blue Suit', self.state()['mods'])
+
+    def test_a_damaged_list_of_mods_is_read_from_its_copy(self):
+        self.run_cmd('enable', 'Alpha')
+        path = os.path.join(self.dir, 'mods', 'mods.json')
+        before = self.state()
+        for damaged in ('', '{"order": ["Alpha"', chr(0) * 40, '[]'):
+            with open(path, 'w') as f:
+                f.write(damaged)
+            code, lines = self.run_cmd('disable', 'Alpha')
+            self.assertEqual(code, 0, lines)
+            after = self.state()
+            self.assertEqual((after['order'], sorted(after['mods'])), (before['order'], sorted(before['mods'])))
+            self.assertEqual({n: m for n, m in after['mods'].items() if n != 'Alpha'}, {n: m for n, m in before['mods'].items() if n != 'Alpha'})
+            self.run_cmd('enable', 'Alpha')
+        os.remove(path)   # (taken away on purpose: starts over)
+        self.run_cmd('disable', 'Alpha')
+        self.assertFalse(any(m['enabled'] for m in self.state()['mods'].values()))
+
+    def test_a_copy_that_stops_half_way_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as away:
+            os.makedirs(os.path.join(away, 'Night', 'stage'))
+            with open(os.path.join(away, 'Night', 'stage', 'b.nutexb'), 'wb') as f:
+                f.write(b'x')
+            before, copy = self.state(), shutil.copytree
+
+            def full(source, to, *more, **how):   # (it calls itself for the folders inside)
+                copy(source, to, *more, **how)
+                raise OSError(28, 'No space left on device')
+            with unittest.mock.patch('shutil.copytree', full):
+                code, lines = self.run_cmd('add', os.path.join(away, 'Night'))
+            self.assertEqual((code, self.state()), (1, before))
+            self.assertIn('No space left', self.result(lines)['error'])
+            self.assertEqual([n for n in os.listdir(os.path.join(self.dir, 'mods')) if 'ight' in n or n.startswith('.')], [])
+
+    def test_a_mod_in_use_is_not_lost_when_its_download_is_added_again(self):
+        tree = mods.Tree(self.dir)
+        with tempfile.TemporaryDirectory() as away:
+            folder = os.path.join(away, 'Night')
+            os.makedirs(os.path.join(folder, 'stage'))
+
+            def write(what):
+                with open(os.path.join(folder, 'stage', 'b.nutexb'), 'wb') as f:
+                    f.write(what)
+
+            def there():
+                with open(os.path.join(tree.mods, 'Night', 'stage', 'b.nutexb'), 'rb') as f:
+                    return f.read()
+            write(b'old')
+            self.assertEqual(mods.install(tree, folder, meta={'md5': 'a'}), ['Night'])
+            write(b'new')
+            rename = os.rename
+            for refused in ('Night', '.new-mod'):   # (Windows, with a file of that folder open: either step)
+                def busy(source, to):
+                    if os.path.basename(source) == refused:
+                        raise PermissionError(13, 'The process cannot access the file')
+                    rename(source, to)
+                with unittest.mock.patch('os.rename', busy), unittest.mock.patch('time.sleep'):
+                    with self.assertRaises(PermissionError):
+                        mods.install(tree, folder, meta={'md5': 'a'})
+                self.assertEqual((there(), 'Night' in self.state()['mods']), (b'old', True))
+            waits = []
+
+            def once(source, to):   # (a virus scanner: a moment later it goes)
+                if not waits:
+                    raise PermissionError(13, 'The process cannot access the file')
+                rename(source, to)
+            with unittest.mock.patch('os.rename', once), unittest.mock.patch('time.sleep', waits.append):
+                self.assertEqual(mods.install(tree, folder, meta={'md5': 'a'}), ['Night'])
+            self.assertEqual((there(), [n for n in os.listdir(tree.mods) if n.startswith('.')]), (b'new', []))
+
+    def test_a_list_held_for_a_moment_is_waited_for(self):
+        import builtins
+        tree = mods.Tree(self.dir)
+        tree.save(tree.load())
+        state = tree.load()
+        state['mods']['Alpha']['enabled'] = not state['mods']['Alpha']['enabled']
+        with open(tree.state_path, 'w', encoding='utf-8') as f:   # (as the game writes it: the copy is older now)
+            json.dump(state, f)
+        real, tries = builtins.open, []
+
+        def held(path, *more, **how):
+            if path == tree.state_path and len(tries) < 2:
+                tries.append(path)
+                raise PermissionError(13, 'The process cannot access the file')
+            return real(path, *more, **how)
+        with unittest.mock.patch('builtins.open', held), unittest.mock.patch('time.sleep'):
+            self.assertEqual(tree.read_state()['mods']['Alpha'], state['mods']['Alpha'])
+
     def test_export_then_import_a_list(self):
         listed = os.path.join(self.dir, 'mine.json')
         code, lines = self.run_cmd('export-list', listed)

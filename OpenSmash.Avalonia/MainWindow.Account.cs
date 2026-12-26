@@ -36,25 +36,53 @@ public sealed partial class MainWindow
         _standingPass?.Dispose(); _standingPass = null;
         try { _account = new Account(root) { OpenBrowser = Commands.OpenPath }; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException) { _account = null; }
+        if (_account is { } mine) mine.SessionEnded = () => Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (mine == _account && !_closed && mine.Ended && Surface.Community.SignedIn) { Updater.Log(root, "account: the accounts server ended the session"); _ = AccountGone(root); } });
         var c = Surface.Community;
-        c.AccountMode = AccountMode;
+        c.AccountMode = AccountMode; c.DateWrong = () => _account?.DateWrong == true;
         c.AccountPage = _account?.Service.AccountPage != null;
-        c.Me = null; c.BoardId = null; c.Mastery = null; c.MasteryAsked = false;
-        if (AccountMode && _backgroundActions) _accountResume = AccountResume(root);
+        c.Me = null; c.BoardId = null; c.Mastery = null; c.MasteryAsked = false; c.Resuming = c.Unreachable = false;
+        if (AccountMode && _backgroundActions) _ = AccountTakeUp(root);
     }
 
-    async Task AccountResume(string root)
+    /// <summary>the session kept from last time taken up again; without an answer it stays kept, and is tried again when the
+    /// player asks and by itself (MainWindow.Discord.cs ProfileHeal). `quiet`: the page doesn't show that it is tried</summary>
+    internal Task AccountTakeUp(string root, bool quiet = false)
     {
-        if (_account == null) return;
-        string err = "";
-        await _account.ResumeAsync(e => err = e);
-        if (root != _accountRoot) return;
-        Surface.Community.Me = _account.SignedIn ? _account.Me : null;
-        if (err != "") Surface.Community.Error = "Offline: " + err;
-        Surface.InvalidateVisual();
-        _ = AccountStandingPass(root);
-        _ = AccountLoadGsp(root);   // (not awaited: Play waits for the session only, never for the lobbies' answers)
+        var c = Surface.Community;
+        if (_account is not { } account || c.SignedIn || c.Busy) return Task.CompletedTask;
+        if (!quiet && account.HasSession) { c.Resuming = true; Surface.InvalidateVisual(); }
+        if (_accountResume is { IsCompleted: false } going && _resumed == account) return going;   // (asked already: one answer does)
+        _resumed = account;
+        return _accountResume = AccountResume(root, account, quiet);
     }
+    Account? _resumed;   // (the one _accountResume is about)
+
+    async Task AccountResume(string root, Account account, bool quiet)
+    {
+        var c = Surface.Community; string err = "";
+        await account.ResumeAsync(e => err = e);
+        if (root != _accountRoot || account != _account) return;
+        c.Resuming = false;
+        if (c.Busy || c.SignedIn) return;   // (signed in through the browser meanwhile)
+        c.Me = account.SignedIn ? account.Me : null;
+        // (an account without a name says so itself, and signing in is what helps; anything else is the connection or the server)
+        bool says = err.StartsWith("This account", StringComparison.Ordinal);
+        c.Unreachable = err != "" && !says;
+        if (says) c.Error = err;
+        if (err != "" && !quiet) Updater.Log(root, "account: " + err);
+        Surface.InvalidateVisual();
+        if (!c.SignedIn) return;
+        async Task Rest() { await AccountStandingPass(root); if (_profileSeen) await AccountLoadGsp(root); }   // (one after the other: the same ticket does for both. The points are Profile's: asked for once it is opened)
+        _ = Rest();   // (not awaited: Play waits for the session only, never for the lobbies' answers)
+    }
+
+    /// <summary>what the player reads of a sign-in that failed; the log has all of it</summary>
+    internal static string SignInSays(Exception e) =>
+        e is not AccountException ? "The sign-in didn't work. Try again."
+        : e.Message.StartsWith(Account.Failed, StringComparison.Ordinal) ? "The sign-in didn't work. Try again."   // (what the browser brought back, in English and not for players: its tab says it too)
+        : PcDate.Wrong(e) ? PcDate.Advice
+        : e.Message.StartsWith(Account.Unreachable, StringComparison.Ordinal) || e.Message.StartsWith("The accounts server answered", StringComparison.Ordinal) ? "Can't reach the accounts server. Check your internet connection."
+        : e.Message;
 
     /// <summary>a lobby ticket now (from the service; else the one written last while still fresh); null: none</summary>
     async Task<string?> AccountTicket(string root)
@@ -64,26 +92,50 @@ public sealed partial class MainWindow
         catch (AccountException e) { Updater.Log(root, "leaderboard: no lobby ticket now: " + e.Message); return LobbyBoard.StoredTicket(root); }
     }
 
+    /// <summary>the accounts server ended the session while the launcher was open (signed out everywhere, the account deleted): the card
+    /// went on showing the player, with no ticket for the lobbies and no numbers, until the next start signed them out</summary>
+    internal void AccountLook()
+    {
+        if (_account is not { Ended: true } || _communityRoot is not { } root || !Surface.Community.SignedIn) return;
+        Updater.Log(root, "account: the accounts server ended the session");
+        AccountGone(root);
+    }
+
+    Task AccountGone(string root)
+    {
+        var c = Surface.Community;
+        var signedOut = _account!.SignOutAsync();   // (this PC forgets the session at once, whatever the connection is like)
+        _standingPass?.Dispose(); _standingPass = null;
+        new OnlinePass(_account, root).Remove();
+        c.Me = null; c.BoardId = null; c.Rank = 0; c.FighterRanks = new(); c.Records = new(); c.Error = ""; c.Shown = true;
+        c.Mastery = null; c.MasteryAsked = false; c.RankedMine = null; _rankedMineOf = "";
+        Surface.InvalidateVisual();
+        return signedOut;
+    }
+
     /// <summary>the account's GSP, places, row and shown choice from the official lobbies, by the ticket</summary>
     async Task AccountLoadGsp(string root)
     {
         if (!AccountMode || _account == null || !_account.SignedIn) return;
+        var c = Surface.Community; var player = c.Me;
+        _accountLoadedAt = SteadyClock.UtcNow;
         string? ticket = await AccountTicket(root);
         var lobbies = OfficialLobby.All(root);
         // (mastery: the accounts service, the source, with the account's place; /mastery/me of the lobbies summed only when
         // it fails. Asked together; OPENSMASH_MASTERY_UI=0 asks nothing)
-        var mastery = Mastery.UiOn ? Mastery.MineAsync(_account, Http, lobbies, ticket ?? "", CancellationToken.None) : null;
-        var me = string.IsNullOrEmpty(ticket) ? null : await LobbyBoard.MeAsync(Http, lobbies, ticket, CancellationToken.None);
-        if (mastery != null)
+        // (each is shown as it comes: a lobby that takes its 8 seconds held the points back too)
+        bool Still() => root == _accountRoot && ReferenceEquals(c.Me, player);   // (signed out meanwhile: nobody's)
+        async Task Points(Account account)
         {
-            var m = await mastery;
-            if (root != _accountRoot) return;
-            Surface.Community.Mastery = m ?? Surface.Community.Mastery;   // (a lobby down for a while: the last answer kept)
-            Surface.Community.MasteryAsked = true;
+            var m = await Mastery.MineAsync(account, Http, lobbies, ticket ?? "", CancellationToken.None);
+            if (!Still()) return;
+            c.Mastery = m ?? c.Mastery;   // (a lobby down for a while: the last answer kept)
+            c.MasteryAsked = true;
             Surface.InvalidateVisual();
         }
-        if (me == null || root != _accountRoot) return;
-        var c = Surface.Community;
+        var points = Mastery.UiOn ? Points(_account) : Task.CompletedTask;
+        var me = string.IsNullOrEmpty(ticket) ? null : await LobbyBoard.MeAsync(Http, lobbies, ticket, CancellationToken.None);
+        if (me == null || !Still()) { await points; return; }
         c.Records = me.Fighters.Where(f => f.Gsp > 0).Select(f => new FighterGsp { Fighter = f.Fighter, Gsp = f.Gsp, Rank = f.Rank }).ToList();
         c.Rank = me.Rank;
         c.FighterRanks = me.Fighters.Where(f => f.Rank > 0).ToDictionary(f => f.Fighter, f => f.Rank);
@@ -91,15 +143,18 @@ public sealed partial class MainWindow
         c.Shown = me.Shown;
         Surface.InvalidateVisual();
         _ = CommunityRefresh();   // (their own row in the top 10, by the row id the lobby gave)
+        await points;
     }
 
+    DateTime _accountLoadedAt = DateTime.MinValue;   // (AccountLoadGsp last asked)
+    bool _shownBusy;
     internal async Task AccountAction(string id, string root)
     {
         var c = Surface.Community;
         switch (id)
         {
             case "community:signin" when !c.Busy && _account != null:
-                c.Busy = true; c.Error = "";
+                c.Busy = true; c.Error = ""; c.Unreachable = false;
                 _discordCancel = new CancellationTokenSource();
                 Surface.InvalidateVisual();
                 try
@@ -108,33 +163,48 @@ public sealed partial class MainWindow
                     c.Me = _account.SignedIn ? _account.Me : null;
                     await AccountStandingPass(root);
                 }
-                catch (OperationCanceledException) { c.Error = "Sign-in cancelled."; }
-                catch (AccountException e) { c.Error = e.Message; Updater.Log(root, "sign-in: " + e.Message); }
+                catch (OperationCanceledException) { }   // (the player stopped it: nothing went wrong)
+                catch (AccountException e) { c.Error = SignInSays(e); Updater.Log(root, "sign-in: " + e.Message); }
                 catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or HttpRequestException or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException or System.ComponentModel.Win32Exception)
                 {
-                    c.Error = "The sign-in did not work: " + e.Message; Updater.Log(root, "sign-in: " + e);
+                    c.Error = SignInSays(e); Updater.Log(root, "sign-in: " + e);
                 }
                 finally { c.Busy = false; _discordCancel?.Dispose(); _discordCancel = null; }
+                if (!c.SignedIn && _account.SignedIn) c.Me = _account.Me;   // (the session kept from last time was taken up meanwhile)
                 Surface.InvalidateVisual();
                 await AccountLoadGsp(root);
                 break;
             case "community:shown" when _account != null && _account.SignedIn:
-                c.Shown = !c.Shown; c.Error = "";
+                bool was = c.Shown;
+                c.Shown = !was; c.Error = "";
                 Surface.InvalidateVisual();
-                string? ticket = await AccountTicket(root);
-                int took = ticket == null ? 0 : await LobbyBoard.SetShownAsync(Http, OfficialLobby.All(root), ticket, c.Shown, CancellationToken.None);
-                if (took == 0) { c.Shown = !c.Shown; c.Error = "The lobby did not answer: try again."; }
-                else _ = CommunityRefresh();
+                if (_shownBusy) break;   // (pressed again before the lobby answered: the one below sends the last choice)
+                _shownBusy = true;
+                try
+                {
+                    int took; bool sent;
+                    do
+                    {
+                        sent = c.Shown;
+                        string? ticket = await AccountTicket(root);
+                        took = ticket == null ? 0 : await LobbyBoard.SetShownAsync(Http, OfficialLobby.All(root), ticket, sent, CancellationToken.None);
+                        if (took > 0) was = sent;
+                    }
+                    while (c.SignedIn && sent != c.Shown);
+                    if (!c.SignedIn) break;   // (signed out meanwhile)
+                    if (took == 0 && c.Shown != was) { c.Shown = was; c.Error = "The lobby did not answer: try again."; }
+                    else if (took > 0) _ = CommunityRefresh();
+                }
+                finally { _shownBusy = false; }
+                break;
+            case "community:retry:account":
+                await AccountTakeUp(root);
                 break;
             case "community:manage":
                 if (_account?.Service.AccountPage is { } page) Commands.OpenPath(page);
                 break;
             case "community:signout" when _account != null:
-                await _account.SignOutAsync();
-                _standingPass?.Dispose(); _standingPass = null;
-                new OnlinePass(_account, root).Remove();
-                c.Me = null; c.BoardId = null; c.Rank = 0; c.FighterRanks = new(); c.Records = new(); c.Open = false; c.Error = ""; c.Shown = true;
-                c.Mastery = null; c.MasteryAsked = false;
+                await AccountGone(root);
                 _ = CommunityRefresh();
                 break;
         }
@@ -142,16 +212,21 @@ public sealed partial class MainWindow
     }
 
     /// <summary>before the game starts: a fresh ticket in the file the game reads, and the variable naming it (null: not
-    /// signed in or no ticket now - the game then says "sign in in the launcher" and stays off the official lobbies)</summary>
+    /// signed in - the game then says "sign in in the launcher" and stays off the official lobbies)</summary>
     internal async Task<IReadOnlyDictionary<string, string>?> AccountPassForGame(string root)
     {
         if (_accountResume != null) { try { await _accountResume; } catch (Exception e) when (e is AccountException or HttpRequestException) { } }
         if (!AccountMode || _account == null) return null;
         _pass?.Dispose();
         _pass = new OnlinePass(_account, root) { Log = s => Updater.Log(root, s) };
-        if (!_account.SignedIn) { _pass.Remove(); return null; }
-        return await _pass.WriteAsync() ? new Dictionary<string, string> { ["SSBU_ONLINE_TICKET_FILE"] = _pass.File } : null;
+        await _pass.WriteAsync();
+        return AccountPassLater(root);
     }
+
+    /// <summary>the ticket's file for a game that may start before the ticket has come: the last one is in it while it is good, the
+    /// next one goes there</summary>
+    IReadOnlyDictionary<string, string>? AccountPassLater(string root) => !AccountMode || _account is not { } a || !a.SignedIn && !a.HasSession ? null
+        : new Dictionary<string, string> { ["SSBU_ONLINE_TICKET_FILE"] = new OnlinePass(a, root).File };
 
     /// <summary>signed in: the ticket written now and kept fresh while the launcher is open, so a game started without the
     /// launcher has one too (before this, only Play here wrote it: a player signed in here and starting Play SSBU had
@@ -162,13 +237,14 @@ public sealed partial class MainWindow
         if (!AccountMode || _account == null || !_account.SignedIn || root != _accountRoot) return;
         var pass = new OnlinePass(_account, root) { Log = s => Updater.Log(root, s) };
         _standingPass = pass;
-        if (await pass.WriteAsync() && _standingPass == pass) pass.KeepFresh();
+        await pass.WriteAsync();
+        if (_standingPass == pass) pass.KeepFresh();   // (without a ticket too: it is asked for again)
     }
 
     /// <summary>the game's window opened: the ticket kept fresh while it runs</summary>
     void AccountGameStarted()
     {
-        if (_pass != null && File.Exists(_pass.File)) _pass.KeepFresh();
+        if (_pass != null && _account is { SignedIn: true }) _pass.KeepFresh();   // (not signed in yet: AccountStandingPass, once it is)
     }
 
     /// <summary>(v0.5.5) after the game: the report it wrote (reports/crash_*.txt, freeze_*, rollback_*), or one made from its
@@ -178,17 +254,31 @@ public sealed partial class MainWindow
     internal async Task<bool> AccountCrashReport(string root, DateTime started, int exit, string log)
     {
         if (!ExitCodeReport.On(Environment.GetEnvironmentVariable(ExitCodeReport.Variable)) || _account == null || !AccountMode) return false;
-        bool on;
-        try { string f = Path.Combine(root, "config", "crash_reports.txt"); on = !(File.Exists(f) && File.ReadAllText(f).Trim().StartsWith("off", StringComparison.OrdinalIgnoreCase)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { on = true; }
-        try { return await CrashReport.SendIfAnyAsync(_account, root, started, on, Updater.InstalledCommit(root), s => Updater.Log(root, s), exit, log); }
+        try { return await CrashReport.SendIfAnyAsync(_account, root, started, CrashReportsOn(root), BuildCommit.Reported(root), s => Updater.Log(root, s), exit, log); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or HttpRequestException or AccountException) { Updater.Log(root, "crash report not sent: " + e.Message); return false; }
+    }
+
+    /// <summary>old reports go, once a start and off the window's thread (OpenSmash.Core CrashReport.Tidy)</summary>
+    internal Task TidyReports()
+    {
+        if (_reportsTidied || _project?.Root is not { } root) return Task.CompletedTask;
+        _reportsTidied = true;
+        return Task.Run(() => CrashReport.Tidy(root, DateTime.UtcNow, s => Updater.Log(root, s)));
+    }
+    bool _reportsTidied;
+
+    /// <summary>Settings > Privacy > crash reports: on unless config/crash_reports.txt says off</summary>
+    static bool CrashReportsOn(string root)
+    {
+        try { string f = Path.Combine(root, "config", "crash_reports.txt"); return !(File.Exists(f) && File.ReadAllText(f).Trim().StartsWith("off", StringComparison.OrdinalIgnoreCase)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
     }
 
     /// <summary>the game exited: no more renewal; the GSP it earned read again</summary>
     internal void AccountGameEnded(string root)
     {
         _pass?.Dispose(); _pass = null;
-        if (AccountMode && _backgroundActions) _ = AccountLoadGsp(root);
+        _accountLoadedAt = DateTime.MinValue;   // (Profile asks when it is opened next)
+        if (AccountMode && _backgroundActions && Surface.CurrentView == "profile") _ = AccountLoadGsp(root);
     }
 }

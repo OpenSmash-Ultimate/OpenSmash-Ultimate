@@ -9,7 +9,7 @@ namespace OpenSmash.Launcher
 {
     // The lobby's public, read-only pages (tools/nex/board.py): /status.json (players online now, rooms, open rooms:
     // counts only) and /leaderboard.json (each ranked player's opaque id, position, best GSP and main fighter; a name
-    // only for a player who chose to show one). The home page's right column shows them, asked again every minute.
+    // only for a player who chose to show one). Play shows the first, Profile both, asked again every minute meanwhile.
     public sealed class LobbyStatus
     {
         public int Online, Rooms, Arenas, OpenRooms, Playing, Ranked;
@@ -39,7 +39,7 @@ namespace OpenSmash.Launcher
             {
                 using var j = JsonDocument.Parse(json);
                 var r = j.RootElement;
-                if (r.ValueKind != JsonValueKind.Object || !r.TryGetProperty("online", out _)) return null;
+                if (r.ValueKind != JsonValueKind.Object || !r.TryGetProperty("online", out var online) || online.ValueKind != JsonValueKind.Number) return null;
                 return new LobbyStatus
                 {
                     Online = Int(r, "online"), Rooms = Int(r, "rooms"), Arenas = Int(r, "arenas"),
@@ -63,13 +63,14 @@ namespace OpenSmash.Launcher
                     if (p.ValueKind != JsonValueKind.Object) continue;
                     var row = new BoardRow
                     {
-                        Rank = Int(p, "rank"), Fighter = p.TryGetProperty("fighter", out var f) && f.TryGetInt32(out int k) ? k : -1,
-                        Gsp = p.TryGetProperty("gsp", out var g) && g.TryGetUInt32(out uint gsp) ? gsp : 0,
-                        Id = p.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() ?? "" : "",
-                        Name = p.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? Clean(n.GetString() ?? "") : "",
+                        Rank = Int(p, "rank"), Fighter = p.TryGetProperty("fighter", out var f) && f.ValueKind == JsonValueKind.Number && f.TryGetInt32(out int k) ? k : -1,
+                        Gsp = p.TryGetProperty("gsp", out var g) && g.ValueKind == JsonValueKind.Number && g.TryGetUInt32(out uint gsp) ? gsp : 0,
+                        Id = p.TryGetProperty("id", out var id) ? OpenSmash.Core.JsonText.Text(id) : "",
+                        Name = p.TryGetProperty("name", out var n) ? Clean(OpenSmash.Core.JsonText.Text(n)) : "",
                     };
                     if (row.Rank > 0) rows.Add(row);
                 }
+                if (rows.Count == 0 && players.GetArrayLength() > 0) return null;   // (rows, and not one that is a player's: not an empty board)
                 rows.Sort((a, b) => a.Rank.CompareTo(b.Rank));
                 int ranked = Int(r, "ranked");
                 return (rows.GetRange(0, Math.Min(take, rows.Count)), Math.Max(ranked, rows.Count));
@@ -97,8 +98,10 @@ namespace OpenSmash.Launcher
         // What a row shows: the player's chosen name, else their main fighter's.
         public static string Who(BoardRow row) => row.Name != "" ? row.Name : DiscordAccount.FighterName(row.Fighter) + " player";
 
-        public static async Task<(LobbyStatus? Status, string? Board)> Fetch(HttpClient http, CancellationToken cancel, string? repo = null)
+        /// <param name="board">false: the players online only</param>
+        public static async Task<(LobbyStatus? Status, string? Board, bool NoInternet)> Fetch(HttpClient http, CancellationToken cancel, string? repo = null, bool board = true)
         {
+            Exception? why = null;
             async Task<string?> Get(string path)
             {
                 try
@@ -108,12 +111,13 @@ namespace OpenSmash.Launcher
                     using var r = await http.GetAsync(OpenSmash.Core.OfficialLobby.Page(path, repo), timeout.Token);   // (plain HTTP: the lobby serves no TLS)
                     return r.IsSuccessStatusCode ? await r.Content.ReadAsStringAsync(timeout.Token) : null;
                 }
-                catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or InvalidOperationException) { return null; }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or InvalidOperationException or System.IO.IOException) { why = e; return null; }
             }
             var status = Get("/status.json");
-            var board = Get("/leaderboard.json");
-            string? s = await status;
-            return (s == null ? null : ParseStatus(s), await board);
+            var rows = board ? Get("/leaderboard.json") : Task.FromResult<string?>(null);
+            var s = await status is { } text ? ParseStatus(text) : null;
+            string? top = await rows;
+            return (s, top, s == null && await Internet.Missing(why));
         }
     }
 }

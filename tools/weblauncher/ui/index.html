@@ -137,29 +137,28 @@
       <form id="settings" autocomplete="off">
         <h2>Display</h2>
         <div class="grid">
-          <label>Window<select name="window"></select></label>
+          <label title="F11 switches while playing.">Window mode<select name="window"></select></label>
           <label>Window size<select name="window_size"></select></label>
           <label>Frame pacing<select name="pacing"></select></label>
           <label>Render scale<select name="render_scale"></select></label>
           <label class="windows-only">Renderer<select name="renderer"></select></label>
-          <label>Frame rate<select name="overlay"></select></label>
-          <label>Hide the mouse pointer<select name="hide_cursor"></select></label>
+          <label title="F1 toggles it while playing.">Show FPS<select name="overlay"></select></label>
+          <label>Hide mouse cursor<select name="hide_cursor"></select></label>
           <label>Volume <output id="volume-out"></output><input name="volume" type="range" min="0" max="100" step="5"></label>
         </div>
         <h2>Online</h2>
         <div class="grid">
           <label>Your name<input name="name" type="text" maxlength="64"></label>
-          <label>Lobby<select name="lobby"></select></label>
-          <label class="lobby-region">Server region<select name="region"></select>
-            <small>The official server you play on: Europe, North America East or South America. Players on another region are not listed.</small></label>
-          <label class="lobby-code">Lobby code<input name="code" type="text" maxlength="40"></label>
-          <label class="lobby-server">Room code or server (host:port)<input name="server" type="text" maxlength="120"></label>
-          <label class="lobby-direct" title="Rooms of your own, a friend's or this network (LAN) only. The official lobbies never connect players directly.">Direct connections<select name="direct"></select></label>
+          <label>Online mode<select name="lobby"></select></label>
+          <label class="lobby-region" title="Players on another region are not listed.">Server region<select name="region"></select></label>
+          <label class="lobby-code" title="Case-sensitive.">Lobby code<input name="code" type="text" maxlength="40"></label>
+          <label class="lobby-server" title="A friend's room code, or host:port (for example 192.168.1.20:39420).">Server address<input name="server" type="text" maxlength="120"></label>
+          <label class="lobby-direct">Direct connections<select name="direct"></select></label>
         </div>
         <h2>Controllers</h2>
         <div class="grid">
-          <label>Keyboard plays as<select name="keyboard_player"></select></label>
-          <label>Controllers in the background<select name="background"></select></label>
+          <label>Keyboard player<select name="keyboard_player"></select></label>
+          <label>Controllers in background<select name="background"></select></label>
         </div>
         <div class="buttons">
           <button id="settings-save" type="submit" class="big primary">Save</button>

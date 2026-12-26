@@ -1224,15 +1224,17 @@ def game_library():
 
 
 def build_is_current(dll=False):
-    """build/ssbu.exe is newer than the runtime, the tools and the modules it is built from, and
-    has SDL3.dll beside it if SDL3 is there to build with (on Linux: build-linux/ssbu, also newer
-    than the Linux runtime and tools; on macOS: build-mac/OpenSmash.app's program, also newer
-    than the platform layers it is made with and the macOS tools, with SDL3.framework in the app). Not
+    """build/ssbu.exe is newer than the modules it is built from, was built from the runtime and the tools
+    as they are (tools/skyline.py changed_source: this system's), and has SDL3.dll beside it if SDL3 is
+    there to build with (on Linux: build-linux/ssbu; on macOS: build-mac/OpenSmash.app's program, with
+    SDL3.framework in the app). Not
     on Windows and Linux when it was compiled for another instruction set than today's (tools/isa.py).
-    dll (--game-dll): with game_library(), which is newer than all of that too; without it, with
+    dll (--game-dll): with game_library(), and both are newer than all of that; without it, with
     none (the builds remove it when they link the game into the program)."""
     library = game_library()
     if not os.path.isfile(EXE) or os.path.isfile(library) != dll:
+        return False
+    if not os.path.getsize(EXE):   # (an empty file, as a full disk or a power cut leaves it: the launcher asks for a build)
         return False
     if not MACOS:
         import isa
@@ -1244,21 +1246,20 @@ def build_is_current(dll=False):
         import cc
         if cc.SDL3_DLL and not os.path.isfile(os.path.join(ROOT, "build", "SDL3.dll")):
             return False
-    inputs = [os.path.join(ROOT, "runtime", n) for n in os.listdir(os.path.join(ROOT, "runtime"))]
-    inputs += [os.path.join(TOOLS, n) for n in os.listdir(TOOLS) if n.endswith(".py")]
-    if LINUX:
-        inputs += [os.path.join(ROOT, "runtime", "linux", n) for n in os.listdir(os.path.join(ROOT, "runtime", "linux"))]
-        inputs += [os.path.join(TOOLS, "linux", n) for n in os.listdir(os.path.join(TOOLS, "linux")) if n.endswith(".py")]
-    elif MACOS:
-        for folder in ("linux", os.path.join("linux", "include"), "macos", os.path.join("macos", "include")):
-            d = os.path.join(ROOT, "runtime", folder)
-            inputs += [os.path.join(d, n) for n in os.listdir(d)] if os.path.isdir(d) else []
-        inputs += [os.path.join(TOOLS, "mac", n) for n in os.listdir(os.path.join(TOOLS, "mac")) if n.endswith((".py", ".m"))]
-    inputs += [os.path.join(EXEFS, n) for n in os.listdir(EXEFS)]
+    built = min(os.path.getmtime(p) for p in ([EXE, library] if dll else [EXE]))
+    inputs = [os.path.join(EXEFS, n) for n in os.listdir(EXEFS)]
     nro = os.path.join(DUMP, "nro")
     inputs += [os.path.join(nro, n) for n in os.listdir(nro) if n.endswith(".nro")] if os.path.isdir(nro) else []
-    newest = max(os.path.getmtime(p) for p in inputs if os.path.isfile(p))
-    if not (os.path.getmtime(EXE) > newest and (not dll or os.path.getmtime(library) > newest)):
+    if any(os.path.getmtime(p) >= built for p in inputs if os.path.isfile(p)):
+        return False
+    # the runtime and the tools: the files tools/skyline.py's check goes by, so both say the same. With a library their
+    # dates decide: build_inputs.json is written for the program, which tools/runtime_fetch.py replaces alone, and so
+    # says nothing of what an older library was made from
+    import skyline
+    why = skyline.changed_source(ROOT, EXE, than=built, by_date=dll,
+                                 skip=skyline.not_built("linux" if LINUX else "macos" if MACOS else "windows"))
+    if why:
+        log(f"  {why}")
         return False
     # (SSBU_BUILD_COMMIT_CHECK, on unless 0) and the commit the program says it was built from is the sources' one,
     # or what it was built from is the same (tools/build_commit.py): the dates alone passed a program an update never built

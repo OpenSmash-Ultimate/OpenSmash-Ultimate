@@ -212,12 +212,18 @@ GameCube controllers, with the game's own GameCube controls. `SSBU_GC_USB=0` lea
 
 | Switch button | Keyboard |
 | :--- | :--- |
-| Left stick | Arrow keys |
-| A / B / X / Y | <kbd>Z</kbd> / <kbd>X</kbd> / <kbd>C</kbd> / <kbd>V</kbd> |
-| L / R | <kbd>A</kbd> / <kbd>S</kbd> |
-| ZL / ZR | <kbd>Q</kbd> / <kbd>W</kbd> |
+| Left stick | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> |
+| Modifier (walk, tilts) | Hold <kbd>Shift</kbd> |
+| A / B | <kbd>U</kbd> / <kbd>O</kbd> |
+| X / Y (jump) | <kbd>Space</kbd> / <kbd>N</kbd> |
+| L / R (grab) | <kbd>Q</kbd> / <kbd>P</kbd> |
+| ZL / ZR (shield) | <kbd>E</kbd> / <kbd>;</kbd> |
 | + / − | <kbd>Return</kbd> / <kbd>Delete</kbd> |
 | Right stick | <kbd>I</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> |
+| D-pad (taunts) | Arrow keys |
+
+Settings from before this layout keep the [standard keys](PLAYING.md#standard-keyboard-controls); **Controllers → Keyboard
+controls** in the game's settings switches between them.
 
 On a Mac keyboard the top row controls the brightness, volume and so on, and the F keys need
 <kbd>fn</kbd>. The <kbd>⌘ Command</kbd> + number keys do the same without it:

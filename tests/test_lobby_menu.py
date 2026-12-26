@@ -171,6 +171,13 @@ class Menu:
     def toast(self):
         return self.ask('toast')[len('toast '):]
 
+    def toast_when(self, text, wait=5.0):
+        """The message, waiting up to `wait` s for that one: match_follow says it on a later frame than the row's value
+        when the lobby's answer comes between the two, and "toast" runs no frame, so frames go on here."""
+        got = [self.toast()]
+        until(lambda: got[-1] == text or self.frames(0.02) or got.append(self.toast()), wait)
+        return got[-1]
+
     def net(self, wait=5):
         """(version asked for, version spoken (0: not joined), joined to a lobby)."""
         return tuple(map(int, self.ask(f'net {wait}', wait + 10).split()[1:]))
@@ -379,8 +386,8 @@ class Pages(MenuTest):
     def test_other_pages_as_before(self):
         m = self.menu()
         m.key('ESC')
-        renderer = ['Renderer'] if sys.platform != 'darwin' else []   # (#429: in sight, under Picture)
-        display = ['Window', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', 'Frame rate',
+        renderer = ['Renderer'] if os.name == 'nt' else []   # (#429: in sight, under Picture. Windows only: Linux always draws through DXVK, the Mac through Metal)
+        display = ['Window mode', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', 'Frame rate',
                    'Motion between frames', 'Show advanced settings']
         self.assertEqual(m.labels(), display)   # (the everyday rows; the rest are behind the switch)
         m.key('DOWN', sum(1 for r in m.rows()[:m.labels().index('Frame pacing')] if r['kind'] != 0))   # (read-only rows are passed over)
@@ -388,12 +395,12 @@ class Pages(MenuTest):
         m.key('DOWN', 3)   # (Frame rate, Motion between frames)
         self.assertEqual(m.at()['label'], 'Show advanced settings')
         m.key('RIGHT')
-        display = ['Window', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', 'Frame rate',
-                   'Motion between frames', 'Show advanced settings', 'Hide the mouse pointer', 'Timer position', 'Frames queued ahead', 'Frame rate in the corner'] + (['Graphics card'] if os.name == 'nt' else [])   # (the advanced rows under the switch)
+        display = ['Window mode', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', 'Frame rate',
+                   'Motion between frames', 'Show advanced settings', 'Hide mouse cursor', 'Timer position', 'Frames queued ahead', 'Show FPS'] + (['Graphics card'] if os.name == 'nt' else [])   # (the advanced rows under the switch)
         self.assertEqual(m.labels(), display)   # (in sections: Window, Picture, Smoothness, Graphics)
         self.assertIn('show_advanced = 1', (m.dir / 'display.ini').read_text())
         m.type('2')
-        self.assertEqual(m.labels(), ['Controllers', 'Keyboard plays as', 'Keyboard keys...', 'Pads when not focused',
+        self.assertEqual(m.labels(), ['Controllers', 'Keyboard player', 'Keyboard controls', 'Keyboard keys...', 'Controllers in background',
                                       'Open controllers.ini'])
         for _ in range(6):   # (the keyboard's page: Back, a row a binding, the defaults; Backspace back)
             if m.labels()[m.page()[2]] == 'Keyboard keys...':
@@ -401,11 +408,11 @@ class Pages(MenuTest):
             m.key('DOWN')
         m.key('ENTER')
         labels = m.labels()
-        self.assertEqual((labels[0], len(labels), labels[-1]), ('< Back', 27, 'Reset keys to defaults'))   # (26 bindings + WALK)
+        self.assertEqual((labels[0], len(labels), labels[-1]), ('< Back', 28, 'Reset keys to defaults'))   # (24 bindings, MODX and MODY)
         m.key('BKSP')
-        self.assertEqual(m.labels()[2], 'Keyboard keys...')
+        self.assertEqual(m.labels()[3], 'Keyboard keys...')
         m.type('3')
-        self.assertEqual(m.labels(), ['Now', 'Play online in', 'Your name', 'Direct connections', 'Input delay'] + (['Rollback netcode'] if os.name == 'nt' or sys.platform.startswith('linux') else [])
+        self.assertEqual(m.labels(), ['Now', 'Online mode', 'Your name', 'Direct connections', 'Input delay'] + (['Rollback netcode'] if os.name == 'nt' or sys.platform.startswith('linux') else [])
                          + ['Netplay version'])   # (offline: no code; rollback: Windows and Linux)
         m.type('6')
         self.assertEqual(m.labels(), ['Mods', 'ARCropolis code patches', 'No mod installed'])   # (the harness has no mods)
@@ -416,11 +423,28 @@ class Pages(MenuTest):
                 else ['F1', 'F2', 'F3', 'F11, Alt+Enter'])
         self.assertEqual(m.labels(), ['Interface language', 'Game language', 'Volume', 'Restart the game', 'Quit the game', 'Esc / Home button', *keys, 'Game version', 'OpenSmash (recomp)', 'Launcher'])
 
-    @unittest.skipIf(sys.platform == 'darwin', 'the Mac program has no Renderer row (Metal only)')
+    def test_show_fps_has_three_steps(self):
+        """Display > Show FPS: Off, FPS, Details, saved as overlay = 0, 1, 2 (the launcher's row has the same three)."""
+        m = self.menu()
+        m.key('ESC')
+        m.go_to('Show advanced settings')
+        m.key('RIGHT')
+        m.go_to('Show FPS')
+        self.assertEqual(m.row('Show FPS')['value'], 'Off')
+        seen = []
+        for _ in range(3):
+            m.key('RIGHT')
+            seen.append((m.row('Show FPS')['value'], re.search(r'^overlay\s*=\s*(\w+)', m.file('display.ini'), re.M).group(1)))
+        self.assertEqual(seen, [('FPS', '1'), ('Details', '2'), ('Off', '0')])
+        m.key('LEFT')
+        self.assertEqual(m.row('Show FPS')['value'], 'Details')
+
+    @unittest.skipIf(os.name != 'nt', 'only the Windows program has a Renderer row (Linux: DXVK, the Mac: Metal)')
     def test_renderer_row(self):
         """Display > Renderer: the system's own renderer (Windows: auto, then direct3d11), then Vulkan,
         saved in display.ini for the next start (runtime/renderer.h's names)."""
-        own = 'auto (Direct3D 11)' if os.name == 'nt' else 'dxvk'   # (auto says which one this start drew with)
+        own = 'Auto (Direct3D 11)' if os.name == 'nt' else 'Auto (DXVK)'   # (auto says which one this start drew with)
+        saved = 'auto' if os.name == 'nt' else 'dxvk'   # (what display.ini keeps: renderer.h's names)
         m = self.menu()   # (#429: the row shows without the advanced switch)
         m.key('ESC')
         labels = m.labels()
@@ -431,17 +455,17 @@ class Pages(MenuTest):
         self.assertEqual(m.at()['label'], 'Renderer')
         if os.name == 'nt':
             m.key('RIGHT')
-            self.assertEqual(m.row('Renderer')['value'], 'direct3d11')
+            self.assertEqual(m.row('Renderer')['value'], 'Direct3D 11')
             self.assertIn('renderer = direct3d11', (m.dir / 'display.ini').read_text())
             self.assertIn('renderer_menu = direct3d11', (m.dir / 'display.ini').read_text())   # (kept over an older launcher's d3d11)
         m.key('RIGHT')
-        self.assertEqual(m.row('Renderer')['value'], 'vulkan')
+        self.assertEqual(m.row('Renderer')['value'], 'Vulkan')
         self.assertIn('renderer = vulkan', (m.dir / 'display.ini').read_text())
         m.key('RIGHT')
         self.assertEqual(m.row('Renderer')['value'], own)
-        self.assertIn(f'renderer = {own.split()[0]}', (m.dir / 'display.ini').read_text())
+        self.assertIn(f'renderer = {saved}', (m.dir / 'display.ini').read_text())
         m.key('LEFT')
-        self.assertEqual(m.row('Renderer')['value'], 'vulkan')
+        self.assertEqual(m.row('Renderer')['value'], 'Vulkan')
 
     def test_offline(self):
         m = self.menu()
@@ -449,7 +473,7 @@ class Pages(MenuTest):
         is_open, page, sel, rows = m.page()
         self.assertEqual([(r['label'], r['value']) for r in rows], [('Lobby', 'offline'), ('Netplay version', '2')])
         self.assertEqual(sel, 1)   # (the Lobby row is information: the cursor is on the next)
-        self.assertIn('choose a lobby in Online > Play online in', rows[0]['help'])
+        self.assertIn('choose a lobby in Online > Online mode', rows[0]['help'])
 
 
 class Mouse(MenuTest):
@@ -681,7 +705,32 @@ class Pad(MenuTest):
         self.assertIn(labels[-1], drawn)
         self.assertNotIn(labels[0], drawn)   # (scrolled past)
         m.pad('B')
-        self.assertEqual(m.labels()[2], 'Keyboard keys...')
+        self.assertEqual(m.labels()[3], 'Keyboard keys...')
+
+    def test_keyboard_controls(self):
+        """Controllers > Keyboard controls: [keyboard] movement in controllers.ini, and Leverless's keys page (a row more:
+        MODX and MODY for WALK), whose reset leaves [keyboard]'s own keys alone."""
+        m = self.menu()
+        ini = m.dir / 'controllers.ini'
+        ini.write_text('[keyboard]\nA = J\nmovement = full\n[leverless]\nA = J\n')
+        m.key('ESC')
+        m.pad('R')   # (Controllers)
+        m.go_to('Keyboard controls')
+        self.assertIn('< Standard >', m.draw())
+        m.key('RIGHT')
+        self.assertIn('movement = ssf2', ini.read_text())
+        self.assertIn('< Smash Flash 2 >', m.draw())
+        m.key('RIGHT')
+        self.assertIn('movement = leverless', ini.read_text())
+        self.assertIn('< Leverless (WASD) >', m.draw())
+        m.go_to('Keyboard keys...')
+        m.pad('A')
+        self.assertEqual(len(m.labels()), 28)   # (27, and MODY)
+        m.go_to('Reset keys to defaults')
+        m.pad('A')
+        m.pad('A')
+        self.assertNotIn('A = J', ini.read_text().split('[leverless]')[1])   # (Leverless's own, and not [keyboard]'s)
+        self.assertEqual(ini.read_text().count('A = J'), 1)
 
     def test_reset_asks_first(self):
         m = self.menu()
@@ -875,28 +924,28 @@ class Region(MenuTest):
         return m
 
     def test_official_lobby_is_the_default_and_eos_reads_as_it(self):
-        """(#448 on main named the default 'public (worldwide, Epic)'. Here "auto" is the official lobby, relay only, and
-        its label says so. Epic Online Services are gone (0.5.0): an "eos" line reads as the official lobby.)"""
+        """(#448 on main named the default 'public (worldwide, Epic)'. Here "auto" is the official lobby, relay only,
+        shown as the launchers name it: Official servers. Epic Online Services are gone (0.5.0): an "eos" line reads as the official lobby.)"""
         m = self.online()
-        self.assertEqual(m.row('Play online in')['value'], 'official lobby (relay only, EU / NA East / SA)')
+        self.assertEqual(m.row('Online mode')['value'], 'Official servers')
         self.assertIn('Server region', m.labels())
         e = self.online('eos')
-        self.assertEqual(e.row('Play online in')['value'], 'official lobby (relay only, EU / NA East / SA)')
+        self.assertEqual(e.row('Online mode')['value'], 'Official servers')
         self.assertIn('Server region', e.labels())
         self.assertNotIn('Epic', ' '.join(e.labels()))
-        e.go_to('Play online in')
-        e.key('LEFT')   # (the first choice: around to the last, Host a room; then This network)
+        e.go_to('Online mode')
+        e.key('LEFT')   # (the first choice: around to the last, Host a room; then LAN)
         e.key('LEFT')
-        self.assertEqual((e.row('Play online in')['value'], e.file('online_server.txt')), ('this network (LAN)', 'lan'))
+        self.assertEqual((e.row('Online mode')['value'], e.file('online_server.txt')), ('LAN', 'lan'))
 
     def test_auto_then_each_region(self):
         m = self.online(files={'config/server_region_auto.txt': 'eu 24 1700000000\n'})
         r = m.row('Server region')
-        self.assertEqual((r['value'], r['kind']), ('Auto (EU, 24 ms)', 1))
+        self.assertEqual((r['value'], r['kind']), ('Auto (Europe, 24 ms)', 1))
         self.assertIn('Players on another region are not listed.', r['help'])
-        self.assertEqual(m.labels().index('Server region'), m.labels().index('Play online in') + 1)
+        self.assertEqual(m.labels().index('Server region'), m.labels().index('Online mode') + 1)
         m.go_to('Server region')
-        for value, saved in (('EU', 'eu'), ('NA East', 'na-east'), ('South America', 'sa'), ('Auto (EU, 24 ms)', 'auto')):
+        for value, saved in (('Europe', 'eu'), ('North America East', 'na-east'), ('South America', 'sa'), ('Auto (Europe, 24 ms)', 'auto')):
             m.key('RIGHT')
             self.assertEqual((m.row('Server region')['value'], m.file('config/server_region.txt')), (value, saved))
         m.key('LEFT')
@@ -907,13 +956,13 @@ class Region(MenuTest):
         self.assertEqual(m.row('Server region')['value'], 'South America')
 
     def test_the_file_as_it_is_read(self):
-        for text, value in (('NA-East\n', 'NA East'), ('# mine\neu\n', 'EU'), ('moon\n', 'Auto (NA East, 31 ms)'), ('auto\n', 'Auto (NA East, 31 ms)')):
+        for text, value in (('NA-East\n', 'North America East'), ('# mine\neu\n', 'Europe'), ('moon\n', 'Auto (North America East, 31 ms)'), ('auto\n', 'Auto (North America East, 31 ms)')):
             m = self.online(files={'config/server_region.txt': text, 'config/server_region_auto.txt': 'na-east 31 1700000000\n'})
             self.assertEqual(m.row('Server region')['value'], value, text)
 
     def test_auto_not_measured_yet(self):
         m = self.online(files={'config/keep.txt': ''})   # (the folder, no pick kept: asked in the background, shown when known)
-        self.assertIn(m.row('Server region')['value'], ('Auto', 'Auto (EU, 24 ms)'))
+        self.assertIn(m.row('Server region')['value'], ('Auto', 'Auto (Europe, 24 ms)'))
         self.assertTrue(until(lambda: (m.file('config/server_region_auto.txt') or '').startswith('eu 24 '), 5))   # (kept for the next start)
 
     def test_only_with_the_official_lobby(self):
@@ -1082,28 +1131,28 @@ class Matchmaking(MenuTest):
         self.assertRegex(m.value_until('Find a match', lambda v: v.startswith('searching')), r'^searching\.\.\. 0:0\d$')
         self.assertEqual(m.row('Lobby')['value'], '5 players, 2 searching')
         m.key('ENTER')
-        self.assertEqual(m.toast(), 'Searching already')
+        self.assertEqual(m.toast_when('Searching already'), 'Searching already')
         lobby.send(R.MATCH_STATE, match_state(sid, 2, role=2, peer=FAKE_IP + 9, name=b'Bravo'))
         self.assertEqual(m.value_until('Find a match', lambda v: v.startswith('with')), 'with Bravo: they host')
-        self.assertEqual(m.toast(), 'Matched with Bravo: they host (their room comes first in Rooms List)')
+        self.assertEqual(m.toast_when('Matched with Bravo: they host (their room comes first in Rooms List)'), 'Matched with Bravo: they host (their room comes first in Rooms List)')
         self.assertIn('Leave the match', m.labels())
         lobby.send(R.MATCH_STATE, match_state(sid, 2, role=2, flags=1, peer=FAKE_IP + 9, name=b'Bravo'))
         self.assertEqual(m.value_until('Find a match', lambda v: 'open' in v), 'with Bravo: their room is open')
-        self.assertEqual(m.toast(), "Bravo's room is open (Local Wireless > Rooms List)")
+        self.assertEqual(m.toast_when("Bravo's room is open (Local Wireless > Rooms List)"), "Bravo's room is open (Local Wireless > Rooms List)")
         self.assertIn('close this menu, then Local Wireless > Rooms List', m.row('Find a match')['help'])
         lobby.send(R.MATCH_STATE, match_state(sid, 4, role=2, peer=FAKE_IP + 9, name=b'Bravo'))
         self.assertEqual(m.value_until('Find a match', lambda v: 'left' in v), 'Bravo cancelled or left')
-        self.assertEqual(m.toast(), 'Matchmaking: Bravo cancelled or left')
+        self.assertEqual(m.toast_when('Matchmaking: Bravo cancelled or left'), 'Matchmaking: Bravo cancelled or left')
         self.assertNotIn('Leave the match', m.labels())
         m.go_to('Find a match')
         m.key('ENTER')   # (again: a new search)
         sid = match_sent(lobby, 1, sid)
         lobby.send(R.MATCH_STATE, match_state(sid, 2, role=1, peer=FAKE_IP + 9, name=b'Bravo'))
         self.assertEqual(m.value_until('Find a match', lambda v: v.startswith('with')), 'with Bravo: you host')
-        self.assertEqual(m.toast(), 'Matched with Bravo: you host (Local Wireless > Create a Room)')
+        self.assertEqual(m.toast_when('Matched with Bravo: you host (Local Wireless > Create a Room)'), 'Matched with Bravo: you host (Local Wireless > Create a Room)')
         m.go_to('Leave the match')
         m.key('ENTER')
-        self.assertEqual(m.toast(), 'You left the match')
+        self.assertEqual(m.toast_when('You left the match'), 'You left the match')
         self.assertEqual(match_sent(lobby, 0), sid)
         self.assertEqual(m.row('Find a match')['value'], 'not searching')
         self.assertEqual(m.at()['label'], 'Rooms')   # (the row under the one gone)
@@ -1133,7 +1182,7 @@ class Matchmaking(MenuTest):
         sid = match_sent(lobby, 1)
         m.go_to('Stop searching')
         m.key('ENTER')
-        self.assertEqual(m.toast(), 'Search stopped')
+        self.assertEqual(m.toast_when('Search stopped'), 'Search stopped')
         self.assertEqual(match_sent(lobby, 0), sid)
         self.assertEqual(m.labels()[:3], ['Lobby', 'Find a match', 'Rooms'])
 
@@ -1189,7 +1238,7 @@ class RealLobby(MenuTest):
 
 
 class Lan(MenuTest):
-    """LAN discovery (net.h): Online > Play online in > this network (online_server.txt "lan"), and the
+    """LAN discovery (net.h): Online > Online mode > LAN (online_server.txt "lan"), and the
     Lobby page's row of the rooms heard on this network, or of the host's own room announced there.
     The beacons go to 127.0.0.1 only (the host's relay on loopback; SSBU_NET_LAN_TEST=1 for the finder),
     on a free port."""
@@ -1210,7 +1259,7 @@ class Lan(MenuTest):
         guest.key('ENTER')
         self.assertEqual(guest.toast(), 'In a room on this network: Local Wireless > Rooms List')
         guest.type('3')
-        self.assertEqual(guest.row('Play online in')['value'], 'this network (LAN)')
+        self.assertEqual(guest.row('Online mode')['value'], 'LAN')
         self.assertEqual(guest.row('Netplay version')['note'], 'this network: 2')
         self.assertIn('room lanroom', guest.row('Now')['value'])
 
@@ -1225,9 +1274,9 @@ class Lan(MenuTest):
         m = self.menu()
         m.key('ESC')
         m.type('3')
-        m.go_to('Play online in')
+        m.go_to('Online mode')
         for _ in range(5):
-            if m.row('Play online in')['value'] == 'this network (LAN)':
+            if m.row('Online mode')['value'] == 'LAN':
                 break
             m.key('RIGHT')
         self.assertEqual(m.file('online_server.txt'), 'lan')

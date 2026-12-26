@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace OpenSmash.Launcher;
 
-// Settings > Controllers > Remap a controller: pick a connected pad, press SET beside a console button, then the pad's
+// Settings > Controls > Button layout > Remap: pick a connected pad, press SET beside a console button, then the pad's
 // button for it. Written to config\controllers.ini as [device <GUID>] (PadProfile.cs), which the game takes for that
 // model of pad on any port, over [device default] and the pad's type's and name's sections (runtime/hle_pad.c).
 internal sealed class RemapPage : UserControl
@@ -25,9 +25,11 @@ internal sealed class RemapPage : UserControl
     readonly List<RoomButton> padButtons = new();
     readonly Dictionary<string, RoomButton> setButtons = new(), clearButtons = new();
     readonly RoomButton dpad = new("D-PAD MOVES: OFF", "dpad_moves"), taunts = new("STICK TAUNTS: OFF", "stick_taunts");
-    readonly RoomButton resetAll = new("RESET THIS PAD", "reset"), openFile = new("OPEN CONTROLLERS.INI", "open-file");
+    readonly RoomButton resetAll = new("RESET CONTROLLER", "reset"), openFile = new("OPEN CONTROLLERS.INI", "open-file");
     DateTime nextScan;
+    const string NoPads = "Connect a controller.";
     public event Action? BackRequested;
+    public event Action? OpenFileRequested;   // (the form's controllers.ini Edit: it says so when the file is not there yet)
 
     public string StatusText => status;
     public PadDevice? Selected => pad;
@@ -57,11 +59,7 @@ internal sealed class RemapPage : UserControl
         dpad.Click += (_, _) => Toggle("dpad_moves");
         taunts.Click += (_, _) => Toggle("stick_taunts");
         resetAll.Click += (_, _) => ResetPad();
-        openFile.Click += (_, _) =>
-        {
-            string path = IniPath;
-            if (File.Exists(path)) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe", "\"" + path + "\"") { UseShellExecute = true });
-        };
+        openFile.Click += (_, _) => OpenFileRequested?.Invoke();
         timer.Tick += (_, _) => Poll();
     }
 
@@ -106,20 +104,50 @@ internal sealed class RemapPage : UserControl
             if (capturing != null) { capturing = null; SetStatus("Cancelled.", false); UpdateButtons(); return true; }
             BackRequested?.Invoke(); return true;
         }
+        if (keyData is Keys.Up or Keys.Down or Keys.Left or Keys.Right) { MoveFocus(keyData); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    // Arrows move between the buttons by position (Tab order went A SET, A DEFAULT, B SET...), Enter presses one.
+    public void MoveFocus(Keys key)
+    {
+        var items = Controls.OfType<RoomButton>().Where(b => b.Visible && b.Enabled).ToList();
+        if (items.Count == 0) return;
+        if (ActiveControl is not RoomButton cur || !cur.Focused || !items.Contains(cur)) { items.OrderBy(b => b.TabIndex).First().Focus(); return; }
+        var c = cur.Bounds;
+        float cx = c.X + c.Width / 2f, cy = c.Y + c.Height / 2f;
+        bool sideways = key is Keys.Left or Keys.Right;
+        var next = new List<(RoomButton B, float Along, float Off)>();
+        foreach (var b in items)
+        {
+            var r = b.Bounds;
+            float dx = r.X + r.Width / 2f - cx, dy = r.Y + r.Height / 2f - cy;
+            float along = key switch { Keys.Up => -dy, Keys.Down => dy, Keys.Left => -dx, _ => dx };
+            if (along <= 1 || sideways && (r.Bottom <= c.Top || r.Top >= c.Bottom)) continue;   // (Left / Right: the same row)
+            next.Add((b, along, Math.Abs(sideways ? dy : dx)));
+        }
+        if (next.Count == 0) return;
+        float near = next.Min(n => n.Along), band = sideways ? 1 : c.Height / 2f;   // (Up / Down: the next row, then the closest in it)
+        next.Where(n => n.Along <= near + band).MinBy(n => n.Off).B.Focus();
     }
 
     void Scan()
     {
-        if (source == null) { pads = Array.Empty<PadDevice>(); UpdateButtons(); return; }
+        if (source == null)
+        {   // (no SDL: no pads, and no stale buttons from the last time the page was open)
+            bool had = pads.Count > 0;
+            pads = Array.Empty<PadDevice>(); pad = null; capturing = null;
+            if (had) RebuildPadButtons();
+            UpdateButtons(); return;
+        }
         var now = source.Pads();
         bool changed = now.Count != pads.Count || now.Where((p, i) => p != pads[i]).Any();
         pads = now;
         if (pad != null && !pads.Contains(pad)) { pad = null; capturing = null; }
         if (pad == null && pads.Count > 0) pad = pads[0];
         if (changed) { RebuildPadButtons(); UpdateButtons(); }
-        if (source.Problem == "" && pads.Count == 0) SetStatus("Connect a controller: it shows here as soon as Windows sees it.", false);
-        else if (source.Problem == "" && status.StartsWith("Connect a controller")) SetStatus("", false);
+        if (source.Problem == "" && pads.Count == 0) SetStatus(NoPads, false);
+        else if (source.Problem == "" && status == NoPads) SetStatus("", false);
     }
 
     void RebuildPadButtons()
@@ -129,7 +157,7 @@ internal sealed class RemapPage : UserControl
         int i = 0;
         foreach (var p in pads.Take(4))
         {
-            var b = new RoomButton(p.Name.ToUpperInvariant(), "pad-" + i++) { TabIndex = i, AccessibleName = p.Name };
+            var b = new RoomButton(p.Name.ToUpperInvariant(), "pad-" + i++) { TabIndex = i, AccessibleName = p.Name, FitLabel = true };
             var chosen = p;
             b.Click += (_, _) => { pad = chosen; capturing = null; UpdateButtons(); Invalidate(); };
             padButtons.Add(b); Controls.Add(b);
@@ -154,7 +182,7 @@ internal sealed class RemapPage : UserControl
         else if (DateTime.UtcNow > captureUntil)
         {
             capturing = null;
-            SetStatus("Nothing was pressed: press SET to try again.", false);
+            SetStatus("No button pressed. Try again.", false);
             UpdateButtons();
         }
     }
@@ -165,7 +193,7 @@ internal sealed class RemapPage : UserControl
         capturing = button;
         before = source.Pressed(pad.Id);
         captureUntil = DateTime.UtcNow.AddSeconds(8);
-        SetStatus(UiLocale.Format("Press the button for {0} on {1}. Esc cancels.", PadProfile.ButtonLabel(button), pad.Name), false);
+        SetStatus(UiLocale.Format("Press a button for {0}. Esc to cancel.", PadProfile.ButtonLabel(button)), false);
         UpdateButtons();
     }
 
@@ -178,8 +206,8 @@ internal sealed class RemapPage : UserControl
             Directory.CreateDirectory(Path.GetDirectoryName(IniPath)!);
             File.WriteAllText(IniPath, text, new UTF8Encoding(false));
             if (PadProfile.Buttons.Contains(key))
-                SetStatus(value == null ? UiLocale.Format("{0}: back to the default.", PadProfile.ButtonLabel(key))
-                                        : UiLocale.Format("{0} is now {1}. The game uses it at its next start.", PadProfile.ButtonLabel(key), PadProfile.SourceLabel(value)), false);
+                SetStatus(value == null ? UiLocale.Format("{0} is back to default.", PadProfile.ButtonLabel(key))
+                                        : UiLocale.Format("{0} is now {1}.", PadProfile.ButtonLabel(key), PadProfile.SourceLabel(value)), false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { SetStatus("controllers.ini could not be written: " + e.Message, true); }
         UpdateButtons();
@@ -198,7 +226,7 @@ internal sealed class RemapPage : UserControl
         if (pad == null) return;
         string text = IniText();
         foreach (string k in PadProfile.Buttons.Concat(PadProfile.Switches)) text = PadProfile.Set(text, PadProfile.SectionFor(pad.Guid), k, null);
-        try { File.WriteAllText(IniPath, text, new UTF8Encoding(false)); SetStatus("This controller's own buttons are gone: it plays as every other.", false); }
+        try { File.WriteAllText(IniPath, text, new UTF8Encoding(false)); SetStatus("Controller reset.", false); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { SetStatus("controllers.ini could not be written: " + e.Message, true); }
         UpdateButtons();
         Invalidate();
@@ -240,11 +268,11 @@ internal sealed class RemapPage : UserControl
             setButtons[b].SetBounds(X(x + colW - 196), X(y), X(84), X(32));
             clearButtons[b].SetBounds(X(x + colW - 106), X(y), X(106), X(32));
         }
-        float by = 88 + 8 * 34 + 12;
-        dpad.SetBounds(X(0), X(by), X(W * .24f), X(38));
-        taunts.SetBounds(X(W * .25f), X(by), X(W * .24f), X(38));
-        resetAll.SetBounds(X(W * .52f), X(by), X(W * .22f), X(38));
-        openFile.SetBounds(X(W * .76f), X(by), X(W * .24f), X(38));
+        float by = 88 + 8 * 34 + 12, half = (colW - 12) / 2, right = colW + 24;   // (two under each column)
+        dpad.SetBounds(X(0), X(by), X(half), X(38));
+        taunts.SetBounds(X(half + 12), X(by), X(half), X(38));
+        resetAll.SetBounds(X(right), X(by), X(half), X(38));
+        openFile.SetBounds(X(right + half + 12), X(by), X(half), X(38));
         foreach (RoomButton b in Controls.OfType<RoomButton>()) b.UiScale = s;
         Invalidate();
     }
@@ -262,8 +290,6 @@ internal sealed class RemapPage : UserControl
         }
         Text(pads.Count == 0 ? "NO CONTROLLER CONNECTED" : "CONTROLLER", 0, 0, W, 24, 13, Theme.Muted, true);
         if (pad != null)
-            Text(pad.Type + "   GUID " + pad.Guid, W * .45f, 2, W * .55f, 22, 11, Theme.Dim);
-        if (pad != null)
         {
             string ini = IniText();
             for (int i = 0; i < PadProfile.Buttons.Length; i++)
@@ -279,6 +305,6 @@ internal sealed class RemapPage : UserControl
             }
         }
         float sy = 88 + 8 * 34 + 58;
-        Text(status != "" ? status : "Changes are saved at once in config\\controllers.ini and used when the game starts.", 0, sy, W, 24, 12, statusBad ? Theme.Bad : Theme.Muted);
+        Text(status != "" ? status : "Changes apply the next time the game starts.", 0, sy, W, 24, 12, statusBad ? Theme.Bad : Theme.Muted);
     }
 }

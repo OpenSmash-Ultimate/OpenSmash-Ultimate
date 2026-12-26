@@ -72,7 +72,7 @@ class RendererOption(unittest.TestCase):
             ('pacing = clock\n', 'pacing 0 '), ('pacing = vrr\n', 'pacing 1 '), ('pacing = display\n', 'pacing 2 '),
             ('latency = 1\n', 'latency 1 '), ('latency = 3\n', 'latency 3 '),
             ('hide_cursor = 0\n', 'cursor 0 '), ('hide_cursor = 1\n', 'cursor 1 '),
-            ('overlay = 0\n', 'overlay 0 '), ('overlay = 1\n', 'overlay 1 '),
+            ('overlay = 0\n', 'overlay 0 '), ('overlay = 1\n', 'overlay 1 '), ('overlay = 2\n', 'overlay 2 '), ('overlay = 3\n', 'overlay 1 '), ('window = windowed\n', 'overlay 0 '),
             ('render_scale = 1\n', 'scale 1 '), ('render_scale = auto\n', 'scale 0 '), ('render_scale = 1.5\n', 'scale 1.5 '),
             ('render_scale = 2\n', 'scale 2 '), ('render_scale = 3\n', 'scale 3 '),
             ('renderer = auto\n', 'renderer auto '), ('renderer = direct3d11\n', 'renderer direct3d11 '), ('renderer = vulkan\n', 'renderer vulkan '),

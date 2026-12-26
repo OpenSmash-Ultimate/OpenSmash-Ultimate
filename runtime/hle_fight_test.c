@@ -81,6 +81,12 @@ static int entry_work_id(Cpu *c, u64 *id) {
     return state > 0;
 }
 
+/* (hle_replay.c) The player a fighter's module accessor belongs to, from 0; -1 not known. */
+int fight_test_entry(Cpu *c, u64 boma) {
+    u64 id;
+    return entry_work_id(c, &id) ? (int)getter(c, FD("24WorkModule__get_int_impl") "i", boma, id, NULL) : -1;
+}
+
 /* The game's FighterManager says a fight is on: its ready-go flag (impl + 0xd2). Any thread. */
 static int ready_go(void);
 /* (gpu_overlay.c's ping badge: hidden while a fight is on) Read on the game's thread at each frame end and kept
@@ -390,7 +396,7 @@ static void record_before(Cpu *c, const u64 args[8], void *ctx) {
         fprintf(stderr, "[fight] debug match: the screens' stage choice: ui_stage %llx form %u, hazards %u; rule: stock %u, item appear %u\n",
                 (unsigned long long)ld64(sel), ld32(sel + 8), ld8(GAME_ADDR(STAGE_HAZARDS)), ld8(block + 0x4c), ld32(block + 0x54));
         dm_stage(&match, P(u8, sel), P(u8, GAME_ADDR(STAGE_HAZARDS)), P(u8, block + 0x54));
-        if (match.time > 0) st32(block + 0x48, (u32)match.time * 3600);   /* (the time limit, in frames: 25200 is 7 minutes) */
+        dm_rule(&match, P(u8, block));
     }
     /* A human player 2 plays on controller slot 2 when something drives it: SSBU_SEQ2's sequence, else a pad
      * connected there (a remap test's scripted pad, tools/dev/fakexi.c). Set as a controller that joined the
@@ -439,6 +445,14 @@ static DWORD WINAPI end_watch(LPVOID unused) {
 #endif
     ExitProcess(0);
     return 0;
+}
+
+/* (hle_replay.c) Its recording is over, or the match: a run that is to end (SSBU_DEBUG_END) ends now, though the game may never come
+ * to that many fight frames. */
+void fight_test_over(long long frames) {
+    if (!end_limit || end_fired) return;
+    end_count = frames;
+    end_fired = shown > 0 ? shown : 1;
 }
 
 /* The vsync thread, at each frame shown (ipc_vi.c): the fight frames SSBU_DEBUG_END counts, and
@@ -502,6 +516,18 @@ static void shaders_end(Cpu *c, const u64 args[8], void *ctx) {
             gfx_warm_hint(shaders_stage_seen, 0);
         }
     }
+}
+
+/* (hle_replay.c, a game that was started before anybody chose the match: on its own thread, before the match is set up; that there will be one is said before the game runs) */
+void fight_test_match_later(void) {
+    if (!match_on) frame_hook_add(FRAME_HOOK_RECORD, FRAME_ORDER_FIGHT_TEST, record_before, record_after, NULL);
+    match_on = 1;
+}
+void fight_test_match(const char *text, const char *ends) {
+    dm_init(&match);
+    dm_parse(&match, text);
+    fprintf(stderr, "[fight] debug match: %s\n", text);
+    if (!end_limit && (end_limit = dm_end_parse(ends))) CloseHandle(CreateThread(NULL, 0, end_watch, NULL, 0, NULL));
 }
 
 /* ---- start --------------------------------------------------------------------------------- */

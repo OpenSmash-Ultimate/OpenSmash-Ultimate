@@ -1,16 +1,10 @@
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Input.Platform;
-using Avalonia.Layout;
-using Avalonia.Media;
-
-using OpenSmash.Launcher;
-
+using OpenSmash.Core;
 namespace OpenSmash;
 
-// The Host / Join card of the Play page (as OpenSmash.Launcher/LauncherForm.HostJoin.cs; only the Windows launcher's is tested by
-// hand): the game started once with the enabled mods, hosting a room or joining one by its code.
+// The Play cards' PRIVATE ROOM (as OpenSmash.Launcher/LauncherForm.HostJoin.cs; only the Windows launcher's is tested by
+// hand): the game started once, without mods (VANILLA) or with the enabled ones (MODDED), hosting a room or joining one by
+// its code. The menu that asks which is Visuals/PlayRoom.cs.
 public sealed partial class MainWindow
 {
     IReadOnlyDictionary<string, string>? WithPrivatePlay(IReadOnlyDictionary<string, string>? ticket)
@@ -21,120 +15,94 @@ public sealed partial class MainWindow
         return all;
     }
 
-    async Task HostJoin()
+    // The last code joined and the router warning's "Don't warn again": launcher.ini, where the Windows launcher keeps them, else the
+    // files of their own this launcher wrote before.
+    internal static string JoinedCode(Project p)
     {
-        var p = RequireProject();
-        if (!p.IsBuilt || Surface.GameRunning || Surface.IsInstalling || Surface.ModsRunning || Surface.OperationRunning || Surface.HasPrompt) return;
-        // (the last code typed and the router warning: files of their own, launcher.ini being the settings page's)
-        string codeFile = p.ConfigFile("join_code.txt"), quietFile = p.ConfigFile("upnp_warn_off.txt");
-        string code = File.Exists(codeFile) ? File.ReadAllText(codeFile).Trim() : "";
-        bool host;
-        while (true)
-        {
-            var chosen = await AskHostOrJoin(code);
-            if (chosen == null) return;
-            (host, code) = chosen.Value;
-            if (!host)
-            {
-                try { Directory.CreateDirectory(Path.GetDirectoryName(codeFile)!); File.WriteAllText(codeFile, code + "\n"); } catch (IOException) { }
-                if (await OpenSmash.Core.PrivatePlay.HostAnswersAsync(code)) break;
-                if ((await Warn("The host does not answer. Check the room code, and that the host's game is running.", "Join anyway", false)).go) break;
-                continue;
-            }
-            if (File.Exists(quietFile) || await Task.Run(OpenSmash.Core.PrivatePlay.RouterOpensPorts)) break;
-            var answer = await Warn("Your router did not open the port (UPnP). Friends outside your network may not be able to join.", "Host anyway", true);
-            if (!answer.go) continue;
-            if (answer.never) try { Directory.CreateDirectory(Path.GetDirectoryName(quietFile)!); File.WriteAllText(quietFile, ""); } catch (IOException) { }
-            break;
-        }
         try
         {
-            while ((_checkingChanges || Surface.HasPrompt) && !_closed) await Task.Delay(100);   // (Play would return unseen during the start-up check of the mods folder, or under its prompts)
-            if (_closed) return;
+            if (IniFile.Value(p.ConfigFile("launcher.ini"), "opensmash", "join_code") is { Length: > 0 } code) return code;
+            string file = p.ConfigFile("join_code.txt"); return File.Exists(file) ? File.ReadAllText(file) : "";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+    }
+    static bool RouterWarningOff(Project p)
+    {
+        try { if (string.Equals(IniFile.Value(p.ConfigFile("launcher.ini"), "opensmash", "upnp_warn"), "off", StringComparison.OrdinalIgnoreCase)) return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return File.Exists(p.ConfigFile("upnp_warn_off.txt"));
+    }
+
+    // The game copies its room's code on Windows only (runtime/gpu_display.c display_clipboard_copy): elsewhere this launcher does,
+    // hidden behind it, as soon as the game has written the code down.
+    async Task CopyRoomCode(string file, CancellationToken over)
+    {
+        try
+        {
+            string old = File.Exists(file) ? File.ReadAllText(file) : "";   // (one that could not be deleted)
+            while (true)
+            {
+                await Task.Delay(500, over);
+                string text = File.Exists(file) ? File.ReadAllText(file) : "";
+                if (text == old || OpenSmash.Core.PrivatePlay.FindCode(text) is not { } code) continue;
+                if (Clipboard is { } clipboard) await clipboard.SetTextAsync(code);
+                return;
+            }
+        }
+        catch (Exception) { }   // (the game is over, or the clipboard will not take it: the code is in the file, as the game says)
+    }
+
+    async Task StartRoom(bool host)
+    {
+        var p = RequireProject();
+        if (Surface.GameRunning || Surface.IsInstalling || Surface.ModsRunning || Surface.OperationRunning || Surface.HasPrompt || ArenaInTheWay()) return;
+        if (GameMissing(p)) return;   // (MainWindow.Play.cs)
+        string way = Surface.RoomPanel, code = Surface.RoomCode;   // ("vanilla", "mods" or "hdr")
+        void Keep(string key, string value) { try { Directory.CreateDirectory(Path.GetDirectoryName(p.ConfigFile("launcher.ini"))!); IniFile.Set(p.ConfigFile("launcher.ini"), "opensmash", key, value); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
+        var asked = Surface.RoomAsk(host ? "Checking your router" : "Looking for the host");
+        try
+        {
+            if (host)
+            {
+                bool open = RouterWarningOff(p) || await Task.Run(OpenSmash.Core.PrivatePlay.RouterOpensPorts);
+                if (!Surface.RoomAsked(asked)) return;   // (the menu was left meanwhile)
+                string answer = open ? "yes" : await Surface.RoomWarn("Your router did not open the port", "Friends outside your network may not be able to join (UPnP).", "Host anyway", "Don't warn again", main: true);
+                if (answer == "no") return;
+                if (answer == "mid") Keep("upnp_warn", "off");
+            }
+            else
+            {
+                while (true)
+                {
+                    var answer = await OpenSmash.Core.PrivatePlay.AskHostAsync(code);
+                    if (!Surface.RoomAsked(asked)) return;
+                    if (answer == OpenSmash.Core.PrivatePlay.HostAnswer.Yes) break;
+                    // (a code made for the host's own network holds an address that means nothing outside it)
+                    bool near = OpenSmash.Core.PrivatePlay.ReadRoomCode(code, out var address, out _) && !System.Net.IPAddress.IsLoopback(address) && !OpenSmash.Core.PrivatePlay.Reachable(address.ToString());
+                    string next = answer == OpenSmash.Core.PrivatePlay.HostAnswer.NoNetwork
+                        ? await Surface.RoomWarn("No internet connection", "Check your internet connection, then try again.", "Try again", main: true)
+                        : await Surface.RoomWarn("The host does not answer", near ? "This code only works on the host's own network, and only while their game is running." : "The host's game has to be running. If it is, ask for a new code.", "Try again", "Join anyway", main: true);
+                    if (next == "no") return;
+                    if (next == "mid") break;
+                    Surface.RoomAskAgain(asked);
+                }
+                Keep("join_code", code);   // (only a code that led somewhere)
+            }
+            while ((_checkingChanges || Surface.HasPrompt) && !_closed && Surface.RoomAsked(asked)) await Task.Delay(100);   // (Play would return unseen during the start-up check of the mods folder, or under its prompts)
+            if (_closed || !Surface.RoomAsked(asked)) return;
+        }
+        finally { Surface.RoomAskEnd(asked); }
+        using var hosted = new CancellationTokenSource();
+        try
+        {
+            Surface.HdrLaunch = way == "hdr";   // (MainWindow.Hdr.cs)
+            Surface.PrivatePlayMods = way != "vanilla";
             Surface.PrivatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);   // (set only now, so a plain Play queued during the wait does not start a room game)
+            // (the last room's address: read before the game has written this one's, it sent friends to a room that is gone)
+            if (host) try { File.Delete(p.PathIn("netplay_address.txt")); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            if (host && !OperatingSystem.IsWindows()) _ = CopyRoomCode(p.PathIn("netplay_address.txt"), hosted.Token);
             await Play();
         }
-        finally { Surface.PrivatePlay = null; Surface.InvalidateVisual(); }
-    }
-
-    static TextBlock Words(string text) => new() { Text = UiLocale.Text(text), TextWrapping = TextWrapping.Wrap };
-
-    static Window Box(Panel rows) => new()
-    {
-        Title = "OpenSmash", Width = 480, SizeToContent = SizeToContent.Height, CanResize = false,
-        WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = rows
-    };
-
-    static Button Wide(string text) => new()
-    {
-        Content = UiLocale.Text(text), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center
-    };
-
-    async Task<(bool host, string code)?> AskHostOrJoin(string lastCode)
-    {
-        var rows = new StackPanel { Margin = new Thickness(20), Spacing = 8 };
-        var window = Box(rows);
-        var code = new TextBox { Text = lastCode, PlaceholderText = "XXXXX-XXXXX", MaxLength = 16 };
-        var wrong = Words("");
-        var host = Wide("HOST");
-        var join = Wide("JOIN");
-        host.Click += (_, _) => window.Close(((bool, string)?)(true, code.Text ?? ""));
-        void Join()
-        {
-            string typed = OpenSmash.Core.PrivatePlay.CleanCode(code.Text);
-            if (OpenSmash.Core.OnlineSettings.IsRoomCode(typed)) window.Close(((bool, string)?)(false, typed));
-            else wrong.Text = UiLocale.Text("That is not a room code: it has 10 letters and digits, like XXXXX-XXXXX.");
-        }
-        join.Click += (_, _) => Join();
-        code.KeyDown += (_, e) => { if (e.Key == Key.Enter) Join(); };
-        // (a clipboard: the board with its clip cut out, drawn so that no icon font is needed)
-        var clipboard = Geometry.Parse("M4,3 H7 V6 H17 V3 H20 V22 H4 Z M9,1 H15 V4 H9 Z");
-        var paste = new Button { Content = new PathIcon { Data = clipboard, Width = 16, Height = 16 }, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Stretch };
-        ToolTip.SetTip(paste, UiLocale.Text("Paste code"));
-        paste.Click += async (_, _) =>
-        {
-            string copied = "";
-            // (a clipboard that fails to answer must not end the launcher: this handler has no caller to catch it)
-            try { if (window.Clipboard != null) copied = OpenSmash.Core.PrivatePlay.CleanCode(await window.Clipboard.TryGetTextAsync()); }
-            catch (Exception) { }
-            if (copied != "")
-            {
-                code.Text = copied.Length > code.MaxLength ? copied[..code.MaxLength] : copied;
-                wrong.Text = "";
-            }
-            code.Focus();
-            code.CaretIndex = (code.Text ?? "").Length;
-        };
-        var entry = new DockPanel();
-        DockPanel.SetDock(paste, Dock.Right);
-        entry.Children.Add(paste);
-        entry.Children.Add(code);
-        window.KeyDown += (_, e) => { if (e.Key == Key.Escape) window.Close(); };
-        window.Opened += (_, _) => { if (lastCode != "") { code.Focus(); code.SelectAll(); } };
-        foreach (Control c in new Control[]
-        {
-            Words("Both start the game with your enabled mods: the host and the joiner need the same ones. Your mod list and settings stay as they are."),
-            Words("In the game: Local Wireless > Create a Room. The game copies your room code to give to friends."),
-            Words("The code contains your internet address: share it only with people you trust."),
-            host,
-            Words("Type or paste the host's room code. In the game: Local Wireless > Rooms List, then the host's room."),
-            entry, wrong, join
-        }) rows.Children.Add(c);
-        return await window.ShowDialog<(bool, string)?>(this);
-    }
-
-    async Task<(bool go, bool never)> Warn(string text, string anyway, bool offerNever)
-    {
-        var rows = new StackPanel { Margin = new Thickness(20), Spacing = 8 };
-        var window = Box(rows);
-        var never = new CheckBox { Content = UiLocale.Text("Don't warn me again"), IsVisible = offerNever };
-        var go = Wide(anyway);
-        var back = Wide("Back");
-        go.Click += (_, _) => window.Close(true);
-        back.Click += (_, _) => window.Close(false);
-        window.KeyDown += (_, e) => { if (e.Key == Key.Escape) window.Close(false); };
-        foreach (Control c in new Control[] { Words(text), never, go, back }) rows.Children.Add(c);
-        bool chosen = await window.ShowDialog<bool>(this);
-        return (chosen, never.IsChecked == true);
+        finally { hosted.Cancel(); Surface.PrivatePlay = null; Surface.HdrLaunch = false; Surface.InvalidateVisual(); }
     }
 }

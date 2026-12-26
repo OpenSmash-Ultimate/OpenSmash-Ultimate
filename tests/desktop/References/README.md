@@ -1,19 +1,15 @@
-# Original launcher artwork baselines
+# Launcher reference images
 
-These fifteen PNGs were captured from the original Windows Forms launcher at
-1440×810 before that implementation was removed. They are launcher artwork,
-not game screenshots or game-derived content. The original source was rendered
-offscreen, with animation clocks and particle seed fixed; no game or installer
-was started. The reference harness previously compared these states to the shared
-launcher with zero differing pixels.
+The first images here were captured from the original Windows Forms launcher and compared
+pixel by pixel on Windows, to prove that the shared launcher drew the same screens.
 
-`ReferenceImages.cs` compares the shared launcher's current output against these
-preserved images on Windows. Only live elapsed-clock text in the build view is
-masked, with the same rectangles as the retired reference harness. The graphics
-renderer caption and help text are also masked: upstream now enables Vulkan on
-AMD, NVIDIA and Intel. Their updated wording has separate regression checks;
-settings column geometry and all other original pixels remain compared. The settings tabs appended after Storage (Game, and Advanced on Windows) are masked; every original tab is still compared. Portable Skia
-checks still render all states, but do not claim pixel equivalence to GDI+.
+In 2026-12 the shared launcher got a look of its own (a plain background, rounded cards and
+buttons, a list of tabs in Settings), so every one of those images showed a screen that no
+longer exists. They were removed, not regenerated. What the screens hold is checked by the
+other files of this folder's parent (`Program.cs`, `SettingsChecks.cs`, `CommunityChecks.cs`,
+`NewsChecks.cs` and so on), at several window sizes.
 
-Keep the baselines unchanged when editing the launcher. Changes require deliberate
-visual review; do not regenerate expected images from the implementation under test.
+A new reference can be rendered on Windows (`OPENSMASH_TEST_SCREENSHOT` set) once a person has
+looked the screen over: put it here as `<screen>.png` and name it in `ReferenceImages.cs`.
+Keep a reference unchanged when editing the launcher; do not regenerate it from the code under
+test. References are launcher artwork only, never game screenshots or game-derived content.

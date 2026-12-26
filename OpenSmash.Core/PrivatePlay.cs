@@ -9,6 +9,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace OpenSmash.Core
@@ -28,9 +29,29 @@ namespace OpenSmash.Core
 
         public const string Variable = "SSBU_PRIVATE_PLAY";
 
+        /// <summary>a text with a Japanese or Chinese keyboard's full-width letters, digits and signs as the plain ones</summary>
+        public static string PlainWidth(string text) => string.Concat((text ?? "").Select(c => c >= '\uFF01' && c <= '\uFF5E' ? (char)(c - 0xFEE0) : c == '\u3000' ? ' ' : c));
+
         /// <summary>a typed or pasted code without the spaces, line breaks and invisible characters a chat can add</summary>
-        public static string CleanCode(string text) => string.Concat((text ?? "")
+        public static string CleanCode(string text) => string.Concat(PlainWidth(text)
             .Where(c => !char.IsWhiteSpace(c) && char.GetUnicodeCategory(c) != UnicodeCategory.Format)).ToUpperInvariant();
+
+        /// <summary>the room code in a copied text, a whole chat message too, as XXXXX-XXXXX; null when there is none</summary>
+        public static string FindCode(string text)
+        {
+            string plain = string.Concat(PlainWidth(text).Where(c => char.GetUnicodeCategory(c) != UnicodeCategory.Format));
+            // (with its dash first, which a chat may have made a longer one: ten letters in a row can be a word)
+            // (the dash of a phone's or a Japanese keyboard, and then one with spaces or a line's end beside it)
+            const string dash = "[-\u2010-\u2015\u2212\u30FC\uFF70]";
+            foreach (string between in new[] { dash, "", @"\s*" + dash + @"\s*", @"\s" })
+                foreach (Match m in Regex.Matches(plain, "(?<![0-9A-Za-z])([0-9A-Za-z]{5})" + between + "([0-9A-Za-z]{5})(?![0-9A-Za-z])"))
+                {
+                    if (between == @"\s" && plain.Trim().Length != m.Length) continue;   // (two words of a sentence are no code)
+                    string code = (m.Groups[1].Value + "-" + m.Groups[2].Value).ToUpperInvariant().Replace('O', '0').Replace('I', '1').Replace('L', '1');
+                    if (ReadRoomCode(code, out _, out _)) return code;
+                }
+            return null;
+        }
 
         /// <summary>runtime/room_code.h's room_code_read</summary>
         public static bool ReadRoomCode(string text, out IPAddress address, out int port)
@@ -56,11 +77,16 @@ namespace OpenSmash.Core
             return true;
         }
 
-        /// <summary>whether the host's game answers at the code's address. A JOIN of netplay version 0 is asked: the
-        /// host's relay (net_relay.c) says "another version" and changes nothing.</summary>
-        public static async Task<bool> HostAnswersAsync(string code, int tries = 3, int waitMs = 1000)
+        public enum HostAnswer { Yes, Silent, NoNetwork }
+
+        /// <summary>whether the host's game answers at the code's address</summary>
+        public static async Task<bool> HostAnswersAsync(string code, int tries = 3, int waitMs = 1000) => await AskHostAsync(code, tries, waitMs) == HostAnswer.Yes;
+
+        /// <summary>asks the host's game at the code's address. A JOIN of netplay version 0 is asked: the host's relay
+        /// (net_relay.c) says "another version" and changes nothing. NoNetwork: this PC has no way to that address.</summary>
+        public static async Task<HostAnswer> AskHostAsync(string code, int tries = 3, int waitMs = 1000)
         {
-            if (!ReadRoomCode(code, out var address, out int port)) return false;
+            if (!ReadRoomCode(code, out var address, out int port)) return HostAnswer.Silent;
             var join = new byte[4 + 8 + 32 + 32 + 40];
             join[0] = (byte)'S';
             join[1] = (byte)'N';
@@ -84,7 +110,7 @@ namespace OpenSmash.Core
                         try
                         {
                             var got = await done;
-                            if (got.Buffer.Length >= 4 && got.Buffer[0] == 'S' && got.Buffer[1] == 'N' && got.RemoteEndPoint.Equals(to)) return true;
+                            if (got.Buffer.Length >= 4 && got.Buffer[0] == 'S' && got.Buffer[1] == 'N' && got.RemoteEndPoint.Equals(to)) return HostAnswer.Yes;
                         }
                         catch (SocketException) { await wait; break; }   // (Windows: "port unreachable" comes back so)
                     }
@@ -92,8 +118,9 @@ namespace OpenSmash.Core
                 // (closing the socket ends the receive still waiting: its error is taken)
                 _ = receive?.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
             }
+            catch (SocketException e) when (e.SocketErrorCode is SocketError.NetworkUnreachable or SocketError.NetworkDown or SocketError.HostUnreachable or SocketError.AddressNotAvailable) { return HostAnswer.NoNetwork; }
             catch (SocketException) { }
-            return false;
+            return HostAnswer.Silent;
         }
 
         /// <summary>whether the router opens the hosting port by UPnP and its own address is on the internet. Windows

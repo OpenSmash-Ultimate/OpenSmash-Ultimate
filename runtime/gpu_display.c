@@ -69,7 +69,7 @@ static struct {
     int view;             /* VIEW_* (display.h) */
     int uw_online;        /* experimental_ultrawide_online: the picture shape kept in online matches (read at the start) */
     int timer;            /* TIMER_* (display.h): where a fight's timer is drawn */
-} cfg = {MODE_WINDOWED, 1280, 720, 3, 1, 1, 1, PACING_CLOCK, 0, "auto", 1.0f, 1.0, RENDERER_DEFAULT, "16:9", VIEW_HYBRID, 0, TIMER_RIGHT};
+} cfg = {MODE_WINDOWED, 1280, 720, 3, 1, 0, 1, PACING_CLOCK, 0, "auto", 1.0f, 1.0, RENDERER_DEFAULT, "16:9", VIEW_HYBRID, 0, TIMER_RIGHT};
 
 static int cfg_runahead;   /* display.ini's runahead (display_runahead) */
 static int cfg_frame_rate = 60;   /* display.ini's frame_rate: 60, 120 or 240 (display_frame_rate) */
@@ -151,7 +151,8 @@ static const char DEFAULT_INI[] =
     "; hide_cursor = 1: hide the mouse pointer over the game after 2 seconds without moving it.\n"
     "hide_cursor = 1\n"
     "; overlay = 1: show the frame rate in the corner from the start (F1 shows or hides it while playing).\n"
-    "overlay = 1\n"
+    ";   2: with the details that F2 adds.\n"
+    "overlay = 0\n"
     "; volume = 0-100: the game's whole sound, over its own sound settings (0 is silent). The settings menu changes it while playing.\n"
     "volume = 100\n"
     "; ui_language: auto follows the system UI language; en and zh-CN are supplied (locales/ adds more).\n"
@@ -331,7 +332,7 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         else if (!_stricmp(key, "low_latency")) cfg.low_latency = atoi(value) != 0;
         else if (!_stricmp(key, "runahead")) (void)value;   /* (ignored: run-ahead is off for everyone, issue #250; SSBU_RUNAHEAD only) */
         else if (!_stricmp(key, "hide_cursor")) cfg.hide_cursor = atoi(value) != 0;
-        else if (!_stricmp(key, "overlay")) cfg.overlay = atoi(value) != 0;
+        else if (!_stricmp(key, "overlay")) cfg.overlay = atoi(value) == 2 ? 2 : atoi(value) != 0;
         else if (!_stricmp(key, "overlay_scale")) parse_overlay_scale(value);
         else if (!_stricmp(key, "net_ping")) net_ping = atoi(value) != 0;
         else if (!_stricmp(key, "gpu")) snprintf(cfg.gpu, sizeof cfg.gpu, "%s", value);
@@ -658,6 +659,8 @@ static RECT windowed_rect(HWND h) {
     return (RECT){x, y, x + ww, y + wh};
 }
 
+static volatile LONG hidden;   /* (display_hide) */
+
 /* (SSBU_HEADLESS=1, test runs: the window stays off every screen whatever happens - two headless games came onto
  * the owner's desktop, 11-04; a monitor of another DPI sends WM_DPICHANGED with a rectangle on it) */
 static int win_headless(void) {
@@ -665,13 +668,15 @@ static int win_headless(void) {
     if (v < 0) { const char *e = getenv("SSBU_HEADLESS"); v = e && !strcmp(e, "1"); }
     return v;
 }
+/* (display_hide: the window is where and as large as it will be, only not shown) */
+static DWORD shown_style(DWORD style) { return display_hidden() ? style & ~(DWORD)WS_VISIBLE : style; }
 static void set_mode(HWND h, int mode) {
     if (mode == current_mode || win_headless()) return;
     if (current_mode == MODE_WINDOWED) have_place = GetWindowPlacement(h, &windowed_place);
     current_mode = mode;
     display_note_mode(mode);
     if (mode == MODE_WINDOWED) {
-        SetWindowLongPtrW(h, GWL_STYLE, WINDOWED_STYLE);
+        SetWindowLongPtrW(h, GWL_STYLE, shown_style(WINDOWED_STYLE));
         if (have_place) {
             SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE);
             SetWindowPlacement(h, &windowed_place);
@@ -681,7 +686,7 @@ static void set_mode(HWND h, int mode) {
         }
     } else {
         RECT m = monitor_rect(h);
-        SetWindowLongPtrW(h, GWL_STYLE, FULL_STYLE);
+        SetWindowLongPtrW(h, GWL_STYLE, shown_style(FULL_STYLE));
         SetWindowPos(h, mode == MODE_FULLSCREEN ? HWND_TOPMOST : HWND_NOTOPMOST, m.left, m.top, m.right - m.left, m.bottom - m.top,
                      SWP_FRAMECHANGED | SWP_NOACTIVATE);
     }
@@ -729,13 +734,13 @@ HWND display_create_window(HINSTANCE inst, const wchar_t *cls, const wchar_t *ti
     /* A plugin probe (tools/skyline.py, SSBU_SKYLINE_PROBE) only needs the plugins to load.
      * The window stays unshown and off the taskbar, and it is not sent full screen. */
     int probe = getenv("SSBU_SKYLINE_PROBE") != NULL;
-    int headless = getenv("SSBU_HEADLESS") && !strcmp(getenv("SSBU_HEADLESS"), "1");
+    int headless = getenv("SSBU_HEADLESS") && !strcmp(getenv("SSBU_HEADLESS"), "1"), unseen = probe || display_hidden();
     /* made at the system DPI first, then sized for its own monitor's */
     /* WS_EX_APPWINDOW: a top-level game window gets a taskbar button. A probe stays off the taskbar. */
     /* Shown at create (black class brush) so the taskbar button exists from boot; first Present then
      * activates/focuses it. Hidden windows do not get a taskbar button on Windows. */
     HWND h = CreateWindowExW(probe ? WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW : WS_EX_APPWINDOW, cls, title,
-                             probe || headless ? (WINDOWED_STYLE & ~WS_VISIBLE) : WINDOWED_STYLE,   /* (headless: shown below, off screen) */
+                             unseen || headless ? (WINDOWED_STYLE & ~WS_VISIBLE) : WINDOWED_STYLE,   /* (headless: shown below, off screen) */
                              CW_USEDEFAULT, CW_USEDEFAULT, 640, 360, NULL, NULL, inst, NULL);
     if (!h) return NULL;
     game_window = h;
@@ -750,22 +755,29 @@ HWND display_create_window(HINSTANCE inst, const wchar_t *cls, const wchar_t *ti
     }
     RECT r = windowed_rect(h);
     SetWindowPos(h, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                 SWP_NOZORDER | SWP_NOACTIVATE | (probe ? 0 : SWP_SHOWWINDOW));
+                 SWP_NOZORDER | SWP_NOACTIVATE | (unseen ? 0 : SWP_SHOWWINDOW));
     if (!probe && cfg.mode != MODE_WINDOWED) set_mode(h, cfg.mode);
-    if (!probe) ShowWindow(h, SW_SHOW);
+    if (!unseen) ShowWindow(h, SW_SHOW);
     SetTimer(h, 1, 500, NULL);   /* the idle pointer */
-    la_start(h, !probe);         /* the loading animation (gpu_display_loading.inc) */
+    la_start(h, !unseen);        /* the loading animation (gpu_display_loading.inc) */
     return h;
 }
 
 void display_show_window(void) {
     /* First Present only: raise once. Posting every frame steals focus so nothing can sit above the game. */
     static LONG shown;
-    if (!game_window || getenv("SSBU_SKYLINE_PROBE")) return;
+    if (!game_window || getenv("SSBU_SKYLINE_PROBE") || display_hidden()) return;
     if (getenv("SSBU_HEADLESS") && !strcmp(getenv("SSBU_HEADLESS"), "1")) return;   /* (off screen, no taskbar button, never focused) */
     if (InterlockedCompareExchange(&shown, 1, 0) != 0) return;
     PostMessageW(game_window, WM_DISPLAY_SHOW, 0, 0);
 }
+void display_hide(void) { InterlockedExchange(&hidden, 1); }
+void display_unhide(void) { if (InterlockedExchange(&hidden, 0)) display_show_window(); }
+int display_hidden(void) { return hidden != 0; }
+#else
+void display_hide(void) {}
+void display_unhide(void) {}
+int display_hidden(void) { return 0; }
 #endif
 
 int display_take_size(unsigned *w, unsigned *h) {
@@ -1250,13 +1262,13 @@ void display_wait_tick(void) {
 }
 
 /* ---- SSBU_SPEED (test runs: docs/TESTING-RUNS.md) ---------------------------------------- */
-double display_speed(void) { load(); return cfg.speed; }
+double display_speed(void) { load(); return display_hidden() ? 0 : cfg.speed; }
 
 void display_speed_tick(void) {
     static LARGE_INTEGER freq;
     static long long due;
     load();
-    if (cfg.speed <= 0) return;   /* uncapped */
+    if (cfg.speed <= 0 || display_hidden()) return;   /* uncapped */
     if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
     long long step = (long long)((double)freq.QuadPart / (60.0 * cfg.speed));
     LARGE_INTEGER now;

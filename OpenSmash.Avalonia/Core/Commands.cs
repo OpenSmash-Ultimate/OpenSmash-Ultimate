@@ -19,6 +19,8 @@ public sealed record Command(string Executable, IReadOnlyList<string> Arguments,
             UseShellExecute = false, CreateNoWindow = capture,
             RedirectStandardOutput = capture, RedirectStandardError = capture,
             RedirectStandardInput = capture };
+        // (the tools write UTF-8, PYTHONIOENCODING below; without this a program with windows on Windows reads the PC's old code page)
+        if (capture) info.StandardOutputEncoding = info.StandardErrorEncoding = System.Text.Encoding.UTF8;
         if (wrap) foreach (string argument in new[] { container, WorkingDirectory, Executable }) info.ArgumentList.Add(argument);
         foreach (string argument in Arguments) info.ArgumentList.Add(argument);
         info.Environment["PYTHONIOENCODING"] = "utf-8";
@@ -60,9 +62,13 @@ public static class Commands
         if(!options.Updates)unix.Add("--no-update");
         return new("/bin/bash",unix,p.Root);
     }
+    /// <summary>(Windows) this program is the install's own OpenSmash.exe</summary>
+    public static bool IsInstallsLauncher(Project p,string? program)=>p.Platform==DesktopPlatform.Windows&&program!=null
+        &&Path.GetFullPath(program).Equals(Path.GetFullPath(p.PathIn("OpenSmash.exe")),StringComparison.OrdinalIgnoreCase);
     public static IReadOnlyDictionary<string,string> GuiEnvironment(Project p,bool shortcuts=false,bool firewall=false)
     {
         var values=new Dictionary<string,string>{{"SSBU_GUI_INSTALL","1"},{"SSBU_GUI_SHORTCUTS",shortcuts?"1":"0"},{"SSBU_GUI_FIREWALL",firewall?"1":"0"}};
+        if(IsInstallsLauncher(p,Environment.ProcessPath))values["OPENSMASH_LAUNCHER_REBUILDS"]="1";   // (the installer leaves OpenSmash.exe to it while it runs: UpdateLauncher.cs)
         string askpass=p.PathIn("tools","linux","askpass.sh");
         if(p.Platform==DesktopPlatform.Linux&&File.Exists(askpass))values["SUDO_ASKPASS"]=askpass;
         return values;

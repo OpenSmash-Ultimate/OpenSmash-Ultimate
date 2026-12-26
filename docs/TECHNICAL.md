@@ -392,6 +392,7 @@ Paths below are relative to the repository root. `tools/` holds what the install
 | :--- | :--- |
 | [`nca.py`](../tools/nca.py) | Inspect packages; extract ExeFS/RomFS files; generate `romfs.cfg` and installed-content `aoc.cfg`. |
 | [`arc.py`](../tools/arc.py) | Inspect `data.arc`, extract named paths, and collect known embedded NRO modules. Uses Python 3.14's `compression.zstd`, or the `zstandard` package on older Pythons. |
+| [`menu_sounds.py`](../tools/menu_sounds.py) | Take the game's menu sounds out of the player's own `data.arc` for the Avalonia launcher, which keeps them as wave files in its own per-user folder (`menu-sounds`) and plays them in its menus. `OPENSMASH_GAME_SOUNDS=0` turns them off. |
 | [`gamefiles.py`](../tools/gamefiles.py) | Say what a folder of game files holds (the guide's folder or an emulator's installed-content folder): the program to build from, base or update, DLC, versions, and whether it is 13.0.5. |
 | [`game_version.py`](../tools/game_version.py) | The one game version, 13.0.5: its main build ID, update title version and data.arc version, and the messages for a game that isn't 13.0.5 ([the game version](#the-game-version)). |
 | [`build_game.py`](../tools/build_game.py) | The one-command build behind `python tools\build_game.py`: tools check, packages, program (checked to be 13.0.5's), fonts, data (decrypting or applying the 13.0.5 update when needed; data.arc's version checked), DLC, fighters, build. A folder set up from another version is set up again. |

@@ -13,7 +13,7 @@ public sealed partial class ClassicSurface
     public void ShaderActivity(bool active,string line="")
     {
         if(active&&!_shaderUi){_shaderFrac=0;_shaderDetail="Listing shader files";_shaderEta="";}
-        _shaderUi=active;if(line.Length>0)NoteShaderLine(line);InvalidateVisual();
+        _shaderUi=active;_fileAnswers=null;if(line.Length>0)NoteShaderLine(line);InvalidateVisual();
     }
         void NotePluginBuild(string text)
         {
@@ -40,7 +40,7 @@ public sealed partial class ClassicSurface
                 _shaderFrac = (float)(read / filesTotal);
                 string phase = files.Groups[1].Value.Equals("listing", StringComparison.OrdinalIgnoreCase)
                     ? "Listing shader files" : "Reading shader files";
-                _shaderDetail = $"{phase}  {read:N0} / {filesTotal:N0}";
+                _shaderDetail = $"{OpenSmash.Launcher.UiLocale.Text(phase)}  {OpenSmash.Launcher.UiLocale.Number(read)} / {OpenSmash.Launcher.UiLocale.Number(filesTotal)}";
                 _shaderEta = "";
                 InvalidateVisual();
                 return;
@@ -52,7 +52,7 @@ public sealed partial class ClassicSurface
                 && total > 0)
             {
                 _shaderFrac = (float)(done / total);
-                _shaderDetail = $"Compiling shaders  {done:N0} / {total:N0}";
+                _shaderDetail = $"{OpenSmash.Launcher.UiLocale.Text("Compiling shaders")}  {OpenSmash.Launcher.UiLocale.Number(done)} / {OpenSmash.Launcher.UiLocale.Number(total)}";
                 _shaderEta = count.Groups[3].Success ? count.Groups[3].Value.Trim() : "";
             }
             else if (line.StartsWith("getting ready", StringComparison.OrdinalIgnoreCase))

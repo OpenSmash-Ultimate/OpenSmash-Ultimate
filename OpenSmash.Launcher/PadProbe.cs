@@ -14,6 +14,8 @@ namespace OpenSmash.Launcher
         string Problem { get; }                 // why no pad can be read ("" when they can)
         IReadOnlyList<PadDevice> Pads();
         ISet<string> Pressed(uint id);          // the controls held now, as PadProfile.Sources names them
+        // A stick, -32768..32767 each way (SDL: +y is down), read after Pressed's update; (0, 0) for a pad not open.
+        (int X, int Y) Stick(uint id, bool right) => (0, 0);
     }
 
     // The game's own SDL3.dll (build\SDL3.dll), loaded from the build folder, read the way the game reads it.
@@ -133,10 +135,13 @@ namespace OpenSmash.Launcher
         }
 
         // The left stick, -32768..32767 each way (SDL: +y is down); (0, 0) for a pad not open.
-        public (int X, int Y) LeftStick(uint id)
+        public (int X, int Y) LeftStick(uint id) => Stick(id, false);
+
+        public (int X, int Y) Stick(uint id, bool right)
         {
             if (!started || !opened.TryGetValue(id, out var gp)) return (0, 0);
-            return (axis!(gp, 0), axis!(gp, 1));   // (SDL_GAMEPAD_AXIS_LEFTX, LEFTY; read after Pressed's update)
+            int a = right ? 2 : 0;   // (SDL_GAMEPAD_AXIS_LEFTX, LEFTY / RIGHTX, RIGHTY)
+            return (axis!(gp, a), axis!(gp, a + 1));
         }
 
         static int s_live;   // (sources open now, in this process: SDL_Quit only after the last one)

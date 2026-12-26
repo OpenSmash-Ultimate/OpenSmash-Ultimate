@@ -68,25 +68,39 @@ namespace OpenSmash.Core
         });
         internal static HttpClient Http => client.Value;
 
+        /// <summary>A connection that says nothing for this long is given up: the client's own limit ends where the answer's body
+        /// begins, and a download whose network dropped then waited for ever.</summary>
+        public static TimeSpan Silence = TimeSpan.FromSeconds(60);
+
         /// <summary>the bytes at url: https, or a local file (OPENSMASH_RELEASE_DIR's)</summary>
         public static async Task<byte[]> GetAsync(string url, CancellationToken cancel = default, string accept = null, IProgress<double> progress = null)
         {
             if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsFile) return await File.ReadAllBytesAsync(u.LocalPath, cancel);
             using var rq = new HttpRequestMessage(HttpMethod.Get, url);
             if (accept != null) rq.Headers.Accept.ParseAdd(accept);
-            using var rs = await Http.SendAsync(rq, HttpCompletionOption.ResponseHeadersRead, cancel);
-            rs.EnsureSuccessStatusCode();
-            long total = rs.Content.Headers.ContentLength ?? -1;
-            using var s = await rs.Content.ReadAsStreamAsync(cancel);
-            using var m = new MemoryStream();
-            var buf = new byte[1 << 16];
-            int n;
-            while ((n = await s.ReadAsync(buf, cancel)) > 0)
+            return await ReadAsync(Http, rq, cancel, progress);
+        }
+
+        internal static async Task<byte[]> ReadAsync(HttpClient http, HttpRequestMessage rq, CancellationToken cancel, IProgress<double> progress)
+        {
+            using var quiet = CancellationTokenSource.CreateLinkedTokenSource(cancel); quiet.CancelAfter(Silence);
+            try
             {
-                m.Write(buf, 0, n);
-                if (total > 0) progress?.Report((double)m.Length / total);
+                using var rs = await http.SendAsync(rq, HttpCompletionOption.ResponseHeadersRead, quiet.Token);
+                rs.EnsureSuccessStatusCode();
+                long total = rs.Content.Headers.ContentLength ?? -1;
+                using var s = await rs.Content.ReadAsStreamAsync(quiet.Token);
+                using var m = new MemoryStream();
+                var buf = new byte[1 << 16];
+                int n;
+                while ((n = await s.ReadAsync(buf, quiet.Token)) > 0)
+                {
+                    m.Write(buf, 0, n); quiet.CancelAfter(Silence);
+                    if (total > 0) progress?.Report((double)m.Length / total);
+                }
+                return m.ToArray();
             }
-            return m.ToArray();
+            catch (OperationCanceledException e) when (!cancel.IsCancellationRequested) { throw new HttpRequestException("Check your internet connection, then try again.", e); }
         }
 
         public static string Sha256(byte[] b) => Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant();

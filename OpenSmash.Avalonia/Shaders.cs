@@ -23,7 +23,9 @@ public sealed partial class MainWindow
         if(OperatingSystem.IsMacOS())return true;
         var p=RequireProject();string marker=p.PathIn("dump","shadercache","complete.txt"),header=p.PathIn("runtime","gpu_shader_cache.h");
         if(!File.Exists(marker)||!File.Exists(header))return false;
-        string source=File.ReadAllText(header),text=File.ReadAllText(marker);
+        string source,text;
+        try{source=File.ReadAllText(header);text=File.ReadAllText(marker);}
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException){return false;}   // (just being written: asked while painting, where it would end the launcher)
         var version=Regex.Match(source,@"#define SHADER_CACHE_VERSION (\d+)");
         if(!version.Success||!Regex.IsMatch(text,@"\bversion "+version.Groups[1].Value+@"\b"))return false;
         // An older SPIR-V version's files have other names (#330), so only this version's "spirv g<version>." counts.
@@ -42,18 +44,19 @@ public sealed partial class MainWindow
     }
     async Task AskShaders()
     {
-        if(_closed||_project?.IsBuilt!=true||ShadersDone()||Surface.HasPrompt||_shaderCancel!=null)return;
+        if(_closed||_project?.IsBuilt!=true||ShadersDone()||_shaderCancel!=null)return;
         // As the Windows launcher (LauncherForm.AskShadersIfNeeded): prepared in the background at low priority, not asked -
         // a player who answered "later" played with every shader made at its first draw (menus and first matches stutter).
         // tools/shader_aot.py pauses while the game runs and resumes where it stopped. OPENSMASH_SHADERS_AUTO=0: asked, as before.
         if(Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO")!="0"){_=CompileShaders("low");return;}
+        if(Surface.HasPrompt)return;
         string priority=await Surface.ShowShaderPrompt();
         if(priority is "low" or "medium" or "high")_=CompileShaders(priority);
     }
     async Task CompileShaders(string priority)
     {
         if(_shaderCancel!=null||_closed)return;
-        if(_project?.IsBuilt!=true){Surface.Alert("BUILD THE GAME FIRST","Finish installing the game before compiling shaders.");return;}
+        if(_project?.IsBuilt!=true){Surface.Alert("Build the game first","Finish installing the game before compiling shaders.");return;}
         var p=RequireProject();using var cancel=new CancellationTokenSource();_shaderCancel=cancel;Surface.ShaderActivity(true);
         try
         {
@@ -62,10 +65,28 @@ public sealed partial class MainWindow
                 {
                     if(!_closed&&ReferenceEquals(_shaderCancel,cancel))Surface.ShaderActivity(true,line);
                 }),cancel.Token,logPath:p.PathIn("build","logs","shader_window.log"));
-            if(exit!=0&&!_closed)Surface.Alert("SHADER COMPILE STOPPED","See build/logs/shader_window.log. The next start resumes completed work.");
+            if(exit!=0&&!_closed)Surface.Alert("Shader compile stopped","What finished is kept. Compile again to go on, or see build/logs/shader_window.log.");
         }
         catch(OperationCanceledException){}
-        catch(Exception error){if(!_closed)Surface.Alert("SHADER COMPILE STOPPED",error.Message);}
+        catch(Exception error){if(!_closed)Surface.Alert("Shader compile stopped",error.Message);}
         finally{_shaderCancel=null;Surface.ShaderActivity(false);}
+    }
+
+    // Settings > Storage > Rebuild shaders: this install's compiled shaders deleted (ShaderCache.cs, shared with the Windows
+    // launcher), then all prepared again.
+    void AskRebuildShaders()
+    {
+        if(_shaderCancel!=null){Surface.Alert("Rebuild shaders","The shaders are still being prepared. Try again when they are done.");return;}
+        if(Surface.GameRunning||Surface.RoomGameRunning){Surface.Alert("Close the game","Close the game before rebuilding the shaders.");return;}
+        if(Surface.OperationRunning||Surface.IsInstalling||_project?.IsBuilt!=true)return;
+        Surface.Confirm("Rebuild the shaders?","The shaders are deleted and compiled again. This takes a while, and the next start is slower.",()=>_=RebuildShaders(),"Rebuild");
+    }
+    async Task RebuildShaders()
+    {
+        if(_shaderCancel!=null||Surface.GameRunning||_closed)return;
+        var failed=await Task.Run(()=>OpenSmash.Launcher.ShaderCache.Clear(RequireProject().Root));
+        if(_closed)return;
+        if(failed.Count>0){Surface.Alert("Some shaders could not be deleted",OpenSmash.Launcher.UiLocale.Text("Close the game, then try again.")+"\n\n"+string.Join("\n",failed.Take(8)));return;}
+        await CompileShaders("medium");
     }
 }
