@@ -76,7 +76,7 @@ static class ReplayPageChecks
             s.Arena.State = State(null); Tab(); Frame("replays-no-arena");
             string empty = Path.Combine(root, "empty"); Directory.CreateDirectory(Path.Combine(empty, "build", "config")); s.Arena.State = State(empty); Tab(); Frame("replays-none");
             File.WriteAllText(Path.Combine(empty, "build", "config", "launcher.ini"), "replay_matchmaking = off\nreplay_ldn = off\nreplay_local = off\n"); Tab(); Frame("replays-off"); Check(!(bool)Get("_replaysRecorded")!, "replays: recording that is switched off is said");
-            s.ArenaSupported = false; s.Navigate("profile"); Draw(1); Check(!Hits().Any(h => h.Id == "comp:tab:replays"), "replays: no tab where SSBU Arena cannot be"); s.ArenaSupported = true;
+            s.ArenaSupported = false; s.Navigate("profile"); Draw(1); s.Activate("comp:tab:replays"); Draw(1); Frame("replays-not-here"); Check(Hits().Any(h => h.Id == "comp:tab:replays") && !Hits().Any(h => h.Id.StartsWith("replay:")), "replays: the tab is there where SSBU Arena is not yet, with nothing to press"); s.ArenaSupported = true;
 
             s.Arena.State = State(install);
             foreach (var (w, h) in new[] { (1440, 810), (1280, 720), (960, 540), (960, 1040), (800, 1000) })

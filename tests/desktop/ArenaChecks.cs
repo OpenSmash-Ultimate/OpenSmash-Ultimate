@@ -147,7 +147,7 @@ static class ArenaChecks
 
         surface.ArenaSupported = false; surface.Navigate("play"); Frame("off-windows");
         surface.Activate("play:arena");
-        Check(Shown().Length == 0 && asked.Count == 0, "the Ranked card is not there and does nothing where SSBU Arena does not run");
+        Check(Shown().Length == 0 && asked.Count == 0, "the Ranked card offers nothing and does nothing where SSBU Arena does not run");
 
         surface.ArenaSupported = true; surface.HdrSupported = true;   // (as on Windows, whatever this test runs on)
         surface.Activate("nav:mods"); asked.Clear(); surface.Activate("nav:play");

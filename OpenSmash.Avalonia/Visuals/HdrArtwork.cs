@@ -1,4 +1,5 @@
-// The Play page's HDR panel and its menu (HewDraw Remix, as the Windows launcher's; Windows only): install, update, repair, play, a private
+// The Play page's HDR panel and its menu (HewDraw Remix, as the Windows launcher's; on Windows only so far, elsewhere the
+// panel only says so: PlayArtwork.cs, NotHere): install, update, repair, play, a private
 // room, uninstall. Its state is OpenSmash.Core/HdrInstall.cs's; MainWindow.Hdr.cs does the work.
 using System.Drawing;
 using System.Globalization;
@@ -58,6 +59,7 @@ public sealed partial class ClassicSurface
     bool ActivateHdr(string id)
     {
         if (!id.StartsWith("hdr:")) return false;
+        if (!HdrSupported) return true;
         if (id == "hdr:cancel")
         {   // (StopQuestion.cs)
             if (HdrCanStop) AskStop(HdrJob != "Installing HDR", "HDR isn't ready yet. What it already downloaded is kept for next time.", () => HdrCanStop, () => ActionRequested?.Invoke(id));

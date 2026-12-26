@@ -1,6 +1,7 @@
 // The Play page's Ranked panel and its menu: SSBU Arena, the ranked 1v1 game of the same account, installed, updated and started from here
 // (MainWindow.Arena.cs runs it through OpenSmash.Core.Arena.ArenaHandoff). One line says where it stands; the choices are the
-// state's (ArenaText.Buttons, the same as the Windows launcher's). Windows only: SSBU Arena has no Linux or macOS build.
+// state's (ArenaText.Buttons, the same as the Windows launcher's). SSBU Arena has no Linux or macOS build yet: there the
+// panel only says so (PlayArtwork.cs, NotHere).
 using System.Drawing;
 using System.Globalization;
 using Avalonia.Input;
@@ -25,7 +26,7 @@ public sealed partial class ClassicSurface
     internal bool ArenaSupported = OperatingSystem.IsWindows();
     public ArenaView Arena { get; } = new();
 
-    /// <summary>the Ranked panel is on the Play page</summary>
+    /// <summary>the Ranked panel is on the Play page and SSBU Arena runs on this system</summary>
     bool RankedShown => CompetitiveOn && ArenaSupported;
 
     /// <summary>why SSBU Arena cannot start now ("": it can)</summary>

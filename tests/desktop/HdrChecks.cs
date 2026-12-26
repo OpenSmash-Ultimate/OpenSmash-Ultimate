@@ -282,7 +282,7 @@ static class HdrChecks
         surface.Activate("modal:yes"); Fake(); Calls();
         Do("hdr:uninstall"); surface.Activate("modal:yes"); Wait(() => !surface.OperationRunning);
         Check(surface.HdrStatus().Phase == HdrPhase.NotInstalled && Calls().SequenceEqual(["hdr.py remove", "os_mods.py apply"]), "Uninstall removes HDR, then applies the player's mods again");
-        surface.HdrSupported = false; Check(Card().Length == 0, "no HDR card where it isn't supported");
+        surface.HdrSupported = false; Check(Card().Length == 0, "HDR's card offers nothing where it isn't supported");
         window.Close();
     }
 }

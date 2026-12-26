@@ -1,5 +1,6 @@
 // The Play page, the launcher's first, as the game's main menu: one large panel for each way to play (without mods, with
-// them, HDR and SSBU Arena; the last two on Windows only: HdrArtwork.cs, ArenaArtwork.cs). A panel opens that way's own
+// them, HDR and SSBU Arena), the same ones on every system: the last two run on Windows only so far, and say so elsewhere
+// (HdrArtwork.cs, ArenaArtwork.cs). A panel opens that way's own
 // menu, where its choices are: play, a private room, install and so on.
 using System.Drawing;
 using System.Globalization;
@@ -32,10 +33,22 @@ public sealed partial class ClassicSurface
                 [new("play:vanilla", "Play", "Start the game without mods and their plugins.", true, !Taken), new("play:vanilla:room", "Private room", together, On: !Taken), new("play:vanilla:pad", "Controls", "Choose what each button does.")]),
             ModdedMenu(together),   // (PlayModded.cs)
         };
-        if (HdrSupported) menus.Add(HdrMenu());
+        menus.Add(HdrSupported ? HdrMenu() : NotHere("hdr", "HDR"));
         for (int i = 0; i < menus.Count; i++) menus[i] = WhileShut(menus[i]);   // (until every shader is prepared: ShaderProgress.cs)
-        if (RankedShown) { menus.Add(menus[0]); menus[0] = RankedMenu(); }   // (Ranked has the large panel, to be noticed; Vanilla takes the last one)
+        if (CompetitiveOn) { menus.Add(menus[0]); menus[0] = ArenaSupported ? RankedMenu() : NotHere("arena", "Ranked"); }   // (Ranked has the large panel, to be noticed; Vanilla takes the last one)
         return menus.ToArray();
+    }
+
+    /// <summary>the system this launcher runs on, as the player knows it</summary>
+    internal string SystemName = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux";
+    string NotHereYet(string what) => OpenSmash.Launcher.UiLocale.Format("{0} is not on {1} yet. It is coming in a later version.", UiLocaleText(what), SystemName);
+    // A way to play that this system does not have yet: its panel is there as on Windows, and its menu says so where Play would be.
+    // Nothing in it can be pressed (a choice without an Id), so nothing is looked for, installed, started or remembered.
+    PlayMenu NotHere(string id, string title)
+    {
+        if (id == "arena") (_rankedSays, _rankedJob) = (true, false);   // (PlayRanked.cs: room for the line)
+        string says = NotHereYet(title);
+        return new(id, title, says, says, [new("", "Not available yet", "", true)]);
     }
 
     // Every control the arrows reach, in reading order: the panels, or the open menu's choices.
@@ -63,8 +76,8 @@ public sealed partial class ClassicSurface
         if (RankedShown) ActionRequested?.Invoke("arena:look");   // (MainWindow.Arena.cs: the install looked at again)
         if (_playWas == "") PickLastPlayed();
     }
-    // The way that was played last, at first the large one: confirm twice starts it again. One that was uninstalled since is not it.
-    void PickLastPlayed() => _sel = PlayedRanked() ? Math.Max(0, Array.IndexOf(PlayChoices, "play:open:arena")) : !_launched ? 0 : Math.Max(0, Array.IndexOf(PlayChoices, "play:open:" + (_lastHdr && HdrSupported && HdrStatus().InstalledVersion != null ? "hdr" : _launchMode)));
+    // The way that was played last, at first the large one, or Vanilla where that is not there yet: confirm twice starts it again. One that was uninstalled since is not it.
+    void PickLastPlayed() => _sel = PlayedRanked() ? Math.Max(0, Array.IndexOf(PlayChoices, "play:open:arena")) : !_launched && RankedShown ? 0 : Math.Max(0, Array.IndexOf(PlayChoices, "play:open:" + (!_launched ? "vanilla" : _lastHdr && HdrSupported && HdrStatus().InstalledVersion != null ? "hdr" : _launchMode)));
     // (launch_mode.txt knows nothing of SSBU Arena, whose starts leave their own file: GameStart.cs. The newer one is the last)
     bool PlayedRanked()
     {
@@ -179,7 +192,7 @@ public sealed partial class ClassicSurface
     void PlaySpot(string id, (float X, float Y)[] at) => _playSpots.Add((id, at));
 
     // A panel's colour belongs to its place, whatever lies there: red for the large one, orange for the last.
-    Color PanelColor(string id) => PanelOf(id) switch { ModsHome => ModsTeal, "mods" => ModdedBlue, "hdr" => HdrGreen, "vanilla" when RankedShown => PlayOrange, _ => PlayRed };
+    Color PanelColor(string id) => PanelOf(id) switch { ModsHome => ModsTeal, "mods" => ModdedBlue, "hdr" => HdrGreen, "vanilla" when CompetitiveOn => PlayOrange, _ => PlayRed };
     float MenuShade(string id) => PanelColor(id) == PlayOrange ? .2f : LookOf(PanelOf(id)).Shade;
     string _playPanel = "";   // (the panel that is selected, or whose menu is open: Play has its colour)
     static float LitShade(Color c) => c == PlayOrange ? .15f : .34f;   // (how much darker the selected panel is towards the picture: orange turns brown sooner than the others)
@@ -373,7 +386,7 @@ public sealed partial class ClassicSurface
         var (cx, cy) = DiscAt(n, W, top, bottom);
         float In(int i) => ArtworkTheme.Ease(Clamp01((t - .05f - i * .04f) / .34f));   // (the panels come in from the page's edges)
         var page = new RectangleF(0, top, W, bottom - top);
-        string state = "panels:" + RankedShown + OpenSmash.Launcher.UiLocale.Language + _playRows + string.Join('|', menus.Select(m => m.Id + (m.Percent >= 0)));
+        string state = "panels:" + CompetitiveOn + OpenSmash.Launcher.UiLocale.Language + _playRows + string.Join('|', menus.Select(m => m.Id + (m.Percent >= 0)));
         Bitmap Resting() => PageImage(state, W, top, bottom, to =>
         {
             using (var b = new SolidBrush(Color.Black)) to.FillRectangle(b, page);

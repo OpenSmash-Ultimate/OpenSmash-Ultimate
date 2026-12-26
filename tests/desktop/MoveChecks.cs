@@ -36,9 +36,8 @@ static class MoveChecks
             (window.Width, window.Height) = (w, h); s.HdrSupported = s.ArenaSupported = all;
             foreach (string menu in new[] { "", "vanilla", "mods", "hdr", "arena", "vanilla/room", "mods_home" })
             {
-                if (!all && menu is "hdr" or "arena") continue;
                 if (menu == "mods_home") s.Navigate(menu); else { s.Navigate("play"); typeof(ClassicSurface).GetMethod("OpenPlayMenu", Any)!.Invoke(s, [menu]); } Frame();
-                string where = $"{(menu == "" ? "Play" : menu)} at {w} x {h}{(all ? "" : ", two panels")}";
+                string where = $"{(menu == "" ? "Play" : menu)} at {w} x {h}{(all ? "" : ", Ranked and HDR not here yet")}";
                 var spots = Spots().ToList(); var ids = Choices(); if (spots.Count == 0) continue;   // (nothing to choose but Back)
                 var wrong = new List<string>();
                 var reached = new HashSet<string> { ids[0] }; var next = new Queue<string>(reached);

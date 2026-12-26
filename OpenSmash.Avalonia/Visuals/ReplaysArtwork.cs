@@ -95,6 +95,7 @@ public sealed partial class ClassicSurface
     {
         float s = _s, pillH = 30 * s, top = y + pillH + 14 * s, foot = bottom - 22 * s;
         var state = Arena.State;
+        if (!ArenaSupported) { BoardNote(g, x, y, bottom, cw, "arena", "SSBU Arena", NotHereYet("SSBU Arena")); return; }   // (PlayArtwork.cs)
         if (_replays is not { Count: > 0 })
         {
             if (state.Kind is ArenaStateKind.NotInstalled or ArenaStateKind.NotSupported || state.InstallDir == null && state.Kind == ArenaStateKind.Incomplete)

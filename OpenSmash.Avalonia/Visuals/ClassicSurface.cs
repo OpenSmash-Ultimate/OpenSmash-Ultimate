@@ -230,7 +230,7 @@ public sealed partial class ClassicSurface : Control
         _fileAnswers=null;_saveDisk=null;   // (Storage's Save disk space: read again from this project)
         Project=project; _built=project?.IsBuilt==true; _unconfirmed=OpenSmash.Core.UnconfirmedFiles.Count(project?.Root)>0;
         if(changed || forceInstaller) { IsInstaller=forceInstaller || !_built; _view=IsInstaller?"setup":"play"; _viewAt=Now; LoadFolders(); }
-        else if(IsInstaller && _view=="setup" && _built && !forceInstaller) { IsInstaller=false; _view="play"; _viewAt=Now; }
+        else if(IsInstaller && _view=="setup" && _built && !forceInstaller) { IsInstaller=false; _view="play"; _viewAt=Now; if(!RankedShown)PickLastPlayed(); }
         if(project!=null)
         {
             if(changed)Launcher.UiLocale.Initialize(project.Root);
@@ -257,6 +257,7 @@ public sealed partial class ClassicSurface : Control
         if(view=="setup")SetupFrom(_view);if(_view!=view)_sel=0;   // (a row picked on one page is not a row on the next: a Settings row index left on Mods counted as a picked mod)
         ReplayLeave(view);   // (ReplayArtwork.cs)
         if(view=="play"&&_view!="play"&&Array.IndexOf(PlayChoices,_playWas) is >0 and var panel)_sel=panel;
+        else if(view=="play"&&_view!="play"&&_playWas==""&&!RankedShown)PickLastPlayed();   // (not on a card that has nothing to play here yet)
         if(view==ModsHome&&_view!=view)_sel=Math.Max(0,Array.FindIndex(ModsHomeMenu().Items,i=>i.Id==_homeWas));
         KeepPage(view);   // (PageWipe.cs)
         if(_view=="profile"&&view!="profile")Community.Error="";   // (what went wrong has been read)

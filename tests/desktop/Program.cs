@@ -94,6 +94,13 @@ if(args.Contains("--cant-use"))
     try{CantUseChecks.Run(only);}finally{Directory.Delete(only,true);}
     return;
 }
+if(args.Contains("--cards"))
+{   // (only Play's cards on the three systems, CardsEverywhereChecks.cs)
+    string only=Directory.CreateTempSubdirectory("opensmash-cards-").FullName;
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{CardsEverywhereChecks.Run(only);}finally{Directory.Delete(only,true);}
+    return;
+}
 if(args.Contains("--same"))
 {   // (only whether the same button does the same on every page, SameEverywhereChecks.cs)
     string only=Directory.CreateTempSubdirectory("opensmash-same-").FullName;
@@ -649,7 +656,7 @@ try
     surface.PrivatePlay=new();surface.PrivatePlayMods=false;Check(surface.LaunchMode=="vanilla","a VANILLA private room starts without mods");
     surface.PrivatePlayMods=true;Check(surface.LaunchMode=="mods","a MODDED private room starts with mods");surface.PrivatePlay=null;
     asked=null;surface.ArenaSupported=false;surface.Activate("play:arena");Check(asked==null,"SSBU Arena is not opened on a system without it");
-    surface.Navigate("play");surface.FrozenTime=19;Capture("launcher-play-no-arena");Check(!((List<(string Id,System.Drawing.RectangleF R)>)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_hits",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!).Any(hit=>hit.Id=="play:open:arena"),"Ranked is not on the Play page where SSBU Arena does not run");
+    surface.Navigate("play");surface.FrozenTime=19;Capture("launcher-play-no-arena");Check(((List<(string Id,System.Drawing.RectangleF R)>)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_hits",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(surface)!).Any(hit=>hit.Id=="play:open:arena"),"Ranked is on the Play page where SSBU Arena does not run too");
     surface.ArenaSupported=true;surface.ActionRequested-=Asked;
     surface.FrozenTime=10;
     surface.Navigate("play");surface.FrozenTime=14;surface.GameRunning=true;surface.StartingGame=true;Capture("launcher-starting");
@@ -846,6 +853,7 @@ try
     BrowseChecks.Run(root,null);
     DownloadsChecks.Run(root,null);
     PlayPadChecks.Run(root);
+    CardsEverywhereChecks.Run(root);
     ComfortChecks.Run(root);
     PlayTriesChecks.Run(root);
     PlayTriesChecks.Starts(root);
