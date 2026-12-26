@@ -68,6 +68,8 @@ static class ReplayPageChecks
             Check(there.Count > 3 && bad.Count == 0, $"replays, {what}: everything to press is in the window and clear of the rest at {w}x{h} {string.Join(", ", bad)}");
         }
 
+        // (as on Windows, on every system: where the game can play them there is one line more in the list)
+        bool gameHere = ClassicSurface.ReplayGameHere; ClassicSurface.ReplayGameHere = true;
         try
         {
             // what the tab says when there is nothing to list
@@ -83,14 +85,14 @@ static class ReplayPageChecks
             {
                 (window.Width, window.Height) = (w, h); Set("_replayShow", "all"); Tab(); Frame($"replays-list-{w}x{h}"); Fits("the list", w, h);
                 // keys: down through the whole list, the row always in view, and back up to the choices and the tabs
-                Press(Key.Down); Check(At() == "comp:rshow:all", $"replays: Down from the tab goes to the choices at {w}x{h} ({At()})"); var seen = new List<string>();
+                Press(Key.Down); Check(At() == "comp:rshow:all", $"replays: Down from the tab goes to the choices at {w}x{h} ({At()})"); Press(Key.Down); Check(At() == "comp:rmode", $"replays: then to the line of replay mode at {w}x{h} ({At()})"); var seen = new List<string>();
                 for (int i = 0; i < 18; i++) { Press(Key.Down); seen.Add(At()); if (!Hits().Any(x => x.Id == At())) throw new Exception($"FAIL replays: {At()} is selected and not in view at {w}x{h}"); }
                 Check(seen.SequenceEqual(Enumerable.Range(0, 18).Select(i => "comp:replay:" + i)), $"replays: the arrows go through every match, always in view, at {w}x{h}"); Frame($"replays-end-{w}x{h}");
                 Press(Key.Down); Check(At() == "comp:replay:17", "replays: Down stops at the last match");
-                for (int i = 0; i < 17; i++) Press(Key.Up); Check(At() == "comp:replay:0" && (int)Get("_replayFirst")! == 0, "replays: and back up, with the first day's heading"); Press(Key.Up); Press(Key.Up); Check(At() == "comp:tab:replays", "replays: up to the tab");
+                for (int i = 0; i < 17; i++) Press(Key.Up); Check(At() == "comp:replay:0" && (int)Get("_replayFirst")! == 0, "replays: and back up, with the first day's heading"); Press(Key.Up); Press(Key.Up); Press(Key.Up); Check(At() == "comp:tab:replays", "replays: up to the tab");
 
                 // the page of a match
-                Press(Key.Down); Press(Key.Down); Press(Key.Enter); Read(); Models(); Draw(.5); Check(s.CurrentView == "replay" && Plays(), $"replays: Enter plays a match at {w}x{h}");
+                Press(Key.Down); Press(Key.Down); Press(Key.Down); Press(Key.Enter); Read(); Models(); Draw(.5); Check(s.CurrentView == "replay" && Plays(), $"replays: Enter plays a match at {w}x{h}");
                 Set("_replayPos", 700.0); Press(Key.Enter); Check(!Plays(), "replays: Enter pauses it"); Frame($"replay-{w}x{h}"); Fits("a match", w, h);
                 Press(Key.S); Frame($"replay-stats-{w}x{h}"); Check(Hits().Any(x => x.Id == "replay:stats:block") && Hits().All(x => x.R.Bottom <= h + 1), $"replays: the numbers fit at {w}x{h}"); Press(Key.Escape); Check(s.CurrentView == "replay" && !Hits().Any(x => x.Id == "replay:stats:block"), "replays: Esc closes the numbers first");
                 Press(Key.Escape); Read(); Draw(1); Check(s.CurrentView == "profile" && At() == "comp:replay:0", $"replays: Esc goes back to its row {s.CurrentView} {At()} {Get("_replayAt")} {Get("_boardTab")} {Get("_hover")}"); Check(Get("_replay") == null, "replays: nothing of the match is kept");
@@ -125,7 +127,7 @@ static class ReplayPageChecks
             Set("_replayPos", (double)first.At + 6); Frame("replay-on-time"); s.Navigate("profile"); Read(); Tab();
 
             // the time goes on as the clock does, at every speed
-            Press(Key.Down); if (At() != "comp:replay:0") Press(Key.Down); Press(Key.Enter); Read(); Models(); Draw(.1); double from = Pos();
+            while (At() != "comp:replay:0") { string was = At(); Press(Key.Down); if (At() == was) break; } Press(Key.Enter); Read(); Models(); Draw(.1); double from = Pos();
             for (int i = 0; i < 10; i++) Draw(.1); Check(Math.Abs(Pos() - from - 60) < 1.5, $"replays: a second of the match in a second ({Pos() - from:0.0} frames)");
             Press(Key.Up); from = Pos(); for (int i = 0; i < 10; i++) Draw(.1); Check(Math.Abs(Pos() - from - 120) < 2.5, "replays: Up plays it twice as fast"); Press(Key.Down); Press(Key.Down); from = Pos(); for (int i = 0; i < 10; i++) Draw(.1); Check(Math.Abs(Pos() - from - 30) < 1.5, "replays: Down plays it slower"); Press(Key.Up);
             Press(Key.Space); from = Math.Floor(Pos()); Press(Key.Right); Press(Key.Right); Check(!Plays() && Pos() == from + 2, "replays: paused, Right is one frame"); Press(Key.Left); Check(Pos() == from + 1, "replays: and Left one back");
@@ -175,7 +177,23 @@ static class ReplayPageChecks
             string Signs() => string.Join(" | ", s.Hints().Select(h => string.Join("/", h.Signs.Select(ClassicSurface.SignName)) + " " + h.What));
             Check(Signs() == "A Play | B Back | Y Hitboxes | Menu Stats | D-pad Frame by frame | D-pad Speed | LT/RT Knockout", $"replays, controller: every button is named ({Signs()})");
             foreach (var (w, h) in new[] { (1280, 720), (700, 900), (640, 360) }) { (window.Width, window.Height) = (w, h); Frame(w == 1280 ? null : "replay-pad-" + w); var (shown, end, room) = s.HintsPainted; Check(end <= room + .5f && shown.Select(q => q.What).Intersect(["Play", "Hitboxes"]).Count() == 2 && (w != 1280 || shown.Length == 7), $"replays: the buttons fit at {w}x{h} ({shown.Length} of 7)"); }
-            (window.Width, window.Height) = (1280, 720); Press(Key.H); Press(Key.H); Check(Signs() == "Space Play | Esc Back | H Hitboxes | S Stats | Left arrow/Right arrow Frame by frame | Up arrow/Down arrow Speed | PgUp/PgDn Knockout", $"replays: every key is named ({Signs()})"); Frame("replay-keys");
+            (window.Width, window.Height) = (1280, 720); Press(Key.H); Press(Key.H); Check(Signs() == "Space Play | Esc Back | H Hitboxes | G In the game | S Stats | Left arrow/Right arrow Frame by frame | Up arrow/Down arrow Speed | PgUp/PgDn Knockout", $"replays: every key is named ({Signs()})"); Frame("replay-keys");
+            // in the game itself: from the match, and from its row
+            var asked = new List<string>(); s.ActionRequested += asked.Add; string of = (string)Get("_replayFile")!;
+            try
+            {
+                ClassicSurface.ReplayGameHere = false; Draw(.1); Check(!Hits().Any(x => x.Id == "replay:game"), "replays: no way into the game where it can't hide its start"); ClassicSurface.ReplayGameHere = true;
+                foreach (var (w, h) in new[] { (1920, 1080), (1280, 720), (700, 900) }) { (window.Width, window.Height) = (w, h); Frame("replay-game-" + w); Check(Hits().Any(x => x.Id == "replay:game"), $"replays: a button for the game at {w}x{h}"); }
+                (window.Width, window.Height) = (1280, 720); if (!Plays()) Press(Key.Enter); Click("replay:game"); Check(asked.SequenceEqual(["replay:game:" + of]) && !Plays(), $"replays: the button asks for the match in the game, and this one pauses ({string.Join(" ", asked)})");
+                asked.Clear(); Press(Key.G); Check(asked.SequenceEqual(["replay:game:" + of]), "replays: G does as well"); Press(Key.H); Press(Key.H); Check(Signs().Contains("G In the game"), $"replays: G is named ({Signs()})");
+                // replay mode: off until it is turned on, its line in the list says what runs, and both pages have the way out
+                var gameAt = Hits().Last(x => x.Id == "replay:game").R; s.ReplayMode = ReplayModes.Ready; Draw(.1); Frame("replay-mode-viewer"); Check(Hits().Any(x => x.Id == "replay:leave"), "replay mode: a match has the way out"); Check(Hits().Last(x => x.Id == "replay:game").R == gameAt, "replay mode: turned on, the button for the game stays where it was"); asked.Clear(); Click("replay:leave"); Check(asked.SequenceEqual(["replay:mode:off"]), "replay mode: and it asks to leave"); s.ReplayMode = ReplayModes.Off; Draw(.1); Check(!Hits().Any(x => x.Id == "replay:leave"), "replay mode: off, a match says nothing of it");
+                Button("east"); Read(); Draw(1); asked.Clear(); Button("dpup"); Check(At() == "comp:rmode", $"replay mode, controller: above the first match ({At()})"); Button("south"); Check(asked.SequenceEqual(["replay:mode:on"]), "replay mode, controller: A turns it on");
+                foreach (var mode in new[] { ReplayModes.Off, ReplayModes.Starting, ReplayModes.Ready }) { s.ReplayMode = mode; foreach (var (w, h) in new[] { (1280, 720), (700, 900) }) { (window.Width, window.Height) = (w, h); Draw(.6); Frame($"replay-mode-{mode}-{w}"); } }
+                (window.Width, window.Height) = (1280, 720); Draw(.6); asked.Clear(); Button("south"); Check(asked.SequenceEqual(["replay:mode:off"]), "replay mode, controller: and A again leaves"); s.ReplayMode = ReplayModes.Off; Button("dpup"); Check(At().StartsWith("comp:rshow:"), "replay mode, controller: Up to the choices"); Button("dpdown"); Button("dpdown"); Check(At() == "comp:replay:0", $"replay mode, controller: and down to the list ({At()})");
+                asked.Clear(); Button("start"); Check(asked.SequenceEqual(["replay:game:" + ((List<ReplayFile>)Get("_replayList")!)[0].Path]) && Signs().Contains("Menu In the game"), $"replays, controller: Start on a row plays it in the game ({Signs()})"); Frame("replays-game-pad"); Button("south"); Read(); Draw(1);
+            }
+            finally { s.ActionRequested -= asked.Add; }
             Button("east"); Read(); Draw(1); Check(s.CurrentView == "profile" && At() == "comp:replay:0", "replays, controller: B goes back to the row"); Frame("replays-pad");
             Button("dpdown"); string gone = ((List<ReplayFile>)Get("_replayList")!)[1].Path; Button("north"); Check(s.HasPrompt && File.Exists(gone), "replays, controller: the upper button asks before it deletes"); Frame("replays-delete"); Button("east"); Check(!s.HasPrompt && File.Exists(gone) && At() == "comp:replay:1", "replays: B keeps it");
             Press(Key.Delete); Check(s.HasPrompt, "replays: Delete asks as well"); s.Activate("modal:yes"); Draw(1); Check(!File.Exists(gone) && ((List<ReplayFile>)Get("_replayList")!).Count == 17 && At() == "comp:replay:1", "replays: deleted, and the next one is selected");
@@ -188,6 +206,6 @@ static class ReplayPageChecks
             s.Activate("comp:replay:1"); s.Navigate("news"); Read(); Draw(1); Check(s.CurrentView == "news" && Get("_replay") == null, "replays: left while it is read, nothing of it stays");
             s.Navigate("profile"); Read(); Draw(1); s.Activate("comp:replay:1"); Read(); Draw(1); Button("leftshoulder"); Read(); Draw(1); Check(s.CurrentView != "replay", "replays, controller: the shoulder buttons go to another page as everywhere");
         }
-        finally { ClassicSurface.Today = before; window.Close(); }
+        finally { ClassicSurface.ReplayGameHere = gameHere; ClassicSurface.Today = before; window.Close(); }
     }
 }

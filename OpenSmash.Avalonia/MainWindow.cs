@@ -70,7 +70,7 @@ public sealed partial class MainWindow : Window
             Surface.Focus();
             OpenAtSize();   // (MainWindow.Size.cs)
         };
-        Closed+=(_,_)=>{_closed=true;_modQueueLook?.Stop();KeepSize();_=_fileCheckCancel?.CancelAsync();ArenaClosed();CommunityStop();Surface.CancelChangePrompt();_shaderCancel?.Cancel();};
+        Closed+=(_,_)=>{_closed=true;ReplayModeOff();_modQueueLook?.Stop();KeepSize();_=_fileCheckCancel?.CancelAsync();ArenaClosed();CommunityStop();Surface.CancelChangePrompt();_shaderCancel?.Cancel();};
         if(enableBackgroundActions)Activated+=(_,_)=>{if(_opened)_=CheckExternalChanges();};
         if(enableBackgroundActions)Activated+=(_,_)=>_=ArenaLook();   // (installed, updated or started by SSBU Arena itself meanwhile)
         Activated+=(_,_)=>Surface.InvalidateVisual();   // (Pace.cs)
@@ -221,6 +221,8 @@ public sealed partial class MainWindow : Window
                     if(_bootstrapCancel is{IsCancellationRequested:false})Surface.Confirm("Cancel the download?","The project will be left untouched. You can download again later.",CancelDownload,"Stop","Keep going");break;
                 case "play":await Play();break;
                 case "play:stop":StopStart();break;   // (MainWindow.Play.cs)
+                case "replay:mode:on":await ReplayModeOn();break;case "replay:mode:off":ReplayModeOff();break;
+                case var replay when replay.StartsWith("replay:game:"):await WatchInGame(replay[12..]);break;   // (MainWindow.Replay.cs)
                 case "room:host":case "room:join":await StartRoom(host:id=="room:host");break;   // (the private room's menu: MainWindow.HostJoin.cs)
                 case "room:playing":PresenceStop();break;   // (the Yuzu room's game shows its own, as Play's does)
                 case "room:over":PresenceStart();break;

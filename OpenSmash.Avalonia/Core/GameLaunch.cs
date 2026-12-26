@@ -24,7 +24,8 @@ public static partial class GameLaunch
             cancellation.ThrowIfCancellationRequested();
             Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
             // (0.6.0) the save completed while the game is still closed (CompleteSave.cs; config/complete_save.txt, SSBU_COMPLETE_SAVE)
-            if (command.WorkingDirectory is { Length: > 0 } root) CompleteSave.Apply(root);
+            // (not when it plays on a copy: ReplayGame.cs)
+            if (command.WorkingDirectory is { Length: > 0 } root && command.Environment?.ContainsKey("SSBU_DATA_ROOT") != true) CompleteSave.Apply(root);
             if (nativeLog != null) { Directory.CreateDirectory(Path.GetDirectoryName(nativeLog)!); File.WriteAllText(nativeLog, ""); }
             // (emptied here, not only by the shell a moment later: the last game's "window ready" would be read as this one's)
             if (!OperatingSystem.IsWindows()) File.WriteAllText(logPath, "");
@@ -38,12 +39,14 @@ public static partial class GameLaunch
             {
                 while (!child.HasExited)
                 {
-                    if (!opened && cancellation.IsCancellationRequested) { child.Kill(); cancellation.ThrowIfCancellationRequested(); }   // (stopped by the player while it starts; an open game is never ended here)
+                    if (!opened && cancellation.IsCancellationRequested) { child.Kill(); await Task.WhenAny(child.Exited(), Task.Delay(3000, CancellationToken.None)); cancellation.ThrowIfCancellationRequested(); }   // (stopped by the player while it starts; an open game is never ended here)
                     log.Read(); native.Read();
                     if (!opened && (child.HasWindow || log.Ready || native.Ready))
                     {
                         if (ready == null) return child.Id;
                         opened = true;
+                        // (it comes long after its start, when this launcher is in front: only the program in front may give that away)
+                        if (OperatingSystem.IsWindows() && command.Environment?.ContainsKey("SSBU_REPLAY_HIDE") == true) ToFront(child.Id);
                         ready();
                     }
                     // (an open game is only waited for: ten looks a second at the process and its log woke the processor for as long as it ran)

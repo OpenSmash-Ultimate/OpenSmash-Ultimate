@@ -214,6 +214,8 @@ public sealed partial class ClassicSurface
             if (mark != "") DrawMarkIn(g, mark, right + pw / 2 - 9.5f * s, y + h / 2 - 9.5f * s, 19 * s, ink); right -= 11 * s;
         }
         Pill("replay:stats", "board", "Stats", "", _replayNumbers, 42 * s, "S"); Pill("replay:boxes", "hitbox", "Hitboxes", "", _replayBoxes, 42 * s, "H");
+        if (ReplayGameHere && _replayFits) Pill("replay:game", "screen", "Watch in the game", "", false, 42 * s, "G");
+        if (_replayMode != ReplayModes.Off) Pill("replay:leave", "leave", "Leave replay mode", "", true, 42 * s, "");   // (left of it: whoever just pressed the one is not to press the other)
         void Arrow(string id, string mark, string what, bool more, string key)
         {
             float aw = 26 * s; right -= aw; Says(id, what); AddHit(id, right, y, aw, h); if (_hover == id && !_keys) (tip, tipKey, tipAt) = (UiLocale.Text(what), key, right + aw / 2);

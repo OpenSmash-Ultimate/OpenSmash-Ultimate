@@ -38,7 +38,7 @@ public sealed partial class ClassicSurface
     Sign? SignFor(Key key)
     {
         if (_used == UsedLast.Keys)
-            return key switch { Key.Enter => ReplayReady && !HasPrompt ? "Space" : "Enter", Key.Escape => "Esc", Key.PageUp => "PgUp", Key.PageDown => "PgDn", Key.Delete => "Del", Key.H or Key.S => key.ToString(), Key.Left or Key.Right or Key.Up or Key.Down => key.ToString(), _ => "" } is { Length: > 0 } cap ? new(SignSet.Keys, cap, cap is "Enter" or "Left" or "Right" or "Up" or "Down" ? "" : cap) : null;
+            return key switch { Key.Enter => ReplayReady && !HasPrompt ? "Space" : "Enter", Key.Escape => "Esc", Key.PageUp => "PgUp", Key.PageDown => "PgDn", Key.Delete => "Del", Key.H or Key.S or Key.G => key.ToString(), Key.Left or Key.Right or Key.Up or Key.Down => key.ToString(), _ => "" } is { Length: > 0 } cap ? new(SignSet.Keys, cap, cap is "Enter" or "Left" or "Right" or "Up" or "Down" ? "" : cap) : null;
         if (StartingGame && PadsTaken) return null;   // (the game has the controllers: none is read here)
         return _used == UsedLast.Pad && _usedPad is { } pad && ControlFor(pad, key) is { Length: > 0 } control ? SignOn(pad, control) : null;
     }
@@ -227,7 +227,7 @@ public sealed partial class ClassicSurface
     // The order they have on every page: confirm, back, what is done to the chosen thing, search, start, then the page. Where there
     // is no room, what one can do without goes first: turning pages (the arrows lead there too), the search, start, then back, which is
     // the same everywhere. What is done to the chosen thing stays: with a controller nothing else on the page tells of it.
-    static readonly (Key Key, int Keep)[] HintOrder = [(Key.Enter, 6), (Key.Escape, 5), (Key.Space, 7), (Key.Delete, 7), (Key.H, 4), (Key.F3, 3), (Key.F10, 4), (Key.S, 4), (Key.Left, 3), (Key.Up, 2), (Key.PageUp, 2), (Key.Home, 1)];
+    static readonly (Key Key, int Keep)[] HintOrder = [(Key.Enter, 6), (Key.Escape, 5), (Key.Space, 7), (Key.Delete, 7), (Key.H, 4), (Key.G, 3), (Key.F3, 3), (Key.F10, 4), (Key.S, 4), (Key.Left, 3), (Key.Up, 2), (Key.PageUp, 2), (Key.Home, 1)];
     internal Hint[] Hints()
     {
         if (_used == UsedLast.Mouse) return [];
@@ -264,7 +264,7 @@ public sealed partial class ClassicSurface
         if (ReplayReady && !HasPrompt)
         {   // (ReplayArtwork.cs)
             does[Key.Enter] = _replayPlays ? "Pause" : "Play"; does[Key.Escape] = "Back"; does[pad ? Key.Space : Key.H] = "Hitboxes"; does[pad ? Key.F10 : Key.S] = "Stats";
-            does[Key.Left] = _replayPlays ? "2 seconds" : "Frame by frame"; does[Key.Up] = "Speed"; does[pad ? Key.Home : Key.PageUp] = "Knockout";
+            does[Key.Left] = _replayPlays ? "2 seconds" : "Frame by frame"; does[Key.Up] = "Speed"; does[pad ? Key.Home : Key.PageUp] = "Knockout"; if (!pad && ReplayGameHere && _replayFits) does[Key.G] = "In the game";
             return;
         }
         if (_sticks?.Measuring == true) { does[Key.Escape] = "Cancel"; return; }
@@ -293,7 +293,7 @@ public sealed partial class ClassicSurface
         if (_view != "play" || _playOpen != "") does[Key.Escape] = _view == "mods" && (_modFind != "" || _modFindOn) ? "Clear" : MarketplaceOpen && _marketplaceBack != "" ? _marketplaceBack : _view == "play" && RoomLooking ? "Cancel" : "Back";   // (it empties the search first)
         if (!pad && _view == "settings" && _settingsOpen && !(SettingsSide && _sideColumn) && _openDropdownKey == null) does[Key.PageUp] = "Page";
         bool mod = _view == "mods" && !Busy && _modBar == "" && _openDropdownKey == null && _sel >= ModActionCount && _sel - ModActionCount < _modLines.Count;
-        if (ReplayToDelete != null) does[pad ? Key.Space : Key.Delete] = "Delete";   // (ReplaysArtwork.cs)
+        if (ReplayToDelete != null) { does[pad ? Key.Space : Key.Delete] = "Delete"; if (ReplayGameHere) does[pad ? Key.F10 : Key.G] = "In the game"; }   // (ReplaysArtwork.cs)
         if (PresetToDelete != "") does[pad ? Key.Space : Key.Delete] = "Delete"; else if (PresetModPicked >= 0) does[pad ? Key.Space : Key.Delete] = "Take out";   // (PresetsArtwork.cs)
         if (DownloadAct is { Length: > 0 } act) does[pad ? Key.Space : Key.Delete] = act;   // (DownloadsArtwork.cs)
         if (!pad) { if (CanReset) does[Key.Delete] = "Reset"; if (mod) does[Key.Delete] = "Remove"; return; }

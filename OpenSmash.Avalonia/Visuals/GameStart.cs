@@ -13,11 +13,13 @@ public sealed partial class ClassicSurface
     internal bool StartCanStop = true;
     /// <summary>the game that starts is SSBU Arena's (Ranked): its own pace, colour and lines</summary>
     internal bool StartRanked;
+    /// <summary>the game starts to show a replay (MainWindow.Replay.cs), which takes longer</summary>
+    internal bool StartReplay;
     // The game is up, one of the two: the shutter stays shut.
     bool GameIsUp => GameRunning || StartRanked && Arena.State is { Kind: OpenSmash.Core.Arena.ArenaStateKind.Playing, Play: not { Exited: true } };
 
     // Seconds the last start here took, from Play to the game's window (build/work/start_seconds.txt): the ring's pace.
-    string? StartFile => Project?.PathIn("build", "work", StartRanked ? "start_seconds_ranked.txt" : "start_seconds.txt");
+    string? StartFile => Project?.PathIn("build", "work", StartRanked ? "start_seconds_ranked.txt" : StartReplay ? "start_seconds_replay.txt" : "start_seconds.txt");
     void StartBegins()
     {
         _startingAt = Now; _startReached = 0; _behindGame = false; _startUsual = 0;
@@ -63,7 +65,7 @@ public sealed partial class ClassicSurface
             string left = step.EtaSeconds is not > 0 ? "" : "  \u00B7  " + (step.EtaSeconds < 90 ? OpenSmash.Launcher.UiLocale.Text("less than 2 min left") : OpenSmash.Launcher.UiLocale.Format("about {0} min left", Math.Round(step.EtaSeconds.Value / 60)));
             return does + "  " + (int)Math.Floor(step.Percent) + "%" + left;
         }
-        return _startUsual > 0 && t > Math.Max(8, _startUsual * 1.8) ? "Taking longer than last time" : t > 25 ? "Still starting" : "";
+        return _startUsual > 0 && t > Math.Max(8, _startUsual * 1.8) ? "Taking longer than last time" : StartReplay && t > 3 ? "The replay starts by itself." : t > 25 ? "Still starting" : "";
     }
 
     void PaintStarting(Graphics g, int W, int H)

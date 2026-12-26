@@ -30,6 +30,7 @@ public sealed partial class MainWindow
         bool go = false;
         try
         {
+            await ReplayGameStop();   // (MainWindow.Replay.cs)
             if (await Task.Run(() => CompleteSave.GameRunning(p.Root)))
             { Surface.Alert("The game is already open", "Close it first, then press Play again."); return; }
             if (_ownModsBack is { IsCompleted: false } back) await back;   // (pressed right after a game with a preset: MainWindow.Presets.cs)
@@ -194,7 +195,7 @@ public sealed partial class MainWindow
         ComeToFront(free); Surface.Focus(); Surface.InvalidateVisual();   // (a hidden window forgets what had the keys)
     }
 
-    void RestoreAfterGame(int exit, string log, string logsDirectory, bool opened, DateTime started)
+    void RestoreAfterGame(int exit, string log, string logsDirectory, bool opened, DateTime started, bool again = true)
     {
         Surface.UnseenOver();   // (over by itself while it was asked about: MainWindow.Unseen.cs)
         Surface.GameRunning = false; Surface.StartingGame = false;
@@ -210,7 +211,7 @@ public sealed partial class MainWindow
             // (a preset was played: its list is what the mod was on by, not the player's own switches)
             string? preset = mod == null ? null : Surface.PresetPlayedWith(mod);
             Surface.ShowGameFailure(end, () => Surface.OpenOrSay(logsDirectory), mod == null ? null : preset != null ? () => TakeOutAfterCrash(preset, mod) : () => _ = TurnOffAfterCrash(mod),
-                again: Surface.PrivatePlay == null, preset != null ? "Take out of preset" : "Turn off the mod");
+                again: again && Surface.PrivatePlay == null, preset != null ? "Take out of preset" : "Turn off the mod");
         }
         ShowAfterGame();
     }

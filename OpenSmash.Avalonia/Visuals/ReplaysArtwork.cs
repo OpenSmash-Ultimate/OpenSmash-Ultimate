@@ -9,6 +9,9 @@ using OpenSmash.Core.Arena;
 using OpenSmash.Launcher;
 namespace OpenSmash.Visuals;
 
+/// <summary>the game that is kept ready for replays: none, on its way, or waiting for a match</summary>
+public enum ReplayModes { Off, Starting, Ready }
+
 public sealed partial class ClassicSurface
 {
     static readonly string[] ReplayShows = ["all", "won", "lost"], ReplayShowNames = ["All", "Wins", "Losses"];
@@ -115,6 +118,8 @@ public sealed partial class ClassicSurface
         PopFade(g, st);
         if (_replayList.Count == 0) { BoardNote(g, x, top, bottom, cw, "replays", _replayShow == "won" ? "No wins yet" : "No losses", "Choose All to see every match."); return; }
 
+        if (ReplayGameHere) { PaintReplayMode(g, x, top, cw, 40 * s); top += 50 * s; }
+
         // as many lines as fit, from the first one shown
         var lines = new List<(int Line, float Y)>(); float ly = top;
         _replayFirst = Math.Clamp(_replayFirst, 0, Math.Max(0, _replayLines.Count - 1));
@@ -161,6 +166,27 @@ public sealed partial class ClassicSurface
         if (cw > 520 * s && _fighterIcons.Values.Any(i => i != null)) ArtworkTheme.Label(g, "Stock icons by Max_Hamm", FB(12.5f * s), A(ArtworkTheme.Fade(Color.White, .75f)), x, bottom - 16 * s, 18 * s, 0, StringAlignment.Far, cw);
     }
 
+    // ---- replay mode (MainWindow.Replay.cs): a game kept ready costs what a game costs, so it is turned on and left here, and the line says so
+    ReplayModes _replayMode;
+    internal ReplayModes ReplayMode { get => _replayMode; set { if (_replayMode == value) return; _replayMode = value; InvalidateVisual(); } }
+    /// <summary>the replays are what is looked at: their list, or one of them</summary>
+    internal bool ReplaysHere => ReplaysOpen || _view == "replay";
+    string ReplayModeSays => UiLocale.Text(_replayMode switch { ReplayModes.Off => "Starts the game ahead, so replays open faster.", ReplayModes.Starting => "Getting the game ready...", _ => "The game is ready, and uses memory until you leave." });
+    void PaintReplayMode(Graphics g, float x, float y, float w, float h)
+    {
+        float s = _s; bool on = _replayMode != ReplayModes.Off; string id = "comp:rmode", word = on ? "Leave" : "Turn on";
+        Says(id, "Replay mode", ReplayModeSays, on);
+        ProfileChoice(g, id, x, y, w, h, 0, () =>
+        {
+            Color c = PageColor(); float pw = 112 * s, px = x + w - pw - 7 * s, tx = x + 14 * s;
+            using (var b = new SolidBrush(A(on ? ArtworkTheme.Mix(WonGreen, Color.Black, .55f) : TileDark(c)))) g.FillRectangle(b, x, y, w, h);
+            using (var b = new SolidBrush(A(_replayMode switch { ReplayModes.Ready => WonGreen, ReplayModes.Starting => PillYellow, _ => LostGrey }))) g.FillEllipse(b, tx, y + h / 2 - 5 * s, 10 * s, 10 * s); tx += 20 * s;
+            string name = UiLocale.Text("Replay mode"); var nf = FB(16.5f * s, true); ArtworkTheme.Label(g, name, nf, A(Color.White), tx, y, h); tx += ArtworkTheme.TextWidth(g, name, nf, 0) + 14 * s;
+            var tf = FB(14.5f * s); if (px - tx > 90 * s) ArtworkTheme.Label(g, NewsFit(g, ReplayModeSays, tf, px - tx - 12 * s), tf, A(Color.White), tx, y, h);
+            PaintPill(g, word, px, y + 6 * s, pw, h - 12 * s, on, true);
+        }, .5f);
+    }
+
     static readonly Color WonGreen = Color.FromArgb(255, 88, 208, 96), LostGrey = Color.FromArgb(255, 150, 158, 168);
     void PaintReplayRow(Graphics g, ReplayFile r, float x, float y, float w, float h, bool on)
     {
@@ -198,7 +224,7 @@ public sealed partial class ClassicSurface
         if (line > 0 && _replayLines[line - 1].At < 0) line--;
         if (line < _replayFirst) _replayFirst = line; else if (line > _replayFirst + _replayShown - 3) _replayFirst = Math.Clamp(line - _replayShown + 3, 0, line);
     }
-    IEnumerable<string> ReplayIds() => _replays is not { Count: > 0 } ? [] : ReplayShows.Select(k => "comp:rshow:" + k).Concat(_replayList.Select((_, i) => "comp:replay:" + i.ToString(CultureInfo.InvariantCulture)));
+    IEnumerable<string> ReplayIds() => _replays is not { Count: > 0 } ? [] : ReplayShows.Select(k => "comp:rshow:" + k).Concat(ReplayGameHere ? ["comp:rmode"] : []).Concat(_replayList.Select((_, i) => "comp:replay:" + i.ToString(CultureInfo.InvariantCulture)));
 
     // null: not a key of the list. Up and Down go through all of it, whatever part is shown.
     bool? ReplaysMove(Key key)
@@ -209,11 +235,14 @@ public sealed partial class ClassicSurface
         {
             if (key == Key.Right) return false;
             if (key == Key.Left) return null;   // (to the player's card)
-            if (key == Key.Up && at == 0) { SelectProfile("comp:rshow:" + _replayShow); return true; }
+            if (key == Key.Up && at == 0) { SelectProfile(ReplayGameHere ? "comp:rmode" : "comp:rshow:" + _replayShow); return true; }
             int to = ListStep(at + (key == Key.Down ? 1 : -1), _replayList.Count); if (to == at) return false;   // (PadMenu.cs)
             To(to); return true;
         }
-        if (key == Key.Down && _profSel.StartsWith("comp:rshow:")) { To(Math.Clamp(_replayAt, 0, _replayList.Count - 1)); return true; }
+        if (key == Key.Up && _profSel == "comp:rmode") { SelectProfile("comp:rshow:" + _replayShow); return true; }
+        if (key == Key.Right && _profSel == "comp:rmode") return false;
+        if (key == Key.Down && ReplayGameHere && _profSel.StartsWith("comp:rshow:")) { SelectProfile("comp:rmode"); return true; }
+        if (key == Key.Down && (_profSel == "comp:rmode" || _profSel.StartsWith("comp:rshow:"))) { To(Math.Clamp(_replayAt, 0, _replayList.Count - 1)); return true; }
         return null;
     }
     bool ReplaysWheel(double by)
@@ -243,6 +272,7 @@ public sealed partial class ClassicSurface
 
     bool ActivateReplays(string id)
     {
+        if (id == "comp:rmode") { ActionRequested?.Invoke(_replayMode == ReplayModes.Off ? "replay:mode:on" : "replay:mode:off"); return true; }
         if (id.StartsWith("comp:rshow:")) { _replayShow = id[11..]; _replayAt = 0; _boardSide = 1; ReplaysSort(); return true; }
         bool gone = id.StartsWith("comp:rdel:");
         if (!gone && !id.StartsWith("comp:replay:")) return false;

@@ -498,11 +498,11 @@ try
     var surface=window.Surface;surface.FrozenTime=5;surface.HdrSupported=surface.ArenaSupported=true;   // (every panel, as on Windows, whatever this test runs on)
     var restoreAfterGame=typeof(MainWindow).GetMethod("RestoreAfterGame",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
     surface.GameRunning=true;window.Hide();
-    restoreAfterGame.Invoke(window,[normalExit,crashLog,root,true,DateTime.UtcNow]);
+    restoreAfterGame.Invoke(window,[normalExit,crashLog,root,true,DateTime.UtcNow,true]);
     Check(window.IsVisible&&window.WindowState==WindowState.Normal&&!surface.GameRunning&&!surface.StartingGame,"normal game exit restores the hidden launcher instead of closing it");
     Check(!surface.HasPrompt,"normal close such as Alt+F4 does not show a false crash warning");
     surface.GameRunning=true;window.Hide();
-    restoreAfterGame.Invoke(window,[crashExit,crashLog,root,true,DateTime.UtcNow]);
+    restoreAfterGame.Invoke(window,[crashExit,crashLog,root,true,DateTime.UtcNow,true]);
     Check(window.IsVisible&&surface.HasPrompt&&!surface.GameRunning,"abnormal game exit restores the launcher with a crash popup");
     surface.Activate("modal:no");
     bool openedCrashLogs=false;

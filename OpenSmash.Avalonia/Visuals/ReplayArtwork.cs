@@ -37,7 +37,7 @@ public sealed partial class ClassicSurface
                 if (asked != _replayAsked) return;
                 if (r.Frames.Count == 0) throw new InvalidDataException("no frames");
                 (_replay, _replayStats, _replayView, _replayTold, _replayHits) = (r, stats, view, told, hits);
-                (_replayPos, _replayPlays) = (0, true); _replayFile = of.Path; ReplayModelWork = ReplayModel(of.Path, r, asked);
+                (_replayPos, _replayPlays) = (0, true); _replayFile = of.Path; _replayFits = ReplayGame.Fits(r); ReplayModelWork = ReplayModel(of.Path, r, asked);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
             { if (asked != _replayAsked) return; _replayTrouble = e is NotSupportedException ? "This replay needs a newer version of OpenSmash." : "The file can't be read."; }
@@ -435,6 +435,8 @@ public sealed partial class ClassicSurface
             case "replay:after": ReplayKnockout(1); break;
             case "replay:boxes": _replayAskedBoxes = _replayBoxes = !_replayBoxes; break;
             case "replay:stats": _replayNumbers = !_replayNumbers; break;
+            case "replay:leave": ActionRequested?.Invoke("replay:mode:off"); break;
+            case "replay:game": ReplayInGame(_replayFile); break;
             case "replay:back" or "replay:on": if (!_replayHeldOn) ReplayStep(id == "replay:back" ? -1 : 1); _replayHeldOn = false; break;
             case "replay:slower": ReplaySpeedTo(_replaySpeed - 1); break;
             case "replay:faster": ReplaySpeedTo(_replaySpeed + 1); break;
@@ -443,6 +445,10 @@ public sealed partial class ClassicSurface
         return true;
     }
 
+    // OpenSmash's own game plays it (MainWindow.Replay.cs). Windows alone hides the game's way there, and SSBU Arena is for Windows too.
+    internal static bool ReplayGameHere = OperatingSystem.IsWindows();
+    bool _replayFits;
+    void ReplayInGame(string file) { if (!ReplayGameHere || Busy || file == "") return; _replayPlays = false; ActionRequested?.Invoke("replay:game:" + file); }
 
     void ReplayStepKnockout(int way) { if (ReplayKnockout(way)) Sound(MenuSound.Move); else Bump(way < 0 ? Key.Left : Key.Right); }
 
@@ -465,6 +471,7 @@ public sealed partial class ClassicSurface
                 return true;
             case Key.PageUp or Key.PageDown when !_padKey: ReplayStepKnockout(key == Key.PageUp ? -1 : 1); return true;   // (on a controller these two lead to the next page: its triggers do this, PadMenu.cs)
             case Key.H: Activate("replay:boxes"); return true;
+            case Key.G when ReplayGameHere && _replayFits: Activate("replay:game"); return true;
             case Key.S or Key.F10: Activate("replay:stats"); return true;
         }
         return false;
