@@ -55,6 +55,8 @@ static class ShaderGateDesktopChecks
         object? Field(object of,string name)=>of.GetType().GetField(name,Own)!.GetValue(of);
         object? Call(string method,params object?[] with)=>typeof(MainWindow).GetMethod(method,Own)!.Invoke(window,with);
         ShaderGate Gate()=>(ShaderGate)Call("Shaders")!;
+        // (read while a stand-in may be adding its line: without the sharing its own open failed at times, and it ended there)
+        static string[] Lines(string path){using var f=new StreamReader(new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete));return f.ReadToEnd().Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries);}
         void Until(Func<bool> good,string what)
         {
             var end=DateTime.UtcNow.AddSeconds(20);
@@ -88,7 +90,7 @@ static class ShaderGateDesktopChecks
             Is(asked.Count==0,"no card starts the game meanwhile");
             File.WriteAllText(release,"");
             Until(()=>Gate().Open,"done: Play opens");
-            Is(!(bool)Field(surface,"_shaderUi")!&&File.ReadAllLines(runs).Length==1,"the bar goes, and nothing is prepared twice");
+            Is(!(bool)Field(surface,"_shaderUi")!&&Lines(runs).Length==1,"the bar goes, and nothing is prepared twice");
             surface.Activate("play:mods");Is(asked.SequenceEqual(["play"]),"the card starts the game");asked.Clear();
 
             // a new driver: needed again, and the disk is full
@@ -132,7 +134,7 @@ static class ShaderGateDesktopChecks
             // Direct3D 11 (Linux: DXVK) takes hours: asked before, and going back ends it and opens Play
             string display=project.ConfigFile("display.ini"),drawsWith=surface.GetSetting("renderer");string? displayWas=File.Exists(display)?File.ReadAllText(display):null;
             bool Set(string value)=>OpenSmash.Core.IniFile.Value(display,null,"renderer",last:true)==value;
-            string[] Ran()=>File.ReadAllLines(runs);
+            string[] Ran()=>Lines(runs);
             void Chooses(string value){surface.ChangeSetting("renderer",value);}
             File.Delete(release);File.WriteAllText(tool,ByRenderer);File.Delete(runs);Chooses("auto");NewGate();
             Until(()=>Gate().Open,"Auto's shaders are made");Is(!surface.HasPrompt&&Ran().SequenceEqual(["vulkan"]),"Auto asks nothing");
@@ -240,7 +242,7 @@ static class ShaderGateDesktopChecks
             {   // (what a slow disk's build left to be stored: after the shaders, once, ended before a build, and taken up again after it)
                 string later=project.PathIn("build","compact_later.txt"),store=project.PathIn("tools","compact.py"),stored=project.PathIn("stored.txt");string? storeWas=File.Exists(store)?File.ReadAllText(store):null;
                 File.WriteAllText(store,"import sys,time,os\nopen('stored.txt','a').write(' '.join(sys.argv[1:])+'\\n')\nwhile not os.path.exists('store-end'):time.sleep(.05)\nos.remove('build/compact_later.txt')\n");
-                int Stores()=>File.Exists(stored)?File.ReadAllLines(stored).Length:0;
+                int Stores()=>File.Exists(stored)?Lines(stored).Length:0;
                 try
                 {
                     File.Delete(release);NewGate();Until(()=>Gate().Fraction>.4f,"the shaders are prepared");File.WriteAllText(later,"");Quiet2();Is(Stores()==0,"nothing is stored meanwhile");
@@ -259,12 +261,12 @@ static class ShaderGateDesktopChecks
             Is(!Starts(),"needed: no start");
             Until(()=>Gate().Now==ShaderGate.Phase.Failed,"it fails");if(surface.HasPrompt)surface.Activate("modal:no");
             Call("RetryShaders");Until(()=>Gate().CanPlayAnyway,"twice");if(surface.HasPrompt)surface.Activate("modal:no");
-            int before=File.ReadAllLines(runs).Length;
-            Is(Gate().PlayAnyway()&&Starts()&&Starts()&&Gate().Open&&File.ReadAllLines(runs).Length==before,"PLAY ANYWAY starts the game, again and again, though nothing could be written");
+            int before=Lines(runs).Length;
+            Is(Gate().PlayAnyway()&&Starts()&&Starts()&&Gate().Open&&Lines(runs).Length==before,"PLAY ANYWAY starts the game, again and again, though nothing could be written");
             Is(Call("WithShaderWord",[null]) is IReadOnlyDictionary<string,string> word&&word[ShaderGate.AnywayVariable]=="nostart","and the game takes the launcher's word");
             // a folder older than the launcher
             NewGate();File.WriteAllText(tool,"import sys;sys.exit(2)");
-            Is(Starts()&&Gate().Open&&File.ReadAllLines(runs).Length==before,"an older OpenSmash's tool: Play is open, nothing is started");
+            Is(Starts()&&Gate().Open&&Lines(runs).Length==before,"an older OpenSmash's tool: Play is open, nothing is started");
         }
         finally
         {
