@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """runtime/debug_perf_session.c, SSBU_PERF_FIGHTS=1 (a pre-release's launcher): a line of reports/perf_fights.jsonl for each fight, with only
 that fight's numbers, the second fight of a session too, one with no set-up of its own, one the game is closed in; and without the switch
-the session's file as it always was and no other. Windows with clang-cl only (run on its source, without a game)."""
+the session's file as it always was and no other. Windows with clang-cl only (run on its source, without a game); on macOS and Linux
+that both files are written in an install that has no reports folder yet."""
 import json
 import os
+import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -180,6 +183,52 @@ class PerfFights(unittest.TestCase):
         off, on = (float(self.run_it('cost', **e)[2]) for e in ({}, {'SSBU_PERF_FIGHTS': '1'}))
         print(f'\na frame, a rollback and a round trip counted: {off:.0f} ns without, {on:.0f} ns with the fights')
         self.assertLess(on, 5000)
+
+
+HAVE_LAYER = os.name != 'nt' and shutil.which('clang') is not None and platform.machine() in (('arm64',) if sys.platform == 'darwin' else ('x86_64', 'AMD64'))
+# (the Mac's vector headers, taken first, would hide the compiler's own on Linux)
+MAC_TYPES = ['-I' if sys.platform == 'darwin' else '-idirafter', 'runtime/macos/include']
+
+FRESH = r'''#include <windows.h>
+#include "perf_fight.h"
+void perf_frame_shown(void);
+void perf_session_write(int clean);
+void perf_session_clean_exit(void);
+void h264_ahead_closed(void) {}   /* (gpu_h264.c) */
+static void show(int n) { while (n-- > 0) { Sleep(1); perf_frame_shown(); } }
+int main(int argc, char **argv) {
+    show(5);
+    if (argc > 1) { perf_session_write(0); return 0; }   /* (the write every 30 s, of a game that has no fight yet) */
+    for (int i = 0; i < 2; i++) { perf_fight_setup(0, 1, 2); show(5); perf_fight_flag(1, 0, ~0u); show(10); perf_fight_flag(0, 0, 0); show(80); }
+    perf_session_clean_exit();
+    return 0;
+}
+'''
+
+
+@unittest.skipUnless(HAVE_LAYER, 'needs clang on x86-64 Linux or an Apple silicon Mac')
+class NoReportsFolder(unittest.TestCase):
+    """A fresh install has no reports folder and nothing but the game makes it: without it a Mac's and a Linux PC's sessions and fights
+    were lost without a word (0.6.4-rc.4), until a crash or rollback report had made it."""
+    def test_written(self):
+        with tempfile.TemporaryDirectory(prefix='perffresh ') as tmp:
+            src, exe = os.path.join(tmp, 't.c'), os.path.join(tmp, 't')
+            Path(src).write_text(FRESH)
+            layer = ['runtime/linux/win32.c'] + (['runtime/macos/memory.c', 'runtime/macos/platform.c'] if sys.platform == 'darwin' else ['-lpthread'])
+            r = subprocess.run(['clang', '-O1', '-w', *MAC_TYPES, '-I', 'runtime/linux/include', '-I', 'runtime', src,
+                                'runtime/debug_perf_session.c', *layer, '-o', exe], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(('SSBU_PERF', 'OPENSMASH_CLEAN'))}
+            for args, fights in (((), 2), (('session',), None)):
+                cwd = tempfile.mkdtemp(dir=tmp)
+                r = subprocess.run([exe, *args], cwd=cwd, env=dict(env, SSBU_PERF_FIGHTS='1'), capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                rep = Path(cwd) / 'reports'
+                self.assertTrue((rep / 'perf_session.json').is_file(), 'the session')
+                self.assertEqual(json.loads((rep / 'perf_session.json').read_text())['clean_exit'], not args)
+                self.assertEqual((rep / 'perf_fights.jsonl').is_file(), fights is not None, 'the fights')
+                if fights:
+                    self.assertEqual([json.loads(x)['n'] for x in (rep / 'perf_fights.jsonl').read_text().splitlines()], [1, 2])
 
 
 if __name__ == '__main__':

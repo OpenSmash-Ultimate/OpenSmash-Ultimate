@@ -69,5 +69,14 @@ class MacWindowClose(unittest.TestCase):
         self.assertIn('gfx_closing();', close)
 
 
+class LinuxWindowClose(unittest.TestCase):
+    def test_close_ends_as_quit(self):   # (it ended without: every session closed with the window's X was a crash in the numbers, and the fight under way was lost)
+        s = (ROOT / 'runtime' / 'linux' / 'window.c').read_text(encoding='utf-8')
+        close = s[s.index('case SDL_QUIT:'):]
+        close = close[:close.index('ExitProcess(0);')]
+        self.assertIn('perf_session_clean_exit();', close)
+        self.assertIn('vk_window_closed();', close)   # (gfx_closing, with Vulkan)
+
+
 if __name__ == '__main__':
     unittest.main()
