@@ -1292,6 +1292,15 @@ function Update-FromZipLocked {
         throw 'The downloaded OpenSmash does not look complete; nothing was changed. Run this again.'
     }
     $src = $top[0].FullName
+    $said = Join-Path $src 'tools\release_version.txt'
+    $said = if (Test-Path -LiteralPath $said -PathType Leaf) { [IO.File]::ReadAllText($said) } else { '' }
+    if (Test-OlderThanSources $said) {
+        # (0.6.4: an older launcher on this folder asks for its own release's files)
+        Write-Warn "OpenSmash $($New.Substring(0, 7)) is older than the version in this folder: nothing was changed."
+        Write-Warn "If a launcher asked for this update, it is an older version's: get this version's from https://github.com/$RepoOwner/$RepoName/releases"
+        try { Remove-Item -LiteralPath $work -Recurse -Force } catch { }
+        return $false
+    }
     $newFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($src.Length + 1).Replace('\', '/') })
     $removed = @()
     $tree = Invoke-Api "$RepoApi/git/trees/$($Old)?recursive=1"
@@ -2623,6 +2632,21 @@ function Test-PreReleaseLauncherStays {
     return ([version]$v.Groups[1].Value) -gt ([version]$t.Groups[1].Value)
 }
 
+function Test-OlderThanSources {
+    <# (0.6.4) Whether $Text (a release's tag, or another version's tools\release_version.txt; '' when it has none, so before
+       0.6.4) is older than this folder's sources, which tools\release_version.txt names. An older release's launcher goes by its
+       own number and puts its release's files back at its next start, so it is never put here, and an update never writes
+       older files over newer ones (tools\launcher_fetch.py has the same). A folder that does not say its version: never. #>
+    param([string]$Text)
+    $file = Join-Path $Root 'tools\release_version.txt'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    $version = '^\s*v?(\d+\.\d+\.\d+)(?![\d.])'
+    $mine = [regex]::Match([IO.File]::ReadAllText($file), $version)
+    if (-not $mine.Success) { return $false }
+    $other = [regex]::Match($Text, $version)
+    return (-not $other.Success) -or (([version]$other.Groups[1].Value) -lt ([version]$mine.Groups[1].Value))
+}
+
 function Update-LauncherExe {
     <# OpenSmash.exe never replaced itself: v0.3.0-alpha.1 and alpha.2 have no updater, alpha.3 and later fetch the
        source only, and only a PC with the .NET SDK rebuilds one. So, on a copy that follows the versioned releases,
@@ -2654,6 +2678,7 @@ function Update-LauncherExe {
     if (-not $tag) { Write-Warn "launcher: GitHub did not say which release is the latest ($($Script:UpdateRefProblem)); this one stays"; return $false }
     $here = [string](Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
     if (Test-PreReleaseLauncherStays $here $tag) { Write-Info "launcher: OpenSmash.exe $here is newer than ${tag}'s: it stays"; return $false }
+    if ($tag -ne $UpdateBranch -and (Test-OlderThanSources $tag)) { Write-Info "launcher: $tag is older than this folder's files: OpenSmash.exe $here stays"; return $false }
     # following main (or no release yet): main's own build, published as the prerelease $MainLauncherTag
     $label = $tag
     if ($tag -eq $UpdateBranch) { $tag = $MainLauncherTag; $label = $UpdateBranch }
@@ -2695,6 +2720,13 @@ function Step-Launcher {
     }
     $base = 'https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest/download'
     try {
+        # (0.6.4) the release by its name, so that the one judged is the one fetched; never one older than this folder's files
+        $tag = Get-UpdateRef
+        if (-not $tag) { throw "GitHub did not say which release is the latest ($($Script:UpdateRefProblem))" }
+        if ($tag -ne $UpdateBranch) {
+            if (Test-OlderThanSources $tag) { throw "the latest release, $tag, is older than this folder's files, and its launcher would put its own files back. This version's OpenSmash.exe, once it is out: https://github.com/$RepoOwner/$RepoName/releases" }
+            $base = "https://github.com/$RepoOwner/$RepoName/releases/download/$([uri]::EscapeDataString($tag))"
+        }
         $sum = ((Get-Text "$base/OpenSmash.exe.sha256") -split '\s+')[0].Trim().ToLower()
         if ($sum -notmatch '^[0-9a-f]{64}$') { throw 'no checksum published' }
         $tmp = "$exe.download"

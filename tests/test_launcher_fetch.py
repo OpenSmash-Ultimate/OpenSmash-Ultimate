@@ -217,6 +217,40 @@ class LauncherFetch(unittest.TestCase):
             lf.fetch_release(self.root, "linux-x64", get, force=True, log=logs.append)
         self.assertEqual(self.read("OpenSmash-Launcher"), b"ELF launcher")
 
+    def test_never_an_older_launcher(self):
+        # (a folder of 0.6.4 not released yet: its setup took 0.6.3's launcher, which put 0.6.3's files back by itself)
+        mine, latest = "c" * 40, {"version": "0.6.3", "commit": "a" * 40}
+        os.makedirs(os.path.join(self.root, "tools"))
+        for name, text in (("source_version.txt", mine + " 2026-12-25\n"), ("release_version.txt", "0.6.4\n")):
+            with open(os.path.join(self.root, "tools", name), "w") as f:
+                f.write(text)
+
+        def get(url):
+            if url == lf.REFS:
+                return f"003d{'a' * 40} refs/tags/v0.6.3\n".encode()
+            if url != lf.LATEST:
+                return LINUX
+            return json.dumps({"schema": 1, **latest, "launcher": {"linux-x64": {
+                "file": "OpenSmash-linux-x64.tar.gz", "sha256": hashlib.sha256(LINUX).hexdigest()}}}).encode()
+        logs = []
+        for force in (False, True):
+            with self.assertRaisesRegex(lf.Error, "0.6.3.*older"):
+                lf.fetch_release(self.root, "linux-x64", get, force=force, log=logs.append)
+        self.assertEqual([n for n in os.listdir(self.root) if "aunch" in n], [])   # (nothing put here)
+        latest["version"] = "0.6.4"                                  # (its own release, or a newer one: taken)
+        self.assertIsNotNone(lf.fetch_release(self.root, "linux-x64", get, log=logs.append))
+
+    def test_older_than_sources(self):
+        os.makedirs(os.path.join(self.root, "tools"))
+        self.assertFalse(lf.older_than_sources(self.root, "0.6.3"))   # (a folder of before 0.6.4 says nothing: as before)
+        with open(os.path.join(self.root, "tools", "release_version.txt"), "w") as f:
+            f.write("0.6.4\n")
+        for text, old in ((None, True), ("", True), ("0.6.3", True), ("v0.6.3-rc.9", True), ("0.6.4-rc.5", False), ("0.6.4\n", False),
+                          ("v0.6.10", False), ("0.10.0", False), ("1.0.0", False)):
+            self.assertEqual(lf.older_than_sources(self.root, text), old, text)
+        with open(os.path.join(lf.ROOT, "tools", "release_version.txt")) as f:
+            self.assertIsNotNone(lf.read_version(f.read()))
+
     def test_release_sha_mismatch_refused(self):
         get, _ = self.release(LINUX, sha="f" * 64)
         with self.assertRaises(lf.Error):
