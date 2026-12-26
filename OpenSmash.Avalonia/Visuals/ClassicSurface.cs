@@ -559,7 +559,7 @@ public sealed partial class ClassicSurface : Control
         catch(Exception error) when(error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException){Alert("Could not open this",what);}
     }
     /// <summary>a question that is still open is answered first (TellLate in Questions.cs)</summary>
-    public void Alert(string title,string message) { var told=new Prompt{Title=title,Body=message};if(_modal is{Asks:true})_toldLate.Enqueue(told);else _modal=told;UpdateNativeControls();InvalidateVisual(); }
+    public void Alert(string title,string message) { var told=new Prompt{Title=title,Body=message};if(_modal is{Asks:true}||_modal?.Title==OpenSmash.Core.VulkanPart.Title)_toldLate.Enqueue(told);else _modal=told;UpdateNativeControls();InvalidateVisual(); }
     /// <param name="act">what the yellow answer does, in a word: nobody has to read the question to know it</param>
     /// <param name="main">a controller starts on it, as nothing is lost with it</param>
     public void Confirm(string title,string message,Action yes,string act="Yes",string keep="Cancel",bool main=false) { _modal=new Prompt{Title=title,Body=message,Yes=act,No=keep,Main=main,OnYes=yes,Under=_modal is{Mid:not ""}or{Waits:true}?_modal:_modal?.Under};UpdateNativeControls();InvalidateVisual(); }
@@ -567,12 +567,16 @@ public sealed partial class ClassicSurface : Control
     public void Choose(string title,string message,string yes,string no,Action onYes,Action onNo,bool waits=false) { _modal=new Prompt{Title=title,Body=message,Yes=yes,No=no,OnYes=onYes,OnNo=onNo,Waits=waits};UpdateNativeControls();InvalidateVisual(); }
     public void BeginInstall()
     {
-        ResetSteps();_running=true;_succeeded=_stopping=_halted=_noContainer=_logTab=SetupWaits=false;_jobStart=SteadyClock.UtcNow;_view="build";IsInstaller=true;_log.Clear();_logAt++;_status="Working… this takes 5 to 30 minutes on most computers, longer on a slow one.";UpdateNativeControls();InvalidateVisual();
+        ResetSteps();_vulkan=new();_running=true;_succeeded=_stopping=_halted=_noContainer=_logTab=SetupWaits=false;_jobStart=SteadyClock.UtcNow;_view="build";IsInstaller=true;_log.Clear();_logAt++;_status="Working… this takes 5 to 30 minutes on most computers, longer on a slow one.";UpdateNativeControls();InvalidateVisual();
     }
+    OpenSmash.Core.VulkanPart _vulkan=new();
+    /// <summary>after a build that worked: without its Vulkan part, told once and nothing asked; after what is being said already</summary>
+    public void SayNoVulkan(OpenSmash.Core.VulkanPart? of=null) { if((of??_vulkan).Missing)TellAfter(OpenSmash.Core.VulkanPart.Title,OpenSmash.Core.VulkanPart.Words); }
     public void ReceiveInstallLine(string line)
     {
         if(line.Trim()==ShaderQuestion.Asked) { AskShaders();return; }
         if(AskContainer(line))return;   // (ContainerPrompt.cs)
+        if(Project is { } built&&_vulkan.Line(built,line))InvalidateVisual();   // (said on the page: SetupProgressArtwork.cs)
         if(line.StartsWith("##ssbu ")) { try {using var doc=JsonDocument.Parse(line[7..]);HandleEvent(doc.RootElement);}catch(JsonException){Log(line);} }
         else { Log(line);if(!_jsonSeen&&!ParseSetupLine(line.Trim()))ApplyMeasure(line.Trim());if(line.Trim().StartsWith("ERROR")||line.StartsWith("FAILED"))_errMsg=line;_status=WithoutBar(line); }
         UpdateOverallProgress();
@@ -611,7 +615,7 @@ public sealed partial class ClassicSurface : Control
     public void StoppingInstall() { if(!_running||_stopping)return;_stopping=true;UpdateNativeControls();InvalidateVisual(); }
     public void EndInstall(int exit)
     {
-        AnswerShaders(null);ContainerOver();_modal=null;_toldLate.Clear();_running=false;_jobEnd=SteadyClock.UtcNow;_setupEndAt=Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;_halted=!_succeeded&&exit==130;_stopping=false;SetupWaits=_succeeded&&_jobKind=="install"&&!_jobDry&&ShaderGate()!=null;if(!SetupWaits)Sound(_succeeded?MenuSound.Land:_halted?MenuSound.Back:MenuSound.Bump);   // (MenuSounds.cs; SetupWaits: SetupMenu.cs)
+        AnswerShaders(null);ContainerOver();_modal=null;_toldLate.Clear();_running=false;_jobEnd=SteadyClock.UtcNow;_setupEndAt=Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;_halted=!_succeeded&&exit==130;_stopping=false;_shadersStopped=false;SetupWaits=_succeeded&&_jobKind=="install"&&!_jobDry&&ShaderGate()!=null;if(!SetupWaits)Sound(_succeeded?MenuSound.Land:_halted?MenuSound.Back:MenuSound.Bump);   // (MenuSounds.cs; SetupWaits: SetupMenu.cs)
         foreach(var step in _steps.Where(s=>s.State=="run"))SetStepState(step,_succeeded?"done":_halted?"stop":"fail",null,"");
         _errShown=_succeeded||_halted?"":SetupTrouble();   // (SetupProgressArtwork.cs)
         if(_halted){_errHint="";if(!_noContainer)_errMsg="";}else if(!_succeeded&&_errMsg=="")_errMsg=$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.";

@@ -165,6 +165,7 @@ static class ShaderGateDesktopChecks
                 Is(surface.SetupWaits&&!Gate().Open&&part is >.5 and <1&&!heard.Contains(MenuSound.Land),"they have their part of the percentage, and it is not ready ("+part+")");capture("setup-shaders");
                 surface.FrozenTime=31;File.WriteAllText(release,"");Until(()=>!surface.SetupWaits,"the last one ends it");
                 Is(Gate().Open&&surface.Progress==1&&Row()=="Prepare the shaders:done"&&heard.Count(one=>one==MenuSound.Land)==1&&Time("_jobEnd")>ended,"Ready with Play open, and their time is in it");surface.FrozenTime=36;capture("setup-ready");
+                if(OperatingSystem.IsWindows()){surface.ReceiveInstallLine("glslang could not be set up: Vulkan will have no shader translator");surface.FrozenTime=38;capture("setup-no-vulkan");}
                 File.Delete(file);File.WriteAllText(fail,"");Built();Until(()=>Gate().Now==ShaderGate.Phase.Failed,"a failure after the build");if(surface.HasPrompt)surface.Activate("modal:no");
                 Is(surface.SetupWaits&&Row()=="Prepare the shaders:fail","is not ready either");surface.FrozenTime=40;capture("setup-shaders-failed");
                 Call("RetryShaders");Until(()=>Gate().CanPlayAnyway,"nor after the second");if(surface.HasPrompt)surface.Activate("modal:no");Call("ShowShaderFailure");surface.Activate("modal:mid");Is(!surface.SetupWaits&&Gate().Open,"Play anyway: over, as Play is open");
@@ -188,7 +189,8 @@ static class ShaderGateDesktopChecks
                     var end=(Task)Call("EndStoring")!;while(!end.IsCompleted){Dispatcher.UIThread.RunJobs();Thread.Sleep(5);}Is(Field(window,"_store")==null&&File.Exists(later),"a build ends it");
                     File.WriteAllText(project.PathIn("store-end"),"");Until(()=>Stores()==2&&!File.Exists(later),"and it goes on after it");Quiet2();Is(Stores()==2,"to its end, once");
                 }
-                finally{foreach(string f in new[]{later,stored,project.PathIn("store-end")})if(File.Exists(f))File.Delete(f);if(storeWas!=null)File.WriteAllText(store,storeWas);else File.Delete(store);if(File.Exists(file))File.Delete(file);}
+                finally{foreach(string f in new[]{later,stored,project.PathIn("store-end")})for(int i=0;File.Exists(f);i++)try{File.Delete(f);}catch(IOException)when(i<100){Thread.Sleep(20);}   // (the stand-in may still be writing its line)
+                    if(storeWas!=null)File.WriteAllText(store,storeWas);else File.Delete(store);if(File.Exists(file))File.Delete(file);}
             }
 
             background.SetValue(window,true);

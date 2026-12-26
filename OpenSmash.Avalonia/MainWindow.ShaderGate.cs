@@ -120,8 +120,8 @@ public sealed partial class MainWindow
         }
         ShadersShown();
     }
-    /// <summary>how far they are, at the bottom and on the setup's page: with the last one done the setup is over, and says so</summary>
-    void ShadersShown(){Surface.ShowShaderProgress();if(Surface.SetupShaders()&&!_closed)AskForAttention();}
+    /// <summary>how far they are, at the bottom and on the setup's page: with the last one done, or stopped, the setup says so, in the taskbar too</summary>
+    void ShadersShown(){bool stopped=Surface.ShadersStopped;Surface.ShowShaderProgress();if((Surface.SetupShaders()||Surface.ShadersStopped&&!stopped)&&!_closed)AskForAttention();}
 
     async Task CompileShaders(string priority)
     {

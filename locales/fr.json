@@ -2078,6 +2078,8 @@
     "This update needs a newer compiler, and with it Microsoft's C runtime and Windows SDK (about 570 MB, from Microsoft). Accept their license terms?\n\n{0}\n\nWithout it the old compiler builds the game, and mods may stop working.": "Cette mise à jour a besoin d'un compilateur plus récent et, avec lui, du runtime C et du SDK Windows de Microsoft (environ 570 Mo, de chez Microsoft). Accepter leurs termes de licence ?\n\n{0}\n\nSans eux, l'ancien compilateur compile le jeu et des mods peuvent cesser de fonctionner.",
     "The update needs the folder with your keys, and the one used last time is gone. Choose it now?": "La mise à jour a besoin du dossier contenant vos clés, et celui de la dernière fois n'existe plus. Le choisir maintenant ?",
     "The update needs the folder with your game files, and the one used last time is gone. Choose it now?": "La mise à jour a besoin du dossier contenant les fichiers du jeu, et celui de la dernière fois n'existe plus. Le choisir maintenant ?",
-    "Your keys": "Vos clés"
+    "Your keys": "Vos clés",
+    "The Vulkan part is missing": "La partie Vulkan manque",
+    "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "La partie Vulkan d'OpenSmash n'a pu être ni téléchargée ni compilée. Le jeu fonctionne sans elle, mais plus lentement, et le jeu en ligne peut en souffrir. La préparation des shaders prend aussi plus de temps.\n\nVérifiez votre connexion internet, puis choisissez Recompiler OpenSmash dans Paramètres, sous Mise à jour."
   }
 }

@@ -2077,6 +2077,8 @@
     "This update needs a newer compiler, and with it Microsoft's C runtime and Windows SDK (about 570 MB, from Microsoft). Accept their license terms?\n\n{0}\n\nWithout it the old compiler builds the game, and mods may stop working.": "이 업데이트에는 새 컴파일러와 함께 Microsoft의 C 런타임 및 Windows SDK(약 570 MB, Microsoft 제공)가 필요합니다. 라이선스 조건에 동의하시겠습니까?\n\n{0}\n\n동의하지 않으면 이전 컴파일러로 게임을 빌드하며, 모드가 작동하지 않을 수 있습니다.",
     "The update needs the folder with your keys, and the one used last time is gone. Choose it now?": "업데이트에 키 폴더가 필요하지만 지난번에 사용한 폴더가 없습니다. 지금 선택하시겠습니까?",
     "The update needs the folder with your game files, and the one used last time is gone. Choose it now?": "업데이트에 게임 파일 폴더가 필요하지만 지난번에 사용한 폴더가 없습니다. 지금 선택하시겠습니까?",
-    "Your keys": "키"
+    "Your keys": "키",
+    "The Vulkan part is missing": "Vulkan 부분이 없습니다",
+    "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "OpenSmash의 Vulkan 부분을 다운로드하지도 빌드하지도 못했습니다. 게임은 작동하지만 더 느리고 온라인 플레이에도 영향이 있을 수 있습니다. 셰이더 준비도 더 오래 걸립니다.\n\n인터넷 연결을 확인한 뒤 설정의 업데이트에서 OpenSmash 다시 빌드를 누르세요."
   }
 }

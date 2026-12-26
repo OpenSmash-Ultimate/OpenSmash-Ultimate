@@ -338,6 +338,7 @@ public sealed partial class MainWindow : Window
         if(exit==0){Shaders()?.Built();_=AskShaders();}
         if(exit==0&&!_closeAfterInstall)Surface.SayUnconfirmed();   // (after AskShaders: the shaders first, then the message)
         if(exit==0&&!_closeAfterInstall)Surface.SayKeep();
+        if(exit==0&&!_closeAfterInstall)Surface.SayNoVulkan();
     }
     Task<string> Python(string script,params string[] args)=>Python(script,args,null);
     async Task<string> Python(string script,string[] args,Action<string>? observe,CancellationToken cancellation=default)

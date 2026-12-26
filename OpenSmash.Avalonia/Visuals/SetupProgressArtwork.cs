@@ -190,6 +190,7 @@ public sealed partial class ClassicSurface
                 float y = top;
                 if (halted) { var st = PushIn(g, 0); y = PaintSetupStop(g, rx, y, rw, 250 * s, _errMsg != "" ? _errMsg : "What finished is kept. Resume goes on from there.", "", "You stopped the build", "opt:pause", PageColor()) + 26 * s; PopFade(g, st); }
                 if (failed) { var st = PushIn(g, 0); y = PaintSetupStop(g, rx, y, rw, 250 * s, _errShown != "" ? _errShown : _errMsg == "" ? "Setup stopped. The log says more." : _errMsg, _errHint) + 26 * s; PopFade(g, st); }
+                if (!over && _vulkan.Missing) { var st = PushIn(g, 0); y = PaintSetupStop(g, rx, y, rw, 250 * s, OpenSmash.Core.VulkanPart.Words, "", OpenSmash.Core.VulkanPart.Title, "opt:warn", Color.FromArgb(255, 196, 120, 16)) + 26 * s; PopFade(g, st); }
                 if (steps.Count > 0) PaintSetupSteps(g, steps, rx, y, rw, top + room - y);
                 else if (_running) ArtworkTheme.DrawText(g, "Waiting for the first step\u2026", FB(17 * s), A(ArtworkTheme.Muted), rx, y, rw, 40 * s);
             });

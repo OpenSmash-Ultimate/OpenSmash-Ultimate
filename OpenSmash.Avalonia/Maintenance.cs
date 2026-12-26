@@ -60,7 +60,7 @@ public sealed partial class MainWindow
         string script=p.PathIn("tools",p.Platform==DesktopPlatform.Windows?"rebuild-all.ps1":"build_game.py");
         if(!File.Exists(script)){Surface.Alert("Something went wrong",OpenSmash.Launcher.UiLocale.Format("This file is missing: {0}",script));return;}
         BeginUpdateWork();Surface.SetOperationLabel("Building the game");Surface.OperationRunning=true;Surface.InvalidateVisual();
-        string failure="";bool launcher=false;
+        string failure="";bool launcher=false;var vulkan=new VulkanPart();
         using(WorksAlone())   // (WindowsChrome.cs)
         try
         {
@@ -68,7 +68,7 @@ public sealed partial class MainWindow
             Command command=p.Platform==DesktopPlatform.Windows
                 ?new("powershell.exe",["-NoLogo","-NoProfile","-ExecutionPolicy","Bypass","-File",script,"-GameOnly"],p.Root)
                 :new(p.Python,["-u",script],p.Root);
-            await RunUpdateStep(command,"rebuild_all.log");
+            await RunUpdateStep(command,"rebuild_all.log",said:line=>vulkan.Line(p,line));
             launcher=CanBuildSharedLauncher()&&await DotnetSdkAvailable();
         }
         catch(Exception error){failure=error.Message;}
@@ -78,5 +78,6 @@ public sealed partial class MainWindow
         if(launcher){try{ScheduleLauncherBuildAndRestart();}catch(Exception error){Surface.Alert("The launcher was not updated",error.Message);}return;}
         Surface.SetProject(p);
         Surface.Alert("Game built","The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.");
+        Surface.SayNoVulkan(vulkan);
     }
 }

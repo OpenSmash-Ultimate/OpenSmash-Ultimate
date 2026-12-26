@@ -33,6 +33,7 @@ public sealed partial class ClassicSurface
     /// Linux all of them, minutes; ShaderGate.cs). Until then setup is not over: no "Ready!", its clock runs on, and they are its last step</summary>
     public bool SetupWaits { get; private set; }
     bool Working => _running || SetupWaits;
+    public bool ShadersStopped => SetupWaits && _shadersStopped;
     bool _shadersStopped;   // (they could not be prepared: the message says why, and Try again goes on here)
 
     /// <summary>how far they are, once the question has been answered. True when this was the end of the setup: Play is open</summary>

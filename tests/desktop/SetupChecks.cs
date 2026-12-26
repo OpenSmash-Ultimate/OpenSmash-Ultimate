@@ -369,6 +369,16 @@ static class SetupChecks
         var project = p.S.Project!; Directory.CreateDirectory(Path.GetDirectoryName(project.GameExecutable)!); File.WriteAllText(project.GameExecutable, "synthetic test fixture");
         p.S.BeginInstall(); p.S.EndInstall(0); p.Step(); Check(p.Chosen == "act:continue", "setup: a finished build has Continue chosen"); p.Clear("finished build");
         File.Delete(project.GameExecutable); Trouble(p); File.WriteAllText(project.GameExecutable, "synthetic test fixture");
+        // (Windows) neither the download nor the build of the Vulkan part worked: said on the page and once at the end, nothing asked
+        if (project.Platform == DesktopPlatform.Windows)
+        {
+            const string No = "  (no prebuilt ssbu_glslang.dll: HTTP Error 404: Not Found; building it here)", Failed = "  glslang could not be set up (no internet): Vulkan will have no shader translator, so Direct3D 11 draws. Run python tools\\glslang_lib.py to see why.";
+            VulkanPart Part() => p.Get<VulkanPart>("_vulkan"); string dll = project.PathIn("build", "ssbu_glslang.dll"); Directory.CreateDirectory(Path.GetDirectoryName(dll)!); if (File.Exists(dll)) File.Delete(dll);
+            p.S.BeginInstall(); p.S.ReceiveInstallLine("[1/2] Check this PC"); p.S.ReceiveInstallLine("[2/2] Build the game"); p.S.ReceiveInstallLine(No); Check(!Part().Missing, "setup: a download that failed says nothing yet, as it is built here then");
+            p.S.ReceiveInstallLine(Failed); p.Step(); Check(Part().Missing && !p.S.HasPrompt, "setup: without the Vulkan part the page says so and asks nothing"); p.Clear("no Vulkan part");
+            p.S.EndInstall(0); p.S.SayNoVulkan(); Check(p.S.HasPrompt, "setup: and once at the end"); p.S.Alert("another", "message"); p.S.Activate("modal:no"); Check(p.S.HasPrompt, "setup: before other messages, which come after it"); p.S.Activate("modal:no"); Check(!p.S.HasPrompt, "setup: then it is over");
+            p.S.BeginInstall(); p.S.ReceiveInstallLine(Failed); File.WriteAllText(dll, "x"); p.S.ReceiveInstallLine("  ssbu_glslang.dll: the prebuilt one of glslang-1"); Check(!Part().Missing, "setup: the second try brought it"); p.S.EndInstall(0); p.S.SayNoVulkan(); Check(!p.S.HasPrompt, "setup: nothing is said then"); File.Delete(dll);
+        }
         // the page rests during a build, and is heard like the other menus
         p.S.BeginInstall(); p.Step(); double Rest(double since, bool front = true) => (double)typeof(ClassicSurface).GetMethod("SetupPace", any)!.Invoke(p.S, [since, front])!;
         p.Key(PhysicalKey.ArrowRight); Check(Rest(.1) == 0, "setup: the build page is drawn in full while it is used"); p.S.FrozenTime += 4; Check(Rest(1.3) == 1 && Rest(60) == 1 && Rest(5, false) == 1, "setup: and once a second as soon as it is left alone");

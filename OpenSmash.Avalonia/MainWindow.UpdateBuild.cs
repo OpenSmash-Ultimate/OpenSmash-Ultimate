@@ -19,13 +19,13 @@ public sealed partial class MainWindow
 
     async Task BuildAfterUpdate(Project p)
     {
-        var more = new List<string>(); string asks = "1";
+        var more = new List<string>(); string asks = "1"; var vulkan = new VulkanPart();
         for (int ask = 0; ; ask++)
         {
             string need = ""; ExceptionDispatchInfo stopped;
             var command = new Command("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", p.Installer, "-BuildAfterUpdate", .. more], p.Root)
                 { Environment = new Dictionary<string, string> { ["OPENSMASH_ASKS_LICENSE"] = asks } };
-            try { await RunUpdateStep(command, "update_game_build.log", BuildStoppable(), line => need = BuildNeeds(line) ?? need); return; }
+            try { await RunUpdateStep(command, "update_game_build.log", BuildStoppable(), line => { need = BuildNeeds(line) ?? need; vulkan.Line(p, line); }); Avalonia.Threading.Dispatcher.UIThread.Post(() => Surface.SayNoVulkan(vulkan)); return; }
             catch (InvalidOperationException error) when (ask < 3 && need != "" && !_closeAfterBuild) { stopped = ExceptionDispatchInfo.Capture(error); }
             finally { BuildStoppableDone(); }
             if (need == "license")
