@@ -39,6 +39,7 @@ import os
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -54,6 +55,7 @@ import icon  # noqa: E402
 import localization  # noqa: E402
 import disk_room  # noqa: E402
 import ladder  # noqa: E402
+import landing_tables  # noqa: E402
 import progress  # noqa: E402
 import signing  # noqa: E402
 import tidy  # noqa: E402
@@ -695,6 +697,21 @@ def copy_sdl3():
     return True
 
 
+def tables_apart(objs):
+    """Whether the game just linked from objs finds where its exceptions land (landing_tables.py): a linker that mixed that up
+    makes a game that starts and stops in the middle of a match, so there is none then."""
+    try:
+        why = landing_tables.mixed_up(LIBRARY if GAME_DLL else EXE, [o for o in objs if o.endswith("_occ.obj")])
+    except (OSError, ValueError, IndexError, struct.error) as e:
+        print(f"link failed: where the game's exceptions land could not be read in the linked game ({type(e).__name__}: {e})")
+        return False
+    if why:
+        said = re.search(r"PROJECT:(\S+)", run([CLANG, "-Xlinker", "-v"])[1])
+        print(f"link failed: Apple's linker{f' ({said[1]})' if said else ''} mixed up where the game's exceptions land, and the game would stop "
+              f"in the middle of a match: {why}. Update Apple's Command Line Tools (System Settings > General > Software Update) and build again")
+    return not why
+
+
 def bundle():
     """The rest of the app around the program: Info.plist, SDL3.framework, the icon; then the
     whole signed (ad hoc: no identity), as macOS runs nothing unsigned on Apple silicon."""
@@ -780,6 +797,9 @@ def link():
     if os.path.exists(LIBRARY):   # (a --game-dll build's: made again below, or not wanted)
         os.remove(LIBRARY)
     if library is not None and not link_library(library):
+        os.remove(EXE)
+        return False
+    if not tables_apart(objs if library is None else library):
         os.remove(EXE)
         return False
     if not bundle():
