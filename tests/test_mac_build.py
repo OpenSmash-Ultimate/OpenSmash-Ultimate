@@ -912,7 +912,8 @@ class BuildOnMacTests(unittest.TestCase):
         self.assertEqual(self.popens, [['caffeinate', '-i', '-w', str(os.getpid())]])   # (kept awake while it builds)
         text = '\n'.join(self.logged)
         self.assertIn(f"[9/9] Build the game ({os.path.join('build-mac', 'OpenSmash.app')})", text)
-        self.assertIn('Play SSBU.command', text)
+        self.assertIn("\nThe game's program is built: ", text)   # (install_mac.py says how to start it, after the shaders)
+        self.assertNotIn('ready', text.split("The game's program is built: ")[1])
         self.assertNotIn('.bat', text)
 
     def test_running_game_not_overwritten(self):
