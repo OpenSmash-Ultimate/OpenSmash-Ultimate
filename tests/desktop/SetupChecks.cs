@@ -256,7 +256,7 @@ static class SetupChecks
         static object? Part(object f, string name) => f.GetType().GetProperty(name)!.GetValue(f);
         Scan("""{"program":{},"summary":["the game (base): 1.0.0 - abc.nca in Game [1].nsp (encrypted, will be decrypted)","the game's update: 13.0.5 - def.nca in Update.nsp (a patch over the base)","DLC: 11 add-on contents"]}""");
         Check(Rows() == "Game 1.0.0 Game [1].nsp True, Update 13.0.5 Update.nsp True, DLC 11  True", "setup: Check files lists the game, its update and its DLC: " + Rows()); p.Key(PhysicalKey.Enter);
-        Scan("""{"program":null,"problem":"there is the game's update here, but not the game itself.","summary":["the game's update: 13.0.5 - def.nca in Update.nsp (a patch over the base)"]}""");
+        Scan("""{"program":null,"problem":"this folder has the game's update, but not the game itself.","summary":["the game's update: 13.0.5 - def.nca in Update.nsp (a patch over the base)"]}""");
         Check(Rows() == "Game Missing  False, Update 13.0.5 Update.nsp True", "setup: Check files says what is missing: " + Rows()); p.Key(PhysicalKey.Enter); Check(p.Chosen == "pick:game", "setup: after a check that failed, the game's folder is chosen");
         p.S.SetFolder("game", games);
         p.S.SetFolder("keys", games); Need("pick:keys", "the missing keys"); p.S.SetFolder("keys", keys); p.Get<Avalonia.Controls.TextBox>("_username").Text = ""; Need("setup:name", "the missing username"); p.Get<Avalonia.Controls.TextBox>("_username").Text = "Player";

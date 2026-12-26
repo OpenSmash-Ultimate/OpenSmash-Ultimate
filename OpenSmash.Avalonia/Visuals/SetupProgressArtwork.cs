@@ -199,7 +199,7 @@ public sealed partial class ClassicSurface
         PopFade(g, last);
         if (BuildTip() is var tip and not "") _help = OpenSmash.Launcher.UiLocale.Text(tip);
         if (_succeeded && !_running && game) { _corner = ("act:continue", Installed ? "Continue" : "Close", "play", true); if (Sel("act:continue")) _help = OpenSmash.Launcher.UiLocale.Text("The game is built."); }
-        else if (over) { _corner = ("act:resume", _jobKind == "install" ? "Resume" : "Retry", "retry", true); if (Sel("act:resume")) _help = OpenSmash.Launcher.UiLocale.Text("Goes on where it stopped. Nothing that finished is lost."); }
+        else if (over) { _corner = ("act:resume", _jobKind == "install" ? "Resume" : "Retry", "retry", true); if (Sel("act:resume")) _help = OpenSmash.Launcher.UiLocale.Text("Nothing that finished is lost. The bar starts lower, as some steps run again."); }
     }
 
     // It stays the chosen thing once it was pressed, until what it stops has ended.

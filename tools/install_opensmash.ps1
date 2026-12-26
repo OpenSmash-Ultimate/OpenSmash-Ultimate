@@ -2422,7 +2422,8 @@ function Main {
         if ($shadersFirst) { Step-Launcher }
         Write-Host ''
         if ($built) {
-            Write-Host 'Done. Start the game with OpenSmash.exe, or the shortcut on the desktop.' -ForegroundColor Green
+            $start = if ($answers.Shortcut) { 'OpenSmash.exe, or the shortcut on the desktop' } else { 'OpenSmash.exe' }
+            Write-Host "Done. Start the game with $start." -ForegroundColor Green
         } else {
             Write-Host 'Setup done.' -ForegroundColor Green
         }
