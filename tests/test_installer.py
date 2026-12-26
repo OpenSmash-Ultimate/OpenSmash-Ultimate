@@ -1516,6 +1516,59 @@ class InstallerPatternTests(unittest.TestCase):
 
 
 @unittest.skipUnless(PS.exists(), 'Windows PowerShell only')
+class SecondTryTests(unittest.TestCase):
+    """A tester's setup of 0.6.4-rc.4: the compiler could not be set up during the build, the second try installed Visual
+    Studio's through winget and built the game, and then the setup stopped before the shaders: winget's text was in
+    Step-Build's answer ("Cannot convert System.Object[] to System.Boolean")."""
+
+    def setup(self, tmp, portable):
+        """Main with the build's first run failing at the compiler (3) and its second one good; only what is no part of
+        that path is made up."""
+        Path(tmp, 'winget.cmd').write_text('@echo Found Visual Studio Build Tools\n@echo installed> "%~dp0vs.txt"\n@echo Successfully installed\n')
+        nothing = ('Step-CheckPc', 'Step-Python', 'Test-GameFilesFirst', 'Step-Sdl3', 'Step-Codecs', 'Step-Extras', 'Step-StaleShaders',
+                   'Step-Launcher', 'Wait-Compact', 'Clear-PythonVariables', 'Remove-PortableCompiler')
+        return ps_text(
+            f"$Root = '{tmp}'; $AcceptLicense = $true; $VsInstallerDir = '{tmp}'; $env:OPENSMASH_RELEASE_TAG = ''; $env:OPENSMASH_SHADERS_AUTO = '1'; "
+            "$Script:Python = @('python'); $global:builds = 0; $global:calls = @(); "
+            + ' '.join(f"function {n} {{ }};" for n in nothing) +
+            "function Step-Update { $false }; function Step-GameFiles { @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' } }; "
+            "function Start-Compact { $null }; function Get-VsInstances { @() }; "
+            f"function Get-Command {{ param($Name) [pscustomobject]@{{ Source = '{tmp}\\winget.cmd' }} }}; "
+            f"function Install-PortableCompiler {{ '{'done' if portable else 'failed'}' }}; "
+            f"function Test-Compiler {{ @{{ Ok = (${str(portable).lower()} -and $global:builds) -or (Test-Path '{tmp}\\vs.txt'); Output = 'clang-cl: here' }} }}; "
+            "function Invoke-Python { param($Arguments) $n = Split-Path $Arguments[0] -Leaf; $global:calls += $n; "
+            "  if ($n -eq 'build_game.py') { $global:builds++; if ($global:builds -eq 1) { return 3 } }; return 0 }; "
+            "$r = @(Main); 'RESULT: ' + ($r -join '|') + ' BUILDS: ' + $global:builds + ' CALLS: ' + ($global:calls -join '|')")
+
+    def test_the_shaders_follow_a_build_that_worked_at_the_second_try(self):
+        for portable in (False, True):
+            with self.subTest(portable), tempfile.TemporaryDirectory() as tmp:
+                out = self.setup(tmp, portable)
+                self.assertIn('could not be set up in the background', out)
+                self.assertNotIn('ERROR', out)
+                self.assertIn('RESULT: 0 BUILDS: 2', out)
+                self.assertTrue(out.rstrip().endswith('shader_aot.py'), out)
+                self.assertEqual('Successfully installed' in out, not portable, out)   # (winget's text, in the window)
+
+    def test_no_programs_text_goes_into_a_functions_result(self):
+        # every "& program" as a statement of its own hands what the program prints to the function's caller
+        out = ps_text(
+            f"$t = $e = $null; $ast = [Management.Automation.Language.Parser]::ParseFile('{SCRIPT}', [ref]$t, [ref]$e); "
+            "$ast.FindAll({ param($n) $n -is [Management.Automation.Language.PipelineAst] -and $n.PipelineElements.Count -eq 1 -and "
+            "$n.PipelineElements[0] -is [Management.Automation.Language.CommandAst] -and $n.PipelineElements[0].InvocationOperator -eq 'Ampersand' -and "
+            "$n.Parent -is [Management.Automation.Language.StatementBlockAst] }, $true) | "
+            "ForEach-Object { 'LINE ' + $_.Extent.StartLineNumber + ' ' + $_.Extent.Text }; 'END'")
+        self.assertIn('END', out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith('LINE') and not re.search(r'& \$(refresh|Action)\b', l)], [])
+
+    def test_a_failure_ends_with_1_whatever_was_printed_before(self):
+        last = re.search(r'exit [^#\n]*Main[^#\n]*', SCRIPT.read_text(encoding='utf-8')).group(0)
+        for main, code in (("'text'; return 1", 1), ('return 1', 1), ("'text'; return 0", 0)):
+            r = subprocess.run([str(PS), '-NoProfile', '-Command', f'function Main {{ {main} }}; {last}'], capture_output=True)
+            self.assertEqual(r.returncode, code, main)
+
+
+@unittest.skipUnless(PS.exists(), 'Windows PowerShell only')
 class HeldDownloadTests(unittest.TestCase):
     """A finished download that another program, an antivirus most often, still reads: Windows refuses to rename it."""
 

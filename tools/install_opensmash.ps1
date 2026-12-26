@@ -1942,7 +1942,7 @@ function Step-Compiler {
         if ($DryRun) { Write-Would "run: winget $($install -join ' ')"; return }
         Write-Info 'installing the Visual Studio Build Tools with the C++ workload and Clang through winget'
         Write-Info 'this downloads a few GB and takes a while; a progress window opens, and this window waits for it'
-        & $winget.Source @install
+        & $winget.Source @install | Out-Host   # (to the window: its text went into Step-Build's $true, and the setup stopped before the shaders)
         $code = $LASTEXITCODE
         if ($code -eq -1978335189) {   # already installed, but without what we need: add it
             $instances = @(Get-VsInstances)
@@ -2494,7 +2494,7 @@ function Step-Build {
     if ($code -eq 3 -and $Script:CompilerLater) {   # (build_game.py COMPILER_FAILED: the other ways, as before the build)
         Write-Warn 'the compiler could not be set up in the background (see above): trying again now'
         $Script:CompilerNow = $true
-        Step-Compiler
+        Step-Compiler | Out-Host   # (nothing of it into this function's own result)
         $code = Invoke-Python $build
     }
     if ($code -ne 0) { throw 'The build stopped (the message above says why). Fix that, then run OpenSmash.exe again: it carries on where it stopped.' }
@@ -2726,7 +2726,7 @@ function Step-Launcher {
     }
     if ($DryRun) { Write-Would 'build or download OpenSmash.exe (the launcher)'; return }
     if (Get-Command dotnet -ErrorAction SilentlyContinue) {
-        try { & (Join-Path $Root 'tools\build_launcher.ps1'); if (Test-Path -LiteralPath $exe) { Write-Info 'launcher: OpenSmash.exe built'; return } }
+        try { & (Join-Path $Root 'tools\build_launcher.ps1') | Out-Host; if (Test-Path -LiteralPath $exe) { Write-Info 'launcher: OpenSmash.exe built'; return } }
         catch { Write-Warn "launcher: the build stopped ($($_.Exception.Message)); trying the release" }
     }
     $base = 'https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest/download'
@@ -2892,5 +2892,5 @@ function Main {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    exit (Main)
+    exit @(Main)[-1]   # (its last value: 'exit' given a list, text of a program before the 1, ends with 0, as if all went well)
 }
