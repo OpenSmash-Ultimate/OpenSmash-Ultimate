@@ -1292,6 +1292,26 @@ static class Program
             File.WriteAllText(Path.Combine(broot, "reports", "crash_20990101_000000.txt"), own);
             Check(CrashBlame.Hint(broot, DateTime.UtcNow.AddMinutes(-1)).Mod == "Made-up Moveset (1.0)", "crash blame: the newest crash report after a game");
             Check(CrashBlame.Hint(broot, DateTime.UtcNow.AddMinutes(1)).Text == null, "crash blame: a report from before the game is not taken");
+            // (a game that stopped itself: the plugin that ended it, or that called what nothing has; rc.4 and rc.5's reports, 26/12)
+            File.WriteAllText(Path.Combine(broot, "dump", "skyline", "plugins.json"),
+                "{\"A1\": {\"module\": \"arcropolis\", \"mod\": \"(standard) libarcropolis.nro\", \"file\": \"x\"},\n" +
+                " \"B2\": {\"module\": \"made_up_moveset\", \"mod\": \"Made-up Moveset (1.0)\", \"file\": \"y\"},\n" +
+                " \"C3\": {\"module\": \"hdr\", \"mod\": \"hdr\", \"file\": \"z\"}}");
+            string calls = "\nguest backtrace (innermost first):\n  ", missing = "\n*** stopped during nnMain: call to replace_acmd_script, which no module defines and has no native implementation" + calls;
+            h = CrashBlame.HintFor(broot, missing + "made_up_moveset+0x234\n  made_up_moveset+0x1c4\n  main+0x374f910\n");
+            Check(h.Mod == "Made-up Moveset (1.0)" && h.Text.Contains("turn that mod off"), "crash blame: a mod that calls what nothing here has: " + h.Text);
+            h = CrashBlame.HintFor(broot, "\n*** stopped during nnMain: guest trap at made_up_moveset+0x51e90: exception-generating instruction" + calls + "arcropolis+0x1\n");
+            Check(h.Mod == "Made-up Moveset (1.0)", "crash blame: a mod's plugin that ended itself");
+            h = CrashBlame.HintFor(broot, "\n*** stopped during nnMain: guest trap at hdr+0x351e90: exception-generating instruction" + calls + "hdr+0x351ac4\n");
+            Check(h.Mod == null && h.Text == "The game crashed in the plugin hdr.", "crash blame: HDR's own plugin: said, no mod to turn off");
+            Check(CrashBlame.HintFor(broot, own.Replace("made_up_moveset", "hdr")) is { Mod: null, Text: not null } hdrs && !hdrs.Text.Contains("turn that mod off"), "crash blame: a crash in HDR's plugin offers no switch either");
+            Check(CrashBlame.HintFor(broot, missing + "main+0x374f910\n  made_up_moveset+0x1c4\n") == (null, null)
+                && CrashBlame.HintFor(broot, "\n*** stopped during nnMain: guest trap at main+0x10: exception-generating instruction" + calls + "made_up_moveset+0x1\n") == (null, null)
+                && CrashBlame.HintFor(broot, "\n*** stopped during nnMain: out of memory" + calls + "made_up_moveset+0x1\n") == (null, null), "crash blame: the game's own stops name no plugin");
+            File.WriteAllText(Path.Combine(broot, "reports", "stopped_20990101_000001.txt"), missing + "made_up_moveset+0x234\n");
+            File.SetLastWriteTimeUtc(Path.Combine(broot, "reports", "stopped_20990101_000001.txt"), DateTime.UtcNow.AddSeconds(5));
+            File.Delete(Path.Combine(broot, "reports", "crash_20990101_000000.txt"));
+            Check(CrashBlame.Hint(broot, DateTime.UtcNow.AddMinutes(-1)).Mod == "Made-up Moveset (1.0)", "crash blame: the report of a stop is read after a game too");
         }
         finally { try { Directory.Delete(broot, true); } catch { } }
 
