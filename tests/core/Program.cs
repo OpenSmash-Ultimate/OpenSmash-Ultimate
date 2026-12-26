@@ -1761,6 +1761,7 @@ static class Program
         ShaderGateChecks.Run(Check);   // (0.6.4: Play is shut until the shaders are prepared, ShaderGateChecks.cs)
         ShaderContractChecks.Run(Check);
         HdrQueueChecks.Run(Check);   // (0.6.0: the HDR card's Quickplay line, HdrQueueChecks.cs)
+        WindowsPathChecks.Run(Check);   // (a PATH without Windows' own folders, WindowsPathChecks.cs)
         IniFileChecks.Run(Check);   // (the settings files' writer both launchers share, IniFileChecks.cs)
 
         // (OPENSMASH_RESUME_AFTER_SWAP) a launcher started by the one it replaced in the middle of an Update goes on with it,

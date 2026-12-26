@@ -15,7 +15,7 @@ internal static class Program
     {
         Core.Region.Settle();   // (files, addresses and comparisons the same on every PC: OpenSmash.Core Region.cs)
         StartTimes.Mark("main");
-        if(OperatingSystem.IsWindows())Core.Updater.ClearPythonVariables();
+        if(OperatingSystem.IsWindows()){Core.Updater.ClearPythonVariables();Core.WindowsPath.Mend();}
         if(args.Contains("--licenses")) { Core.LegalNotices.Open(); return; }
         if(args.Contains("--source-info")) {   // (asked too of a new launcher before it takes the old one's place: OpenSmash.Core/UnixLauncher.cs)
             Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(Core.BootstrapSource.Bundled())); return; }
