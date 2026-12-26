@@ -151,10 +151,11 @@ public sealed partial class ClassicSurface
         if (to != null) _setupSel = to; else Bump(key);
         return true;
     }
+    string JobsShown => _jobs > 0 ? _jobs.ToString(System.Globalization.CultureInfo.CurrentCulture) : OpenSmash.Launcher.UiLocale.Text("Auto");
     void StepJobs(int way)
     {
         int to = _jobs + way;
-        if (to is < 1 or > 64) { Bump(way < 0 ? Key.Left : Key.Right); return; }
+        if (to is < 0 or > 64) { Bump(way < 0 ? Key.Left : Key.Right); return; }
         _jobs = to; Sound(MenuSound.Step);
     }
     bool SetupOption(string id) => id switch { "opt:shortcuts" => _optShortcuts, "opt:firewall" => _optFirewall, "opt:updates" => _optUpdates, "opt:save_disk" => SaveDiskOn, _ => _optLicense };

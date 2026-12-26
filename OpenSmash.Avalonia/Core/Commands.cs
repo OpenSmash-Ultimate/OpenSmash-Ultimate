@@ -41,6 +41,8 @@ public static class Commands
         return new(p.Python, ["-c", code], p.Root);
     }
 
+    /// <param name="Jobs">how many files to compile at a time, when the player set a number; 0: none is passed and the setup chooses by
+    /// this computer's memory and processors (tools/build_game.py jobs_for_pc), as it does when it is started from a terminal</param>
     public sealed record InstallOptions(string Game,string Keys,string Firmware,string Name,int Jobs,
         bool Shortcuts=true,bool Firewall=true,bool Shaders=true,bool Updates=true,bool AcceptLicense=true);
 
@@ -49,14 +51,16 @@ public static class Commands
         if(p.Platform==DesktopPlatform.Windows)
         {
             var args=new List<string>{"-NoProfile","-ExecutionPolicy","Bypass","-File",p.Installer,
-                "-NoWizard","-Game",options.Game,"-Keys",options.Keys,"-OnlineName",options.Name,"-Jobs",options.Jobs.ToString()};
+                "-NoWizard","-Game",options.Game,"-Keys",options.Keys,"-OnlineName",options.Name};
+            if(options.Jobs>0)args.AddRange(["-Jobs",options.Jobs.ToString()]);
             if(options.Firmware=="")args.Add("-NoFirmware");else args.AddRange(["-Firmware",options.Firmware]);
             if(options.Shortcuts)args.Add("-Shortcut");if(options.Firewall)args.Add("-Firewall");if(options.Shaders)args.Add("-Shaders");
             if(!options.Updates)args.Add("-NoUpdate");if(options.AcceptLicense)args.Add("-AcceptLicense");
             return new("powershell.exe",args,p.Root);
         }
         var unix=new List<string>{p.Platform==DesktopPlatform.MacOS?p.PathIn("tools","mac","install.sh"):p.PathIn("tools","linux","install.sh"),
-            "--yes","--game",options.Game,"--keys",options.Keys,"--online-name",options.Name,"--jobs",options.Jobs.ToString()};
+            "--yes","--game",options.Game,"--keys",options.Keys,"--online-name",options.Name};
+        if(options.Jobs>0)unix.AddRange(["--jobs",options.Jobs.ToString()]);
         if(p.Platform==DesktopPlatform.MacOS){unix.Add("--no-wizard");if(!options.Shortcuts)unix.Add("--no-launcher");}
         if(options.Firmware=="")unix.Add("--no-firmware");else unix.AddRange(["--firmware",options.Firmware]);
         if(!options.Updates)unix.Add("--no-update");

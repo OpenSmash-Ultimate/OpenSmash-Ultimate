@@ -255,22 +255,23 @@ public sealed partial class ClassicSurface
         Says(id, label); AddHit(id, x, y, w, h);
     }
 
-    // How many compilers run at once: less and more, the number between them.
+    // How many compilers run at once: less and more, the number between them. Below 1 is Auto (JobsShown), where it starts.
     void PaintJobs(Graphics g, float x, float y, float w, float h)
     {
         float s = _s, ph = 38 * s, pw = 64 * s, ctl = 2 * 136 * s + 14 * s, cx = x + w - 24 * s - ctl; bool on = Sel("opt:jobs");
         SetupRow(g, on, "opt:chip", "Compiler jobs", x, y, w, h, cx - 40 * s, "Compilers running at once. Fewer leaves the PC usable.");
-        Says("opt:jobs", "Compiler jobs", _jobs.ToString(CultureInfo.CurrentCulture)); Says("jobs:-", "Compiler jobs", "-"); Says("jobs:+", "Compiler jobs", "+");
+        Says("opt:jobs", "Compiler jobs", JobsShown); Says("jobs:-", "Compiler jobs", "-"); Says("jobs:+", "Compiler jobs", "+");
         AddHit("opt:jobs", x, y, cx - x - 8 * s, h);
         foreach (int way in new[] { -1, 1 })
         {
-            string id = way < 0 ? "jobs:-" : "jobs:+"; float at = way < 0 ? cx : cx + ctl - pw; bool can = way < 0 ? _jobs > 1 : _jobs < 64;
+            string id = way < 0 ? "jobs:-" : "jobs:+"; float at = way < 0 ? cx : cx + ctl - pw; bool can = way < 0 ? _jobs > 0 : _jobs < 64;
             var st = g.Save(); if (can) Sink(g, id, at, y + (h - ph) / 2, pw, ph, .94f);
             OptPill(g, "", at, y + (h - ph) / 2, pw, ph, on, can, false, Hov(id, can && _hover == id));
             using (var b = new SolidBrush(A(can ? OptInk : ArtworkTheme.Fade(OptInk, .4f)))) { g.FillRectangle(b, at + pw / 2 - 8 * s, y + h / 2 - 2 * s, 16 * s, 4 * s); if (way > 0) g.FillRectangle(b, at + pw / 2 - 2 * s, y + h / 2 - 8 * s, 4 * s, 16 * s); }
             g.Restore(st); if (can) AddHit(id, at, y, pw, h);
         }
-        if (_editRow == "opt:jobs") EditArrows(g, cx + ctl / 2 - 26 * s, cx + ctl / 2 + 26 * s, y + h / 2, _jobs > 1, _jobs < 64);
-        PaintName(g, _jobs.ToString(CultureInfo.InvariantCulture), cx + ctl / 2, y + h / 2, 25 * s, OptInk, 0, Color.Transparent);
+        if (_editRow == "opt:jobs") EditArrows(g, cx + ctl / 2 - 26 * s, cx + ctl / 2 + 26 * s, y + h / 2, _jobs > 0, _jobs < 64);
+        float jpx = 25 * s; jpx *= Math.Min(1, (ctl - 2 * pw - 60 * s) / Math.Max(1, NameWidth(JobsShown, jpx)));
+        PaintName(g, JobsShown, cx + ctl / 2, y + h / 2, jpx, OptInk, 0, Color.Transparent);
     }
 }

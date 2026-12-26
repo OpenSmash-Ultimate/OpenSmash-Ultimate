@@ -455,6 +455,8 @@ try
         Check(install.Arguments.Contains("game with ' & spaces")&&install.Arguments.Contains(platform==DesktopPlatform.Windows?"-NoWizard":"--yes"),$"{platform}: installer receives literal folder arguments without another wizard");
         bool Told(bool shortcuts)=>Commands.Install(p,new Commands.InstallOptions("game","keys","","Player",2,Shortcuts:shortcuts)).Arguments.Contains("--no-launcher");
         Check(!Told(true)&&Told(false)==(platform==DesktopPlatform.MacOS),$"{platform}: the Mac's setup is told when no shortcut is wanted");
+        string jobs=platform==DesktopPlatform.Windows?"-Jobs":"--jobs";var auto=Commands.Install(p,new Commands.InstallOptions("game","keys","","Player",0)).Arguments;var five=Commands.Install(p,new Commands.InstallOptions("game","keys","","Player",5)).Arguments.ToList();
+        Check(!auto.Contains(jobs)&&!auto.Contains("0")&&five.IndexOf(jobs) is >0 and var at&&five[at+1]=="5"&&five.Count==auto.Count+2,$"{platform}: compiler jobs are passed only when the player set a number, the setup chooses otherwise");
     }
 
     Check(BootstrapSource.Bundled().Revision.Length>=40,"launcher contains valid embedded project download information");

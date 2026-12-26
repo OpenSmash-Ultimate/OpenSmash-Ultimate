@@ -40,6 +40,7 @@ public sealed partial class ClassicSurface : Control
     public bool Firewall => _optFirewall;
     public bool Updates => _optUpdates;
     public bool AcceptLicense => _optLicense;
+    /// <summary>how many compilers at once, as the player set it; 0: Auto, the setup chooses by this computer</summary>
     public int Jobs => _jobs;
     public string LaunchMode => HdrLaunch?"mods":PrivatePlay!=null?(PrivatePlayMods?"mods":"vanilla"):_launchMode;
     /// <summary>this start's private room (OpenSmash.Core.PrivatePlay.Environment), the saved settings kept: without mods
@@ -95,7 +96,7 @@ public sealed partial class ClassicSurface : Control
     string _gameStatus="Not chosen",_keysStatus="Not chosen",_fwStatus="Optional: open-source fonts will be used";
     bool? _gameOk,_keysOk,_fwOk=true;
     bool _optShortcuts=true,_optFirewall=true,_optUpdates=true,_optLicense=true;
-    int _jobs=Math.Max(1,Math.Min(24,Environment.ProcessorCount-2));
+    int _jobs;   // (0: Auto. A number of the launcher's own, two less than the processors, left half of a 4 core PC idle)
     sealed class Step
     {
         public string Id="",Title="",State="wait",Msg="";
@@ -532,7 +533,7 @@ public sealed partial class ClassicSurface : Control
         if(ActivateDetails(id)) { InvalidateVisual();return; }
         if(id.StartsWith("modal:")) { var prompt=_modal;if(prompt!=null)prompt.Waits=false;_modal=id=="modal:no"?prompt?.Under:null;switch(id){case "modal:yes":prompt?.OnYes?.Invoke();break;case "modal:mid":prompt?.OnMid?.Invoke();break;case "modal:also":prompt?.OnAlso?.Invoke();break;case "modal:no":prompt?.OnNo?.Invoke();break;}TellLate(); }
         else if(id.StartsWith("opt:")) { switch(id){case "opt:shortcuts":_optShortcuts=!_optShortcuts;break;case "opt:firewall":_optFirewall=!_optFirewall;break;case "opt:updates":_optUpdates=!_optUpdates;break;case "opt:license":_optLicense=!_optLicense;break;} }
-        else if(id=="jobs:-")_jobs=Math.Max(1,_jobs-1);
+        else if(id=="jobs:-")_jobs=Math.Max(0,_jobs-1);
         else if(id=="jobs:+")_jobs=Math.Min(64,_jobs+1);
         else if(ActivatePlayHit(id)) { }   // (PlayArtwork.cs)
         else if(ActivateNews(id)||ActivateProfile(id)||ActivateReplay(id)) { }   // (NewsArtwork.cs, ProfileArtwork.cs, ReplayArtwork.cs)
