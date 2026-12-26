@@ -6,7 +6,10 @@ or more places of a page must never leave the hash as it was.
 - the page's last 128 bytes again and again, where the first version (one mixing round before two lanes were put together) missed
   one such change in some 130;
 - the same change in 2 to 8 places 16 bytes apart;
-- the first version, made from the source again, is caught."""
+- the first version, made from the source again, is caught.
+
+And the other hash (SSBU_RB_SM_HASH, for processors without AES), which was never asked for this: off unless it is asked for with 1,
+so that a save compares those pages byte for byte."""
 from pathlib import Path
 import os
 import subprocess
@@ -88,6 +91,28 @@ class PageHash(unittest.TestCase):
         r = self.run_it(code.replace(MIX, ''))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn('missed: 2 places', r.stdout)
+
+    def test_the_other_hash_is_off_unless_asked_for(self):
+        i = STATE.index('if (sm_hash_want < 0) {')
+        line = STATE[i:STATE.index('}', i) + 1]
+        code = '#include <stdio.h>\n#include <stdlib.h>\nint main(void) { int sm_hash_want = -1; %s printf("%%d", sm_hash_want); return 0; }\n' % line
+        with tempfile.TemporaryDirectory(prefix='other hash ') as tmp:
+            src, exe = os.path.join(tmp, 'want.c'), os.path.join(tmp, 'want.exe')
+            Path(src).write_text(code, encoding='utf-8')
+            r = subprocess.run([cc.CLANG, '/nologo', *cc.LINK_FLAGS, src, '/Fe' + exe, '/Fo' + tmp + os.sep, '/link', *cc.LINK_OPTIONS], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-3000:])
+            for value, want in ((None, '0'), ('0', '0'), ('x', '0'), ('1', '1')):
+                env = {k: v for k, v in os.environ.items() if k != 'SSBU_RB_SM_HASH'}
+                if value is not None:
+                    env['SSBU_RB_SM_HASH'] = value
+                self.assertEqual(subprocess.run([exe], capture_output=True, text=True, env=env, timeout=30).stdout, want, value)
+
+
+class OtherHash(unittest.TestCase):
+    def test_used_only_when_asked_for(self):   # (every system: the one place that gives a page to it asks both)
+        self.assertEqual(STATE.count('.hpage = '), 1)
+        self.assertIn('else if (ph_on <= 0 && sm_hash_want > 0) { jobs[njobs - 1].hpage = ', STATE)
+        self.assertIn("getenv(\"SSBU_RB_SM_HASH\"); sm_hash_want = e && *e == '1'; }", STATE)
 
 
 if __name__ == '__main__':

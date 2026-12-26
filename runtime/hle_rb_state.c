@@ -1051,12 +1051,14 @@ static void undo_push(Chunk *ch, u32 k, u8 *cur, int how) {
  * record may grow meanwhile), then copied by SSBU_RB_COPY_THREADS host threads (default 4) and this
  * one. Under 256 pages: here alone. A page is in one job at most within a batch. */
 /* THE STEADY PAGES BY HASH. A save compared each steady page (some 6,000-7,000 in a fight, written at every save, most
- * of them with the same bytes) with its copy in the shadow: two pages read, 1.3-2 ms a save on the copy threads. Now
+ * of them with the same bytes) with its copy in the shadow: two pages read, 1.3-2 ms a save on the copy threads. With this
  * each keeps the hash of its copy in the shadow (sm_hash; sm_hv: valid while it holds the epoch, sm_hepoch); a save
- * reads the page alone, and an unchanged hash means unchanged bytes. 64 bits a page: two different pages alike by
- * chance once in some 10^19 tries. Whatever else writes the shadow's copy makes it invalid: a load (the undo records:
+ * reads the page alone, and an unchanged hash is taken for unchanged bytes. OFF since 0.6.4 unless SSBU_RB_SM_HASH=1, and only where
+ * SSBU_RB_PHASH is not used (a processor without AES, or SSBU_RB_PHASH=0): the steady pages are compared byte for byte there. What a
+ * game writes is not chance: small numbers, the same change in two places, which the first page_hash below missed at a page's end. This
+ * hash was never tried on that. Whatever else writes the shadow's copy makes it invalid: a load (the undo records:
  * the epoch moves on), the GPU's pages copied again, a page settled, a page becoming steady; an invalid one is compared
- * as before and gets its hash then. SSBU_RB_SM_HASH=0: compared as before. */
+ * as before and gets its hash then. */
 static u64 *sm_hash;
 static u8 *sm_hv, sm_hepoch = 1;
 static int sm_hash_want = -1;
@@ -1184,7 +1186,8 @@ static int loadnt_on(void) {
  * it (ph_tag == ph_seq - 1): a page that left the steady set for a sync, was not present, was left out, or whose shadow
  * was written by anything else (the undo records of a load of an older state, the pages the GPU wrote during a save:
  * both clear the tag; the GPU's own pages are never hashed) is compared byte for byte again, and hashed from there.
- * Two different pages have the same hash once in 2^64: some 10^9 comparisons in a long session.
+ * Two different pages can have the same hash: chance alone would do it once in 2^64 (some 10^9 comparisons in a long session), if the hash
+ * mixes every byte well. The first one did not, in the page's last 64 bytes: see page_hash, and tests/test_rb_page_hash.py for what is asked of it.
  * Needs AES instructions (every x86-64 processor since 2011; without them: off). SSBU_RB_CHECKLOAD=1 checks it: every
  * present page against the shadow after each save and load. */
 #include <wmmintrin.h>
@@ -2660,7 +2663,7 @@ static int sm_alloc(void) {
         sm_dirty = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
         sm_streak = VirtualAlloc(NULL, SM_PAGES * 2, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
         sm_same = VirtualAlloc(NULL, SM_PAGES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-        if (sm_hash_want < 0) { const char *e = getenv("SSBU_RB_SM_HASH"); sm_hash_want = !(e && *e == '0'); }
+        if (sm_hash_want < 0) { const char *e = getenv("SSBU_RB_SM_HASH"); sm_hash_want = e && *e == '1'; }   /* (off by default: see sm_hash) */
         if (sm_hash_want) {   /* (touched only where steady pages are: some MB of the 128 MB reserved) */
             sm_hash = VirtualAlloc(NULL, SM_PAGES * 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
             sm_hv = sm_hash ? VirtualAlloc(NULL, SM_PAGES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
