@@ -11,10 +11,15 @@ Exit 0 when the game is built. A second run with nothing changed is quick (insta
 when nothing that goes into the game changed) and ends with "progress 1 Already built".
 
 .PARAMETER Game
-The folder with the game's files (the game, its 13.0.5 update, DLC), RecompLauncher's {input:game}.
+RecompLauncher's {input:game}: a .nup (the game, its 13.0.5 update and DLC in one unencrypted file: no keys), or the
+folder with the game's files (the game, its 13.0.5 update, DLC).
+.PARAMETER GameUpdate
+RecompLauncher's {input:update}: a .nup with the 13.0.5 update, for a game .nup that holds the game alone (a .nup that
+holds the update leaves it out).
 .PARAMETER ProdKeys
 .PARAMETER TitleKeys
-The prod.keys and title.keys files the player picked for this game in RecompLauncher, or a folder holding both.
+The prod.keys and title.keys files the player picked for this game in RecompLauncher, or a folder holding both. Not
+for a .nup (RecompLauncher asks for them only with a folder).
 .PARAMETER AcceptLicense
 The player ticked Microsoft's license terms for the C runtime and Windows SDK in RecompLauncher (the compiler download
 needs them; RecompLauncher never ticks it for the player).
@@ -24,7 +29,8 @@ Say what would run, run nothing (tests).
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Game,
-    [Parameter(Mandatory = $true)][string]$ProdKeys,
+    [string]$GameUpdate,
+    [string]$ProdKeys,
     [string]$TitleKeys,
     [switch]$AcceptLicense,
     [switch]$DryRun
@@ -40,7 +46,7 @@ function Say([double]$Fraction, [string]$Text) {
 
 # install_opensmash.ps1 wants one folder with prod.keys and title.keys: RecompLauncher may give two files.
 $keys = $ProdKeys
-if (Test-Path -LiteralPath $ProdKeys -PathType Leaf) {
+if ($ProdKeys -and (Test-Path -LiteralPath $ProdKeys -PathType Leaf)) {
     $keys = Join-Path $Root 'dump\recomplauncher_keys'
     New-Item -ItemType Directory -Force -Path $keys | Out-Null
     Copy-Item -LiteralPath $ProdKeys -Destination (Join-Path $keys 'prod.keys') -Force
@@ -50,8 +56,25 @@ if (Test-Path -LiteralPath $ProdKeys -PathType Leaf) {
     }
 }
 
+if (-not $keys) {
+    # (no keys: only a .nup is read without them - the file, or one in the folder. A folder of .xci/.nsp needs them,
+    # and the install must not stop to ask for them: there is nobody to answer)
+    function Test-Nup([string]$File) {
+        try { $f = [IO.File]::OpenRead($File); try { $b = New-Object byte[] 4; return ($f.Read($b, 0, 4) -eq 4 -and [Text.Encoding]::ASCII.GetString($b, 0, 3) -eq 'NUP' -and $b[3] -eq 1) } finally { $f.Dispose() } } catch { return $false }
+    }
+    $nup = if (Test-Path -LiteralPath $Game -PathType Leaf) { Test-Nup $Game } else {
+        @(Get-ChildItem -LiteralPath $Game -Filter '*.nup' -File -Recurse -Depth 1 -ErrorAction SilentlyContinue | Where-Object { Test-Nup $_.FullName }).Count -gt 0
+    }
+    if (-not $nup) {
+        [Console]::Out.WriteLine('wrong-input prodkeys Your game files are encrypted (.xci, .nsp or .nca): choose your prod.keys too, or choose a .nup, which needs no keys.')
+        exit 1
+    }
+}
+
 $install = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'tools\install_opensmash.ps1'),
-             '-NoWizard', '-NoUpdate', '-Game', $Game, '-Keys', $keys, '-NoFirmware')
+             '-NoWizard', '-NoUpdate', '-Game', $Game, '-NoFirmware')
+if ($keys) { $install += @('-Keys', $keys) }   # (none with a .nup: install_opensmash.ps1 then needs none)
+if ($GameUpdate) { $install += @('-GameUpdate', $GameUpdate) }
 if ($AcceptLicense) { $install += '-AcceptLicense' }
 if ($DryRun) { $install += '-DryRun' }
 

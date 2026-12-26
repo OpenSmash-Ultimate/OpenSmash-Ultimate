@@ -104,6 +104,17 @@ class SaveJournalTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertRegex(r.stdout, r'\d+ checks, 0 failed')
 
+    def test_moved_nup_says_so(self):
+        """A game set up from a .nup reads it in place: moved or deleted since, the game says so plainly (exit 4),
+        not a crash report about a missing RomFS layer."""
+        folder = self.folder()
+        r = self.fstest(folder, 'nupgone')
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        gone = os.path.join(folder, 'gone', 'game.nup')
+        self.assertIn("Your game's .nup was moved or deleted: it is not at ", r.stderr)
+        self.assertIn('Put it back there, or run Setup again and choose it where it is now.', r.stderr)
+        self.assertIn(os.path.basename(gone), r.stderr)
+
     def test_old_and_new(self):
         """Without a crash: the old save as made, then the new one after a commit."""
         folder = self.folder()
