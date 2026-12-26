@@ -350,7 +350,7 @@ static class OddAnswerChecks
                 w = Again("0.6.4-rc.6", updated: true); threw = Boot(w);
                 Check(threw == null && files == 0 && starts == 0 && !Closed(w) && Said(w).StartsWith("Update did not finish: ") && !w.Surface.OperationRunning, on + $"the new launcher goes on with the game's update by itself ({State(w)} \"{Said(w)}\") {threw?.Message}"); w.Close();   // (the step itself cannot run in this folder)
                 void Drop(MainWindow of) { typeof(MainWindow).GetMethod("DropOldLauncher", Any)!.Invoke(of, []); }   // (what the first page does)
-                w = Again("0.6.4-rc.5", updated: false); w.Surface.OperationRunning = true; Drop(w); System.Threading.Thread.Sleep(200); Check(Left() == ".OpenSmash-launcher.old", on + "an update that is running keeps what it put aside " + Left()); w.Surface.OperationRunning = false; w.Close();
+                w = Again("0.6.4-rc.5", updated: false); typeof(MainWindow).GetField("_updateBusy", Any)!.SetValue(w, true); w.Surface.OperationRunning = true; Drop(w); System.Threading.Thread.Sleep(200); Check(Left() == ".OpenSmash-launcher.old", on + "an update that is running keeps what it put aside " + Left()); w.Surface.OperationRunning = false; w.Close();
                 w = Again("0.6.4-rc.6", updated: true); typeof(MainWindow).GetField("_updateBusy", Any)!.SetValue(w, true); w.Surface.OperationRunning = true; Drop(w);
                 Check(Wait(() => Left() == "", 10), on + "the new launcher's first page: the old one goes, with the game's update at work already " + Left()); w.Surface.OperationRunning = false; w.Close();
                 // the game is new, only the launcher is old
