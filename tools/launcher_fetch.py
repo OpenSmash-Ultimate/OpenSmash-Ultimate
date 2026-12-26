@@ -265,7 +265,11 @@ def published(tag, commit, get=download, sure=False):
         if pause is None:
             return None
         time.sleep(pause)
-    return manifest if isinstance(manifest, dict) and manifest.get("commit") == commit else None
+    if isinstance(manifest, dict) and manifest.get("commit") == commit:
+        return manifest
+    if sure:   # (it is out, so it was not taken back: an answer from before it was replaced, or the tag was moved)
+        raise Error(f"GitHub's {tag} is another version than its tag's just now")
+    return None
 
 
 # (0.6.4) The version these sources are for: tools/release_version.txt, raised with the first commit of the next version. An

@@ -219,7 +219,7 @@ class LauncherFetch(unittest.TestCase):
         self.assertEqual(asked(gone, found), ("v0.6.4-rc.5", [5]))
         self.assertEqual(asked(gone, gone, found), ("v0.6.4-rc.5", [5, 10]))
         self.assertIn("not published any more", asked(gone, gone, gone)[0])
-        for other in (lf.Error("x: HTTP Error 503: 404 of them"), lf.Error("x: timed out"), b"<html>404</html>"):   # (not asked, so nothing is said about the release)
+        for other in (lf.Error("x: HTTP Error 503: 404 of them"), lf.Error("x: timed out"), b"<html>404</html>", b"{}", json.dumps({"schema": 1, "commit": "a" * 40}).encode()):   # (not asked, so nothing is said about the release)
             for answers in ((other,), (gone, other)):
                 said = asked(*answers)[0]
                 self.assertNotEqual(said, "v0.6.4-rc.5")
