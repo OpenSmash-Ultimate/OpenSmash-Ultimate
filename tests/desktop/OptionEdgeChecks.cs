@@ -258,7 +258,7 @@ static class OptionEdgeChecks
     {
         using var p = new Place(temporary, "round"); int tried = 0; var lost = new List<string>(); bool sounds = p.S.SoundsOn;
         foreach (string key in SettingCatalog.For(SettingLaunchers.Avalonia).Where(s => s.Kind is SettingKind.Choice or SettingKind.Slider && !s.Key.StartsWith("room_")).Select(s => s.Key))
-            foreach (string value in key == "volume" ? ["0", "35", "100"] : p.Values(key))
+            foreach (string value in key == "volume" ? ["0", "35", "100"] : p.Values(key).Where(v => (key, v) != ("renderer", "direct3d11") || ClassicSurface.RowsOf != DesktopPlatform.MacOS))   // (no Renderer row on a Mac: that value shows as auto)
             {
                 if (value is "yuzu") continue;   // (Windows only: RoomsChecks.cs)
                 if (key == "direct") p.S.ChangeSetting("lobby", "lan"); else if (key == "region") p.S.ChangeSetting("lobby", "auto");

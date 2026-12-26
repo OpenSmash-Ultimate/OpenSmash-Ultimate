@@ -94,6 +94,7 @@ void gpu_rb_wrote(u64 guest_addr, u64 size) { (void)guest_addr; (void)size; }
 int kernel_rb_switch(void) { return 0; }
 int menu_blocks_input(void) { return 0; }
 void menu_draw(float w, float h) { (void)w; (void)h; }
+void menu_overlay_details(int *details) { (void)details; }
 int menu_frame(int *overlay, int f3) { (void)overlay; (void)f3; return 0; }
 int menu_visible(void) { return 0; }
 void profile_start(double seconds) { (void)seconds; }
