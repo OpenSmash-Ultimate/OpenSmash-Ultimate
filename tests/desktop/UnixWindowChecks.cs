@@ -183,7 +183,14 @@ static class UnixWindowChecks
             {
                 foreach (string page in new[] { "mods", "presets", "setup_modding", "news", "profile", "settings", "remap", "setup" }) { s.Navigate(page); await Task.Delay(1000); await Picture("page-" + page); }
                 foreach (string menu in new[] { "", "vanilla", "mods", "vanilla/room" }) { s.Navigate("play"); if (menu != "") s.OpenPlayMenu(menu); await Task.Delay(1000); await Picture("menu-" + menu.Replace('/', '-')); }
-                s.Navigate("mods_browser"); s.EnsureMarketplace(); if (await Until(() => s.MarketplaceIsReady, 14)) await Task.Delay(3000); else if (Mac) Check(false, "Browse mods: its page is there"); await Picture("browse"); s.Navigate("play"); await Task.Delay(500);
+                s.Navigate("mods_browser"); s.EnsureMarketplace(); if (await Until(() => s.MarketplaceIsReady, 14)) await Task.Delay(3000); else if (Mac)
+                {   // (what the page itself says, and whether it comes after all: a slow machine, or one that never starts)
+                    Check(false, "Browse mods: its page is there");
+                    if (Get<NativeWebView?>("_marketplace") is { } view)
+                        try { Console.WriteLine($"   web view: handle {view.TryGetPlatformHandle() != null}, page {await view.InvokeScript("document.readyState + ' ' + location.href + ' ' + typeof invokeCSharpAction + ' ' + typeof window.__osm").WaitAsync(TimeSpan.FromSeconds(5))}"); }
+                        catch (Exception error) { Console.WriteLine("   web view: " + error.Message); }
+                    var late = Stopwatch.StartNew(); Console.WriteLine($"   ready later: {await Until(() => s.MarketplaceIsReady, 45)} after {late.Elapsed.TotalSeconds:0.0} s more; {Get<string>("_marketplaceError")}");
+                } await Picture("browse"); s.Navigate("play"); await Task.Delay(500);
             });
             await Part("closing", async () =>
             {
