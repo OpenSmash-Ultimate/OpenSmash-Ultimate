@@ -65,28 +65,6 @@ static class ArenaChecks
         }
     }
 
-    // The Controls page's buttons and keys in SSBU Arena's controllers.ini (ArenaPads.cs)
-    static void Pads(string root)
-    {
-        string dir = Directory.CreateDirectory(Path.Combine(root, "arena-pads")).FullName, ours = Path.Combine(dir, "ours.ini"), theirs = Path.Combine(dir, "config", "controllers.ini"), sent = Path.Combine(dir, "sent.txt");
-        const string guid = "030003f05e0400008e02000000007200", other = "050000004c050000e60c000000810000";
-        string Theirs(string section, string key) => OpenSmash.Launcher.PadProfile.Sections(File.ReadAllText(theirs, System.Text.Encoding.Latin1)).GetValueOrDefault(section)?.GetValueOrDefault(key) ?? "";
-        File.WriteAllText(ours, "[general]\nlayout = positional\n");
-        Check(!ArenaPads.Send(ours, theirs, sent) && !File.Exists(theirs), "nothing changed on Controls: SSBU Arena's file is left alone");
-        Directory.CreateDirectory(Path.GetDirectoryName(theirs)!);
-        string before = "; Andr\u00e9's pads\r\n[general]\r\ndeadzone = 0.10\r\n\r\n[keyboard]\r\nplayer = auto\r\nA = Z\r\n\r\n[type xbox]\r\nmap.A = east\r\n\r\n[device " + other + "]\r\nname = Mine\r\nmap.B = north\r\n";
-        File.WriteAllText(theirs, before, System.Text.Encoding.Latin1);
-        File.WriteAllText(ours, $"[device {guid}]\nA = south, leftshoulder\nLSTICK = none\nZL = nonsense\ndeadzone = 8\ndeadzone_right = 12\nouter_zone = 95\n[device xboxone]\nA = north\n");
-        Check(ArenaPads.Send(ours, theirs, sent) && Theirs("device " + guid, "map.A") == "south, leftshoulder" && Theirs("device " + guid, "map.STICK_L") == "none" && Theirs("device " + guid, "map.ZL") == ""
-            && Theirs("device " + guid, "deadzone") == "0.12" && Theirs("device " + guid, "outer_zone") == "0.95", "a controller's buttons and dead zone are SSBU Arena's too");
-        Check(File.ReadAllText(theirs, System.Text.Encoding.Latin1).StartsWith(before) && Theirs("keyboard", "A") == "Z", "its other lines stay, and its keys when none was changed here");
-        Check(!ArenaPads.Send(ours, theirs, sent), "written once, not at every start");
-        File.WriteAllText(ours, $"[keyboard]\nA = K, M\nSTICK_L = F1\n[device {guid}]\nB = east\n");
-        Check(ArenaPads.Send(ours, theirs, sent) && Theirs("device " + guid, "map.A") == "" && Theirs("device " + guid, "deadzone") == "" && Theirs("device " + guid, "map.B") == "east" && Theirs("device " + other, "map.B") == "north",
-            "a button put back here is put back there; a controller never changed here is left alone");
-        Check(Theirs("keyboard", "A") == "0x4B" && Theirs("keyboard", "ZL") == "0x51" && Theirs("keyboard", "STICK_L") == "0x70" && Theirs("keyboard", "WALK") == "" && Theirs("keyboard", "player") == "auto", "a changed key brings all keys as the Controls page shows them");
-    }
-
     // SSBU Arena's own settings as rows of the launcher, from a recorded --settings-get (and the row SSBU Arena 0.2.92 added)
     static void Rows(MainWindow window, ClassicSurface surface, Action<string> now, Action<string> frame, List<(string Id, System.Drawing.RectangleF R)> hits, Func<(string Name, string[] Keys)[]> tabs)
     {
@@ -96,8 +74,8 @@ static class ArenaChecks
         string[] Keys() => tabs().First(t => t.Name == "SSBU Arena").Keys;
         UiLocale.Select("en"); window.Width = 1440; window.Height = 810; now("ready");
         surface.ArenaRowsRead(Read(newer));
-        Check(Keys().SequenceEqual(["arena_about", "arena:record_ranked", "arena:record_rooms", "arena:record_local", "arena:stage_bg", "arena:shader_load",
-            "arena:trigger_threshold", "arena:rumble", "arena:gc_switch", "arena:later", "arena:repair_files", "arena:delete_shaders", "arena_remove"]),
+        Check(Keys().SequenceEqual(["arena_about", "arena:record_ranked", "arena:record_rooms", "arena:record_local", "arena:window", "arena:window_size", "arena:aspect", "arena:fps",
+            "arena:volume", "arena:stage_bg", "arena:shader_load", "arena:complete_save", "arena:keyboard", "arena:deadzone", "arena:outer_zone", "arena:trigger_threshold", "arena:rumble", "arena:gc_switch", "arena:later", "arena:repair_files", "arena:delete_shaders", "arena_remove"]),
             "SSBU Arena's settings are rows here: " + string.Join(" ", Keys()));
         var sent = new List<string>(); void Sent(string id, object value) => sent.Add(id + "=" + value); surface.ArenaRowChanged += Sent;
         surface.ArenaRowsRead(Read(Regex.Replace(newer, "\\{\"id\":\"later\".*?\\},", "")));   // (the pictures: only what SSBU Arena has today)
@@ -270,7 +248,6 @@ static class ArenaChecks
                 if (surface.HasPrompt) surface.Activate("modal:no");
             }
         Rows(window, surface, Now, Frame, hits, tabs);
-        Pads(root);
         UiLocale.Select("en"); window.Width = 1440; window.Height = 810; surface.Navigate("play"); surface.Navigate("settings"); Frame("settings-tiles"); Frame("settings-tiles");
         Check(hits.Any(x => x.Id == "tab:" + Array.FindIndex(tabs(), t => t.Name == "SSBU Arena")), "Settings has a tile for SSBU Arena");
         Now("not-installed");
@@ -291,12 +268,13 @@ static class ArenaChecks
         Check(kept == true && Asked().EndsWith("First"), "a message does not take the place of a question: it comes after the answer");
         surface.Activate("modal:yes"); Check(Asked().EndsWith("Second"), "and the next one after it"); surface.Activate("modal:yes"); Check(!surface.HasPrompt, "then nothing is left");
         var shared = surface.ArenaSharedValues();
-        Check(shared.ContainsKey("region") && shared.ContainsKey("volume") && shared.ContainsKey("complete_save") && !shared.ContainsKey("unlock_fighters"), "the settings both games have are sent, and no other");
+        Check(shared.Keys.Order().SequenceEqual(["net_ping", "region", "reports"]), "only region, ping and crash reports are sent to SSBU Arena: " + string.Join(" ", shared.Keys));
         string? changed = null; surface.ArenaSharedChanged += key => changed = key;
-        string volume = surface.GetSetting("volume"); surface.ChangeSetting("volume", "55");
-        Check(changed == "volume", "a changed volume is sent to SSBU Arena"); surface.ChangeSetting("volume", volume);
-        changed = null; surface.ChangeSetting("hide_cursor", surface.GetSetting("hide_cursor"));
-        Check(changed == null, "a setting SSBU Arena does not have is not sent");
+        string ping = surface.GetSetting("net_ping"); surface.ChangeSetting("net_ping", ping == "0" ? "1" : "0");
+        Check(changed == "net_ping", "a changed ping is sent to SSBU Arena"); surface.ChangeSetting("net_ping", ping);
+        changed = null;
+        foreach (var (key, value) in new[] { ("volume", "55"), ("window", "borderless"), ("window_size", "1920x1080"), ("aspect", "auto"), ("overlay", "0"), ("keyboard_player", "2"), ("complete_save", "off"), ("hide_cursor", "0") })
+        { string own = surface.GetSetting(key); surface.ChangeSetting(key, value); surface.ChangeSetting(key, own); Check(changed == null, "SSBU Arena's own " + key + " is left alone when OpenSmash's changes"); }
         window.Close();
         surface.ArenaSupported = OperatingSystem.IsWindows();
     }

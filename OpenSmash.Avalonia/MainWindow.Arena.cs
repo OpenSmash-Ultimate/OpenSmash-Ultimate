@@ -226,7 +226,6 @@ public sealed partial class MainWindow
             {
                 await ArenaSend();
                 await ArenaShareAll();
-                ArenaSharePads();
                 if (_arenaStop || _closed) return;
                 await _arena.PlayAsync(new ArenaAccount(_account), options);
             });
@@ -257,7 +256,8 @@ public sealed partial class MainWindow
         });
     }
 
-    // ---- the settings both games have: OpenSmash's own value is sent to SSBU Arena, never the other way
+    // ---- the settings both games share (only region, ping and crash reports: ArenaShared.Rows, the decision of 03/12/2026):
+    // OpenSmash's own value is sent to SSBU Arena, never the other way. Nothing else of SSBU Arena's is written from here.
 
     bool ArenaTakesSettings => _arena != null && Surface.Arena.State is { Installed: true, Protocol: >= 2 } s && s.Kind != ArenaStateKind.Installing;
 
@@ -289,14 +289,6 @@ public sealed partial class MainWindow
             if (r.Ok) _arenaSynced = r.Rev; else Updater.Log(_arenaRoot, "SSBU Arena: settings before Play: " + r);
         }
         catch (Exception e) { Updater.Log(_arenaRoot, "SSBU Arena: settings before Play: " + e.Message); }
-    }
-
-    /// <summary>before a start: the Controls page's buttons and keys (ArenaPads.cs)</summary>
-    void ArenaSharePads()
-    {
-        if (_arenaRoot == null || _arena!.State.InstallDir is not { Length: > 0 } install) return;
-        try { ArenaPads.Send(_project!.ConfigFile("controllers.ini"), Path.Combine(install, "build", "config", "controllers.ini"), Path.Combine(_arenaRoot, "build", "cache", "arena", "controls_sent.txt")); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Updater.Log(_arenaRoot, "SSBU Arena: controls before Play: " + e.Message); }
     }
 
     // ---- SSBU Arena's own settings (Settings > SSBU Arena), without its window

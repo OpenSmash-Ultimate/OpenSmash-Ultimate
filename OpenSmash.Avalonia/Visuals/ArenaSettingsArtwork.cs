@@ -1,7 +1,7 @@
 // Settings > SSBU Arena, there on Windows while SSBU Arena is installed or being set up: its version, its own settings as rows of
 // this launcher (SSBU Arena's window is not opened for them), Update and Remove. The rows come from the list SSBU Arena gives
 // (OpenSmash.Core.Arena.ArenaSettings), read once in the background and kept: a change shows at once and is sent a moment later
-// (MainWindow.Arena.cs). The rows both games have (ArenaShared: the region, the window...) are set in OpenSmash's tabs.
+// (MainWindow.Arena.cs). The three rows both games share (ArenaShared: region, ping, crash reports) are set in OpenSmash's tabs.
 using System.Globalization;
 using OpenSmash.Core.Arena;
 using OpenSmash.Launcher;
@@ -63,10 +63,18 @@ public sealed partial class ClassicSurface
         ("record_ranked", "Save replays", "Ranked matches", "Also matches by code."),
         ("record_rooms", "Save replays", "Online rooms", ""),
         ("record_local", "Save replays", "Local matches", ""),
+        ("window", "Window", "Window mode", ""),
+        ("window_size", "Window", "Window size", ""),
+        ("aspect", "Window", "Aspect ratio", ""),
+        ("fps", "Window", "Show FPS", ""),
+        ("volume", "Game", "Volume", ""),
         ("stage_bg", "Game", "Stage background", "On the six competitive stages. Only you see it."),
         ("shader_load", "Game", "Shader loading", "Each match uses about 3 GB less memory."),
         ("shader_wait", "Game", "Shader wait", ""),
         ("complete_save", "Game", "Everything unlocked", "Challenges, music, Mii outfits and movies."),
+        ("keyboard", "Controllers", "Keyboard player", ""),
+        ("deadzone", "Controllers", "Dead zone", ""),
+        ("outer_zone", "Controllers", "Outer zone", ""),
         ("trigger_threshold", "Controllers", "Trigger press at", "Lower it for a lighter shield press."),
         ("rumble", "Controllers", "Vibration", ""),
         ("gc_switch", "Controllers", "GameCube feel", "Switch: sticks and triggers as on the console."),
@@ -80,8 +88,7 @@ public sealed partial class ClassicSurface
         ["stage_bg"] = ["Original", "Black", "Custom"], ["shader_load"] = ["Automatic", "At start", "Each match"], ["gc_switch"] = ["Switch", "Arena"],
     };
     // Not shown: what is not there yet (Battle Arena), what runs by itself or is offered when it is needed, and the pages that are not settings.
-    static readonly HashSet<string> ArenaUnlisted = ["record_arena", "repair_code", "prepare_shaders", "make_stages", "install_codecs", "saves_folder",
-        "deadzone", "outer_zone"];   // (the sticks are the Controls page's: ArenaPads.cs)
+    static readonly HashSet<string> ArenaUnlisted = ["record_arena", "repair_code", "prepare_shaders", "make_stages", "install_codecs", "saves_folder"];
     // Rarely right to change: listed only where the player once changed them, so that they can be put back.
     static readonly Dictionary<string, string> ArenaRare = new() { ["shader_wait"] = "auto", ["invert_lx"] = "false", ["invert_ly"] = "false", ["invert_rx"] = "false", ["invert_ry"] = "false" };
 

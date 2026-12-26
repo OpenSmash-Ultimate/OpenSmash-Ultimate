@@ -4,8 +4,7 @@
 // release. A change is sent with --settings-set half a second later (several changes together). The tab is shown on Windows
 // only, while SSBU Arena is installed or installing.
 // Rows the same in both games are shown once, in OpenSmash's own tabs: the server region, the ping and the crash reports
-// (marked "also SSBU Arena"; written to both). Since 2026-12-20 also the window, its size, the aspect, Show FPS, the volume,
-// the keyboard player and the complete save: OpenSmash's own rows set SSBU Arena's (ArenaShared.Rows); fine-tuning rows
+// (marked "also SSBU Arena"; written to both). The rest is SSBU Arena's own; fine-tuning rows
 // (ArenaTucked) open in SSBU Arena's own window from "More settings". SSBU Arena's input delay is not shown: Auto is the only one (0.6.0), a fixed
 // value saved before is written back to auto (ArenaShared.Fixed: when the settings are read, and before a ranked start). The rows that are pages (Controls and name tags, Replays, Benchmark, Help and logs) open SSBU Arena's window on
 // that page only; the actions (check and repair, shaders...) run SSBU-Arena.exe --action with the card's progress.

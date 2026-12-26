@@ -232,9 +232,18 @@ say done '"ok":true,"code":0,"result":"played","exit_code":0,"secs":1'
                 typeof(ArenaHandoff).GetMethod("Set", Any)!.Invoke(arena, [ready]); Until(() => s.Arena.State == ready, "SSBU Arena is ready");
                 s.Navigate("play"); s.OpenPlayMenu("arena"); return window.ArenaAction("arena:offline");
             }
+            // (a player's own buttons in both games: SSBU Arena's files stay as they are, byte for byte)
+            const string pad = "030003f05e0400008e02000000007200"; string pads = p.ConfigFile("controllers.ini"), padsBefore = File.Exists(pads) ? File.ReadAllText(pads) : "";
+            Directory.CreateDirectory(In("ssbu-arena/build/config"));
+            Put("ssbu-arena/build/config/controllers.ini", $"[keyboard]\nA = Z\n\n[device {pad}]\nmap.A = east\ndeadzone = 0.10\n"); Put("ssbu-arena/build/config/graphics.ini", "window = windowed\nvolume = 70\n");
+            Directory.CreateDirectory(Path.GetDirectoryName(pads)!); File.WriteAllText(pads, $"[keyboard]\nA = K\n[device {pad}]\nA = south\ndeadzone = 20\nouter_zone = 90\n");
+            string Theirs() => string.Join("\n", Directory.GetFiles(In("ssbu-arena/build"), "*", SearchOption.AllDirectories).Order().Select(f => f + "\n" + File.ReadAllText(f)));
+            string theirs = Theirs();
             play = Ranked(); Check(s.StartingGame && s.StartRanked, "ranked: the starting screen is there with the press"); For(1.6); Frame("ranked");
             Until(() => !window.IsVisible, "hidden while Ranked runs"); Check(!s.StartingGame, "ranked: the launcher hides behind the game");
-            Until(() => window.IsVisible, "back after Ranked"); Over(play, "ranked over"); Check(!s.StartingGame && !s.StartRanked && !s.HasPrompt && s.CurrentView == "play", "ranked: back on its menu"); For(.5); Frame("ranked-back");
+            Until(() => window.IsVisible, "back after Ranked"); Over(play, "ranked over"); Check(!s.StartingGame && !s.StartRanked && !s.HasPrompt && s.CurrentView == "play", "ranked: back on its menu"); For(.5);
+            Check(Theirs() == theirs, "ranked: SSBU Arena's own settings files are as they were"); if (padsBefore == "") File.Delete(pads); else File.WriteAllText(pads, padsBefore);
+            Frame("ranked-back");
             Put("ssbu-arena/shaders", ""); Put("ssbu-arena/hold", ""); play = Ranked(); Until(() => s.Arena.State.Progress?.Phase == "shaders", "shaders"); For(.8); Frame("ranked-shaders");
             Check(!s.StartingGame && !s.GameRunning, "ranked: minutes of shaders leave the launcher free"); File.Delete(In("ssbu-arena/shaders")); Until(() => s.StartingGame, "the start goes on"); File.Delete(In("ssbu-arena/hold")); Over(play, "played after the shaders");
             Check(true, "ranked: and the starting screen is back for the start itself");

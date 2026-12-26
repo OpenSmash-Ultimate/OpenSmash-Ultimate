@@ -85,8 +85,6 @@ internal sealed class KeyMap(string iniPath)
         string? line = own.GetValueOrDefault(b) ?? b switch { "LSTICK" => own.GetValueOrDefault("STICK_L"), "RSTICK" => own.GetValueOrDefault("STICK_R"), _ => null };
         return (line ?? (leverless ? Leverless : Standard).GetValueOrDefault(b, "none")).Split(',').Select(Code).Where(c => c != 0).Take(4).ToArray();
     }
-    /// <summary>each button's first key with these lines of its set (0: none; ArenaPads.cs)</summary>
-    public static IEnumerable<(string Button, int Key)> FirstKeys(Dictionary<string, string> own, bool leverless) => Buttons.Where(b => b is not ("WALK" or "MODX" or "MODY")).Select(b => (b, KeysOf(own, b, leverless).FirstOrDefault()));
     public int[] Keys(string button) { Read(); return keys[button]; }
     public string Shown(string button) => string.Join(" / ", Keys(button).Select(k => k switch { 8 => "Back ", 37 => "\u2190", 38 => "\u2191", 39 => "\u2192", 40 => "\u2193", _ => Printed(k) }));   // (Back and the arrows: as they are printed on the drawn keys)
     static string Printed(int code) => Marks.FirstOrDefault(m => m.Code == code).Print ?? UiLocale.Text(Name(code));
