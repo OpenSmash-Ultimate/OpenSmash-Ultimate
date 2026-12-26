@@ -457,7 +457,7 @@ try
         Check(!Told(true)&&Told(false)==(platform==DesktopPlatform.MacOS),$"{platform}: the Mac's setup is told when no shortcut is wanted");
         string jobs=platform==DesktopPlatform.Windows?"-Jobs":"--jobs";var auto=Commands.Install(p,new Commands.InstallOptions("game","keys","","Player",0)).Arguments;var five=Commands.Install(p,new Commands.InstallOptions("game","keys","","Player",5)).Arguments.ToList();
         Check((platform==DesktopPlatform.Windows||!auto.Contains(jobs))&&!auto.Contains("0")&&five.IndexOf(jobs) is >0 and var at&&five[at+1]=="5"&&five.Count(one=>one==jobs)==1,$"{platform}: the player's number of compiler jobs is passed, and on Linux and the Mac no other");
-        Check(Commands.AutoJobs(12,31.9)==10&&Commands.AutoJobs(16,7.9)==8&&Commands.AutoJobs(4,15.9)==2&&Commands.AutoJobs(1,16)==1&&Commands.AutoJobs(12,6)==0,"Windows: Auto leaves two processors, by the memory, and little memory to the setup");
+        Check(Commands.AutoJobs(12,31.9)==10&&Commands.AutoJobs(64,128)==24&&Commands.AutoJobs(16,7.9)==8&&Commands.AutoJobs(4,15.9)==4&&Commands.AutoJobs(5,15.9)==4&&Commands.AutoJobs(8,15.9)==6&&Commands.AutoJobs(2,15.9)==2&&Commands.AutoJobs(1,16)==1&&Commands.AutoJobs(12,6)==0,"Windows: Auto leaves two processors, by the memory, and little memory to the setup");
     }
 
     Check(BootstrapSource.Bundled().Revision.Length>=40,"launcher contains valid embedded project download information");

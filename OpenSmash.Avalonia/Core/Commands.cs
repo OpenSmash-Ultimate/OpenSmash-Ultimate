@@ -47,10 +47,11 @@ public static class Commands
     public sealed record InstallOptions(string Game,string Keys,string Firmware,string Name,int Jobs,
         bool Shortcuts=true,bool Firewall=true,bool Shaders=true,bool Updates=true,bool AcceptLicense=true);
 
-    /// <summary>Auto on Windows: two processors are left to the player. A build takes as long as with all of them (12 threads: 9 min 28 s),
-    /// and the PC stays usable and needs less memory. Never more than the memory holds (tools/build_game.py jobs_for_pc), and 0, none is
+    /// <summary>Auto on Windows: two processors are left to the player, but for a PC with few (4 processors: 403 s of compiling with 2 at a time, 259 with 4). A build takes as long as with all of them (12 threads: 9 min 28 s),
+    /// and the PC stays usable and needs less memory. Never more than 24 (the setup starts as many programs to write the C) or than the memory
+    /// holds (tools/build_game.py jobs_for_pc), and 0, none is
     /// passed, on a PC with less than 8 GB: the setup compiles one file at a time there.</summary>
-    public static int AutoJobs(int processors,double gb)=>Math.Round(gb)<8?0:Math.Max(1,Math.Min(processors-2,(int)((gb*1024-3072)/600)));
+    public static int AutoJobs(int processors,double gb)=>Math.Round(gb)<8?0:Math.Max(1,Math.Min(Math.Min(24,Math.Max(processors-2,Math.Min(4,processors))),(int)((gb*1024-3072)/600)));
 
     public static Command Install(Project p,InstallOptions options)
     {
