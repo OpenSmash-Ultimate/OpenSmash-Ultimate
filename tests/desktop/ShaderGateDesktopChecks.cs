@@ -13,7 +13,9 @@ static class ShaderGateDesktopChecks
         import json,pathlib,sys,time
         root=pathlib.Path('.');cache=root/'dump'/'shadercache';cache.mkdir(parents=True,exist_ok=True);file=cache/'prepared.json'
         def put(**k):
-            new=cache/'prepared.new';new.write_text(json.dumps(k).ljust(1024));new.replace(file)
+            text=json.dumps(k).ljust(1024);new=cache/'prepared.new';new.write_text(text)
+            try:new.replace(file)
+            except OSError:file.write_text(text)   # (the launcher is reading it: as tools/shader_ready.py save)
         now=json.loads(file.read_text()) if file.exists() else {'state':'needed'}
         if '--state' in sys.argv:
             with (root/'shader-asks.txt').open('a') as f:f.write('x')
@@ -34,7 +36,9 @@ static class ShaderGateDesktopChecks
         ini=[p for p in (root/'config'/'display.ini',root/'display.ini') if p.exists()]
         draws='direct3d11' if ini and 'renderer = direct3d11' in ini[0].read_text(encoding='utf-8') else 'vulkan'
         def put(**k):
-            new=cache/'prepared.new';new.write_text(json.dumps(dict(k,draws=draws)).ljust(1024));new.replace(file)
+            text=json.dumps(dict(k,draws=draws)).ljust(1024);new=cache/'prepared.new';new.write_text(text)
+            try:new.replace(file)
+            except OSError:file.write_text(text)   # (the launcher is reading it: as tools/shader_ready.py save)
         now=json.loads(file.read_text()) if file.exists() else {}
         if '--state' in sys.argv:
             print(json.dumps(now if now.get('draws')==draws and now['state']=='ready' else {'state':'needed'}));sys.exit(0)
