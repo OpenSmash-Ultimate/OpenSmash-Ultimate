@@ -6,7 +6,9 @@ import contextlib
 import io
 import json
 import os
+import re
 import runpy
+import shlex
 import shutil
 import subprocess
 import sys
@@ -714,6 +716,31 @@ class RebuildTests(unittest.TestCase):
 class TtyInput(io.StringIO):
     def isatty(self):
         return True
+
+
+class DraggedFolderTests(unittest.TestCase):
+    """A folder dragged into the terminal at a question comes as the shell would quote it."""
+
+    def answer(self, text):
+        with unittest.mock.patch("builtins.input", return_value=text):
+            return il.ask("Keys folder", "/before", True)
+
+    def test_as_konsole_and_others_write_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("keys", "La mia cartella", "L'altra", "Nonni'", 'the "best" one'):
+                path = os.path.join(tmp, name)
+                os.mkdir(path)
+                for text in ("'" + path.replace("'", "'\\''") + "' ", shlex.quote(path), path, path + " ",
+                             re.sub(r"([ '\"])", r"\\\1", path)):
+                    self.assertEqual(self.answer(text), path, text)
+
+    def test_the_rest_as_before(self):
+        self.assertEqual(self.answer(""), "/before")
+        self.assertEqual(self.answer('"/not there/L\'altra"'), "/not there/L'altra")
+        self.assertEqual(self.answer("/not there/L'altra"), "/not there/L'altra")
+        self.assertEqual(self.answer("'~/My Keys'"), os.path.expanduser("~/My Keys"))
+        for name in ("O'Brien", "Mario 64", "A\\B"):   # (an online name)
+            self.assertEqual(self.answer(name), name)
 
 
 class NoFirmwareTests(unittest.TestCase):

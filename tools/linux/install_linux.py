@@ -36,6 +36,7 @@ import os
 import platform
 import posixpath
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1291,11 +1292,27 @@ def scan_game(folder, keys):
     return False, " ".join([f"Problem: {scan.get('problem')}"] + lines)   # (the problem first, as on Windows: a window shows the start)
 
 
+def typed(text):
+    """An answer as typed, or a folder dragged into the window: the terminal writes it as the shell would, in 'quotes' with
+    an apostrophe of the name as '\\'' (KDE's), or My\\ Games. A path that is there as it stands stays as it is."""
+    text = text.strip()
+    if "/" in text:
+        if os.path.exists(os.path.expanduser(text)):
+            return text
+        try:
+            words = shlex.split(text)
+        except ValueError:   # (an apostrophe of a name, not a quote)
+            words = []
+        if len(words) == 1:
+            return words[0]
+    return text.strip('"').strip("'")
+
+
 def ask(label, default, interactive):
     if not interactive:
         return default
     try:
-        answer = input(f"  {label} [{default or ''}]: ").strip().strip('"').strip("'")
+        answer = typed(input(f"  {label} [{default or ''}]: "))
     except EOFError:
         print()
         return default
