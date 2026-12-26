@@ -24,7 +24,11 @@ public sealed partial class MainWindow
     /// <summary>a game that another launcher or the script started, or that was open before this launcher, has the files: said, true</summary>
     async Task<bool> GameElsewhere()
     {
-        string root=RequireProject().Root;if(!await Task.Run(()=>CompleteSave.GameRunning(root)))return false;
+        string root=RequireProject().Root;bool ours=_shaderCancel!=null;
+        await EndShaders();   // (it runs the game's own program, and would be taken for a game that is open)
+        bool open=await Task.Run(()=>CompleteSave.GameRunning(root));
+        for(int i=0;open&&ours&&i<50;i++){await Task.Delay(100);open=await Task.Run(()=>CompleteSave.GameRunning(root));}   // (just ended, it may take a moment to leave)
+        if(!open)return false;
         if(!_closed)Surface.Alert("Close the game","Close the game, then try again.");
         return true;
     }

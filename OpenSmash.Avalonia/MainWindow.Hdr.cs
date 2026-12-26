@@ -153,6 +153,7 @@ public sealed partial class MainWindow
     {
         var p = RequireProject();
         cancel.ThrowIfCancellationRequested();
+        if (BuildsGame(script, args.FirstOrDefault() ?? "")) await EndShaders();
         if (ShaderGate.ChangesMods(script, args.FirstOrDefault() ?? "")) await EndStoring();
         var output = new StringBuilder();
         int exit = await ProcessRunner.Run(new Command(p.Python, [p.PathIn("tools", script), .. args], p.Root), line =>

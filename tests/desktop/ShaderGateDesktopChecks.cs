@@ -177,6 +177,47 @@ static class ShaderGateDesktopChecks
             Chooses(drawsWith=="direct3d11"?"auto":drawsWith);if(displayWas!=null)File.WriteAllText(display,displayWas);
             if(File.Exists(file))File.Delete(file);File.WriteAllText(tool,Tool);
 
+            // a build while they are prepared, as an update that begins by itself at the launcher's start: the preparation's process is gone
+            // before the build runs, nothing is said to have failed, and it goes on after it
+            string beat=project.PathIn("shader-beat"),saw=project.PathIn("build-saw.txt"),builder=project.PathIn("tools","made_up_build.py"),modTool=project.PathIn("tools","os_mods.py");
+            Task Tools(string command)=>(Task)typeof(MainWindow).GetMethod("Python",Own,[typeof(string),typeof(string[]),typeof(Action<string>),typeof(CancellationToken)])!.Invoke(window,["os_mods.py",new[]{command},null,CancellationToken.None])!;
+            string? modToolWas=File.Exists(modTool)?File.ReadAllText(modTool):null;
+            const string Looks="import pathlib,sys,time\nbeat=pathlib.Path('shader-beat');a=beat.read_text() if beat.exists() else '';time.sleep(.6)\nwith open('build-saw.txt','a') as f:f.write(('running' if (beat.read_text() if beat.exists() else '')!=a else 'gone')+'\\n')\nprint('RESULT {\"ok\": true, \"mods\": []}')\n";
+            File.WriteAllText(tool,Tool.Replace("time.sleep(.05)","((root/'shader-beat').write_text(str(time.time())),time.sleep(.05))").Replace("left_s=130","left_s=130,at=time.time()")
+                .Replace("print(json.dumps(now))","print(json.dumps({'state':'needed'} if now.get('state')=='running' and time.time()-(root/'shader-beat').stat().st_mtime>.4 else now))"));   // (as the real one: a run that was ended is no run)
+            File.WriteAllText(builder,Looks);File.WriteAllText(modTool,Looks);
+            try
+            {
+                foreach(var (way,build,ends) in new (string,Func<Task>,bool)[]
+                {
+                    ("an update's build",()=>(Task)Call("RunUpdateStep",new Command(project.Python,[builder],project.Root),"made_up_build.log",CancellationToken.None,null)!,true),
+                    ("the plugins' build",()=>Tools("build"),true),
+                    ("a plugin's refresh",()=>Tools("refresh"),true),
+                    ("HDR's build",()=>(Task)Call("HdrTool","os_mods.py",new[]{"build"},CancellationToken.None,0,0)!,true),
+                    ("the look for an open game, before an update",async()=>{await (Task<bool>)Call("GameElsewhere")!;await ProcessRunner.Run(new Command(project.Python,[builder],project.Root),_=>{},CancellationToken.None);},true),
+                    ("a look at the mods",()=>Tools("status"),false),
+                })
+                {
+                    File.Delete(release);if(File.Exists(file))File.Delete(file);if(File.Exists(saw))File.Delete(saw);if(File.Exists(runs))File.Delete(runs);
+                    NewGate();Until(()=>Gate().Fraction>.4f&&File.Exists(beat),"the shaders are prepared");
+                    surface.OperationRunning=true;var task=build();Until(()=>task.IsCompleted,way+" ends");task.GetAwaiter().GetResult();
+                    bool gone=File.ReadAllText(saw).Trim()=="gone";
+                    Is(gone==ends&&Ran().Length==1,way+(ends?": the preparation is gone before it runs, and does not come back meanwhile":" leaves it running"));
+                    Is(Gate().Now!=ShaderGate.Phase.Failed&&!surface.HasPrompt,"nothing is said to have failed");
+                    surface.OperationRunning=false;if(gone)Until(()=>Ran().Length==2&&Gate().Fraction>.4f,"it goes on after "+way);
+                    File.WriteAllText(release,"");Until(()=>Gate().Open,"to its end, and Play opens");
+                }
+                // and none begins beside a build: asked for by hand, or a question answered when one has begun meanwhile
+                int ran=Ran().Length;surface.OperationRunning=true;
+                foreach(string way in new[]{"RebuildShaders","CompileShaders"})
+                {
+                    var task=(Task)(way=="CompileShaders"?Call(way,"medium"):Call(way))!;Until(()=>task.IsCompleted,way+" ends");
+                    Is(surface.HasPrompt&&File.Exists(file)&&Ran().Length==ran,way+" beside a build: said, nothing deleted or begun");surface.Activate("modal:no");
+                }
+                surface.OperationRunning=false;
+            }
+            finally{surface.OperationRunning=false;File.Delete(builder);if(modToolWas!=null)File.WriteAllText(modTool,modToolWas);else File.Delete(modTool);if(File.Exists(file))File.Delete(file);File.WriteAllText(tool,Tool);}
+
             if(OperatingSystem.IsWindows()&&project.Platform==DesktopPlatform.Windows)
             {   // (what a slow disk's build left to be stored: after the shaders, once, ended before a build, and taken up again after it)
                 string later=project.PathIn("build","compact_later.txt"),store=project.PathIn("tools","compact.py"),stored=project.PathIn("stored.txt");string? storeWas=File.Exists(store)?File.ReadAllText(store):null;

@@ -49,7 +49,7 @@ public sealed partial class MainWindow
         if(_hoursSaid&&gate.Now==ShaderGate.Phase.Preparing&&!busy&&IsVisible&&!Surface.HasPrompt){_hoursSaid=false;SayHours();}
         if(_gateBuild&&!busy&&_gateAsk is not {IsCompleted:false}){_gateBuild=false;gate.Built();_=AskShaders();return;}   // (an answer still on its way is from before the change)
         if(over&&gate.Now==ShaderGate.Phase.Ready){_=AskShaders();return;}   // (an update or a build may have brought new ones, a game may have changed the renderer)
-        if(_gateLater>0){if(--_gateLater==0)_=AskShaders();return;}
+        if(_gateLater>0){if(!_gateBuild&&--_gateLater==0)_=AskShaders();return;}   // (while something is built: after it, above)
         if(_gateAsk is {IsCompleted:false})return;
         if(gate.Now==ShaderGate.Phase.Asking){_=AskShaders();return;}
         if(gate.Now!=ShaderGate.Phase.Preparing){if(gate.Now==ShaderGate.Phase.Ready&&!busy)StoreTheRest();return;}
@@ -125,7 +125,7 @@ public sealed partial class MainWindow
 
     async Task CompileShaders(string priority)
     {
-        if(_shaderCancel!=null||_closed)return;
+        if(_shaderCancel!=null||_closed||SaidBusy())return;
         if(_project?.IsBuilt!=true){Surface.Alert("Build the game first","Finish installing the game before compiling shaders.");return;}
         var p=RequireProject();var gate=Shaders()??new ShaderGate(p.Root);using var cancel=new CancellationTokenSource();_shaderCancel=cancel;int? exit;
         await EndStoring();
@@ -138,6 +138,24 @@ public sealed partial class MainWindow
         if(_closed||gate!=_gate)return;
         GateDo(gate.Ended(exit,byUs));ShaderFailureSaid(p,gate);
     }
+
+    /// <summary>before the game is built: the preparation runs build\ssbu.exe, with no window that could be asked to close, and an update
+    /// that began beside it stopped at that ("The game is still open"). No failure: it goes on after the build</summary>
+    async Task EndShaders()
+    {
+        if(_shaderCancel is not { } run||_project is not { } p)return;
+        Updater.Log(p.Root,"the preparation of the shaders ended for a build (it goes on after it)");
+        await run.CancelAsync();
+        for(int i=0;i<200&&_shaderCancel==run;i++)await Task.Delay(50);   // (until its processes are gone; one that hangs in the driver may never be)
+    }
+    /// <summary>the other way round: no preparation begins beside a build (GateDo waits for its end; by hand it is said)</summary>
+    bool SaidBusy()
+    {
+        if(!Surface.IsInstalling&&!Surface.OperationRunning&&!Surface.ModsRunning)return false;
+        Surface.Alert("Not done yet","Wait until this is done, then try again.");return true;
+    }
+    /// <summary>a plugin tool's command that may link the game</summary>
+    static bool BuildsGame(string script,string command)=>script=="os_mods.py"&&command is "build" or "refresh";
 
     void ShaderFailureSaid(Project p,ShaderGate gate)
     {
@@ -179,7 +197,7 @@ public sealed partial class MainWindow
     }
     async Task RebuildShaders()
     {
-        if(_shaderCancel!=null||Surface.GameRunning||_closed)return;
+        if(_shaderCancel!=null||Surface.GameRunning||_closed||SaidBusy())return;
         await EndStoring();
         var failed=await Task.Run(()=>OpenSmash.Launcher.ShaderCache.Clear(RequireProject().Root));
         if(_closed)return;

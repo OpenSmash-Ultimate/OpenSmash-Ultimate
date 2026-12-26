@@ -16,7 +16,7 @@ public sealed partial class MainWindow
 {
     async Task RunUpdateStep(Command command,string log,CancellationToken stop=default,Action<string>? said=null)
     {
-        await EndStoring();   // (MainWindow.UpdateBuild.cs)
+        await EndShaders();await EndStoring();   // (MainWindow.ShaderGate.cs, MainWindow.UpdateBuild.cs)
         var lines=new List<string>();int exit;string step="";
         // (Linux: the rebuild may ask about the container, ContainerPrompt.cs)
         bool asks=RequireProject().Platform==DesktopPlatform.Linux;
