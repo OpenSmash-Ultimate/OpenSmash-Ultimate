@@ -26,13 +26,21 @@
  *
  * Host state left out (M2 watches what that costs): GPU objects (caches follow the guest memory
  * through write-watch), audio queues, open files, nvmap handles, IPC sessions, the clock. */
-#if defined(_WIN32) || defined(__linux__)   /* (x86-64 only: macOS' arm64 program has the stand-ins) */
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#ifdef __APPLE__
+#define VirtualQuery rt_vquery   /* (4 KiB commit state; watched pages read-write, as on Windows) */
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+#define RB_X86 1
 #include <emmintrin.h>
+#else
+#define RB_X86 0   /* (arm64: the page hashes in plain C, plain copies) */
+#endif
 
 #include "host.h"
 #include "gpu.h"
@@ -141,12 +149,20 @@ static void run_on_scratch(const CONTEXT *like, u8 *scratch, void (*fn)(void *),
     static __declspec(thread) CONTEXT c;   /* (not on the stack being left) */
     c = *like;
     u64 top = ((u64)(uintptr_t)(scratch + SCRATCH)) & ~15ull;
+#if defined(__aarch64__)
+    /* (arm64: sp 16-aligned, the argument in x0, no return address: the end of the frame chain) */
+    c.Sp = top - 0x40;
+    c.Pc = (u64)(uintptr_t)fn;
+    c.X[0] = (u64)(uintptr_t)arg;
+    c.Lr = 0; c.Fp = 0;
+#else
     c.Rsp = top - 0x38;
     c.Rip = (u64)(uintptr_t)fn;
 #ifdef _WIN32
     c.Rcx = (u64)(uintptr_t)arg;
 #else
     c.Rdi = (u64)(uintptr_t)arg;   /* (System V: the first argument) */
+#endif
 #endif
     c.ContextFlags = CONTEXT_FULL;
     RtlRestoreContext(&c, NULL);
@@ -320,14 +336,14 @@ static int kind_of(u64 g) {
 static int id_cmp(const void *a, const void *b) { u32 x = *(const u32 *)a, y = *(const u32 *)b; return (x > y) - (x < y); }
 
 static Chunk *chunk_of(const u8 *p, int make) {
-    u64 id = (u64)(uintptr_t)p >> CH_SHIFT;
+    u64 id = H2G(p) >> CH_SHIFT;   /* (chunk ids are guest addresses; c->base is the host pointer) */
     if (id >= CH_COUNT) return NULL;
     if (!chunk_map) chunk_map = calloc(CH_COUNT, sizeof *chunk_map);
     Chunk *c = chunk_map[id];
     if (c || !make) return c;
     c = calloc(1, sizeof *c);
     if (!c) return NULL;
-    c->base = (u8 *)(uintptr_t)(id << CH_SHIFT);
+    c->base = (u8 *)G2H(id << CH_SHIFT);
     c->kind = kind_of(id << CH_SHIFT);
     c->copy = VirtualAlloc(NULL, 1ull << CH_SHIFT, MEM_RESERVE | MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
     if (!c->copy) { free(c); return NULL; }
@@ -389,8 +405,8 @@ static PVOID sm_veh;
 static volatile LONG64 sm_faults, sm_opened, sm_sys_opened;
 static long long sm_fights, sm_cold_pages;
 static double sm_on_ms, sm_off_ms;
-static u64 sm_ap(const void *p) { return ((u64)(uintptr_t)p - ALIAS_BASE) >> 12; }
-static int sm_alias(const void *p) { u64 a = (u64)(uintptr_t)p; return a >= ALIAS_BASE && a < ALIAS_BASE + ALIAS_SIZE; }
+static u64 sm_ap(const void *p) { return (H2G(p) - ALIAS_BASE) >> 12; }   /* (p: a host pointer) */
+static int sm_alias(const void *p) { u64 a = H2G(p); return a >= ALIAS_BASE && a < ALIAS_BASE + ALIAS_SIZE; }
 static int sm_bit(const u64 *m, u64 i) { return (int)(m[i >> 6] >> (i & 63) & 1); }
 static int sm_is_cold(const void *p) { return sm_cold && sm_alias(p) && sm_bit(sm_cold, sm_ap(p)); }
 /* VirtualProtect of a run of pages that may cross the alias area's reservations (one call can't: it fails whole,
@@ -424,7 +440,7 @@ static int sm_ap_lazy(const u8 *p) { return sm_unc && sm_alias(p) && (sm_unc[sm_
 /* (sm_lock held) Alias page a: its shadow copy committed, and memory's bytes in it if it was lazy. */
 static void lazy_fill_locked(u64 a) {
     if (!sm_lazy || !sm_bit(sm_unc, a)) return;
-    u8 *p = (u8 *)(uintptr_t)(ALIAS_BASE + (a << 12));
+    u8 *p = (u8 *)G2H(ALIAS_BASE + (a << 12));
     Chunk *c = chunk_of(p, 0);
     if (!c) return;
     u8 *sh = c->copy + (p - c->base);
@@ -466,7 +482,7 @@ static u64 sm_open_locked(u64 i, u64 e) {
         if (!sm_bit(sm_cold, i)) { i++; continue; }
         u64 j = i;
         while (j < e && sm_bit(sm_cold, j)) { lazy_fill_locked(j); sm_cold[j >> 6] &= ~(1ull << (j & 63)); sm_hot[j >> 6] |= 1ull << (j & 63); j++; }
-        sm_protect((void *)(uintptr_t)(ALIAS_BASE + (i << 12)), (j - i) << 12, PAGE_READWRITE);
+        sm_protect(G2H(ALIAS_BASE + (i << 12)), (j - i) << 12, PAGE_READWRITE);
         n += j - i;
         i = j;
     }
@@ -481,7 +497,7 @@ static LONG WINAPI sm_fault(EXCEPTION_POINTERS *e) {
     u64 i = sm_ap(a), g = i & ~(u64)(sm_group - 1);
     AcquireSRWLockExclusive(&sm_lock);
     int ours = sm_bit(sm_cold, i);
-    if (ours) { al_cpu_wrote((u64)(uintptr_t)a, 1); sm_opened += sm_open_locked(g, g + sm_group); sm_faults++; }
+    if (ours) { al_cpu_wrote(H2G(a), 1); sm_opened += sm_open_locked(g, g + sm_group); sm_faults++; }
     ReleaseSRWLockExclusive(&sm_lock);
     if (ours) return EXCEPTION_CONTINUE_EXECUTION;
     /* (another thread opened it meanwhile: writable now, the write goes again) */
@@ -493,7 +509,7 @@ static LONG WINAPI sm_fault(EXCEPTION_POINTERS *e) {
  * fault into sm_fault, so its pages are opened first. */
 void rb_guest_writing(void *p, u64 n) {
     if ((!sm_on && !lazy_pages) || !n) return;
-    u64 lo = (u64)(uintptr_t)p, hi = lo + n;
+    u64 lo = H2G(p), hi = lo + n;
     if (hi <= ALIAS_BASE || lo >= ALIAS_BASE + ALIAS_SIZE) return;
     if (lo < ALIAS_BASE) lo = ALIAS_BASE;
     if (hi > ALIAS_BASE + ALIAS_SIZE) hi = ALIAS_BASE + ALIAS_SIZE;
@@ -601,6 +617,7 @@ static int sm_hash_want = -1;
 static long long sm_hash_used, sm_hash_cmp;   /* (steady pages listed with a valid hash / without) */
 static void sm_hash_forget(u64 a) { if (sm_hv) sm_hv[a] = 0; }
 static void sm_hash_forget_all(void) { if (sm_hv && !++sm_hepoch) { memset(sm_hv, 0, SM_PAGES); sm_hepoch = 1; } }
+#if RB_X86
 static __m128i mul64x32(__m128i x, __m128i prime) {   /* (each 64-bit lane times a 32-bit prime, mod 2^64) */
     return _mm_add_epi64(_mm_mul_epu32(x, prime), _mm_slli_epi64(_mm_mul_epu32(_mm_srli_epi64(x, 32), prime), 32));
 }
@@ -632,6 +649,24 @@ static u64 sm_page_hash(const u8 *p) {   /* (xxh3's accumulate and scramble over
     h ^= h >> 29; h *= 0xbf58476d1ce4e5b9ull; h ^= h >> 32;
     return h;
 }
+#else
+/* (not x86: xxh64's rounds over a page - another hash, which is all a hash kept in this process needs) */
+static u64 rb_rotl(u64 x, int r) { return x << r | x >> (64 - r); }
+static u64 page_hash_c(const u8 *p) {
+    const u64 p1 = 0x9e3779b185ebca87ull, p2 = 0xc2b2ae3d27d4eb4full;
+    u64 a = p1 + p2, b = p2, c = 0, d = 0 - p1;
+    for (int i = 0; i < 0x1000; i += 32) {
+        u64 w[4];
+        memcpy(w, p + i, 32);
+        a = rb_rotl(a + w[0] * p2, 31) * p1; b = rb_rotl(b + w[1] * p2, 31) * p1;
+        c = rb_rotl(c + w[2] * p2, 31) * p1; d = rb_rotl(d + w[3] * p2, 31) * p1;
+    }
+    u64 h = rb_rotl(a, 1) + rb_rotl(b, 7) + rb_rotl(c, 12) + rb_rotl(d, 18);
+    h ^= h >> 33; h *= p2; h ^= h >> 29; h *= 0x165667b19e3779f9ull; h ^= h >> 32;
+    return h;
+}
+static u64 sm_page_hash(const u8 *p) { return page_hash_c(p); }
+#endif
 /* (merged: hx, hdir are SSBU_RB_PHASH's - ph_job, below; hpage is SSBU_RB_SM_HASH's - sm_hash, above. A job has one of
  * them at most: SSBU_RB_PHASH on means SSBU_RB_SM_HASH is not used) */
 typedef struct CopyJob { u8 *d1; const u8 *s1; u8 *d2; const u8 *s2; u32 slot; u8 *same; int cmp_only; u32 hx; u8 hdir; u64 hpage; } CopyJob;   /* same: compared first (the state map's steady pages): 1 written there if d2 already was s2 */
@@ -667,7 +702,6 @@ void watch_rb_dirty_scan(u64 lo, u64 hi, u64 *bits, void **pages);
  * are not read again at once, and a plain copy first reads every destination line into the cache (and pushes the
  * game's own data out of it). The bytes written are the same. Off unless SSBU_RB_LOADNT=1 (round 4, 17/11: alternated six-stage runs
  * gave the load's memory part 4.06 against 4.24 ms and no gain on the tick, 38.0 against 37.5 ms: not kept on). */
-#include <emmintrin.h>
 static int jobs_nt;   /* (set around a load's memory_load) */
 static int loadnt_on(void) {
     static int on = -1;
@@ -688,8 +722,10 @@ static int loadnt_on(void) {
  * Two different pages have the same hash once in 2^64: some 10^9 comparisons in a long session.
  * Needs AES instructions (every x86-64 processor since 2011; without them: off). SSBU_RB_CHECKLOAD=1 checks it: every
  * present page against the shadow after each save and load. */
+#if RB_X86
 #include <wmmintrin.h>
 #include <smmintrin.h>
+#endif
 #ifdef _WIN32
 #include <intrin.h>
 #endif
@@ -698,6 +734,7 @@ static u64 *ph_hash; static u32 *ph_tag; static u8 *ph_ok;   /* by alias page; p
 static u32 ph_seq = 2;   /* the sync under way (a hash confirmed by sync n is good at sync n + 1 only) */
 static LONG64 ph_n[4];   /* pages found equal by hash, found different by hash, compared byte for byte (no hash yet), hashes set
                            * (LONG64, as InterlockedAdd64 takes: Linux's is long, not long long - 0.6.1, new compilers' error) */
+#if RB_X86
 __attribute__((target("aes,sse4.1"))) static u64 page_hash(const u8 *p) {
     const __m128i k = _mm_set_epi64x((long long)0x9e3779b97f4a7c15ull, (long long)0xbf58476d1ce4e5b9ull);
     __m128i a = _mm_set_epi64x(0x243f6a8885a308d3ll, 0x13198a2e03707344ll), b = _mm_set_epi64x((long long)0xa4093822299f31d0ull, 0x082efa98ec4e6c89ll);
@@ -712,13 +749,20 @@ __attribute__((target("aes,sse4.1"))) static u64 page_hash(const u8 *p) {
     a = _mm_aesenc_si128(_mm_xor_si128(a, c), k); a = _mm_aesenc_si128(a, k); a = _mm_aesenc_si128(a, k); a = _mm_aesenc_si128(a, k);
     return (u64)_mm_cvtsi128_si64(a) ^ (u64)_mm_extract_epi64(a, 1);
 }
+#else
+static u64 page_hash(const u8 *p) { return page_hash_c(p); }
+#endif
 static int ph_init(void) {
     if (ph_on < 0) {
         const char *e = getenv("SSBU_RB_PHASH");
+        int want = !e || !*e ? 2 : *e == '1' || *e == '2' ? *e - '0' : 0;   /* (2 by default since v0.5.0, round 7; 0: off) */
+#if RB_X86
         int info[4];
         __cpuid(info, 1);
-        int want = !e || !*e ? 2 : *e == '1' || *e == '2' ? *e - '0' : 0;   /* (2 by default since v0.5.0, round 7; 0: off) */
         ph_on = (info[2] >> 25 & 1) && (info[2] >> 19 & 1) ? want : 0;   /* (AES, SSE4.1) */
+#else
+        ph_on = want;
+#endif
         if (ph_on) {
             ph_hash = VirtualAlloc(NULL, (ALIAS_SIZE >> 12) * sizeof *ph_hash, MEM_RESERVE, PAGE_READWRITE);
             ph_tag = VirtualAlloc(NULL, (ALIAS_SIZE >> 12) * sizeof *ph_tag, MEM_RESERVE, PAGE_READWRITE);
@@ -747,13 +791,17 @@ static u64 *sm_gpu;   /* (below: a bit per alias page, in an nvmap allocation) *
 static int ph_gpu_ok(u64 a) { return ph_on > 0 && (ph_on == 2 || !(sm_gpu && sm_bit(sm_gpu, a))); }
 /* (a page's shadow written outside the steady pages' jobs: its hash no longer counts) */
 static void ph_forget(const u8 *p) {
-    if (ph_on > 0 && (u64)(uintptr_t)p >= ALIAS_BASE && (u64)(uintptr_t)p < ALIAS_BASE + ALIAS_SIZE) {
-        u64 a = ((u64)(uintptr_t)p - ALIAS_BASE) >> 12;
+    if (ph_on > 0 && sm_alias(p)) {
+        u64 a = sm_ap(p);
         if (ph_ok[a >> (CH_SHIFT - 12)]) ph_tag[a] = 0;
     }
 }
 static void ph_forget_all(void) { ph_seq += 2; }
 static void page_copy(u8 *d, const u8 *s) {
+#if !RB_X86
+    memcpy(d, s, 0x1000);
+    return;
+#else
     if (!jobs_nt || ((uintptr_t)d & 15)) { memcpy(d, s, 0x1000); return; }
     for (int i = 0; i < 0x1000; i += 64) {
         __m128i a = _mm_loadu_si128((const __m128i *)(s + i)), b = _mm_loadu_si128((const __m128i *)(s + i + 16));
@@ -761,6 +809,7 @@ static void page_copy(u8 *d, const u8 *s) {
         _mm_stream_si128((__m128i *)(d + i), a); _mm_stream_si128((__m128i *)(d + i + 16), b);
         _mm_stream_si128((__m128i *)(d + i + 32), c); _mm_stream_si128((__m128i *)(d + i + 48), e);
     }
+#endif
 }
 static void jobs_work(void) {
     if (nscan) {
@@ -807,7 +856,9 @@ static void jobs_work(void) {
             } else if (q->same) { *q->same = !memcmp(q->d2, q->s2, 0x1000); if (*q->same || q->cmp_only) continue; }
             if (q->d2) page_copy(q->d2, q->s2);
         }
+#if RB_X86
         if (jobs_nt) _mm_sfence();
+#endif
     }
 }
 static DWORD WINAPI jobs_worker(void *p) {
@@ -866,7 +917,7 @@ static void undo_apply(const Undo *u, int part) {
         if (!c) continue;
         u32 k = (u32)((p - c->base) >> 12);
         if (u->how[i] == U_ABSENT) {
-            gpu_memory_unmapping((u64)(uintptr_t)p, 0x1000);
+            gpu_memory_unmapping(H2G(p), 0x1000);
             if (kernel_rb_keep_page(p)) ld_ev_note(2, p);   /* (SSBU_RB_DCDEFER: kept committed, its protection as it is) */
             else { ld_ev_note(0, p); VirtualFree(p, 0x1000, MEM_DECOMMIT); sm_gone(p); }
             set_present(c, k, 0);
@@ -929,7 +980,7 @@ static void settle_page(u8 *p, int now, int to_shadow) {
             if (!now) { ld_ev_note(1, p); VirtualAlloc(p, 0x1000, MEM_COMMIT, PAGE_READWRITE); sm_present(p); }
             memcpy(p, shadow_page(c, p), 0x1000);
         } else if (now) {
-            gpu_memory_unmapping((u64)(uintptr_t)p, 0x1000);
+            gpu_memory_unmapping(H2G(p), 0x1000);
             if (kernel_rb_keep_page(p)) ld_ev_note(2, p);   /* (SSBU_RB_DCDEFER: kept committed, its protection as it is) */
             else { ld_ev_note(0, p); VirtualFree(p, 0x1000, MEM_DECOMMIT); sm_gone(p); }
         } else return;
@@ -978,7 +1029,7 @@ static void settle_all(int to_shadow) {
         Chunk *c = chunk_map[chunk_ids[i]];
         for (u32 k = 0; k < CH_PAGES; k++) {
             if (!is_present(c, k)) continue;
-            if (!in_guest((u64)(uintptr_t)(c->base + ((u64)k << 12)), guest, ng)) settle_page(c->base + ((u64)k << 12), 0, to_shadow);
+            if (!in_guest(H2G(c->base + ((u64)k << 12)), guest, ng)) settle_page(c->base + ((u64)k << 12), 0, to_shadow);
         }
     }
     for (u32 g = 0; g < ng; g++) settle_range(G2H(guest[g][0]), G2H(guest[g][0] + guest[g][1]), to_shadow);
@@ -1005,7 +1056,7 @@ static void present_runs(void) {
 static void watches_reset(void) {
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
-        if (c->kind == K_ALIAS) { shadow_seen = watch_rb_take((u64)c->base, (u64)c->base + (1ull << CH_SHIFT)); continue; }
+        if (c->kind == K_ALIAS) { shadow_seen = watch_rb_take(H2G(c->base), H2G(c->base) + (1ull << CH_SHIFT)); continue; }
         if (c->kind != K_WATCHED) continue;
         MEMORY_BASIC_INFORMATION m;
         for (u8 *p = c->base, *end = c->base + (1ull << CH_SHIFT); p < end && VirtualQuery(p, &m, sizeof m);) {
@@ -1061,7 +1112,7 @@ static void sm_cool_check(u64 lo, u64 hi, u64 save_clock) {   /* (alias pages [l
     u64 glo = ALIAS_BASE + (lo << 12), ghi = ALIAS_BASE + (hi << 12);
     watch_rb_take(glo, ghi);
     for (u64 p = watch_rb_next(glo, ghi, save_clock); p < ghi; p = watch_rb_next(p + 0x1000, ghi, save_clock)) {
-        u64 k = sm_ap((void *)(uintptr_t)p);
+        u64 k = sm_ap(G2H(p));
         AcquireSRWLockExclusive(&sm_lock);
         if (sm_bit(sm_cold, k)) { sm_open_locked(k, k + 1); sm_cool_back++; }
         ReleaseSRWLockExclusive(&sm_lock);
@@ -1289,7 +1340,7 @@ static void gpu_set_refresh(int to_shadow) {
             for (; leave; leave &= leave - 1) {
                 unsigned long z;
                 _BitScanForward64(&z, leave);
-                u8 *p = (u8 *)(uintptr_t)(ALIAS_BASE + (((w << 6) + z) << 12));
+                u8 *p = (u8 *)G2H(ALIAS_BASE + (((w << 6) + z) << 12));
                 Chunk *c = chunk_of(p, 0);
                 if (!c || !is_present(c, (u32)((p - c->base) >> 12))) continue;
                 undo_push(c, (u32)((p - c->base) >> 12), p, U_CONTENT);
@@ -1641,7 +1692,7 @@ static void sync(int to_shadow) {
     if (nch > RB_CHANGES || (sig != kmap_sig && !nch)) { settle_all(to_shadow); mstat.whole = 1; }
     else {
         for (LONG i = 0; i < nch; i++) {
-            u8 *lo = (u8 *)(uintptr_t)(rb_mem_changed[i][0] & ~0xFFFull), *hi = (u8 *)(uintptr_t)((rb_mem_changed[i][0] + rb_mem_changed[i][1] + 0xFFF) & ~0xFFFull);
+            u8 *lo = (u8 *)G2H(rb_mem_changed[i][0] & ~0xFFFull), *hi = (u8 *)G2H((rb_mem_changed[i][0] + rb_mem_changed[i][1] + 0xFFF) & ~0xFFFull);
             settle_range(lo, hi, to_shadow);
         }
         kmap_sig = to_shadow ? sig : kmap_sig;
@@ -1704,10 +1755,10 @@ static void sync(int to_shadow) {
                     jobs[njobs - 1].same = &sm_same[b + k];
                     if (ph_gpu_ok(b + k)) ph_job(b + k, to_shadow);
                 }
-            for (u64 p = sm_cmp > 0 ? (u64)end : watch_rb_next((u64)c->base, (u64)end, shadow_seen); p < (u64)end; p = watch_rb_next(p + 0x1000, (u64)end, shadow_seen)) {
-                u64 a = sm_ap((void *)(uintptr_t)p);
+            for (u64 p = sm_cmp > 0 ? H2G(end) : watch_rb_next(H2G(c->base), H2G(end), shadow_seen); p < H2G(end); p = watch_rb_next(p + 0x1000, H2G(end), shadow_seen)) {
+                u64 a = sm_ap(G2H(p));
                 if (sm_bit(sm_steady, a) || (sm_skip && sm_bit(sm_skip, a))) continue;
-                if (to_shadow) { sm_wr[a >> 6] |= 1ull << (a & 63); COPY_PAGE((u8 *)p); }
+                if (to_shadow) { sm_wr[a >> 6] |= 1ull << (a & 63); COPY_PAGE((u8 *)G2H(p)); }
                 else sm_dirty[a >> 6] |= 1ull << (a & 63);   /* (stamped by the renderer's questions: their bits reset) */
             }
             if (!to_shadow)   /* (a load: the pages its questions found, and those stamped) */
@@ -1722,8 +1773,8 @@ static void sync(int to_shadow) {
                 }
             mstat.t[2] += now_ms() - t;
         } else if (c->kind == K_ALIAS) {
-            for (u64 p = watch_rb_next((u64)c->base, (u64)end, shadow_seen); p < (u64)end; p = watch_rb_next(p + 0x1000, (u64)end, shadow_seen))
-                COPY_PAGE((u8 *)p);
+            for (u64 p = watch_rb_next(H2G(c->base), H2G(end), shadow_seen); p < H2G(end); p = watch_rb_next(p + 0x1000, H2G(end), shadow_seen))
+                COPY_PAGE((u8 *)G2H(p));
             mstat.t[2] += now_ms() - t;
         } else if (c->kind == K_WATCHED) {
             /* (by the runs of present pages: a call may not span two reservations; split where it fails) */
@@ -1787,20 +1838,20 @@ static u64 shadow_mismatches(u64 *first, u64 *layout_bad) {
             if (p >= m_end) { if (!VirtualQuery(p, &m, sizeof m)) break; m_end = (u8 *)m.BaseAddress + m.RegionSize; now = rw_committed(&m); }
             int was = is_present(c, k);
             int there = now || ((sm_on || lazy_pages) && m.State == MEM_COMMIT && m.Protect == PAGE_READONLY && sm_is_cold(p));   /* (a cold page of the state map: there) */
-            if (was != (there && in_guest((u64)(uintptr_t)p, guest, ng))) {
+            if (was != (there && in_guest(H2G(p), guest, ng))) {
                 static u8 *run_end; static u32 told;   /* (diagnostic: the first runs of them, once) */
-                if (told < 24 && p != run_end) { told++; extern int kernel_rb_region_at(u64, u64 *, u64 *); u64 rb_ = 0, rs_ = 0; int st_ = kernel_rb_region_at((u64)(uintptr_t)p, &rb_, &rs_);
-                    fprintf(stderr, "[rb] presence differs at %p: in the layout %d, committed rw %d, protect %#lx, in the guest map %d, cold %d; kernel region: state %d, %#llx + %#llx\n", (void *)p, was, now, (unsigned long)m.Protect, in_guest((u64)(uintptr_t)p, guest, ng), sm_on ? sm_is_cold(p) : -1, st_, (unsigned long long)rb_, (unsigned long long)rs_); }
+                if (told < 24 && p != run_end) { told++; extern int kernel_rb_region_at(u64, u64 *, u64 *); u64 rb_ = 0, rs_ = 0; int st_ = kernel_rb_region_at(H2G(p), &rb_, &rs_);
+                    fprintf(stderr, "[rb] presence differs at %p: in the layout %d, committed rw %d, protect %#lx, in the guest map %d, cold %d; kernel region: state %d, %#llx + %#llx\n", (void *)p, was, now, (unsigned long)m.Protect, in_guest(H2G(p), guest, ng), sm_on ? sm_is_cold(p) : -1, st_, (unsigned long long)rb_, (unsigned long long)rs_); }
                 run_end = p + 0x1000;
                 (*layout_bad)++; continue;
             }
             if (was && is_skip_page(p)) continue;   /* (left out: SSBU_RB_SKIP_GPU) */
             if (was && sm_lazy && sm_alias(p) && sm_bit(sm_lazy, sm_ap(p))) {   /* (read-only since the shadow left it: the same) */
                 if (m.State == MEM_COMMIT && m.Protect == PAGE_READONLY) continue;
-                if (!n) *first = (u64)(uintptr_t)p;   /* (writable: it may have changed, and its copy is gone - a desync) */
+                if (!n) *first = H2G(p);   /* (writable: it may have changed, and its copy is gone - a desync) */
                 n++; continue;
             }
-            if (was && memcmp(p, shadow_page(c, p), 0x1000)) { if (!n) *first = (u64)(uintptr_t)p; n++; }
+            if (was && memcmp(p, shadow_page(c, p), 0x1000)) { if (!n) *first = H2G(p); n++; }
         }
     }
     return n;
@@ -1863,13 +1914,13 @@ static void sm_begin(u64 before) {
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
         if (c->kind != K_ALIAS) continue;
-        u64 b = sm_ap(c->base), end = (u64)(uintptr_t)c->base + (1ull << CH_SHIFT);
+        u64 b = sm_ap(c->base), end = H2G(c->base) + (1ull << CH_SHIFT);
         /* (hot marks from between the fights - shared pages opened by a write or the system - say nothing now: hot is
          * what the write watch found written since the save before. Kept, fight 2 began with 114,000 hot pages, 445 MB
          * the shadow did not share) */
         for (u32 w = 0; w < CH_PAGES / 64; w++) sm_hot[(b >> 6) + w] = 0;
-        for (u64 p = watch_rb_next((u64)(uintptr_t)c->base, end, before); p < end; p = watch_rb_next(p + 0x1000, end, before)) {
-            u64 k = sm_ap((void *)(uintptr_t)p);
+        for (u64 p = watch_rb_next(H2G(c->base), end, before); p < end; p = watch_rb_next(p + 0x1000, end, before)) {
+            u64 k = sm_ap(G2H(p));
             sm_hot[k >> 6] |= 1ull << (k & 63);
         }
         if (skip_gpu == 2 && sm_gpu)   /* (the GPU's memory read-only whole, the semaphores' pages but: a CPU write to it faults - SSBU_RB_SKIP_GPU=2) */
@@ -1904,7 +1955,7 @@ static void sm_begin(u64 before) {
         u64 seen = shadow_seen;
         watch_rb_take(lo, hi);
         for (u64 p = watch_rb_next(lo, hi, seen); p < hi; p = watch_rb_next(p + 0x1000, hi, seen)) {
-            u64 k = sm_ap((void *)(uintptr_t)p);
+            u64 k = sm_ap(G2H(p));
             AcquireSRWLockExclusive(&sm_lock);
             if (sm_bit(sm_cold, k)) { sm_open_locked(k, k + 1); late++; }
             ReleaseSRWLockExclusive(&sm_lock);
@@ -2495,7 +2546,11 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
      * first save (the whole layout), the one that turns the state map on (pages made read-only under the GPU's
      * writes), and with SSBU_RB_SAVE_DRAIN=1. */
     static int drain_first = -1;
+#ifdef __APPLE__
+    if (drain_first < 0) { const char *e = getenv("SSBU_RB_SAVE_DRAIN"); drain_first = !e || *e != '0'; }   /* (Metal's write-backs are not logged: gpu_rb_wrote) */
+#else
     if (drain_first < 0) { const char *e = getenv("SSBU_RB_SAVE_DRAIN"); drain_first = e && *e == '1'; }
+#endif
     int drain_now = drain_first || !gpu_threaded() || !shadow_ok || (sm_wanted_fight && !sm_on && sm_want > 0);
     double tp = now_ms();
     u64 gpu_mark = gpu_queue_mark(), gpu_log = gpu_rb_written_count();   /* (nothing more is queued: every guest thread is held) */
@@ -2881,7 +2936,7 @@ void rb_ref_compare(Cpu *c, long long round) {
     pt_lo = pt_hi = NULL;
     for (u32 i = 0; i < nref; i++) {
         if (!ref[i]) continue;
-        const char *a = area((u64)(uintptr_t)regions[i].at);
+        const char *a = area(H2G(regions[i].at));
         int k = 0;
         while (k < 5 && strcmp(areas[k], a)) k++;
         for (u64 off = 0; off < regions[i].size; off += 0x1000) {
@@ -2900,11 +2955,11 @@ void rb_ref_compare(Cpu *c, long long round) {
             bytes[k] += nb;
             if (diff[k]++ < 4) {
                 size_t used = strlen(first[k]);
-                snprintf(first[k] + used, sizeof first[k] - used, "%s%#llx", used ? " " : "", (unsigned long long)(uintptr_t)now);
+                snprintf(first[k] + used, sizeof first[k] - used, "%s%#llx", used ? " " : "", (unsigned long long)H2G(now));
             }
             if (f) {
                 u32 q = at & ~7u;
-                fprintf(f, "%#llx %-24s %4u bytes differ, first at +%#05x: was %016llx now %016llx\n", (unsigned long long)(uintptr_t)now, a, nb, at,
+                fprintf(f, "%#llx %-24s %4u bytes differ, first at +%#05x: was %016llx now %016llx\n", (unsigned long long)H2G(now), a, nb, at,
                         *(const unsigned long long *)(was_p + q), *(const unsigned long long *)(now + q));
             }
         }

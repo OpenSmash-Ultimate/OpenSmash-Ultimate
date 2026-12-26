@@ -617,21 +617,32 @@ int kernel_rb_online;
  * Windows yes; Linux only with SSBU_RB_LINUX=1 (0.6.1), as up to 0.5.9. 0.6.0 turned it on there with the Online setting
  * (PR #737), and the first rollback of a Linux player's first online fight crashed - a guest thread in thread_on_scratch's
  * wait, hle_rb_state.c (CRASH_060_START_1412.md). SSBU_RB=1 turns it on anywhere, as before. The settings menu's Online >
- * Rollback netcode says so (gpu_menu.c). macOS: no (its program has the rollback stand-ins). */
+ * Rollback netcode says so (gpu_menu.c). macOS: only with SSBU_RB_MAC=1 (experimental), which SSBU_RB=1 needs there too. */
+static int rb_mac_allowed(void) {
+#ifdef __APPLE__
+    const char *m = getenv("SSBU_RB_MAC");
+    return m && *m && *m != '0';
+#else
+    return 1;
+#endif
+}
 int kernel_rb_auto_allowed(void) {
 #if defined(_WIN32)
     return 1;
 #elif defined(__linux__)
     const char *l = getenv("SSBU_RB_LINUX");
     return l && *l && *l != '0';
+#elif defined(__APPLE__)
+    return rb_mac_allowed();
 #else
     return 0;
 #endif
 }
 int kernel_rb_switch(void) {
+    if (!rb_mac_allowed()) return 0;   /* (macOS: every way in needs SSBU_RB_MAC=1) */
     const char *v = getenv("SSBU_RB");
     if (v && *v && *v != '0') return 1;
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
     if (!kernel_rb_auto_allowed()) return 0;   /* (Linux without SSBU_RB_LINUX=1: the game's own netcode, as in 0.5.9) */
     /* (Linux too: the launcher/Online setting and --online's rollback-by-default need the savestates and
      * the write watch, as run-ahead does) */
@@ -639,7 +650,7 @@ int kernel_rb_switch(void) {
     v = getenv("SSBU_RUNAHEAD");   /* (run-ahead needs the savestates) */
     return v && atoi(v) > 0;
 #else
-    return 0;   /* (macOS' arm64 program has the rollback stand-ins: hle_rb_core.c) */
+    return 0;
 #endif
 }
 

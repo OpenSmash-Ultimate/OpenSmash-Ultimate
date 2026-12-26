@@ -1777,17 +1777,31 @@ static u64 watch_clock;   /* stamps given so far */
  * bits as they are read (under the shim's lock: a write is either reported now or news next time).
  * (Through the kernel, which shares the system's bits with the rollback ring when that is on:
  * kernel_watch.h.) */
+/* (rollback, SSBU_RB: hle_rb_state.c's savestates ask too, from the game's main thread: one at a time then -
+ * watch_rb_take and the others below. Off, no lock, as before) */
+extern int rb_on;
+static SRWLOCK watch_lock = SRWLOCK_INIT;
+double watch_prof_ms[2][2]; long long watch_prof_n[2][3]; static int watch_who;   /* [0] the renderer's questions, [1] the savestates' (hle_rb_core.c's profile) */
+static void watch_take_locked(u64 lo, u64 hi);
 static void watch_take(u64 lo, u64 hi) {
+    if (!rb_on) { watch_take_locked(lo, hi); return; }
+    AcquireSRWLockExclusive(&watch_lock);
+    watch_take_locked(lo, hi);
+    ReleaseSRWLockExclusive(&watch_lock);
+}
+static void watch_take_locked(u64 lo, u64 hi) {
     static void *pages[65536];   /* (256 MB: the largest range asked about, in one call) */
     void *first;
     ULONG_PTR count = 1;
     ULONG granularity;
     /* (asking is cheap, resetting is not - it protects the host pages again, even where nothing
      * was written: so ask first) */
+    if (rb_on) watch_prof_n[watch_who][0]++;
     if (kernel_write_watch(WATCH_RENDERER, 0, G2H(lo), hi - lo, &first, &count, &granularity) != 0 || !count) return;
     for (u64 at = H2G(first); at < hi;) {
         count = 65536;
         if (kernel_write_watch(WATCH_RENDERER, WRITE_WATCH_FLAG_RESET, G2H(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
+        if (rb_on) { watch_prof_n[watch_who][1]++; watch_prof_n[watch_who][2] += count; }
         u64 stamp = ++watch_clock;
         for (ULONG_PTR k = 0; k < count; k++) {
             u64 p = (H2G(pages[k]) - ALIAS_BASE) >> 12;
@@ -1812,6 +1826,71 @@ static u64 watch_next(u64 p, u64 hi, u64 seen) {
     }
     return hi;
 }
+
+/* (rollback, SSBU_RB: hle_rb_state.c) The savestates' questions about the alias area, through the same stamps so
+ * the renderer's news stays its own; guest addresses, as gpu_watch.c's on Windows and Linux. */
+u64 watch_rb_take(u64 lo, u64 hi) {
+    AcquireSRWLockExclusive(&watch_lock);
+    watch_who = 1;
+    watch_take_locked(lo, hi);
+    watch_who = 0;
+    u64 now = watch_clock;
+    ReleaseSRWLockExclusive(&watch_lock);
+    return now;
+}
+u64 watch_rb_next(u64 p, u64 hi, u64 seen) { return watch_next(p, hi, seen); }
+u64 watch_rb_begin(void) { AcquireSRWLockExclusive(&watch_lock); return ++watch_clock; }
+void watch_rb_end(void) { ReleaseSRWLockExclusive(&watch_lock); }
+/* The pages of [lo, hi) written since their bits were last reset, asked without resetting them: a bit each in
+ * `bits`, a bit per page of the alias area (atomic ORs: ranges asked on several threads may share a word). */
+static void watch_dirty_into(u64 lo, u64 hi, u64 *bits, void **pages) {
+    for (u64 at = lo; at < hi;) {
+        ULONG_PTR count = 65536;
+        ULONG granularity;
+        if (kernel_write_watch(WATCH_RENDERER, 0, G2H(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
+        for (ULONG_PTR k = 0; k < count; k++) {
+            u64 p = (H2G(pages[k]) - ALIAS_BASE) >> 12;
+            __atomic_fetch_or(&bits[p >> 6], 1ull << (p & 63), __ATOMIC_RELAXED);
+        }
+        if (count < 65536) return;
+        at = H2G(pages[count - 1]) + 0x1000;
+    }
+}
+void watch_rb_dirty(u64 lo, u64 hi, u64 *bits) {
+    static void *pages[65536];
+    AcquireSRWLockExclusive(&watch_lock);
+    watch_prof_n[1][0]++;
+    watch_dirty_into(lo, hi, bits, pages);
+    ReleaseSRWLockExclusive(&watch_lock);
+}
+/* (watch_rb_begin .. watch_rb_end held by the caller; `pages`: the calling thread's room for 65536) */
+void watch_rb_dirty_scan(u64 lo, u64 hi, u64 *bits, void **pages) { watch_dirty_into(lo, hi, bits, pages); }
+void watch_rb_prepare(u64 lo, u64 hi) {
+    for (u64 p = (lo - ALIAS_BASE) >> 12; p < (hi - ALIAS_BASE + 0xFFF) >> 12; p = (p / WATCH_CHUNK + 1) * WATCH_CHUNK) {
+        WatchChunk **c = &watch_chunks[p / WATCH_CHUNK];
+        if (!*c) *c = calloc(1, sizeof **c);
+    }
+}
+void watch_rb_scan(u64 lo, u64 hi, u64 stamp, void **pages) {
+    void *first;
+    ULONG_PTR count = 1;
+    ULONG granularity;
+    if (kernel_write_watch(WATCH_RENDERER, 0, G2H(lo), hi - lo, &first, &count, &granularity) != 0 || !count) return;
+    for (u64 at = H2G(first); at < hi;) {
+        count = 65536;
+        if (kernel_write_watch(WATCH_RENDERER, WRITE_WATCH_FLAG_RESET, G2H(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
+        for (ULONG_PTR k = 0; k < count; k++) {
+            u64 p = (H2G(pages[k]) - ALIAS_BASE) >> 12;
+            WatchChunk **c = &watch_chunks[p / WATCH_CHUNK];
+            if (!*c && !(*c = calloc(1, sizeof **c))) continue;
+            (*c)->page[p % WATCH_CHUNK] = (*c)->newest = stamp;
+        }
+        if (count < 65536) return;
+        at = H2G(pages[count - 1]) + 0x1000;
+    }
+}
+/* (hle_rb_core.c: online, this game's long waits keep telling the others it is there; Metal has none to call it from) */
+void (*gfx_wait_hook)(void);
 
 /* Has guest memory [g, g + size) (watched) been written since *seen? (*seen moves on to now.) Ask
  * before reading the memory, so that a write meanwhile is news next time. */

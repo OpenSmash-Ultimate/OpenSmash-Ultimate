@@ -433,3 +433,7 @@ int rt_window_ask_text(const char *prompt, const char *initial, char *text, size
     if (ok) snprintf(text, cap, "%s", answer.UTF8String ? answer.UTF8String : "");
     return ok;
 }
+
+/* (gpu_window.h; hle_rb_core.c's net waits) Not shown: SDL's window title is the main thread's, and the
+ * caller is the game's (it could wait on a main thread busy with the frame). */
+void gfx_set_status(const char *text) { (void)text; }

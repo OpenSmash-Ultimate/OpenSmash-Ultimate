@@ -320,6 +320,8 @@ const char *rt_ww_mode(void);
  * any of it - first thing in main. 1 when done (or already), 0 (and the reason on stderr) if
  * the system holds some of it. */
 int rt_guest_window(void);
+/* VirtualQuery with the guest's 4 KiB commit state, watched pages read-write (rollback's view). */
+SIZE_T rt_vquery(LPCVOID address, MEMORY_BASIC_INFORMATION *info, SIZE_T length);
 #endif
 typedef struct SYSTEM_INFO {
     WORD wProcessorArchitecture, wReserved;
@@ -455,6 +457,19 @@ int rt_thread_frames(unsigned thread_id, void **frames, int max, uint64_t *pc, u
 const char *rt_exe_path(void);
 #endif
 /* ---- context, the TEB, and exceptions -------------------------------------------------------- */
+#if defined(__aarch64__)
+/* arm64: what RtlCaptureContext saves and RtlRestoreContext resumes (not Windows' ARM64 layout).
+ * Rsp and Rip alias Sp and Pc for the rollback's portable code. */
+typedef struct CONTEXT {
+    DWORD ContextFlags;                                          /* 0x00 */
+    DWORD Fpcr, Fpsr, Pad;                                       /* 0x04-0x0C */
+    ULONGLONG X[29];                                             /* 0x10: x0-x28 */
+    ULONGLONG Fp, Lr;                                            /* 0xF8, 0x100 */
+    union { ULONGLONG Sp, Rsp; };                                /* 0x108 */
+    union { ULONGLONG Pc, Rip; };                                /* 0x110 */
+    ULONGLONG D[8];                                              /* 0x118: d8-d15 */
+} CONTEXT, *PCONTEXT;
+#else
 /* The x64 CONTEXT the rollback (hle_rb_state.c) and the host's fault report use: the general-
  * purpose registers, the instruction pointer, the control registers and the floating-point control
  * word, with the segments. Only the fields the runtime touches, not the whole 0x480-byte Windows
@@ -472,6 +487,7 @@ typedef struct CONTEXT {
     ULONGLONG R8, R9, R10, R11, R12, R13, R14, R15;              /* 0xB8-0xF0 */
     ULONGLONG Rip;                                               /* 0xF8 */
 } CONTEXT, *PCONTEXT;
+#endif
 
 #define CONTEXT_CONTROL         0x00000001
 #define CONTEXT_INTEGER         0x00000002
@@ -521,7 +537,11 @@ void *NtCurrentTeb(void);
 
 /* A context's saved registers, as RtlCaptureContext fills them and RtlRestoreContext resumes
  * from. Every call site passes NULL for the record. */
+#if defined(__aarch64__)
+__attribute__((returns_twice)) void RtlCaptureContext(CONTEXT *ctx);   /* (a restore returns from it again) */
+#else
 void RtlCaptureContext(CONTEXT *ctx);
+#endif
 void RtlRestoreContext(CONTEXT *ctx, EXCEPTION_RECORD *record);
 BOOL GetThreadContext(HANDLE thread, CONTEXT *ctx);
 

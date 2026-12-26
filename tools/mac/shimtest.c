@@ -378,6 +378,17 @@ static void test_write_watch(void) {
     CHECK(ww_faults == f1 + 1, "a commit beside a written page did not re-arm it");
     n = watch(0, W + 0x20000, 0x4000, got, 64);
     CHECK(pages_are(got, n, 2, 0x1000ull, 0x2000ull), "after the neighbour's commit (%lu)", (unsigned long)n);
+    {   /* rollback's view: 4 KiB commit state, an armed page read-write */
+        MEMORY_BASIC_INFORMATION m;
+        CHECK(VirtualQuery(G(W), &m, sizeof m) && m.Protect == PAGE_READONLY, "an armed page is not read-only to the host");
+        CHECK(rt_vquery(G(W), &m, sizeof m) && m.State == MEM_COMMIT && m.Protect == PAGE_READWRITE && m.BaseAddress == G(W) && m.RegionSize == 0x20000,
+              "rt_vquery of armed pages: state %lx prot %lx size %#lx", (unsigned long)m.State, (unsigned long)m.Protect, (unsigned long)m.RegionSize);
+        CHECK(rt_vquery(G(W + 0x20800), &m, sizeof m) && m.State == MEM_RESERVE && m.BaseAddress == G(W + 0x20000) && m.RegionSize == 0x1000, "rt_vquery of a decommitted 4 KiB page");
+        CHECK(rt_vquery(G(W + 0x21000), &m, sizeof m) && m.State == MEM_COMMIT && m.RegionSize == 0x2000, "rt_vquery of two committed 4 KiB pages");
+        CHECK(rt_vquery(G(W + 0x23000), &m, sizeof m) && m.State == MEM_RESERVE && m.RegionSize == 0x1000, "rt_vquery of the last one");
+        CHECK(rt_vquery(G(W + 0x40000), &m, sizeof m) && m.State == MEM_RESERVE && (u8 *)m.BaseAddress + m.RegionSize == G(W) + (1 << 30), "rt_vquery past the commits");
+        CHECK(rt_vquery(G(W) - 0x1000, &m, sizeof m) && (u8 *)m.BaseAddress + m.RegionSize <= G(W), "rt_vquery before the area ran into it");
+    }
 
     /* fewer room than written pages: the rest stay written */
     for (u64 i = 0; i < 4; i++) G(W)[0x30000 + i * 0x4000] = 1;
@@ -634,9 +645,199 @@ static void test_fibers(void) {
     u64 start, size;
     int prot, max;
     void *g = CreateFiberEx(0, 1 << 20, 0, pong, NULL);
-    u64 stack = *(u64 *)((u8 *)g + 24);   /* (Fiber.stack) */
+    u64 stack = *(u64 *)((u8 *)g + 0x510);   /* (Fiber.stack, after the 0x500-byte block) */
     CHECK(region(stack, &start, &size, &prot, &max) && start == stack && size == 0x10000 && prot == 0, "a fiber's guard: %#llx +%#llx prot %d", start, size, prot);
     DeleteFiber(g);
+}
+
+/* ---- fiber blocks (the rollback's view: hle_fiber.c) -------------------------------------------- */
+#define BLK(f, off) (*(u64 *)((u8 *)(f) + (off)))
+int rt_fiber_reuse(LPVOID fiber, LPFIBER_START_ROUTINE fn, LPVOID param);
+static volatile u64 step_out, teb_base, teb_limit;
+static void WINAPI stepper(void *arg) {   /* (its state lives on its own stack: what a savestate copies) */
+    volatile u64 acc = (u64)(uintptr_t)arg, trail[16];
+    for (u64 i = 0;; i++) {
+        trail[i & 15] = acc;
+        acc = acc * 3 + 1 + trail[(i + 7) & 15];
+        step_out = acc;
+        NT_TIB *t = NtCurrentTeb();
+        teb_base = (u64)(uintptr_t)t->StackBase; teb_limit = (u64)(uintptr_t)t->StackLimit;
+        SwitchToFiber(main_fiber);
+    }
+}
+static void WINAPI other_start(void *arg) {
+    for (;;) { step_out = (u64)(uintptr_t)arg; SwitchToFiber(main_fiber); }
+}
+static volatile u64 thread_teb_base, thread_stack_top, thread_frame;
+static DWORD WINAPI teb_thread(void *arg) {
+    (void)arg;
+    thread_frame = (u64)(uintptr_t)__builtin_frame_address(0);
+    thread_teb_base = (u64)(uintptr_t)((NT_TIB *)NtCurrentTeb())->StackBase;
+    thread_stack_top = (u64)(uintptr_t)pthread_get_stackaddr_np(pthread_self());
+    return 0;
+}
+static void test_fiber_blocks(void) {
+    void *f = CreateFiberEx(64 << 10, 1 << 20, FIBER_FLAG_FLOAT_SWITCH, stepper, (void *)7);
+    u64 bottom = *(u64 *)((u8 *)f + 0x510), top = BLK(f, 0x10);
+    CHECK(top == bottom + (1 << 20) + 0x10000 && BLK(f, 0x20) == bottom && BLK(f, 0x18) == bottom + 0x10000 && BLK(f, 0xC8) < top && BLK(f, 0xC8) > top - 0x400,
+          "a new fiber's block: base %#llx limit %#llx bottom %#llx sp %#llx (stack %#llx)", top, BLK(f, 0x18), BLK(f, 0x20), BLK(f, 0xC8), bottom);
+    NT_TIB *mine = NtCurrentTeb();
+    CHECK(BLK(main_fiber, 0x10) == (u64)(uintptr_t)mine->StackBase && BLK(main_fiber, 0x20) == (u64)(uintptr_t)mine->StackLimit,
+          "a converted thread's block: base %#llx, the TEB's %p", BLK(main_fiber, 0x10), mine->StackBase);
+    u64 seq[6];
+    for (int i = 0; i < 2; i++) { SwitchToFiber(f); seq[i] = step_out; }
+    CHECK(teb_base == top && teb_limit == bottom + 0x10000, "the TEB on a fiber: base %#llx limit %#llx (the fiber's %#llx)", teb_base, teb_limit, top);
+    CHECK((u64)(uintptr_t)((NT_TIB *)NtCurrentTeb())->StackBase == (u64)(uintptr_t)mine->StackBase, "the TEB back on the thread's own fiber");
+    /* a savestate of the switched-away fiber, as hle_fiber.c takes one: the block, and the stack from its sp up */
+    u8 blk[0x500];
+    memcpy(blk, f, sizeof blk);
+    u64 sp = BLK(f, 0xC8), n = top - sp;
+    u8 *copy = malloc(n);
+    memcpy(copy, (void *)(uintptr_t)sp, n);
+    for (int i = 2; i < 6; i++) { SwitchToFiber(f); seq[i] = step_out; }
+    memcpy(f, blk, sizeof blk);   /* (the load) */
+    memcpy((void *)(uintptr_t)sp, copy, n);
+    int same = 1;
+    for (int i = 2; i < 6; i++) { SwitchToFiber(f); same &= step_out == seq[i]; }
+    CHECK(same && seq[2] != seq[5], "a fiber loaded from its block and stack runs as it did after the save (%llu bytes)", n);
+    free(copy);
+    /* started over in place: the same stack, another start routine */
+    CHECK(rt_fiber_reuse(f, other_start, (void *)1234) && BLK(f, 0x10) == top && *(u64 *)((u8 *)f + 0x510) == bottom, "rt_fiber_reuse");
+    SwitchToFiber(f);
+    CHECK(step_out == 1234, "a fiber started over in place runs its new routine: %llu", step_out);
+    CHECK(!rt_fiber_reuse(main_fiber, other_start, NULL), "rt_fiber_reuse on a converted thread");
+    DeleteFiber(f);
+    /* a thread's TEB stops above its own frames, below the system's thread data */
+    HANDLE t = CreateThread(NULL, 0, teb_thread, NULL, 0, NULL);
+    WaitForSingleObject(t, INFINITE);
+    CloseHandle(t);
+    CHECK(thread_teb_base > thread_frame && thread_teb_base <= thread_stack_top && thread_teb_base - thread_frame < 0x400,
+          "a CreateThread thread's StackBase %#llx: its frame %#llx, the stack's top %#llx", thread_teb_base, thread_frame, thread_stack_top);
+}
+
+/* ---- contexts (the rollback's RtlCaptureContext / RtlRestoreContext) ---------------------------- */
+u64 shim_ctx_dump[42];   /* (ctx_dump: x0-x28, fp, lr, sp, d8-d15, fpcr, fpsr) */
+CONTEXT shim_ctx_back;
+/* Known values in x19-x29 and d8-d15, then RtlCaptureContext(c); the caller's registers kept. */
+__attribute__((naked, noinline)) static void ctx_capture_known(CONTEXT *c) {
+    __asm__ __volatile__(
+        "sub sp, sp, #0xa0\n\t"
+        "stp x19, x20, [sp, #0x00]\n\t" "stp x21, x22, [sp, #0x10]\n\t" "stp x23, x24, [sp, #0x20]\n\t"
+        "stp x25, x26, [sp, #0x30]\n\t" "stp x27, x28, [sp, #0x40]\n\t" "stp x29, x30, [sp, #0x50]\n\t"
+        "stp d8, d9, [sp, #0x60]\n\t" "stp d10, d11, [sp, #0x70]\n\t" "stp d12, d13, [sp, #0x80]\n\t" "stp d14, d15, [sp, #0x90]\n\t"
+        "mov x19, #0x1900\n\t" "mov x20, #0x2000\n\t" "mov x21, #0x2100\n\t" "mov x22, #0x2200\n\t" "mov x23, #0x2300\n\t"
+        "mov x24, #0x2400\n\t" "mov x25, #0x2500\n\t" "mov x26, #0x2600\n\t" "mov x27, #0x2700\n\t" "mov x28, #0x2800\n\t"
+        "mov x29, #0x2900\n\t"
+        "fmov d8, x19\n\t" "fmov d9, x20\n\t" "fmov d10, x21\n\t" "fmov d11, x22\n\t"
+        "fmov d12, x23\n\t" "fmov d13, x24\n\t" "fmov d14, x25\n\t" "fmov d15, x26\n\t"
+        "bl _RtlCaptureContext\n\t"
+        "ldp d14, d15, [sp, #0x90]\n\t" "ldp d12, d13, [sp, #0x80]\n\t" "ldp d10, d11, [sp, #0x70]\n\t" "ldp d8, d9, [sp, #0x60]\n\t"
+        "ldp x29, x30, [sp, #0x50]\n\t" "ldp x27, x28, [sp, #0x40]\n\t" "ldp x25, x26, [sp, #0x30]\n\t"
+        "ldp x23, x24, [sp, #0x20]\n\t" "ldp x21, x22, [sp, #0x10]\n\t" "ldp x19, x20, [sp, #0x00]\n\t"
+        "add sp, sp, #0xa0\n\t"
+        "ret\n\t");
+}
+/* Where a made-up context resumes: every register into shim_ctx_dump, then back to shim_ctx_back. */
+__attribute__((naked, noinline)) static void ctx_dump(void) {
+    __asm__ __volatile__(
+        "adrp x16, _shim_ctx_dump@PAGE\n\t"
+        "add x16, x16, _shim_ctx_dump@PAGEOFF\n\t"
+        "stp x0, x1, [x16, #0x00]\n\t" "stp x2, x3, [x16, #0x10]\n\t" "stp x4, x5, [x16, #0x20]\n\t" "stp x6, x7, [x16, #0x30]\n\t"
+        "stp x8, x9, [x16, #0x40]\n\t" "stp x10, x11, [x16, #0x50]\n\t" "stp x12, x13, [x16, #0x60]\n\t" "stp x14, x15, [x16, #0x70]\n\t"
+        "str x19, [x16, #0x98]\n\t" "stp x20, x21, [x16, #0xa0]\n\t" "stp x22, x23, [x16, #0xb0]\n\t" "stp x24, x25, [x16, #0xc0]\n\t"
+        "stp x26, x27, [x16, #0xd0]\n\t" "stp x28, x29, [x16, #0xe0]\n\t" "str x30, [x16, #0xf0]\n\t"
+        "mov x17, sp\n\t" "str x17, [x16, #0xf8]\n\t"
+        "stp d8, d9, [x16, #0x100]\n\t" "stp d10, d11, [x16, #0x110]\n\t" "stp d12, d13, [x16, #0x120]\n\t" "stp d14, d15, [x16, #0x130]\n\t"
+        "mrs x17, fpcr\n\t" "str x17, [x16, #0x140]\n\t"
+        "mrs x17, fpsr\n\t" "str x17, [x16, #0x148]\n\t"
+        "adrp x0, _shim_ctx_back@PAGE\n\t"
+        "add x0, x0, _shim_ctx_back@PAGEOFF\n\t"
+        "b _RtlRestoreContext\n\t");
+}
+/* hle_rb_state.c's load, in small: a context captured deep in a call chain, its stack copied, then from a
+ * scratch stack the stack scribbled over, copied back and the context restored - the chain returns as if
+ * nothing happened. */
+static CONTEXT park_ctx;
+static volatile int park_phase;
+static u8 *park_copy, *park_scratch;
+static u64 park_top, park_n;
+static void park_on_scratch(void *arg) {
+    (void)arg;
+    memset((void *)(uintptr_t)park_ctx.Sp, 0xCC, park_n);
+    memcpy((void *)(uintptr_t)park_ctx.Sp, park_copy, park_n);
+    RtlRestoreContext(&park_ctx, NULL);
+}
+__attribute__((noinline)) static u64 park_deep(int depth, u64 acc) {
+    volatile u64 local[6];
+    for (int i = 0; i < 6; i++) local[i] = acc * 7 + (u64)i + (u64)depth;
+    if (depth) return park_deep(depth - 1, acc * 31 + (u64)depth) + local[3];
+    RtlCaptureContext(&park_ctx);
+    if (park_phase == 1) {
+        park_phase = 2;
+        park_n = park_top - park_ctx.Sp;
+        park_copy = malloc(park_n);
+        memcpy(park_copy, (void *)(uintptr_t)park_ctx.Sp, park_n);
+        static CONTEXT s;   /* (as run_on_scratch: fn(arg) on the top of the scratch stack) */
+        s = park_ctx;
+        s.Sp = (((u64)(uintptr_t)(park_scratch + (64 << 10))) & ~15ull) - 0x40;
+        s.Pc = (u64)(uintptr_t)park_on_scratch;
+        s.X[0] = 0; s.Lr = 0; s.Fp = 0;
+        RtlRestoreContext(&s, NULL);
+    }
+    return acc + local[5];
+}
+__attribute__((noinline)) static u64 park_run(int phase) {
+    park_top = (u64)(uintptr_t)__builtin_frame_address(0);
+    park_phase = phase;
+    return park_deep(12, 5);
+}
+static void test_context(void) {
+    CONTEXT c;
+    memset(&c, 0xAA, sizeof c);
+    ctx_capture_known(&c);
+    int regs = 1, fl = 1;
+#define KNOWN(r) ((u64)((r) / 10) << 12 | (u64)((r) % 10) << 8)   /* (x19: 0x1900, x20: 0x2000, ...) */
+    for (int i = 19; i <= 28; i++) regs &= c.X[i] == KNOWN(i);
+    for (int i = 0; i < 8; i++) fl &= c.D[i] == KNOWN(19 + i);
+    u64 at = (u64)(uintptr_t)ctx_capture_known, sp_now = (u64)(uintptr_t)__builtin_frame_address(0);
+    CHECK(regs && fl && c.Fp == 0x2900 && c.X[0] == (u64)(uintptr_t)&c && c.ContextFlags == CONTEXT_FULL,
+          "RtlCaptureContext's registers: x19-x28 %d, d8-d15 %d, fp %#llx, x0 %#llx", regs, fl, c.Fp, c.X[0]);
+    CHECK(c.Pc > at && c.Pc < at + 0x100 && c.Lr == c.Pc && c.Sp < sp_now && sp_now - c.Sp < 0x1000 && !(c.Sp & 15),
+          "RtlCaptureContext's pc %#llx (function at %#llx), lr %#llx, sp %#llx (frame %#llx)", c.Pc, at, c.Lr, c.Sp, sp_now);
+
+    /* a made-up context: every register it names, the control registers, a stack of its own */
+    static u8 dump_stack[16 << 10] __attribute__((aligned(16)));
+    u64 fpcr_mine, fpsr_mine;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr_mine));
+    __asm__ volatile("mrs %0, fpsr" : "=r"(fpsr_mine));
+    memset(&c, 0, sizeof c);
+    c.ContextFlags = CONTEXT_FULL;
+    for (int i = 0; i < 29; i++) c.X[i] = 0x5000 + (u64)i;
+    for (int i = 0; i < 8; i++) c.D[i] = 0x6000 + (u64)i;
+    c.Fp = 0x7029; c.Lr = 0x7030;
+    c.Sp = (u64)(uintptr_t)(dump_stack + sizeof dump_stack) - 0x20;
+    c.Pc = (u64)(uintptr_t)ctx_dump;
+    c.Fpcr = (DWORD)(fpcr_mine | 3ull << 22);   /* (round towards zero) */
+    c.Fpsr = (DWORD)(fpsr_mine | 0x10);          /* (IXC) */
+    volatile int phase = 0;
+    memset(shim_ctx_dump, 0, sizeof shim_ctx_dump);
+    RtlCaptureContext(&shim_ctx_back);
+    if (phase++ == 0) RtlRestoreContext(&c, NULL);
+    u64 fpcr_after;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr_after));
+    int x = 1, d = 1;
+    for (int i = 0; i < 29; i++) if (i < 16 || i > 18) x &= shim_ctx_dump[i] == 0x5000 + (u64)i;
+    for (int i = 0; i < 8; i++) d &= shim_ctx_dump[32 + i] == 0x6000 + (u64)i;
+    CHECK(phase == 2 && x && d && shim_ctx_dump[29] == 0x7029 && shim_ctx_dump[30] == 0x7030 && shim_ctx_dump[31] == c.Sp,
+          "RtlRestoreContext's registers: back %d, x %d, d %d, fp %#llx lr %#llx sp %#llx", phase, x, d, shim_ctx_dump[29], shim_ctx_dump[30], shim_ctx_dump[31]);
+    CHECK((shim_ctx_dump[40] >> 22 & 3) == 3 && (shim_ctx_dump[41] & 0x10) && fpcr_after == fpcr_mine,
+          "RtlRestoreContext's control registers: fpcr %#llx fpsr %#llx, after %#llx (mine %#llx)", shim_ctx_dump[40], shim_ctx_dump[41], fpcr_after, fpcr_mine);
+
+    /* a load's stack switch: the same result as a plain run */
+    park_scratch = malloc(64 << 10);
+    u64 plain = park_run(0), switched = park_run(1);
+    CHECK(park_phase == 2 && switched == plain && park_n > 12 * 64, "a stack copied back from a scratch stack: %#llx, plain %#llx (%llu bytes)", switched, plain, park_n);
+    free(park_copy); free(park_scratch);
 }
 
 /* ---- waits -------------------------------------------------------------------------------- */
@@ -1639,6 +1840,8 @@ int main(int argc, char **argv) {
     RUN(test_write_watch);
     RUN(test_write_watch_race);
     RUN(test_fibers);
+    RUN(test_fiber_blocks);
+    RUN(test_context);
     RUN(test_waits);
     RUN(test_threads);
     RUN(test_files);
