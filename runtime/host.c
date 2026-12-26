@@ -1296,22 +1296,27 @@ static _Noreturn void crash_report(EXCEPTION_POINTERS *e, DWORD tid) {
                    && !(fault_addr >= RT_MEMBASE && fault_addr - RT_MEMBASE < ASPACE_SIZE) ? fault_addr : 0;
         if (unknown_address_on() && (!mod || data)) { rt_probing = 1; crash_unknown_address(mod ? 0 : pc, data, stack_ok ? lo : 0, hi); rt_probing = 0; }
     }
-    {   /* and the host frames above it */
+    {   /* and the host frames above it (guarded, as unwind: a stack that cannot be walked ends these lines, not the report) */
         CONTEXT ctx = *e->ContextRecord;
-        for (int i = 0; i < 24; i++) {
-            DWORD64 image;
-            PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(ctx.Rip, &image, NULL);
-            if (!f) break;
-            void *handler;
-            DWORD64 establisher;
-            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, f, &ctx, &handler, &establisher, NULL);
-            if (!ctx.Rip) break;
-            mod = NULL;
-            strcpy(modname, "?");
-            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ctx.Rip, &mod))
-                GetModuleFileNameA(mod, modname, sizeof modname);
-            out("  host frame %s +%#llx\n", strrchr(modname, '\\') ? strrchr(modname, '\\') + 1 : modname, ctx.Rip - (u64)mod);
+        rt_probing = 1;
+        __try {
+            for (int i = 0; i < 24; i++) {
+                DWORD64 image;
+                PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(ctx.Rip, &image, NULL);
+                if (!f) break;
+                void *handler;
+                DWORD64 establisher;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, f, &ctx, &handler, &establisher, NULL);
+                if (!ctx.Rip) break;
+                mod = NULL;
+                strcpy(modname, "?");
+                if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ctx.Rip, &mod))
+                    GetModuleFileNameA(mod, modname, sizeof modname);
+                out("  host frame %s +%#llx\n", strrchr(modname, '\\') ? strrchr(modname, '\\') + 1 : modname, ctx.Rip - (u64)mod);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
+        rt_probing = 0;
     }
     gfx_report_compiles(out_line);   /* (a fault in the driver's shader compiler names the program) */
     print_frames(frames, nframes, 1);   /* from the faulting frame (taken above) */
