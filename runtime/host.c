@@ -2626,6 +2626,17 @@ static int game_refused(int quiet, const char *path, const char *detail) {
     return 0;
 }
 
+#ifdef _WIN32
+/* Why Windows did not load it, for the log: error 126 is "not found" for the file itself and for a library it needs. */
+static void game_load_why(const wchar_t *path, DWORD error, char *out, size_t n) {
+    int there = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+    const char *why = !there ? "the file is not there: not built, or taken away since (an antivirus does that)"
+                    : error == ERROR_MOD_NOT_FOUND ? "the file is there, a library it needs is not"
+                    : "the file is there";
+    snprintf(out, n, "it could not be loaded (error %lu): %s", error, why);
+}
+#endif
+
 /* The game library (runtime/game_dll.h), from beside the program (on macOS the app's
  * Frameworks): loaded, its interface checked against this runtime's, then bound - each runtime
  * function it calls, by name; each HLE_WRAP's original; its hook slots, which its constructors
@@ -2642,7 +2653,7 @@ static int game_open(int quiet) {
     snprintf(path, sizeof path, "%ls", wide);
     HMODULE lib = LoadLibraryExW(wide, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!lib) {
-        snprintf(detail, sizeof detail, "it could not be loaded (error %lu)", GetLastError());
+        game_load_why(wide, GetLastError(), detail, sizeof detail);
         return game_refused(quiet, path, detail);
     }
     RtGameEntry *entry = (RtGameEntry *)(void *)GetProcAddress(lib, RT_GAME_ENTRY);

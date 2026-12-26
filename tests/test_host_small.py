@@ -1,5 +1,6 @@
-"""A small function of runtime/host.c, as it is there: the status lines leave the threads' list out during a fight against
-another PC (it stopped the game for 50 to 100 ms, a big rollback every 30 s)."""
+"""Two small functions of runtime/host.c, as they are there: the status lines leave the threads' list out during a fight against
+another PC (it stopped the game for 50 to 100 ms, a big rollback every 30 s), and what the log says when the game library does
+not load (error 126 is the file's own absence or that of a library it needs)."""
 from pathlib import Path
 import os
 import re
@@ -34,6 +35,10 @@ int wmain(int argc, wchar_t **argv) {   /* <a file that is there> <one that is n
     CHECK(lists(1, 3700) == 1);   /* it stands still */
     CHECK(lists(1, 3800) == 0);
     CHECK(lists(0, 5600) == 1);   /* over */
+    char why[512];
+    game_load_why(argv[1], 126, why, sizeof why); CHECK(strstr(why, "error 126") && strstr(why, "a library it needs is not"));
+    game_load_why(argv[1], 193, why, sizeof why); CHECK(strstr(why, "error 193") && strstr(why, "the file is there") && !strstr(why, "needs"));
+    game_load_why(argv[2], 126, why, sizeof why); CHECK(strstr(why, "the file is not there"));
     return 0;
 }
 '''
@@ -49,7 +54,7 @@ class HostSmall(unittest.TestCase):
     def test_them(self):
         with tempfile.TemporaryDirectory(prefix='host small ') as tmp:
             src, exe, there = (os.path.join(tmp, n) for n in ('small.c', 'small.exe', 'there \u30b2.dll'))
-            Path(src).write_text(SOURCE.replace('/*FUNCTIONS*/', function('status_threads')))
+            Path(src).write_text(SOURCE.replace('/*FUNCTIONS*/', function('status_threads') + function('game_load_why')))
             Path(there).write_bytes(b'x')
             r = subprocess.run([cc.CLANG, '/nologo', '/O1', *cc.LINK_FLAGS, *cc.BASE_CFLAGS, src, '/Fe' + exe, '/Fo' + os.path.join(tmp, 'small.obj'),
                                 '/link', *cc.LINK_OPTIONS], cwd=ROOT, capture_output=True, text=True)
