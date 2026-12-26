@@ -28,6 +28,14 @@ namespace OpenSmash.Launcher
             if (args.Contains("--play", StringComparer.OrdinalIgnoreCase) && ProjectSetup.FindProject(AppContext.BaseDirectory) is string built
                 && GameFolder.IsBuilt(built))
             {
+                // HDR played last: its workspace is left first, as every Play of the window does (LauncherForm.Hdr.cs); no start in it
+                try { ModManagerProcess.LeaveHdr(built); }
+                catch (Exception ex)
+                {
+                    UiLocale.Initialize(built);
+                    UiLocale.Message(UiLocale.Text("HDR's workspace couldn't be left: ") + ex.Message, "OpenSmash");
+                    return;
+                }
                 // (no lobby line yet: the official lobby, the launchers' default - OpenSmash.Core.OnlineSettings)
                 OpenSmash.Core.OnlineSettings.EnsureLine(GameFolder.ConfigFile(built, "online_server.txt"));
                 // (v0.5.0) the signed-in account's lobby ticket, kept fresh while the game runs

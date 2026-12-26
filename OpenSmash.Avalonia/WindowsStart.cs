@@ -87,7 +87,7 @@ static class WindowsStart
                 }
     }
 
-    /// <summary>--play: the game straight away, no window, until it ends. false: not built here, so the window opens.</summary>
+    /// <summary>--play: the game straight away, no window, until it ends. false: not built here, or HDR is to be left first, so the window opens.</summary>
     public static bool Play(string[] args)
     {
         if (!args.Contains("--play")) return false;
@@ -96,6 +96,7 @@ static class WindowsStart
         if (root == null || !Project.IsProject(root)) return false;
         var project = new Project(root, DesktopPlatform.Windows);
         if (!project.IsBuilt) return false;
+        if (new HdrInstall(root).MustLeave) return false;   // (HDR played last: the window opens and presses Play itself, which leaves HDR first or says why it can't: MainWindow.Hdr.cs)
         try { if (GameSource.Missing(root).Any(file => !File.Exists(file))) return false; }   // (the window asks where the game's file is now: MainWindow.GameSource.cs)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         PlayAsync(project).GetAwaiter().GetResult();

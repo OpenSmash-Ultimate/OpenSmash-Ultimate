@@ -49,6 +49,19 @@ static class WindowsStartChecks
         try { Refresh([1, 2, 3]); } catch (InvalidOperationException) { stopped = true; }
         check(stopped && File.ReadAllText(script) == "param([switch]$DryRun)", "one that cannot stops the update, and nothing is changed");
 
+        // --play (the desktop shortcut) after HDR: not from here; the window opens, presses Play and leaves HDR first
+        string plays = Path.Combine(root, "plays");
+        void Put(string name, string text) { string to = Path.Combine(plays, name.Replace('/', Path.DirectorySeparatorChar)); Directory.CreateDirectory(Path.GetDirectoryName(to)!); File.WriteAllText(to, text); }
+        Directory.CreateDirectory(Path.Combine(plays, "runtime")); Put("tools/os_mods.py", "");
+        var built = new Project(plays, DesktopPlatform.Windows); Put(Path.GetRelativePath(plays, built.GameExecutable), "not a program");
+        string[] play = ["--play", "--project", plays];
+        Put("mods/mods.json", """{"mods": {}, "hdr_only": {"workspace": ""}}""");
+        check(!WindowsStart.Play(play), "--play opens the window while HDR's workspace is the active one");
+        Put("mods/mods.json", """{"mods": {}}"""); Put("dump/hdr/protocol.json", "{}");
+        check(!WindowsStart.Play(play), "--play opens the window when HDR's leaving was stopped half way");
+        File.Delete(Path.Combine(plays, "dump", "hdr", "protocol.json"));
+        check(WindowsStart.Play(play), "--play starts by itself when HDR wasn't played last");
+
         string commit = new('b', 40);
         string at = "https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/download/v9.0.0/", sum = new('c', 64);
         Release Listed(string of, string? sha) => Releases.ParseManifest("{\"schema\":1,\"version\":\"9.0.0\",\"commit\":\"" + of + "\"" + (sha == null ? "" : ",\"source\":{\"file\":\"opensmash-source.zip\",\"sha256\":\"" + sha + "\"}") + "}", name => at + name);

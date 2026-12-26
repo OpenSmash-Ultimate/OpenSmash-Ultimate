@@ -81,6 +81,7 @@ static partial class Tests
             TestLabel(Path.Combine(root, "test-label"));
             ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED panel and Settings > SSBU Arena; PresetTests.cs: the PLAY page's list)
             GameFolderChecks(Path.Combine(root, "game folder"));   // (GameFolderTests.cs: the setup window's game folder)
+            PlayLeavesHdrChecks(Path.Combine(root, "play leaves hdr"));   // (PlayLeavesHdrTests.cs: the desktop shortcut after PLAY HDR)
             DlcChecks(Path.Combine(root, "dlc"));   // (DlcTests.cs: Settings > DLC)
             ShaderGateChecks(Path.Combine(root, "shader gate"));   // (ShaderGateTests.cs: asked again after a change of the mods)
             UpdateBuildLabelChecks();   // (UpdateBuildLabelTests.cs: the build after an update)
