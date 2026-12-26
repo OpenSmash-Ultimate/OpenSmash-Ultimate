@@ -1210,6 +1210,10 @@ static u64 page_hash(const u8 *p) {
         c = _mm_aesenc_si128(_mm_xor_si128(c, _mm_loadu_si128((const __m128i *)(p + i + 32))), k);
         d = _mm_aesenc_si128(_mm_xor_si128(d, _mm_loadu_si128((const __m128i *)(p + i + 48))), k);
     }
+    /* Each lane is mixed whole before two are put together. Without this the page's last 64 bytes had had one round only: the same change in
+     * two neighbours there (an action's frame counter and its twin, at +0xfe0 and +0xff0 or +0xfc0 and +0xfd0) cancelled out once in some
+     * 130 times, the page was taken for unchanged, and a rollback put an old counter back (tests/test_rb_page_hash.py). */
+    for (int i = 0; i < 3; i++) { a = _mm_aesenc_si128(a, k); b = _mm_aesenc_si128(b, k); c = _mm_aesenc_si128(c, k); d = _mm_aesenc_si128(d, k); }
     a = _mm_aesenc_si128(_mm_xor_si128(a, b), k); c = _mm_aesenc_si128(_mm_xor_si128(c, d), k);
     a = _mm_aesenc_si128(_mm_xor_si128(a, c), k); a = _mm_aesenc_si128(a, k); a = _mm_aesenc_si128(a, k); a = _mm_aesenc_si128(a, k);
     return (u64)_mm_cvtsi128_si64(a) ^ (u64)_mm_extract_epi64(a, 1);
