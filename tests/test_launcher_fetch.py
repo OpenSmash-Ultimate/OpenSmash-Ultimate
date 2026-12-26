@@ -15,6 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import launcher_fetch as lf  # noqa: E402
 
+lf.AGAIN = (0, 0)   # (a release that is not found: asked again at once here)
+
 
 def archive(entries):
     """a .tar.gz as tools/publish_avalonia.py makes it: entries (name, bytes or None for a folder, mode)"""
@@ -188,6 +190,40 @@ class LauncherFetch(unittest.TestCase):
         out -= {"v0.6.5-rc.1", "v0.6.4-rc.2"}
         with self.assertRaises(lf.Error):
             goes("v0.6.4-rc.2")                                   # (taken back: said, never v0.6.3)
+
+    def test_not_found_once_is_not_taken_back(self):
+        # (0.6.4-rc.5, two minutes after it was published: "not published any more", and then found every time)
+        rc = "b" * 40
+        os.makedirs(os.path.join(self.root, "tools"))
+        with open(os.path.join(self.root, "tools", "source_version.txt"), "w") as f:
+            f.write(rc + " 2026-12-26\n")
+        found, gone = json.dumps({"schema": 1, "commit": rc}).encode(), lf.Error("x: HTTP Error 404: Not Found")
+
+        def asked(*answers):
+            left = list(answers)
+
+            def get(url):
+                if url == lf.REFS:
+                    return f"003d{rc} refs/tags/v0.6.4-rc.5\n".encode()
+                answer = left.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            waited = []
+            with mock.patch.object(lf, "AGAIN", (5, 10)), mock.patch.object(lf.time, "sleep", waited.append):
+                try:
+                    return lf.test_release(self.root, rc, get)[0], waited
+                except lf.Error as e:
+                    return str(e), waited
+        self.assertEqual(asked(found), ("v0.6.4-rc.5", []))
+        self.assertEqual(asked(gone, found), ("v0.6.4-rc.5", [5]))
+        self.assertEqual(asked(gone, gone, found), ("v0.6.4-rc.5", [5, 10]))
+        self.assertIn("not published any more", asked(gone, gone, gone)[0])
+        for other in (lf.Error("x: HTTP Error 503: 404 of them"), lf.Error("x: timed out"), b"<html>404</html>"):   # (not asked, so nothing is said about the release)
+            for answers in ((other,), (gone, other)):
+                said = asked(*answers)[0]
+                self.assertNotEqual(said, "v0.6.4-rc.5")
+                self.assertNotIn("published", said)
 
     def test_pre_release_gets_its_own_launcher(self):
         # (0.6.4-rc.1: a tester's folder got the latest stable release's launcher)

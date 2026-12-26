@@ -246,14 +246,25 @@ def source_commit(root):
         return None
 
 
-def published(tag, commit, get=download):
-    """the tag's opensmash-release.json when its release is out and made from commit; None: a draft, taken back, none"""
-    try:
-        manifest = json.loads(get(MANIFEST.format(tag=tag)).decode("utf-8"))
-    except Error as e:
-        if "404" in str(e):
+AGAIN = (5, 10)   # (seconds before a release that was not found is asked for again)
+
+
+def published(tag, commit, get=download, sure=False):
+    """the tag's opensmash-release.json when its release is out and made from commit; None: a draft, taken back, none.
+    sure: one "not found" is not believed, only one that repeats (AGAIN): two minutes after 0.6.4-rc.5 was published GitHub
+    did not find it once, and then every time. Error: any other answer, GitHub could not be asked."""
+    for pause in (*(AGAIN if sure else ()), None):
+        try:
+            manifest = json.loads(get(MANIFEST.format(tag=tag)).decode("utf-8"))
+            break
+        except ValueError:
+            raise Error(f"GitHub's answer about {tag} could not be read") from None
+        except Error as e:
+            if not re.search(r"HTTP Error 404\b", str(e)):
+                raise
+        if pause is None:
             return None
-        raise
+        time.sleep(pause)
     return manifest if isinstance(manifest, dict) and manifest.get("commit") == commit else None
 
 
@@ -307,9 +318,9 @@ def test_release(root, commit=None, get=None):
             break
         if is_pre(tag) and not testing and version_key(tag)[0] != base:
             continue
-        if published(tag, tags[tag], get):
+        if published(tag, tags[tag], get, sure=tag == own):
             return tag, tags[tag]
-    raise Error(f"{own or 'a release'} is not published any more, and nothing newer is")
+    raise Error(f"{own} is not published any more, and nothing newer is" if own else "GitHub finds no release just now")
 
 
 def _safe_members(tar, prefix):
@@ -422,7 +433,7 @@ def fetch_release(root, key, get=download, force=False, log=print, dry_run=False
     if commit and isinstance(manifest, dict) and manifest.get("commit") != commit:
         # (0.6.4) the sources are not the latest release's: a pre-release's take their own release's launcher
         for tag in [t for t, c in repo_tags(get).items() if c == commit and is_pre(t)]:
-            manifest = published(tag, commit, get)
+            manifest = published(tag, commit, get, sure=True)
             if manifest is None:
                 raise Error(f"this folder is {tag}'s, which is not published any more: no launcher for it")
     version, name, sha = pick(manifest, key)

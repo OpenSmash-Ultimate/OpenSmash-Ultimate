@@ -77,6 +77,7 @@ class UpdateTests(unittest.TestCase):
     def test_a_pre_release_never_goes_back(self):
         # (0.6.4-rc.1: the setup of a pre-release's folder put v0.6.3's files over it, "not the release's")
         import launcher_fetch as lf
+        lf.AGAIN = (0, 0)   # (asked again at once here)
         old, rc2, rc3, final = 'a3' * 20, 'b2' * 20, 'b3' * 20, 'c4' * 20
         day = {'commit': {'committer': {'date': '2026-12-23T11:00:00Z'}}}
 
