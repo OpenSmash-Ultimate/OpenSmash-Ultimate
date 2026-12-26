@@ -612,6 +612,28 @@ function Test-CpuFeature {
     }
 }
 
+function Get-PcFacts {
+    <# What step 2 asks of this PC: Caption, Version, Build, Is64, Cpu, RamBytes. From WMI; each one WMI does not answer
+       (its service stopped, its store damaged: setup ended there with an error of WMI's) from the registry and .NET. #>
+    $os = try { Get-CimInstance Win32_OperatingSystem -ErrorAction Stop | Select-Object -First 1 } catch { $null }
+    $cpu = try { Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1 } catch { $null }
+    $pc = try { Get-CimInstance Win32_ComputerSystem -ErrorAction Stop | Select-Object -First 1 } catch { $null }
+    $facts = @{ Caption = 'Windows'; Version = [Environment]::OSVersion.Version.ToString(3); Is64 = [Environment]::Is64BitOperatingSystem; Cpu = ''; RamBytes = [uint64]0 }
+    if ($os -and $os.Version) {
+        $facts.Caption = $os.Caption
+        $facts.Version = $os.Version
+        $facts.Is64 = $os.OSArchitecture -match '64'
+    }
+    $facts.Build = ([version]$facts.Version).Build
+    if ($cpu -and $cpu.Name) { $facts.Cpu = $cpu.Name }
+    else { try { $facts.Cpu = [string](Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -ErrorAction Stop).ProcessorNameString } catch { } }
+    $facts.Cpu = ($facts.Cpu -replace '\s+', ' ').Trim()
+    if (-not $facts.Cpu) { $facts.Cpu = 'unknown processor' }
+    if ($pc -and $pc.TotalPhysicalMemory) { $facts.RamBytes = [uint64]$pc.TotalPhysicalMemory }
+    else { try { Add-Type -AssemblyName Microsoft.VisualBasic; $facts.RamBytes = (New-Object Microsoft.VisualBasic.Devices.ComputerInfo).TotalPhysicalMemory } catch { } }
+    return $facts
+}
+
 function Get-FirewallRuleCommand {
     <# The PowerShell that adds the inbound allow rule for the game (run with administrator rights). #>
     param([string]$Exe, [string]$Name)
@@ -1473,15 +1495,14 @@ function Step-Update {
 # ---- step 2: the PC ---------------------------------------------------------------------------------
 function Step-CheckPc {
     Write-Step '[2/10] Check this PC'
-    $os = Get-CimInstance Win32_OperatingSystem
-    $build = [int]$os.BuildNumber
-    Write-Info "$($os.Caption) ($($os.Version), $($os.OSArchitecture))"
-    if ($os.OSArchitecture -notmatch '64') { throw 'OpenSmash needs 64-bit Windows; this Windows is not 64-bit.' }
-    if ([version]$os.Version -lt [version]'10.0') { throw 'OpenSmash needs Windows 10 or 11.' }
+    $pc = Get-PcFacts
+    $build = $pc.Build
+    Write-Info "$($pc.Caption) ($($pc.Version), $(if ($pc.Is64) { '64-bit' } else { '32-bit' }))"
+    if (-not $pc.Is64) { throw 'OpenSmash needs 64-bit Windows; this Windows is not 64-bit.' }
+    if ([version]$pc.Version -lt [version]'10.0') { throw 'OpenSmash needs Windows 10 or 11.' }
     if ((Get-SmartAppControlState) -eq 1) { Write-Warn $SmartAppControlAdvice }   # (0.6.2, U1: said before 40 minutes of build)
 
-    $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
-    $name = ($cpu.Name -replace '\s+', ' ').Trim()
+    $name = $pc.Cpu
     $sse42 = $null
     $avx2 = $null
     if ($build -ge 19041) {   # Windows 10 version 2004 and later can be asked about SSE4.2 and AVX2 (features 38 and 40)
@@ -1515,9 +1536,10 @@ function Step-CheckPc {
     } elseif ($avx2 -eq $false) { Write-Info "$name - has no AVX2: the game is built for older processors (x86-64-v2), expected to be slower" }
     else { Write-Warn "$name - whether it has AVX2 is unknown: the game is built for older processors (x86-64-v2), expected to be slower (with AVX2: docs\BUILDING.md, SSBU_ISA)" }
 
-    $ramGb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
-    if ($ramGb -lt $MinRamGb) { throw "This PC has $ramGb GB of RAM; OpenSmash needs at least $MinRamGb GB (8 GB is the least that is comfortable to build with, 16 GB is comfortable)." }
-    if ($ramGb -lt $LowRamGb) {
+    $ramGb = [math]::Round($pc.RamBytes / 1GB)
+    if (-not $ramGb) { Write-Warn "this PC's memory could not be read: OpenSmash needs at least $MinRamGb GB" }
+    if ($ramGb -and $ramGb -lt $MinRamGb) { throw "This PC has $ramGb GB of RAM; OpenSmash needs at least $MinRamGb GB (8 GB is the least that is comfortable to build with, 16 GB is comfortable)." }
+    if (-not $ramGb) { } elseif ($ramGb -lt $LowRamGb) {
         # Low memory: one compile at a time (each can take 1-2 GB), so the build fits; slower, but it finishes.
         if (-not $Jobs) { $script:Jobs = 1 }
         Write-Warn "$ramGb GB of RAM: less than $LowRamGb GB. The game is built one file at a time (an hour or more) - close other programs while it builds, and keep Windows' page file on (the default). The game itself uses about 4 GB in a match."
@@ -1562,7 +1584,7 @@ function Step-CheckPc {
     } else {
         Write-Warn "the free space on $drive could not be read; the build needs about $NeedDiskGb GB"
     }
-    $gpu = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) | Select-Object -First 1
+    $gpu = try { @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { $_.Name }) | Select-Object -First 1 } catch { $null }
     if ($gpu) { Write-Info "graphics: $gpu (needs DirectX 11 and an up-to-date driver)" }
 }
 

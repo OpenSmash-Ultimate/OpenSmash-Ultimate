@@ -779,6 +779,22 @@ class InstallerDecisionTests(unittest.TestCase):
         for name, want in self.SSE42_BY_NAME.items():
             self.assertEqual(got[name], want, name)
 
+    def test_a_pc_whose_wmi_does_not_answer(self):
+        # (Get-CimInstance failed and setup ended at step 2 with WMI's own error: the registry and .NET know the same)
+        gone = "function Get-CimInstance { [CmdletBinding()] param([string]$ClassName) throw 'Invalid class' }; "
+        facts, real = ps(f'& {{ {gone}Get-PcFacts }}'), ps('Get-PcFacts')
+        self.assertEqual((facts['Build'], facts['Is64'], facts['Cpu']), (real['Build'], True, real['Cpu']))
+        self.assertGreaterEqual(facts['Build'], 10240)
+        self.assertLess(abs(facts['RamBytes'] - real['RamBytes']), 2 ** 30)
+        rest = "function Get-PSDrive { $null }; $Root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()); "
+        said = ps_text(gone + rest + PC_STEP)
+        self.assertNotIn('STOPPED', said)
+        self.assertIn('GB of RAM', said)
+        said = ps_text(gone + rest + "function Add-Type { throw 'no' }; " + PC_STEP)   # (the memory's size not known either)
+        self.assertNotIn('STOPPED', said)
+        self.assertIn("this PC's memory could not be read", said)
+        self.assertNotIn('one file at a time', said)
+
     def test_pc_check_without_csharp_compiler(self):
         # a PC whose .NET C# compiler is broken: Add-Type -MemberDefinition stopped step 2 with
         # "Unable to find messages file 'cscui.dll'"; the AVX2 question must not need the compiler
