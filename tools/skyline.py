@@ -1333,6 +1333,21 @@ def probe_failure(probe_log, code):
     return f"The plugin probe failed (code {code}; dump/skyline/probe.log)"
 
 
+def hdr_start_went_far(tree):
+    """After a test start that failed: it was in HDR mode, and all plugins had loaded (the game was at its own fighter modules).
+    The game is linked by then and the plugins' hooks are listed, so PLAY HDR need not stop for it: such a start fell at the
+    title screen where real ones do not (26/12, 2 of 3), and the player read "HDR couldn't start" after minutes of building.
+    A plugin that cannot load (an older Smashline: probe_failure) ends before that, and stays an error."""
+    import mods
+    if not mods.hdr_mode(mods.Tree(tree).load()):
+        return False
+    try:
+        with open(os.path.join(tree, "dump", "skyline", "probe.log"), encoding="utf-8", errors="replace") as f:
+            return "[ro] loaded lua2cpp_common at " in f.read()
+    except OSError:
+        return False
+
+
 def probe_and_apply(tree, log=print):
     """Probe, and apply the mods again while that changed what the plugins add (at most 3 times: the
     file callbacks need an apply for their input, a start for their output, an apply to put it in). With no mod turned on
@@ -1741,7 +1756,12 @@ def build(tree, jobs, log=print, again=True):
                 return rc
     else:
         log("the mod plugins are translated; the game itself was left as it is")
-    probe_and_apply(tree, log)
+    try:
+        probe_and_apply(tree, log)
+    except RuntimeError as e:
+        if not hdr_start_went_far(tree):
+            raise
+        log(f"the test start in HDR mode ended early, after HDR's plugins had loaded: the build goes on ({e})")
     if again:
         probe_hdr(tree, log)
     if again and (stale_hooks(tree) or game_link_reason(tree)):

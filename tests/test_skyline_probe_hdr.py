@@ -139,6 +139,21 @@ class ProbeHdrTests(unittest.TestCase):
             self.assertEqual(skyline.build(str(self.tree), 1, QUIET), 0)
         self.assertEqual(calls, ["play", "hdr", "play"])
 
+    def test_a_test_start_that_fell_after_the_plugins_does_not_stop_play_hdr(self):
+        tree, far, short = mods.Tree(str(self.tree)), "[ro] loaded lua2cpp_common at 0x72: 1 functions\n", "LookupSymbol smashline_x: 0\n"
+        for marker, said, goes_on in (({"workspace": True, "mods": ["hdr"]}, far, True), ({"workspace": True, "mods": ["hdr"]}, short, False), (None, far, False)):
+            state = tree.load()
+            state.pop("hdr_only", None)
+            tree.save({**state, **({"hdr_only": marker} if marker else {})})
+            (self.sky / "probe.log").write_text(said)
+            with mock.patch.multiple(skyline, sync=mock.DEFAULT, cache_mod_plugins=mock.DEFAULT, _note_left=mock.DEFAULT, probe_hdr=mock.DEFAULT,
+                                     game_link_reason=mock.Mock(return_value=None), stale_hooks=mock.Mock(return_value=[]),
+                                     probe_and_apply=mock.Mock(side_effect=RuntimeError("synthetic"))):
+                if goes_on:
+                    self.assertEqual(skyline.build(str(self.tree), 1, QUIET), 0)
+                else:
+                    self.assertRaises(RuntimeError, skyline.build, str(self.tree), 1, QUIET)
+
 
 if __name__ == "__main__":
     unittest.main()
