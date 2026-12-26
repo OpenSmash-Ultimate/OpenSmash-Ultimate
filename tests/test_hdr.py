@@ -1279,8 +1279,110 @@ class Fix062(unittest.TestCase):
         log.write_text('something else\n')
         self.assertEqual(skyline.probe_failure(str(log), 3), 'The plugin probe failed (code 3; dump/skyline/probe.log)')
 
+    def lists(self, *names):
+        (self.root / 'dump' / 'skyline' / 'plugins.txt').write_text(''.join(n + '\n' for n in names))
+
+    def hdr_ready(self):
+        import contextlib
+        import os_mods
+        said = io.StringIO()
+        with mock.patch.object(os_mods, 'ROOT', str(self.root)), contextlib.redirect_stdout(said):
+            self.assertEqual(os_mods.main(['os_mods.py', 'hdr-ready']), 0)
+        return json.loads(said.getvalue().split('RESULT ', 1)[1])
+
+    def test_a_needed_plugin_the_game_does_not_load_is_a_reason(self):
+        """(rc.5's reports, 26/12) Smashline's file there, but not in the list the game loads: the check said ready, and HDR
+        stopped at its start."""
+        import skyline
+        self.smashline(b'NRO0 smashline_replace_fighter_vtable')
+        with mock.patch.object(skyline, 'game_link_reason', return_value=None), mock.patch.object(skyline, 'plugin_state', return_value=[]):
+            self.lists('arcropolis', 'nro_hook', 'stage_config')
+            why = hdr.plugins_reason(self.tree)
+            self.assertEqual(why['fix'], 'build')
+            self.assertIn('smashline', why['reason'])
+            self.lists('arcropolis', 'nro_hook', 'smashline_', 'stage_config')   # (placed a second time: the same plugin)
+            self.assertIsNone(hdr.plugins_reason(self.tree))
+
+    def test_a_plugin_turned_off_by_hand_is_asked_about_and_stays_off_in_play(self):
+        import os_mods
+        import skyline
+        import std_plugins
+        self.smashline(b'NRO0 smashline_replace_fighter_vtable')
+        sky = self.root / 'dump' / 'skyline'
+        (sky / 'plugins_all.txt').write_text('arcropolis\t(standard) libarcropolis.nro\nnro_hook\t(standard) libnro_hook.nro\n'
+                                             'smashline\t(standard) libsmashline_plugin.nro\n')
+        for line in ('smashline  # not now', '../skyline/plugins/libsmashline_plugin.nro'):
+            (sky / 'skip.txt').write_text(line + '\n')
+            self.lists('arcropolis', 'nro_hook')
+            with mock.patch.object(skyline, 'game_link_reason', return_value=None), mock.patch.object(skyline, 'plugin_state', return_value=[]), \
+                    mock.patch.object(std_plugins, 'fetch') as fetch:
+                said = self.hdr_ready()
+                self.assertEqual((said['ready'], said['fix'], said['off']), (False, 'turn-on', ['smashline']))
+                fetch.assert_not_called()
+                self.assertFalse((self.root / 'dump' / 'hdr' / 'plugins_on.txt').exists())   # (nothing turned on by the check)
+                with mock.patch.object(os_mods, 'ROOT', str(self.root)):
+                    self.assertEqual(os_mods.main(['os_mods.py', 'hdr-turn-on']), 0)
+                self.assertEqual(self.hdr_ready()['off'], [])
+                self.assertEqual((sky / 'skip.txt').read_text(), line + '\n')
+                state = self.tree.load()
+                state['hdr_only'] = {'workspace': True}
+                self.tree.save(state)
+                skyline.write_list(str(self.root), self.quiet)
+                self.assertTrue(self.hdr_ready()['ready'])
+                state.pop('hdr_only')
+                self.tree.save(state)
+                skyline.write_list(str(self.root), self.quiet)
+                self.assertEqual((sky / 'plugins.txt').read_text().split(), ['arcropolis', 'nro_hook'])
+            (self.root / 'dump' / 'hdr' / 'plugins_on.txt').unlink()
+
+    def test_the_plugin_lists_keep_one_turned_on_for_hdr(self):
+        """sync leaves a plugin of skip.txt out of every list, but one turned on for HDR."""
+        import skyline
+        self.smashline(b'NRO0 smashline_replace_fighter_vtable')
+        sky = self.root / 'dump' / 'skyline'
+        (sky / 'skip.txt').write_text('smashline\n')
+        source = str(self.root / 'skyline' / 'plugins' / 'libsmashline_plugin.nro')
+        with mock.patch.object(skyline, 'turned_on', return_value=[('(standard) libsmashline_plugin.nro', source)]), \
+                mock.patch.object(skyline, 'hook_lists'), mock.patch.object(skyline, 'module_of', return_value=('ID', 'smashline')), \
+                mock.patch.object(skyline, 'generate_image', return_value=False), mock.patch.object(skyline, 'write_c'), \
+                mock.patch.object(skyline, 'prune_patches'), mock.patch.object(skyline, 'built_in', return_value=True):
+            self.assertEqual(skyline.sync(str(self.root), self.quiet), [])
+            (self.root / 'dump' / 'hdr' / 'plugins_on.txt').write_text('smashline\n')
+            self.assertEqual(skyline.sync(str(self.root), self.quiet), ['smashline'])
+        self.assertEqual((sky / 'plugins_all.txt').read_text(), 'smashline\t(standard) libsmashline_plugin.nro\n')
+        self.assertEqual(skyline.write_list(str(self.root), self.quiet), [])   # (Play: still off)
+
+    def test_arcropolis_menu_files_come_back_and_nothing_else_changes(self):
+        import hashlib
+        import std_plugins
+        import zipfile
+        d = self.root / 'skyline' / 'plugins'
+        d.mkdir(parents=True)
+        (d / 'libarcropolis.nro').write_bytes(b'a newer one, from HDR')
+        there = Path(std_plugins.menu_path(str(self.root), std_plugins.MENU + 'config.json'))
+        there.parent.mkdir(parents=True)
+        there.write_bytes(b"the player's")
+        _v, url, member, _sha, source, status = std_plugins.PLUGINS['libarcropolis.nro']
+        pack = io.BytesIO()
+        with zipfile.ZipFile(pack, 'w') as z:
+            z.writestr(member, b'the pinned one')
+            for m in std_plugins.MENU_FILES:
+                z.writestr(m, b'menu')
+        pinned = {'libarcropolis.nro': ('4.1.1', url, member, hashlib.sha256(b'the pinned one').hexdigest(), source, status)}
+        with mock.patch.dict(std_plugins.PLUGINS, pinned), mock.patch.object(std_plugins, 'download', side_effect=OSError('no network')):
+            hdr.menu_files(self.tree, self.quiet)   # (no connection: said, HDR goes on)
+        with mock.patch.dict(std_plugins.PLUGINS, pinned), mock.patch.object(std_plugins, 'download', return_value=pack.getvalue()) as got:
+            self.assertEqual(len(std_plugins.menu_files_missing(str(self.root))), len(std_plugins.MENU_FILES) - 1)
+            hdr.menu_files(self.tree, self.quiet)
+            self.assertEqual(std_plugins.menu_files_missing(str(self.root)), [])
+            hdr.menu_files(self.tree, self.quiet)
+            self.assertEqual(got.call_count, 1)
+        self.assertEqual(there.read_bytes(), b"the player's")
+        self.assertEqual((d / 'libarcropolis.nro').read_bytes(), b'a newer one, from HDR')
+
     def test_a_reason_a_build_left_is_not_built_again_each_start(self):
         import skyline
+        self.lists('arcropolis', 'nro_hook', 'smashline')
         self.smashline(b'NRO0 smashline_replace_fighter_vtable')
         for p in hdr.PLUGINS:
             (self.root / 'skyline' / 'plugins' / p).write_bytes(b'NRO')

@@ -23,7 +23,8 @@
     os_mods.py hdr-update              install the pinned version (RESULT: updated, version), then apply
     os_mods.py hdr-setup               ARCropolis' HDR workspace made (HDR's folders alone), not made the active one: the
                                        launcher's Settings > Mods > HDR turned on (applies first when HDR isn't shown yet)
-    os_mods.py hdr-ready               whether HDR's plugins are ready to start it (RESULT: ready, reason, fix "build")
+    os_mods.py hdr-ready               whether HDR's plugins are ready to start it (RESULT: ready, reason, fix "build" or "turn-on", off)
+    os_mods.py hdr-turn-on             the plugins of hdr-ready's "off" run in HDR mode, and stay off in every other start
     os_mods.py hdr-only on|off         the launcher's HDR mode: ARCropolis' HDR workspace (HDR's folders alone) made
                                        the active one, or the one before it again (tools/arc_workspace.py); the
                                        switches and plugins stay as they are (RESULT: changed: applied the first time)
@@ -475,8 +476,12 @@ def main(argv):
                 hdr.make_workspace(tree, log)
             return result(True, version=hdr.installed(tree))
         if cmd == "hdr-ready":   # (0.6.2, before every HDR start: its plugins ready, or why not - the launcher builds then)
-            why = hdr.plugins_reason(tree)
-            return result(True, ready=why is None, reason=(why or {}).get("reason", ""), fix=(why or {}).get("fix", ""))
+            why = hdr.plugins_reason(tree) or {}
+            if hdr.installed(tree):
+                hdr.menu_files(tree, log)
+            return result(True, ready=not why, reason=why.get("reason", ""), fix=why.get("fix", ""), off=why.get("off", []))
+        if cmd == "hdr-turn-on":   # (the player's yes: a plugin HDR needs, turned off by hand, on for HDR alone)
+            return result(True, on=hdr.turn_on(tree, log))
         if cmd == "hdr-only":
             if len(argv) < 3 or argv[2] not in ("on", "off"):
                 raise mods.Error("hdr-only on|off")

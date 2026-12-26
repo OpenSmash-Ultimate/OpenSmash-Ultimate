@@ -68,7 +68,10 @@ static class HdrChecks
             if fake.get("build"):
                 out = {"ok": False, "error": fake["build"]}
         if args[0] == "hdr-ready":
-            out.update(ready=fake.get("ready", True), reason="HDR's plugin isn't translated for this game yet")
+            off = [] if os.path.exists(at("dump", "hdr", "on.txt")) else fake.get("off", [])
+            out.update(ready=fake.get("ready", True) and not off, reason="HDR's plugin isn't translated for this game yet", off=off)
+        if args[0] == "hdr-turn-on":
+            put(at("dump", "hdr", "on.txt"), "")
         if args[0] == "hdr-only":
             mods(hdr_only={"workspace": True} if args[1] == "on" else None)
         print("RESULT " + json.dumps(out), flush=True)
@@ -99,7 +102,8 @@ static class HdrChecks
         Check(Look() is { Phase: HdrPhase.NotInstalled, PinnedVersion: "v0.50.12", DownloadBytes: 1395750546 }, "HDR: not installed, with the pinned version and its size");
         Check(HdrInstall.SameVersion("v0.50.12-beta", "v0.50.12") && !HdrInstall.SameVersion("v0.50.1", "v0.50.12") && !HdrInstall.SameVersion("", ""), "HDR: versions are compared by their numbers");
         Check(HdrInstall.Percent("LOG percent 42") == 42 && HdrInstall.Percent("LOG plugin 1 of 2, 50%, about 1 min left") == 50 && HdrInstall.Percent("42%") == null, "HDR: progress is read from the download's and the build's lines");
-        Check(HdrInstall.ReadReady(0, "RESULT {\"ok\": true, \"ready\": false, \"reason\": \"why\"}") == (true, false, "why") && !HdrInstall.ReadReady(1, "Traceback").Known, "HDR: whether its plugins are ready, or not known");
+        Check(HdrInstall.ReadReady(0, "RESULT {\"ok\": true, \"ready\": false, \"reason\": \"why\"}") == (true, false, "why") && !HdrInstall.ReadReady(1, "Traceback").Known
+            && HdrInstall.ReadOff("RESULT {\"ok\": true, \"off\": [\"smashline\", \"nro_hook\"]}").SequenceEqual(["Smashline", "nro_hook"]) && HdrInstall.ReadOff("RESULT {\"ok\": true}").Length == 0 && HdrInstall.ReadOff("Traceback").Length == 0, "HDR: whether its plugins are ready, or not known");
 
         var window = new MainWindow([], root, enableBackgroundActions: false);
         window.Show(); window.Width = 1440; window.Height = 810;
@@ -217,6 +221,17 @@ static class HdrChecks
         Fake("""{"ready": false, "build": "the plugin build stopped"}""");
         Check(!Prepare(true) && surface.HasPrompt, "HDR doesn't start on old plugins, and says why");
         surface.Activate("modal:yes"); Fake(); Prepare(false); Calls();
+        // (a plugin HDR needs, turned off by the player: asked, and turned on only with a yes)
+        bool Asked(string answer)
+        {
+            surface.HdrLaunch = true;
+            try { var start = Ask("PrepareExternalChanges", true, false); Wait(() => surface.HasPrompt || start.IsCompleted); Check(surface.HasPrompt, "HDR: a plugin turned off by hand is asked about"); surface.Activate(answer); return Answer(start); }
+            finally { surface.HdrLaunch = false; }
+        }
+        Fake("""{"off": ["smashline"]}""");
+        Check(!Asked("modal:no") && !Calls().Contains("os_mods.py hdr-turn-on") && !surface.HasPrompt, "HDR: with a no it isn't started, and the plugin stays off");
+        Check(Asked("modal:yes") && Calls().SequenceEqual(["os_mods.py hdr-only on", "os_mods.py hdr-ready", "os_mods.py hdr-turn-on", "os_mods.py hdr-ready"]), "HDR: with a yes the plugin is turned on for HDR, and it starts");
+        Fake(); Prepare(false); Calls();
 
         var environment = typeof(MainWindow).GetMethod("WithHdr", Hidden)!;
         IReadOnlyDictionary<string, string>? With() => (IReadOnlyDictionary<string, string>?)environment.Invoke(window, [null]);

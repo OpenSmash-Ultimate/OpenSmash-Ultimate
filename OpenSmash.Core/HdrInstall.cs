@@ -239,5 +239,26 @@ namespace OpenSmash.Core
             }
             catch (JsonException) { return (false, true, ""); }
         }
+
+        /// <summary>hdr-ready's plugins that HDR needs and the player turned off (dump\skyline\skip.txt): none are turned on
+        /// without asking (os_mods.py hdr-turn-on)</summary>
+        public static string[] ReadOff(string output)
+        {
+            string line = output.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("RESULT ")) ?? "";
+            if (line.Length == 0) return Array.Empty<string>();
+            try
+            {
+                using var doc = JsonDocument.Parse(line.Substring("RESULT ".Length));
+                if (!doc.RootElement.TryGetProperty("off", out var off) || off.ValueKind != JsonValueKind.Array) return Array.Empty<string>();
+                return off.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.String).Select(n => PluginName(n.GetString() ?? "")).ToArray();
+            }
+            catch (JsonException) { return Array.Empty<string>(); }
+        }
+
+        static string PluginName(string module) => module switch { "smashline" => "Smashline", "arcropolis" => "ARCropolis", _ => module };
+
+        /// <summary>the question before an HDR start with such a plugin; {0}: its name</summary>
+        public const string OffTitle = "A plugin is turned off", OffYes = "Turn on for HDR",
+            OffText = "HDR needs {0}, which is turned off here. Turn it on for HDR? It stays off in every other game.";
     }
 }

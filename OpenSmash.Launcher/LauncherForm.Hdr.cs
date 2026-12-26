@@ -294,11 +294,14 @@ namespace OpenSmash.Launcher
             try
             {
                 SetLoad("CHECKING HDR'S PLUGINS", -1);
-                var (known, ready, why) = await Task.Run(() =>
+                (int Code, string Said) Tool(string command) { int code = RunPython(new[] { Path.Combine(_repo, "tools", "os_mods.py"), command }, out string output); return (code, output); }
+                var said = await Task.Run(() => Tool("hdr-ready"));
+                if (HdrInstall.ReadOff(said.Said) is { Length: > 0 } off)   // (turned off by the player: turned on only with a yes, and for HDR alone)
                 {
-                    int code = RunPython(new[] { Path.Combine(_repo, "tools", "os_mods.py"), "hdr-ready" }, out string output);
-                    return HdrInstall.ReadReady(code, output);
-                });
+                    if (UiLocale.Message(this, UiLocale.Format(HdrInstall.OffText, string.Join(", ", off)), "OpenSmash", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
+                    said = await Task.Run(() => { Tool("hdr-turn-on"); return Tool("hdr-ready"); });
+                }
+                var (known, ready, why) = HdrInstall.ReadReady(said.Code, said.Said);
                 if (!known) return true;   // (the check itself did not run: StartPlayCore's plugin prompt still asks)
                 if (ready) { _hdrPluginsChecked = true; return true; }
                 reason = why;

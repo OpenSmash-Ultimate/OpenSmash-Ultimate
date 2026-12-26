@@ -567,14 +567,65 @@ def stage_plugins(tree):
     return copied
 
 
+# The plugins HDR does not run without, by the name the game's list has them under
+NEEDED = {"libarcropolis.nro": "arcropolis", "libnro_hook.nro": "nro_hook", "libsmashline_plugin.nro": "smashline"}
+TURNED_ON = "plugins_on.txt"   # (dump/hdr: the ones of dump/skyline/skip.txt the player turned on for HDR alone)
+
+
+def turned_off(tree):
+    """The plugins HDR needs that the player turned off (dump/skyline/skip.txt) and did not turn on for HDR."""
+    import skyline
+    skip, on = skyline.skip_list(tree.root), skyline.hdr_turned_on(tree.root)
+    placed = {e.get("mod"): e.get("module") for e in skyline.load_record(skyline.Paths(tree.root)).values() if isinstance(e, dict)}
+    return [name for file, name in NEEDED.items()
+            if name not in on and skip & {name, placed.get("(standard) " + file), "../skyline/plugins/" + file}]
+
+
+def turn_on(tree, log=print):
+    """The player's yes to the launcher's question: the plugins HDR needs run in HDR mode; skip.txt stays as it is, so
+    every other start leaves them out as before."""
+    import skyline
+    off = turned_off(tree)
+    if off:
+        with open(os.path.join(folder(tree), TURNED_ON), "w", encoding="utf-8", newline="\n") as f:
+            f.writelines(n + "\n" for n in sorted(skyline.hdr_turned_on(tree.root) | set(off)))
+        log("turned on for HDR: " + ", ".join(off))
+    return off
+
+
+def unlisted(tree):
+    """The plugins HDR needs that are not in the list the game loads (dump/skyline/plugins.txt)."""
+    try:
+        with open(os.path.join(tree.root, "dump", "skyline", "plugins.txt"), encoding="utf-8") as f:
+            listed = {ln.split("#")[0].strip().rstrip("_") for ln in f}
+    except OSError:
+        listed = set()
+    return [name for name in NEEDED.values() if name not in listed]
+
+
+def menu_files(tree, log=print):
+    """ARCropolis' menu files put back when they are gone. HDR runs without them: a download that fails is only said."""
+    if "arcropolis" in turned_off(tree):
+        return
+    try:
+        std_plugins.fetch_menu_files(tree.root, log)
+    except Exception as e:   # (no connection, a cut download, a full disk)
+        log(f"ARCropolis' menu files are missing and could not be fetched now: {e}")
+
+
 def plugins_reason(tree, cached=True):
     """(0.6.2) Why HDR can't start as it is - its plugins not ready - or None. Checked before every HDR start, and the
     launcher's answer is to build them then (os_mods.py build), never a PLAY ANYWAY: HDR on plugins from before an update
     showed every stage crossed out and went back to the menu (Discord 15/12, E1), and on Smashline 1.6 it stopped as
-    "plugin probe failed code 3" (E2). Returns {"reason", "fix": "build"|"refresh"} or None."""
+    "plugin probe failed code 3" (E2). Returns {"reason", "fix": "build"|"refresh"|"turn-on", "off"} or None.
+    A plugin HDR needs that is there but not in the list the game loads stopped HDR at its start (rc.5's reports, 26/12):
+    a reason too. One the player turned off is not touched: fix "turn-on", the launcher asks (os_mods.py hdr-turn-on)."""
     import skyline
     if not installed(tree):
         return None
+    off = turned_off(tree)
+    if off:
+        return {"reason": ", ".join(off) + " turned off by hand (dump/skyline/skip.txt): HDR needs it", "fix": "turn-on", "off": off}
     old = std_plugins.outdated(tree.root)
     if old:
         return {"reason": f"{old[0]} is an older release than OpenSmash's {std_plugins.PLUGINS[old[0]][0]}: HDR needs it",
@@ -583,6 +634,9 @@ def plugins_reason(tree, cached=True):
     for p in PLUGINS:
         if os.path.isfile(os.path.join(folder(tree), "plugins", p)) and not os.path.isfile(os.path.join(std, p)):
             return {"reason": f"HDR's stage plugin {p} isn't among the plugins yet", "fix": "build"}
+    gone = unlisted(tree)
+    if gone:
+        return {"reason": ", ".join(gone) + " not in the list of plugins the game loads", "fix": "build"}
     ctx = skyline.cached_inlining_only() if cached else _nothing()
     with ctx:
         why = skyline.game_link_reason(tree.root)

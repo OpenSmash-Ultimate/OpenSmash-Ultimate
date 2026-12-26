@@ -500,13 +500,12 @@ def sync(tree, log=print, jobs=1, c_later=False):
     owner = {}   # (each plugin's mod: plugins_all.txt, write_list)
     direct = set()
     c_todo = []   # (the plugins whose C is to be written: write_c, after their images are placed)
-    skip = set()   # (dump/skyline/skip.txt: plugins left out, by module name or mod-relative file - one that does not run yet)
-    if os.path.exists(os.path.join(p.skyline, "skip.txt")):
-        skip = {l.split("#")[0].strip() for l in open(os.path.join(p.skyline, "skip.txt"), encoding="utf-8")} - {""}
+    skip, for_hdr = skip_list(tree), hdr_turned_on(tree)
     for mod, source in turned_on(tree):
         prefer = None if mod.startswith("(standard) ") else mod_slug(mod)
         build_id, name = module_of(p, source, record, prefer)
-        if name in skip or os.path.relpath(source, os.path.join(tree, "mods")).replace(os.sep, "/") in skip:
+        if ((name in skip or os.path.relpath(source, os.path.join(tree, "mods")).replace(os.sep, "/") in skip)
+                and shipped_name(name, mod) not in for_hdr):   # (turned on for HDR: listed, and write_list keeps it out of Play)
             log(f"{mod}: plugin {os.path.relpath(source, os.path.join(tree, 'mods', mod))} left out (dump/skyline/skip.txt)")
             continue
         record[build_id] = {"module": name, "mod": mod, "file": os.path.relpath(source, tree)}
@@ -654,6 +653,25 @@ def shipped_name(name, owner):
     return name.rstrip("_") if is_own(owner) or file in hdr.PLUGINS else name
 
 
+def skip_list(tree):
+    """dump/skyline/skip.txt: the plugins left out, by module name or mod-relative file (one that does not run yet, or
+    one the player wants off)."""
+    try:
+        with open(os.path.join(tree, "dump", "skyline", "skip.txt"), encoding="utf-8") as f:
+            return {ln.split("#")[0].strip() for ln in f} - {""}
+    except OSError:
+        return set()
+
+
+def hdr_turned_on(tree):
+    """dump/hdr/plugins_on.txt: the plugins of skip.txt the player turned on for HDR (hdr.turn_on)."""
+    try:
+        with open(os.path.join(tree, "dump", "hdr", "plugins_on.txt"), encoding="utf-8") as f:
+            return {ln.split("#")[0].strip() for ln in f} - {""}
+    except OSError:
+        return set()
+
+
 VANILLA_LIST = "plugins_vanilla.txt"   # (dump/skyline: there while plugins.txt is Vanilla's; what it left out)
 
 
@@ -695,6 +713,10 @@ def write_list(tree, log=print, vanilla=False):
     stage = {"stage_alts", "stage_config"} if keep and not hdr and not hdr_on else set()
     shipped = {r[0]: shipped_name(r[0], r[1]) for r in rows}
     names = [r[0] for r in rows if (not hdr or r[0] in allowed or shipped[r[0]] in allowed or r[1] in keep) and shipped[r[0]] not in stage]
+    if not hdr:   # (in the list for HDR alone: off everywhere else, as the player has it)
+        skip, for_hdr = skip_list(tree), hdr_turned_on(tree)
+        off = {r[0] for r in rows if shipped[r[0]] in for_hdr and skip & {r[0], "../skyline/plugins/" + r[1][len("(standard) "):]}}
+        names = [n for n in names if n not in off]
     left = [r[0] for r in rows if r[0] in names and not is_own(r[1])] if vanilla else []
     if vanilla:
         names = [n for n in names if n not in left]

@@ -260,7 +260,16 @@ public sealed partial class MainWindow
         string why;
         try
         {
-            var (known, ready, reason) = HdrInstall.ReadReady(0, await HdrStep("Checking HDR's plugins", "hdr-ready"));
+            string said = await HdrStep("Checking HDR's plugins", "hdr-ready");
+            if (HdrInstall.ReadOff(said) is { Length: > 0 } off)   // (turned off by the player: turned on only with a yes, and for HDR alone)
+            {
+                bool yes = false;
+                await InTheOpen(async () => yes = await AskSource(HdrInstall.OffTitle, UiLocale.Format(HdrInstall.OffText, string.Join(", ", off)), HdrInstall.OffYes, "Cancel"));
+                if (!yes || _closed) return false;
+                await HdrStep("Checking HDR's plugins", "hdr-turn-on");
+                said = await HdrStep("Checking HDR's plugins", "hdr-ready");
+            }
+            var (known, ready, reason) = HdrInstall.ReadReady(0, said);
             if (!known) return true;   // (the usual plugin prompt still asks)
             if (ready) return _hdrPluginsChecked = true;
             why = reason;
