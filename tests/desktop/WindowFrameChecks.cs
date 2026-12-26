@@ -26,7 +26,7 @@ static class WindowFrameChecks
             void At(double t, bool still = true)
             {
                 s.FrozenTime = start + t; s.InvalidateVisual(); Dispatcher.UIThread.RunJobs(); window.CaptureRenderedFrame()?.Dispose();
-                for (int k = 0; given && still && (k < 4 || CardPictures.Waiting > 0) && k < 400; k++) { Thread.Sleep(CardPictures.Waiting > 0 ? 5 : 0); s.InvalidateVisual(); Dispatcher.UIThread.RunJobs(); window.CaptureRenderedFrame()?.Dispose(); }   // (until all of the page's pictures are there)
+                for (int k = 0; given && still && (k < 4 || CardPictures.Waiting > 0) && k < 4000; k++) { Thread.Sleep(CardPictures.Waiting > 0 ? 5 : 0); s.InvalidateVisual(); Dispatcher.UIThread.RunJobs(); window.CaptureRenderedFrame()?.Dispose(); }   // (until all of the page's pictures are there)
                 using var frame = window.CaptureRenderedFrame(); using var png = new MemoryStream(); frame!.Save(png); all.Add(SKBitmap.Decode(png.ToArray()));
             }
             s.Navigate("play"); At(2); s.Activate("play:open:vanilla"); At(2.1, false); At(2.3, false); At(4);

@@ -255,10 +255,11 @@ class OldInstallTests(unittest.TestCase):
         self.wait(name + ' closes', 20, lambda: p.poll() is not None)
         self.assertEqual(p.returncode, 0, self.logs())
 
-    def turn(self, name, picture):
+    def turn(self, name, picture, seen=lambda: None):
         """open, left open for a while, closed again: everything the player has is still there"""
         p = self.start(name)
         time.sleep(8)
+        seen()
         self.picture(picture)
         self.assertIsNone(p.poll(), name + ' ended' + self.logs())
         self.close(p, name)
@@ -279,8 +280,7 @@ class OldInstallTests(unittest.TestCase):
     def test_both_launchers_in_turn(self):
         self.install()
         self.commit(AFTER)   # (nothing to update: only what each does to the other's files)
-        self.turn('OpenSmash.exe', '1-old')
-        self.assertTrue((self.dir / 'webview').is_dir(), 'its mod browser is in the made-up folder')
+        self.turn('OpenSmash.exe', '1-old', lambda: self.wait('its mod browser in the made-up folder', 60, lambda: (self.dir / 'webview').is_dir()))
         self.turn('OpenSmash.Avalonia.exe', '2-new')
         self.turn('OpenSmash.exe', '3-old-again')
         self.turn('OpenSmash.Avalonia.exe', '4-new-again')

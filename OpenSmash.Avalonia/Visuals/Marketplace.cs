@@ -191,7 +191,8 @@ public sealed partial class ClassicSurface
             {
                 if (!e.IsSuccess && _marketplace == view) MarketplaceFailed("The system web view could not load the mod browser.");
             };
-            view.NavigateToString(MarketplaceHtml().Replace("</head>", "<script>document.addEventListener('DOMContentLoaded',()=>{" + ColorScript() + "});</script></head>"));
+            // (macOS calls a page without an address http://localhost:12345/, and NavigationStarted turned the launcher's own page away as a link)
+            view.NavigateToString(MarketplaceHtml().Replace("</head>", "<script>document.addEventListener('DOMContentLoaded',()=>{" + ColorScript() + "});</script></head>"), OperatingSystem.IsMacOS() ? new Uri("about:blank") : null);
             _marketplace = view; WebViewUsed = true; _marketplaceAhead = ahead;
             LogicalChildren.Add(view);
             VisualChildren.Add(view);
