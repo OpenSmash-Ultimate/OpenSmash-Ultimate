@@ -374,23 +374,33 @@ void rt_backtrace(void) {
 }
 
 #ifdef _WIN32
-/* Unwind a host context, collecting return addresses. */
+/* Unwind a host context, collecting return addresses. A stack word that cannot be read ends the walk, and the frames
+ * found so far are the answer (as debug_profile.c's walk). It happens on a sound stack too: a thread stopped between a
+ * function's last pops and its ret, where the compiler put a vzeroupper: Windows does not take that for a function's
+ * end, undoes the whole frame a second time and reads past the stack's top (a 0.6.4-rc.4 report: the [status] lines,
+ * in the middle of a fight). Guarded here, not by the caller: the walked thread is stopped meanwhile. */
 static int unwind(CONTEXT ctx, void **frames, int max) {
-    int n = 0;
-    while (n < max && ctx.Rip) {
-        frames[n++] = (void *)ctx.Rip;
-        DWORD64 image;
-        PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &image, NULL);
-        if (!fn) {   /* a leaf function: no unwind data, the return address is on top of the stack */
-            if (!ctx.Rsp || IsBadReadPtr((void *)ctx.Rsp, 8)) break;
-            ctx.Rip = *(DWORD64 *)ctx.Rsp;
-            ctx.Rsp += 8;
-            continue;
+    volatile int n = 0;
+    int was = rt_probing;
+    rt_probing = 1;
+    __try {
+        while (n < max && ctx.Rip) {
+            frames[n++] = (void *)ctx.Rip;
+            DWORD64 image;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &image, NULL);
+            if (!fn) {   /* a leaf function: no unwind data, the return address is on top of the stack */
+                if (!ctx.Rsp || IsBadReadPtr((void *)ctx.Rsp, 8)) break;
+                ctx.Rip = *(DWORD64 *)ctx.Rsp;
+                ctx.Rsp += 8;
+                continue;
+            }
+            void *handler_data;
+            DWORD64 establisher;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, fn, &ctx, &handler_data, &establisher, NULL);
         }
-        void *handler_data;
-        DWORD64 establisher;
-        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, fn, &ctx, &handler_data, &establisher, NULL);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
+    rt_probing = was;
     return n;
 }
 
