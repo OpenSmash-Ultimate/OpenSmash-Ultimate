@@ -25,7 +25,7 @@ static void load_text(const char *text) {
     memset(&cfg, 0, sizeof cfg);
     cfg.keyboard_slot = 0; cfg.background = 1; cfg.rumble = 1;
     cfg.def.layout = cfg.def.style = cfg.def.deadzone = cfg.def.rumble = cfg.def.trigger = cfg.def.invert = cfg.def.dpad_moves = cfg.def.stick_taunts = -1;
-    cfg.def.deadzone_r = cfg.def.outer_r = -1;   /* (the right stick's own: unset, as the left's) */
+    cfg.def.outer = cfg.def.deadzone_r = cfg.def.outer_r = -1;   /* (unset, as config_defaults; the right stick's own: as the left's) */
     kb_defaults();
     char path[MAX_PATH], dir[MAX_PATH];
     GetTempPathA(sizeof dir, dir);
@@ -848,6 +848,17 @@ static void test_device_sections(void) {
     load_text("[device 0300fa67c82d00000631000014017801]\ndeadzone = 0\ndeadzone_right = 30\nouter_zone_right = 80\n");
     dev_configure(&d, xbox_labels);
     CHECK(d.deadzone == 0 && d.deadzone_r == 30 && d.outer_r == 80, "the right stick's own dead zone and outer zone (%d, %d, %d)", d.deadzone, d.deadzone_r, d.outer_r);
+    /* outer_zone in a [device]: above 1 this file's percent, 1 or less ssbu-recomp's fraction (the stick page writes the first) */
+    static const struct { const char *line; int outer; } ZONES[] = {{"80", 80}, {"100", 100}, {"0.95", 95}, {"1", 100}, {"1.0", 100}, {"0", 100}, {"x", 100}};
+    for (int i = 0; i < (int)(sizeof ZONES / sizeof *ZONES); i++) {
+        char ini[96];
+        snprintf(ini, sizeof ini, "[device 0300fa67c82d00000631000014017801]\nouter_zone = %s\n", ZONES[i].line);
+        load_text(ini);
+        dev_configure(&d, xbox_labels);
+        CHECK(d.outer == ZONES[i].outer && d.outer_r == -1, "outer_zone = %s of the pad's own: %d (%d expected)", ZONES[i].line, d.outer, ZONES[i].outer);
+    }
+    load_text("[device 0300fa67c82d00000631000014017801]\ndeadzone = 0\ndeadzone_right = 30\nouter_zone_right = 80\n");
+    dev_configure(&d, xbox_labels);
     {
         Raw rr = {0, {0, 0, 0, 0, 0, 0}};
         PadState so;
@@ -860,7 +871,7 @@ static void test_device_sections(void) {
 /* A GameCube adapter in PC mode (GUID vendor 0x0079): the stick's travel taken as 100 counts (C-stick 87), then the console's 56 / 44. */
 static void test_gc_pcmode(void) {
     load_text("");
-    cfg.gc_switch = 1; cfg.def.outer = -1;   /* (load_text starts from zeros; the file's defaults are 1 and -1) */
+    cfg.gc_switch = 1;   /* (load_text starts from zeros; the file's default is 1) */
     Dev pc = make_dev("03004271790000004418000000016800", "", "", "Nintendo GameCube Controller", "gamecube");
     dev_configure(&pc, NULL);
     CHECK(dev_gc_pcmode(&pc), "the Mayflash GUID is a PC mode adapter");

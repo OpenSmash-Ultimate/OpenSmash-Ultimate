@@ -509,7 +509,12 @@ static int sr_line(const char *section, const char *key, const char *value, SrSe
         if (!v[0]) snprintf(v, sizeof v, "none");
         for (int i = 0; i < ndev; i++) sr_put(out, n, dev[i], NPAD_BUTTON_NAMES[b], v, 0);
         return dropped ? LINE_PART : LINE_CARRIED;
-    } else if (!_stricmp(key, "name") || !_stricmp(key, "outer_zone") || !_strnicmp(key, "axis.", 5) || !_strnicmp(key, "invert.", 7)) {
+    } else if (!_stricmp(key, "outer_zone")) {   /* (above 1: this file's percent; 1 or less: ssbu-recomp's fraction. Not by the dot: "1" there is the whole travel) */
+        double z = atof(value);
+        if (!sr_values && z > 1) return LINE_OURS;
+        if (!(z > 0)) return LINE_KEPT;
+        snprintf(v, sizeof v, "%d", (int)lround(z > 1 ? z : z * 100));
+    } else if (!_stricmp(key, "name") || !_strnicmp(key, "axis.", 5) || !_strnicmp(key, "invert.", 7)) {
         return LINE_KEPT;
     } else if (sr_values && !_stricmp(section, "general")) return LINE_OURS;
     else if (sr_values) snprintf(v, sizeof v, "%s", value);   /* (a key of this file's in a [type]: for each kind) */

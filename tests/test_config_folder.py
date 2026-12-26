@@ -455,7 +455,7 @@ class ControllersTests(ConfigTestCase):
         unset = 'deadzone_r=-1 outer_r=-1 invert=-1 stick_taunts=-1 dpad_moves=-1\nread again: the same\n'
         self.top.joinpath('config').mkdir()
         file = self.top / 'config' / 'controllers.ini'
-        for text, left in ((b'[general]\nrumble = 1\n', 'deadzone=-1 outer=-1 '), (b'[device default]\ndeadzone = 5\n', 'deadzone=5 outer=-1 ')):
+        for text, left in ((b'[general]\nrumble = 1\n', 'deadzone=-1 outer=-1 '), (b'[device default]\ndeadzone = 5\nouter_zone = 90\n', 'deadzone=5 outer=90 ')):
             with self.subTest(text=text):
                 write(file, text)
                 self.assertEqual(self.run_test('start', SSBU_VK_WARM_ONLY='1').stdout, left + unset)
