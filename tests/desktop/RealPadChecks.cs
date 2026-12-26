@@ -97,7 +97,7 @@ for line in sys.stdin:
         List<PadDevice> Pads() => [.. (IReadOnlyList<PadDevice>)Get("_menuList")!];
         LaunchPresets Presets() => (LaunchPresets)Get("_presets")!;
         // (what stands over the page: "" nothing)
-        string Asked() => Get("_modal") is { } box ? (string)Its(box, "Title")! : s.HasPrompt ? "another box" : "";
+        string Asked() => Get("_modalShown") is { } box ? (string)Its(box, "Title")! : s.HasPrompt ? "another box" : "";
         string Row(string id) => id.StartsWith("set:") ? "set:" + Its(All("_settings")[int.Parse(id.Split(':')[1])], "Key") : id;
         // what the confirm button would press
         string On()

@@ -47,7 +47,7 @@ static class ShaderGateDesktopChecks
         void NewGate()=>typeof(MainWindow).GetField("_gate",Own)!.SetValue(window,null);
         var background=typeof(MainWindow).GetField("_backgroundActions",Own)!;object backgroundWas=background.GetValue(window)!;
         string? toolBefore=File.Exists(tool)?File.ReadAllText(tool):null,auto=Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO");
-        string view=surface.CurrentView,mode=surface.LaunchMode;double? clock=surface.FrozenTime;var asked=new List<string>();Action<string> note=asked.Add;
+        string view=surface.CurrentView,mode=surface.LaunchMode;double? clock=surface.FrozenTime;var asked=new List<string>();Action<string> note=id=>{if(id is "play" or "shaders:why"||id.StartsWith("room:"))asked.Add(id);};   // (the page asks for more: SSBU Arena's state)
         Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO",null);
         surface.ActionRequested+=note;
         try
@@ -62,7 +62,7 @@ static class ShaderGateDesktopChecks
             string language=UiLocale.Preference;
             foreach(string code in new[]{"de","fr","ja"}){UiLocale.Select(code);surface.ShowShaderProgress();capture("launcher-play-preparing-"+code);}
             UiLocale.Select(language);
-            foreach(string card in new[]{"play:vanilla","play:mods","play:hostjoin"})surface.Activate(card);
+            foreach(string card in new[]{"play:vanilla","play:mods","hdr:play","play:room:host"})surface.Activate(card);
             Is(asked.Count==0,"no card starts the game meanwhile");
             File.WriteAllText(release,"");
             Until(()=>Gate().Open,"done: Play opens");
@@ -97,13 +97,13 @@ static class ShaderGateDesktopChecks
             try
             {
                 Quiet();int n=Asks();
-                Mods("ModCommand","switch",new[]{"a mod","on"},false);Until(()=>Asks()==n+1&&Gate().Open,"a short change is asked about");Quiet();Is(Asks()==n+1,"once");
-                Mods("ModCommand","apply",null,false);Mods("CheckMods");surface.Activate("check_prompt:close");Quiet();Is(Asks()==n+1,"a start's own apply and a check of the mods ask nothing");
+                Mods("ModCommand","switch",new[]{"a mod","on"},false,null);Until(()=>Asks()==n+1&&Gate().Open,"a short change is asked about");Quiet();Is(Asks()==n+1,"once");
+                Mods("ModCommand","apply",null,false,null);Mods("CheckMods");surface.Activate("check_prompt:close");Quiet();Is(Asks()==n+1,"a start's own apply and a check of the mods ask nothing");
                 File.Delete(file);File.WriteAllText(fail,"");Call("AskShaders");Until(()=>Gate().Now==ShaderGate.Phase.Failed,"it fails");if(surface.HasPrompt)surface.Activate("modal:no");
                 Call("RetryShaders");Until(()=>Gate().CanPlayAnyway,"twice");if(surface.HasPrompt)surface.Activate("modal:no");
                 Is(Gate().PlayAnyway(),"PLAY ANYWAY");n=Asks();
                 Mods("CheckMods");surface.Activate("check_prompt:close");Quiet();Is(Gate().Open&&Asks()==n,"Check mods keeps PLAY ANYWAY");
-                File.Delete(fail);Mods("ModCommand","switch",new[]{"a mod","on"},false);Until(()=>Gate().Now==ShaderGate.Phase.Ready,"a change ends it: prepared, and ready");Is(Asks()>n,"after it was asked");
+                File.Delete(fail);Mods("ModCommand","switch",new[]{"a mod","on"},false,null);Until(()=>Gate().Now==ShaderGate.Phase.Ready,"a change ends it: prepared, and ready");Is(Asks()>n,"after it was asked");
             }
             finally{if(modsBefore!=null)File.WriteAllText(mods,modsBefore);else File.Delete(mods);if(File.Exists(asks))File.Delete(asks);}
 

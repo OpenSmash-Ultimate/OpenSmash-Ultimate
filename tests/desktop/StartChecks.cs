@@ -102,7 +102,7 @@ say done '"ok":true,"code":0,"result":"played","exit_code":0,"secs":1'
         T Get<T>(string field) => (T)typeof(ClassicSurface).GetField(field, Any)!.GetValue(s)!;
         Task Act(string id) => (Task)typeof(MainWindow).GetMethod("Action", Any)!.Invoke(window, [id])!;
         s.ActionRequested += id => _ = Act(id);   // (as the window does with its background actions on)
-        object? Modal() => typeof(ClassicSurface).GetField("_modal", Any)!.GetValue(s);
+        object? Modal() => typeof(ClassicSurface).GetField("_modalShown", Any)!.GetValue(s);
         string Said(string part) => Modal() is { } m ? (string)m.GetType().GetField(part)!.GetValue(m)! : "";
         // (one that ended and waits to be collected is still listed)
         bool Alive(int pid) { if (windows) { try { using var one = Process.GetProcessById(pid); return !one.HasExited; } catch (ArgumentException) { return false; } } try { return !File.ReadAllText($"/proc/{pid}/status").Contains("State:\tZ"); } catch (IOException) { return false; } }

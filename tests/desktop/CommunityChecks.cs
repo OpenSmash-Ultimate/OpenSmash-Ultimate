@@ -61,6 +61,13 @@ static class CommunityChecks
     // without suffix draws not one pixel more. Down to the smallest window.
     public static void TestLabel(string root,string? screenshotDir)
     {
+        // (a folder without a built game too: setup's pages have a header of their own)
+        string fresh=Directory.CreateTempSubdirectory("opensmash-label-").FullName;
+        Directory.CreateDirectory(Path.Combine(fresh,"runtime"));Directory.CreateDirectory(Path.Combine(fresh,"tools"));File.WriteAllText(Path.Combine(fresh,"tools","os_mods.py"),"");
+        try{LabelIn(root,screenshotDir);LabelIn(fresh,null);}finally{Directory.Delete(fresh,true);}
+    }
+    static void LabelIn(string root,string? screenshotDir)
+    {
         try
         {
             foreach(var (w,h) in new[]{(1440,810),(640,360)})

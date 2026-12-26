@@ -69,7 +69,7 @@ static class RealWindowChecks
         s.MarketplaceMessage += m => { if (m.Contains("\"ready\"")) s.MarketplaceLoaded(); };   // (MainWindow hears it only with its background work, which is off here)
         T Get<T>(string field) => (T)typeof(ClassicSurface).GetField(field, Any)!.GetValue(s)!;
         // (a question that stands: its title and text)
-        string Said() { var m = typeof(ClassicSurface).GetField("_modal", Any)!.GetValue(s); return m == null ? "" : $"{m.GetType().GetField("Title")!.GetValue(m)} / {m.GetType().GetField("Body")!.GetValue(m)}"; }
+        string Said() { var m = typeof(ClassicSurface).GetField("_modalShown", Any)!.GetValue(s); return m == null ? "" : $"{m.GetType().GetField("Title")!.GetValue(m)} / {m.GetType().GetField("Body")!.GetValue(m)}"; }
         IntPtr hwnd = IntPtr.Zero; Rect Place() { GetWindowRect(hwnd, out var r); return r; }
         async Task<bool> Until(Func<bool> done, double seconds) { var c = Stopwatch.StartNew(); while (!done()) { if (c.Elapsed.TotalSeconds > seconds) return false; await Task.Delay(20); } return true; }
         void Key(byte k) { keybd_event(k, 0, 0, UIntPtr.Zero); keybd_event(k, 0, 2, UIntPtr.Zero); }

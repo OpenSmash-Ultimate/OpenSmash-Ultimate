@@ -75,7 +75,7 @@ static class CantUseChecks
     static void Tiles(string temporary)
     {
         using var p = Open(temporary, "tiles"); p.S.Navigate("play"); p.S.OpenPlayMenu("vanilla"); p.Frame(); p.Frame();
-        Check(Point(p, "play:vanilla") == "Start the game without mods.", "Play: a choice that can be taken says what it does", Help(p));
+        Check(Point(p, "play:vanilla") == "Start the game without mods and their plugins.", "Play: a choice that can be taken says what it does", Help(p));
         foreach (var (state, why, on) in new (string, string, Action<bool>)[] { ("a job runs", Busy, v => p.S.OperationRunning = v), ("the game is open", Game, v => p.S.GameRunning = v) })
         {
             on(true); foreach (string menu in new[] { "vanilla", "mods" }) { p.S.OpenPlayMenu(menu); p.Frame(); p.Frame(); foreach (string id in new[] { "play:" + menu, $"play:{menu}:room" }) Refused(p, state, id, why); }

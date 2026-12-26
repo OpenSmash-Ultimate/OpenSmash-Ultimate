@@ -126,7 +126,7 @@ else:
         check=Invoke(window,"CheckExternalChanges",false,true);PumpUntil(()=>surface.HasPrompt||check.IsCompleted);surface.Activate("newmods:build");Finish(check);
         Check(changes.Scan().Length==0,"retry enables and remembers externally added mod only after success");
         File.Delete(p.PathIn("status-started"));File.WriteAllText(p.PathIn("hold-status"),"");Status(refresh:"plugin seen while --play waits");
-        var straight=new MainWindow(["--play"],fixture,enableBackgroundActions:false);bool Waits()=>(bool)typeof(MainWindow).GetField("_playQueued",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(straight)!;
+        var straight=new MainWindow(["--play"],fixture,enableBackgroundActions:false);bool Waits()=>(string)typeof(MainWindow).GetField("_playQueued",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(straight)! is not "";
         check=Invoke(straight,"CheckExternalChanges",false,true);PumpUntil(()=>File.Exists(p.PathIn("status-started")));
         straight.Show();Dispatcher.UIThread.RunJobs();
         Check(Waits()&&!check.IsCompleted&&!straight.Surface.GameRunning,"--play during the start-up check waits for it, as the button does");

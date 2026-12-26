@@ -294,13 +294,13 @@ static class OddAnswerChecks
         Do(window, "CheckUpdates", false, false);
         File.WriteAllText(install, "for i in $(seq 1 99); do echo \"  downloading $i %\"; done\ncat <<'X'\nTraceback (most recent call last):\n  File \"/x/tools/linux/install_linux.py\", line 420, in download\n    raise ConnectionResetError(104, 'Connection reset by peer')\nConnectionResetError: [Errno 104] Connection reset by peer\nX\nexit 1\n");
         var stopped = Do(window, "ApplyUpdate"); Shot("update-stopped-box"); Console.WriteLine("MEASURED " + Said().Replace("\n", " | "));
-        Check(stopped == null && State() == "error" && !s.OperationRunning && Said() == "Update did not finish: Check your internet connection, then try again.", "update: stopped at 99 %: said, and the launcher goes on"); typeof(ClassicSurface).GetField("_modal", Any)!.SetValue(s, null); Shot("update-stopped-page");
+        Check(stopped == null && State() == "error" && !s.OperationRunning && Said() == "Update did not finish: Check your internet connection, then try again.", "update: stopped at 99 %: said, and the launcher goes on"); typeof(ClassicSurface).GetField("_modalShown", Any)!.SetValue(s, null); Shot("update-stopped-page");
         // pressed twice, or found by a check while one is being installed
         File.WriteAllText(install, "echo run >> \"$(dirname \"$0\")/ran\"\nfor i in $(seq 1 1200); do [ -e \"$(dirname \"$0\")/go\" ] && break; sleep .05; done\nexit 1\n"); Task one = null!, two = null!; Dispatcher.UIThread.InvokeAsync(() => { one = (Task)typeof(MainWindow).GetMethod("ApplyUpdate", Any)!.Invoke(window, null)!; two = (Task)typeof(MainWindow).GetMethod("ApplyUpdate", Any)!.Invoke(window, null)!; });
         // (the install goes on until the check has been made, however long that takes)
         Wait(() => one is { IsCompleted: true } || two is { IsCompleted: true }, 60); Do(window, "CheckUpdates", false, false); Check(State() == "updating", "update: a check while one is being installed changes nothing (" + State() + ")");
         File.WriteAllText(Path.Combine(root, "tools", "linux", "go"), ""); Wait(() => one.IsCompleted && two.IsCompleted, 60);
-        Check(File.ReadAllLines(Path.Combine(root, "tools", "linux", "ran")).Length == 1, "update: pressed twice, installed once"); typeof(ClassicSurface).GetField("_modal", Any)!.SetValue(s, null);
+        Check(File.ReadAllLines(Path.Combine(root, "tools", "linux", "ran")).Length == 1, "update: pressed twice, installed once"); typeof(ClassicSurface).GetField("_modalShown", Any)!.SetValue(s, null);
         // Storage with half of the install gone
         Do2("StorageStatusAsync"); Page("Storage"); Shot("storage-half"); Check(Field<string>(s, "_storageText") == "Can't tell where the game's folders are.", "Storage with half of the install gone: no program's own words (" + Field<string>(s, "_storageText") + ")");
         window.Close();

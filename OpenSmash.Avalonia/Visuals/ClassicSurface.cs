@@ -565,7 +565,7 @@ public sealed partial class ClassicSurface : Control
     public void Choose(string title,string message,string yes,string no,Action onYes,Action onNo,bool waits=false) { _modal=new Prompt{Title=title,Body=message,Yes=yes,No=no,OnYes=onYes,OnNo=onNo,Waits=waits};UpdateNativeControls();InvalidateVisual(); }
     public void BeginInstall()
     {
-        ResetSteps();_running=true;_succeeded=_stopping=_halted=_logTab=false;_jobStart=SteadyClock.UtcNow;_view="build";IsInstaller=true;_log.Clear();_logAt++;_status="Working… this takes 5 to 30 minutes on most computers, longer on a slow one.";UpdateNativeControls();InvalidateVisual();
+        ResetSteps();_running=true;_succeeded=_stopping=_halted=_noContainer=_logTab=false;_jobStart=SteadyClock.UtcNow;_view="build";IsInstaller=true;_log.Clear();_logAt++;_status="Working… this takes 5 to 30 minutes on most computers, longer on a slow one.";UpdateNativeControls();InvalidateVisual();
     }
     public void ReceiveInstallLine(string line)
     {
@@ -612,7 +612,7 @@ public sealed partial class ClassicSurface : Control
         AnswerShaders(null);ContainerOver();_modal=null;_toldLate.Clear();_running=false;_jobEnd=SteadyClock.UtcNow;_setupEndAt=Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;_halted=!_succeeded&&exit==130;_stopping=false;Sound(_succeeded?MenuSound.Land:_halted?MenuSound.Back:MenuSound.Bump);   // (MenuSounds.cs)
         foreach(var step in _steps.Where(s=>s.State=="run"))SetStepState(step,_succeeded?"done":_halted?"stop":"fail",null,"");
         _errShown=_succeeded||_halted?"":SetupTrouble();   // (SetupProgressArtwork.cs)
-        if(_halted)_errMsg=_errHint="";else if(!_succeeded&&_errMsg=="")_errMsg=$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.";
+        if(_halted){_errHint="";if(!_noContainer)_errMsg="";}else if(!_succeeded&&_errMsg=="")_errMsg=$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.";
         _status=_succeeded?"The game is built. Press Continue to open the launcher.":_errMsg;InvalidateVisual();
     }
     public void BeginShaderStep()

@@ -155,7 +155,7 @@ static class ArenaChecks
         window.Show(); window.Width = 1440; window.Height = 810;
         var surface = window.Surface; surface.FrozenTime = 10;
         var hits = (List<(string Id, System.Drawing.RectangleF R)>)typeof(ClassicSurface).GetField("_hits", Any)!.GetValue(surface)!;
-        string Asked() => typeof(ClassicSurface).GetField("_modal", Any)!.GetValue(surface) is { } m ? m.GetType().GetField("Title")!.GetValue(m) + " / " + m.GetType().GetField("Body")!.GetValue(m) : "nothing";
+        string Asked() => typeof(ClassicSurface).GetField("_modalShown", Any)!.GetValue(surface) is { } m ? m.GetType().GetField("Title")!.GetValue(m) + " / " + m.GetType().GetField("Body")!.GetValue(m) : "nothing";
         void Frame(string name)
         {
             surface.FrozenTime += 5; surface.InvalidateVisual();

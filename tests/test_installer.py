@@ -1547,7 +1547,7 @@ class SecondTryTests(unittest.TestCase):
             f"$Root = '{tmp}'; $AcceptLicense = $true; $VsInstallerDir = '{tmp}'; $env:OPENSMASH_RELEASE_TAG = ''; $env:OPENSMASH_SHADERS_AUTO = '1'; "
             "$Script:Python = @('python'); $global:builds = 0; $global:calls = @(); "
             + ' '.join(f"function {n} {{ }};" for n in nothing) +
-            "function Step-Update { $false }; function Step-GameFiles { @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' } }; "
+            "function Step-Update { $false }; function Step-GameFiles { @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = ''; Shortcut = $false } }; "
             "function Start-Compact { $null }; function Get-VsInstances { @() }; "
             f"function Get-Command {{ param($Name) [pscustomobject]@{{ Source = '{tmp}\\winget.cmd' }} }}; "
             f"function Install-PortableCompiler {{ '{'done' if portable else 'failed'}' }}; "

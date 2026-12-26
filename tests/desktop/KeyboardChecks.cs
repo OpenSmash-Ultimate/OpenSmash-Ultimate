@@ -31,13 +31,15 @@ static class KeyboardChecks
     {
         Directory.CreateDirectory(folder); string ini = Path.Combine(folder, "controllers.ini");
         var map = new KeyMap(ini);
-        Check(map.Shown("A") == "U" && map.Shown("X") == "Space" && map.Shown("ZR") == ";" && map.Shown("LSTICK_UP") == "W" && map.Keys("UP").SequenceEqual([38]) && map.Shown("MODX") == "Shift" && map.Keys("MODY").Length == 0 && !map.Has("WALK") && map.Player == "0" && !KeyMap.Buttons.Any(map.Changed), "keyboard: without a file, the game's own keys (hle_pad.c KB_DEFAULT, the leverless set)");
-        map.Begin("B", []); map.Pressed(0xBC); string own = File.ReadAllText(ini); Check(map.Shown("B") == "," && own.Contains("[leverless]") && own.Contains("B = Comma") && !own.Contains("[keyboard]") && map.Changed("B"), "keyboard: a key of that set is written to its section, punctuation by its name");
-        File.AppendAllText(ini, "\n[keyboard]\nA = G\nmovement = leverless\n"); map = new KeyMap(ini); Check(map.Shown("A") == "U" && map.Shown("B") == ",", "keyboard: with movement = leverless, [keyboard]'s own keys are not used");
+        Check(map.Shown("A") == "Z" && map.Shown("X") == "C" && map.Shown("ZR") == "W" && map.Has("WALK") && !map.Has("MODX") && map.Player == "1" && !KeyMap.Buttons.Any(map.Changed), "keyboard: without a file, the game's own keys (hle_pad.c KB_DEFAULT, the standard set), for player 1");
+        File.WriteAllText(ini, "[general]\nkeyboard_player = 0\n[keyboard]\nmovement = leverless\n"); map = new KeyMap(ini);
+        Check(map.Shown("A") == "U" && map.Shown("X") == "Space" && map.Shown("ZR") == ";" && map.Shown("LSTICK_UP") == "W" && map.Keys("UP").SequenceEqual([38]) && map.Shown("MODX") == "Shift" && map.Keys("MODY").Length == 0 && !map.Has("WALK") && map.Player == "0" && !KeyMap.Buttons.Any(map.Changed), "keyboard: with movement = leverless, that set (hle_pad.c), and nothing is marked as changed");
+        map.Begin("B", []); map.Pressed(0xBC); string own = File.ReadAllText(ini); Check(map.Shown("B") == "," && own.Contains("[leverless]") && own.Contains("B = Comma") && map.Changed("B"), "keyboard: a key of that set is written to its section, punctuation by its name");
+        File.WriteAllText(ini, own.Replace("[keyboard]", "[keyboard]\nA = G")); map = new KeyMap(ini); Check(map.Shown("A") == "U" && map.Shown("B") == ",", "keyboard: with movement = leverless, [keyboard]'s own keys are not used");
         foreach (string how in new[] { "full", "ssf2", "else" }) { File.WriteAllText(ini, $"[keyboard]\nmovement = {how}\n[leverless]\nA = G\n"); map = new KeyMap(ini); Check(map.Shown("A") == "Z" && map.Shown("ZL") == "Q" && map.Shown("UP") == "" && map.Has("WALK") && !map.Has("MODX"), $"keyboard: movement = {how} has the keys of [keyboard]"); }
         File.WriteAllText(ini, "[keyboard]\nA = G\n"); map = new KeyMap(ini); Check(map.Shown("A") == "G" && map.Shown("B") == "X", "keyboard: a file with keys from before there was a choice keeps that set");
         map.Default("A"); map = new KeyMap(ini); Check(map.Shown("A") == "Z" && File.ReadAllText(ini).Contains("movement = full"), "keyboard: also when its last key goes back to default");
-        map.Reset(); Check(new KeyMap(ini).Shown("A") == "U" && !File.ReadAllText(ini).Contains("movement"), "keyboard: Reset brings the default set");
+        map.Reset(); Check(new KeyMap(ini).Shown("A") == "Z" && !File.ReadAllText(ini).Contains("movement"), "keyboard: Reset brings the default set");
         File.WriteAllText(ini, "; mine\n[general]\nkeyboard_player = 2\n[keyboard]\nA = G, num5, return\nB = none\nSTICK_L = 0x41\n[device default]\nA = east\n");
         map = new KeyMap(ini);
         Check(map.Player == "2" && map.Keys("A").SequenceEqual([(int)'G', 0x65, 13]) && map.Keys("B").Length == 0 && map.Keys("LSTICK").SequenceEqual([(int)'A']), "keyboard: lists, other names of a key, none, a code and the older name of a stick click are read");
@@ -56,7 +58,7 @@ static class KeyboardChecks
     static void Page(string root)
     {
         var project = new Project(root, Project.CurrentPlatform); string ini = project.ConfigFile("controllers.ini"); string? saved = File.Exists(ini) ? File.ReadAllText(ini) : null;
-        Directory.CreateDirectory(Path.GetDirectoryName(ini)!); File.WriteAllText(ini, "[device default]\nA = east\n[device aa]\ndpad_moves = on\n");
+        Directory.CreateDirectory(Path.GetDirectoryName(ini)!); File.WriteAllText(ini, "[general]\nkeyboard_player = 0\n[keyboard]\nmovement = leverless\n[device default]\nA = east\n[device aa]\ndpad_moves = on\n");
         var pads = new NoPads { List = [new PadDevice(1, "Pro Controller", "switchpro", "aa")] };
         bool built = File.Exists(project.GameExecutable); if (!built) { Directory.CreateDirectory(Path.GetDirectoryName(project.GameExecutable)!); File.WriteAllText(project.GameExecutable, "stand-in"); }
         var window = new MainWindow([], root, enableBackgroundActions: false); var s = window.Surface; s.PadSourceFactory = () => pads; s.FrozenTime = 5;
@@ -105,7 +107,7 @@ static class KeyboardChecks
             while (from.TryDequeue(out var f)) foreach (var k in new[] { PhysicalKey.ArrowUp, PhysicalKey.ArrowDown, PhysicalKey.ArrowLeft, PhysicalKey.ArrowRight }) { To(f); Key(k); if (seen.Add(s.RemapFocus)) from.Enqueue(s.RemapFocus); }
             var all = KeyMap.Buttons.Where(s.Keyboard!.Has).Select(b => "keys:set:" + b).Concat(["keys:player", "keys:reset", "settings:pads", "remap:pads"]).Where(id => !seen.Contains(id)).ToList(); Check(all.Count == 0, "keyboard page: the arrows reach every button " + string.Join(", ", all));
             To("keys:set:A"); MoveChecks.Walk(window, () => { if (s.InColumn) Key(PhysicalKey.ArrowRight); return s.RemapFocus; }, "Controls, keyboard");
-            File.WriteAllText(ini, File.ReadAllText(ini).Replace("keyboard_player", "; keyboard_player")); s.Activate("keys:less"); s.Activate("keys:player"); s.Activate("keys:player"); Check(File.ReadAllText(ini).Contains("keyboard_player = 1"), "keyboard page: the player is chosen there too");
+            File.WriteAllText(ini, File.ReadAllText(ini).Replace("keyboard_player", "; keyboard_player")); s.Activate("keys:less"); s.Activate("keys:player"); Check(File.ReadAllText(ini).Contains("keyboard_player = 1"), "keyboard page: the player is chosen there too");
             To("remap:pads"); Key(PhysicalKey.Enter); Check(s.RemapFocus == "remap:pad:keyboard", "keyboard page: the list opens on the one that is used"); Key(PhysicalKey.ArrowUp); Key(PhysicalKey.Enter); Check(!s.OnKeyboard, "keyboard page: Up and Enter go back to the controller");
             pads.List.Clear(); Key(PhysicalKey.Escape); s.Navigate("remap"); Step(); Check(s.OnKeyboard, "keyboard page: shown at once when no controller is connected");
 

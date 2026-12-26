@@ -17,10 +17,12 @@ static class ContainerChecks
         Check(surface.HasPrompt&&answers.Count==0,"the container question is shown and waits");
         surface.Confirm("STOP THE BUILD?","",()=>{});surface.Activate("modal:no");
         Check(surface.HasPrompt&&answers.Count==0,"a message closed over the question brings it back");
-        surface.Alert("WORKING","");surface.Activate("modal:yes");
-        Check(surface.HasPrompt&&answers.Count==0,"an alert closed over the question brings it back");
+        surface.Alert("WORKING","");
+        Check(surface.HasPrompt&&answers.Count==0,"an alert waits until the question is answered");
         surface.Activate("modal:yes");
-        Check(!surface.HasPrompt&&answers.SequenceEqual(new[]{"yes"}),"YES answers the installer");
+        Check(surface.HasPrompt&&answers.SequenceEqual(new[]{"yes"}),"Yes answers the installer, and the alert is told then");
+        surface.Activate("modal:yes");
+        Check(!surface.HasPrompt&&answers.Count==1,"closing the alert answers nothing more");
         surface.Confirm("STOP THE BUILD?","",()=>{});surface.Activate("modal:no");
         Check(!surface.HasPrompt,"an answered question does not come back");
         surface.ReceiveInstallLine("CONTAINER? toolbox");surface.Activate("modal:no");

@@ -47,7 +47,7 @@ static class StartSignChecks
             typeof(ClassicSurface).GetField("ActionRequested", Any)!.SetValue(s, null); s.ActionRequested += asked.Add;
             s.SetMods("{\"mods\":[{\"name\":\"one\",\"title\":\"One\",\"enabled\":true},{\"name\":\"two\",\"title\":\"Two\",\"enabled\":false}]}");
             LaunchPresets Sets() => (LaunchPresets)Get("_presets")!;
-            void Close() { Set("_board", null); Set("_modal", null); Set("_presetAsk", ""); Set("_folders", null); Set("_newModsPrompt", false); Set("_checkModsPrompt", false); s.Navigate("play"); Step(); asked.Clear(); }
+            void Close() { Set("_board", null); Set("_modalShown", null); Set("_presetAsk", ""); Set("_folders", null); Set("_newModsPrompt", false); Set("_checkModsPrompt", false); s.Navigate("play"); Step(); asked.Clear(); }
             void Settings(string page) { s.Navigate("settings"); Step(); var tabs = (System.Collections.IList)Get("_settingsTabs")!; for (int i = 0; i < tabs.Count; i++) if ((string)tabs[i]!.GetType().GetField("Name", Any)!.GetValue(tabs[i])! == page) s.Activate("tab:" + i); }
             void Named(string name) { s.Navigate("presets"); Step(); s.Activate("ps:new"); Set("_board", null); Step(); ((Avalonia.Controls.TextBox)Get("_presetName")!).Text = name; }
             // (Storage asks a program where the folders are, and its button is grey until that has answered)

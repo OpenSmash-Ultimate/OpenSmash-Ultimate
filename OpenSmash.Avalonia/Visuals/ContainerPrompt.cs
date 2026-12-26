@@ -5,6 +5,7 @@ namespace OpenSmash.Visuals;
 public sealed partial class ClassicSurface
 {
     Prompt? _containerPrompt;
+    bool _noContainer;   // (the stop was the No to that question: the page says how to go on)
 
     /// <summary>true: line was the question, and it is shown</summary>
     public bool AskContainer(string line)
@@ -18,7 +19,7 @@ public sealed partial class ClassicSurface
                 +"\n\nAbout 500 MB are downloaded first, then the container's packages. In all it takes about 4 GB of disk, besides the game."
                 +"\n\nNothing is added to the system itself. To remove it later: "+tool+" rm --force opensmash",
             Yes="Yes",No="No",OnYes=()=>Answer("yes"),
-            OnNo=()=>{_errMsg="Nothing was made. Press Resume to be asked about the container again.";Answer("no");}};
+            OnNo=()=>{_noContainer=true;_errMsg="Nothing was made. Press Resume to be asked about the container again.";Answer("no");}};
         UpdateNativeControls();InvalidateVisual();return true;
     }
 

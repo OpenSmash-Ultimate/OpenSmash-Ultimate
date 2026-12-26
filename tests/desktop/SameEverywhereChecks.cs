@@ -40,7 +40,7 @@ static class SameEverywhereChecks
             Step(.02); Step(.02); string sounds = string.Join("+", heard); Step(1); return sounds;
         }
         string Told() => string.Join(" | ", s.Hints().Select(h => string.Join("/", h.Signs.Select(ClassicSurface.SignName)) + " " + h.What));
-        string At() => $"{Of("SoundPage")}@{Of("SoundAt")}|{Get("_modBar")}|{Get("_board") != null}|{Get("_folders") != null}|{Get("_modal")?.GetHashCode()}";
+        string At() => $"{Of("SoundPage")}@{Of("SoundAt")}|{Get("_modBar")}|{Get("_board") != null}|{Get("_folders") != null}|{Get("_modalShown")?.GetHashCode()}";
 
         var mods = Enumerable.Range(0, 24).Select(i => new { name = "Mod " + i, title = "Mod " + i, enabled = i % 3 != 0, category = "Stages", author = "Ann", group = "", group_title = "", part = "", gamebanana = i.ToString() });
         s.SetMods(JsonSerializer.Serialize(new { mods }));
@@ -74,7 +74,7 @@ static class SameEverywhereChecks
         ];
         void Open(Action open)
         {
-            Set("_board", null); Set("_modal", null); Set("_presetAsk", ""); Set("_fighterPickOpen", false); Set("_openDropdownKey", null); s.Navigate("play"); Step();
+            Set("_board", null); Set("_modalShown", null); Set("_presetAsk", ""); Set("_fighterPickOpen", false); Set("_openDropdownKey", null); s.Navigate("play"); Step();
             Set("_used", Enum.ToObject(typeof(ClassicSurface).GetNestedType("UsedLast", Any)!, 2)); Set("_usedPad", Pad); Set("_keys", true); Set("_hover", "");
             open(); Step(1); Step(1); Set("_edge", "");   // (an end is heard once: here every press counts)
         }
@@ -172,7 +172,7 @@ static class SameEverywhereChecks
             string ByKey(PhysicalKey key)
             {   // (where it leads, what it asks for and how it sounds; a job of Downloads without its number, each opening has new ones)
                 heard.Clear(); asked = ""; s.FrozenTime += .5; window.KeyPressQwerty(key, 0); window.KeyReleaseQwerty(key, 0); Dispatcher.UIThread.RunJobs(); Step(.02); Step(.02); string sounds = string.Join("+", heard); Step(1);
-                string box = Get("_modal") is { } m ? (string)m.GetType().GetField("Title")!.GetValue(m)! : "";
+                string box = Get("_modalShown") is { } m ? (string)m.GetType().GetField("Title")!.GetValue(m)! : "";
                 return $"{Of("SoundPage")} {System.Text.RegularExpressions.Regex.Replace($"{Of("SoundAt")}", @"dl:(job|done):\d+", "dl:$1")} bar {Get("_modBar")} list {Get("_openDropdownKey")} {Get("_fighterPickOpen")} held {Get("_editRow")} box {box}{Get("_presetAsk")} {Get("_board") != null} {Get("_folders")?.GetType().GetField("At")!.GetValue(Get("_folders"))} asked {asked} heard {sounds}";
             }
             void Typing(string what, bool typed) { taken = null; window.KeyPressQwerty(PhysicalKey.Space, 0); window.KeyReleaseQwerty(PhysicalKey.Space, 0); if (taken != !typed) throw new Exception($"FAIL same everywhere: {what}: Space is {(typed ? "not left to the text" : "typed")}"); if (typed) window.KeyTextInput(" "); Step(); }

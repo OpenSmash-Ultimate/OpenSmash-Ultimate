@@ -57,6 +57,15 @@ public sealed partial class ClassicSurface
         }
     }
 
+    // A pre-release says so on every page, setup's too, under the name: nothing beside it moves.
+    void PaintTestLabel(Graphics g, float x, float h)
+    {
+        if (OpenSmash.Core.Updater.TestLabel is not string test) return;
+        float s = _s; var tf = FB(9.5f * s, true); float tw = ArtworkTheme.TextWidth(g, test, tf, .8f * s, false), th = 12 * s, ty = h - th;
+        using (var b = new SolidBrush(A(FrameYellow))) g.FillRectangle(b, x, ty, tw + 10 * s, th);
+        ArtworkTheme.Label(g, test, tf, A(Color.Black), x + 5 * s, ty, th, .8f * s);
+    }
+
     // The black bar at the top: the brand, and the steps of setup where the other pages have their names.
     void PaintSetupHeader(Graphics g, int W)
     {
@@ -68,6 +77,7 @@ public sealed partial class ClassicSurface
         float w1 = ArtworkTheme.TextWidth(g, "OPENSMASH", brand, 0, false), spread = (w1 - ArtworkTheme.TextWidth(g, "ULTIMATE", small, 0, false) - 2 * s) / 7;
         ArtworkTheme.Label(g, "OPENSMASH", brand, ArtworkTheme.Text, wx, cy - 19 * s, 24 * s);
         ArtworkTheme.Label(g, "ULTIMATE", small, ArtworkTheme.Mix(ArtworkTheme.Bg, ArtworkTheme.Text, .72f), wx + s, cy + 6 * s, 12 * s, spread);
+        PaintTestLabel(g, x, h);
 
         string[] names = Installed && _view == "setup" || _jobKind != "install" && _view == "build" ? [] : ["Folder", "Game files", "Build"];
         int at = IsFirstRun ? 0 : _view == "setup" ? 1 : 2;

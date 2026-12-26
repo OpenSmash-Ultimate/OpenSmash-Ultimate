@@ -23,10 +23,10 @@ static class StorageChecks
         var surface=window.Surface;string file=project.PathIn("config","save_disk.txt"),modules=project.PathIn("dump","modules");
         string? before=File.Exists(file)?File.ReadAllText(file):null;
         bool on=DiskSpace.Saving(project.Root);
-        Finish(Call<Task>(window,"Action","storage:save_disk"));
+        surface.Activate("storage:save_disk");
         check(DiskSpace.Saving(project.Root)==!on&&File.ReadAllText(file)==(on?"off\n":"on\n"),"Save disk space's switch writes config/save_disk.txt");
         capture("launcher-settings-storage-"+(on?"off":"on"));
-        Finish(Call<Task>(window,"Action","storage:save_disk"));
+        surface.Activate("storage:save_disk");
         check(DiskSpace.Saving(project.Root)==on,"and turns it back");
         string language=UiLocale.Preference;   // (the row is as high as its text: pictures of the longer languages)
         foreach(string code in new[]{"de","fr","ja"}){UiLocale.Select(code);capture("launcher-settings-storage-"+code);}
@@ -54,13 +54,14 @@ static class StorageChecks
             capture("launcher-game-file-missing");
             surface.Activate("modal:no");
             check(!Finish(ready),"without it the game does not start");
-            // (the shaders' preparation in the background stops with a message just then: Play waited for an answer for good)
+            // (the shaders' preparation in the background stops with a message just then: the question keeps its place, Play does not wait for good)
             ready=Call<Task<bool>>(window,"GameSourceReady",project);surface.Alert("SHADER COMPILE STOPPED","x");
-            check(!Finish(ready)&&surface.HasPrompt,"a message in the question's place answers it with No, and is itself shown");
+            check(!ready.IsCompleted&&surface.HasPrompt,"a message that comes meanwhile waits until the question is answered");surface.Activate("modal:no");
+            check(!Finish(ready)&&surface.HasPrompt,"and is shown after it");
             surface.Activate("modal:yes");
-            ready=Call<Task<bool>>(window,"GameSourceReady",project);string view=surface.CurrentView;surface.Navigate("home");
+            ready=Call<Task<bool>>(window,"GameSourceReady",project);string view=surface.CurrentView;int tab=(int)typeof(OpenSmash.Visuals.ClassicSurface).GetField("_settingsTab",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(surface)!;surface.Navigate("play");
             check(!Finish(ready)&&!surface.HasPrompt,"so does another page");
-            var clock=surface.FrozenTime;surface.FrozenTime=10;surface.Navigate(view);surface.Activate("tab:6");surface.FrozenTime=clock;   // (its fade-in over, as before)
+            var clock=surface.FrozenTime;surface.FrozenTime=10;surface.Navigate(view);surface.Activate("tab:"+tab);surface.FrozenTime=clock;   // (its fade-in over, as before)
             int yes=0,no=0;surface.Choose("T","B","YES","NO",()=>yes++,()=>no++,waits:true);surface.Activate("modal:yes");
             check(yes==1&&no==0,"YES is only a yes");
             surface.Choose("T","B","YES","NO",()=>yes++,()=>no++,waits:true);surface.Activate("modal:no");

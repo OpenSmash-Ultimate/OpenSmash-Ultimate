@@ -38,7 +38,7 @@ static class ComfortChecks
         void Start(bool host)
         {   // (as far as the game, which is no program here: the box that says so is closed)
             var going = (Task)typeof(MainWindow).GetMethod("StartRoom", Any)!.Invoke(window, [host])!; var end = DateTime.UtcNow.AddSeconds(40);
-            while (!going.IsCompleted) { Step(); if (s.HasPrompt) s.Activate(Get("_modal")!.GetType().GetField("Mid")!.GetValue(Get("_modal")) is "Join anyway" ? "modal:mid" : "modal:no"); if (DateTime.UtcNow > end) throw new TimeoutException("the room's start"); Thread.Sleep(5); }
+            while (!going.IsCompleted) { Step(); if (s.HasPrompt) s.Activate(Get("_modalShown")!.GetType().GetField("Mid")!.GetValue(Get("_modalShown")) is "Join anyway" ? "modal:mid" : "modal:no"); if (DateTime.UtcNow > end) throw new TimeoutException("the room's start"); Thread.Sleep(5); }
             for (int i = 0; i < 5 && s.HasPrompt; i++) { Key(PhysicalKey.Escape); }
         }
         bool asks = MainWindow.AsksForController; MainWindow.AsksForController = false;
@@ -92,7 +92,7 @@ static class ComfortChecks
                 File.Delete(note); File.Delete(seen); var job = start(); bool held = false; var end = DateTime.UtcNow.AddSeconds(120);
                 while (!job.IsCompleted) { Dispatcher.UIThread.RunJobs(); if (!held && Awake()) { held = true; File.WriteAllText(seen, ""); } if (DateTime.UtcNow > end) throw new TimeoutException(what); Thread.Sleep(5); }
                 for (int i = 0; i < 3000 && Awake(); i++) Thread.Sleep(10);
-                Check(held == holds && !Awake(), $"{what}: the PC {(holds ? "stays awake until it is over" : "may sleep")}"); Set("_modal", null); Step();
+                Check(held == holds && !Awake(), $"{what}: the PC {(holds ? "stays awake until it is over" : "may sleep")}"); Set("_modalShown", null); Step();
             }
             Task Call(string method, params object?[] with) => (Task)typeof(MainWindow).GetMethod(method, Any)!.Invoke(window, with)!;
             Environment.SetEnvironmentVariable("PATH", bin + ":" + path);

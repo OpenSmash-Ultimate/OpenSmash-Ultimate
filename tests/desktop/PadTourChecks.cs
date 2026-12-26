@@ -114,7 +114,7 @@ static class PadTourChecks
                 if (lost.Count > 0) wrong.Add($"{at}: chosen but not on the page: {string.Join(", ", lost)}");
                 Console.WriteLine($"  {at}: {seen.Count} places from {first}; {hints}");
                 if (name.StartsWith("question")) { bool back = s.Hints().Any(q => q.Signs[0].Control == "east"); Press("east"); Step(); if (s.HasPrompt == back) wrong.Add($"{at}: back does not do what the hint says"); }
-                if (s.HasPrompt) { if (Get("_modal") != null) s.Activate("modal:no"); Set("_board", null); Set("_presetAsk", ""); }
+                if (s.HasPrompt) { if (Get("_modalShown") != null) s.Activate("modal:no"); Set("_board", null); Set("_presetAsk", ""); }
             }
         }
 
@@ -166,7 +166,7 @@ static class PadTourChecks
         // ---- whole tasks, each from Play to its end, with nothing but the pad ----
         var asked = new List<string>(); Task doing = Task.CompletedTask;
         s.ActionRequested += id => { asked.Add(id); if (id is not ("close" or "newslink" or "act:open") && real) doing = Task.WhenAll(doing, (Task)typeof(MainWindow).GetMethod("Action", Any)!.Invoke(window, [id])!); };   // (Mods asks twice on the way to the list)
-        string Shown() => Get("_modal") is { } box ? box.GetType().GetField("Title")!.GetValue(box) + ": " + box.GetType().GetField("Body")!.GetValue(box) : s.CurrentView;
+        string Shown() => Get("_modalShown") is { } box ? box.GetType().GetField("Title")!.GetValue(box) + ": " + box.GetType().GetField("Body")!.GetValue(box) : s.CurrentView;
         void Settle(Func<bool> done, string what)
         {
             var end = DateTime.UtcNow.AddSeconds(20);

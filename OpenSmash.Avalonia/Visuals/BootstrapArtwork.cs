@@ -84,7 +84,7 @@ public sealed partial class ClassicSurface
     {
         if (!ShortOfSpace) return false;
         double free = Math.Floor(FreeSpace(Project!.Root)!.Value); string words = OpenSmash.Launcher.UiLocale.Format("The build needs about {0} GB and this drive has {1} GB free.", BuildSpace(Project, SaveDiskOn), free);
-        if (!SaveDiskOn && SaveDiskSupported && free >= BuildSpace(Project, true) && BuildSpace(Project, true) < BuildSpace(Project))
+        if (!SaveDiskOn && SaveDiskSupported && free >= BuildSpace(Project, true) && BuildSpace(Project, true) < BuildSpace(Project, false))
             Confirm("Not enough room", words + " " + OpenSmash.Launcher.UiLocale.Text("Save disk space makes it fit, as long as your game files stay where they are."), () => { ToggleSaveDisk(); Activate("act:install"); }, "Save space", "Go back");
         else Alert("Not enough room", words + " " + OpenSmash.Launcher.UiLocale.Text("Free some space, or move the OpenSmash folder to a drive with more."));
         return true;

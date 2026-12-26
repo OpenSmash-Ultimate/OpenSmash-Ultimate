@@ -59,7 +59,7 @@ static class LongRunChecks
     static object? Call(MainWindow window, string method, params object?[] with) { var m = typeof(MainWindow).GetMethod(method, Any)!; return m.Invoke(window, [.. with, .. m.GetParameters().Skip(with.Length).Select(p => p.DefaultValue)]); }   // (what is not given stays as the method has it)
     static void Do(MainWindow window, string method, params object?[] with) { var task = (Task)Call(window, method, with)!; if (!Wait(() => task.IsCompleted, 120)) throw new TimeoutException("FAIL " + method); task.GetAwaiter().GetResult(); }
     static T Field<T>(object of, string name) => (T)of.GetType().GetField(name, Any)!.GetValue(of)!;
-    static string Says(ClassicSurface s, string part = "Title") => Field<object?>(s, "_modal") is { } m ? (string)m.GetType().GetField(part)!.GetValue(m)! : "";
+    static string Says(ClassicSurface s, string part = "Title") => Field<object?>(s, "_modalShown") is { } m ? (string)m.GetType().GetField(part)!.GetValue(m)! : "";
     static void Still(double seconds) { var clock = Stopwatch.StartNew(); Wait(() => clock.Elapsed.TotalSeconds > seconds, seconds + 5); }
     // What the launcher asked by itself is answered; and the ticket's renewal waits by the clock again (it looks at it every OnlinePass.Look, off
     // the window's thread; one moved forward before that wait began would be no time gone by for it).

@@ -120,7 +120,7 @@ static class RowStateChecks
     static void Fps(string temporary)
     {
         using var p = new OptionEdgeChecks.Place(temporary, "fps"); p.Tab("Display & Graphics"); p.Shot("fps-off");
-        Check(p["overlay"] == "0" && p.Shown("overlay") == "Off" && p.Text("display.ini") == "", "overlay: off for a new player, and nothing is written", p.Shown("overlay"));
+        Check(p["overlay"] == "1" && p.Shown("overlay") == "FPS" && p.Text("display.ini") == "", "overlay: the frame rate for a new player, and nothing is written", p.Shown("overlay"));
         Check(p.Values("overlay").SequenceEqual(["0", "1", "2"]) && p.Labels("overlay").SequenceEqual(["Off", "FPS", "Details"]), "overlay: Off, FPS and Details", string.Join(" ", p.Labels("overlay")));
         p.Outside("display.ini", "overlay = 1\n"); p.S.ReloadSettingsIfChanged(); p.Tab("Display & Graphics"); p.S.Navigate("play"); p.S.ValidateSettingsForPlay();
         Check(p.Shown("overlay") == "FPS" && p.Text("display.ini") == "overlay = 1\n", "overlay: on in an older file is FPS, and stays there", p.Shown("overlay"));
@@ -156,7 +156,7 @@ static class RowStateChecks
             {
                 ClassicSurface.RowsOf = system; bool windows = system == DesktopPlatform.Windows;
                 using var p = new OptionEdgeChecks.Place(temporary, "on-" + system, ("display.ini", file)); var rows = Listed(p);
-                Check(rows.Contains("gpu") == windows && rows.Contains("renderer") == windows, $"{system}: Graphics card and Renderer {(windows ? "listed" : "not listed")}", string.Join(" ", rows));
+                Check(rows.Contains("gpu") == windows && rows.Contains("renderer") == (system != DesktopPlatform.MacOS), $"{system}: Graphics card {(windows ? "listed" : "not listed")}, Renderer {(system != DesktopPlatform.MacOS ? "listed" : "not listed")}", string.Join(" ", rows));
                 if (windows) Check(p.Values("renderer").SequenceEqual(["auto", "direct3d11", "vulkan"]) && p.Labels("renderer").Length == p.Values("renderer").Length && p.Shown("renderer") == "Direct3D 11", $"{system}: Renderer's choices", string.Join(" ", p.Values("renderer")) + ", " + p.Shown("renderer"));
                 p.Tab("Display & Graphics"); p.Shot("graphics-" + system.ToString().ToLowerInvariant()); var stops = Stops(p, "Display & Graphics"); p.S.Navigate("play"); p.S.ValidateSettingsForPlay();
                 Check(p.Text("display.ini") == file && stops.Contains("pacing") && stops.Contains("overlay"), $"{system}: what is not listed stays in the file");

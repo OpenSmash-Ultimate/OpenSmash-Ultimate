@@ -5,8 +5,89 @@ using OpenSmash.Core;
 
 static class BootstrapChecks
 {
+    // What a first install downloads and what the installer is told, with releases of this test's own server: a pre-release's
+    // launcher takes its own release's files, never an older version's (0.6.4-rc.1 fetched v0.6.3's), and nothing without a checksum.
+    static async Task FirstInstall(string temporary, Action<bool,string> check)
+    {
+        string old=new('3',40),rc=new('5',40),rc3=new('6',40),man=Releases.ManifestName,repo=Releases.Repo,none="";
+        var published=new Dictionary<string,string>{["0.6.3"]=old,["0.6.4-rc.2"]=rc};bool api=true,web=true;
+        var listener=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);listener.Start();string at="http://127.0.0.1:"+((IPEndPoint)listener.LocalEndpoint).Port;
+        string Dl(string v)=>"/"+repo+"/releases/download/v"+v+"/"+man;
+        string Rel(string v)=>"{\"tag_name\":\"v"+v+"\",\"prerelease\":"+(v.Contains('-')?"true":"false")+",\"assets\":[{\"name\":\""+man+"\",\"browser_download_url\":\""+at+Dl(v)+"\"},{\"name\":\"opensmash-source.zip\",\"browser_download_url\":\"https://github.com/"+repo+"/releases/download/v"+v+"/opensmash-source.zip\"}]}";
+        (int,string,string) Answer(string path)
+        {
+            if(path.StartsWith("/repos/"))return !api?(403,"","{}"):path.EndsWith("/releases/latest")?(200,"",Rel("0.6.3")):(200,"","["+string.Join(",",published.Keys.Reverse().Select(Rel))+"]");
+            if(!web)return(503,"","");
+            if(path=="/"+repo+"/releases/latest")return(302,"/"+repo+"/releases/tag/v0.6.3","");
+            foreach(var (v,c) in published)if(path==Dl(v))return(200,"","{\"schema\":1,\"version\":\""+v+"\",\"commit\":\""+c+"\""+(v==none?"":",\"source\":{\"file\":\"opensmash-source.zip\",\"sha256\":\""+new string('a',64)+"\"}")+"}");
+            return(404,"","");
+        }
+        _=Task.Run(async()=>
+        {
+            while(true)
+            {
+                System.Net.Sockets.TcpClient c;try{c=await listener.AcceptTcpClientAsync();}catch{return;}
+                _=Task.Run(()=>
+                {
+                    using(c)
+                    {
+                        var s=c.GetStream();var rd=new StreamReader(s);string first=rd.ReadLine()??"";while(!string.IsNullOrEmpty(rd.ReadLine())){}
+                        var (code,to,body)=Answer(first.Split(' ').ElementAtOrDefault(1)??"/");
+                        s.Write(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 "+code+" X\r\nContent-Length: "+body.Length+"\r\nConnection: close\r\n"+(to!=""?"Location: "+to+"\r\n":"")+"\r\n"+body));s.Flush();
+                    }
+                });
+            }
+        });
+        async Task<string> Fetch(string v)
+        {
+            Updater.TestCurrent=SemVer.Parse(v);
+            // (the files' address is github.com's: without the API it is made from this test's server, which Of refuses, as it should)
+            try{var release=await BootstrapSource.ReleaseToInstall(CancellationToken.None);if(release.Source is {} file)file.Url="https://github.com/"+repo+"/releases/download/"+release.Tag+"/"+file.File;var source=BootstrapSource.Of(release);return source.Sha256==new string('a',64)?source.Revision:"no checksum";}
+            catch(Exception e) when(e is InvalidOperationException or InvalidDataException or HttpRequestException){return OpenSmash.MainWindow.DownloadTrouble(e);}
+        }
+        string dir=Path.Combine(temporary,"first-install");Directory.CreateDirectory(Path.Combine(dir,"tools"));
+        async Task<(string,string)> Told(string v,string files,bool first)
+        {
+            Updater.TestCurrent=SemVer.Parse(v);File.WriteAllText(Path.Combine(dir,"tools","source_version.txt"),files+" 2026-12-23\n");
+            var said=await Updater.ForInstallerAsync(dir,first);return(said.GetValueOrDefault("OPENSMASH_RELEASE_TAG",""),said.GetValueOrDefault("OPENSMASH_UPDATE_COMMIT",""));
+        }
+        int retry=Releases.PageRetryMs;Releases.PageRetryMs=10;
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API",at);Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB",at);string got;
+            check(await Fetch("0.6.3")==old,"first install, 0.6.3: the stable release's files");
+            check((got=await Fetch("0.6.4-rc.2"))==rc,"first install, 0.6.4-rc.2: its own files ("+got+")");
+            check(await Told("0.6.4-rc.2",rc,true)==("v0.6.4-rc.2",""),"... and its own ready-made runtime");
+            check(await Told("0.6.4-rc.2",old,true)==("v0.6.4-rc.2",rc),"rc.2's launcher in a v0.6.3 folder never built: the installer brings the files to rc.2 first");
+            check((await Told("0.6.4-rc.2",old,false)).Item2=="","a folder with a built game is never moved by that: its update asks");
+            check(await Told("0.6.3",old,true)==("v0.6.3",""),"0.6.3's own folder: its release is named");
+            check(await Told("0.6.3",new string('7',40),true)==("",""),"0.6.3 in a folder of other files: no release named");
+            none="0.6.4-rc.2";check((got=await Fetch("0.6.4-rc.2")).Contains("does not say how to check"),"a release without a checksum for its files: nothing is downloaded ("+got+")");none="";
+            api=false;check(await Told("0.6.4-rc.2",rc,true)==("v0.6.4-rc.2",""),"the API at its limit: rc.2's own runtime all the same");
+            web=false;got=await Fetch("0.6.4-rc.2");check(got.Contains("GitHub answered with an error"),"GitHub not answering: a message, nothing older ("+got+")");
+            api=web=true;published["0.6.4-rc.3"]=rc3;check(await Fetch("0.6.4-rc.2")==rc,"rc.3 out too: rc.2's launcher installs rc.2");
+            published.Remove("0.6.4-rc.2");check(await Fetch("0.6.4-rc.2")==rc3,"rc.2 taken back, rc.3 out: rc.3's files");
+            published.Remove("0.6.4-rc.3");check((got=await Fetch("0.6.4-rc.2")).Contains("no longer published"),"rc.2 taken back, nothing newer: a message, not v0.6.3 ("+got+")");
+            var me=SemVer.Parse("0.6.4-rc.2");
+            check(Updater.TakesOver(me,"0.6.3")&&Updater.TakesOver(me,"")&&!Updater.TakesOver(me,"0.6.4-rc.2")&&!Updater.TakesOver(me,"0.6.4")&&!Updater.TakesOver(SemVer.Parse("0.6.4"),"0.6.3"),"a test version started elsewhere asks to take an older launcher's place, and only then");
+            string there=Path.Combine(dir,"OpenSmash.exe"),self=Path.Combine(dir,"download.exe");check(Updater.LauncherVersion(dir)==null,"a folder without a launcher has no version");
+            File.WriteAllText(there,"old");File.WriteAllText(self,"new");check(Updater.LauncherVersion(dir)=="","one that says none");
+            Updater.PutLauncher(dir,self);check(File.ReadAllText(there)=="new"&&File.ReadAllText(there+".old")=="old"&&!File.Exists(there+".new"),"the folder's launcher replaced, the old one kept beside it");
+            if(OperatingSystem.IsWindows())
+            {
+                using(new FileStream(there,FileMode.Open,FileAccess.Read,FileShare.Read)){bool refused=false;File.WriteAllText(self,"newer");try{Updater.PutLauncher(dir,self);}catch(IOException){refused=true;}check(refused&&File.ReadAllText(there)=="new"&&!File.Exists(there+".new"),"in use: said, and the one of before is still there");}
+            }
+        }
+        finally
+        {
+            Updater.TestCurrent=null;Releases.PageRetryMs=retry;listener.Stop();
+            foreach(string v in new[]{"OPENSMASH_GITHUB_API","OPENSMASH_GITHUB_WEB"})Environment.SetEnvironmentVariable(v,null);
+        }
+    }
+
     public static async Task Run(string temporary, Action<bool,string> check)
     {
+        await FirstInstall(temporary,check);
         string root=Path.Combine(temporary,"bootstrap-cases");Directory.CreateDirectory(root);
         string launcher=Path.Combine(root,"launcher.exe");File.WriteAllText(launcher,"synthetic launcher");
         byte[] Zip(string prefix="",string? bad=null,bool symlink=false,bool incomplete=false,bool legacy=false)

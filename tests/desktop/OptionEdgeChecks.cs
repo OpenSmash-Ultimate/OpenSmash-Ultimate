@@ -77,7 +77,7 @@ static class OptionEdgeChecks
             ("window = banana", "window", "windowed"), ("window = Borderless", "window", "borderless"), ("window =", "window", "windowed"), ("window = fullscreen   ", "window", "fullscreen"),
             ("pacing = VRR", "pacing", "vrr"), ("pacing = 60", "pacing", "clock"),
             ("volume = 900", "volume", "100"), ("volume = -5", "volume", "100"), ("volume =", "volume", "100"), ("volume = loud", "volume", "100"), ("volume = 007", "volume", "7"), ("volume = 33", "volume", "33"), ("volume = 99999999999", "volume", "100"),
-            ("overlay = 2", "overlay", "2"), ("overlay = 3", "overlay", "1"), ("overlay = 1", "overlay", "1"), ("window = windowed", "overlay", "0"), ("overlay = on", "overlay", "0"), ("overlay =", "overlay", "0"), ("hide_cursor = 01", "hide_cursor", "1"), ("net_ping = -1", "net_ping", "1"),
+            ("overlay = 2", "overlay", "2"), ("overlay = 3", "overlay", "1"), ("overlay = 1", "overlay", "1"), ("window = windowed", "overlay", "1"), ("overlay = on", "overlay", "0"), ("overlay =", "overlay", "0"), ("hide_cursor = 01", "hide_cursor", "1"), ("net_ping = -1", "net_ping", "1"),
             ("render_scale = AUTO", "render_scale", "auto"), ("render_scale = 2.0", "render_scale", "2"), ("render_scale = banana", "render_scale", "1"), ("render_scale = 9", "render_scale", "1"), ("render_scale = 1.25", "render_scale", "1.25"), ("render_scale =", "render_scale", "1"),
             ("aspect = AUTO", "aspect", "auto"), ("aspect = banana", "aspect", "16:9"), ("aspect =", "aspect", "16:9"), ("aspect = 4:3", "aspect", "16:9"), ("aspect = 24:10", "aspect", "24:10"),
             ("gpu =", "gpu", "auto"), ("gpu = WARP", "gpu", "warp"), ("gpu = Synthetic Card 9000", "gpu", "Synthetic Card 9000"),

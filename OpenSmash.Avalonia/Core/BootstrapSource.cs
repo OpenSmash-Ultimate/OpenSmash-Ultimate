@@ -19,13 +19,19 @@ public sealed record BootstrapSource(string Repository, string Revision, string 
     /// system: 0.6.4-rc.1 put v0.6.3's files beside itself. GitHub not answering is an error that the player reads.</summary>
     public static async Task<(BootstrapSource Source, Release Release)> ToInstall(CancellationToken cancellation)
     {
+        var release = await ReleaseToInstall(cancellation);
+        return (Of(release), release);
+    }
+
+    internal static async Task<Release> ReleaseToInstall(CancellationToken cancellation)
+    {
         var me = Updater.Current;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
         var release = (Updater.IsPreRelease(me) ? await Releases.OwnAsync(limit.Token) : null) ?? await Releases.LatestAsync(Updater.Channel(null), limit.Token);
         if (release == null || me > release.Version)
             throw new InvalidOperationException(OpenSmash.Launcher.UiLocale.Format("OpenSmash {0} is no longer published. Download the current version from GitHub.", me));
-        return (Of(release), release);
+        return release;
     }
 
     internal static BootstrapSource Of(Release release)

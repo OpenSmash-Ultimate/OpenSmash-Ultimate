@@ -59,7 +59,7 @@ static class PlayRoomChecks
         }
         string Menu() => Get<string>("_playOpen"); string Typed() => Get<string>("_roomTyped"); int Sel() => Get<int>("_sel");
         bool Asking() => Get<object?>("_roomAsking") != null;
-        object? Question() => Get<object?>("_modal");
+        object? Question() => Get<object?>("_modalShown");
         string? asked = null; Task started = Task.CompletedTask;
         surface.ActionRequested += id => { if (id.StartsWith("room:")) { asked = id; started = (Task)typeof(MainWindow).GetMethod("StartRoom", Any)!.Invoke(window, [id == "room:host"])!; } };
 

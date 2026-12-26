@@ -85,12 +85,7 @@ public sealed partial class ClassicSurface
                 ArtworkTheme.Label(g, "OPENSMASH", brandFont, A(ArtworkTheme.Text), wx, cy - 19 * s, 24 * s);
                 ArtworkTheme.Label(g, "ULTIMATE", smallFont, A(ArtworkTheme.Mix(ArtworkTheme.Bg, ArtworkTheme.Text, .72f)), wx + s, cy + 6 * s, 12 * s, spread);
             }
-            if (OpenSmash.Core.Updater.TestLabel is string test)   // (a pre-release says so on every page, under the name: nothing beside it moves)
-            {
-                var tf = FB(9.5f * s, true); float tw = ArtworkTheme.TextWidth(g, test, tf, .8f * s, false), th = 12 * s, ty = h - th;
-                using (var b = new SolidBrush(A(FrameYellow))) g.FillRectangle(b, brandX, ty, tw + 10 * s, th);
-                ArtworkTheme.Label(g, test, tf, A(Color.Black), brandX + 5 * s, ty, th, .8f * s);
-            }
+            PaintTestLabel(g, brandX, h);
             float brandR = brand ? wx + w1 : brandX + mark;
             AddHit("brand", brandX, cy - mark / 2, brandR - brandX, mark);
 
