@@ -1316,7 +1316,7 @@ static void build(void)
                     pad_is_gc(pad) ? "How far L / R are pulled before the game counts them as pressed. (1:1 w/ Switch) is the game's own press point."
                                    : "How far a trigger is pulled before it counts as ZL / ZR. (default) marks the value the game starts with.");
             snprintf(r->value, sizeof r->value, "%d%%%s", pad->trigger, pad->trigger != trigger_default(pad) ? "" : pad_is_gc(pad) ? " (1:1 w/ Switch)" : " (default)");
-            add(R_PAD_RESET, K_ACTION, W_NOW, "Reset controller to defaults", "Everything set for this controller on these pages (face buttons, buttons, dead zone, stick taunts, rumble strength, D-pad moves, trigger press point) goes back to the defaults. Asks first.");
+            add(R_PAD_RESET, K_ACTION, W_NOW, "Reset controller to defaults", "Everything set for this controller on these pages (face buttons, buttons, dead zone, stick range, stick taunts, rumble strength, D-pad moves, trigger press point) goes back to the defaults. Asks first.");
             set_pad_notes(pad);
         }
         break;
@@ -1397,7 +1397,7 @@ static void build(void)
                 snprintf(r->value, sizeof r->value, "none (1:1 Switch)"); /* (the default 10 stands aside there; another value counts) */
             r = add(R_PAD_STICKTAUNT, K_CHOICE, W_NOW, "Stick taunts", "On: the left stick's four directions press the taunt buttons and the stick no longer moves (use with D-pad moves). Off: the stick is the stick.");
             snprintf(r->value, sizeof r->value, "%s", on_off(pad->stick_taunts));
-            add(R_STICKS_RESET, K_ACTION, W_NOW, "Reset sticks to defaults", "The dead zone and stick taunts of this controller back to their defaults (and, for a GameCube adapter, the stick scaling). Asks first.");
+            add(R_STICKS_RESET, K_ACTION, W_NOW, "Reset sticks to defaults", "The dead zone, the range and stick taunts of this controller back to their defaults (and, for a GameCube adapter, the stick scaling). Asks first.");
             set_pad_notes(pad);
         }
         break;
@@ -2191,6 +2191,8 @@ static void change(const Row *row, int dir)
 /* The Controllers pages' resets, run after the player has said yes (the question: the confirm box). */
 static void do_reset(int what)
 {
+    /* (each stick's dead zone and range, as the launcher's Controls page saves them) */
+    static const char *const STICK_KEYS[] = {"deadzone", "deadzone_right", "outer_zone", "outer_zone_right", "stick_taunts"};
     PadInfo *pad = pad_slot >= 0 && pads[pad_slot].connected ? &pads[pad_slot] : NULL;
     char section[128] = "";
     if (pad)
@@ -2213,8 +2215,8 @@ static void do_reset(int what)
     case R_STICKS_RESET:
         if (!pad)
             return;
-        settings_ini_set(pad_ini_path(), section, "deadzone", NULL);
-        settings_ini_set(pad_ini_path(), section, "stick_taunts", NULL);
+        for (u32 i = 0; i < sizeof STICK_KEYS / sizeof *STICK_KEYS; i++)
+            settings_ini_set(pad_ini_path(), section, STICK_KEYS[i], NULL);
         if (pad->usb_port >= 0)
             settings_ini_set(pad_ini_path(), "general", "gc_switch", NULL);
         done = "Sticks reset to defaults";
@@ -2229,9 +2231,11 @@ static void do_reset(int what)
     {
         if (!pad)
             return;
-        static const char *const KEYS[] = {"layout", "deadzone", "rumble", "trigger_threshold", "dpad_moves", "stick_taunts"};
+        static const char *const KEYS[] = {"layout", "rumble", "trigger_threshold", "dpad_moves"};
         for (u32 i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
             settings_ini_set(pad_ini_path(), section, KEYS[i], NULL);
+        for (u32 i = 0; i < sizeof STICK_KEYS / sizeof *STICK_KEYS; i++)
+            settings_ini_set(pad_ini_path(), section, STICK_KEYS[i], NULL);
         for (int b = 0; b < 16; b++)
             settings_ini_set(pad_ini_path(), section, pad_button_name(b), NULL);
         done = "Controller reset to defaults";
@@ -4926,7 +4930,7 @@ void menu_draw(float w, float h)
                                                     : "Reset controller to defaults?";
         const char *q2 = confirm == R_RESTART || confirm == R_QUIT ? "A match in progress is lost."
                          : confirm == R_REMAP_RESET  ? "Every button of this controller goes back to its default control."
-                         : confirm == R_STICKS_RESET ? "Dead zone and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
+                         : confirm == R_STICKS_RESET ? "Dead zone, range and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
                          : confirm == R_RUMBLE_RESET ? "Rumble goes back on, at this controller's default strength."
                          : confirm == R_KEYS_RESET   ? "Every keyboard key goes back to its default."
                                                      : "This controller's face buttons, buttons, sticks, rumble, D-pad and triggers go back to the defaults.";

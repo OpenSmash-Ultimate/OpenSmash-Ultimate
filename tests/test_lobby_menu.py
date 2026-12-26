@@ -827,6 +827,33 @@ class Pad(MenuTest):
         m.pad('B')
         self.assertNotIn('Reset keyboard keys to defaults?', m.draw())
 
+    def test_reset_sticks_takes_the_range_too(self):
+        """Reset sticks, and Reset controller: the dead zone and range of both sticks, which the launcher saves for a controller."""
+        os.environ['LOBBYMENUTEST_PCPAD'] = '2'   # (one controller, named "PC mode adapter")
+        self.addCleanup(os.environ.pop, 'LOBBYMENUTEST_PCPAD', None)
+        sticks = 'deadzone = 20\ndeadzone_right = 15\nouter_zone = 88\nouter_zone_right = 90\nstick_taunts = on\n'
+        for page, row, left in (('Sticks...', 'Reset sticks to defaults', ['layout = label']), (None, 'Reset controller to defaults', [])):
+            m = self.menu()
+            ini = m.dir / 'controllers.ini'
+            ini.write_text('[device other]\nouter_zone = 70\n[device PC mode adapter]\nlayout = label\n' + sticks)
+            m.key('ESC')
+            m.pad('R')   # (Controllers)
+            m.go_to('Customize controllers...')
+            m.pad('A')
+            if 'Player 1' in m.labels():
+                m.go_to('Player 1')
+                m.pad('A')
+            if page:
+                m.go_to(page)
+                m.pad('A')
+            m.go_to(row)
+            m.pad('A')
+            self.assertIn('outer_zone = 88', ini.read_text())   # (asked first)
+            m.pad('A')
+            own = ini.read_text().split('[device PC mode adapter]')
+            self.assertEqual([l for l in own[1].splitlines() if l.strip()], left)
+            self.assertIn('outer_zone = 70', own[0])   # (another controller's stays)
+
 
 class ShaderWait(MenuTest):
     """The wait before the game's first picture while it prepares the shaders itself (menu_shader_wait), by keys, pad and pointer."""
