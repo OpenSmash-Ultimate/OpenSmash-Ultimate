@@ -116,5 +116,33 @@ class FakeFriends(unittest.TestCase):
         self.assertEqual((len(out["friends"]), len(out["requests"]), len(out["sent"]), len(out["blocked"])), (5, 1, 1, 1))
 
 
+    def test_invite_and_answer(self):
+        self.befriend()
+        self.post("ann", "sync", {"state": "arena", "arena": "AB2CD", "region": "eu"})
+        friend = next(f for f in self.sync("bo")["friends"] if f["id"] == "ann")
+        self.assertEqual((friend["state"], friend["arena"]), ("arena", "AB2CD"))
+        self.assertEqual(self.post("ann", "invite", {"to": "bo", "arena": "AB2CD", "region": "eu"})[0], 200)
+        out = self.sync("bo")
+        self.assertEqual([(v["from"], v["name"], v["arena"], v["region"], v["left"]) for v in out["invites"]], [("ann", "Ann#0002", "AB2CD", "eu", 120)])
+        self.now += 1   # (its seconds alone are no change)
+        self.assertTrue(self.sync("bo", rev=out["rev"]).get("same"))
+        invite = {"to": out["invites"][0]["id"]}
+        self.assertEqual(self.post("ann", "answer-yes", invite)[0], 409)   # (another player's)
+        self.assertEqual(self.post("bo", "answer-yes", invite)[1]["invites"], [])
+        self.assertEqual(self.sync("ann")["note"], "Bo is on the way")
+        self.assertEqual(self.post("bo", "answer-yes", invite)[0], 409)
+
+    def test_invites_replaced_over_and_refused(self):
+        self.assertEqual(self.post("ann", "invite", {"to": "bo", "arena": "AB2CD"})[0], 409)   # (no friend)
+        self.befriend()
+        self.assertEqual(self.post("ann", "invite", {"to": "bo", "arena": ""})[0], 409)        # (in no arena)
+        for arena in ("AB2CD", "EF3GH"): self.post("ann", "invite", {"to": "bo", "arena": arena})
+        self.assertEqual([v["arena"] for v in self.sync("bo")["invites"]], ["EF3GH"])
+        self.now += 121
+        self.assertEqual(self.sync("bo")["invites"], [])
+        self.post("ann", "invite", {"to": "bo", "arena": "AB2CD"})
+        self.assertEqual(self.post("bo", "block", {"to": "ann"})[1]["invites"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,8 +5,10 @@ never a real service: made-up players, everything in memory, nothing leaves this
 Usage: python tools/dev/fake_friends.py [--port 54322] [--next 30] [--secret-file <lobby ticket secret>] [--empty]
 
 The launcher and the game are pointed at it with SSBU_FRIENDS_URL=http://127.0.0.1:<port>. What it answers:
-  POST /friends/sync       {state, region, rev}  -> the whole list, or {"rev", "same", "next"} when nothing changed
+  POST /friends/sync       {state, arena, region, rev}  -> the whole list, or {"rev", "same", "next"} when nothing changed
   POST /friends/<action>   {to}                  -> the whole list (add, accept, decline, remove, block, unblock)
+  POST /friends/invite     {to, arena, region}   -> the whole list; the friend has the invite for two minutes
+  POST /friends/answer-yes, answer-no   {to: the invite's id}   -> the whole list
 Tickets (the header X-OpenSmash-Ticket) it takes, everything else is a 401:
   "<uid>|<name>|<expiry>.<hmac>"  the lobby ticket tools/dev/fake_accounts.py gives (the signature and the expiry are
                                   checked, --secret-file as there); the player is <name>#1234, as in its profile
@@ -16,6 +18,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import re
 import sys
 import threading
 import time
@@ -25,11 +28,18 @@ SECRET = b"test-secret-not-a-real-one"   # (fake_accounts.py's without --secret-
 STATES = ("launcher", "menus", "arena", "match", "busy")
 PEOPLE = {"kestrel": "Kestrel#0412", "mossy": "Mossy#2210", "juno": "Juno#7731", "tobin": "Tobin#0093", "wren": "Wren#5150",
           "pike": "Pike#8080", "sable": "Sable#1999", "oriel": "Oriel#3302"}
+INVITE_S = 120
+ARENA_ID = re.compile("[0-9A-Z]{5}")
 ONLINE = {"kestrel": ("arena", "eu"), "mossy": ("match", "na-east"), "juno": ("launcher", "")}   # (always, without a client)
 
 
 class Refused(Exception):
     """a request the server does not do: the line the player reads"""
+
+
+def arena_id(body):
+    arena = str(body.get("arena") or "")
+    return arena if ARENA_ID.fullmatch(arena) else ""
 
 
 class World:
@@ -40,6 +50,7 @@ class World:
         self.name, self.friends, self.requests, self.blocked = {}, {}, {}, {}   # by id; requests: who asked this player
         self.seen, self.always = {}, {}   # id -> {"launcher" or "game": (state, region, when)}; id -> (state, region)
         self.notes, self.last, self.notes_given = {}, {}, 0
+        self.arenas, self.invites, self.invites_given = {}, [], 0   # id -> the arena's ID; {id, from, to, arena, region, until}
 
     def add(self, pid, name):
         self.name[pid] = name
@@ -51,6 +62,7 @@ class World:
 
     def part(self, a, b):
         self.friends[a].discard(b); self.friends[b].discard(a)
+        self.invites = [v for v in self.invites if {v["from"], v["to"]} != {a, b}]
 
     def note(self, pid, text):
         self.notes_given += 1
@@ -70,7 +82,9 @@ class World:
         rows = []
         for pid in sorted(ids, key=lambda p: self.name[p].lower()):
             row = {"id": pid, "name": self.name[pid]}
-            if where: row["state"], row["region"] = self.where(pid)
+            if where:
+                row["state"], row["region"] = self.where(pid)
+                if row["state"] in ("arena", "match") and self.arenas.get(pid): row["arena"] = self.arenas[pid]
             rows.append(row)
         return rows
 
@@ -79,18 +93,26 @@ class World:
         out = {"me": self.name[me], "friends": self.people(self.friends[me], True), "requests": self.people(self.requests[me]),
                "sent": self.people(p for p in self.name if me in self.requests[p]), "blocked": self.people(self.blocked[me]),
                "note": note, "note_id": note_id}
+        now = self.clock()
+        self.invites = [v for v in self.invites if v["until"] > now]
+        mine = [v for v in self.invites if v["to"] == me]
+        out["invites"] = [v["id"] for v in mine]   # (their seconds run on without a change of the list)
         n, before = self.last.get(me, (0, None))
         if out != before: n += 1; self.last[me] = (n, out)
         if rev == str(n): return {"rev": str(n), "same": True, "next": self.next}
-        return dict(out, rev=str(n), next=self.next)
+        out = dict(out, rev=str(n), next=self.next)
+        out["invites"] = [{"id": v["id"], "from": v["from"], "name": self.name[v["from"]], "arena": v["arena"],
+                           "region": v["region"], "left": int(v["until"] - now)} for v in mine]
+        return out
 
     def sync(self, me, body):
         state = body.get("state") if body.get("state") in STATES else "busy"
         kind = "launcher" if state == "launcher" else "game"
         self.seen.setdefault(me, {})[kind] = (state, str(body.get("region") or "")[:60], self.clock())
+        if kind == "game": self.arenas[me] = arena_id(body)
         return self.answer(me, str(body.get("rev") or ""))
 
-    def act(self, me, what, to):
+    def act(self, me, what, to, body=None):
         if what == "add":
             other = next((p for p, n in self.name.items() if n.lower() == to.strip().lower()), None)
             if other is None or me in self.blocked[other]: raise Refused("No player has that name")
@@ -103,8 +125,20 @@ class World:
             else:
                 self.requests[other].add(me)
                 self.note(me, "Request sent to " + self.short(other))
-        elif what not in ("accept", "decline", "remove", "block", "unblock"): raise Refused("Unknown request")
+        elif what in ("answer-yes", "answer-no"):
+            invite = next((v for v in self.invites if v["id"] == to and v["to"] == me and v["until"] > self.clock()), None)
+            if not invite: raise Refused("That invite is over")
+            self.invites.remove(invite)
+            self.note(invite["from"], self.short(me) + (" is on the way" if what == "answer-yes" else " declined"))
+        elif what not in ("invite", "accept", "decline", "remove", "block", "unblock"): raise Refused("Unknown request")
         elif to not in self.name or to == me: raise Refused("No such player")
+        elif what == "invite":
+            if to not in self.friends[me]: raise Refused("Only friends can be invited")
+            if not arena_id(body or {}): raise Refused("You are not in an arena")
+            self.invites = [v for v in self.invites if (v["from"], v["to"]) != (me, to)]   # (a new one takes the old one's place)
+            self.invites_given += 1
+            self.invites.append({"id": "i%d" % self.invites_given, "from": me, "to": to, "arena": arena_id(body),
+                                 "region": str(body.get("region") or "")[:60], "until": self.clock() + INVITE_S})
         elif what == "accept":
             if to not in self.requests[me]: raise Refused("That request is over")
             self.link(me, to)
@@ -128,6 +162,7 @@ def made_up(next_s=30, clock=time.time):
     world = World(next_s, clock)
     for pid, name in PEOPLE.items(): world.add(pid, name)
     world.always.update(ONLINE)
+    world.arenas["kestrel"] = "7QX2M"   # (no such arena: joining it finds nothing)
     return world
 
 
@@ -162,7 +197,7 @@ def handler(world, secret=SECRET, empty=False, log=None):
                     if not isinstance(body, dict) or not self.path.startswith("/friends/"): raise ValueError
                     what, to = self.path[len("/friends/"):], str(body.get("to") or "")
                     if log and what != "sync": log("%s: %s %s" % (world.name[me], what, world.name.get(to, to)))
-                    self.send(200, world.sync(me, body) if what == "sync" else world.act(me, what, to))
+                    self.send(200, world.sync(me, body) if what == "sync" else world.act(me, what, to, body))
                 except Refused as e: self.send(409, {"error": str(e)})
                 except ValueError: self.send(400, {"error": "Bad request"})
 

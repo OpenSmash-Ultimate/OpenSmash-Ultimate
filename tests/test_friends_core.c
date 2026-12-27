@@ -12,6 +12,7 @@ int main(void) {
         "{\"id\":\"1\",\"name\":\"zed#0001\",\"state\":\"offline\"},{\"id\":\"2\",\"name\":\"Bob#0002\",\"state\":\"arena\",\"arena\":\"ABC12\",\"region\":\"eu\"},"
         "{\"id\":\"3\",\"name\":\"amy#0003\",\"state\":\"match\",\"new\":7},{\"id\":\"4\",\"name\":\"Cy#0004\",\"state\":\"moon\"},{\"name\":\"no id\"}],"
         "\"requests\":[{\"id\":\"9\",\"name\":\"Q\\\"\\u00e9\\n#0009\"}],\"blocked\":[],\"sent\":[],"
+        "\"invites\":[{\"id\":\"i1\",\"from\":\"2\",\"name\":\"Bob#0002\",\"arena\":\"ABC12\",\"region\":\"eu\",\"left\":90},{\"id\":\"i2\",\"from\":\"2\",\"name\":\"Bob#0002\"}],"
         "\"note\":\"hi\",\"note_id\":4,\"rev\":\"r7\",\"next\":45}";
     OK(friends_parse(whole, &f, &next) == FRIENDS_LIST);
     OK(!strcmp(f.me, "Ann#0001") && f.nfriends == 4 && f.nrequests == 1 && !f.nblocked && f.note_id == 4 && !strcmp(f.note, "hi") && !strcmp(f.rev, "r7") && next == 45);
@@ -19,6 +20,7 @@ int main(void) {
     OK(f.friends[0].state == FRIEND_MATCH && f.friends[1].state == FRIEND_ARENA && !strcmp(f.friends[1].region, "eu") && f.friends[2].state == FRIEND_OFFLINE);
     OK(friends_online(&f) == 2);
     OK(!strcmp(f.requests[0].name, "Q\"\xc3\xa9 #0009"));
+    OK(f.ninvites == 1 && f.invites[0].left == 90 && !strcmp(f.invites[0].from, "2") && !strcmp(f.friends[1].arena, "ABC12"));
     Friends keep = f;
     static const char *const BROKEN[] = {"", "x", "[]", "{", "{}", "{\"friends\":", "{\"friends\":[", "{\"friends\":[{]}", "{\"friends\":[]} x", "{\"friends\":7}", "{\"friends\":[\"a\"]}", "<html>", "{\"friends\":[{\"id\":\"1\",\"name\":\"\\"};
     for (unsigned i = 0; i < sizeof BROKEN / sizeof *BROKEN; i++) { if (friends_parse(BROKEN[i], &f, &next)) { printf("taken: %s\n", BROKEN[i]); bad++; } }

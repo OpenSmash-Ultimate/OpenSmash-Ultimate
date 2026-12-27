@@ -88,7 +88,8 @@ static int state_of(const char *s) {
     return !strcmp(s, "launcher") ? FRIEND_LAUNCHER : !strcmp(s, "busy") ? FRIEND_BUSY : !strcmp(s, "menus") ? FRIEND_MENUS :
            !strcmp(s, "arena") ? FRIEND_ARENA : !strcmp(s, "match") ? FRIEND_MATCH : FRIEND_OFFLINE;
 }
-static void person(J *j, Friend *f) {   /* one object of a list */
+/* one object of a list; as an invite too (its "from" the friend's id) */
+static void person(J *j, Friend *f, FriendInvite *v) {
     memset(f, 0, sizeof *f);
     need(j, '{');
     if (j->bad || eat(j, '}')) return;
@@ -100,21 +101,32 @@ static void person(J *j, Friend *f) {   /* one object of a list */
         if (j->bad) return;
         if (!strcmp(key, "id")) str_or_skip(j, f->id, sizeof f->id);
         else if (!strcmp(key, "name")) str_or_skip(j, f->name, sizeof f->name);
+        else if (!strcmp(key, "arena")) str_or_skip(j, f->arena, sizeof f->arena);
         else if (!strcmp(key, "region")) str_or_skip(j, f->region, sizeof f->region);
         else if (!strcmp(key, "state")) { s[0] = 0; str_or_skip(j, s, sizeof s); f->state = state_of(s); }
+        else if (v && !strcmp(key, "from")) str_or_skip(j, v->from, sizeof v->from);
+        else if (v && !strcmp(key, "left")) v->left = number(j);
         else skip(j);
     } while (!j->bad && eat(j, ','));
     need(j, '}');
 }
-static int people(J *j, Friend *out, int max) {
+static int people(J *j, Friend *out, FriendInvite *inv, int max) {
     int n = 0;
     need(j, '[');
     if (j->bad || eat(j, ']')) return 0;
     do {
         Friend f;
-        person(j, &f);
+        FriendInvite v;
+        memset(&v, 0, sizeof v);
+        person(j, &f, inv ? &v : NULL);
         if (j->bad) return 0;
-        if (f.id[0] && f.name[0] && n < max) out[n++] = f;
+        if (!f.id[0] || !f.name[0] || n == max) continue;
+        if (inv) {
+            if (!v.from[0] || !f.arena[0]) continue;
+            memcpy(v.id, f.id, sizeof v.id); memcpy(v.name, f.name, sizeof v.name);
+            memcpy(v.arena, f.arena, sizeof v.arena); memcpy(v.region, f.region, sizeof v.region);
+            inv[n++] = v;
+        } else out[n++] = f;
     } while (eat(j, ','));
     need(j, ']');
     return n;
@@ -147,10 +159,11 @@ int friends_parse(const char *json, Friends *out, int *next) {
             else if (!strcmp(key, "rev")) str_or_skip(&j, f->rev, sizeof f->rev);
             else if (!strcmp(key, "same")) { same = *j.p == 't'; skip(&j); }
             else if (!strcmp(key, "next")) after = number(&j);
-            else if (!strcmp(key, "friends") && *j.p == '[') { f->nfriends = people(&j, f->friends, FRIENDS_MAX); have = 1; }
-            else if (!strcmp(key, "requests") && *j.p == '[') f->nrequests = people(&j, f->requests, FRIENDS_MAX);
-            else if (!strcmp(key, "sent") && *j.p == '[') f->nsent = people(&j, f->sent, FRIENDS_MAX);
-            else if (!strcmp(key, "blocked") && *j.p == '[') f->nblocked = people(&j, f->blocked, FRIENDS_MAX);
+            else if (!strcmp(key, "friends") && *j.p == '[') { f->nfriends = people(&j, f->friends, NULL, FRIENDS_MAX); have = 1; }
+            else if (!strcmp(key, "requests") && *j.p == '[') f->nrequests = people(&j, f->requests, NULL, FRIENDS_MAX);
+            else if (!strcmp(key, "sent") && *j.p == '[') f->nsent = people(&j, f->sent, NULL, FRIENDS_MAX);
+            else if (!strcmp(key, "blocked") && *j.p == '[') f->nblocked = people(&j, f->blocked, NULL, FRIENDS_MAX);
+            else if (!strcmp(key, "invites") && *j.p == '[') f->ninvites = people(&j, NULL, f->invites, FRIENDS_INVITES);
             else if (!strcmp(key, "note")) str_or_skip(&j, f->note, sizeof f->note);
             else if (!strcmp(key, "note_id")) f->note_id = number(&j);
             else skip(&j);

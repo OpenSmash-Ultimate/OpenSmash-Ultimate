@@ -1,6 +1,9 @@
 /* The friends screen in the game (gpu_friends.h). Everything is flat shapes and letters of the overlay's (gpu_overlay.h),
  * laid out for 1920 x 1080 and scaled: nothing of the game's is in it. What it shows is net_friends.c's list; what it does
- * goes to the friends server through friends_do. - opens it, on the main menu's top screen and in a Battle Arena.
+ * goes to the friends server through friends_do, and into an arena through hle_arena.c.
+ *
+ * - opens the friends screen; with an invite on screen it opens the invite's card instead, so that A pressed for the game
+ * never accepts one. Accept, Join and Invite put the cover up until the arena is there.
  * SSBU_FRIENDS_KEYS="<seconds>:<key>,..." presses keys here (tests). */
 #define _CRT_SECURE_NO_WARNINGS
 #include <math.h>
@@ -14,6 +17,7 @@
 #include "gpu_news.h"
 #include "gpu_friends.h"
 #include "net_friends.h"
+#include "hle_arena.h"
 
 #ifdef _WIN32
 #define T menu_text
@@ -29,8 +33,8 @@
 #define GREEN C(112, 214, 92, 255)
 enum { BLACKFACE, SEMI };
 enum { T_FRIENDS, T_REQUESTS, T_BLOCKED, TABS };
-enum { CARD_NONE, CARD_OPTIONS, CARD_REMOVE, CARD_BLOCK, CARD_REQUEST };
-enum { ACT_REMOVE, ACT_BLOCK, ACT_BACK, ACT_ACCEPT, ACT_DECLINE, ACT_YES };
+enum { CARD_NONE, CARD_OPTIONS, CARD_REMOVE, CARD_BLOCK, CARD_REQUEST, CARD_INVITE, CARD_ELSEWHERE };
+enum { ACT_INVITE, ACT_REMOVE, ACT_BLOCK, ACT_BACK, ACT_ACCEPT, ACT_DECLINE, ACT_YES };
 #define ROWS 5
 #define SLIDE_MS 260
 
@@ -39,10 +43,19 @@ int menu_osk_run(const char *title, const char *guide, const char *initial, int 
 static Friends fr;
 static unsigned fr_version;
 static int state, where_at;
+static char my_arena[8];
 static int up, tab, sel[TABS], top[TABS];
 static ULONGLONG up_at, down_at;
 static int card, card_sel, card_n, card_act[4];
 static Friend card_of;
+static FriendInvite invite;                  /* CARD_INVITE's, CARD_ELSEWHERE's */
+static char dismissed[8][40];                /* invites answered here: not shown again while the server still lists them */
+static int ndismissed;
+static int covering;                         /* the cover: 1 up, 2 leaving */
+static ULONGLONG cover_at, cover_end;
+static char cover_name[40], invite_after[40], invite_after_name[40];
+static ULONGLONG invite_wait;
+static ULONGLONG invite_seen;                /* (when fr.invites was read: its seconds run on) */
 static int tab_on;
 static float W, S;                           /* the picture's width in units, pixels a unit */
 
@@ -148,6 +161,7 @@ static void hit_box(float x, float y, float w, float h, int kind, int a) {
 /* ---- what the lists and cards do ------------------------------------------------------- */
 static int count(int t) { return t == T_FRIENDS ? fr.nfriends : t == T_REQUESTS ? fr.nrequests : fr.nblocked; }
 static Friend *row(int t, int i) { return i < 0 || i >= count(t) ? NULL : t == T_FRIENDS ? &fr.friends[i] : t == T_REQUESTS ? &fr.requests[i] : &fr.blocked[i]; }
+static int here(const Friend *f) { return where_at == AT_ARENA && my_arena[0] && !strcmp(f->arena, my_arena); }   /* in the arena this player is in */
 static void bare(char *out, size_t cap, const char *name) { snprintf(out, cap, "%s", name); char *h = strrchr(out, '#'); if (h && h != out) *h = 0; }
 static void window(int on) {
     if (up == on) return;
@@ -161,36 +175,81 @@ static void card_up(int kind, const Friend *f) {
     if (f) card_of = *f;
     switch (kind) {
     case CARD_OPTIONS:
+        if (card_of.state >= FRIEND_MENUS && !here(&card_of)) card_act[card_n++] = ACT_INVITE;
         card_act[card_n++] = ACT_REMOVE; card_act[card_n++] = ACT_BLOCK; card_act[card_n++] = ACT_BACK;
         break;
     case CARD_REMOVE: case CARD_BLOCK: card_act[0] = ACT_BACK; card_act[1] = ACT_YES; card_n = 2; break;
     case CARD_REQUEST: card_act[0] = ACT_ACCEPT; card_act[1] = ACT_DECLINE; card_act[2] = ACT_BLOCK; card_n = 3; break;
+    case CARD_INVITE: card_act[0] = ACT_ACCEPT; card_act[1] = ACT_DECLINE; card_n = 2; break;
+    case CARD_ELSEWHERE: card_act[0] = ACT_BACK; card_n = 1; break;
     }
 }
 static void card_down(void) { card = CARD_NONE; if (!up) menu_let_go(); }
 
+static void cover(const char *name) {
+    covering = 1;
+    cover_at = GetTickCount64();
+    bare(cover_name, sizeof cover_name, name);
+    up = 0;
+    card = CARD_NONE;
+}
+static void go_join(const char *name, const char *arena, const char *region) {
+    char me[64];
+    if (strcmp(region, friends_region())) { card_up(CARD_ELSEWHERE, NULL); return; }
+    if (where_at == AT_ARENA && !strcmp(arena, my_arena)) { bare(me, sizeof me, name); char t[90]; snprintf(t, sizeof t, T("You are in %s's arena"), me); friends_ui_say(t, 1); return; }
+    if (arena_join(arena)) cover(name);
+    else card_up(CARD_ELSEWHERE, NULL);
+}
+static void go_invite(const Friend *f) {
+    char n[40], t[100];
+    bare(n, sizeof n, f->name);
+    if (where_at == AT_ARENA && my_arena[0]) {
+        friends_do("invite", f->id, my_arena);
+        snprintf(t, sizeof t, T("Invite sent to %s"), n);
+        friends_ui_say(t, 1);
+    } else if (arena_open()) {
+        snprintf(invite_after, sizeof invite_after, "%s", f->id);
+        snprintf(invite_after_name, sizeof invite_after_name, "%s", n);
+        cover("");
+    } else friends_ui_say(T("Go to the main menu first, then invite"), 0);
+}
 static void act(int a) {
     char t[120], n[40];
-    bare(n, sizeof n, card_of.name);
+    bare(n, sizeof n, card == CARD_INVITE || card == CARD_ELSEWHERE ? invite.name : card_of.name);
     switch (a) {
+    case ACT_INVITE: { Friend f = card_of; card_down(); go_invite(&f); break; }
     case ACT_REMOVE: card_up(CARD_REMOVE, NULL); break;
     case ACT_BLOCK:
-        if (card == CARD_REQUEST) { friends_do("block", card_of.id); card_down(); }
+        if (card == CARD_REQUEST) { friends_do("block", card_of.id, NULL); card_down(); }
         else card_up(CARD_BLOCK, NULL);
         break;
     case ACT_YES:
-        friends_do(card == CARD_REMOVE ? "remove" : "block", card_of.id);
+        friends_do(card == CARD_REMOVE ? "remove" : "block", card_of.id, NULL);
         snprintf(t, sizeof t, T(card == CARD_REMOVE ? "%s is no longer your friend" : "%s is blocked"), n);
         friends_ui_say(t, 1);
         card_down();
         break;
     case ACT_ACCEPT: case ACT_DECLINE:
-        friends_do(a == ACT_ACCEPT ? "accept" : "decline", card_of.id);
+        if (card == CARD_REQUEST) { friends_do(a == ACT_ACCEPT ? "accept" : "decline", card_of.id, NULL); card_down(); break; }
+        if (a == ACT_ACCEPT && where_at == AT_ARENA) { card_up(CARD_ELSEWHERE, NULL); break; }   /* (the invite stays: leaving is the player's) */
+        friends_do(a == ACT_ACCEPT ? "answer-yes" : "answer-no", invite.id, NULL);
+        snprintf(dismissed[ndismissed++ % 8], 40, "%s", invite.id);
         card_down();
+        if (a == ACT_ACCEPT) go_join(invite.name, invite.arena, invite.region);
         break;
     default: if (card == CARD_REMOVE || card == CARD_BLOCK) card_up(CARD_OPTIONS, NULL); else card_down();
     }
 }
+static const FriendInvite *waiting(void) {   /* the invite to show, if any */
+    int gone = (int)((GetTickCount64() - invite_seen) / 1000);
+    for (int i = 0; i < fr.ninvites; i++) {
+        int seen = 0;
+        for (int k = 0; k < 8; k++) seen |= !strcmp(dismissed[k], fr.invites[i].id);
+        if (!seen && fr.invites[i].left > gone) return &fr.invites[i];
+    }
+    return NULL;
+}
+static int left(const FriendInvite *v) { int n = v->left - (int)((GetTickCount64() - invite_seen) / 1000); return n < 0 ? 0 : n; }
 
 static DWORD WINAPI add_thread(void *unused) {   /* (the text grid waits for the player: not on the present thread) */
     char name[48];
@@ -203,13 +262,17 @@ static DWORD WINAPI add_thread(void *unused) {   /* (the text grid waits for the
             snprintf(fixed, sizeof fixed, "%.*s#%s", (int)(n - 4), name, name + n - 4);
             snprintf(name, sizeof name, "%s", fixed);
         }
-        if (friends_name_ok(name)) friends_do("add", name);
+        if (friends_name_ok(name)) friends_do("add", name, NULL);
         else friends_ui_say(T("A name ends in its number, like Kestrel0412"), 0);
     }
     return 0;
 }
 
 static void press(unsigned k) {
+    if (covering) {
+        if (k & FK_B && covering == 1 && arena_cancel()) { covering = 0; invite_after[0] = 0; menu_let_go(); }
+        return;
+    }
     if (card) {
         if (k & (FK_UP | FK_LEFT)) card_sel = (card_sel + card_n - 1) % card_n;
         if (k & (FK_DOWN | FK_RIGHT)) card_sel = (card_sel + 1) % card_n;
@@ -226,9 +289,19 @@ static void press(unsigned k) {
     if (n && k & FK_DOWN) sel[tab] = (sel[tab] + 1) % n;
     Friend *f = row(tab, sel[tab]);
     if (k & FK_X && state == FRIENDS_ON) { HANDLE t = CreateThread(NULL, 0, add_thread, NULL, 0, NULL); if (t) CloseHandle(t); }
+    else if (k & FK_Y && f && tab == T_FRIENDS) card_up(CARD_OPTIONS, f);
     else if (k & FK_A && f) {
-        if (tab == T_BLOCKED) friends_do("unblock", f->id);
-        else card_up(tab == T_REQUESTS ? CARD_REQUEST : CARD_OPTIONS, f);
+        if (tab == T_REQUESTS) card_up(CARD_REQUEST, f);
+        else if (tab == T_BLOCKED) friends_do("unblock", f->id, NULL);
+        else if (here(f)) friends_ui_say(T("You are in the same arena"), 1);
+        else if (f->state == FRIEND_ARENA && f->arena[0]) {
+            memset(&invite, 0, sizeof invite);
+            snprintf(invite.name, sizeof invite.name, "%s", f->name);
+            memcpy(invite.arena, f->arena, sizeof invite.arena);
+            memcpy(invite.region, f->region, sizeof invite.region);
+            go_join(f->name, f->arena, f->region);
+        } else if (f->state >= FRIEND_MENUS) go_invite(f);
+        else friends_ui_say(T(f->state == FRIEND_LAUNCHER ? "They have only the launcher open" : f->state == FRIEND_BUSY ? "They are in another part of the game" : "They are offline"), 0);
     }
 }
 
@@ -251,9 +324,9 @@ static unsigned scripted(void) {
     return next < n && rt_now_ns() / 1e9 >= step[next].at ? step[next++].k : 0;
 }
 
-int friends_ui_open(void) { return up || card; }
+int friends_ui_open(void) { return up || card || covering == 1; }
 int friends_ui_visible(void) {
-    return friends_ui_open() || (state != FRIENDS_OFF && (tab_on || where_at == AT_ARENA || saying() || (down_at && GetTickCount64() - down_at < SLIDE_MS)));
+    return friends_ui_open() || covering || (state != FRIENDS_OFF && (tab_on || where_at == AT_ARENA || waiting() || saying() || (down_at && GetTickCount64() - down_at < SLIDE_MS)));
 }
 
 void friends_ui_frame(unsigned pressed, int free, int tab_up) {
@@ -263,22 +336,47 @@ void friends_ui_frame(unsigned pressed, int free, int tab_up) {
     news_watch_menu();
     if (friends_get(&fr, &fr_version)) {
         static int note = -1;
+        invite_seen = GetTickCount64();
         if (note >= 0 && fr.note_id != note && fr.note[0]) friends_ui_say(fr.note, 1);
         if (state == FRIENDS_ON) note = fr.note_id;
         for (int t = 0; t < TABS; t++) if (sel[t] >= count(t)) sel[t] = count(t) ? count(t) - 1 : 0;
     }
-    where_at = friends_at();
+    where_at = friends_at(my_arena);
     tab_on = tab_up;
+    if (covering) {
+        int joining, s = arena_status(&joining);
+        ULONGLONG now = GetTickCount64();
+        if (covering == 1 && s >= ARENA_DONE) {
+            covering = 2;
+            cover_end = now + (s == ARENA_DONE ? 600 : 0);
+            arena_status_clear();
+            menu_let_go();
+            if (s == ARENA_NOT_FOUND) friends_ui_say(T("That arena has closed. Press B to go back."), 0);
+            else if (s == ARENA_FAILED) friends_ui_say(joining ? T("Could not join that arena. Press B to go back.") : T("Could not open an arena. Press B to go back."), 0);
+            if (s != ARENA_DONE) invite_after[0] = 0;
+            else if (invite_after[0]) invite_wait = now + 15000;
+        } else if (covering == 2 && now >= cover_end + 350) covering = 0;
+    }
+    if (invite_after[0] && !covering && where_at == AT_ARENA && my_arena[0]) {   /* (its ID is known: now the invite) */
+        char t[100];
+        friends_do("invite", invite_after, my_arena);
+        snprintf(t, sizeof t, T("Invite sent to %s"), invite_after_name);
+        friends_ui_say(t, 1);
+        invite_after[0] = 0;
+    } else if (invite_after[0] && invite_wait && !covering && GetTickCount64() > invite_wait) { invite_after[0] = 0; friends_ui_say(T("Could not send the invite: this arena's ID is not known"), 0); }
     pressed |= scripted();
+    const FriendInvite *v = waiting();
     if (!free) return;
     if (friends_ui_open()) { if (pressed) press(pressed); return; }
     if (pressed & FK_MINUS && where_at != AT_MATCH) {
-        if (tab_up || where_at == AT_ARENA) { tab = T_FRIENDS; window(1); }
+        if (v && (tab_up || where_at == AT_ARENA || arena_can_start())) { invite = *v; card_up(CARD_INVITE, NULL); }
+        else if (tab_up || where_at == AT_ARENA) { tab = T_FRIENDS; window(1); }
     }
 }
 
 void friends_ui_pointer(float x, float y, int click) {
     ptr_x = x * W; ptr_y = y * 1080;
+    if (covering) return;
     for (int i = nhit - 1; i >= 0; i--) {
         if (ptr_x < hit[i].x || ptr_x >= hit[i].x + hit[i].w || ptr_y < hit[i].y || ptr_y >= hit[i].y + hit[i].h) continue;
         if (hit[i].kind == H_CARD) { card_sel = hit[i].a; if (click) press(FK_A); }
@@ -305,7 +403,8 @@ static void draw_row(int i, float y, float x, float w) {
     const Friend *f = row(tab, i);
     int on = i == sel[tab] && !card, st = tab == T_FRIENDS ? f->state : FRIEND_MENUS;
     float h = 86, mx = x + w * 0.475f;
-    const char *does = T(tab == T_REQUESTS ? "Answer" : tab == T_BLOCKED ? "Unblock" : "Options");
+    int join = tab == T_FRIENDS && st == FRIEND_ARENA && f->arena[0];
+    const char *does = T(tab == T_REQUESTS ? "Answer" : tab == T_BLOCKED ? "Unblock" : here(f) ? NULL : join ? "Join" : st >= FRIEND_MENUS ? "Invite" : NULL);
     if (on) { gold(x - 5, y - 5, w + 10, h + 10, 9); box(x - 5, y - 5, w + 10, h + 10, BLACK); }
     else box(x + 4, y + 5, w, h, C(0, 0, 0, 40));
     unsigned body = st == FRIEND_OFFLINE ? C(140, 142, 143, 255) : on ? C(12, 12, 12, 255) : SLATE;
@@ -318,7 +417,7 @@ static void draw_row(int i, float y, float x, float w) {
     else if (st == FRIEND_MATCH) mid(x + 56, y + 43, 34, RED, "VS", BLACKFACE);
     else person(x + 56, y + 40, 1.15f, st == FRIEND_OFFLINE ? C(190, 192, 193, 255) : st == FRIEND_LAUNCHER ? C(150, 162, 170, 255) : C(132, 150, 255, 255));
     name_at(x + 108, y + 43, 40, st == FRIEND_OFFLINE ? grey : WHITE, C(200, 208, 214, 255), f->name, mx - x - 118);
-    const char *words = T(tab == T_REQUESTS ? "wants to be friends" : tab == T_BLOCKED ? "Blocked" : WORDS[st]);
+    const char *words = T(tab == T_REQUESTS ? "wants to be friends" : tab == T_BLOCKED ? "Blocked" : here(f) ? "In this arena" : WORDS[st]);
     float right = on && does ? x + w - 276 : x + w;
     mid((mx + 21 + right) / 2 + (on && does ? 6 : 0), y + 43, 32, st == FRIEND_OFFLINE ? C(110, 114, 116, 255) : INK, words, SEMI);
     if (on && does) {
@@ -358,7 +457,8 @@ static void draw_window(float dy) {
     hit_box(0, y0, 130, 100, H_KEY, FK_B);
     ringed(148, y0 + 48, 46, T("Friends"));
     if (state == FRIENDS_ON) {
-        hint(x + w, y0 + 92, "X", T("Add friend"), FK_X);
+        float r = hint(x + w, y0 + 92, "X", T("Add friend"), FK_X);
+        if (tab == T_FRIENDS && fr.nfriends) hint(r, y0 + 92, "Y", T("Options"), FK_Y);
         float tx = x + 40;
         for (int i = 0; i < TABS; i++) {
             char c[24] = "";
@@ -405,30 +505,39 @@ static void draw_window(float dy) {
     person(60, y0 + 1020, 1.2f, AMBER);
     put(92, y0 + 1004, 29, WHITE, fr.me[0] ? fr.me : "OpenSmash", BLACKFACE);
     char s[160], b[40];
-    put(92, y0 + 1042, 26, C(190, 196, 200, 255), T(where_at == AT_ARENA ? "In an arena" : "In the menus"), SEMI);
+    if (where_at == AT_ARENA && my_arena[0]) snprintf(s, sizeof s, T("In arena %s"), my_arena); else snprintf(s, sizeof s, "%s", T(where_at == AT_ARENA ? "In an arena" : "Not in an arena"));
+    put(92, y0 + 1042, 26, C(190, 196, 200, 255), s, SEMI);
     lean(420, y0 + 980, 3, 86, 24, 24, C(110, 110, 110, 255));
     const Friend *f = n ? row(tab, sel[tab]) : NULL;
     s[0] = 0;
     if (f) {
         bare(b, sizeof b, f->name);
-        static const char *const SAYS[] = {"%s is offline.", "%s has only the launcher open.", "%s is in the game.", "%s is in the menus.", "%s is in a Battle Arena.", "%s is in a match."};
-        const char *says = tab == T_REQUESTS ? "%s wants to be your friend." : tab == T_BLOCKED ? "%s cannot send you requests." : SAYS[f->state];
+        const char *says = tab == T_REQUESTS ? "%s wants to be your friend." : tab == T_BLOCKED ? "%s cannot send you requests or invites."
+                           : here(f) ? "%s is in this arena." : f->state == FRIEND_ARENA && f->arena[0] ? "Join %s's arena."
+                           : f->state >= FRIEND_MENUS ? where_at == AT_ARENA ? "Invite %s to this arena." : "Open an arena and invite %s."
+                           : f->state == FRIEND_LAUNCHER ? "%s has only the launcher open." : f->state == FRIEND_BUSY ? "%s is in another part of the game." : "%s is offline.";
         snprintf(s, sizeof s, T(says), b);
     }
     mid((pw + 420) / 2, y0 + 1022, 36, WHITE, s, SEMI);
 }
 static void draw_card(void) {
-    static const char *const ACTS[] = {"Remove friend", "Block", "Back", "Accept", "Decline", ""};
+    static const char *const ACTS[] = {"Invite", "Remove friend", "Block", "Back", "Accept", "Decline", ""};
     char line[2][140] = {"", ""}, b[40];
-    const char *who = card_of.name;
-    int list_ = card == CARD_OPTIONS || card == CARD_REQUEST, nl = 1;
+    const char *who = card == CARD_INVITE || card == CARD_ELSEWHERE ? invite.name : card_of.name;
+    int in = card == CARD_INVITE || card == CARD_ELSEWHERE, list_ = card == CARD_OPTIONS || card == CARD_REQUEST, nl = 1;
     bare(b, sizeof b, who);
     switch (card) {
     case CARD_REMOVE: snprintf(line[0], 140, T("Remove %s from your friends?"), b); break;
     case CARD_BLOCK: snprintf(line[0], 140, T("Block %s?"), b); nl = 2;
-        snprintf(line[1], 140, "%s", T("They can no longer send you requests."));
+        snprintf(line[1], 140, "%s", T("They can no longer send you requests or invites."));
         break;
     case CARD_REQUEST: snprintf(line[0], 140, T("%s wants to be your friend."), b); break;
+    case CARD_INVITE: snprintf(line[0], 140, T("%s invites you to their arena."), b); break;
+    case CARD_ELSEWHERE:
+        snprintf(line[0], 140, T(strcmp(invite.region, friends_region()) ? "%s plays on another server region." : where_at == AT_ARENA ? "Leave this arena first, then join %s." : "Go to the main menu first, then join %s."), b);
+        snprintf(line[1], 140, T(strcmp(invite.region, friends_region()) ? "Change yours in Settings > Online, then enter arena ID %s." : "Their arena ID is %s."), invite.arena);
+        nl = 2;
+        break;
     default: nl = 0;
     }
     float w = 1100, head = 112, body = 34 + (float)nl * 48 + 24, h = head + body + (list_ ? (float)card_n * 88 : 110) + 26;
@@ -440,14 +549,14 @@ static void draw_card(void) {
     box(x, y, w, head, C(180, 179, 168, 255));
     box(x + 34, y + 22, w - 68, 68, WHITE);
     box(x + 34, y + 22, 214, 68, BLACK);
-    person(x + 72, y + 53, 1.0f, AMBER);
-    put(x + 104, y + 56, 30, AMBER, T("Friend"), BLACKFACE);
+    if (in) ring_icon(x + 72, y + 53, 1.0f, AMBER); else person(x + 72, y + 53, 1.0f, AMBER);
+    put(x + 104, y + 56, 30, AMBER, T(in ? "Invite" : "Friend"), BLACKFACE);
     mid(x + 248 + (w - 282) / 2, y + 56, 38, BLACK, who, BLACKFACE);
     for (int i = 0; i < nl; i++) mid(x + w / 2, y + head + 58 + (float)i * 48, 33, INK, line[i], SEMI);
     float bw = list_ ? 560 : 420, bh = list_ ? 64 : 80, by = y + head + body;
     for (int i = 0; i < card_n; i++) {
         float gap = 38, bx = list_ ? x + (w - bw) / 2 : x + (w - (float)card_n * bw - (float)(card_n - 1) * gap) / 2 + (float)i * (bw + gap), yy = by + (list_ ? (float)i * 88 : 0);
-        const char *s = T(card_act[i] == ACT_YES ? (card == CARD_REMOVE ? "Remove" : "Block") : ACTS[card_act[i]]);
+        const char *s = T(card_act[i] == ACT_YES ? (card == CARD_REMOVE ? "Remove" : "Block") : card == CARD_ELSEWHERE ? "OK" : ACTS[card_act[i]]);
         if (i == card_sel) {
             gold(bx - 6, yy - 6, bw + 12, bh + 12, 8);
             box(bx - 6, yy - 6, bw + 12, bh + 12, BLACK);
@@ -459,6 +568,34 @@ static void draw_card(void) {
         }
         hit_box(bx, yy, bw, bh, H_CARD, i);
     }
+}
+static void draw_notice(const FriendInvite *v) {
+    char b[40], s[120], t[16];
+    bare(b, sizeof b, v->name);
+    int sec = left(v);
+    snprintf(t, sizeof t, "%d:%02d", sec / 60, sec % 60);
+    if (where_at == AT_MATCH) {   /* (small, and nothing answers it: the full one comes after the match) */
+        snprintf(s, sizeof s, T("%s invites you - answer after the match"), b);
+        float w = wide(s, 26, SEMI) + 90;
+        lean(W - w - 30, 1024, w, 42, 12, 12, C(0, 0, 0, 190));
+        ring_icon(W - w + 14, 1042, 0.7f, AMBER);
+        put(W - w + 44, 1045, 26, WHITE, s, SEMI);
+        return;
+    }
+    int arena = where_at == AT_ARENA;
+    float w = arena ? 900 : W - 330, x = arena ? 40 : 30, y = arena ? 760 : 978;
+    lean(x, y, w, 86, 28, 28, C(10, 10, 10, 255));
+    stripes(x + 120, y, w - 124, 86, C(255, 255, 255, 14));
+    lean(x, y, 104, 86, 28, 28, C(240, 150, 20, 255));
+    ring_icon(x + 66, y + 38, 1.2f, WHITE);
+    snprintf(s, sizeof s, T("%s invites you to their arena."), b);
+    put(x + 156, y + 42, 36, WHITE, s, BLACKFACE);
+    float r = x + w - 24;
+    r -= wide(t, 28, SEMI); put(r, y + 43, 28, C(210, 210, 210, 255), t, SEMI);
+    r -= wide(T("Answer"), 34, BLACKFACE) + 14; put(r, y + 42, 34, AMBER, T("Answer"), BLACKFACE);
+    key(r - 30, y + 43, 18, "-", WHITE, BLACK);
+    float whole = (w - 124) * (sec > 120 ? 1 : (float)sec / 120);
+    box(x + 104, y + 82, whole, 4, AMBER);
 }
 static void tab_button(float slide, int after_news) {
     int on = friends_online(&fr), light = fr.nrequests > 0;
@@ -486,19 +623,58 @@ static void tab_button(float slide, int after_news) {
     e = put(e + 33, y + 36, 30, WHITE, n, SEMI);
     if (light) disc(e + 18, y + 37, 7, C(240, 50, 50, 90 + (unsigned)(160 * (0.5f + 0.5f * sinf((float)(GetTickCount64() % 1200) / 191)))));
 }
+static void draw_cover(void) {
+    ULONGLONG now = GetTickCount64();
+    float a = covering == 2 ? now < cover_end ? 1 : 1 - (float)(now - cover_end) / 350 : (float)(now - cover_at) / 160;
+    a = a < 0 ? 0 : a > 1 ? 1 : a;
+    int joining, s = arena_status(&joining);
+    if (covering == 2) s = ARENA_DONE;
+    char t[100];
+    box(0, 0, W, 1080, C(188, 86, 0, (unsigned)(255 * a)));
+    if (a < 1) return;                                   /* (its words once it is whole) */
+    { float q[8] = {0, 0, 640 * S, 0, 180 * S, 1080 * S, 0, 1080 * S}; ovl_quad_soft(q, C(170, 74, 0, 255)); }
+    { float q[8] = {980 * S, 0, (W - 200) * S, 0, W * S, 640 * S, W * S, 1080 * S}; ovl_quad_soft(q, C(198, 96, 6, 255)); }
+    { float q[8] = {0, 366 * S, W * S, 338 * S, W * S, 700 * S, 0, 736 * S}; ovl_quad_soft(q, C(120, 48, 0, 255)); }
+    { float q[8] = {0, 376 * S, W * S, 348 * S, W * S, 690 * S, 0, 726 * S}; ovl_quad_soft(q, C(12, 12, 12, 255)); }
+    { float q[8] = {0, 376 * S, 430 * S, 370 * S, 326 * S, 720 * S, 0, 726 * S}; ovl_quad_soft(q, C(236, 148, 6, 255)); }
+    ring_icon(196, 540, 4.6f, WHITE);
+    if (cover_name[0]) snprintf(t, sizeof t, T("Joining %s's arena"), cover_name); else snprintf(t, sizeof t, "%s", T("Opening your arena"));
+    ringed(500, 492, 78, t);
+    /* two steps: what is under way moves, what is over is full */
+    const char *first = cover_name[0] ? T("Finding the arena") : T("Leaving the menu"), *second = T("Connecting");
+    int at_ = s >= ARENA_DONE ? 2 : s == ARENA_CONNECTING ? 1 : 0;
+    for (int i = 0; i < 2; i++) {
+        float x = 500 + (float)i * 470, w = 440;
+        lean(x, 588, w, 26, 14, 14, i < at_ ? C(255, 222, 0, 255) : C(66, 62, 56, 255));
+        if (i == at_) {
+            float p = (float)(now % 1100) / 1100, l = x + (w + 120) * p - 120, r = l + 120;
+            l = l < x ? x : l; r = r > x + w ? x + w : r;
+            if (r > l) lean(l, 588, r - l, 26, 14, 14, C(255, 222, 0, 255));
+        }
+        put(x, 654, 33, i <= at_ ? WHITE : C(120, 120, 120, 255), i ? second : first, SEMI);
+    }
+    box(0, 966, W, 114, BLACK);
+    if (!cover_name[0]) mid(W / 2, 1022, 36, WHITE, T("Your arena opens with the rules you last saved."), SEMI);
+    if (s == ARENA_LEAVING) { key(W - 260, 1022, 20, "B", WHITE, BLACK); put(W - 226, 1022, 36, WHITE, T("Cancel"), BLACKFACE); }
+}
+
 void friends_ui_draw(float w, float h, float slide, int after_news) {
     if (state == FRIENDS_OFF) return;
     S = h / 1080;
     W = w / S;
     nhit = 0;
+    if (covering == 1) { draw_cover(); return; }
+    const FriendInvite *v = waiting();
     ULONGLONG now = GetTickCount64();
     int in_arena = where_at == AT_ARENA;
     if (!up && !card && (in_arena || (tab_on && slide > 0))) tab_button(slide, after_news);
     float u = up ? (float)(now - up_at) / SLIDE_MS : down_at && now - down_at < SLIDE_MS ? 1 - (float)(now - down_at) / SLIDE_MS : 0;
     u = u > 1 ? 1 : u < 0 ? 0 : u;
     if (u > 0) draw_window(-(1 - u * u * (3 - 2 * u)) * 1090);
+    if (v && !card && (!up || in_arena) && u == 0 && (in_arena || where_at == AT_MATCH || arena_can_start())) draw_notice(v);
     if (card) draw_card();
     if (saying()) draw_said();
+    if (covering) draw_cover();
 }
 #else   /* (net_friends.c has no friends here) */
 int friends_ui_open(void) { return 0; }

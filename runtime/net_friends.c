@@ -11,6 +11,7 @@
 #include "host.h"
 #include "net.h"
 #include "net_friends.h"
+#include "hle_arena.h"
 #include "gpu_friends.h"
 #include "gpu_menu.h"   /* (menu_text) */
 
@@ -30,9 +31,10 @@ static SRWLOCK lock = SRWLOCK_INIT;
 static Friends list;
 static unsigned version;
 static int state = FRIENDS_OFF, at;
+static char at_id[8];
 static volatile LONG looked;   /* (friends_look) */
 static HANDLE wake;
-static struct { char what[16], to[48]; } jobs[JOBS];
+static struct { char what[16], to[48], arena[8]; } jobs[JOBS];
 static int njobs;
 static wchar_t host[256];
 static INTERNET_PORT port;
@@ -80,7 +82,7 @@ static char *post(HINTERNET c, const char *path, const char *body, const char *t
     return buf;
 }
 
-static const char *friends_region(void) {   /* (an address that is none of the project's is not told to anyone) */
+const char *friends_region(void) {
     const char *relay = net_relay_address();
     int r = relay ? net_region_of_lobby(relay) : -1;
     return r >= 0 ? NET_REGIONS[r].id : "";
@@ -137,16 +139,21 @@ static DWORD WINAPI friends_thread(void *unused) {
     static const char *const WHERE[] = {"busy", "menus", "arena", "match"};
     char rev[40] = "";
     int fails = 0, next = FRIENDS_NEXT, told = -1;   /* (told: where the server last heard this player is) */
+    char told_id[ARENA_ID_LEN + 1] = "";
     unsigned dice = (unsigned)rt_now_ns() | 1;
     for (;;) {
         char ticket[400], body[400], region[80], path[40], q[100];
+        char id[ARENA_ID_LEN + 1] = "";
         int w = where_now();
+        if (w == AT_ARENA || w == AT_MATCH) arena_own_id(id);
         AcquireSRWLockExclusive(&lock);
         at = w;
+        snprintf(at_id, sizeof at_id, "%s", id);
         int job = njobs > 0;
-        char what[16] = "", to[48] = "";
+        char what[16] = "", to[48] = "", arena[8] = "";
         if (job) {
             memcpy(what, jobs[0].what, sizeof what); memcpy(to, jobs[0].to, sizeof to);
+            memcpy(arena, jobs[0].arena, sizeof arena);
             memmove(jobs, jobs + 1, sizeof jobs[0] * (size_t)--njobs);
         }
         ReleaseSRWLockExclusive(&lock);
@@ -159,16 +166,16 @@ static DWORD WINAPI friends_thread(void *unused) {
             if (job) {
                 friends_quote(to, q, sizeof q);
                 snprintf(path, sizeof path, "/friends/%s", what);
-                snprintf(body, sizeof body, "{\"to\":\"%s\"}", q);
+                snprintf(body, sizeof body, "{\"to\":\"%s\",\"arena\":\"%s\",\"region\":\"%s\"}", q, arena, region);
             } else {
                 friends_quote(rev, q, sizeof q);
                 snprintf(path, sizeof path, "/friends/sync");
-                snprintf(body, sizeof body, "{\"state\":\"%s\",\"region\":\"%s\",\"rev\":\"%s\"}", WHERE[w], region, q);
+                snprintf(body, sizeof body, "{\"state\":\"%s\",\"arena\":\"%s\",\"region\":\"%s\",\"rev\":\"%s\"}", WHERE[w], id, region, q);
             }
             DWORD status = 0;
             char *json = c ? post(c, path, body, ticket, &status) : NULL;
             fails = took(json, status, job, rev, sizeof rev, &next) ? 0 : fails + 1;
-            if (!job) told = w;
+            if (!job) { told = w; memcpy(told_id, id, sizeof id); }
             free(json);
         }
         dice = dice * 1664525u + 1013904223u;
@@ -179,8 +186,16 @@ static DWORD WINAPI friends_thread(void *unused) {
             ReleaseSRWLockShared(&lock);
             ULONGLONG now = GetTickCount64();
             if (more || now >= until) break;
-            int w_now = where_now(), moved = w_now != told;
-            at = w_now;   /* (the screen shows it at once, whatever the server does) */
+            char id_now[ARENA_ID_LEN + 1] = "";
+            int w_now = where_now();
+            if (w_now == AT_ARENA || w_now == AT_MATCH) arena_own_id(id_now);
+            int moved = w_now != told || strcmp(id_now, told_id);
+            if (w_now != w || strcmp(id_now, id)) {   /* (the screen shows it at once, whatever the server does) */
+                AcquireSRWLockExclusive(&lock);
+                at = w_now;
+                memcpy(at_id, id_now, sizeof id_now);
+                ReleaseSRWLockExclusive(&lock);
+            }
             if (now - start >= SOONEST_MS && ((moved && !fails) || InterlockedExchange(&looked, 0))) break;
             WaitForSingleObject(wake, 250);
         }
@@ -202,23 +217,31 @@ int friends_get(Friends *out, unsigned *seen) {
     ReleaseSRWLockShared(&lock);
     return newer;
 }
-void friends_do(const char *what, const char *to) {
+void friends_do(const char *what, const char *to, const char *arena) {
     AcquireSRWLockExclusive(&lock);
     if (njobs < JOBS) {
         snprintf(jobs[njobs].what, sizeof jobs[0].what, "%s", what);
         snprintf(jobs[njobs].to, sizeof jobs[0].to, "%s", to);
+        snprintf(jobs[njobs].arena, sizeof jobs[0].arena, "%s", arena ? arena : "");
         njobs++;
     }
     ReleaseSRWLockExclusive(&lock);
     if (wake) SetEvent(wake);
 }
 void friends_look(void) { InterlockedExchange(&looked, 1); if (wake) SetEvent(wake); }
-int friends_at(void) { return at; }
+int friends_at(char id[8]) {
+    AcquireSRWLockShared(&lock);
+    int w = at;
+    memcpy(id, at_id, 8);
+    ReleaseSRWLockShared(&lock);
+    return w;
+}
 #else
 void friends_start(void) {}
 int friends_state(void) { return FRIENDS_OFF; }
 int friends_get(Friends *out, unsigned *seen) { (void)out; (void)seen; return 0; }
 void friends_look(void) {}
-void friends_do(const char *what, const char *to) { (void)what; (void)to; }
-int friends_at(void) { return AT_ELSEWHERE; }
+void friends_do(const char *what, const char *to, const char *arena) { (void)what; (void)to; (void)arena; }
+const char *friends_region(void) { return ""; }
+int friends_at(char id[8]) { id[0] = 0; return AT_ELSEWHERE; }
 #endif
