@@ -169,6 +169,8 @@ def url_thumb(url, cache, name, fetch=True):
         if not os.path.exists(dest) or os.path.getsize(dest) == 0:
             if not fetch or _no_answer:
                 return ""
+            import certs
+            certs.use_system()
             import urllib.error
             import urllib.request
             from PIL import Image

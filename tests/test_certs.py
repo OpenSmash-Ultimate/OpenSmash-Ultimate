@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import certs  # noqa: E402
 import mods  # noqa: E402
+import os_mods  # noqa: E402
 import std_plugins  # noqa: E402
 
 NOWHERE = ssl.DefaultVerifyPaths('/no/cert.pem', '/no/certs', 'SSL_CERT_FILE', '/no/cert.pem', 'SSL_CERT_DIR', '/no/certs')
@@ -62,6 +63,13 @@ class CertificateTests(unittest.TestCase):
             with mock.patch.object(certs, 'use_system') as used, mock.patch('urllib.request.urlopen', side_effect=OSError('no network here')):
                 self.assertRaises(OSError, download)
             used.assert_called_once_with()
+
+    def test_a_mods_picture_asks_for_them(self):
+        with tempfile.TemporaryDirectory() as kept, mock.patch.object(certs, 'use_system') as used, \
+                mock.patch.object(os_mods, '_no_answer', False), mock.patch('urllib.request.urlopen', side_effect=OSError('no network here')):
+            self.assertEqual(os_mods.url_thumb('https://x/p.png', kept, 'a'), '')
+            self.assertEqual(os_mods.url_thumb('https://x/q.png', kept, 'b', fetch=False), '')
+        used.assert_called_once_with()   # (not when nothing is fetched)
 
 
 if __name__ == '__main__':
