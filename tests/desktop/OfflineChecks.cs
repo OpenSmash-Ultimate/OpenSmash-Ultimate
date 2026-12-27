@@ -196,6 +196,7 @@ static class OfflineChecks
     {
         Made(root); const string mine = "1111111111111111111111111111111111111111", newer = "2222222222222222222222222222222222222222", at = "/repos/OpenSmash-Ultimate/OpenSmash-Ultimate";
         File.WriteAllText(Path.Combine(root, "tools", "source_version.txt"), mine);
+        File.WriteAllText(new Project(root, Project.CurrentPlatform).GameExecutable, "stand-in SSBU-BUILD-COMMIT:" + mine);   // (a game that is these sources': one left to build is offered without GitHub too)
         net.Text[at + "/commits/main"] = (newer, ""); net.Text[at + "/compare/" + mine + "..." + newer] = ("{\"status\":\"ahead\",\"ahead_by\":3}", "");
         var window = Opened(root); string State() => Field<string>(window.Surface, "_updateState"); string Said() => Field<string>(window.Surface, "_updateMessage");
         foreach (var (way, says) in new[] { (Way.Gone, "Check your internet connection, then try again."), (Way.Half, "Check your internet connection, then try again."), (Way.Broken, "GitHub did not answer. Try again in a few minutes."), (Way.Page, "GitHub did not answer. Try again in a few minutes."), (Way.Nonsense, "GitHub did not answer. Try again in a few minutes.") })
