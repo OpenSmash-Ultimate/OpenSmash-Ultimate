@@ -63,7 +63,7 @@ static class OfflineChecks
                 else if (Text.TryGetValue(plain, out var text)) (body, tag, code) = (Encoding.UTF8.GetBytes(text.Body), text.Mark, Once.TryRemove(plain, out int refusal) ? refusal : Codes.GetValueOrDefault(plain, 200));
                 else code = 404;
                 if (tag != "" && tag == mark) (code, body) = (304, []);
-                await s.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {code} X\r\nContent-Type: {kind}\r\nContent-Length: {body.Length + (way == Way.Half ? 500 : 0)}\r\n{(tag == "" ? "" : "ETag: " + tag + "\r\n")}Connection: close\r\n\r\n"), _stop.Token);
+                await s.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {code} X\r\nContent-Type: {kind}\r\nContent-Length: {body.Length + (way == Way.Half ? 500 : 0)}\r\n{(tag == "" ? "" : "ETag: " + tag + "\r\n")}{(code == 302 ? "Location: " + Encoding.UTF8.GetString(body) + "\r\n" : "")}Connection: close\r\n\r\n"), _stop.Token);
                 await s.WriteAsync(body, _stop.Token);
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or SocketException or ObjectDisposedException) { }
@@ -213,6 +213,32 @@ static class OfflineChecks
         Wait(() => quiet.IsCompleted, "the check is over"); Check(State() == "error" && Said() != "", "update: and its answer is told: \"" + Said() + "\"");
         net.Way = Way.Good; Do(window, "CheckUpdates", false, false); Check(State() == "available", "update: and the next one is as always");
         window.Close();
+        Refused(root, net, at);
+    }
+
+    // A tester's copy asks for the releases first, by the API and then by github.com's page. GitHub that refuses (403, its hourly limit) is no
+    // missing connection: each is said in its own words.
+    static void Refused(string root, StandIn net, string at)
+    {
+        string own = Path.Combine(root, "config", "update_channel.txt"), page = at["/repos".Length..]; File.WriteAllText(own, "testing"); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", null);
+        const string refused = "GitHub did not answer. Try again in a few minutes.", gone = "Check your internet connection, then try again."; int retry = Releases.PageRetryMs; Releases.PageRetryMs = 10;
+        net.Text[at + "/releases"] = net.Text[at + "/commits/v99.0.0"] = ("{\"message\":\"API rate limit exceeded\"}", ""); net.Codes[at + "/releases"] = net.Codes[at + "/commits/v99.0.0"] = 403;
+        net.Text[page + "/releases/latest"] = (page + "/releases/tag/v99.0.0", ""); net.Text[page + "/releases/download/v99.0.0/" + Releases.ManifestName] = ("{\"version\":\"99.0.0\",\"commit\":\"" + new string('2', 40) + "\"}", "");
+        using var free = new TcpListener(IPAddress.Loopback, 0); free.Start(); string nobody = "http://127.0.0.1:" + ((IPEndPoint)free.LocalEndpoint).Port; free.Stop();
+        try
+        {
+            foreach (var (what, code, to, says, passes) in new[] { ("the API and the page refuse", 403, net.At, refused, false), ("only the API refuses", 302, net.At, refused, false), ("no connection", 302, nobody, gone, true) })
+            {
+                net.Codes[page + "/releases/latest"] = code; net.Asked.Clear(); foreach (string v in new[] { "OPENSMASH_GITHUB_API", "OPENSMASH_GITHUB_WEB" }) Environment.SetEnvironmentVariable(v, to);
+                var window = Opened(root); Do(window, "CheckUpdates", false, false); string state = Field<string>(window.Surface, "_updateState"), said = Field<string>(window.Surface, "_updateMessage");
+                Check(state == "error" && said == says && Field<bool>(window, "_updateUnknown") == passes && net.Count("/commits/") == (what.StartsWith("only") ? 1 : 0), "update: " + what + ": \"" + said + "\""); window.Close();
+            }
+        }
+        finally
+        {
+            Releases.PageRetryMs = retry; File.Delete(own); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", "main"); foreach (string v in new[] { "OPENSMASH_GITHUB_API", "OPENSMASH_GITHUB_WEB" }) Environment.SetEnvironmentVariable(v, net.At);
+            foreach (string path in new[] { at + "/releases", at + "/commits/v99.0.0", page + "/releases/latest", page + "/releases/download/v99.0.0/" + Releases.ManifestName }) { net.Text.TryRemove(path, out _); net.Codes.TryRemove(path, out _); }
+        }
     }
 
     const string Mods = """

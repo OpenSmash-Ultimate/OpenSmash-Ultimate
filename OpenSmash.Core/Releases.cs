@@ -135,6 +135,7 @@ namespace OpenSmash.Core
             }
             LastCheckError = null;
             string apiWhy;
+            System.Net.HttpStatusCode? refused = null;   // (what GitHub answered with, the API first: a refusal, such as 403, is no missing connection)
             try
             {
                 using var apiCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -142,18 +143,18 @@ namespace OpenSmash.Core
                 return await FromApiAsync(channel, apiCts.Token);
             }
             catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }   // (no release yet)
-            catch (Exception e) when (!cancel.IsCancellationRequested && e is not InvalidDataException) { apiWhy = Why(e); }
+            catch (Exception e) when (!cancel.IsCancellationRequested && e is not InvalidDataException) { apiWhy = Why(e); refused = (e as HttpRequestException)?.StatusCode; }
             // (0.6.0) the API did not answer: github.com's releases/latest page, and once more after a moment (the newest
             // stable release; the testing channel takes it too)
             string webWhy = null;
             for (int attempt = 1; attempt <= 2; attempt++)
             {
                 try { return await FromPagesAsync(channel, cancel); }
-                catch (Exception e) when (!cancel.IsCancellationRequested && e is not InvalidDataException) { webWhy = Why(e); }
+                catch (Exception e) when (!cancel.IsCancellationRequested && e is not InvalidDataException) { webWhy = Why(e); refused ??= (e as HttpRequestException)?.StatusCode; }
                 if (attempt == 1) await Task.Delay(PageRetryMs, cancel);
             }
             LastCheckError = apiWhy == webWhy ? "GitHub did not answer: " + apiWhy : "GitHub did not answer (API: " + apiWhy + "; github.com: " + webWhy + ")";
-            throw new HttpRequestException(LastCheckError);
+            throw new HttpRequestException(LastCheckError, null, refused);
         }
 
         /// <summary>(0.6.0) why the last LatestAsync found nothing (GitHub did not answer), for the log and the player; null = it answered</summary>
