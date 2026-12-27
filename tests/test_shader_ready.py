@@ -349,6 +349,59 @@ class Writing(Folder):
         self.assertEqual(len(seen), 10)
 
 
+class LinuxProgress(Folder):
+    """#869: with Direct3D 11 (DXVK) the launcher stood at the same words and percent for as long as the shaders were drawn."""
+
+    def draw(self, lines, code=0):
+        run = R.Run(self.d, PARTS)
+        run.expect("direct3d11", 65253, 65253)
+        run.expect("warm", 65253)
+        seen = []
+
+        def said():
+            for line in lines:
+                yield line + "\n"
+                seen.append((run.r["what"], run.r["done"] - 65253, run.r["total"] - 65253, run.r["new"]))
+        proc = mock.Mock(stdout=said())
+        proc.wait.return_value = code
+        with mock.patch.object(S, "RUN", run), mock.patch.object(S.os.path, "isfile", return_value=True), mock.patch.object(S, "game_running", return_value=False), \
+                mock.patch.object(S.subprocess, "Popen", return_value=proc), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(S.warm_shaders(self.d, False))
+        run.over = True
+        return seen
+
+    def test_the_drawing_moves_the_bar(self):
+        part = "The graphics driver's part"
+        self.assertEqual(self.draw(["[gfx] graphics cards: one", "[warm] 50433 shaders drawn by an earlier run",
+                                    "[warm] 14820 shaders to draw on NVIDIA GeForce RTX 3070 (50433 already done), up to 6 threads",
+                                    "[warm] 50761/65253 drawn (50433 finished, 0 failed)", "[warm] 58790/65253 drawn (57089 finished, 0 failed)",
+                                    "[warm] all 65253 drawn; waiting for the last batch (65000 finished, 0 failed, 1 s)",
+                                    "[warm] all 65253 drawn; writing the shader caches (2 s, 0 failed)"]),
+                         [(part, 0, 65253, 0), (part, 0, 65253, 0), (part, 50433, 65253, 0), (part, 50433, 65253, 0), (part, 57089, 65253, 6656),
+                          (part, 65000, 65253, 14567), (part, 65253, 65253, 14820)])
+
+    def test_the_lines_are_the_programs_own(self):
+        source = (ROOT / "runtime" / "gpu_d3d11.c").read_text(encoding="utf-8")
+        for words in ("[warm] %ld/%u drawn (%ld finished,", "[warm] all %ld drawn; waiting for the last batch (%ld finished,", "[warm] all %ld drawn; writing the shader caches",
+                      "[warm] %u shaders to draw on %s (%u already done)", "[warm] all %u shaders were drawn by an earlier run"):
+            self.assertIn(words, source)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux")
+    def test_a_launcher_ended_by_force_does_not_end_the_count(self):
+        code = "import sys, time; sys.path.insert(0, sys.argv[1]); import shader_aot as S\n" \
+               "sys.stdout = S.Said(sys.stdout); print('one', flush=True); sys.stdin.read()\n" \
+               "print('two', flush=True); print('three', flush=True); open(sys.argv[2], 'w').write('went on')"
+        end = os.path.join(self.d, "end")
+        p = subprocess.Popen([sys.executable, "-c", code, str(ROOT / "tools"), end], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(p.stdout.readline(), b"one\n")
+        p.stdout.close()
+        p.stdin.close()
+        self.assertEqual((p.wait(60), p.stderr.read()), (0, b""))
+        p.stderr.close()
+        self.assertEqual(Path(end).read_text(), "went on")
+        self.assertIn("sys.stdout, sys.stderr = Said(sys.stdout), Said(sys.stderr)", (ROOT / "tools" / "shader_aot.py").read_text(encoding="utf-8").split('if __name__ == "__main__":')[1])
+
+
 class StateCall(Folder):
     """shader_aot.py --state: one line whatever is wrong, and the cases both launchers had rules of their own for."""
     CLEAN = {"SSBU_EXACT_F16": "", "SSBU_VK_VERTEX_INPUT": "", "SSBU_RENDERER": "", "SSBU_DISPLAY": "", "SSBU_LINUX_DXVK": "", "SSBU_SHADER_DXBC": "",

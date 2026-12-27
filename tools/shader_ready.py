@@ -296,7 +296,7 @@ class Run:
         self.warm = bool(was) and was["state"] == "ready" and was.get("cards") == pairs(parts)
         died = same and was["state"] == "running"
         self.resumed = bool(was and was["state"] == "running")   # (the last run ended without a word: what it was at counts for this one)
-        self.steps = {"files": [0, 0], "pipelines": [0, 0], "direct3d11": [0, 0]}
+        self.steps = {"files": [0, 0], "pipelines": [0, 0], "direct3d11": [0, 0], "warm": [0, 0]}   # (warm: Linux with Direct3D 11, shader_aot.warm_shaders)
         self.fresh = {}
         self.pace = {}   # (step: when it was first counted, and at how many)
         self.wrote = 0.0
