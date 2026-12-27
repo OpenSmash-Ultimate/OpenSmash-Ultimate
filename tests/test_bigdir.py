@@ -1,8 +1,10 @@
 """Listing big folders without the files' short 8.3 names (one player folder took 200 s to give them): tools/bigdir.py, the
 installer's Get-FolderBytes and runtime/find_files.h each give what the ordinary way gives, on a small folder."""
 from pathlib import Path
+import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +38,103 @@ int main(int argc, char **argv) {   /* every file both ways: its name, attribute
     return 0;
 }
 """
+
+
+LISTS = {"os.listdir", "os.scandir", "os.walk", "glob.glob", "glob.iglob", "shutil.rmtree", "shutil.copytree"}
+BIG = "shadercache"   # (dump/shadercache, 27,000 files and more; and dump whole, which holds it)
+
+
+def slow_listings(source):
+    """[(line, text)] of what lists the shaders' folder, or dump, the slow way in a Python source. Followed within the file: a name
+    given that path, and a function called with it."""
+    tree = ast.parse(source)
+    functions = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    known = {None: set(), **{name: set() for name in functions}}   # (the names that hold the path: the file's own, each function's)
+
+    def body(owner):   # (without the functions in it: each is looked at by itself)
+        left = list(ast.iter_child_nodes(functions[owner] if owner else tree))
+        while left:
+            n = left.pop()
+            if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                yield n
+                left += ast.iter_child_nodes(n)
+
+    def holds(node, owner):   # (the folder itself, or a path in it)
+        return any(isinstance(n, ast.Constant) and isinstance(n.value, str) and BIG in n.value.replace("\\", "/").split("/")
+                   or isinstance(n, ast.Name) and n.id in known[None] | known[owner] for n in ast.walk(node))
+
+    def whole(node, owner):   # (dump itself: what is joined to it is another folder)
+        last = node.args[-1] if isinstance(node, ast.Call) and node.args else node.right if isinstance(node, ast.BinOp) else node
+        return isinstance(last, ast.Constant) and last.value == "dump" or isinstance(node, ast.Name) and "dump " + node.id in known[None] | known[owner]
+
+    def big(node, owner):
+        return holds(node, owner) or whole(node, owner)
+
+    def give(name, value, owner, to):
+        if holds(value, owner):
+            known[to].add(name)
+        elif whole(value, owner):
+            known[to].add("dump " + name)
+
+    def assign(target, value, owner):
+        if isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple) and len(target.elts) == len(value.elts):
+            for t, v in zip(target.elts, value.elts):
+                assign(t, v, owner)
+        elif isinstance(target, ast.Name):
+            give(target.id, value, owner, owner)
+
+    size = -1
+    while size != sum(map(len, known.values())):
+        size = sum(map(len, known.values()))
+        for owner in known:
+            for n in body(owner):
+                if isinstance(n, ast.Assign):
+                    for t in n.targets:
+                        assign(t, n.value, owner)
+                elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+                    assign(n.target, n.value, owner)
+                elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in functions:
+                    called = functions[n.func.id].args
+                    names = [a.arg for a in called.posonlyargs + called.args]
+                    for a, v in [*zip(names, n.args), *((k.arg, k.value) for k in n.keywords if k.arg)]:
+                        give(a, v, owner, n.func.id)
+    out = []
+    for owner in known:
+        for n in body(owner):
+            if isinstance(n, ast.Call) and (
+                    ast.unparse(n.func) in LISTS and any(big(a, owner) for a in n.args)
+                    or isinstance(n.func, ast.Attribute) and n.func.attr in ("iterdir", "glob", "rglob") and big(n.func.value, owner)):
+                out.append((n.lineno, ast.unparse(n)))
+    return sorted(out)
+
+
+class NobodyListsItSlowlyTests(unittest.TestCase):
+    """27/12: one os.listdir of dump/shadercache was left, in the plugins' test start, and an update stood still for 11 minutes, twice."""
+    def test_python(self):
+        found = []
+        for f in sorted((ROOT / "tools").rglob("*.py")):   # (Linux's and macOS' own tools have no short names to wait for)
+            if not {"linux", "mac"} & set(f.relative_to(ROOT).parts):
+                found += [f"{f.relative_to(ROOT).as_posix()}:{line}: {text}" for line, text in slow_listings(f.read_text(encoding="utf-8"))]
+        self.assertEqual(found, [], "\n".join(found) + "\nbigdir.listdir, bigdir.walk or bigdir.entries lists this folder")
+
+    def test_the_search_finds_them(self):
+        for text in ("os.listdir(os.path.join(tree, 'dump', 'shadercache'))", "f, out = os.path.join(t, 'dump', 'shadercache'), {}\nos.listdir(f)",
+                     "D = 'dump/shadercache'\ndef a():\n    os.scandir(D)", "def a(p):\n    return glob.glob(os.path.join(p, '*.spv'))\na(os.path.join(t, 'shadercache'))",
+                     "for d in (Path(t) / 'dump' / 'shadercache').iterdir(): pass", "os.walk(os.path.join(tree, 'dump'))", "D = os.path.join(tree, 'dump')\nos.walk(D)",
+                     "def a(c=1):\n    b(c)\ndef b(x):\n    shutil.rmtree(x)\na(c='x/shadercache')"):
+            self.assertEqual(len(slow_listings(text)), 1, text)
+        for text in ("bigdir.listdir(os.path.join(tree, 'dump', 'shadercache'))", "os.listdir(os.path.join(tree, 'dump', 'modules'))",
+                     "D = os.path.join(tree, 'dump')\nM = os.path.join(D, 'modules')\nos.listdir(M)",
+                     "f = os.path.join(t, 'shadercache')\ndef a(f):\n    pass\nos.listdir(t)"):
+            self.assertEqual(slow_listings(text), [], text)
+
+    def test_game_and_installer(self):
+        for f in sorted((ROOT / "runtime").glob("gpu*.[ch]")):   # (what reads the shaders' folder: find_files.h's find_first_file)
+            self.assertNotIn("FindFirstFile", f.read_text(encoding="utf-8", errors="replace").replace("FindFirstFileExA(pattern, FindExInfoBasic", ""), f.name)
+        for f in sorted((ROOT / "tools").glob("*.ps1")):
+            for i, line in enumerate(f.read_text(encoding="utf-8-sig").splitlines(), 1):
+                if re.search(r"Get-ChildItem|\bgci\b|EnumerateF|GetFiles\(", line):
+                    self.assertNotRegex(line, r"(?i)shadercache|'dump'|\\dump\b(?!\\)", f"{f.name}:{i}")
 
 
 class BigFolderTests(unittest.TestCase):

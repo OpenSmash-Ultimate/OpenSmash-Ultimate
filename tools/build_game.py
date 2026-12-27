@@ -2424,9 +2424,10 @@ def mac_shaders_made(tree=None):
     all before its menu and makes none in a match. The longest step on a Mac without a fan (six and a half minutes on an M4 the first time);
     later ones make only what is new, or all after macOS was updated; one stopped halfway goes on where it was. The same command as the
     launcher's before Play, which finds them made then, or makes what is missing. Never a reason to fail. SSBU_SHADER_READY=0: not made."""
+    import bigdir
     tree = tree or ROOT
     cache = os.path.join(tree, "dump", "shadercache")
-    if os.environ.get("SSBU_SHADER_READY") == "0" or not os.path.isdir(cache) or not any(n.startswith("ahead_m") and n.endswith(".pack") for n in os.listdir(cache)):
+    if os.environ.get("SSBU_SHADER_READY") == "0" or not os.path.isdir(cache) or not any(n.startswith("ahead_m") and n.endswith(".pack") for n in bigdir.listdir(cache)):
         return
     log("  the shaders, compiled for this Mac's graphics (the first time some minutes; if it stops, run this again to carry on):")
     try:

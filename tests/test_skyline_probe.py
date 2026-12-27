@@ -126,6 +126,22 @@ class ProbeTests(unittest.TestCase):
                 self.probe()
             self.assertEqual(one.read_text(), "3")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows' short names")
+    def test_the_shader_folder_is_listed_without_short_names(self):
+        """27/12: an update stood still for 11 minutes, twice, in os.listdir of dump/shadercache (27,207 files; tools/bigdir.py: 0.1 s)."""
+        cache = self.tree / "dump/shadercache"
+        cache.mkdir(parents=True)
+        mark, real = cache / "vulkan_1002_73bf.warm.warming", os.listdir
+        def slow(path="."):
+            self.assertNotEqual(os.path.normcase(os.path.abspath(path)), os.path.normcase(str(cache.absolute())))
+            return real(path)
+        def boot(command, **kwargs):
+            mark.write_text("3")
+            return subprocess.CompletedProcess(command, 0)
+        with mock.patch.object(subprocess, "run", side_effect=boot), mock.patch.object(os, "listdir", side_effect=slow):
+            self.assertFalse(self.probe())
+        self.assertFalse(mark.exists())
+
     def test_data_is_fresh_plugin_free_and_removed_after_each_boot(self):
         roots = []
         def boot(command, **kwargs):

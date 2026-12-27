@@ -42,6 +42,7 @@ RECOMPILER = ("recomp.py", "lift.py", "lift_simd.py", "regcache.py", "plugin_eh.
 sys.path.insert(0, HERE)
 ROOT = os.path.dirname(HERE)
 
+import bigdir  # noqa: E402
 import copied  # noqa: E402
 import progress  # noqa: E402  (a neighbour: after HERE is on sys.path, for python -P)
 
@@ -1214,7 +1215,7 @@ def windows_game_dll(tree):
 def loading_marks(tree):
     """What a start of the game notes while it loads the shaders, and leaves if it ends before they are loaded (runtime/gpu_vk.c)."""
     folder, out = os.path.join(tree, "dump", "shadercache"), {}
-    for n in os.listdir(folder) if os.path.isdir(folder) else []:
+    for n in bigdir.listdir(folder) if os.path.isdir(folder) else []:   # (os.listdir: 11 minutes in one install's folder, twice: bigdir.py)
         if n.endswith((".warm.warming", ".warm.at-driver")):
             try:
                 with open(os.path.join(folder, n), "rb") as f:

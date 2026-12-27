@@ -28,6 +28,7 @@ cache's SPIR-V files are copied from <tree>/dump/shadercache into each job's cac
 are not translated during play; the driver's own cache starts empty there.
 """
 import argparse
+import fnmatch
 import glob
 import os
 import shutil
@@ -35,6 +36,9 @@ import struct
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import bigdir  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -285,8 +289,8 @@ def copy_files(src, dst, pattern):
     if sys.platform == "win32" and shutil.which("robocopy"):
         if subprocess.call(["robocopy", src, dst, pattern, "/NFL", "/NDL", "/NJH", "/NJS", "/NP", "/MT:16"]) < 8:
             return
-    for f in glob.glob(os.path.join(src, pattern)):
-        shutil.copy2(f, dst)
+    for n in fnmatch.filter(bigdir.listdir(src), pattern):
+        shutil.copy2(os.path.join(src, n), dst)
 
 
 def swap_save(tree, save):
@@ -314,7 +318,7 @@ def cmd_run(a):
     os.makedirs(work, exist_ok=True)
     base = os.path.join(work, "spv")
     if not os.path.isdir(base):   # (the SPIR-V the game would translate during play, once: the newest translator's)
-        names = [os.path.basename(f) for f in glob.glob(os.path.join(tree, "dump", "shadercache", "g*.*_*.spv"))]
+        names = fnmatch.filter(bigdir.listdir(os.path.join(tree, "dump", "shadercache")), "g*.*_*.spv")
         newest = max((n.split("_")[0] for n in names), default=None, key=lambda v: tuple(int(x, 16) for x in v[1:].split(".")))
         copy_files(os.path.join(tree, "dump", "shadercache"), base, f"{newest}_*.spv" if newest else "none")
     caches = []
@@ -447,7 +451,7 @@ def cmd_groups(a):
     os.makedirs(work, exist_ok=True)
     base = os.path.join(work, "spv")
     if not os.path.isdir(base):
-        names = [os.path.basename(f) for f in glob.glob(os.path.join(tree, "dump", "shadercache", "g*.*_*.spv"))]
+        names = fnmatch.filter(bigdir.listdir(os.path.join(tree, "dump", "shadercache")), "g*.*_*.spv")
         newest = max((n.split("_")[0] for n in names), default=None, key=lambda v: tuple(int(x, 16) for x in v[1:].split(".")))
         copy_files(os.path.join(tree, "dump", "shadercache"), base, f"{newest}_*.spv" if newest else "none")
     caches = []
