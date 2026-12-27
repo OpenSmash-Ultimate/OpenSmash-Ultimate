@@ -15,7 +15,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_rb_shadow_drop as base  # noqa: E402
-from test_rb_shadow_drop import HAVE, body  # noqa: E402
+from test_rb_shadow_drop import HAVE, blocks, body  # noqa: E402
 
 if HAVE:
     import cc  # noqa: E402
@@ -111,14 +111,14 @@ int main(void) {
         }
         for (int s = 1; s <= age; s++) {
             Undo *u = &ring[s].undo; static u8 used[N * CH_PAGES];
-            if (!u->data) { u->data = malloc((size_t)N * CH_PAGES << 12); u->cur = malloc(sizeof *u->cur * N * CH_PAGES); u->how = malloc(N * CH_PAGES); }
+            while (u->cap < N * CH_PAGES) CHECK(undo_more(u));
             memset(used, 0, sizeof used); u->n = 0;
             u32 want = rnd(3) ? 200 + rnd(900) : rnd(5);
             for (u32 i = 0; i < want; i++) {
                 u32 a = rnd(4) ? rnd(600) : rnd(N * CH_PAGES);   /* (most of them the same pages again) */
                 if (used[a]) continue;
                 used[a] = 1;
-                u8 *d = u->data + ((size_t)u->n << 12);
+                u8 *d = undo_page(u, u->n);
                 memcpy(d, m0 + (rnd(2) ? BYTES : 0) + ((size_t)a << 12), 0x1000);          /* as it was, but for some bytes, or none */
                 for (u32 k = rnd(4) ? rnd(6) : 0; k; k--) d[rnd(0x1000)] = (u8)rnd(256);
                 if (!rnd(8)) memset(d, rnd(256), 0x1000);
@@ -170,7 +170,7 @@ int main(void) {
 @unittest.skipUnless(HAVE, 'made-up memory: Windows with the compiler')
 class Once(unittest.TestCase):
     def run_it(self, change=lambda c: c):
-        code = BEFORE.replace('typedef struct Undo { u8 **cur;', 'typedef struct Undo { u8 **cur;') + STUBS + line('typedef struct CopyJob {') + 'static CopyJob *jobs;\n' + ''.join(body(STATE, h) for h in (
+        code = BEFORE.replace('typedef struct Undo { u8 **cur;', 'typedef struct Undo { u8 **cur;') + blocks() + STUBS + line('typedef struct CopyJob {') + 'static CopyJob *jobs;\n' + ''.join(body(STATE, h) for h in (
             'static void job_add(u8 *d1, const u8 *s1, u8 *d2, const u8 *s2, u32 slot) {', "__attribute__((target(\"aes,sse4.1\")))\n#endif\nstatic u64 page_hash(const u8 *p) {",
             'static void ph_job(u64 a, int dir) {', 'static void page_copy_as(u8 *d, const u8 *s, int nt) {')).replace('#endif\nstatic u64', 'static u64') + \
             'static u64 once_seen;\nstatic int once_now;\n' + ''.join(body(STATE, h) for h in (

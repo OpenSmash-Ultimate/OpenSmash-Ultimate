@@ -34,7 +34,8 @@ STUBS = r'''
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64;
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 #define NO_SLOT 0xFFFFFFFFu
-typedef struct Undo { u8 *data; } Undo;
+typedef struct Undo { u8 *data; } Undo;   /* (one run of pages here; its blocks: tests/test_rb_undo_pool.py) */
+static u8 *undo_page(const Undo *u, u32 i) { return u->data + ((size_t)i << 12); }
 static Undo undo_rec, *undo_to = &undo_rec;
 static u32 nscan; static u64 *scan_dirty, scan_stamp, (*scan_ranges)[2];
 static void watch_rb_scan(u64 lo, u64 hi, u64 s, void **p) { (void)lo; (void)hi; (void)s; (void)p; }

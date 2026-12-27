@@ -38,12 +38,17 @@ def section():
     return STATE[a:STATE.index('\n}\n', STATE.index('\nint rb_shadow_drop(void) {', a)) + 3]
 
 
+def blocks():
+    a = STATE.index('#define UNDO_SPAN')
+    return STATE[a:STATE.index('/* An entry for the page in undo_to', a)]
+
+
 BEFORE = r'''#include <windows.h>
 #include <intrin.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
+typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64;
 #define CHECK(x) do { if (!(x)) { printf("failed: %s (line %d)\n", #x, __LINE__); fflush(stdout); exit(1); } } while (0)
 #define CH_SHIFT 21
 #define CH_PAGES 512
@@ -91,10 +96,7 @@ static int copy_back(void *p) { return VirtualAlloc(p, 0x1000, MEM_COMMIT, PAGE_
 static int copy_give(void *p, u64 n) { return VirtualFree(p, n, MEM_DECOMMIT) != 0; }
 static Chunk *chunk_of(const u8 *p, int make) { (void)make; return chunk_map[(H2G(p) - area) >> CH_SHIFT]; }
 static volatile int sdrop_nocopy;
-typedef struct Undo { u8 **cur; u8 *how; u8 *data; u32 n, cap, acap; } Undo;
-#define UNDO_SPAN (1u << 20)
-#define UNDO_STEP 256u
-static long long undo_committed;
+typedef struct Undo { u8 **cur; u8 *how; u16 *blk; u32 n, cap, acap; } Undo;
 static struct { Undo undo; } ring[RING_MAX];
 '''
 
@@ -208,7 +210,7 @@ static int by_time(void) {
         CHECK(gave <= 4 * 2 * UNDO_STEP && ch <= 5 && (gave || ch));      /* (4 looks at the clock: 0.4 .. 1.6 ms) */
         done += ch; undo0 = undo_committed; chunk0 = sdrop_chunk;
     }
-    CHECK(done == N && undo_committed == 0 && sdrop.undo == 24 * 9 * UNDO_STEP && steps >= (24 * 5 + N - 2) / 4 && steps < 70);
+    CHECK(done == N && undo_committed == 0 && sdrop.undo == 24 * 9 * UNDO_STEP && steps >= (24 * 9 / 2 + N - 2) / 4 && steps < 70);
     CHECK(sdrop.worst < 2.1);
     copies_given_back();
     puts("ok");
@@ -236,7 +238,7 @@ int main(int argc, char **argv) {
     CHECK(shadow_ok && lazy_pages == shared && sm_bit(sm_cold, 0) && !opens[0] && !sdrop_run);
     _putenv("SSBU_RB_SHADOW_DROP="); sdrop_want = -1;
 
-    /* a whole one, =2: an undo record and a few chunks a step */
+    /* a whole one, =2: 16 MB of undo blocks and a few chunks a step */
     _putenv("SSBU_RB_SHADOW_DROP=2"); sdrop_want = -1;
     CHECK(undo_more(&ring[0].undo) && undo_more(&ring[0].undo) && undo_more(&ring[7].undo));
     undo_hw[0] = 9;
@@ -246,22 +248,22 @@ int main(int argc, char **argv) {
     int steps = 0;
     while (sdrop_run) { rb_shadow_drop_step(); CHECK(++steps < 50); }
     CHECK(steps == (N - 1 + SDROP_STEP - 1) / SDROP_STEP);   /* (two records: fewer steps than the chunks take) */
-    CHECK(!ring[0].undo.cap && !ring[0].undo.cur && !ring[7].undo.cap && undo_committed == 0);
+    CHECK(!ring[0].undo.cap && !ring[0].undo.cur && !ring[7].undo.cap && undo_committed == 0 && !undo_out);
     CHECK(sdrop.undo == 3 * UNDO_STEP && sdrop.opened == (u64)shared && sdrop.copies == (N - 1) * (OWN - SHARED));
     all_given_back();
     for (u64 a = 0; a < N * CH_PAGES; a++) if (a % CH_PAGES < OWN) CHECK(((u8 *)area)[a << 12] == page_byte(a));
 
-    /* the next first save comes before it is over: the rest at once, a record it did not reach kept */
+    /* the next first save comes before it is over: the rest at once, a block it did not reach kept */
     arm();
     CHECK(undo_more(&ring[5].undo));
     CHECK(rb_shadow_drop());
     sdrop_rest();
-    CHECK(ring[5].undo.cap == UNDO_STEP);
+    CHECK(undo_nfree == 1 && undo_committed == UNDO_STEP && !ring[5].undo.cap);
     all_given_back();
     arm();
     CHECK(rb_shadow_drop());
-    rb_shadow_drop_step();   /* (the record and 48 chunks) */
-    CHECK(sdrop_run && !ring[5].undo.cap && lazy_pages == (N - 1 - SDROP_STEP) * SHARED);
+    rb_shadow_drop_step();   /* (the block and 48 chunks) */
+    CHECK(sdrop_run && !undo_nfree && undo_committed == 0 && lazy_pages == (N - 1 - SDROP_STEP) * SHARED);
     sdrop_rest();
     all_given_back();
 
@@ -283,9 +285,9 @@ int main(int argc, char **argv) {
     memset(sm_cold, 0, sizeof sm_cold); memset(sm_lazy, 0, sizeof sm_lazy); memset(sm_hot, 0, sizeof sm_hot);
     _putenv("SSBU_RB_SHADOW_DROP=2"); sdrop_want = -1;
 
-    /* a match's real size: 24 records, 1241 chunks (here fewer, so the records are what takes longest) */
+    /* a match's real size: 400 MB of blocks, 1241 chunks (here fewer, so the blocks are what takes longest) */
     arm();
-    for (int i = 0; i < 24; i++) CHECK(undo_more(&ring[i].undo));
+    for (int i = 0; i < 25; i++) for (int k = 0; k < 16; k++) CHECK(undo_more(&ring[i].undo));
     CHECK(rb_shadow_drop());
     for (steps = 0; sdrop_run; steps++) rb_shadow_drop_step();
     CHECK(steps == 25 && undo_committed == 0 && (1241 + SDROP_STEP - 1) / SDROP_STEP <= 30);
@@ -350,7 +352,7 @@ class TheCode(unittest.TestCase):
         code = BEFORE + ''.join(body(STATE, h) for h in (
             'static void sm_protect(void *at, u64 len, DWORD prot) {', 'static void lazy_fill_locked(u64 a) {',
             'static u64 sm_open_locked(u64 i, u64 e) {', 'static LONG WINAPI sm_fault(EXCEPTION_POINTERS *e) {',
-            'static int undo_more(Undo *u) {', 'static void undo_trim(Undo *u, u32 keep) {', 'static int lazy_first(u64 *clock) {')) + section() + AFTER
+            'static int lazy_first(u64 *clock) {')) + blocks() + section() + AFTER
         with tempfile.TemporaryDirectory(prefix='shadow drop ') as tmp:
             src, exe = os.path.join(tmp, 'drop.c'), os.path.join(tmp, 'drop.exe')
             Path(src).write_text(code, encoding='utf-8')

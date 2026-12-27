@@ -995,17 +995,31 @@ static void sm_gone(const u8 *p) {   /* a page decommitted: its protection went 
 /* An undo record (the ring, below): pages with what they were in an older state: their content,
  * committed or not, and the shadow page. A save fills undo_to with what it overwrites in the shadow. */
 enum { U_CONTENT, U_COMMIT, U_ABSENT };   /* U_COMMIT: content, and the page was decommitted since */
-typedef struct Undo { u8 **cur; u8 *how; u8 *data; u32 n, cap, acap; } Undo;   /* cap: pages committed for data; acap: entries cur and how have room for */
+typedef struct Undo { u8 **cur; u8 *how; u16 *blk; u32 n, cap, acap; } Undo;   /* blk: its blocks, cap: the pages they hold; acap: entries cur and how have room for */
 static Undo *undo_to;
 static int undo_lost;   /* (memory ran out for the record: the older states are dropped) */
 #define NO_SLOT 0xFFFFFFFFu
-/* A record's page copies: one address range reserved once (UNDO_SPAN pages, never moved, so a record that grows
- * copies nothing over again and the copy threads' pointers stay good), committed UNDO_STEP pages at a time as it
- * grows, and given back above what the last saves needed (undo_trim). Before: one realloc'd buffer per state that
- * doubled from 16 MB and never shrank - each of the ring's states kept the largest record it ever held. */
-#define UNDO_SPAN (1u << 20)   /* pages: 4 GB of address a state (more than every page of guest memory a fight has) */
-#define UNDO_STEP 256u         /* pages: 1 MB */
-static long long undo_committed;   /* pages committed in every record, for the ring's memory line */
+/* The records' page copies lie in blocks of UNDO_STEP pages that all records share: one address range reserved once, never
+ * moved (the copy threads' pointers stay good), a block committed when none is free. A record takes blocks as it grows and
+ * gives them all back when its state goes; the last given back is the next taken. So what is committed is what the states
+ * kept at one time ever needed together. Before (SSBU_RB_UNDO_POOL=0) each state's record kept the blocks of the largest
+ * it ever held: a frame with many changes, at some time or other in each of the ring's 21 places, and in a match of 20
+ * minutes 245 MB became 424 with some 150 in use, still growing. Free blocks above what the last saves needed twice over
+ * are given back to the system (undo_window). */
+#define UNDO_SPAN (1u << 20)   /* pages: 4 GB a record at most (more than every page of guest memory a fight has) */
+#define UNDO_STEP 256u         /* pages: 1 MB, a block */
+#define UNDO_BLOCKS 32768u     /* (32 GB of address) */
+static u8 *undo_mem;
+static u16 undo_free[UNDO_BLOCKS], undo_bare[UNDO_BLOCKS];   /* blocks committed and in no record, the last given back on top; and given back to the system */
+static u32 undo_nfree, undo_nbare, undo_top, undo_out;       /* (undo_top: never used from here on; undo_out: blocks in records) */
+static SRWLOCK undo_lock = SRWLOCK_INIT;                     /* (the GPU's thread takes blocks too: gdef_apply) */
+static long long undo_committed;   /* pages committed, for the ring's memory line */
+static int undo_pool(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("SSBU_RB_UNDO_POOL"); v = !(e && *e == '0'); }
+    return v;
+}
+static u8 *undo_page(const Undo *u, u32 i) { return undo_mem + (((size_t)u->blk[i / UNDO_STEP] * UNDO_STEP + i % UNDO_STEP) << 12); }
 static int undo_more(Undo *u) {
     if (u->cap >= UNDO_SPAN) return 0;
     u32 cap = u->cap + UNDO_STEP;
@@ -1019,21 +1033,47 @@ static int undo_more(Undo *u) {
         if (!h) return 0;
         u->acap = a;
     }
-    if (!u->data && !(u->data = VirtualAlloc(NULL, (size_t)UNDO_SPAN << 12, MEM_RESERVE, PAGE_READWRITE))) return 0;
-    if (!VirtualAlloc(u->data + ((size_t)u->cap << 12), (size_t)UNDO_STEP << 12, MEM_COMMIT, PAGE_READWRITE)) return 0;
+    if (!u->blk && !(u->blk = malloc(sizeof *u->blk * (UNDO_SPAN / UNDO_STEP)))) return 0;
+    int got = 1;
+    u16 b = 0;
+    AcquireSRWLockExclusive(&undo_lock);
+    if (undo_nfree) b = undo_free[--undo_nfree];
+    else if ((!undo_mem && !(undo_mem = VirtualAlloc(NULL, (size_t)UNDO_BLOCKS * UNDO_STEP << 12, MEM_RESERVE, PAGE_READWRITE))) ||
+             (!undo_nbare && undo_top == UNDO_BLOCKS)) got = 0;
+    else {
+        b = undo_nbare ? undo_bare[--undo_nbare] : (u16)undo_top++;
+        if (VirtualAlloc(undo_mem + ((size_t)b * UNDO_STEP << 12), (size_t)UNDO_STEP << 12, MEM_COMMIT, PAGE_READWRITE)) undo_committed += UNDO_STEP;
+        else { undo_bare[undo_nbare++] = b; got = 0; }
+    }
+    if (got) undo_out++;
+    ReleaseSRWLockExclusive(&undo_lock);
+    if (!got) return 0;
+    u->blk[u->cap / UNDO_STEP] = b;
     u->cap = cap;
-    undo_committed += UNDO_STEP;
     return 1;
 }
-/* Its pages above `keep` (and its entry arrays) given back. */
-static void undo_trim(Undo *u, u32 keep) {
+/* A record's blocks above `keep` pages free for the others. (Its first on top: the next record begins with it.) */
+static void undo_back(Undo *u, u32 keep) {
+    if (keep < u->n) keep = u->n;
     keep = (keep + UNDO_STEP - 1) / UNDO_STEP * UNDO_STEP;
-    if (keep < u->n) keep = (u->n + UNDO_STEP - 1) / UNDO_STEP * UNDO_STEP;
     if (u->cap <= keep) return;
-    VirtualFree(u->data + ((size_t)keep << 12), (size_t)(u->cap - keep) << 12, MEM_DECOMMIT);
-    undo_committed -= u->cap - keep;
-    if (!keep) { free(u->cur); free(u->how); u->cur = NULL; u->how = NULL; u->acap = 0; }
-    u->cap = keep;
+    AcquireSRWLockExclusive(&undo_lock);
+    for (; u->cap > keep; undo_out--) { u->cap -= UNDO_STEP; undo_free[undo_nfree++] = u->blk[u->cap / UNDO_STEP]; }
+    ReleaseSRWLockExclusive(&undo_lock);
+}
+/* The record of a state that goes, or that is written anew. */
+static void undo_empty(Undo *u) { u->n = 0; if (undo_pool()) undo_back(u, 0); }
+/* `most` free blocks given back to the system, those free for longest. */
+static void undo_give(u32 most) {
+    AcquireSRWLockExclusive(&undo_lock);
+    u32 k = most < undo_nfree ? most : undo_nfree;
+    for (u32 i = 0; i < k; i++) {
+        VirtualFree(undo_mem + ((size_t)undo_free[i] * UNDO_STEP << 12), (size_t)UNDO_STEP << 12, MEM_DECOMMIT);
+        undo_bare[undo_nbare++] = undo_free[i];
+    }
+    memmove(undo_free, undo_free + k, sizeof *undo_free * (undo_nfree -= k));
+    undo_committed -= (long long)k * UNDO_STEP;
+    ReleaseSRWLockExclusive(&undo_lock);
 }
 /* An entry for the page in undo_to, its content not copied yet: its slot (NO_SLOT: none, as when the
  * page has one this save already). */
@@ -1047,7 +1087,7 @@ static u32 undo_reserve(Chunk *ch, u32 k, u8 *cur, int how) {
 }
 static void undo_push(Chunk *ch, u32 k, u8 *cur, int how) {
     u32 slot = undo_reserve(ch, k, cur, how);
-    if (slot != NO_SLOT && how != U_ABSENT) memcpy(undo_to->data + ((size_t)slot << 12), shadow_page(ch, cur), 0x1000);
+    if (slot != NO_SLOT && how != U_ABSENT) memcpy(undo_page(undo_to, slot), shadow_page(ch, cur), 0x1000);
 }
 
 /* ---- page copies on several threads (M4) ----
@@ -1332,7 +1372,7 @@ static void jobs_work(void) {
                 if (q->hx) { ph_hash[q->hx - 1] = page_hash(q->s1); ph_tag[q->hx - 1] = ph_seq; }
                 continue;
             }
-            u8 *d1 = q->slot != NO_SLOT ? jobs_undo->data + ((size_t)q->slot << 12) : q->d1;
+            u8 *d1 = q->slot != NO_SLOT ? undo_page(jobs_undo, q->slot) : q->d1;
             if (d1) page_copy_as(d1, q->s1, jobs_nt || (undo_nt > 0 && q->slot != NO_SLOT));
             if (q->hx) {   /* (a steady page with its hash: see page_hash) */
                 u32 a = q->hx - 1;
@@ -1499,7 +1539,7 @@ static void undo_apply(const Undo *u, int part) {
             undo_opened += sm_open_locked(a, a + 1);
             ReleaseSRWLockExclusive(&sm_lock);
         }
-        job_add(p, u->data + ((size_t)i << 12), shadow_page(c, p), u->data + ((size_t)i << 12), NO_SLOT);
+        job_add(p, undo_page(u, i), shadow_page(c, p), undo_page(u, i), NO_SLOT);
         ph_forget(p);
         set_present(c, k, 1);
     }
@@ -1542,7 +1582,7 @@ static u64 undo_put_list(int age, int gpu) {
                 undo_opened += sm_open_locked(ap, ap + 1);
                 ReleaseSRWLockExclusive(&sm_lock);
             }
-            u8 *data = u->data + ((size_t)i << 12);
+            u8 *data = undo_page(u, i);
             job_add(p, data, shadow_page(c, p), data, NO_SLOT);
             /* (a page whose copy in the shadow was given up is written whole, as before: the write is what brings the copy back) */
             jobs[njobs - 1].put = !(al && ((sm_lazy && sm_bit(sm_lazy, ap)) || (sm_unc && sm_bit(sm_unc, ap))));
@@ -3205,7 +3245,7 @@ static void gdef_apply(void) {
             if (c && is_present(c, k)) {
                 u32 slot = undo_reserve_in(gdef.undo, c, k, p);
                 if (slot == NO_SLOT - 1) gdef.lost = 1;
-                else if (slot != NO_SLOT) memcpy(gdef.undo->data + ((size_t)slot << 12), shadow_page(c, p), 0x1000);
+                else if (slot != NO_SLOT) memcpy(undo_page(gdef.undo, slot), shadow_page(c, p), 0x1000);
                 memcpy(shadow_page(c, p) + (a - pg), (const u8 *)G2H(a), (size_t)(e - a));
                 if (sm_alias(p)) sm_hash_forget(sm_ap(p));   /* (the shadow's page changed: its hash no longer stands for it) */
                 ph_forget(p);   /* (merged: SSBU_RB_PHASH's too - the GPU's bytes reach the shadow after the save that confirmed the hash) */
@@ -3528,27 +3568,26 @@ static void slot_free(Slot *s) {
     free(s->fs); s->fs = NULL;
     kernel_rb_free(s->kernel); fiber_rb_free(s->fibers); setjmp_rb_free(s->setjmps); free(s->vi); free(s->audio); free(s->net); ipc_rb_free(s->ipc); if (!s->stk) free(s->main_stack); rb_map_free(s->map);
     s->kernel = s->fibers = s->setjmps = s->vi = s->audio = s->ipc = s->map = NULL; s->main_stack = NULL; s->net = NULL;
-    s->undo.n = 0;   /* (its buffers stay, for the next state in this slot) */
+    undo_empty(&s->undo);
     s->have = 0;
 }
 
-/* The records' pages given back above what the last saves needed: every UNDO_WINDOW saves, each state's record
- * keeps twice the largest record of that window and of the one before it (and at least what it holds). A record
- * that grew for a few frames (a stage's load, a burst of effects) gives its pages back some seconds later, not never. */
+/* Blocks given back above what the last saves needed: every UNDO_WINDOW saves twice the most that all records held at once in that
+ * window and the one before it is kept. A few frames that needed far more (a stage's load, a burst of effects) give their
+ * memory back some seconds later, not never. (SSBU_RB_UNDO_POOL=0: each record twice the largest one.) */
 #define UNDO_WINDOW 300
 static u32 undo_hw[2];
 static int undo_seen;
 static long long undo_trims;
 static void undo_window(u32 n) {
+    if (undo_pool()) n = undo_out * UNDO_STEP;
     if (n > undo_hw[0]) undo_hw[0] = n;
     if (++undo_seen < UNDO_WINDOW) return;
     u32 hw = undo_hw[0] > undo_hw[1] ? undo_hw[0] : undo_hw[1];
     u32 keep = hw * 2 > hw ? hw * 2 : hw;
-    for (int i = 0; i < ring_size; i++) {
-        u32 had = ring[i].undo.cap;
-        undo_trim(&ring[i].undo, keep);
-        if (ring[i].undo.cap < had) undo_trims++;
-    }
+    if (!undo_pool()) for (int i = 0; i < ring_size; i++) undo_back(&ring[i].undo, keep);
+    long long over = undo_pool() ? undo_committed - keep : (long long)undo_nfree * UNDO_STEP;
+    if (over > 0) { undo_give((u32)(over / UNDO_STEP)); undo_trims++; }
     undo_hw[1] = undo_hw[0]; undo_hw[0] = 0; undo_seen = 0;
 }
 
@@ -3666,7 +3705,6 @@ static void gdef_settle(void) {
 #define SDROP_STEP 48   /* (chunks of 2 MB a step) */
 static int sdrop_want = -1, sdrop_run;
 static u32 sdrop_chunk;
-static int sdrop_ring;
 static struct { u64 opened, copies; long long undo; int steps; double ms, worst; } sdrop;
 int rb_shadow_drop_on(void) {
     if (sdrop_want < 0) { const char *e = getenv("SSBU_RB_SHADOW_DROP"); sdrop_want = !e || !*e ? 1 : *e == '0' ? 0 : *e == '2' ? 2 : 1; }
@@ -3724,39 +3762,29 @@ static void sdrop_over(const char *how) {
     fprintf(stderr, "[rb] the match is over, its copy of memory given up%s: %llu MB of copies and %lld MB of undo records given back, %llu MB writable again, in %d steps: %.1f ms, the longest %.1f ms\n",
             how, sdrop.copies >> 8, sdrop.undo >> 8, sdrop.opened >> 8, sdrop.steps, sdrop.ms, sdrop.worst);
 }
-/* (hle_rb_core.c, each safe point outside a fight) Undo records' pages, then chunks, 2 MB at a time until 1.5 ms are gone: some
+/* (hle_rb_core.c, each safe point outside a fight) The undo records' blocks, then chunks, 2 MB at a time until 1.5 ms are gone: some
  * 100 safe points in all. The results are loaded some 110 after the fight's end, and both are the system's again by then: with them
  * still there that loading was a match's highest memory in use (a Mac: 5.13 GB, 0.41 of copies and 0.26 of empty records). */
 void rb_shadow_drop_step(void) {
     if (!sdrop_run) return;
-    static double most = -1;   /* (SSBU_RB_SHADOW_DROP_MS: ms a step, 1.5; 0: one record and SDROP_STEP chunks whatever they take, up to 30 ms) */
+    static double most = -1;   /* (SSBU_RB_SHADOW_DROP_MS: ms a step, 1.5; 0: 16 MB of blocks and SDROP_STEP chunks whatever they take, up to 30 ms) */
     if (most < 0) { const char *e = getenv("SSBU_RB_SHADOW_DROP_MS"); most = e && *e ? atof(e) : 1.5; if (!(most >= 0)) most = 1.5; }
     double t = now_ms();
-    while (sdrop_ring < RING_MAX && !ring[sdrop_ring].undo.cap) sdrop_ring++;
-    if (most > 0) {   /* (2 MB at a time: a record's end, or a chunk) */
+    long long had = undo_committed;
+    if (most > 0) {   /* (2 MB at a time: two blocks, or a chunk) */
         do {
-            if (sdrop_ring < RING_MAX) {
-                Undo *u = &ring[sdrop_ring].undo;
-                u32 had = u->cap;
-                undo_trim(u, had > 2 * UNDO_STEP ? had - 2 * UNDO_STEP : 0);
-                sdrop.undo += had - u->cap;
-                if (!u->cap || u->cap == had) sdrop_ring++;
-                while (sdrop_ring < RING_MAX && !ring[sdrop_ring].undo.cap) sdrop_ring++;
-            } else sdrop_chunks(1);
-        } while ((sdrop_ring < RING_MAX || sdrop_chunk < nchunks) && now_ms() - t < most);
-    } else if (sdrop_ring < RING_MAX) {
-        long long had = undo_committed;
-        undo_trim(&ring[sdrop_ring++].undo, 0);
-        sdrop.undo += had - undo_committed;
-    }
+            if (undo_nfree) undo_give(2); else sdrop_chunks(1);
+        } while ((undo_nfree || sdrop_chunk < nchunks) && now_ms() - t < most);
+    } else undo_give(16);
+    sdrop.undo += had - undo_committed;
     if (most <= 0) sdrop_chunks(SDROP_STEP);
     t = now_ms() - t;
     sdrop.ms += t; sdrop.steps++;
     if (t > sdrop.worst) sdrop.worst = t;
-    if (sdrop_ring >= RING_MAX && sdrop_chunk >= nchunks) sdrop_over("");
+    if (!undo_nfree && sdrop_chunk >= nchunks) sdrop_over("");
 }
-/* (memory_save, before a first save) What is left of it, at once; the undo records not reached yet are kept, for that save's
- * states. */
+/* (memory_save, before a first save) What is left of it, at once; the undo records' blocks not reached yet are kept, for that
+ * save's states. */
 static void sdrop_rest(void) {
     if (!sdrop_run) return;
     double t = now_ms();
@@ -3772,8 +3800,13 @@ int rb_shadow_drop(void) {
     if (ring_count) return 0;
     shadow_ok = 0;
     undo_hw[0] = undo_hw[1] = 0; undo_seen = 0;
+    for (int i = 0; i < RING_MAX; i++) {   /* (no state is kept: every block is free, and the lists go) */
+        Undo *u = &ring[i].undo;
+        undo_back(u, 0);
+        free(u->cur); free(u->how); u->cur = NULL; u->how = NULL; u->acap = 0;
+    }
     memset(&sdrop, 0, sizeof sdrop);
-    sdrop_run = 1; sdrop_chunk = 0; sdrop_ring = 0;
+    sdrop_run = 1; sdrop_chunk = 0;
     AcquireSRWLockExclusive(&sm_lock);
     sdrop_nocopy = sdrop_want != 2;
     ReleaseSRWLockExclusive(&sm_lock);
@@ -3906,7 +3939,7 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     s->freed = 0;
     RtlCaptureContext(&s->main);
     if (rb_resumed) { rb_resumed = 0; finish_load(); return 2; }
-    if (prev) prev->undo.n = 0;
+    if (prev) undo_empty(&prev->undo);
     undo_to = prev ? &prev->undo : NULL;
     int barrier = 0;
     if (!memory_save(&barrier)) { undo_to = NULL; release(); return 0; }
@@ -4205,7 +4238,7 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     double lt_f0 = now_ms();
     for (int a = 0; a < age; a++) slot_free(slot_at(a));   /* (the newer states) */
     ring_head = (int)(s - ring); ring_count -= age;
-    s->undo.n = 0;
+    undo_empty(&s->undo);
     step("kernel");
     double lt_k0 = now_ms();
     kernel_rb_load(s->kernel);
