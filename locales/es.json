@@ -1140,7 +1140,7 @@
     "Folders found on this PC are filled in. Use Browse to change one.": "Las carpetas encontradas en este PC ya están rellenadas. Usa Examinar para cambiar una.",
     "For example 192.168.1.20:39420.": "Por ejemplo, 192.168.1.20:39420.",
     "For new DLC, add it to the game folder or your emulator, then Rebuild.": "Para un DLC nuevo, añádelo a la carpeta del juego o a tu emulador y luego recompila.",
-    "Frames before your inputs count. Fewer is quicker but can stutter.": "Fotogramas antes de que cuenten tus entradas. Menos es más rápido, pero puede dar tirones.",
+    "Only without rollback. With rollback on, the delay is automatic.": "Solo sin rollback. Con rollback, el retardo es automático.",
     "Host a room": "Crear una sala",
     "Installing a private copy of Python (one time, about 100 MB). Nothing system-wide.": "Instalando una copia privada de Python (una sola vez, unos 100 MB). Nada en todo el sistema.",
     "Manage Install": "Gestionar instalación",
