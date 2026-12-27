@@ -420,6 +420,10 @@ static void error_dialog(u32 category, u32 number) {
         menu_toast(t);
         return;
     }
+    if (category == 2214 && number == 101) {   /* (hle_offline.c: the video maker) */
+        menu_toast("Replays can't be turned into videos in OpenSmash yet.");
+        return;
+    }
 #ifdef _WIN32
     static LONG shown;
     const char *off = getenv("SSBU_ERROR_DIALOG"), *headless = getenv("SSBU_HEADLESS");

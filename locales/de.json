@@ -1141,6 +1141,7 @@
     "For example 192.168.1.20:39420.": "Zum Beispiel 192.168.1.20:39420.",
     "For new DLC, add it to the game folder or your emulator, then Rebuild.": "Neue DLC fügst du dem Spielordner oder deinem Emulator hinzu und erstellst dann neu.",
     "Only without rollback. With rollback on, the delay is automatic.": "Nur ohne Rollback. Mit Rollback ist die Verzögerung automatisch.",
+    "Replays can't be turned into videos in OpenSmash yet.": "Replays können in OpenSmash noch nicht in Videos umgewandelt werden.",
     "Host a room": "Raum erstellen",
     "Installing a private copy of Python (one time, about 100 MB). Nothing system-wide.": "Eine eigene Python-Kopie wird installiert (einmalig, etwa 100 MB). Nichts systemweit.",
     "Manage Install": "Installation verwalten",
