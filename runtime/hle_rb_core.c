@@ -6420,9 +6420,14 @@ static void online_restore(void) {
             st8(impl + 0xc0, online_hdr[0]);
         }
     }
-    int n = 0;
+    int n = 0, keep;   /* (rbm_record_back: the fighters' numbers stay. SSBU_RB_KEEP_FIGHTER=0: the whole record back, as up to 0.6.4-rc.5) */
+    { const char *e = getenv("SSBU_RB_KEEP_FIGHTER"); keep = !(e && *e == '0'); }
     for (int p = 0; p < RBN_PLAYERS; p++)
-        if (online_rec_have[p]) { memcpy(P(u8, MELEE_INFO + ONLINE_HDR + (u64)p * ONLINE_REC), online_rec[p], ONLINE_REC); n++; }
+        if (online_rec_have[p]) {
+            u64 rec = MELEE_INFO + ONLINE_HDR + (u64)p * ONLINE_REC;
+            rbm_record_back(P(u8, rec), online_rec[p], ONLINE_REC, keep); n++;
+            fprintf(stderr, "[rb] online: player %d's record back, its fighter's number %d%s\n", p + 1, (int)ld32(rec + RBM_REC_FIGHTER), keep ? " (the fight's)" : "");
+        }
     fprintf(stderr, "[rb] online: the fight is over: the game's own match set-up back (melee mode %u, %d players' records) for its results\n",
             ld8(MELEE_INFO), n);
     { void net_rb_counts_report(void); net_rb_counts_report(); }

@@ -80,6 +80,17 @@ int main(void) {
     is("  this match's", rbm_refused(more, 3, 1, key), RBM_OTHER + RBM_WATCHER);
     for (int i = 1; i < RBM_REASONS; i++) if (!rbm_word(i) || !*rbm_word(i) || !*rbm_word(RBM_OTHER + i)) { wrong++; printf("WRONG: no word for %d\n", i); }
     is("a reason from a newer game", rbm_word(RBM_OTHER + 63)[0], 'o');
+    {   /* (the record put back after the fight: the fighter's number stays the fight's, all the rest is the game's own) */
+        unsigned char own[0x260], now[0x260], want[0x260];
+        for (int i = 0; i < 0x260; i++) { own[i] = (unsigned char)(i * 7 + 1); now[i] = (unsigned char)(i * 5 + 3); }
+        memset(own + 0xc, 0xff, 4); memset(now + 0xc, 0, 4); now[0xc] = 1;   /* (-1: none yet; the second fighter) */
+        memcpy(want, own, sizeof want); memcpy(want + 0xc, now + 0xc, 4);
+        rbm_record_back(now, own, sizeof now, 1);
+        is("the game's record back: the fighter's number", now[0xc] | now[0xd] << 8 | now[0xe] << 16 | now[0xf] << 24, 1);
+        is("  and nothing else of the fight's", memcmp(now, want, sizeof now), 0);
+        rbm_record_back(now, own, sizeof now, 0);
+        is("  the old way: all of it", memcmp(now, own, sizeof now), 0);
+    }
     printf("%d cases, %d wrong\n", cases, wrong);
     return wrong;
 }

@@ -66,6 +66,10 @@ class OnlineMatch(unittest.TestCase):
         core = src('hle_rb_core.c')
         self.assertIn('f_71017880c0_orig(c);', core, 'the game\'s own record built again from its panel')
         self.assertIn('memcpy(online_rec[idx], P(u8, rec), ONLINE_REC); online_rec_have[idx] = 1;', core)
+        # (the results page lost the loser's card and the names: the record's + 0xc, the fighter's number, stays the fight's)
+        self.assertIn('rbm_record_back(P(u8, rec), online_rec[p], ONLINE_REC, keep); n++;', core)
+        self.assertIn('getenv("SSBU_RB_KEEP_FIGHTER"); keep = !(e && *e == \'0\');', core)
+        self.assertNotIn('ONLINE_REC), online_rec[p], ONLINE_REC)', core)
         self.assertIn('online_restore();   /* (an Online match: the game\'s own set-up back for its results) */', core)
         self.assertIn('if (all || (k != 9 && k != 0xa) || now == online_hdr_rb[k]) { st8(MELEE_INFO + k, online_hdr[k]); undone++; continue; }', core,
                       'the header put back but for a sudden death: + 9 and + 0xa kept (Wuhu Island crashed at the results with + 0xa back to 0)')

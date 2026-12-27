@@ -8,6 +8,7 @@
 #ifndef HLE_RB_MATCH_H
 #define HLE_RB_MATCH_H
 #include "hle_rb_link.h"   /* (RblMatch) */
+#include <string.h>
 
 /* why a match is not played with rollback here: the word goes to a pre-release's data (perf_fight_left) and, as its number,
  * to the other game (RblMatch reason): new ones at the end */
@@ -94,5 +95,22 @@ static int rbm_refused(const RbmPeer *p, int n, int own, unsigned key) {
         if (p[i].said_ago <= RBM_FRESH_MS && p[i].said.state == RBL_MATCH_LEFT && (n == 1 || (key && p[i].said.key == key && p[i].said.slot == 1 - own)))
             return RBM_OTHER + (p[i].said.reason & 63);
     return 0;
+}
+
+/* The fight is over: the game's own record of a player (own, built at the set-up) back over the one the fight was played with
+ * (now), but for its fighter's number, the 4 bytes at + 0xc. The record's builder, main+0x17880c0, always leaves -1 there
+ * ("none yet"); main+0x1789230 gives the numbers once all the records are built, 0, 1, ... in the order of the places,
+ * alike on every game, and the game's code then finds a fighter's record by it (main+0x140e2b8 and some twenty others).
+ * Nothing in the game takes it back before the next set-up builds the records anew: the results, the GSP and the next
+ * search of a match without rollback see the numbers. The own record was copied before they were given: put back whole, no
+ * fighter had a record any more and the results page showed the loser's card white and no names.
+ * (The game's mark at + 0x256 of player 1, 0 -> 1 at the fight's end, still goes back to 0 here: keeping it did not change
+ * the page, and what it is for is not known.) */
+#define RBM_REC_FIGHTER 0xc
+static void rbm_record_back(unsigned char *now, const unsigned char *own, size_t size, int keep) {
+    unsigned char fighter[4];
+    memcpy(fighter, now + RBM_REC_FIGHTER, 4);
+    memcpy(now, own, size);
+    if (keep) memcpy(now + RBM_REC_FIGHTER, fighter, 4);
 }
 #endif
