@@ -55,7 +55,7 @@ public sealed partial class ClassicSurface
     {
         double t = Now - _startingAt;
         if (_behindGame) return "";
-        if (OperationRunning && t > 1.5) return _operationLabel;
+        if (OperationRunning && t > 1.5) return _workSince == null ? _operationLabel : OpenSmash.Launcher.UiLocale.Text(_operationLabel) + (_loadProgress < 0 ? "" : "  " + (int)Math.Round(_loadProgress * 100) + "%") + "  \u00B7  " + WorkClock;
         if (StartStep is { } step && (t > 1.5 || !step.Indeterminate))
         {
             string does = OpenSmash.Launcher.UiLocale.Text(OpenSmash.Core.Arena.ArenaText.Phase(step.Phase, true));

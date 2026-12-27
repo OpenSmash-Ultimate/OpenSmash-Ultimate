@@ -61,8 +61,8 @@ public sealed partial class MainWindow
             while(_updateBusy&&!Surface.OperationRunning&&!_closed)await Task.Delay(50);   // (one is out for the folder of before, or the player asked: this one still has to begin the update)
             await CheckUpdates(atBoot:true);
             // (an update that was stopped halfway goes on by itself: a GitHub that was too slow, or gone for a moment, is asked once more
-            // before the player is. The build needs its answer: the release's name, and on Windows its prebuilt runtime)
-            if(_updateUnknown&&!_closed&&_project is {} p&&File.Exists(UpdateState.GameMarker(p))&&UpdateMayBeRequired())await CheckUpdates(atBoot:true);
+            // before the player is, and its game built from what is here: a newer release may be out, and would be built instead)
+            if(_updateUnknown&&!_closed&&_project is {} p&&UpdateMayBeRequired()&&await LeftUnbuilt(p,await LocalSourceCommit()))await CheckUpdates(atBoot:true,last:true);
         }
         catch(Exception error){if(!_closed)Surface.Alert("Startup check",error.Message);}
     }

@@ -30,10 +30,11 @@ static class LongRunChecks
                 ("OPENSMASH_GITHUB_API", net.At), ("OPENSMASH_GITHUB_WEB", net.At), ("OPENSMASH_UPDATE_CHANNEL", "main"), (Account.TicketReuseVariable, "0") }) Environment.SetEnvironmentVariable(name, value);
             SteadyClock.Pc = () => { if (!Dispatcher.UIThread.CheckAccess()) Interlocked.Increment(ref _looks); return Began + Real.Elapsed * _fast + _gone; };
             if (args?.Contains("unseen") == true && OperatingSystem.IsLinux()) { Unseen(Path.Combine(temporary, "unseen")); if (Failed.Count > 0) throw new Exception("FAIL " + string.Join("\nFAIL ", Failed)); return; }
-            if (args?.Contains("opening") == true) { Opening(Path.Combine(temporary, "opening"), net); StoppedUpdate(Path.Combine(temporary, "stopped"), net); if (Failed.Count > 0) throw new Exception("FAIL " + string.Join("\nFAIL ", Failed)); return; }
+            if (args?.Contains("opening") == true) { Opening(Path.Combine(temporary, "opening"), net); StoppedUpdate(Path.Combine(temporary, "stopped"), net); Steps(); if (Failed.Count > 0) throw new Exception("FAIL " + string.Join("\nFAIL ", Failed)); return; }
             Awake();
             Opening(Path.Combine(temporary, "opening"), net);
             StoppedUpdate(Path.Combine(temporary, "stopped"), net);
+            Steps();
             Questions(Path.Combine(temporary, "questions"));
             Reports(Path.Combine(temporary, "reports of months"));
             Days(Path.Combine(temporary, "days"), net);
@@ -461,9 +462,9 @@ while True:
         Directory.CreateDirectory(In("tools/mac")); foreach (string system in new[] { "linux", "mac" })
         {
             File.WriteAllText(In("tools/" + system + "/install_" + system + ".py"), "def step_python(options): pass  # OPENSMASH_UPDATE_COMMIT\n");
-            File.WriteAllText(In("tools/" + system + "/install.sh"), "cd \"$(dirname \"$0\")/../..\"\n[ \"$1\" = --update-only ] && exit 0\necho x >> built\n[ -f fails ] && { echo 'ERROR: it does not build'; exit 1; }\ncp fine.json status.json\n");
+            File.WriteAllText(In("tools/" + system + "/install.sh"), "cd \"$(dirname \"$0\")/../..\"\n[ \"$1\" = --update-only ] && exit 0\necho x >> built\n[ -f fails ] && { echo 'ERROR: it does not build'; exit 1; }\n[ -f steps ] && { cat steps; while [ -f steps ]; do sleep 0.1; done; }\ncp fine.json status.json\n");
         }
-        File.WriteAllText(In("tools/install_opensmash.ps1"), "param([switch]$UpdateOnly, [switch]$BuildAfterUpdate)\n$InstallerRevision = 99\nfunction Expand-ZipShort {}\nif ($UpdateOnly) { exit 0 }\nSet-Location (Join-Path $PSScriptRoot '..')\nAdd-Content built x\nif (Test-Path fails) { 'ERROR: it does not build'; exit 1 }\nCopy-Item fine.json status.json -Force\nexit 0\n");
+        File.WriteAllText(In("tools/install_opensmash.ps1"), "param([switch]$UpdateOnly, [switch]$BuildAfterUpdate)\n$InstallerRevision = 99\nfunction Expand-ZipShort {}\nif ($UpdateOnly) { exit 0 }\nSet-Location (Join-Path $PSScriptRoot '..')\nAdd-Content built x\nif (Test-Path fails) { 'ERROR: it does not build'; exit 1 }\nif (Test-Path steps) { Get-Content steps; while (Test-Path steps) { Start-Sleep -Milliseconds 100 } }\nCopy-Item fine.json status.json -Force\nexit 0\n");
         // (what an opening shows, in order, the question answered with Later; and how many builds it began)
         (string Shown, int Builds) Start(bool stopped = true)
         {
@@ -486,8 +487,79 @@ while True:
             UpdateState.Mark(tries, Mine + " 2"); Seen(Start(), "OpenSmash updated", 1, "begun twice before, and neither built nor failed: it goes on");
             UpdateState.Mark(tries, Mine + " 3"); Seen(Start(), "question", 0, "three times: it is asked");
             UpdateState.Mark(tries, Newer + " 3"); Seen(Start(), "OpenSmash updated", 1, "another version's failures do not count");
+
+            // GitHub refuses (403, too many questions from one address): the sources are here, and the game is built from them all the same
+            string release = Repo + "/releases/latest", commit = Repo + "/commits/v99.0.0"; void Refuse(params string[] paths) { net.Codes.Clear(); foreach (string path in paths) net.Codes[path] = 403; }
+            Refuse(commit); Seen(Start(), "OpenSmash updated", 1, "GitHub refuses the commit: the build goes on");
+            Refuse(commit, release); Seen(Start(), "OpenSmash updated", 1, "GitHub refuses everything: the build goes on");
+            Seen(Start(stopped: false), "", 0, "and with nothing left to build nothing begins");
+            File.WriteAllText(In("fails"), ""); first = Start(); Check(first.Shown.StartsWith("Update did not finish") && first.Builds == 1, "stopped: GitHub refuses, and the build fails: it is said (" + first.Shown + "; " + first.Builds + ")"); Seen(Start(), "question", 0, "and is not begun again and again"); File.Delete(In("fails")); File.Delete(tries);
+            UpdateState.Mark(marker, Mine); window = Opened(root); Do(window, "CheckUpdates"); Check(Field<string>(window.Surface, "_updateState") == "available", "stopped: GitHub refuses, and Check for updates is pressed: the build is offered (" + Field<string>(window.Surface, "_updateState") + ")");
+            File.Delete(In("built")); Do(window, "ApplyUpdate"); Check(File.Exists(In("built")) && !File.Exists(marker), "stopped: and Update builds it"); window.Close();
+            // Play, pressed while GitHub is asked: the update comes first, and no old game starts
+            UpdateState.Mark(marker, Mine); File.Delete(In("built")); File.Delete(In("started")); var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); net.Asked.Clear(); net.Hold = answer.Task;
+            window = Opened(root); var boot = (Task)Call(window, "CheckExternalChanges", true, false)!; Wait(() => net.Asked.Count > 0, 10); Call(window, "Action", "play"); Still(.2); answer.TrySetResult(); net.Hold = null; Wait(() => boot.IsCompleted);
+            Check(File.Exists(In("built")) && !File.Exists(marker) && !File.Exists(In("started")) && !window.Surface.StartingGame, "stopped: GitHub refuses, and Play was pressed: the game is built first, and no old one starts"); window.Close();
+            net.Codes.Clear(); net.Way = Way.Gone; Seen(Start(), "OpenSmash updated", 1, "without a connection too");
+            File.WriteAllText(In("fails"), ""); first = Start(); File.Delete(In("fails")); Check(first.Builds == 1 && File.ReadAllText(tries).Trim() == Mine + " 1", "stopped: without a connection a build that fails is tried again at the next opening (" + first.Shown + "; " + first.Builds + ")"); net.Way = Way.Good; File.Delete(tries);
+
+            // while it is built the window's bottom says the step, how far it is and for how long
+            File.WriteAllText(In("steps"), "[9/10] Build the game (build/ssbu)\n"); UpdateState.Mark(marker, Mine); window = Opened(root); var s = window.Surface; boot = (Task)Call(window, "CheckExternalChanges", true, false)!;
+            string Strip() => Field<string>(s, "_operationLabel") + " " + (int)Math.Round(Field<float>(s, "_loadProgress") * 100) + " | " + (typeof(ClassicSurface).GetProperty("WorkSays", Any)?.GetValue(s) ?? "");
+            Wait(() => Strip().StartsWith("Build the game"), 20); s.FrozenTime += 5; string soon = Strip(); s.FrozenTime += 190; Check(soon == "Build the game -100 | Elapsed 0:05" && Strip() == "Build the game -100 | Still working   Elapsed 3:15", "steps: a step that names no share: its name, and the time that goes by (" + soon + "; " + Strip() + ")");
+            Shot(window, "steps-none"); s.SetOperationProgress("Compiling the game", .48f); Check(Strip() == "Compiling the game 48 | Elapsed 3:15", "steps: with a share (" + Strip() + ")"); Shot(window, "steps-share"); window.Width = 1280; window.Height = 720; Shot(window, "steps-share-wide"); s.Navigate("mods_downloads"); s.FrozenTime += 9; Shot(window, "steps-share-short"); s.SetOperationProgress("Compiling the game", -1); Shot(window, "steps-none-short"); s.Navigate("play"); s.FrozenTime += 9;
+            foreach (string code in new[] { "de", "ja" }) { string language = OpenSmash.Launcher.UiLocale.Preference; OpenSmash.Launcher.UiLocale.Select(code); s.FrozenTime += 20; s.SetOperationProgress("Compiling the game", -1); Shot(window, "steps-none-wide-" + code); OpenSmash.Launcher.UiLocale.Select(language); }
+            File.Delete(In("steps")); Wait(() => boot.IsCompleted); Check(Strip().EndsWith("| "), "steps: and it is over with the update (" + Strip() + ")"); window.Close();
+
+            // "OpenSmash updated" is no word for a game that cannot be started yet: it comes when the shaders are prepared
+            Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", null); File.WriteAllText(In("tools/shader_aot.py"), "import os,sys,time\nif '--state' in sys.argv:\n print('{\"state\":\"'+('ready' if os.path.exists('made') else 'needed')+'\"}');sys.exit(0)\nwhile not os.path.exists('go'): time.sleep(.05)\nif os.path.exists('bad'): sys.exit(10)\nopen('made','w').close()\n");
+            foreach (bool bad in new[] { false, true })
+            {
+                File.Delete(In("made")); File.Delete(In("go")); if (bad) File.WriteAllText(In("bad"), ""); UpdateState.Mark(marker, Mine); window = Opened(root); s = window.Surface; Call(window, "WatchShaders"); boot = (Task)Call(window, "CheckExternalChanges", true, false)!; var seen = new List<string>();
+                bool Look() { Call(window, "GateTick"); string now = Says(s); if (now != "" && (seen.Count == 0 || seen[^1] != now)) seen.Add(now); return false; }
+                Wait(() => { Look(); return !File.Exists(marker) && boot.IsCompleted; }); var clock = Stopwatch.StartNew(); Wait(() => Look() || clock.Elapsed.TotalSeconds > 3); var gate = s.ShaderGate();
+                Check(seen.Count == 0 && gate?.Now == OpenSmash.Core.ShaderGate.Phase.Preparing, "updated: nothing is said while the shaders are prepared (" + string.Join(", ", seen) + "; " + gate?.Now + ")"); if (seen.Count > 0) s.Activate("modal:yes"); seen.Clear();
+                File.WriteAllText(In("go"), "");
+                if (bad)
+                {
+                    Wait(() => { Look(); return seen.Count > 0; }, 15); Check(seen.SequenceEqual(["The shaders could not be prepared."]), "updated: their preparation failed: that is said, and nothing else (" + string.Join(", ", seen) + ")");
+                    File.Delete(In("bad")); s.Activate("modal:yes"); seen.Clear();
+                }
+                Wait(() => { Look(); return seen.Count > 0; }, 15); Check(seen.SequenceEqual(["OpenSmash updated"]) && s.ShaderGate() is { Open: true }, "updated: once they are prepared it is (" + string.Join(", ", seen) + ")"); window.Close();
+            }
         }
-        finally { Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", auto); Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", forced); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", "main"); }
+        finally { net.Codes.Clear(); net.Way = Way.Good; net.Hold = null; File.Delete(In("steps")); File.WriteAllText(In("go"), ""); Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", auto); Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", forced); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", "main"); }
+    }
+
+    static void Shot(MainWindow window, string name)
+    {
+        if (Path.GetDirectoryName(Environment.GetEnvironmentVariable("OPENSMASH_TEST_SCREENSHOT")) is not { Length: > 0 } to) return;
+        window.Surface.InvalidateVisual(); Dispatcher.UIThread.RunJobs(); using (window.CaptureRenderedFrame()) { } window.Surface.InvalidateVisual(); Dispatcher.UIThread.RunJobs(); using var frame = window.CaptureRenderedFrame()!; frame.Save(Path.Combine(to, name + ".png"));
+    }
+
+    // How far an update is, from what its tools print (lines of real updates, one of each system).
+    static void Steps()
+    {
+        if (typeof(MainWindow).Assembly.GetType("OpenSmash.UpdateProgress") is not { } type) { Check(false, "steps: what the tools print is read"); return; }
+        void Read(string system, params (string Line, string Shown)[] lines)
+        {
+            object far = Activator.CreateInstance(type)!; var wrong = new List<string>();
+            foreach (var (line, shown) in lines)
+            {
+                bool changed = (bool)type.GetMethod("Line", Any)!.Invoke(far, [line])!; float share = (float)type.GetProperty("Share", Any)!.GetValue(far)!;
+                string now = !changed ? "" : type.GetProperty("Label", Any)!.GetValue(far) + (share < 0 ? "" : " " + (int)Math.Round(share * 100)); if (now != shown) wrong.Add(line + " -> " + now);
+            }
+            Check(wrong.Count == 0, "steps: " + system + (wrong.Count == 0 ? "" : ": " + string.Join("; ", wrong)));
+        }
+        Read("Windows", ("[1/10] Get the newest OpenSmash", "Get the newest OpenSmash"), ("[4/10] The compiler", "The compiler"), ("  the compiler on this PC: 48 files", ""), ("[9/10] Build the game (build\\ssbu.exe)", "Build the game"),
+            ("[1/9] Check the tools", "Check the tools"), ("[9/9] Build the game (build\\ssbu.exe)", "Build the game"), ("[#-----------------------------]   3%  estimating the time left  (writing the C code: main, 1 of 106 modules)", "Writing the C code 3"),
+            ("[#-----------------------------]   3%  estimating the time left  (writing the C code: main, 2 of 106 modules)", ""), ("[##############----------------]  48%  about 3 min left  (compiling the game: 14 of 817 files)", "Compiling the game 48"),
+            ("[##############----------------]  47%  about 3 min left  (compiling the game: 13 of 817 files)", ""), ("[#############################-]  98%  under a minute left  (linking)", "Linking 98"), ("[##############################] 100%  done", "Linking 100"),
+            ("testing the plugins in the game \u2014 40%, under a minute left", "Testing the plugins 40"), ("", ""));
+        Read("Linux", ("[6/9] DXVK and vkd3d (Direct3D 11 and 12 on Vulkan)", "DXVK and vkd3d"), ("  DXVK 3.1.1: 5 of 18 MB", "DXVK and vkd3d 27"), ("  vkd3d-proton 3.0: 1 of 10 MB", "DXVK and vkd3d 10"), ("[8/9] Build the game", "Build the game"),
+            ("[############------------------]  43%  about 9 min left  (writing the C code: main, 60 of 106 modules)", "Writing the C code 43"), ("[##----------------------------]   7%  about 6 min left  (compiling game: 58 of 844 files)", "Compiling the game 7"),
+            ("game: 60/844 compiled, 8s", ""), ("game: 384/844 compiled, 75s", "Compiling the game 45"), ("[#-----------------------------]   5%  about 1 min left  (compiling plugins: 1 of 20 files)", "Compiling the game 5"));
+        Read("Mac", ("[2/10] Check this Mac", "Check this Mac"), ("[8/10] Build the game", "Build the game"), ("game: 512/664 compiled, 325s", "Compiling the game 77"), ("  shaders: 12 of 40", "Preparing shaders 30"), ("[9/10] Launchers: skipped", "Launchers"));
     }
 
     // Three days on Play, with the lobby up: what is asked, and what is kept.

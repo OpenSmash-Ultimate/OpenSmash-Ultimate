@@ -17,14 +17,16 @@ public sealed partial class MainWindow
     async Task RunUpdateStep(Command command,string log,CancellationToken stop=default,Action<string>? said=null)
     {
         await EndShaders();await EndStoring();   // (MainWindow.ShaderGate.cs, MainWindow.UpdateBuild.cs)
-        var lines=new List<string>();int exit;string step="";
+        var lines=new List<string>();int exit;string step="";var far=new UpdateProgress();
         // (Linux: the rebuild may ask about the container, ContainerPrompt.cs)
         bool asks=RequireProject().Platform==DesktopPlatform.Linux;
         void Line(string line)
         {
             if(asks&&line.StartsWith("CONTAINER? ",StringComparison.Ordinal)){Avalonia.Threading.Dispatcher.UIThread.Post(()=>Surface.AskContainer(line));return;}
-            said?.Invoke(line);_beta?.Line(line);if(System.Text.RegularExpressions.Regex.Match(line,@"^\[\d{1,2}/\d{1,2}\] (.{1,70})") is{Success:true} at)step=at.Groups[1].Value.Trim();if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
+            said?.Invoke(line);_beta?.Line(line);if(System.Text.RegularExpressions.Regex.Match(line,@"^\[\d{1,2}/\d{1,2}\] (.{1,70})") is{Success:true} at)step=at.Groups[1].Value.Trim();if(far.Line(line))Shown(far.Label,far.Share);if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
         }
+        // (at the window's bottom: the step, how far it is and for how long the update has gone on, ClassicSurface.WorkSays)
+        void Shown(string label,float share)=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{if(Surface.OperationRunning&&!stop.IsCancellationRequested&&!_closingAnyway)Surface.SetWorkStep(label,share);});
         var environment=await WithReleaseTag(RequireProject(),Commands.GuiEnvironment(RequireProject()));
         if(TakesItself(RequireProject()))environment=new Dictionary<string,string>(environment){["OPENSMASH_LAUNCHER_REBUILDS"]="1"};   // (never on Windows, where GuiEnvironment says it: UpdateLauncher.cs)
         try
@@ -72,9 +74,9 @@ public sealed partial class MainWindow
     async Task RebuildUpdatedGame()
     {
         var p=RequireProject();string marker=UpdateState.GameMarker(p);if(!File.Exists(marker))return;
-        Surface.SetOperationLabel("Rebuilding the game");
+        Surface.SetWorkStep("Rebuilding the game");
         // (an error of the build's own: no opening begins it again by itself, UpdateState. Stopped by the player, or ended from outside: it goes on)
-        try{await Build();}catch(UpdateStepStopped error) when(!error.FromOutside){UpdateState.BuildFailed(p,await LocalSourceCommit());throw;}
+        try{await Build();}catch(UpdateStepStopped error) when(!error.FromOutside){if(!(_updateHere&&_updateUnknown))UpdateState.BuildFailed(p,await LocalSourceCommit());throw;}   // (without a connection it may have lacked a download only: the next opening tries again, a few times)
         UpdateState.Built(p);
         async Task Build()
         {

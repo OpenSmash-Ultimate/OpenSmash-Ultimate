@@ -31,7 +31,8 @@ public sealed partial class ClassicSurface : Control
         set{if(value&&!_startingGame)StartBegins();_startingGame=value;_loadOn=value||GameRunning||ModsRunning;_loadLabel=value?"Starting the game":OperationRunning?_operationLabel:GameRunning?"Game running":"Mod manager open";InvalidateVisual();}
     }
     public bool ModsRunning { get; set; }
-    public bool OperationRunning { get; set; }
+    public bool OperationRunning { get => _operationRunning; set { _operationRunning = value; if (!value) _workSince = null; } }
+    bool _operationRunning;
     public string GameFolder => _gamePath;
     public string KeysFolder => _keysPath;
     public string FirmwareFolder => _fwPath;
@@ -91,6 +92,19 @@ public sealed partial class ClassicSurface : Control
     float _loadProgress=-1;
     /// <summary>how far the running job is, and at what: the strip along the window's bottom shows both</summary>
     public void SetOperationProgress(string label,float done){_operationLabel=label;_loadLabel=label;_loadProgress=done;InvalidateVisual();}
+
+    /// <summary>a step of an update or a rebuild, which take minutes: how far it is (-1: it does not say) and the time gone by since the
+    /// first one are shown with it, so that a slow folder's does not look stuck</summary>
+    public void SetWorkStep(string label,float done=-1)
+    {
+        if(label=="")label=_operationLabel;
+        _workSince??=Now;if(label!=_operationLabel||_loadProgress>=0)_workStepAt=Now;
+        SetOperationProgress(label,done);
+    }
+    double? _workSince;double _workStepAt;   // (since when: the whole of it, and a step that names no share)
+    string WorkClock=>_workSince is { } since?FmtDur(Now-since):"";
+    /// <summary>beside the share, or in its place where there is none</summary>
+    string WorkSays=>_workSince==null?"":(_loadProgress<0&&Now-_workStepAt>=10?OpenSmash.Launcher.UiLocale.Text("Still working")+"   ":"")+OpenSmash.Launcher.UiLocale.Format("Elapsed {0}",WorkClock);
 
     string _gamePath="",_keysPath="",_fwPath="";
     string _gameStatus="Not chosen",_keysStatus="Not chosen",_fwStatus="Optional: open-source fonts will be used";
