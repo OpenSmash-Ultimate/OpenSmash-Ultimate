@@ -3,15 +3,18 @@
  * not there, as a crash or a power cut leaves them:
  *   workspace_list   {"name":"preset file", ...}
  *   workspace        the active workspace's name (plain text; one that is not in the list: ARCropolis takes Default)
- *   <preset file>    [hash, ...], the active workspace's mods (not there: none is on)
+ *   <preset file>    [hash, ...], the active workspace's mods
+ *   mod_cache        [hash, ...], the mods folders seen at the last start (this one may be missing, not damaged)
  * So before the plugins start such a file is renamed to <name>.damaged (never deleted) and what ARCropolis itself starts with
  * is written in its place: it makes its settings again only when "version" is not there, and then deletes all of them, the
  * good ones too. The active preset gets the mods ARCropolis saw at its last start (mod_cache), HDR's aside: all of those are
- * on in the launcher, and an empty one would leave every mod out without a word.
+ * on in the launcher, and an empty one would leave every mod out without a word. Another workspace's preset that is not there
+ * (one just made in ARCropolis' own menu) starts with none, as in its later versions. A mod_cache made new has the presets'
+ * mods, so HDR's are not taken for new ones; the others are, and ARCropolis turns them on.
  * A file is damaged only if it cannot be what ARCropolis writes there. Any other, and all that is in doubt (one that cannot
  * be opened, a name that is not plain), stays as it is; so do the empty files (auto_update, arcadia_help_entry: switches,
- * on when they are there), the ones ARCropolis reads without stopping (logging_level, mod_cache), and a folder with no good
- * "version", which it makes again by itself.
+ * on when they are there), logging_level, which ARCropolis reads without stopping, and a folder with no good "version", which
+ * it makes again by itself.
  * Kept apart, without the runtime: tests/test_arc_settings.py builds it alone. */
 #pragma once
 #include <errno.h>
@@ -178,28 +181,60 @@ static void arc_keep(unsigned long long v, void *ctx) {
     h->v[h->n++] = v;
 }
 
+/* The hashes of one file added to h. What the file is; ARC_DOUBT too when the memory is not enough. */
+static int arc_add(const char *dir, const char *name, ArcHashes *h) {
+    char *text = NULL;
+    size_t before = h->n;
+    int what = arc_read(dir, name, &text);
+    if (what == ARC_GOOD && !arc_hashes_whole(text, arc_keep, h)) what = ARC_DAMAGED;
+    if (what != ARC_GOOD) h->n = before;
+    free(text);
+    return h->full ? ARC_DOUBT : what;
+}
+
+/* The hashes as a file's text, each once, those of `not` left out (freed by the caller; NULL: no memory). */
+static char *arc_text(const ArcHashes *h, const ArcHashes *not) {
+    char *text = malloc(h->n * 21 + 3);
+    size_t at = 0;
+    if (!text) return NULL;
+    text[at++] = '[';
+    for (size_t i = 0; i < h->n; i++) {
+        size_t k = 0, j = 0;
+        while (not && k < not->n && not->v[k] != h->v[i]) k++;
+        while (j < i && h->v[j] != h->v[i]) j++;
+        if ((!not || k == not->n) && j == i) at += (size_t)sprintf(text + at, "%s%llu", at > 1 ? "," : "", h->v[i]);
+    }
+    text[at++] = ']';
+    text[at] = 0;
+    return text;
+}
+
 /* The mods seen at the last start, HDR's aside, as a preset file's text (freed by the caller; NULL: none known). */
 static char *arc_seen(const char *dir) {
     ArcHashes seen = {0}, hdr = {0};
-    char *cache = NULL, *own = NULL, *text = NULL;
-    if (arc_read(dir, "mod_cache", &cache) == ARC_GOOD && arc_hashes_whole(cache, arc_keep, &seen)) {
-        int h = arc_read(dir, "hdr_preset", &own);
-        if (!seen.full && (h == ARC_MISSING || (h == ARC_GOOD && arc_hashes_whole(own, arc_keep, &hdr) && !hdr.full)))
-            text = malloc(seen.n * 21 + 3);
+    char *text = NULL;
+    if (arc_add(dir, "mod_cache", &seen) == ARC_GOOD) {
+        int h = arc_add(dir, "hdr_preset", &hdr);
+        if (h == ARC_GOOD || h == ARC_MISSING) text = arc_text(&seen, &hdr);
     }
-    if (text) {
-        size_t at = 0;
-        text[at++] = '[';
-        for (size_t i = 0; i < seen.n; i++) {
-            size_t k = 0;
-            while (k < hdr.n && hdr.v[k] != seen.v[i]) k++;
-            if (k == hdr.n) at += (size_t)sprintf(text + at, "%s%llu", at > 1 ? "," : "", seen.v[i]);
-        }
-        text[at++] = ']';
-        text[at] = 0;
-    }
-    free(cache); free(own); free(seen.v); free(hdr.v);
+    free(seen.v); free(hdr.v);
     return text;
+}
+
+/* A damaged mod_cache: the mods of the presets known here (active: the active workspace's file, "" when not known). */
+static int arc_cache_mend(const char *dir, const char *active) {
+    ArcHashes any = {0}, known = {0};
+    int what = arc_add(dir, "mod_cache", &any), mended = 0;
+    if (what == ARC_DAMAGED) {
+        arc_add(dir, "hdr_preset", &known);
+        arc_add(dir, "presets", &known);
+        if (active[0]) arc_add(dir, active, &known);
+        char *text = arc_text(&known, NULL);
+        mended = arc_mend(dir, "mod_cache", what, text ? text : "[]");
+        free(text);
+    }
+    free(any.v); free(known.v);
+    return mended;
 }
 
 static int arc_version_good(const char *t) {   /* 1.2.3, and what may follow */
@@ -247,18 +282,19 @@ static int arc_settings_mend(const char *dir) {
     free(active);
     free(list);
 
-    if (arc_plain_name(file)) {
+    if (!arc_plain_name(file)) file[0] = 0;
+    if (file[0]) {
         text = NULL;
         what = arc_read(dir, file, &text);
         if (what == ARC_GOOD && !arc_hashes_whole(text, NULL, NULL)) what = ARC_DAMAGED;
         free(text);
-        if (what == ARC_DAMAGED) {
-            char *seen = strcmp(file, "hdr_preset") ? arc_seen(dir) : NULL;
+        if (what == ARC_DAMAGED || what == ARC_MISSING) {
+            char *seen = !strcmp(file, "presets") || (what == ARC_DAMAGED && strcmp(file, "hdr_preset")) ? arc_seen(dir) : NULL;
             mended += arc_mend(dir, file, what, seen ? seen : "[]");
             free(seen);
         }
     }
-    return mended;
+    return mended + arc_cache_mend(dir, file);
 }
 
 /* The folders in one, each handed to f. */
