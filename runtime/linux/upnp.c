@@ -146,6 +146,24 @@ static int is_lan_ipv4(const char *host, struct in_addr *out) {
     return 1;
 }
 
+/* Whether host is the device that answered, on the local network: by its number, or by a name that leads to it (some
+ * routers give their name). host is its number afterwards, so that the name is not asked for again. */
+static int is_device(char *host, size_t cap, struct in_addr device) {
+    struct in_addr a;
+    if (inet_pton(AF_INET, host, &a) == 1) return is_lan_ipv4(host, &a) && a.s_addr == device.s_addr;
+    char number[INET_ADDRSTRLEN];
+    if (!inet_ntop(AF_INET, &device, number, sizeof number) || strlen(number) >= cap || !is_lan_ipv4(number, NULL)) return 0;
+    struct addrinfo hints = {0}, *res = NULL;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, NULL, &hints, &res)) return 0;
+    int same = 0;
+    for (struct addrinfo *r = res; r && !same; r = r->ai_next) same = ((struct sockaddr_in *)(void *)r->ai_addr)->sin_addr.s_addr == device.s_addr;
+    freeaddrinfo(res);
+    if (same) snprintf(host, cap, "%s", number);
+    return same;
+}
+
 static void xml_escape(const char *src, char *dst, size_t cap) {
     size_t o = 0;
     if (!cap) return;
@@ -174,7 +192,7 @@ static long long now_ms(void) {
     return t.tv_sec * 1000ll + t.tv_nsec / 1000000;
 }
 
-/* The WAN connection service of one device, by its description at host:port/path (host: the device's own address): 1 found. */
+/* The WAN connection service of one device, by its description at host:port/path (host: the device's number): 1 found. */
 static int wan_service(const char *host, u16 port, const char *at_path, struct in_addr device) {
     char path[512], request[1024];
     snprintf(request, sizeof request, "GET %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\n\r\n", at_path, host, port);
@@ -190,15 +208,13 @@ static int wan_service(const char *host, u16 port, const char *at_path, struct i
         snprintf(control_host, sizeof control_host, "%s", host);
         control_port = port;
         if (!strncasecmp(url, "http://", 7)) {
-            struct in_addr ctrl_addr = {0};
-            if (!parse_url(url, control_host, sizeof control_host, &control_port, control_path, sizeof control_path)) return 0;
-            return is_lan_ipv4(control_host, &ctrl_addr) && ctrl_addr.s_addr == device.s_addr;
+            return parse_url(url, control_host, sizeof control_host, &control_port, control_path, sizeof control_path) &&
+                   is_device(control_host, sizeof control_host, device);
         }
         char base[512];   /* relative to URLBase, else to where the description came from */
         if (element(desc, "URLBase", base, sizeof base)) {
-            char bhost[128]; u16 bport = 0; struct in_addr baddr = {0};
-            if (parse_url(base, bhost, sizeof bhost, &bport, path, sizeof path) &&
-                is_lan_ipv4(bhost, &baddr) && baddr.s_addr == device.s_addr) {
+            char bhost[128]; u16 bport = 0;
+            if (parse_url(base, bhost, sizeof bhost, &bport, path, sizeof path) && is_device(bhost, sizeof bhost, device)) {
                 snprintf(control_host, sizeof control_host, "%s", bhost);
                 control_port = bport;
             }
@@ -211,7 +227,8 @@ static int wan_service(const char *host, u16 port, const char *at_path, struct i
 
 /* Find the router's WAN connection service: 1 found. Others on the network answer too: one that names an address other
  * than its own, or one with no WAN service. The next answer is looked at then, until the time to answer is over (what came
- * while a description was read still counts). A router answers once for each thing asked: its description is read once. */
+ * while a description was read still counts). A router answers once for each thing asked: its name is asked for, and its
+ * description read, once. */
 static int discover(void) {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     if (s < 0) return 0;
@@ -228,7 +245,7 @@ static int discover(void) {
         snprintf(m, sizeof m, "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nST: %s\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n\r\n", targets[i]);
         if (sendto(s, m, strlen(m), 0, (struct sockaddr *)&to, sizeof to) < 0) REFUSED("239.255.255.250");
     }
-    static char seen[8][512];
+    static struct { struct in_addr from; char at[512]; } seen[8];
     long long end = now_ms() + 2500;
     int n_seen = 0, found = 0;
     for (int answers = 0; answers < 64 && n_seen < 8 && !found; answers++) {
@@ -252,14 +269,16 @@ static int discover(void) {
         memcpy(location, l, len);
         location[len] = 0;
         u16 port;
-        struct in_addr named = {0};
+        struct in_addr number;
         if (!parse_url(location, host, sizeof host, &port, path, sizeof path)) continue;
-        if (!is_lan_ipv4(host, &named) || named.s_addr != from.sin_addr.s_addr) continue;
+        if (inet_pton(AF_INET, host, &number) == 1 && !is_device(host, sizeof host, from.sin_addr)) continue;   /* (takes no place) */
         int again = 0;
-        for (int i = 0; i < n_seen; i++) again |= !strcmp(seen[i], location);
+        for (int i = 0; i < n_seen; i++) again |= seen[i].from.s_addr == from.sin_addr.s_addr && !strcmp(seen[i].at, location);
         if (again) continue;
-        memcpy(seen[n_seen++], location, len + 1);
-        found = wan_service(host, port, path, named);
+        seen[n_seen].from = from.sin_addr;
+        memcpy(seen[n_seen++].at, location, len + 1);
+        if (!is_device(host, sizeof host, from.sin_addr)) continue;
+        found = wan_service(host, port, path, from.sin_addr);
     }
     close(s);
     return found;
