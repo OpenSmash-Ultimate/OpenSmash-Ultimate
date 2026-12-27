@@ -23,9 +23,9 @@ static u32 any(u32 below) { seed = seed * 1664525u + 1013904223u; return (u32)((
 static void bytes(const char *s, void *p) { for (u8 *q = p; *s; s += 2, q++) { unsigned v; sscanf(s, "%%2x", &v); *q = (u8)v; } }
 static int is(const char *s, const void *p) { u8 want[64]; bytes(s, want); return !memcmp(p, want, strlen(s) / 2); }
 static void example(const char *what, const char *key, const char *last, const char *in, const char *out) {
-    u8 k[16], rk[11][16]; u32 w[11][4], s[4];
-    bytes(key, k); rom_aes_plain_key(k, rk); memcpy(w, rk, sizeof w);
-    bytes(in, s); rom_aes_plain_block(w, s);
+    u8 rk[11][16]; u32 s[4];
+    bytes(key, rk[0]); rom_aes_plain_key(rk);
+    bytes(in, s); rom_aes_plain_block((const u8 (*)[16])rk, s);
     printf("%%s %%s\n", what, is(last, rk[10]) && is(out, s) ? "right" : "WRONG");
 }
 static u8 a[70000], b[70000], was[70000];
@@ -42,12 +42,11 @@ int main(void) {
     if (!rom_aes_ok()) { printf("no instructions\n"); return 0; }
     for (int i = 0; i < 40000; i++) {
         RomCrypt c, d;
-        u8 k[16];
         memset(&c, 0, sizeof c);
-        for (int j = 0; j < 16; j++) k[j] = (u8)any(256);
+        for (int j = 0; j < 16; j++) c.rk[0][j] = (u8)any(256);
         for (int j = 0; j < 8; j++) c.ctr[j] = (u8)any(256);
         d = c;
-        rom_aes_key(k, c.rk); rom_aes_plain_key(k, d.rk);
+        rom_aes_key(c.rk); rom_aes_plain_key(d.rk);
         if (memcmp(&c, &d, sizeof c)) { printf("keys differ\n"); return 1; }
         u32 at = any(64), n = i %% 50 ? any(300) : any(60000);
         u64 pos = i %% 3 ? (u64)any(~0u) * any(64) + any(16) : ((u64)(any(3) + 1) << 36) - any(2000);   /* (and across 2^32 blocks) */
