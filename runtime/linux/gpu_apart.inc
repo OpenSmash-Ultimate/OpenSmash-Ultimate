@@ -13,7 +13,8 @@
  * One submission at a time: with more in the queue, or one still apart (a second load straight after), the load waits.
  * A page the load did not put back was the states' copy already, byte for byte: read from that copy, not from memory, which the
  * game, already running again, may have written meanwhile (with the GPU thread held up 3 ms: 4 reads in 48,000). Until the next
- * save, which changes that copy: from memory then.
+ * save, which changes that copy: from memory then. Such a read took the news of the game's write (watch_written) and kept the bytes
+ * from before it: those pages are noted (ap_note), and the ones that differ from memory at the end count as written too.
  * SSBU_RB_LOAD_APART=1: on. Off unless asked for. =2, tests: on, and the reads whose memory had been written again counted. */
 #include <sys/mman.h>
 #define AP_PAGES 4096
@@ -24,8 +25,9 @@ static int ap_stopped, ap_check;
 static u64 ap_saves;
 static struct { u64 page[AP_PAGES]; u16 slot[AP_HASH]; u8 *data; u32 n; } ap;   /* (slot: index + 1) */
 static const u64 *ap_entries; static u32 ap_count, ap_at;
+static struct { u64 page[AP_PAGES]; u16 slot[AP_HASH]; u32 n; } sn;   /* the pages read from the states' copy */
 static u32 *ap_words; static u64 ap_words_cap, ap_off[4096]; static u32 ap_first;
-static struct { u64 loads, late, more, pages, own, reads, writes, missed, lost, looked, moved, after; } ap_st;   /* (own: pages the submission wrote first itself) */
+static struct { u64 loads, late, more, pages, own, reads, writes, missed, lost, looked, moved, after, noted, old; } ap_st;   /* (own: pages the submission wrote first itself; old: noted and written again by the game) */
 
 static u32 ap_hash(u64 pg) { return (u32)((pg >> 12) * 0x9E3779B97F4A7C15ull >> 50); }
 static u8 *ap_find(u64 pg) {
@@ -105,18 +107,44 @@ void gpu_apart_go(int apart) {
     ap_stopped = 0;
     __atomic_store_n(&gpu_apart_ask, 0, __ATOMIC_RELEASE);
 }
+/* A page read from the states' copy: once. More than there is room for: counted as written at once. */
+static void ap_note(u64 pg) {
+    u32 h = ap_hash(pg);
+    for (; sn.slot[h]; h = (h + 1) & (AP_HASH - 1)) if (sn.page[sn.slot[h] - 1] == pg) return;
+    if (sn.n == AP_PAGES) { ap_st.old++; watch_restamp(&pg, 1); return; }
+    sn.page[sn.n++] = pg;
+    sn.slot[h] = (u16)sn.n;
+}
+/* The noted pages that memory differs from; all of them once a save has changed the states' copy (nothing to compare with then). */
+static void ap_note_end(void) {
+    static u64 now[0x1000 / 8];
+    u32 n = 0;
+    ap_st.noted += sn.n;
+    for (u32 i = 0; i < sn.n; i++) {
+        u64 pg = sn.page[i];
+        const u8 *was = rb_apart_saves() == ap_saves ? rb_apart_shadow(pg) : NULL;
+        int same = was && rt_guarded(now, G2H(pg), sizeof now, 0, NULL) && !memcmp(was, now, sizeof now);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (!same || rb_apart_saves() != ap_saves) sn.page[n++] = pg;   /* (n <= i) */
+    }
+    ap_st.old += n;
+    if (n) watch_restamp(sn.page, n);
+    if (sn.n) memset(sn.slot, 0, sizeof sn.slot);
+    sn.n = 0;
+}
 /* (the GPU thread, the submission run, before it counts as done) */
 static void gpu_apart_end(void) {
     watch_restamp(ap.page, ap.n);
+    ap_note_end();
     memset(ap.slot, 0, sizeof ap.slot);
     ap.n = 0;
-    gpu_apart_on = 0;
+    __atomic_store_n(&gpu_apart_on, 0, __ATOMIC_RELEASE);
 }
 
 /* Where the submission's own bytes of a page are: its copy, the states', or memory. */
 static const u8 *ap_from(u64 pg, int copies) {
     const u8 *p = ap_find(pg);
-    if (!p && copies) p = rb_apart_shadow(pg);
+    if (!p && copies && (p = rb_apart_shadow(pg))) ap_note(pg);
     return p ? p : (const u8 *)G2H(pg);
 }
 static u8 *ap_add(u64 pg) {   /* (a page the submission writes first) */
@@ -188,8 +216,9 @@ void gpu_apart_missed(u64 g, u64 n) {
     }
 }
 void gpu_apart_counts(char *b, size_t n) {
-    snprintf(b, n, "%llu loads did not wait for the frame drawn; it had ended for %llu, more was queued for %llu; for each %.1f pages kept and %.1f it wrote; %llu reads and %llu writes in them, %llu missed, %llu lost; %llu pages without a copy of their own looked at, %llu written again by the game, %llu after a save",
+    snprintf(b, n, "%llu loads did not wait for the frame drawn; it had ended for %llu, more was queued for %llu; for each %.1f pages kept and %.1f it wrote; %llu reads and %llu writes in them, %llu missed, %llu lost; %llu pages without a copy of their own looked at, %llu written again by the game, %llu after a save; %llu read from the states' copy, %llu of them counted as written",
              (unsigned long long)ap_st.loads, (unsigned long long)ap_st.late, (unsigned long long)ap_st.more, (double)ap_st.pages / (ap_st.loads ? ap_st.loads : 1), (double)ap_st.own / (ap_st.loads ? ap_st.loads : 1),
              (unsigned long long)ap_st.reads, (unsigned long long)ap_st.writes, (unsigned long long)ap_st.missed, (unsigned long long)ap_st.lost,
-             (unsigned long long)ap_st.looked, (unsigned long long)ap_st.moved, (unsigned long long)ap_st.after);
+             (unsigned long long)ap_st.looked, (unsigned long long)ap_st.moved, (unsigned long long)ap_st.after,
+             (unsigned long long)ap_st.noted, (unsigned long long)ap_st.old);
 }

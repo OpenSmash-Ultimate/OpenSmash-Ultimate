@@ -3723,6 +3723,9 @@ static void sdrop_over(const char *how) {
  * still there that loading was a match's highest memory in use (a Mac: 5.13 GB, 0.41 of copies and 0.26 of empty records). */
 void rb_shadow_drop_step(void) {
     if (!sdrop_run) return;
+#ifdef __linux__
+    if (__atomic_load_n(&gpu_apart_on, __ATOMIC_ACQUIRE)) return;   /* (a frame drawn apart asks which pages are in the states: its writes would go into memory) */
+#endif
     static double most = -1;   /* (SSBU_RB_SHADOW_DROP_MS: ms a step, 1.5; 0: one record and SDROP_STEP chunks whatever they take, up to 30 ms) */
     if (most < 0) { const char *e = getenv("SSBU_RB_SHADOW_DROP_MS"); most = e && *e ? atof(e) : 1.5; if (!(most >= 0)) most = 1.5; }
     double t = now_ms();
@@ -3753,6 +3756,9 @@ void rb_shadow_drop_step(void) {
  * states. */
 static void sdrop_rest(void) {
     if (!sdrop_run) return;
+#ifdef __linux__
+    while (__atomic_load_n(&gpu_apart_on, __ATOMIC_ACQUIRE)) YieldProcessor();   /* (as in the step; long over by then) */
+#endif
     double t = now_ms();
     sdrop_chunks(nchunks);
     sdrop.ms += now_ms() - t;

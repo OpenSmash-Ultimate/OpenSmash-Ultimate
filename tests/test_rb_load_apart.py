@@ -31,7 +31,7 @@ static int rt_guarded(void *d, const void *s, size_t n, int c, int *e) { (void)c
 int rb_apart_in_state(u64 g) { return (g - 0x10000) >> 12 != (u64)outside; }
 const u8 *rb_apart_shadow(u64 g) { return rb_apart_in_state(g) ? copy + (g - 0x10000) : NULL; }
 u64 rb_apart_saves(void) { return saves; }
-static u32 stamped; void watch_restamp(const u64 *p, u32 n) { (void)p; stamped += n; }
+static u32 stamped, st_of[8]; void watch_restamp(const u64 *p, u32 n) { stamped += n; for (u32 i = 0; i < n; i++) st_of[(p[i] - 0x10000) >> 12]++; }
 #include "linux/gpu_apart.inc"
 #define PG(i) (0x10000ull + (i) * 0x1000ull)
 static int bad; static void ok(int c, const char *w) { printf("%s  %s\n", c ? "PASS" : "FAIL", w); bad |= !c; }
@@ -87,7 +87,9 @@ int main(void) {
     ok(other == 0x55 + 1, "it reads what it wrote, the rest of that page as before the load");
     ok(*(u32 *)G2H(PG(4) + 8) == 0x01010101 && *(u32 *)G2H(PG(5) + 8) == 0x03030303, "its writes stay out of the states' memory");
     ok(*(u32 *)G2H(PG(7) + 8) == 0x55555555 && logged == 4, "a page outside the states is written, and logged");
-    ok(!gpu_apart_on && stamped == 3 && !ap_find(PG(3)), "at its end the copies are gone, their pages counted as written");
+    ok(!gpu_apart_on && !ap_find(PG(3)) && st_of[3] == 1 && st_of[4] == 1 && st_of[5] >= 1, "at its end the copies are gone, their pages counted as written");
+    ok(st_of[2] == 1, "a page the game wrote again and it read as before counts as written too");
+    ok(!st_of[1] && !st_of[7] && !sn.n, "one that is as it was does not, and none is left noted");
     return bad;
 }
 '''
