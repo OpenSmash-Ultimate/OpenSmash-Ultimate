@@ -5,7 +5,8 @@ public static class UpdateState
 {
     public static string GameMarker(Project p)=>p.PathIn("config","update-game-build.pending");
     // An update whose sources are here and whose game was not built goes on by itself at the next opening. Not for ever: not after a build that
-    // ended with an error, nor after TriesMost that ended with neither a game nor an error (a PC that has no memory left, say). From then on
+    // ended with an error, nor after TriesMost that ended with neither a game nor an error (a PC that has no memory left, say) or with an error
+    // while GitHub did not answer (what it would have sent ready-made is built here then, and may lack its tools). From then on
     // the player is asked, until the sources are another commit's. The file: that commit, and how many begun by themselves.
     const int TriesMost=3;
     static string TriesFile(Project p)=>p.PathIn("config","update-game-build.tries");
