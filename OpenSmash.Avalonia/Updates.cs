@@ -10,6 +10,7 @@ public sealed partial class MainWindow
     bool _checkQuiet;   // (a check that nobody asked for is out: nothing the player does waits for it)
     int _checkRun;      // (the check whose answer counts)
     string _updateStatus="";
+    bool _updateUnbuilt;   // (what the last check found is only a game to build: the sources are the release's already)
     string? _releaseCommit;   // (v0.5.7: the release's commit the last check found, for the update step: OPENSMASH_UPDATE_COMMIT)
     // (tests: a stand-in, by the variables of OpenSmash.Core Releases.cs)
     static string GitHubBase(string variable,string real,string under="")=>(Environment.GetEnvironmentVariable(variable) is {Length:>0} other?other.TrimEnd('/'):real)+under+"/OpenSmash-Ultimate/OpenSmash-Ultimate";
@@ -60,7 +61,7 @@ public sealed partial class MainWindow
         if(!quiet){_updateBusy=true;_updateStatus="checking";Surface.SetUpdateResult("checking","");}
         if(_checkQuiet&&!atBoot){_checkQuiet=quiet;return;}   // (the start's own asks anew: the one that runs begins no update)
         _checkQuiet=quiet;int run=++_checkRun;
-        bool failed=false;var asked=_project;
+        bool failed=false,unbuilt=false;var asked=_project;
         string local="",head="",message="";int behind=0;
         string status="";string? release=null;Release? missed=null,away=null;   // (what was found before stands until the answer is here: Update may be pressed meanwhile)
         try
@@ -76,12 +77,13 @@ public sealed partial class MainWindow
             if(local.Equals(head,StringComparison.OrdinalIgnoreCase))
             {
                 // (the sources are the release's, the game built from older ones: an update whose build was skipped or failed.
-                // Update, and Play's retry, build it: as the Windows launcher's check, OpenSmash.Core BuildCommit.cs)
-                if(!gitCheckout&&await Task.Run(()=>BuildCommit.Behind(p.Root,local.ToLowerInvariant())))
+                // Update, and Play's retry, build it: as the Windows launcher's check, OpenSmash.Core BuildCommit.cs. The marker of an
+                // update that was stopped says it on every system, the program its commit only on Windows)
+                if(!gitCheckout&&(File.Exists(UpdateState.GameMarker(p))||await Task.Run(()=>BuildCommit.Behind(p.Root,local.ToLowerInvariant()))))
                 {
                     if(run!=_checkRun)return;   // (it is being built)
                     UpdateState.Mark(UpdateState.GameMarker(p),local);
-                    status="available";behind=1;message="The game was not rebuilt after the last update. Press Update to build it.";
+                    unbuilt=true;status="available";behind=1;message="The game was not rebuilt after the last update. Press Update to build it.";
                 }
                 else if(release!=null&&await NewerLauncher(p) is {} newer){status="available";behind=1;message=OpenSmash.Launcher.UiLocale.Format("OpenSmash {0} is ready to install.",newer.Tag??"v"+newer.Version);if(p.Platform!=DesktopPlatform.Windows)missed=newer;}
                 else if(release!=null&&await GameWithoutLauncher(p) is {} whole)   // (never on Windows: UpdateLauncher.cs)
@@ -114,7 +116,7 @@ public sealed partial class MainWindow
                 bool unseen=_checkQuiet&&failed;   // (the page still offers the update that was found before)
                 if(!_checkQuiet)_updateBusy=false;
                 _checkQuiet=false;if(!failed)_updateUnknown=false;
-                if(!unseen){_updateStatus=status;_releaseCommit=release;_missedLauncher=missed;_launcherAway=away;if(!_closed)Surface.SetUpdateResult(status,message,Commit(local),Commit(head),behind);}
+                if(!unseen){_updateStatus=status;_updateUnbuilt=unbuilt;_releaseCommit=release;_missedLauncher=missed;_launcherAway=away;if(!_closed)Surface.SetUpdateResult(status,message,Commit(local),Commit(head),behind);}
             }
         }
         if(run!=_checkRun)return;
@@ -131,10 +133,11 @@ public sealed partial class MainWindow
         if(!Begins()||Surface.GameRunning||Surface.IsInstalling||_playPreflight||_startStop!=null||Surface.StartingGame&&_playQueued==""
             ||_project is not {} mine||mine!=asked||await GameBeside(mine)||_closed||_playPreflight)return;   // (a game that another launcher or the script started: Windows' installer asks it to close)
         if(_playQueued!=""){_playQueued="";Surface.StartingGame=false;}
+        if(_updateUnbuilt)UpdateState.BegunByItself(mine,local);
         _updateBegins=true;
         try{Surface.ShaderFailureOver();await OwnModsHome();await ApplyUpdate();}   // (they are prepared again after it; the player's own mods are what it builds the game with)
         finally{_updateBegins=false;}
-        bool Begins()=>!_closed&&(ForcedUpdateAtBoot(_updateStatus,_releaseCommit!=null)||AfterSwap&&_updateStatus=="available"&&_releaseCommit!=null&&!Updater.Off)   // (or the player asked for it, before the launcher was replaced)
+        bool Begins()=>!_closed&&(ForcedUpdateAtBoot(_updateStatus,_releaseCommit!=null)&&!(_updateUnbuilt&&_project is {} here&&!UpdateState.GoesOnByItself(here,local))||AfterSwap&&_updateStatus=="available"&&_releaseCommit!=null&&!Updater.Off)   // (or the player asked for it, before the launcher was replaced)
             &&!(AfterSwap&&_missedLauncher!=null);   // (not Windows: the new launcher was refused and this one put back. Not again and again)
     }
     /// <summary>(0.6.0) the boot check's answer starts the update by itself: an update available for a release copy, not switched off</summary>

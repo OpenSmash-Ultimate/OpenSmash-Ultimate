@@ -30,9 +30,10 @@ static class LongRunChecks
                 ("OPENSMASH_GITHUB_API", net.At), ("OPENSMASH_GITHUB_WEB", net.At), ("OPENSMASH_UPDATE_CHANNEL", "main"), (Account.TicketReuseVariable, "0") }) Environment.SetEnvironmentVariable(name, value);
             SteadyClock.Pc = () => { if (!Dispatcher.UIThread.CheckAccess()) Interlocked.Increment(ref _looks); return Began + Real.Elapsed * _fast + _gone; };
             if (args?.Contains("unseen") == true && OperatingSystem.IsLinux()) { Unseen(Path.Combine(temporary, "unseen")); if (Failed.Count > 0) throw new Exception("FAIL " + string.Join("\nFAIL ", Failed)); return; }
-            if (args?.Contains("opening") == true) { Opening(Path.Combine(temporary, "opening"), net); if (Failed.Count > 0) throw new Exception("FAIL " + string.Join("\nFAIL ", Failed)); return; }
+            if (args?.Contains("opening") == true) { Opening(Path.Combine(temporary, "opening"), net); StoppedUpdate(Path.Combine(temporary, "stopped"), net); if (Failed.Count > 0) throw new Exception("FAIL " + string.Join("\nFAIL ", Failed)); return; }
             Awake();
             Opening(Path.Combine(temporary, "opening"), net);
+            StoppedUpdate(Path.Combine(temporary, "stopped"), net);
             Questions(Path.Combine(temporary, "questions"));
             Reports(Path.Combine(temporary, "reports of months"));
             Days(Path.Combine(temporary, "days"), net);
@@ -447,6 +448,46 @@ while True:
             }); Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", forced);
         }
         finally { net.Way = Way.Good; patience?.SetValue(null, usual); Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", auto); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", "main"); }
+    }
+
+    // An update was ended while it built the game: the new sources are here, the game is the old one. The next opening goes on with it by itself,
+    // on every system, but not again and again when the build fails.
+    static void StoppedUpdate(string root, StandIn net)
+    {
+        Made(root); string In(string file) => Path.Combine(root, file); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", null); net.Way = Way.Good; net.Hold = null;
+        string? auto = Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO"), forced = Environment.GetEnvironmentVariable("OPENSMASH_FORCED_UPDATE"); Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", "0");
+        net.Text[Repo + "/releases/latest"] = ("{\"tag_name\":\"v99.0.0\"}", ""); net.Text[Repo + "/commits/v99.0.0"] = (Mine, "");
+        File.WriteAllText(In("fine.json"), File.ReadAllText(In("status.json"))); string marker = In("config/update-game-build.pending"), tries = In("config/update-game-build.tries");
+        Directory.CreateDirectory(In("tools/mac")); foreach (string system in new[] { "linux", "mac" })
+        {
+            File.WriteAllText(In("tools/" + system + "/install_" + system + ".py"), "def step_python(options): pass  # OPENSMASH_UPDATE_COMMIT\n");
+            File.WriteAllText(In("tools/" + system + "/install.sh"), "cd \"$(dirname \"$0\")/../..\"\n[ \"$1\" = --update-only ] && exit 0\necho x >> built\n[ -f fails ] && { echo 'ERROR: it does not build'; exit 1; }\ncp fine.json status.json\n");
+        }
+        File.WriteAllText(In("tools/install_opensmash.ps1"), "param([switch]$UpdateOnly, [switch]$BuildAfterUpdate)\n$InstallerRevision = 99\nfunction Expand-ZipShort {}\nif ($UpdateOnly) { exit 0 }\nSet-Location (Join-Path $PSScriptRoot '..')\nAdd-Content built x\nif (Test-Path fails) { 'ERROR: it does not build'; exit 1 }\nCopy-Item fine.json status.json -Force\nexit 0\n");
+        // (what an opening shows, in order, the question answered with Later; and how many builds it began)
+        (string Shown, int Builds) Start(bool stopped = true)
+        {
+            File.Delete(In("built")); if (stopped) { UpdateState.Mark(marker, Mine); File.WriteAllText(In("status.json"), "{\"mods\":[],\"needs_build\":\"runtime/a.c is newer than the game\",\"needs_refresh\":\"\",\"needs_build_vanilla\":\"\"}"); }
+            var window = Opened(root); var s = window.Surface; var seen = new List<string>(); var boot = (Task)Call(window, "CheckExternalChanges", true, false)!;
+            void Look() { string now = Field<bool>(s, "_pluginPrompt") ? "question" : Says(s); if (now == "") return; seen.Add(now); s.Activate(now == "question" ? "plugin_prompt:cancel" : "modal:yes"); }
+            Wait(() => { Look(); return boot.IsCompleted; }); Still(.2); Look(); Wait(() => Field<Task?>(window, "_staleRelease") is not { IsCompleted: false }); window.Close();
+            return (string.Join(", ", seen), File.Exists(In("built")) ? File.ReadAllLines(In("built")).Length : 0);
+        }
+        void Seen((string Shown, int Builds) was, string shown, int builds, string what) => Check(was == (shown, builds) && File.Exists(marker) == (shown != "OpenSmash updated" && shown != ""), "stopped: " + what + " (" + was.Shown + "; " + was.Builds + ")");
+        try
+        {
+            Seen(Start(), "OpenSmash updated", 1, "an update that was ended while it built the game goes on by itself, without a question");
+            Seen(Start(stopped: false), "", 0, "and the opening after it has nothing to do");
+            Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", "0"); Seen(Start(), "question", 0, "OPENSMASH_FORCED_UPDATE=0: it is asked"); Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", forced);
+            File.WriteAllText(In("fails"), ""); var first = Start(); Check(first.Shown.StartsWith("Update did not finish") && first.Builds == 1 && File.Exists(marker), "stopped: a build that fails is said (" + first.Shown + "; " + first.Builds + ")");
+            Seen(Start(), "question", 0, "and the next opening does not begin it again: it is asked");
+            File.Delete(In("fails")); Seen(Start(), "question", 0, "nor any later one"); var window = Opened(root); Do(window, "BuildGameOrPlugins"); window.Close();
+            Check(File.Exists(In("built")) && !File.Exists(marker) && !File.Exists(tries), "stopped: the question's button builds it, and that is over with it");
+            UpdateState.Mark(tries, Mine + " 2"); Seen(Start(), "OpenSmash updated", 1, "begun twice before, and neither built nor failed: it goes on");
+            UpdateState.Mark(tries, Mine + " 3"); Seen(Start(), "question", 0, "three times: it is asked");
+            UpdateState.Mark(tries, Newer + " 3"); Seen(Start(), "OpenSmash updated", 1, "another version's failures do not count");
+        }
+        finally { Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", auto); Environment.SetEnvironmentVariable("OPENSMASH_FORCED_UPDATE", forced); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", "main"); }
     }
 
     // Three days on Play, with the lobby up: what is asked, and what is kept.

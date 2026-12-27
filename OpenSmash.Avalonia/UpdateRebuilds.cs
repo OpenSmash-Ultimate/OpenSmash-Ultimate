@@ -72,10 +72,15 @@ public sealed partial class MainWindow
     {
         var p=RequireProject();string marker=UpdateState.GameMarker(p);if(!File.Exists(marker))return;
         Surface.SetOperationLabel("Rebuilding the game");
-        if(p.Platform==DesktopPlatform.Windows){await BuildAfterUpdate(p);File.Delete(marker);return;}   // (MainWindow.UpdateBuild.cs)
-        Command command=new("/bin/bash",new[]{p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux","install.sh"),"--yes","--no-update"}.Concat(p.Platform==DesktopPlatform.MacOS?new[]{"--no-wizard"}:Array.Empty<string>()).ToArray(),p.Root);
-        try{await RunUpdateStep(command,"update_game_build.log",BuildStoppable());}finally{BuildStoppableDone();}
-        File.Delete(marker);
+        // (an error of the build's own: no opening begins it again by itself, UpdateState. Stopped by the player, or ended from outside: it goes on)
+        try{await Build();}catch(UpdateStepStopped error) when(!error.FromOutside){UpdateState.BuildFailed(p,await LocalSourceCommit());throw;}
+        UpdateState.Built(p);
+        async Task Build()
+        {
+            if(p.Platform==DesktopPlatform.Windows){await BuildAfterUpdate(p);return;}   // (MainWindow.UpdateBuild.cs)
+            Command command=new("/bin/bash",new[]{p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux","install.sh"),"--yes","--no-update"}.Concat(p.Platform==DesktopPlatform.MacOS?new[]{"--no-wizard"}:Array.Empty<string>()).ToArray(),p.Root);
+            try{await RunUpdateStep(command,"update_game_build.log",BuildStoppable());}finally{BuildStoppableDone();}
+        }
     }
     async Task<bool> FinishPendingGameUpdate()
     {
