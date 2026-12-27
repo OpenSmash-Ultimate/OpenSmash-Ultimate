@@ -38,7 +38,7 @@ class RomCryptMac(unittest.TestCase):
         with open(src, 'w') as f:
             f.write('#include <stdint.h>\n#include <string.h>\ntypedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;\n' + aes_part() +
                     '__attribute__((visibility("default"))) int crypt(const u8 *key, const u8 *ctr, u64 pos, u8 *p, u64 n) {\n'
-                    '    RomCrypt c; memcpy(c.ctr, ctr, 8); rom_aes_key(key, c.rk); rom_aes_ctr(&c, pos, p, n); return rom_aes_ok(); }\n')
+                    '    RomCrypt c; memcpy(c.ctr, ctr, 8); memcpy(c.rk[0], key, 16); rom_aes_key(c.rk); rom_aes_ctr(&c, pos, p, n); return rom_aes_ok(); }\n')
         subprocess.run([toolchain.CLANG, '-O2', *toolchain.CFLAGS, '-dynamiclib', src, '-o', lib], check=True)
         cls.crypt = ctypes.CDLL(lib).crypt
         cls.crypt.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint64]

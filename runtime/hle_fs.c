@@ -95,6 +95,13 @@ static int pread_all(HANDLE h, u64 offset, void *buf, u64 size) {
  * many there are: one lost or damaged would leave encrypted bytes taken for the game's. */
 enum { ROM_SAMPLE_MAX = 65536 };
 typedef struct { u64 from, to, nca; u8 rk[11][16]; u8 ctr[8]; } RomCrypt;
+/* The game's key is not left on the stack: a crash report holds the words around the stack pointer (host.c). So the readers
+ * below take each round key from where it is kept (rk: at any address, no aligned load) and make no copy of them; a key is
+ * read in there and its round keys are worked out there, in functions of their own (noinline, and given
+ * rk alone: the compiler keeps values on the stack by itself, or hands them over there, where no wiping reaches them); and its text is wiped (volatile: that may not be left out). */
+static inline u32 rom_aes_word(const u8 *p) { u32 w; memcpy(&w, p, 4); return w; }
+static inline void rom_aes_put(u8 *p, u32 w) { memcpy(p, &w, 4); }
+static inline void rom_wipe(void *p, u64 n) { for (volatile u8 *q = p; n--;) *q++ = 0; }
 static struct { RomCrypt *v; u32 n; } rom_crypt[ROM_SOURCES + 1];   /* by source; the last: the plain image's file. In order, none over another: an update read in place has thousands, searched */
 static char rom_paths[ROM_SOURCES + 1][1024];
 
@@ -123,9 +130,8 @@ ROM_AES static __m128i rom_aes_next(__m128i k, __m128i g) {
     k = _mm_xor_si128(k, _mm_slli_si128(k, 4));
     return _mm_xor_si128(k, g);
 }
-ROM_AES static void rom_aes_key(const u8 *key, u8 rk[11][16]) {
-    __m128i k = _mm_loadu_si128((const __m128i *)key);
-    _mm_storeu_si128((__m128i *)rk[0], k);
+ROM_AES __attribute__((noinline)) static void rom_aes_key(u8 rk[11][16]) {   /* (rk[0]: the key) */
+    __m128i k = _mm_loadu_si128((const __m128i *)rk[0]);
 #define ROM_AES_STEP(i, rcon) k = rom_aes_next(k, _mm_aeskeygenassist_si128(k, rcon)); _mm_storeu_si128((__m128i *)rk[i], k);
     ROM_AES_STEP(1, 0x01) ROM_AES_STEP(2, 0x02) ROM_AES_STEP(3, 0x04) ROM_AES_STEP(4, 0x08) ROM_AES_STEP(5, 0x10)
     ROM_AES_STEP(6, 0x20) ROM_AES_STEP(7, 0x40) ROM_AES_STEP(8, 0x80) ROM_AES_STEP(9, 0x1B) ROM_AES_STEP(10, 0x36)
@@ -139,20 +145,19 @@ ROM_AES static __m128i rom_aes_counter(const RomCrypt *c, u64 block) {
 }
 /* p[0..n): the bytes at offset pos of the NCA, decrypted in place (CTR: the same for encrypting). */
 ROM_AES static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) {
-    __m128i rk[11];
-    for (int i = 0; i < 11; i++) rk[i] = _mm_loadu_si128((const __m128i *)c->rk[i]);
+#define ROM_RK(i) _mm_loadu_si128((const __m128i *)c->rk[i])
     u64 block = pos >> 4;
     u32 skip = (u32)(pos & 15);
     while (n) {
         if (!skip && n >= 64) {   /* four blocks at a time: the processor runs their rounds side by side */
-            __m128i s0 = _mm_xor_si128(rom_aes_counter(c, block), rk[0]), s1 = _mm_xor_si128(rom_aes_counter(c, block + 1), rk[0]);
-            __m128i s2 = _mm_xor_si128(rom_aes_counter(c, block + 2), rk[0]), s3 = _mm_xor_si128(rom_aes_counter(c, block + 3), rk[0]);
+            __m128i s0 = _mm_xor_si128(rom_aes_counter(c, block), ROM_RK(0)), s1 = _mm_xor_si128(rom_aes_counter(c, block + 1), ROM_RK(0));
+            __m128i s2 = _mm_xor_si128(rom_aes_counter(c, block + 2), ROM_RK(0)), s3 = _mm_xor_si128(rom_aes_counter(c, block + 3), ROM_RK(0));
             for (int i = 1; i < 10; i++) {
-                s0 = _mm_aesenc_si128(s0, rk[i]); s1 = _mm_aesenc_si128(s1, rk[i]);
-                s2 = _mm_aesenc_si128(s2, rk[i]); s3 = _mm_aesenc_si128(s3, rk[i]);
+                s0 = _mm_aesenc_si128(s0, ROM_RK(i)); s1 = _mm_aesenc_si128(s1, ROM_RK(i));
+                s2 = _mm_aesenc_si128(s2, ROM_RK(i)); s3 = _mm_aesenc_si128(s3, ROM_RK(i));
             }
-            s0 = _mm_aesenclast_si128(s0, rk[10]); s1 = _mm_aesenclast_si128(s1, rk[10]);
-            s2 = _mm_aesenclast_si128(s2, rk[10]); s3 = _mm_aesenclast_si128(s3, rk[10]);
+            s0 = _mm_aesenclast_si128(s0, ROM_RK(10)); s1 = _mm_aesenclast_si128(s1, ROM_RK(10));
+            s2 = _mm_aesenclast_si128(s2, ROM_RK(10)); s3 = _mm_aesenclast_si128(s3, ROM_RK(10));
             __m128i *q = (__m128i *)p;
             _mm_storeu_si128(q, _mm_xor_si128(_mm_loadu_si128(q), s0));
             _mm_storeu_si128(q + 1, _mm_xor_si128(_mm_loadu_si128(q + 1), s1));
@@ -161,15 +166,16 @@ ROM_AES static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) {
             p += 64; n -= 64; block += 4;
             continue;
         }
-        __m128i s = _mm_xor_si128(rom_aes_counter(c, block), rk[0]);
-        for (int i = 1; i < 10; i++) s = _mm_aesenc_si128(s, rk[i]);
-        s = _mm_aesenclast_si128(s, rk[10]);
+        __m128i s = _mm_xor_si128(rom_aes_counter(c, block), ROM_RK(0));
+        for (int i = 1; i < 10; i++) s = _mm_aesenc_si128(s, ROM_RK(i));
+        s = _mm_aesenclast_si128(s, ROM_RK(10));
         u8 ks[16];
         _mm_storeu_si128((__m128i *)ks, s);
         u32 m = 16 - skip < n ? 16 - skip : (u32)n;
         for (u32 i = 0; i < m; i++) p[i] ^= ks[skip + i];
         p += m; n -= m; skip = 0; block++;
     }
+#undef ROM_RK
 }
 #elif defined(__APPLE__) && defined(__aarch64__)
 /* The same with Arm's AES instructions, which every Apple silicon processor has (-mcpu=apple-m1 turns them on). aese is
@@ -177,16 +183,15 @@ ROM_AES static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) {
  * take the keys one step earlier than x86's aesenc, and the last key is xored by itself. */
 #include <arm_neon.h>
 static int rom_aes_ok(void) { return 1; }
-static void rom_aes_key(const u8 *key, u8 rk[11][16]) {
-    memcpy(rk[0], key, 16);
+__attribute__((noinline)) static void rom_aes_key(u8 rk[11][16]) {   /* (rk[0]: the key) */
     for (int i = 1, rcon = 1; i < 11; i++, rcon = rcon << 1 ^ (rcon >> 7) * 0x11B) {
-        u32 w[4], t;
-        memcpy(w, rk[i - 1], 16);
+        const u8 *p = rk[i - 1];
+        u8 *q = rk[i];
+        u32 t;
         /* (four equal columns: the rows' shift changes nothing, which leaves the substitution alone) */
-        t = vgetq_lane_u32(vreinterpretq_u32_u8(vaeseq_u8(vreinterpretq_u8_u32(vdupq_n_u32(w[3])), vdupq_n_u8(0))), 0);
-        w[0] ^= (t >> 8 | t << 24) ^ (u32)rcon;
-        w[1] ^= w[0]; w[2] ^= w[1]; w[3] ^= w[2];
-        memcpy(rk[i], w, 16);
+        t = vgetq_lane_u32(vreinterpretq_u32_u8(vaeseq_u8(vreinterpretq_u8_u32(vdupq_n_u32(rom_aes_word(p + 12))), vdupq_n_u8(0))), 0);
+        rom_aes_put(q, rom_aes_word(p) ^ (t >> 8 | t << 24) ^ (u32)rcon);
+        for (int j = 4; j < 16; j += 4) rom_aes_put(q + j, rom_aes_word(p + j) ^ rom_aes_word(q + j - 4));
     }
 }
 static inline uint8x16_t rom_aes_counter(uint8x16_t iv, u64 block) {
@@ -194,8 +199,8 @@ static inline uint8x16_t rom_aes_counter(uint8x16_t iv, u64 block) {
 }
 /* p[0..n): the bytes at offset pos of the NCA, decrypted in place (CTR: the same for encrypting). */
 static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) {
-    uint8x16_t rk[11], iv = vcombine_u8(vld1_u8(c->ctr), vdup_n_u8(0));
-    for (int i = 0; i < 11; i++) rk[i] = vld1q_u8(c->rk[i]);
+#define ROM_RK(i) vld1q_u8(c->rk[i])
+    uint8x16_t iv = vcombine_u8(vld1_u8(c->ctr), vdup_n_u8(0));
     u64 block = pos >> 4;
     u32 skip = (u32)(pos & 15);
     while (n) {
@@ -203,28 +208,29 @@ static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) {
             uint8x16_t s0 = rom_aes_counter(iv, block), s1 = rom_aes_counter(iv, block + 1);
             uint8x16_t s2 = rom_aes_counter(iv, block + 2), s3 = rom_aes_counter(iv, block + 3);
             for (int i = 0; i < 9; i++) {
-                s0 = vaesmcq_u8(vaeseq_u8(s0, rk[i])); s1 = vaesmcq_u8(vaeseq_u8(s1, rk[i]));
-                s2 = vaesmcq_u8(vaeseq_u8(s2, rk[i])); s3 = vaesmcq_u8(vaeseq_u8(s3, rk[i]));
+                s0 = vaesmcq_u8(vaeseq_u8(s0, ROM_RK(i))); s1 = vaesmcq_u8(vaeseq_u8(s1, ROM_RK(i)));
+                s2 = vaesmcq_u8(vaeseq_u8(s2, ROM_RK(i))); s3 = vaesmcq_u8(vaeseq_u8(s3, ROM_RK(i)));
             }
-            s0 = veorq_u8(vaeseq_u8(s0, rk[9]), rk[10]); s1 = veorq_u8(vaeseq_u8(s1, rk[9]), rk[10]);
-            s2 = veorq_u8(vaeseq_u8(s2, rk[9]), rk[10]); s3 = veorq_u8(vaeseq_u8(s3, rk[9]), rk[10]);
+            s0 = veorq_u8(vaeseq_u8(s0, ROM_RK(9)), ROM_RK(10)); s1 = veorq_u8(vaeseq_u8(s1, ROM_RK(9)), ROM_RK(10));
+            s2 = veorq_u8(vaeseq_u8(s2, ROM_RK(9)), ROM_RK(10)); s3 = veorq_u8(vaeseq_u8(s3, ROM_RK(9)), ROM_RK(10));
             vst1q_u8(p, veorq_u8(vld1q_u8(p), s0)); vst1q_u8(p + 16, veorq_u8(vld1q_u8(p + 16), s1));
             vst1q_u8(p + 32, veorq_u8(vld1q_u8(p + 32), s2)); vst1q_u8(p + 48, veorq_u8(vld1q_u8(p + 48), s3));
             p += 64; n -= 64; block += 4;
             continue;
         }
         uint8x16_t s = rom_aes_counter(iv, block);
-        for (int i = 0; i < 9; i++) s = vaesmcq_u8(vaeseq_u8(s, rk[i]));
+        for (int i = 0; i < 9; i++) s = vaesmcq_u8(vaeseq_u8(s, ROM_RK(i)));
         u8 ks[16];
-        vst1q_u8(ks, veorq_u8(vaeseq_u8(s, rk[9]), rk[10]));
+        vst1q_u8(ks, veorq_u8(vaeseq_u8(s, ROM_RK(9)), ROM_RK(10)));
         u32 m = 16 - skip < n ? 16 - skip : (u32)n;
         for (u32 i = 0; i < m; i++) p[i] ^= ks[skip + i];
         p += m; n -= m; skip = 0; block++;
     }
+#undef ROM_RK
 }
 #else
 static int rom_aes_ok(void) { return 0; }
-static void rom_aes_key(const u8 *key, u8 rk[11][16]) { (void)key; (void)rk; }
+static void rom_aes_key(u8 rk[11][16]) { (void)rk; }
 static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) { (void)c; (void)pos; (void)p; (void)n; }
 #endif
 
@@ -254,38 +260,38 @@ static void rom_aes_plain_tables(void) {
 static u32 rom_aes_sub4(u32 a, u32 b, u32 c, u32 d) {   /* one byte of each, in its row */
     return rom_aes_sub[a & 0xFF] | (u32)rom_aes_sub[b >> 8 & 0xFF] << 8 | (u32)rom_aes_sub[c >> 16 & 0xFF] << 16 | (u32)rom_aes_sub[d >> 24] << 24;
 }
-static void rom_aes_plain_key(const u8 *key, u8 rk[11][16]) {
-    memcpy(rk[0], key, 16);
+__attribute__((noinline)) static void rom_aes_plain_key(u8 rk[11][16]) {   /* (rk[0]: the key) */
     for (u32 i = 1, rcon = 1; i < 11; i++, rcon = rcon << 1 ^ (rcon >> 7) * 0x11B) {
-        u32 w[4], t;
-        memcpy(w, rk[i - 1], 16);
-        t = rom_aes_sub4(w[3], w[3], w[3], w[3]);
-        w[0] ^= (t >> 8 | t << 24) ^ rcon;
-        w[1] ^= w[0]; w[2] ^= w[1]; w[3] ^= w[2];
-        memcpy(rk[i], w, 16);
+        const u8 *p = rk[i - 1];
+        u8 *q = rk[i];
+        u32 t = rom_aes_word(p + 12);
+        t = rom_aes_sub4(t, t, t, t);
+        rom_aes_put(q, rom_aes_word(p) ^ (t >> 8 | t << 24) ^ rcon);
+        for (int j = 4; j < 16; j += 4) rom_aes_put(q + j, rom_aes_word(p + j) ^ rom_aes_word(q + j - 4));
     }
 }
-static inline void rom_aes_plain_block(u32 rk[11][4], u32 s[4]) {   /* one block encrypted; s: its four columns */
-    u32 a = s[0] ^ rk[0][0], b = s[1] ^ rk[0][1], c = s[2] ^ rk[0][2], d = s[3] ^ rk[0][3];
+static inline void rom_aes_plain_block(const u8 (*rk)[16], u32 s[4]) {   /* one block encrypted; s: its four columns */
+#define ROM_RK(i, column) rom_aes_word(rk[i] + 4 * (column))
+    u32 a = s[0] ^ ROM_RK(0, 0), b = s[1] ^ ROM_RK(0, 1), c = s[2] ^ ROM_RK(0, 2), d = s[3] ^ ROM_RK(0, 3);
 #define ROM_AES_COLUMN(w, x, y, z) (rom_aes_mix[0][(w) & 0xFF] ^ rom_aes_mix[1][(x) >> 8 & 0xFF] ^ rom_aes_mix[2][(y) >> 16 & 0xFF] ^ rom_aes_mix[3][(z) >> 24])
     for (int i = 1; i < 10; i++) {
-        u32 a1 = ROM_AES_COLUMN(a, b, c, d) ^ rk[i][0], b1 = ROM_AES_COLUMN(b, c, d, a) ^ rk[i][1];
-        u32 c1 = ROM_AES_COLUMN(c, d, a, b) ^ rk[i][2], d1 = ROM_AES_COLUMN(d, a, b, c) ^ rk[i][3];
+        u32 a1 = ROM_AES_COLUMN(a, b, c, d) ^ ROM_RK(i, 0), b1 = ROM_AES_COLUMN(b, c, d, a) ^ ROM_RK(i, 1);
+        u32 c1 = ROM_AES_COLUMN(c, d, a, b) ^ ROM_RK(i, 2), d1 = ROM_AES_COLUMN(d, a, b, c) ^ ROM_RK(i, 3);
         a = a1; b = b1; c = c1; d = d1;
     }
 #undef ROM_AES_COLUMN
-    s[0] = rom_aes_sub4(a, b, c, d) ^ rk[10][0]; s[1] = rom_aes_sub4(b, c, d, a) ^ rk[10][1];
-    s[2] = rom_aes_sub4(c, d, a, b) ^ rk[10][2]; s[3] = rom_aes_sub4(d, a, b, c) ^ rk[10][3];
+    s[0] = rom_aes_sub4(a, b, c, d) ^ ROM_RK(10, 0); s[1] = rom_aes_sub4(b, c, d, a) ^ ROM_RK(10, 1);
+    s[2] = rom_aes_sub4(c, d, a, b) ^ ROM_RK(10, 2); s[3] = rom_aes_sub4(d, a, b, c) ^ ROM_RK(10, 3);
+#undef ROM_RK
 }
 /* p[0..n): the bytes at offset pos of the NCA, decrypted in place (CTR: the same for encrypting). */
 static void rom_aes_plain_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) {
-    u32 rk[11][4], iv[2], ks[4], w[4];
-    memcpy(rk, c->rk, sizeof rk);
+    u32 iv[2], ks[4], w[4];
     memcpy(iv, c->ctr, sizeof iv);
     u32 skip = (u32)(pos & 15);
     for (u64 block = pos >> 4; n; block++) {
         ks[0] = iv[0]; ks[1] = iv[1]; ks[2] = __builtin_bswap32((u32)(block >> 32)); ks[3] = __builtin_bswap32((u32)block);
-        rom_aes_plain_block(rk, ks);
+        rom_aes_plain_block((const u8 (*)[16])c->rk, ks);
         if (!skip && n >= 16) {
             memcpy(w, p, 16);
             for (int i = 0; i < 4; i++) w[i] ^= ks[i];
@@ -307,7 +313,7 @@ static void rom_crypt_choose(void) {
     fprintf(stderr, "[fs] RomFS: %s: the game's data is decrypted without them, more slowly\n",
             has ? "the processor's AES instructions are not used (SSBU_ROM_AES=0)" : "this processor has no AES instructions, or they are turned off (BIOS, virtual machine)");
 }
-static void rom_crypt_key(const u8 *key, u8 rk[11][16]) { if (rom_aes_plain) rom_aes_plain_key(key, rk); else rom_aes_key(key, rk); }
+static void rom_crypt_key(u8 rk[11][16]) { if (rom_aes_plain) rom_aes_plain_key(rk); else rom_aes_key(rk); }
 static void rom_crypt_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) { if (rom_aes_plain) rom_aes_plain_ctr(c, pos, p, n); else rom_aes_ctr(c, pos, p, n); }
 #endif
 
@@ -379,7 +385,7 @@ static void rom_samples_check(const RomSample *v, u32 n) {
 
 /* romfs.crypt beside romfs.cfg, once the sources are open (rom_paths: their names as romfs.cfg has them). */
 static void rom_crypt_open(void) {
-    char path[1100], line[2048];
+    char path[1100], line[2048], key[40];
     snprintf(path, sizeof path, "%s/romfs.crypt", rt_data_dir);
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -404,7 +410,7 @@ static void rom_crypt_open(void) {
         if (!tab) continue;
         *tab = 0;
         unsigned long long from, to, nca;
-        char key[40], ctr[24];
+        char ctr[24];
         RomSample one;
         if (sscanf(tab + 1, "=\t%llu\t%u\t%x", &from, &one.size, &one.crc) == 3) {
             if (one.size > ROM_SAMPLE_MAX) rt_fatal("%s: a sample of %u bytes", path, one.size);
@@ -420,18 +426,21 @@ static void rom_crypt_open(void) {
         for (u32 s = 0; s <= ROM_SOURCES; s++) {
             if (!rom_paths[s][0] || !rom_same_path(rom_paths[s], line)) continue;
             RomCrypt *c;
-            u8 k[16];
             rom_crypt[s].v = realloc(rom_crypt[s].v, sizeof *c * (rom_crypt[s].n + 1));
             c = &rom_crypt[s].v[rom_crypt[s].n];
             memset(c, 0, sizeof *c);
             c->from = from; c->to = to; c->nca = nca;
-            if (!rom_hex(key, k, 16) || !rom_hex(ctr, c->ctr, 8)) rt_fatal("%s: a line's key cannot be read", path);
-            rom_crypt_key(k, c->rk);
+            if (!rom_hex(key, c->rk[0], 16) || !rom_hex(ctr, c->ctr, 8)) {
+                rom_wipe(line, sizeof line); rom_wipe(key, sizeof key);
+                rt_fatal("%s: a line's key cannot be read", path);
+            }
+            rom_crypt_key(c->rk);
             rom_crypt[s].n++;
             found++;
         }
     }
     fclose(f);
+    rom_wipe(line, sizeof line); rom_wipe(key, sizeof key);
     if (headed && (lines != want_lines || sum != want_sum))
         rt_fatal("%s is damaged (cut short or changed): the game's data can't be read with it. Set the game's data up again: "
                  "run the installer, or Repair in the launcher.", path);
