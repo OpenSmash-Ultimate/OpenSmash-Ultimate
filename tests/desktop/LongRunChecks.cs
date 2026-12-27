@@ -500,7 +500,12 @@ while True:
             UpdateState.Mark(marker, Mine); File.Delete(In("built")); File.Delete(In("started")); var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); net.Asked.Clear(); net.Hold = answer.Task;
             window = Opened(root); var boot = (Task)Call(window, "CheckExternalChanges", true, false)!; Wait(() => net.Asked.Count > 0, 10); Call(window, "Action", "play"); Still(.2); answer.TrySetResult(); net.Hold = null; Wait(() => boot.IsCompleted);
             Check(File.Exists(In("built")) && !File.Exists(marker) && !File.Exists(In("started")) && !window.Surface.StartingGame, "stopped: GitHub refuses, and Play was pressed: the game is built first, and no old one starts"); window.Close();
-            net.Codes.Clear(); net.Way = Way.Gone; Seen(Start(), "OpenSmash updated", 1, "without a connection too");
+            // GitHub refuses before the files are here: after the new launcher was put in place, and (Linux, macOS) in the step that brings them, which ends well all the same
+            string[] arguments = global::OpenSmash.Program.Arguments; global::OpenSmash.Program.Arguments = ["--updated"]; first = Start(stopped: false); global::OpenSmash.Program.Arguments = arguments;
+            Check(first == ("Update did not finish", 0), "refused: the new launcher is here, the game's files are not: it is said (" + first.Shown + "; " + first.Builds + ")"); first = Start(stopped: false); Check(first == ("", 0), "refused: an opening without an update on its way says nothing (" + first.Shown + "; " + first.Builds + ")");
+            net.Codes.Clear(); net.Text[commit] = (Newer, ""); net.Text[Repo + "/compare/" + Mine + "..." + Newer] = ("{\"status\":\"ahead\",\"ahead_by\":3}", ""); first = Start(stopped: false); net.Text[commit] = (Mine, "");
+            Check(first == ("Update did not finish", 0), "refused: a step that brought no files is no update (" + first.Shown + "; " + first.Builds + ")"); File.Delete(tries);
+            net.Way = Way.Gone; Seen(Start(), "OpenSmash updated", 1, "without a connection too");
             File.WriteAllText(In("fails"), ""); first = Start(); File.Delete(In("fails")); Check(first.Builds == 1 && File.ReadAllText(tries).Trim() == Mine + " 1", "stopped: without a connection a build that fails is tried again at the next opening (" + first.Shown + "; " + first.Builds + ")"); net.Way = Way.Good; File.Delete(tries);
 
             // while it is built the window's bottom says the step, how far it is and for how long

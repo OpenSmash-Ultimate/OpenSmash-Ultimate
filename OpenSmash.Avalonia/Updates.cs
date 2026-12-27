@@ -12,6 +12,7 @@ public sealed partial class MainWindow
     string _updateStatus="";
     bool _updateUnbuilt;   // (what the last check found is only a game to build: the sources are the release's already)
     bool _updateHere;      // (and GitHub did not say so itself: it is built from what is here, and nothing is asked for)
+    bool _askedBefore;     // (the opening asked once and had no answer: this time is its last)
     string? _releaseCommit;   // (v0.5.7: the release's commit the last check found, for the update step: OPENSMASH_UPDATE_COMMIT)
     // (tests: a stand-in, by the variables of OpenSmash.Core Releases.cs)
     static string GitHubBase(string variable,string real,string under="")=>(Environment.GetEnvironmentVariable(variable) is {Length:>0} other?other.TrimEnd('/'):real)+under+"/OpenSmash-Ultimate/OpenSmash-Ultimate";
@@ -54,8 +55,7 @@ public sealed partial class MainWindow
         var other=>other.Message,
     };
     /// <param name="quiet">asked again by itself (MainWindow.Connection.cs): only an answer is shown, and no update begins with it</param>
-    /// <param name="last">the opening asked once before, and will not again</param>
-    async Task CheckUpdates(bool atBoot=false,bool quiet=false,bool last=false)
+    async Task CheckUpdates(bool atBoot=false,bool quiet=false)
     {
         if(_closed)return;
         // (Check for updates, pressed while a quiet one runs, did nothing that could be seen: the one that runs is shown from here on)
@@ -112,7 +112,7 @@ public sealed partial class MainWindow
             if(!_checkQuiet&&_project!=null)Updater.Log(_project.Root,"update check: "+error.Message);
             // (0.6.4: 403, too many questions from one address, and a copy whose update had been stopped halfway stayed so. Its sources are
             // all here, and the build's own downloads come from another address of GitHub's. A quiet check begins and says nothing)
-            if(!_checkQuiet&&(last||!atBoot||!_updateUnknown)&&_project is {} left&&left==asked&&await LeftUnbuilt(left,local))
+            if(!_checkQuiet&&(_askedBefore||!atBoot||!_updateUnknown)&&_project is {} left&&left==asked&&await LeftUnbuilt(left,local))
             {
                 if(run!=_checkRun)return;
                 try{UpdateState.Mark(UpdateState.GameMarker(left),local);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){return;}   // (what is said: GitHub did not answer)
@@ -285,6 +285,8 @@ public sealed partial class MainWindow
                 await RunUpdateStep(command,"source_update.log");
                 ProjectLayout.Normalize(p.Root);
                 string after=await LocalSourceCommit();
+                // (Linux, macOS: a step that GitHub refuses says so in its log, ends well and leaves the files as they were. "OpenSmash updated" came after it)
+                if(_releaseCommit!=null&&after.Equals(before,StringComparison.OrdinalIgnoreCase)&&!after.Equals(_releaseCommit,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("GitHub did not answer. Try again in a few minutes.");
                 if(!before.Equals(after,StringComparison.OrdinalIgnoreCase))UpdateState.Mark(UpdateState.GameMarker(p),after);
                 // (v0.5.0: off Windows the update step itself puts the new launcher in place - tools/launcher_fetch.py, built
                 // with the SDK or the newest release's - so it is not built a second time; it is used from the next start)

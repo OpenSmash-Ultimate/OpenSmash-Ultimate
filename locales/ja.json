@@ -834,6 +834,7 @@
     "There is not enough free space on the disk.": "ディスクの空き容量が足りません。",
     "SSBU Arena cannot be installed in that folder. Choose another one.": "そのフォルダーには SSBU Arena をインストールできません。別のフォルダーを選んでください。",
     "GitHub did not answer. Try again in a few minutes.": "GitHub から応答がありません。数分後にもう一度お試しください。",
+    "GitHub did not answer, so this update may not be complete. You can play now. Open OpenSmash again later: it goes on by itself.": "GitHubが応答しなかったため、この更新は完了していない可能性があります。今すぐプレイできます。後でOpenSmashをもう一度開くと、自動で続きます。",
     "The build tools could not be prepared. Retry: it goes on where it stopped.": "ビルドツールを準備できませんでした。再試行すると、中断したところから続行します。",
     "The install stopped. Retry: it goes on where it stopped.": "インストールが中断しました。再試行すると、中断したところから続行します。",
     "Compiling the game failed. Retry: it goes on where it stopped.": "ゲームのコンパイルに失敗しました。再試行すると、中断したところから続行します。",
