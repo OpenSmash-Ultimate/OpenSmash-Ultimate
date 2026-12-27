@@ -168,7 +168,7 @@ public sealed partial class ClassicSurface
             if (ShaderStrip || _pluginBuildUi)
                 job = (ShaderStrip ? _shaderDetail : _pluginDetail, ShaderStrip ? _shaderFrac : _pluginFrac, ShaderStrip ? _shaderEta : _pluginEta);
             else if (_loadOn && !_startOn && !StartingGame && !(HdrJob != "" && _view == "play"))   // (there the HDR panel and its menu show it: HdrArtwork.cs)
-                job = (_loadLabel, _loadProgress, "");
+                job = (_loadLabel, _loadProgress, OperationRunning ? WorkSays : "");
             if (JobStrip(job) is { } shown)   // (Feel.cs)
             {
                 var st = g.Save(); g.SetClip(new RectangleF(0, y, W, h)); g.TranslateTransform(0, h * (1 - shown.Up));
@@ -187,13 +187,13 @@ public sealed partial class ClassicSurface
             string step = string.IsNullOrEmpty(detail) ? OpenSmash.Launcher.UiLocale.Text("Working") : OpenSmash.Launcher.UiLocale.Text(detail);
             step = char.ToUpperInvariant(step[0]) + step[1..];
             eta = OpenSmash.Launcher.UiLocale.Message(eta);
-            string done = frac < 0 || ready > 0 && !small ? "" : $"{(int)Math.Round(frac * 100)}%", left = small ? done : (done + "   " + eta).Trim();
+            string done = frac < 0 || ready > 0 && !small ? "" : $"{(int)Math.Round(frac * 100)}%", clock = small && frac < 0 && !ShaderStrip && !_pluginBuildUi && OperationRunning ? WorkClock : "", left = small ? done + clock : (done + "   " + eta).Trim();
             Font big = FB(15 * s, true), low = FB((small ? 16 : 13.5f) * s, small);
             float z = 30 * s, pad = 22 * s, room = W * .31f - z - 2 * pad;
             string name = small ? "" : ArtworkTheme.FitText(g, step, big, 0, room);
             float words = Math.Max(ArtworkTheme.TextWidth(g, name, big), left == "" ? 0 : ArtworkTheme.TextWidth(g, left, low));
             float wide = pad + z + (words > 0 ? 12 * s + words : 0) + pad, x = right - wide;
-            if (small) _ringWide = pad + z + 12 * s + ArtworkTheme.TextWidth(g, "100%", low);   // (one width all along: the help line stands still)
+            if (small) _ringWide = pad + z + 12 * s + Math.Max(ArtworkTheme.TextWidth(g, "100%", low), ArtworkTheme.TextWidth(g, new string([.. clock.Select(c => c == ':' ? c : '0')]), low));   // (one width all along: the help line stands still)
             using (var b = new SolidBrush(Color.Black)) g.FillRectangle(b, x - 6 * s, y, wide + 6 * s, h);
             var under = g.Save(); g.SetClip(new RectangleF(x - 6 * s, y, wide + 6 * s, h), CombineMode.Intersect); Hatch(g, 0, y, W, h, .07f); g.Restore(under);   // (the bar's own lines go on)
 

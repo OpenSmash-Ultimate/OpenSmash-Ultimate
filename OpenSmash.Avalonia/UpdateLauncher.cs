@@ -92,7 +92,7 @@ public sealed partial class MainWindow
     /// <summary>(not Windows) only the launcher is missing: it is taken, and nothing of the game is touched</summary>
     async Task TakeMissedLauncher(Project p,Release release)
     {
-        BeginUpdateWork();Surface.SetOperationLabel("Updating OpenSmash");Surface.OperationRunning=true;Surface.SetUpdateResult("updating","Updating OpenSmash...");
+        BeginUpdateWork();Surface.SetWorkStep("Updating OpenSmash");Surface.OperationRunning=true;Surface.SetUpdateResult("updating","Updating OpenSmash...");
         bool taken=false;
         using(WorksAlone())
         try{taken=await TakeLauncher(p,release);}

@@ -316,6 +316,29 @@ class Writing(Folder):
             run.progress("pipelines", done, of)
             self.assertLess(abs(run.r["left_s"] - (754 - at)), 90, (at, run.r["left_s"]))
 
+    def test_an_update_does_not_guess_the_time_of_what_the_driver_has(self):
+        # (0.6.4: "about 6 min left" in an update whose 31,083 pipelines took 58 s: the driver had most of them from the install)
+        now, of = [0.0], 31083
+        first = R.Run(self.d, PARTS, now=lambda: now[0])
+        first.expect("pipelines", of)
+        self.assertEqual(first.r["left_s"], int(of * R.PIPELINE_S + 0.5))   # (a first install: nothing is there yet)
+        first.progress("pipelines", of)
+        first.end()
+        update = R.Run(self.d, dict(PARTS, spirv="another"), now=lambda: now[0])
+        update.expect("pipelines", of)
+        self.assertIsNone(update.r["left_s"])
+        for at in range(1, 58):
+            now[0] = at
+            update.progress("pipelines", of * at // 58)
+            if at < 4:
+                self.assertIsNone(update.r["left_s"])
+            else:
+                self.assertLess(abs(update.r["left_s"] - (58 - at)), 3, at)
+        update.end("other", "stopped")
+        again = R.Run(self.d, dict(PARTS, driver=["another"]), now=lambda: now[0])   # (a new driver has none of them)
+        again.expect("pipelines", of)
+        self.assertEqual(again.r["left_s"], int(of * R.PIPELINE_S + 0.5))
+
     def test_a_long_wait_is_seen_to_go_on(self):
         now = [0.0]
         run = R.Run(self.d, PARTS, now=lambda: now[0])

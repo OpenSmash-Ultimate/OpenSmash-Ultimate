@@ -11,6 +11,8 @@ public sealed partial class MainWindow
     int _checkRun;      // (the check whose answer counts)
     string _updateStatus="";
     bool _updateUnbuilt;   // (what the last check found is only a game to build: the sources are the release's already)
+    bool _updateHere;      // (and GitHub did not say so itself: it is built from what is here, and nothing is asked for)
+    bool _askedBefore;     // (the opening asked once and had no answer: this time is its last)
     string? _releaseCommit;   // (v0.5.7: the release's commit the last check found, for the update step: OPENSMASH_UPDATE_COMMIT)
     // (tests: a stand-in, by the variables of OpenSmash.Core Releases.cs)
     static string GitHubBase(string variable,string real,string under="")=>(Environment.GetEnvironmentVariable(variable) is {Length:>0} other?other.TrimEnd('/'):real)+under+"/OpenSmash-Ultimate/OpenSmash-Ultimate";
@@ -61,7 +63,7 @@ public sealed partial class MainWindow
         if(!quiet){_updateBusy=true;_updateStatus="checking";Surface.SetUpdateResult("checking","");}
         if(_checkQuiet&&!atBoot){_checkQuiet=quiet;return;}   // (the start's own asks anew: the one that runs begins no update)
         _checkQuiet=quiet;int run=++_checkRun;
-        bool failed=false,unbuilt=false;var asked=_project;
+        bool failed=false,unbuilt=false,here=false;var asked=_project;
         string local="",head="",message="";int behind=0;
         string status="";string? release=null;Release? missed=null,away=null;   // (what was found before stands until the answer is here: Update may be pressed meanwhile)
         try
@@ -79,11 +81,11 @@ public sealed partial class MainWindow
                 // (the sources are the release's, the game built from older ones: an update whose build was skipped or failed.
                 // Update, and Play's retry, build it: as the Windows launcher's check, OpenSmash.Core BuildCommit.cs. The marker of an
                 // update that was stopped says it on every system, the program its commit only on Windows)
-                if(!gitCheckout&&(File.Exists(UpdateState.GameMarker(p))||await Task.Run(()=>BuildCommit.Behind(p.Root,local.ToLowerInvariant()))))
+                if(await LeftUnbuilt(p,local))
                 {
                     if(run!=_checkRun)return;   // (it is being built)
                     UpdateState.Mark(UpdateState.GameMarker(p),local);
-                    unbuilt=true;status="available";behind=1;message="The game was not rebuilt after the last update. Press Update to build it.";
+                    unbuilt=true;status="available";behind=1;message=NotRebuilt;
                 }
                 else if(release!=null&&await NewerLauncher(p) is {} newer){status="available";behind=1;message=OpenSmash.Launcher.UiLocale.Format("OpenSmash {0} is ready to install.",newer.Tag??"v"+newer.Version);if(p.Platform!=DesktopPlatform.Windows)missed=newer;}
                 else if(release!=null&&await GameWithoutLauncher(p) is {} whole)   // (never on Windows: UpdateLauncher.cs)
@@ -108,6 +110,15 @@ public sealed partial class MainWindow
             failed=true;message=UpdateSays(error);status="error";
             _updateUnknown=Internet.Passing(error is InvalidOperationException{InnerException:{} inner}?inner:error);
             if(!_checkQuiet&&_project!=null)Updater.Log(_project.Root,"update check: "+error.Message);
+            // (0.6.4: 403, too many questions from one address, and a copy whose update had been stopped halfway stayed so. Its sources are
+            // all here, and the build's own downloads come from another address of GitHub's. A quiet check begins and says nothing)
+            if(!_checkQuiet&&(_askedBefore||!atBoot||!_updateUnknown)&&_project is {} left&&left==asked&&await LeftUnbuilt(left,local))
+            {
+                if(run!=_checkRun)return;
+                try{UpdateState.Mark(UpdateState.GameMarker(left),local);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){return;}   // (what is said: GitHub did not answer)
+                failed=false;here=unbuilt=true;status="available";behind=1;head=local;message=NotRebuilt;
+                if(UpdateChannel(left)!="main")release=local.ToLowerInvariant();
+            }
         }
         finally
         {
@@ -115,8 +126,8 @@ public sealed partial class MainWindow
             {
                 bool unseen=_checkQuiet&&failed;   // (the page still offers the update that was found before)
                 if(!_checkQuiet)_updateBusy=false;
-                _checkQuiet=false;if(!failed)_updateUnknown=false;
-                if(!unseen){_updateStatus=status;_updateUnbuilt=unbuilt;_releaseCommit=release;_missedLauncher=missed;_launcherAway=away;if(!_closed)Surface.SetUpdateResult(status,message,Commit(local),Commit(head),behind);}
+                _checkQuiet=false;if(!failed&&!here)_updateUnknown=false;
+                if(!unseen){_updateStatus=status;_updateUnbuilt=unbuilt;_updateHere=here;_releaseCommit=release;_missedLauncher=missed;_launcherAway=away;if(!_closed)Surface.SetUpdateResult(status,message,Commit(local),Commit(head),behind);}
             }
         }
         if(run!=_checkRun)return;
@@ -139,6 +150,17 @@ public sealed partial class MainWindow
         finally{_updateBegins=false;}
         bool Begins()=>!_closed&&(ForcedUpdateAtBoot(_updateStatus,_releaseCommit!=null)&&!(_updateUnbuilt&&_project is {} here&&!UpdateState.GoesOnByItself(here,local))||AfterSwap&&_updateStatus=="available"&&_releaseCommit!=null&&!Updater.Off)   // (or the player asked for it, before the launcher was replaced)
             &&!(AfterSwap&&_missedLauncher!=null);   // (not Windows: the new launcher was refused and this one put back. Not again and again)
+    }
+    const string NotRebuilt="The game was not rebuilt after the last update. Press Update to build it.";
+    /// <summary>p's sources are a release's or a ZIP's of the commit local, and its game was built from older ones: an update that ended before
+    /// its build did (the marker; on Windows the program says its commit too)</summary>
+    static async Task<bool> LeftUnbuilt(Project p,string local)=>Commit(local).Length>0&&!Directory.Exists(p.PathIn(".git"))&&!File.Exists(p.PathIn(".git"))
+        &&(File.Exists(UpdateState.GameMarker(p))||await Task.Run(()=>BuildCommit.Behind(p.Root,local.ToLowerInvariant())));
+    Action? _sayUpdated;   // ("OpenSmash updated": it waits for the shaders, which an update may bring anew. They keep Play shut)
+    void SayUpdated(Project p,Action say)
+    {
+        if(_gateTimer==null||Shaders()==null||ShaderGate.Off){say();return;}
+        _gateBuild=true;_sayUpdated=()=>{if(_project==p)say();};   // (_gateBuild: what this update brought is asked about first)
     }
     /// <summary>(0.6.0) the boot check's answer starts the update by itself: an update available for a release copy, not switched off</summary>
     public static bool ForcedUpdateAtBoot(string status,bool releaseCopy)=>status=="available"&&releaseCopy&&!Updater.Off&&(Environment.GetEnvironmentVariable("OPENSMASH_FORCED_UPDATE")??"").Trim()!="0";
@@ -235,7 +257,7 @@ public sealed partial class MainWindow
         if(await GameElsewhere()||_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning||_playPreflight||Surface.IsInstalling)return;   // (Maintenance.cs. Play or a set-up, begun in that moment, goes on)
         if(_project is {IsBuilt:true} built&&!await GameSourceReady(built))return;   // (the update builds the game, which reads its data from that file: asked for first)
         if(_closed||_updateBusy||Surface.OperationRunning||Surface.GameRunning||_playPreflight||Surface.IsInstalling)return;
-        BeginUpdateWork();Surface.SetOperationLabel("Updating OpenSmash");Surface.OperationRunning=true;Surface.SetUpdateResult("updating","Updating OpenSmash...");
+        BeginUpdateWork();_sayUpdated=null;Surface.SetWorkStep("Updating OpenSmash");Surface.OperationRunning=true;Surface.SetUpdateResult("updating","Updating OpenSmash...");
         string failure="";bool restart=false,launcherReplaced=false;
         Exception? failureError=null;string stage="sources";   // (v0.5.5: the report's error and the step it stopped in)
         var p=RequireProject();
@@ -245,33 +267,39 @@ public sealed partial class MainWindow
         using(WorksAlone())   // (WindowsChrome.cs; right before the try: it is held for all of it)
         try
         {
-            if(_releaseCommit!=null&&await ReplaceLauncher(p)){successor=true;return;}
-            string before=await LocalSourceCommit(),fingerprint=UpdateState.LauncherFingerprint(p);
-            if(!Regex.IsMatch(before,@"^[0-9a-fA-F]{40}$"))throw new InvalidOperationException("This copy does not identify its source version.");
-            Command command=p.Platform==DesktopPlatform.Windows
-                ?new("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",p.Installer,"-UpdateOnly"],p.Root)
-                :new("/bin/bash",[p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux","install.sh"),"--update-only","--yes"],p.Root);
-            // (v0.5.7) the release the check found, as the Windows launcher hands it to its installer (s_updateCommit): the
-            // sources go to that commit whether this copy is behind or ahead of it
-            if(_releaseCommit!=null)command=command with {Environment=new Dictionary<string,string>{["OPENSMASH_UPDATE_COMMIT"]=_releaseCommit}};
-            if(p.Platform==DesktopPlatform.Windows)
-                await OldInstaller.Refresh(p,()=>Http.GetByteArrayAsync(GitHubBase("OPENSMASH_GITHUB_RAW","https://raw.githubusercontent.com")+"/"+(_releaseCommit??"main")+"/tools/install_opensmash.ps1"));
-            if(_releaseCommit!=null&&OldInstaller.SourcesFirst(p,_releaseCommit) is {} first)await RunUpdateStep(first,"sources_first.log");   // (Linux)
-            await RunUpdateStep(command,"source_update.log");
-            ProjectLayout.Normalize(p.Root);
-            string after=await LocalSourceCommit();
-            if(!before.Equals(after,StringComparison.OrdinalIgnoreCase))UpdateState.Mark(UpdateState.GameMarker(p),after);
-            // (v0.5.0: off Windows the update step itself puts the new launcher in place - tools/launcher_fetch.py, built
-            // with the SDK or the newest release's - so it is not built a second time; it is used from the next start)
-            if(p.Platform==DesktopPlatform.Windows&&_releaseCommit==null&&fingerprint!=UpdateState.LauncherFingerprint(p)&&CanBuildSharedLauncher()&&await DotnetSdkAvailable())UpdateState.Mark(UpdateState.LauncherMarker(p),after);
-            launcherReplaced=LauncherStamp()!=launcherBefore;   // (Windows: only when this program is the folder's OpenSmash.exe)
-            Surface.SetOperationLabel("Updating Python packages");stage="python packages";
-            if(p.Platform==DesktopPlatform.Windows)await EnsureToolsPython(force:true);
-            else await RunUpdateStep(Commands.PythonSetup(p),"python_setup.log");
+            if(_updateHere)await EnsureToolsPython();   // (nothing is asked of GitHub: as Play finishes it)
+            else
+            {
+                if(_releaseCommit!=null&&await ReplaceLauncher(p)){successor=true;return;}
+                string before=await LocalSourceCommit(),fingerprint=UpdateState.LauncherFingerprint(p);
+                if(!Regex.IsMatch(before,@"^[0-9a-fA-F]{40}$"))throw new InvalidOperationException("This copy does not identify its source version.");
+                Command command=p.Platform==DesktopPlatform.Windows
+                    ?new("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",p.Installer,"-UpdateOnly"],p.Root)
+                    :new("/bin/bash",[p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux","install.sh"),"--update-only","--yes"],p.Root);
+                // (v0.5.7) the release the check found, as the Windows launcher hands it to its installer (s_updateCommit): the
+                // sources go to that commit whether this copy is behind or ahead of it
+                if(_releaseCommit!=null)command=command with {Environment=new Dictionary<string,string>{["OPENSMASH_UPDATE_COMMIT"]=_releaseCommit}};
+                if(p.Platform==DesktopPlatform.Windows)
+                    await OldInstaller.Refresh(p,()=>Http.GetByteArrayAsync(GitHubBase("OPENSMASH_GITHUB_RAW","https://raw.githubusercontent.com")+"/"+(_releaseCommit??"main")+"/tools/install_opensmash.ps1"));
+                if(_releaseCommit!=null&&OldInstaller.SourcesFirst(p,_releaseCommit) is {} first)await RunUpdateStep(first,"sources_first.log");   // (Linux)
+                await RunUpdateStep(command,"source_update.log");
+                ProjectLayout.Normalize(p.Root);
+                string after=await LocalSourceCommit();
+                // (Linux, macOS: a step that GitHub refuses says so in its log, ends well and leaves the files as they were. "OpenSmash updated" came after it)
+                if(_releaseCommit!=null&&after.Equals(before,StringComparison.OrdinalIgnoreCase)&&!after.Equals(_releaseCommit,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("GitHub did not answer. Try again in a few minutes.");
+                if(!before.Equals(after,StringComparison.OrdinalIgnoreCase))UpdateState.Mark(UpdateState.GameMarker(p),after);
+                // (v0.5.0: off Windows the update step itself puts the new launcher in place - tools/launcher_fetch.py, built
+                // with the SDK or the newest release's - so it is not built a second time; it is used from the next start)
+                if(p.Platform==DesktopPlatform.Windows&&_releaseCommit==null&&fingerprint!=UpdateState.LauncherFingerprint(p)&&CanBuildSharedLauncher()&&await DotnetSdkAvailable())UpdateState.Mark(UpdateState.LauncherMarker(p),after);
+                launcherReplaced=LauncherStamp()!=launcherBefore;   // (Windows: only when this program is the folder's OpenSmash.exe)
+                Surface.SetWorkStep("Updating Python packages");stage="python packages";
+                if(p.Platform==DesktopPlatform.Windows)await EnsureToolsPython(force:true);
+                else await RunUpdateStep(Commands.PythonSetup(p),"python_setup.log");
+            }
             stage="rebuild";await RebuildUpdatedGame();stage="online files";
             await EnsureOnlineFiles();   // #394: OnlineFiles.cs
             restart=File.Exists(UpdateState.LauncherMarker(p))&&await DotnetSdkAvailable();
-            if(!restart&&_releaseCommit==null&&InstallsLauncher(p)&&!Updater.DevCopy(p.Root))successor=await TakeMainLauncher(p);
+            if(!restart&&!_updateHere&&_releaseCommit==null&&InstallsLauncher(p)&&!Updater.DevCopy(p.Root))successor=await TakeMainLauncher(p);
         }
         catch(Exception error){failure=error.Message;failureError=error;}
         finally{_updateBusy=false;Surface.OperationRunning=false;Surface.InvalidateVisual();if(successor)Close();}
@@ -288,9 +316,9 @@ public sealed partial class MainWindow
         if(restart){try{ScheduleLauncherBuildAndRestart();return;}catch(Exception error){Surface.Alert("The launcher was not updated",error.Message);return;}}
         await CheckUpdates();
         if(!_closed&&_missedLauncher is {} missing)Surface.Alert("The launcher was not updated",LauncherOlder(missing));
-        else if(!_closed&&_launcherAway is {} outside)SayWithPage("OpenSmash updated",OpenSmash.Launcher.UiLocale.Text("Your game files, settings and save were kept.")+"\n\n"+LauncherElsewhere(outside),LauncherPage(outside));
-        else if(!_closed)Surface.Alert("OpenSmash updated",launcherReplaced
+        else if(!_closed&&_launcherAway is {} outside)SayUpdated(p,()=>SayWithPage("OpenSmash updated",OpenSmash.Launcher.UiLocale.Text("Your game files, settings and save were kept.")+"\n\n"+LauncherElsewhere(outside),LauncherPage(outside)));
+        else if(!_closed)SayUpdated(p,()=>Surface.Alert("OpenSmash updated",launcherReplaced
             ?"Your game files, settings and save were kept. Close the launcher and open it again to use the new one."
-            :"Your game files, settings and save were kept.");
+            :"Your game files, settings and save were kept."));
     }
 }

@@ -46,6 +46,11 @@ public sealed partial class MainWindow
         bool busy=Surface.OperationRunning||Surface.ModsRunning||Surface.GameRunning,over=_gateBusy&&!busy;
         if(!(_gateLooks&&Surface.OperationRunning&&!Surface.ModsRunning&&!Surface.GameRunning))_gateBusy=busy;   // (one that only looks at the mods ends nothing to ask about)
         if(Surface.OperationRunning&&!_gateLooks||Surface.ModsRunning)_gateBuild=true;
+        if(_sayUpdated is { } updated)
+        {
+            if(Surface.GameRunning||gate.Anyway)_sayUpdated=null;   // (the player plays: it is known by then)
+            else if(gate.Now==ShaderGate.Phase.Ready&&!busy&&!_gateBuild&&!_gateAnew&&_gateAsk is not {IsCompleted:false}&&!Surface.HasPrompt){_sayUpdated=null;updated();}
+        }
         if(_gateAnew&&!busy&&_shaderCancel==null&&_gateAsk is not {IsCompleted:false}){_gateAnew=_gateBuild=false;gate.Built();_=AskShaders();return;}
         if(_hoursSaid&&gate.Now==ShaderGate.Phase.Preparing&&!busy&&IsVisible&&!Surface.HasPrompt){_hoursSaid=false;SayHours();}
         if(_gateBuild&&!busy&&_gateAsk is not {IsCompleted:false}){_gateBuild=false;gate.Built();_=AskShaders();return;}   // (an answer still on its way is from before the change)

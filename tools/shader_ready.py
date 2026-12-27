@@ -291,6 +291,9 @@ class Run:
         self.cache, self.now, self.lock = cache, now, threading.Lock()
         was = load(cache)
         same = was and was.get("key") == key_of(parts)
+        # (all of them were made once with this card and this driver, which keeps most: PIPELINE_S said 6 minutes in an update where they
+        # took one. The time left is said once this run's own pace is known)
+        self.warm = bool(was) and was["state"] == "ready" and was.get("cards") == pairs(parts)
         died = same and was["state"] == "running"
         self.resumed = bool(was and was["state"] == "running")   # (the last run ended without a word: what it was at counts for this one)
         self.steps = {"files": [0, 0], "pipelines": [0, 0], "direct3d11": [0, 0]}
@@ -396,7 +399,7 @@ class Run:
             t0, d0 = self.pace.get(step, (0, done))
             if done - d0 >= 20 and self.now() - t0 >= 3:
                 left += (total - done) * (self.now() - t0) / (done - d0)
-            elif step == "pipelines":
+            elif step == "pipelines" and not self.warm:
                 left += (total - done) * PIPELINE_S
             else:
                 known = False
