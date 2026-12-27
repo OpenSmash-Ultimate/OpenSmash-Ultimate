@@ -34,7 +34,6 @@ void gpu_submit(u32 channel, const u64 *entries, u32 count);
  * sync point of each reaches its fence when it has run. */
 int gpu_threaded(void);                                   /* is there one (SSBU_GPU_THREAD=0: no) */
 void gpu_queue_submit(u32 channel, const u64 *entries, u32 count, u32 syncpoint, u32 fence);
-int gpu_queue_was_cut(u64 mark);   /* (a load left out some of the first `mark` submissions) */
 u64 gpu_queue_mark(void);                                 /* submissions queued so far */
 u64 gpu_queue_done_count(void);                           /* submissions run so far (SSBU_GPU_THREAD=0: ~0) */
 i64 gpu_queue_done_qpc(u64 mark);                           /* QPC timestamp when submission `mark` finished (0 if not done / no thread) */

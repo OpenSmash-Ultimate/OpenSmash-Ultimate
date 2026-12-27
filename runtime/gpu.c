@@ -23,7 +23,7 @@ enum { CLASS_FIFO = 0xB06F, CLASS_3D = 0xB197, CLASS_COMPUTE = 0xB1C0, CLASS_DMA
 
 /* The 3D engine's macro unit (MME): small programs uploaded by the driver and called through
  * methods 0xE00+ - NVN issues its draws and much of its state through them. */
-typedef struct Mme { u32 code[0x2000]; u32 start[0x80]; u32 *params; u32 nparams, cap; u32 calling; u32 uploads; } Mme;
+typedef struct Mme { u32 code[0x2000]; u32 start[0x80]; u32 *params; u32 nparams, cap; u32 calling; } Mme;
 typedef struct Engine { u32 cls; u32 regs[0x1000]; u32 i2m_pos; Mme *mme; CbBinding cb[STAGES][18]; int indexed; } Engine;
 typedef struct Channel { Engine *sub[8]; u32 fifo[0x40]; } Channel;
 
@@ -450,8 +450,8 @@ static void engine_method(Channel *ch, Engine *e, u32 method, u32 arg) {
             }
         }
         switch (method) {
-        case 0x046: e->mme->uploads++; e->mme->code[e->regs[0x45]++ & 0x1FFF] = arg; break;              /* macro upload */
-        case 0x048: e->mme->uploads++; e->mme->start[e->regs[0x47]++ & 0x7F] = arg; break;              /* macro start address */
+        case 0x046: e->mme->code[e->regs[0x45]++ & 0x1FFF] = arg; break;              /* macro upload */
+        case 0x048: e->mme->start[e->regs[0x47]++ & 0x7F] = arg; break;              /* macro start address */
         case 0x6C3: {   /* SET_REPORT_SEMAPHORE_D: 0 release, 2 report (counter or timestamp) */
             u64 va = (u64)e->regs[0x6C0] << 32 | e->regs[0x6C1];
             u32 op = arg & 3;
@@ -568,67 +568,8 @@ static int try_cb_batch(Engine *e, u32 mode, u32 m, const u32 *args, u32 avail) 
     return 1;
 }
 
-/* (rollback, gpu_queue_cut) The submissions of a frame that a load throws away stop at their next command: that frame runs again,
- * and submits and draws all of it anew. The guest memory they wrote goes back with the load. What else a command changes is its
- * channel's registers: those go back to what they were before that frame's first submission.
- * From osu-dragoon by AlephZeroChill (runtime/gpu.c, GPL-3.0). */
-volatile int gpu_cut;
-static struct { Channel *ch; Channel was; Engine sub[8]; u32 uploads; u32 code[0x2000], start[0x80]; } *kept;
-static u32 nkept, kept_cap;
-void gpu_channels_keep(void) {
-    nkept = 0;
-    for (u32 i = 0; i < 256; i++) {
-        Channel *ch = &channels[i];
-        int used = 0;
-        for (u32 s = 0; s < 8; s++) used |= ch->sub[s] != NULL;
-        if (!used) continue;
-        if (nkept == kept_cap) {
-            void *more = realloc(kept, (kept_cap + 4) * sizeof *kept);
-            if (!more) rt_fatal("gpu: out of memory (the channels' registers)");
-            kept = more;
-            memset(kept + kept_cap, 0, 4 * sizeof *kept);
-            kept_cap += 4;
-        }
-        if (kept[nkept].ch != ch) { kept[nkept].ch = ch; kept[nkept].uploads = 0; }
-        kept[nkept].was = *ch;
-        for (u32 s = 0; s < 8; s++) {
-            const Engine *e = ch->sub[s];
-            if (!e) continue;
-            kept[nkept].sub[s] = *e;
-            if (e->mme && kept[nkept].uploads != e->mme->uploads) {   /* (one 3D engine a channel) */
-                kept[nkept].uploads = e->mme->uploads;
-                memcpy(kept[nkept].code, e->mme->code, sizeof e->mme->code);
-                memcpy(kept[nkept].start, e->mme->start, sizeof e->mme->start);
-            }
-        }
-        nkept++;
-    }
-}
-void gpu_channels_back(void) {
-    for (u32 i = 0; i < nkept; i++) {
-        Channel *ch = kept[i].ch;
-        memcpy(ch->fifo, kept[i].was.fifo, sizeof ch->fifo);
-        for (u32 s = 0; s < 8; s++) {
-            Engine *e = ch->sub[s];
-            if (!e) continue;
-            Mme *m = e->mme;
-            if (!kept[i].was.sub[s]) { memset(e, 0, sizeof *e); e->mme = m; continue; }   /* (first used since) */
-            *e = kept[i].sub[s];
-            e->mme = m;
-            if (!m) continue;
-            m->nparams = 0; m->calling = 0;
-            if (m->uploads != kept[i].uploads) {
-                m->uploads = kept[i].uploads;
-                memcpy(m->code, kept[i].code, sizeof m->code);
-                memcpy(m->start, kept[i].start, sizeof m->start);
-            }
-        }
-    }
-}
-
 static void run_list(Channel *ch, const u32 *w, u64 n) {
     for (u64 i = 0; i < n;) {
-        if (__builtin_expect(gpu_cut, 0)) return;
 #ifdef __linux__
         if (__builtin_expect(gpu_apart_ask, 0)) w = gpu_apart_stop(w, i, n);
 #endif

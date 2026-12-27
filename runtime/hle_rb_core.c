@@ -7303,7 +7303,6 @@ __attribute__((noinline)) void rb_job_kick(Cpu *c, GuestFn *orig) {
          * began the fight with the fighters at different points of their entrances (twopc2-5)) */
         if (clock_on) rb_clock_frame(S.in_fight || (net_countdown && net_early_on()), rt_now_ns());
         savestates(c, frame);
-        if (S.in_fight && !S.idle && !ra_engaged) { void gpu_queue_round(void); gpu_queue_round(); }
         /* (after a load this runs in the save's frame: the statics, not the locals of then, are now's) */
         double out = now_ms();
         if (fp_fast && !fp_loaded) {

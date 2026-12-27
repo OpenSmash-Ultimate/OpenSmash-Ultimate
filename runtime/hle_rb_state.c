@@ -3071,8 +3071,6 @@ static void sm_end(void) {
     fprintf(stderr, "[rb] state map: off (the fight is over): %llu pages were hot at the end (%llu MB), %lld faults opened %lld pages, %lld opened for the system; "
             "%lld pages became steady, %lld steady again asked about; on in %.1f ms, off in %.1f ms\n", hot, hot >> 8, (long long)sm_faults, (long long)sm_opened, (long long)sm_sys_opened, sm_promoted, sm_demoted, sm_on_ms, sm_off_ms);
     if (SM_COOL > 0) fprintf(stderr, "[rb] state map: cooling after %d saves unwritten: %lld pages made cold again, %lld of them opened again at once (written meanwhile)\n", SM_COOL, sm_cooled_wr, sm_cool_back);
-    {   extern long long gpu_q_cuts, gpu_q_cut_jobs;   /* (gpu_queue_cut) */
-        if (gpu_q_cuts) fprintf(stderr, "[rb] GPU work of frames thrown away left out: %lld loads, %lld submissions\n", gpu_q_cuts, gpu_q_cut_jobs); }
 #ifdef SSBU_STORE_MARKS
     mk_report();
 #endif
@@ -4409,11 +4407,6 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     /* (the load goes ahead: the newest save's part the GPU thread still owes is waited for now - the load waits for that
      * work anyway, see below. Not in its hold: a save that kept the threads held comes straight here.) */
     if (gdef.on) { gdef_settle(); if (age >= ring_count) { refused++; release(); return; } }   /* (settling may drop the states) */
-#ifndef __linux__   /* (there the frame just drawn may go on apart: linux/gpu_apart.inc) */
-    {   static int cut = -1; int rb_vi_catchup(void); void gpu_queue_cut(void); extern volatile LONG rb_fast;
-        if (cut < 0) { const char *e = getenv("SSBU_RB_CUT"); cut = !(e && *e == '0'); }
-        if (cut && rb_vi_catchup() && rb_fast <= 0) gpu_queue_cut(); }   /* (the last frame's picture goes, and the frame runs again and is drawn) */
-#endif
 #ifdef SSBU_STORE_MARKS
     rb_look_end(); lk_undo = NULL;   /* (what the looks put into the newest state's record goes with this load) */
 #endif

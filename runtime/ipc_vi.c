@@ -223,17 +223,16 @@ static int vi_ready_skip(void) {
     int oldest = -1;
     for (int i = 0; i < SLOTS; i++)
         if (queue.slots[i].state == QUEUED && (oldest < 0 || queue.slots[i].queued_at < queue.slots[oldest].queued_at)) oldest = i;
-    u64 at = oldest >= 0 ? queue.slots[oldest].queued_at : 0, mark = oldest >= 0 ? queue.slots[oldest].gpu_mark : 0;
+    u64 at = oldest >= 0 ? queue.slots[oldest].queued_at : 0;
     queue_unlock();
     if (oldest < 0) return 0;
-    if (gpu_queue_was_cut(mark)) return 1;   /* (a load throws it away, half drawn: gpu_queue.c) */
     if (vi_slot_drawn(oldest)) return 0;
     LARGE_INTEGER f, q0, q; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&q0);
     for (;;) {
         if (vi_slot_drawn(oldest)) {
             QueryPerformanceCounter(&q);
             vi_ready_waited = q.QuadPart - q0.QuadPart;
-            return gpu_queue_was_cut(mark);
+            return 0;
         }
         if (rt_now_ns() - at > 50000000ull) {
             QueryPerformanceCounter(&q);
@@ -347,7 +346,7 @@ static void show_held(int hold) {   /* (hold: the buffer event is left to ll_rel
     double p0 = lat_tf ? lat_ms() : 0;
     extern volatile int gpu_lat_shown_known; extern volatile u32 gpu_lat_shown_tick;
     gpu_lat_shown_known = 0;
-    if (!gpu_queue_was_cut(shown_mark)) present_frame(shown, shown_size);   /* (else half drawn: the picture before stays) */
+    present_frame(shown, shown_size);
     test_fight_presented();
     { void perf_frame_shown(void); perf_frame_shown(); }   /* (debug_perf_session.c: the session's summary) */
     if (lat_tf) lat_line("S %.3f %.3f %llu %lld %u %u %d %d %d\n", p0, lat_ms(), (unsigned long long)queue.frames, test_fight_frame,
