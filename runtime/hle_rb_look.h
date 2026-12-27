@@ -3,7 +3,7 @@
  * Of the blocks marked in a frame about a quarter have changed; the rest was written with what was there. A save (or a load) compares
  * them all while the game's threads stand still, and copies each changed page's old bytes into the undo record. Both can be done
  * while the game waits for the display: LK threads of our own go through the marked pages, take back the marks of the blocks that are
- * the shadow's, and put the shadow's copy of each page that has others into the record that the next save will fill. Nothing is
+ * the shadow's, and put the shadow's copy of the blocks that are not into the record that the next save will fill. Nothing is
  * written to the shadow, so for a load the newest state stays what it is (it uses no record of the newest state, and empties it).
  *
  * The idea of a look during that wait is AlephZeroChill's, from osu-dragoon (runtime/hle_rb_marked.h, GPL-3.0: rb_early_pass, mk_lead). There the marks
@@ -57,7 +57,8 @@ static void lk_page(Chunk *c, u32 k, u64 a, LONG64 n[3]) {
     u8 *mark = RT_MARK_OF(ALIAS_BASE + (a << 12));
     const u8 *cur = c->base + ((u64)k << 12), *sh = c->copy + ((u64)k << 12);
     int differs = 0;
-    if (sm_bit(mk_stack, a)) { if (lk_shared(a)) return; differs = lk_differ(cur, sh, 0x1000); }   /* (its marks say nothing) */
+    u32 other = 0;   /* (the blocks that differ, known here) */
+    if (sm_bit(mk_stack, a)) { if (lk_shared(a)) return; differs = (other = mk_compare(cur, sh, 0xFFFF)) != 0; }   /* (its marks say nothing) */
     else {
         volatile u64 *m = (volatile u64 *)mark;
         if (!(m[0] | m[1]) || lk_shared(a)) return;
@@ -68,25 +69,23 @@ static void lk_page(Chunk *c, u32 k, u64 a, LONG64 n[3]) {
         for (u32 l = b; l; l &= l - 1) {
             u32 i = (u32)__builtin_ctz(l);
             if (rt_held[(u16)((a << 4) + i)]) { keep |= 1u << i; differs = 1; continue; }
-            if (lk_differ(cur + (i << RT_MARK_SHIFT), sh + (i << RT_MARK_SHIFT), RT_MARK_BLOCK)) { keep |= 1u << i; differs = 1; }
+            if (lk_differ(cur + (i << RT_MARK_SHIFT), sh + (i << RT_MARK_SHIFT), RT_MARK_BLOCK)) { keep |= 1u << i; other |= 1u << i; differs = 1; }
             else if (b >> i >> 1 & 1 ? 0 : i == 15 ? lk_head(c, k + 1, a + 1) : lk_differ(cur + ((i + 1) << RT_MARK_SHIFT), sh + ((i + 1) << RT_MARK_SHIFT), RT_MARK_REACH)) {
-                keep |= 1u << i; differs |= i < 15;
+                keep |= 1u << i; differs |= i < 15; other |= 2u << i & 0xFFFF;
             }
         }
         for (u32 l = keep; l; l &= l - 1) __atomic_store_n(&mark[__builtin_ctz(l)], 1, __ATOMIC_RELEASE);
         n[0] += __popcnt(b); n[1] += __popcnt(b & ~keep);
     }
-    if (!differs || (c->pushed[k >> 6] >> (k & 63) & 1)) return;
+    u32 part = undo_left(c, k) & (undo_parts() ? other : differs ? 0xFFFF : 0);
+    if (!part) return;
     AcquireSRWLockExclusive(&lk_lock);
     Undo *u = lk_undo;
     u8 *to = NULL;
-    if (u->n < u->cap || undo_more(u)) {   /* (else the save makes the entry, or finds that it can't) */
-        u->cur[u->n] = c->base + ((u64)k << 12); u->how[u->n] = U_CONTENT;
-        to = undo_page(u, u->n++);
-        c->pushed[k >> 6] |= 1ull << (k & 63);
-    }
+    u32 slot = undo_new(u, c->base + ((u64)k << 12), U_CONTENT, part);
+    if (slot != NO_SLOT) { to = undo_page(u, slot); undo_note(c, k, part); }   /* (else the save makes the entry, or finds that it can't) */
     ReleaseSRWLockExclusive(&lk_lock);
-    if (to) { memcpy(to, sh, 0x1000); n[2]++; }
+    if (to) { blocks_pack(to, sh, part, 0); n[2]++; }
 }
 static void lk_run(void) {
     u64 t = rt_now_ns();
