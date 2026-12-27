@@ -2479,13 +2479,16 @@ static void mk_after_load(void) {   /* (a load writes memory itself: the watch f
         if (chunk_map[chunk_ids[i]]->kind == K_ALIAS) { if (!lo) lo = (u64)chunk_ids[i] << CH_SHIFT; hi = ((u64)chunk_ids[i] + 1) << CH_SHIFT; }
     if (lo) mk_seen = watch_rb_take(lo, hi);
 }
-static void mk_report(void) {
+static void mk_say(void) {   /* (since the fight's start; every 500 saves, 100 with the check, and at its end) */
     if (!mk_saves) return;
     double n = (double)mk_saves;
     fprintf(stderr, "[rb] store marks: %lld saves; a save: %.0f pages with marks, %.0f blocks looked at, %.0f changed\n", mk_saves, (double)mk_pages / n, (double)mk_blocks / n, (double)mk_changed / n);
     if (rt_fiber_no_stack) fprintf(stderr, "[rb] store marks: %ld fibers' stacks not found: their pages go by the marks, which stores to a stack do not set\n", rt_fiber_no_stack);
     if (mk_chk_saves) fprintf(stderr, "[rb] marks check: %lld saves, %lld written pages seen by the write watch (%lld of them fiber stacks), %lld without a mark; %lld pages not the shadow's\n",
                               mk_chk_saves, mk_chk_written, mk_chk_stack, mk_chk_unmarked, mk_chk_bad);
+}
+static void mk_report(void) {
+    mk_say();
     mk_saves = mk_pages = mk_blocks = mk_changed = mk_chk_saves = mk_chk_written = mk_chk_stack = mk_chk_unmarked = mk_chk_bad = 0;
     mk_seen = 0;
 }
@@ -2798,7 +2801,7 @@ static void sync(int to_shadow) {
     if (sm_on && to_shadow && rb_map_census_want(fight_saves)) census_pages();
     mstat.tx[5] = now_ms() - t;
 #ifdef SSBU_STORE_MARKS
-    if (mk_on && to_shadow) { mk_saves++; if (mk_check) mk_verify(); }
+    if (mk_on && to_shadow) { mk_saves++; if (mk_check) mk_verify(); if (!(mk_saves % (mk_check ? 100 : 500))) mk_say(); }
 #endif
     if (sm_on && to_shadow && !mk_on) { if (sm_cmp > 0) sm_cool(); else sm_streaks(clock); }
     mstat.t[7] = now_ms() - t;
