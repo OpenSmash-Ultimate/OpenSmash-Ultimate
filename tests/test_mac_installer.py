@@ -1038,7 +1038,7 @@ class BootstrapTests(unittest.TestCase):
         """OPENSMASH_FIND_PYTHON=1 (the launcher's check of the game files): the Python it would use, and no set-up."""
         old, new = self.bin / 'old', self.bin / 'new'
         self.fake_python(old / 'python3', usable=False)        # (Apple's 3.9 in this one's place)
-        py = self.fake_python(new / 'python3.12')
+        py = self.fake_python(new / 'python3')
         write(self.bin / 'uname', '#!/bin/bash\necho arm64\n', 0o755)
         for n, script in enumerate((INSTALL, ROOT / 'OpenSmash.Avalonia/Layout/mac/install.sh')):
             root = self.top / f'Open Smash {n}'
