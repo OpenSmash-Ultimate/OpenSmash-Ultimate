@@ -16,6 +16,7 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 typedef unsigned short u16;
@@ -167,7 +168,50 @@ static void xml_escape(const char *src, char *dst, size_t cap) {
     dst[o] = 0;
 }
 
-/* Find the router's WAN connection service: 1 found. */
+static long long now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000ll + t.tv_nsec / 1000000;
+}
+
+/* The WAN connection service of one device, by its description at host:port/path (host: the device's own address): 1 found. */
+static int wan_service(const char *host, u16 port, const char *at_path, struct in_addr device) {
+    char path[512], request[1024];
+    snprintf(request, sizeof request, "GET %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\n\r\n", at_path, host, port);
+    static char desc[65536];
+    if (http(host, port, request, desc, sizeof desc) != 200) return 0;
+    static const char *const services[] = {"urn:schemas-upnp-org:service:WANIPConnection:2", "urn:schemas-upnp-org:service:WANIPConnection:1",
+                                           "urn:schemas-upnp-org:service:WANPPPConnection:1"};
+    for (unsigned i = 0; i < 3; i++) {
+        const char *at = strstr(desc, services[i]);
+        char url[512];
+        if (!at || !element(at, "controlURL", url, sizeof url)) continue;
+        snprintf(service, sizeof service, "%s", services[i]);
+        snprintf(control_host, sizeof control_host, "%s", host);
+        control_port = port;
+        if (!strncasecmp(url, "http://", 7)) {
+            struct in_addr ctrl_addr = {0};
+            if (!parse_url(url, control_host, sizeof control_host, &control_port, control_path, sizeof control_path)) return 0;
+            return is_lan_ipv4(control_host, &ctrl_addr) && ctrl_addr.s_addr == device.s_addr;
+        }
+        char base[512];   /* relative to URLBase, else to where the description came from */
+        if (element(desc, "URLBase", base, sizeof base)) {
+            char bhost[128]; u16 bport = 0; struct in_addr baddr = {0};
+            if (parse_url(base, bhost, sizeof bhost, &bport, path, sizeof path) &&
+                is_lan_ipv4(bhost, &baddr) && baddr.s_addr == device.s_addr) {
+                snprintf(control_host, sizeof control_host, "%s", bhost);
+                control_port = bport;
+            }
+        }
+        snprintf(control_path, sizeof control_path, "%s%s", url[0] == '/' ? "" : "/", url);
+        return 1;
+    }
+    return 0;
+}
+
+/* Find the router's WAN connection service: 1 found. Others on the network answer too: one that names an address other
+ * than its own, or one with no WAN service. The next answer is looked at then, until the time to answer is over (what came
+ * while a description was read still counts). A router answers once for each thing asked: its description is read once. */
 static int discover(void) {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     if (s < 0) return 0;
@@ -184,59 +228,41 @@ static int discover(void) {
         snprintf(m, sizeof m, "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nST: %s\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n\r\n", targets[i]);
         if (sendto(s, m, strlen(m), 0, (struct sockaddr *)&to, sizeof to) < 0) REFUSED("239.255.255.250");
     }
-    char location[512] = "";
-    struct in_addr responder = {0};
-    for (int tries = 0; tries < 8 && !location[0]; tries++) {
-        char buf[2048];
+    static char seen[8][512];
+    long long end = now_ms() + 2500;
+    int n_seen = 0, found = 0;
+    for (int answers = 0; answers < 64 && n_seen < 8 && !found; answers++) {
+        long long left = end - now_ms();
+        struct pollfd p = {s, POLLIN, 0};
+        int ready = poll(&p, 1, left > 0 ? (int)left : 0);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) break;
+        char buf[2048], location[512], host[128], path[512];
         struct sockaddr_in from = {0};
         socklen_t from_len = sizeof from;
         ssize_t n = recvfrom(s, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &from_len);
-        if (n <= 0) break;
+        if (n <= 0) continue;
         buf[n] = 0;
         const char *l = strcasestr(buf, "\nLOCATION:");
         if (!l) continue;
         l += 10;
         while (*l == ' ') l++;
         size_t len = strcspn(l, "\r\n");
-        if (len < sizeof location) { memcpy(location, l, len); location[len] = 0; responder = from.sin_addr; }
+        if (len >= sizeof location) continue;
+        memcpy(location, l, len);
+        location[len] = 0;
+        u16 port;
+        struct in_addr named = {0};
+        if (!parse_url(location, host, sizeof host, &port, path, sizeof path)) continue;
+        if (!is_lan_ipv4(host, &named) || named.s_addr != from.sin_addr.s_addr) continue;
+        int again = 0;
+        for (int i = 0; i < n_seen; i++) again |= !strcmp(seen[i], location);
+        if (again) continue;
+        memcpy(seen[n_seen++], location, len + 1);
+        found = wan_service(host, port, path, named);
     }
     close(s);
-    if (!location[0]) return 0;
-    char host[128], path[512], request[1024];
-    u16 port;
-    struct in_addr loc_addr = {0};
-    if (!parse_url(location, host, sizeof host, &port, path, sizeof path)) return 0;
-    if (!is_lan_ipv4(host, &loc_addr) || loc_addr.s_addr != responder.s_addr) return 0;
-    snprintf(request, sizeof request, "GET %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\n\r\n", path, host, port);
-    static char desc[65536];
-    if (http(host, port, request, desc, sizeof desc) != 200) return 0;
-    static const char *const services[] = {"urn:schemas-upnp-org:service:WANIPConnection:2", "urn:schemas-upnp-org:service:WANIPConnection:1",
-                                           "urn:schemas-upnp-org:service:WANPPPConnection:1"};
-    for (unsigned i = 0; i < 3; i++) {
-        const char *at = strstr(desc, services[i]);
-        char url[512];
-        if (!at || !element(at, "controlURL", url, sizeof url)) continue;
-        snprintf(service, sizeof service, "%s", services[i]);
-        snprintf(control_host, sizeof control_host, "%s", host);
-        control_port = port;
-        if (!strncasecmp(url, "http://", 7)) {
-            struct in_addr ctrl_addr = {0};
-            if (!parse_url(url, control_host, sizeof control_host, &control_port, control_path, sizeof control_path)) return 0;
-            return is_lan_ipv4(control_host, &ctrl_addr) && ctrl_addr.s_addr == responder.s_addr;
-        }
-        char base[512];   /* relative to URLBase, else to where the description came from */
-        if (element(desc, "URLBase", base, sizeof base)) {
-            char bhost[128]; u16 bport = 0; struct in_addr baddr = {0};
-            if (parse_url(base, bhost, sizeof bhost, &bport, path, sizeof path) &&
-                is_lan_ipv4(bhost, &baddr) && baddr.s_addr == responder.s_addr) {
-                snprintf(control_host, sizeof control_host, "%s", bhost);
-                control_port = bport;
-            }
-        }
-        snprintf(control_path, sizeof control_path, "%s%s", url[0] == '/' ? "" : "/", url);
-        return 1;
-    }
-    return 0;
+    return found;
 }
 
 static void delete_mapping(u16 port) {
