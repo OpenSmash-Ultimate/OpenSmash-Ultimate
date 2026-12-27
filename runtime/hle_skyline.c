@@ -102,6 +102,7 @@ u64 rt_moved_in_13_0_5(u64 at) {
 
 /* ---- (0.5.5) plugins built for game 13.0.4: said, and named so in crash reports (plugin_version.h) ---- */
 #include "crash_blame.h"
+#include "arc_settings.h"
 #include "plugin_version.h"
 static PluginVersions plugin_versions;
 static SRWLOCK plugin_versions_lock = SRWLOCK_INIT;
@@ -1979,6 +1980,11 @@ void skyline_load_plugins(Cpu *c) {
     /* (plugins find Smashline with nn::ro::LookupSymbol: the native one, from now on) */
     rt_wrap_symbol("_ZN2nn2ro12LookupSymbolEPmPKc", lookup_symbol);
     fs_mount_sd();
+    {   /* (a damaged setting would stop ARCropolis, and so the game, at every start: arc_settings.h) */
+        char config[1200];
+        snprintf(config, sizeof config, "%s/../skyline/sd/ultimate/arcropolis/config", rt_data_dir);
+        arc_settings_check(config);
+    }
     void rtld_init(void);   /* (hle_rtld.c: nn::ro's module lists, LoadModuleInternal) */
     rtld_init();
     plugin_shims();
