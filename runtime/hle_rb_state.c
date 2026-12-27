@@ -3437,7 +3437,9 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
 #endif
         double tw = now_ms();
 #ifdef __linux__
-        int apart = ld_marks && gpu_apart_hold(gmark);   /* (the frame just drawn goes on apart, with copies of its own: linux/gpu_apart.inc) */
+        /* (the frame just drawn goes on apart, with copies of its own: linux/gpu_apart.inc. The newest state too, which has no undo
+         * records: what was queued before its save has run by now, gdef_settle) */
+        int apart = (ld_marks || (!age && sm_on)) && gpu_apart_hold(gmark);
         if (apart && gpu_rb_written_count() - glog > 16000) { gpu_apart_go(0); apart = 0; }   /* (more written than its log is sure to hold) */
         if (!apart)
 #endif
