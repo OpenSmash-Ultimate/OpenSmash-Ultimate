@@ -157,7 +157,7 @@ namespace OpenSmash.Launcher
 
         static string HeaderPageOf(string view) => view switch
         {
-            "play" or "home" => "nav:play", "competitive" => "nav:competitive", "news" => "nav:news",
+            "play" or "home" => "nav:play", "competitive" => "nav:competitive", "news" => "nav:news", "friends" or "friends_blocked" => "nav:friends",
             "settings" or "yuzu" or "remap" => "nav:settings", _ => "nav:mods",
         };
 
@@ -166,7 +166,7 @@ namespace OpenSmash.Launcher
         {
             if (key != Keys.PageUp && key != Keys.PageDown) return false;
             if (_view == "yuzu" || _view == "remap" || _view == "mods_browser") return false;   // (pages with their own fields)
-            var pages = HeaderPages;
+            var pages = HeaderPagesNow;
             int i = Array.FindIndex(pages, p => p.Id == HeaderPageOf(_view));
             int next = i < 0 ? (key == Keys.PageDown ? 0 : pages.Length - 1) : Math.Clamp(i + (key == Keys.PageDown ? 1 : -1), 0, pages.Length - 1);
             if (next != i) ActivateNavHit(pages[next].Id);
@@ -184,6 +184,7 @@ namespace OpenSmash.Launcher
                 case "nav:settings": GoView("settings"); return true;
                 case "nav:competitive": GoView("competitive"); return true;
                 case "nav:news": GoView("news"); return true;
+                case "nav:friends": GoView("friends"); return true;   // (LauncherForm.Friends.cs)
                 case "nav:yuzu": OpenYuzuRoom(); return true;
                 case "nav:back": GoBack(); return true;
                 case "min": WindowState = FormWindowState.Minimized; return true;
@@ -556,6 +557,7 @@ namespace OpenSmash.Launcher
                 case "play": PaintPlayPage(g, W, H); break;
                 case "remap": PaintRemap(g, W, H); break;
                 case "news": PaintNews(g, W, H); break;   // (LauncherForm.Notices.cs)
+                case "friends" or "friends_blocked": PaintFriends(g, W, H); break;   // (LauncherForm.Friends.cs)
                 case "presets": PaintPresetEditor(g, W, H); break;   // (LauncherForm.PresetEditor.cs)
                 default: PaintPlayPage(g, W, H); break;
             }
@@ -564,8 +566,9 @@ namespace OpenSmash.Launcher
             PaintDiscordCard(g, W, H);
             if (_loadOn && _view is not ("mods" or "play" or "presets")) PaintLoad(g, W, H);   // (PLAY: in the status strip, under the cards)
             PaintStatus(g, W, H);
-            if (_view is "play" or "competitive" or "setup_modding") NavFocusables(W, H);
-            if (_keys && _view is "competitive" or "setup_modding" && _playFocusables.FirstOrDefault(f => f.Id == _playFocus) is { Id: not null } kf)
+            PaintFriendsAsk(g, W, H);
+            if (_view is "play" or "competitive" or "setup_modding" or "friends" or "friends_blocked") NavFocusables(W, H);
+            if (_keys && _view is "competitive" or "setup_modding" or "friends" or "friends_blocked" && _playFocusables.FirstOrDefault(f => f.Id == _playFocus) is { Id: not null } kf)
             {   // (the arrows' control on these pages: a red outline, the hover look alone is too faint)
                 float o = 3 * _s;
                 using var pen = new Pen(A(Theme.Accent), Math.Max(1.5f, 2 * _s));
@@ -635,7 +638,7 @@ namespace OpenSmash.Launcher
             string active = HeaderPageOf(_view);
             float lx = nx - 38 * s;
             // (right to left: SETTINGS, PROFILE - LauncherForm.Competitive.cs - MODS, NEWS - LauncherForm.Notices.cs - PLAY)
-            foreach (var (id, label) in HeaderPages.Reverse())
+            foreach (var (id, label) in HeaderPagesNow.Reverse())
             {
                 float tw = Theme.TextWidth(g, label, cf, csp), bw = tw + 24 * s;
                 lx -= bw;
@@ -648,7 +651,7 @@ namespace OpenSmash.Launcher
                     using var b = new SolidBrush(A(Theme.Accent));
                     g.FillPolygon(b, new[] { new PointF(lx + 12 * s + k, uy), new PointF(lx + 12 * s + uw + k, uy), new PointF(lx + 12 * s + uw, uy + 2 * s), new PointF(lx + 12 * s, uy + 2 * s) });
                 }
-                if (id == "nav:news" && NewsUnseen)   // (a post not read yet)
+                if (id == "nav:news" && NewsUnseen || id == "nav:friends" && FriendsWaiting)   // (a post not read yet; a request)
                 {
                     float d = 7 * s, pulse = 0.6f + 0.4f * (float)Math.Abs(Math.Sin(Now * 3));
                     using var b = new SolidBrush(A(Color.FromArgb((int)(255 * pulse), Theme.Accent)));
@@ -745,7 +748,7 @@ namespace OpenSmash.Launcher
                 "play" => _presetsOpen ? "\u2191 \u2193  PRESET     ENTER  CHOOSE     ESC  CLOSE" : "ARROWS  MOVE     ENTER  CONFIRM",
                 "presets" => "ARROWS  MOVE     ENTER  TICK / CHANGE     ESC  BACK",
                 "mods" => _padRemoveSel >= 0 && _padRemoveSel == _sel && Now - _padRemoveAt < 4 ? "PRESS X AGAIN TO DELETE THIS MOD     ANY OTHER BUTTON  KEEP IT" : _modBar >= 0 ? "\u2190 \u2192  BUTTONS     ENTER  CONFIRM     \u2191  BACK TO THE LIST     ESC  BACK" : "ARROWS  SELECT     ENTER  ON / OFF     DEL  REMOVE     ESC  BACK",
-                "competitive" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
+                "competitive" or "friends" or "friends_blocked" => "ARROWS  MOVE     ENTER  CONFIRM     ESC  BACK",
                 "settings" => "\u2190 \u2192  TABS     ENTER  CHANGE     ESC  BACK",
                 "yuzu" => "TAB  NEXT FIELD     ENTER  CONNECT     ESC  BACK",
                 "remap" => "SET  THEN PRESS THE PAD'S BUTTON     ESC  BACK",

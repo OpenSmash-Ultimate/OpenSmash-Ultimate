@@ -339,6 +339,7 @@ namespace OpenSmash.Launcher
                 // (an online_server.txt without a line: the official lobby, the default - OpenSmash.Core.OnlineSettings)
                 OpenSmash.Core.OnlineSettings.EnsureLine(GameFolder.ConfigFile(_repo, "online_server.txt"));
                 DiscordInit();   // (LauncherForm.Discord.cs: the account, refreshed if it expired)
+                FriendsInit();   // (LauncherForm.Friends.cs: SSBU_FRIENDS_URL not set, nothing)
                 CommunityInit();   // (LauncherForm.Community.cs: the home page's right column, and Rich Presence)
                 ArenaInit();   // (LauncherForm.Arena.cs: the Play page's RANKED card, Settings > SSBU Arena)
                 _ = NoticesInitAsync();   // (LauncherForm.Notices.cs: the news, and the NEWS page of the header)
@@ -2427,6 +2428,7 @@ namespace OpenSmash.Launcher
             if (_view == "settings" && name != "settings") CommitEdit();
             if (_yuzuPage != null && name != "yuzu") _yuzuPage.Visible = false;
             if (name != "remap") LeaveRemap();
+            FriendsEnter(name);   // (LauncherForm.Friends.cs)
             _view = name;
             KeyPreview = name == "yuzu";
             _sel = 0;
@@ -2842,6 +2844,7 @@ namespace OpenSmash.Launcher
             if (_view == "play") PlayKey(e);
             else if (_view is "competitive" or "setup_modding") ProfileKey(e);   // (MODS > PLUGINS too)   // (LauncherForm.PlayMenu.cs: PROFILE's controls by the arrows)
             else if (_view == "news") NewsKey(e);   // (LauncherForm.Notices.cs)
+            else if (_view is "friends" or "friends_blocked") FriendsKey(e);
             else if (_view == "presets") PresetEditorKey(e);   // (LauncherForm.PresetEditor.cs)
             else if (_view == "mods")
             {
@@ -2982,6 +2985,7 @@ namespace OpenSmash.Launcher
             if (ActivateNoticeHit(id)) return;   // (LauncherForm.Notices.cs)
             if (ActivateCommunityHit(id)) return;
             if (ActivateCompetitiveHit(id)) return;   // (LauncherForm.Competitive.cs)
+            if (ActivateFriendsHit(id)) return;   // (LauncherForm.Friends.cs)
             if (ActivateReportHit(id)) return;
             if (ActivateVerifyHit(id)) return;
             if (ActivateDiscordHit(id)) return;
