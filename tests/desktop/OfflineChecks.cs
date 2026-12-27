@@ -29,6 +29,7 @@ static class OfflineChecks
         public readonly ConcurrentDictionary<string, (string Body, string Mark)> Text = new();
         public readonly ConcurrentDictionary<string, byte[]> Files = new();
         public readonly ConcurrentDictionary<string, int> Codes = new();   // (an answer in Text that is a refusal)
+        public readonly ConcurrentDictionary<string, int> Once = new();   // (a refusal for the first who asks)
         readonly TcpListener _door = new(IPAddress.Loopback, 0);
         readonly CancellationTokenSource _stop = new();
         public int Port => ((IPEndPoint)_door.LocalEndpoint).Port;
@@ -59,7 +60,7 @@ static class OfflineChecks
                 else if (way == Way.Page) (kind, body) = ("text/html", "<html>Sign in to this network</html>"u8.ToArray());
                 else if (way == Way.Nonsense) body = """{"online":{"a":1},"players":[7,{"rank":"x","gsp":"y","fighter":[]}],"schema":"one","sha":5,"status":{},"0":null}"""u8.ToArray();
                 else if (Files.TryGetValue(plain, out var file)) (kind, body, tag) = ("image/png", file, "\"" + file.Length + "\"");
-                else if (Text.TryGetValue(plain, out var text)) (body, tag, code) = (Encoding.UTF8.GetBytes(text.Body), text.Mark, Codes.GetValueOrDefault(plain, 200));
+                else if (Text.TryGetValue(plain, out var text)) (body, tag, code) = (Encoding.UTF8.GetBytes(text.Body), text.Mark, Once.TryRemove(plain, out int refusal) ? refusal : Codes.GetValueOrDefault(plain, 200));
                 else code = 404;
                 if (tag != "" && tag == mark) (code, body) = (304, []);
                 await s.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {code} X\r\nContent-Type: {kind}\r\nContent-Length: {body.Length + (way == Way.Half ? 500 : 0)}\r\n{(tag == "" ? "" : "ETag: " + tag + "\r\n")}Connection: close\r\n\r\n"), _stop.Token);

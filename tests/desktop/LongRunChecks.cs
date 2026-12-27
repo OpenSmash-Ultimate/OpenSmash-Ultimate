@@ -413,6 +413,8 @@ while True:
             Start("their preparation failed while GitHub took too long", waits: .1, meanwhile: w => { Ticks(w, 20, () => Box(w) == Failure); Check(Box(w) == Failure, "opening: a GitHub that takes too long does not hold the shaders up (\"" + Box(w) + "\")"); },
                 then: (w, _) => { Check(Wait(Updated, 10), "opening: the message that the shaders could not be prepared is on screen: the update begins all the same"); Check(Box(w) != Failure, "opening: and the message is gone, for they are prepared again after it (\"" + Box(w) + "\")"); });
             Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", "0");
+            string pending = UpdateState.GameMarker(new Project(root, Project.CurrentPlatform)); string asked = Repo + "/compare/" + Mine + "..." + Newer; UpdateState.Mark(pending, Newer); net.Once[asked] = 503;
+            Start("an update was stopped halfway, and GitHub answers the second time only"); Check(!net.Once.ContainsKey(asked), "opening: and the first time it did not"); File.Delete(pending);
             Start("a message is on screen", first: w => w.Surface.Alert("Not installed", "A mod."));
             Start("a message comes while GitHub is asked", meanwhile: w => w.Surface.Alert("Not installed", "A mod."));
             Start("a question is open", first: w => w.Surface.Confirm("Remove?", "A mod.", () => { }), then: (w, _) =>
