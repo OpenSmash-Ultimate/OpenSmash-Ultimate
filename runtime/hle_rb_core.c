@@ -55,6 +55,7 @@ int rb_net_ping_view(NetPingView *v) { memset(v, 0, sizeof *v); return 0; }   /*
 int rb_sd_hold_now(void) { return 0; }        /* (hle_online_delay.c) */
 int rb_online_match_reported(void) { return 0; }   /* (hle_online_delay.c) */
 int rb_online_self_cut(void) { return 0; }    /* (hle_online_delay.c) */
+int rb_online_arena_decided(void) { return 0; }   /* (hle_online_delay.c) */
 int rb_mastery_take(MatchMastery *out, int me) { (void)me; memset(out, 0, sizeof *out); return 0; }   /* (hle_online_delay.c: no fight read here) */
 int rb_gn_fight_over(void) { return -1; }   /* (hle_online_delay.c, #686: no fight read here) */
 int rb_fight_counts(long long *frame, long long *rollbacks) { *frame = 0; *rollbacks = -1; return 0; }   /* (gpu_vk.c: a lost device's report) */
@@ -6358,9 +6359,21 @@ int rb_online_match_reported(void) {
     return r;
 }
 static void quit_watch_arm(void);   /* (the opponent-quit notice, below) */
+/* (hle_online_delay.c arena_scene_end) 1: rollback's match that just ended was a Battle Arena's of two and its fight
+ * decided it - the last stock or the time limit, both games there to the end. 0: any other match, and one that a player
+ * left, was lost from, or that this game was cut off from: those keep the end they have. */
+static int online_arena_decided;
+int rb_online_arena_decided(void) { return online_arena_decided; }
+static int arena_decided_now(void) {
+    int p = 1 - net_local;
+    if (online_lw || online_hdr[0] != ARENA_MELEE || net_n != 2 || net_local < 0 || net_local > 1) return 0;
+    if (net_self_cut || (net_gone_after[p] && net_gone_shown[p])) return 0;   /* (as quit_watch_arm) */
+    return MS.ready && MS.end != MASTERY_END_LEFT;
+}
 static void online_restore(void) {
     if (!online_match) return;
     quit_watch_arm();
+    online_arena_decided = arena_decided_now();   /* (before the match's report, which takes MS) */
     online_report_match();
     /* A Local Wireless room's match (#180): its results go on rollback's own set-up, every player local as in the fight.
      * With the room's set-up back (the other player a network player again) the results no longer matched the fight's
@@ -6420,7 +6433,7 @@ static void online_forget(const char *why) {
     if (net_local >= 0 || online_match) fprintf(stderr, "[rb] online: %s: this game's number and players forgotten\n", why);
     rbl_relay_online_end();
     InterlockedIncrement(&quit_gen);   /* (a watch of the opponent-quit notice under way ends: this game's results are over) */
-    online_match = 0; online_reported = 0; online_agreed_ms = 0; quit_room_end_ms = 0;
+    online_match = 0; online_reported = 0; online_arena_decided = 0; online_agreed_ms = 0; quit_room_end_ms = 0;
     net_local = -1; net_pending = 1; online_own_pad = -1;
     hs_agreed = 0; hs_seed = 0; hs_delay_ready = 0; net_delay = online_delay_set;
     memset(hs_agreed_by, 0, sizeof hs_agreed_by); memset(hs_peer_t, 0, sizeof hs_peer_t); memset(hs_peer_t_at, 0, sizeof hs_peer_t_at);

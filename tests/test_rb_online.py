@@ -14,6 +14,7 @@ numbers, the players the game's sockets talk to) is run for real by tests/test_r
   the game sends again on a stream (the NEX connection and Pia's session survive rollbacks);
 - a lost player or a desync writes the log's last [rb] lines to reports\\rollback_<time>.txt."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -157,6 +158,26 @@ class OnlineMatch(unittest.TestCase):
         self.assertIn('penalty_settle(c);', branch)
         self.assertIn('getenv("SSBU_RB_OVER_LATE")', branch)
         self.assertIn('played = 0; late_moved = 0;', step)
+
+    def test_arena_end_as_the_scene_asks_it(self):
+        # (a Battle Arena's match decided by rollback's fight: the scene's own end, main+0x16ce7c0(step, 1), over the
+        # "over" written before; Quickplay, rooms and a match somebody left keep theirs. SSBU_RB_ARENA_END=0)
+        step, core = src('hle_online_delay.c'), src('hle_rb_core.c')
+        f = step[step.index('static void arena_scene_end('):step.index('static int rb_sd_end_let(')]
+        self.assertIn('getenv("SSBU_RB_ARENA_END")', f)
+        order = [f.index(x) for x in ('if (ld8(0x71052C51B0ull) != 20) return;', '!rb_online_arena_decided()', 'st8(self + 0x63, 0);',
+                                      'keep_c = *c;', 'c->x[0] = self; c->x[1] = 1;', 'rt_call(c, SCENE_END);', '*c = keep_c;',
+                                      'if (ld8(self + 0x63) != 2', 'st8(self + 0x63, 1);', 'rb_online_match_reported();')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('#define SCENE_END 0x71016ce7c0ull', step)
+        self.assertEqual(len(re.findall(r'penalty_settle\(c\);\s+arena_scene_end\(c, self\);', step)), 2, 'both of its places')
+        self.assertEqual(step.count('arena_scene_end(c, self);'), 2)
+        d = core[core.index('static int arena_decided_now('):core.index('static void online_restore(void) {')]
+        for x in ('online_lw', 'online_hdr[0] != ARENA_MELEE', 'net_n != 2', 'net_self_cut', 'net_gone_shown[p]', 'MS.end != MASTERY_END_LEFT'):
+            self.assertIn(x, d)
+        r = core[core.index('static void online_restore(void) {'):]
+        self.assertLess(r.index('arena_decided_now()'), r.index('online_report_match();'), 'read before the report takes it')
+        self.assertIn('online_reported = 0; online_arena_decided = 0;', core)
 
     def test_time_out_end(self):
         # (a time-out said "time", not "left" with nobody named - a report the lobby refused. SSBU_MASTERY_TIME_END=0)
