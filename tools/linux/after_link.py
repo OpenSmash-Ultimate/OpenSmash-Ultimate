@@ -7,7 +7,9 @@ with 4 cores. build_linux.py starts them here (begin) when the shaders are prepa
 says at its end what they said (finish). Whatever reads the objects first waits for them too (objstore.py unpack, tidy).
 
 build-linux/after_link.log is their output, and locked while they run: a lock that is free with no END in the file is a run that was
-cut short. finish() then does the rest itself and says so. Nothing here fails a build, as when the build did it: each part says its
+cut short. finish() then stores the objects itself and says so, but records nothing of the sources: they may be an update's by then, and
+that record would say that the old program holds them (skyline.py changed_source: the update would never be built). Without it their dates
+decide, as in a build that has none. Nothing here fails a build, as when the build did it: each part says its
 own failure. SSBU_AFTER_LINK_BESIDE=0: done by the build, before the shaders."""
 import os
 import shutil
@@ -38,12 +40,13 @@ def beside(tree, env=os.environ):
         return False
 
 
-def work(tree, log=print):
-    """Both parts."""
+def work(tree, log=print, inputs=True):
+    """Both parts. inputs=False: not what each source file held, as the program may not have been built from these."""
     sys.path[:0] = [p for p in (HERE, os.path.dirname(HERE)) if p not in sys.path]
     import build_commit
     import objstore
-    build_commit.record_inputs(os.path.join(tree, "build-linux", "ssbu"), tree)
+    if inputs:
+        build_commit.record_inputs(os.path.join(tree, "build-linux", "ssbu"), tree)
     objstore.tidy(tree, log=log, wait=False)
 
 
@@ -66,7 +69,7 @@ def begin(tree):
 
 
 def finish(tree=ROOT, log=print, redo=True):
-    """Waits for them, says what they said, and does what a run cut short left (redo). True when there was one. Never raises."""
+    """Waits for them, says what they said, and stores the objects a run cut short left (redo). True when there was one. Never raises."""
     path = os.path.join(tree, LOG)
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -85,7 +88,7 @@ def finish(tree=ROOT, log=print, redo=True):
         log("(the last of the build, beside the shaders, stopped before its end" + (": done now)" if redo else ")"))
         if redo:
             try:
-                work(tree, log)
+                work(tree, log, inputs=False)
             except Exception as e:
                 log(f"(it could not be done: {e})")
     return True

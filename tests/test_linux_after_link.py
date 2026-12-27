@@ -38,8 +38,8 @@ class AfterLink(unittest.TestCase):
     def finish(self, **kw):
         return after_link.finish(str(self.tree), self.said.append, **kw)
 
-    def whole(self):
-        self.assertTrue((self.tree / "build-linux" / "build_inputs.json").exists())
+    def whole(self, inputs=True):
+        self.assertEqual((self.tree / "build-linux" / "build_inputs.json").exists(), inputs)
         self.assertEqual([p.name for p in (self.tree / "build-linux" / "rt").iterdir()], ["a.o.zst"])
         self.assertFalse(self.log.exists())
 
@@ -67,7 +67,17 @@ class AfterLink(unittest.TestCase):
         self.finish()
         self.assertEqual(self.said[0], "half a li")
         self.assertIn("stopped before its end: done now", self.said[1])
-        self.whole()
+        self.whole(inputs=False)
+
+    def test_an_update_after_one_cut_short_is_still_built(self):
+        """The PC went off beside the shaders, the sources were updated, and the shaders were prepared before the build."""
+        import skyline
+        exe, source = self.tree / "build-linux" / "ssbu", self.tree / "runtime" / "a.c"
+        os.utime(exe, (time.time() - 60,) * 2)
+        self.log.write_text("")
+        source.write_text("int a, b;\n")   # (the update's)
+        self.finish()
+        self.assertIn("a.c", skyline.changed_source(str(self.tree), str(exe)) or "nothing to build")
 
     def test_a_traceback_is_not_the_end(self):
         with mock.patch.object(after_link, "work", side_effect=RuntimeError("no disk")):
