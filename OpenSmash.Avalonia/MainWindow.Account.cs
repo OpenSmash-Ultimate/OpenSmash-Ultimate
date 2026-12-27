@@ -40,6 +40,7 @@ public sealed partial class MainWindow
         c.AccountMode = AccountMode;
         c.AccountPage = _account?.Service.AccountPage != null;
         c.Me = null; c.BoardId = null; c.Mastery = null; c.MasteryAsked = false;
+        Surface.FriendsInit(_account, root);   // (Visuals/FriendsArtwork.cs)
         if (AccountMode && _backgroundActions) _accountResume = AccountResume(root);
     }
 

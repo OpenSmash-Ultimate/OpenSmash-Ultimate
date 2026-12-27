@@ -195,13 +195,13 @@ public sealed partial class ClassicSurface
             if (playEnabled) AddHit("nav:play", ctaX, cy - chh / 2, cw, chh);
 
             // Section links with the red skewed underline
-            string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view is "settings" or "remap" or "rooms" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : "nav:mods";
+            string active = _view == "play" ? "" : _view == "home" ? "nav:home" : _view is "settings" or "remap" or "rooms" ? "nav:settings" : _view == "competitive" ? "nav:competitive" : FriendsPage ? "nav:friends" : "nav:mods";
             float lx = ctaX - 8 * s;
             // (right to left: SETTINGS, COMPETITIVE - SSBU Arena's ranked, CompetitiveArtwork.cs - MODS, HOME)
             var links = CompetitiveOn
                 ? new[] { ("nav:settings", "SETTINGS"), ("nav:competitive", "COMPETITIVE"), ("nav:mods", "MODS"), ("nav:home", "HOME") }
                 : new[] { ("nav:settings", "SETTINGS"), ("nav:mods", "MODS"), ("nav:home", "HOME") };
-            foreach (var (id, label) in links)
+            foreach (var (id, label) in FriendsLink(links))   // (FriendsArtwork.cs)
             {
                 float tw = ArtworkTheme.TextWidth(g, label, cf, csp), bw = tw + 24 * s;
                 lx -= bw;
@@ -215,6 +215,7 @@ public sealed partial class ClassicSurface
                     g.FillPolygon(b, new[] { new PointF(lx + 12 * s + k, uy), new PointF(lx + 12 * s + uw + k, uy), new PointF(lx + 12 * s + uw, uy + 2 * s), new PointF(lx + 12 * s, uy + 2 * s) });
                 }
                 AddHit(id, lx, cy - 18 * s, bw, 36 * s);
+                if (id == "nav:friends") PaintFriendsDot(g, lx + bw - 11 * s, cy - 13 * s);
             }
 
             PopFade(g, st);

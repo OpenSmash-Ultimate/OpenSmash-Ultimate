@@ -351,6 +351,7 @@ try
     CommunityChecks.Render(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     AccountChecks.Run(root,fixture);
     AccountChecks.Region(root);
+    FriendsChecks.Run(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     RoomsChecks.Run(root);
     SetupReportChecks.Run(root);   // (v0.5.5)
     Console.WriteLine("All desktop launcher checks passed.");
