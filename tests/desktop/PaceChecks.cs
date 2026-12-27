@@ -82,7 +82,7 @@ static class PaceChecks
             Since(60); double rest = Pace(); s.StartingGame = true; Since(60);
             Check(rest >= 2 && Pace() == 0, "at rest there is no frame of its own; the starting screen always moves"); s.StartingGame = false;
             // (a PC that cannot keep up: frames as late as they come there, judged as if the screen had asked for them)
-            object? Of(string name) => typeof(ClassicSurface).GetProperty(name, Any)!.GetValue(s); var at0 = typeof(ClassicSurface).GetField("_frameAt", Any)!; var judge = typeof(ClassicSurface).GetMethod("Judge", Any)!;
+            object? Of(string name) => typeof(ClassicSurface).GetProperty(name, Any)!.GetValue(s); var at0 = typeof(ClassicSurface).GetField("_frameAt", Any)!; var judge = typeof(ClassicSurface).GetMethod("Judge", Any, Type.EmptyTypes)!;
             void Come(int frames, double apart) { for (int i = 0; i < frames; i++) { at0.SetValue(s, (double)Of("Now")! - apart); judge.Invoke(s, null); } }
             void Fresh() { typeof(ClassicSurface).GetField("_frames", Any)!.SetValue(s, 0); typeof(ClassicSurface).GetField("_late", Any)!.SetValue(s, 0); }
             typeof(ClassicSurface).GetField("_shownAt", Any)!.SetValue(s, (double)Of("Now")! - 10); ClassicSurface.Motion = ""; Fresh();
