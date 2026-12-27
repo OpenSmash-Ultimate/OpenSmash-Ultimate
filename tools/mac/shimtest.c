@@ -1110,7 +1110,9 @@ static void test_fault(void) {
 /* ---- UPnP's requests: a copy of runtime/linux/upnp.c, its state set by hand --------------- */
 #define rt_upnp_add shimtest_upnp_add
 #define rt_upnp_remove shimtest_upnp_remove
+#define now_ms upnp_now_ms   /* (this file has its own) */
 #include "linux/upnp.c"
+#undef now_ms
 #undef rt_upnp_add
 #undef rt_upnp_remove
 
