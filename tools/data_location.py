@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Where the big folders live: dump\\ (the game's files, the shader cache) and build\\ (the compiled game).
+"""Where the big folders live: dump\\ (the game's files, the shader cache) and build\\ (the compiled game; on Linux that is
+build-linux, and build has what it is made from and the logs: all three are moved there).
 Together they take tens of GB; a player whose system drive is full puts them on another drive.
 
     python tools/data_location.py                 where each one is now
@@ -17,7 +18,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FOLDERS = ("dump", "build")
+FOLDERS = ("dump", "build", "build-linux") if sys.platform.startswith("linux") else ("dump", "build")
 
 
 def is_link(path):
@@ -65,7 +66,7 @@ def same(a, b):
 
 
 def move(root, dest, log=print):
-    """Move root's dump and build into dest (dest = root: back into the repository). Returns the moves made."""
+    """Move root's folders into dest (dest = root: back into the repository). Returns the moves made."""
     dest = os.path.abspath(dest)
     back = same(dest, root)
     plan = []

@@ -62,10 +62,12 @@ public sealed partial class ClassicSurface
     void PaintStorageSettings(Graphics g, int W, float x, float cw)
     {
         float s = _s, top = SettingsSide ? SideTop(W) : (W < TabsNarrow * s ? 184 : 172) * s, w = Math.Min(cw, 900 * s); x += (cw - w) / 2;
-        // (tools/data_location.py: "dump: D:\...", "build: ...")
+        // (tools/data_location.py: "dump: D:\...", "build: ..."; on Linux the compiled game is "build-linux: ...", and build is not told)
+        const string linux = "build-linux: "; bool own = _storageText.Contains(linux);
         var facts = new List<(string, string)>(); var rest = new List<string>();
         foreach (string line in _storageText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            if (line.StartsWith("dump: ")) facts.Add(("Game files", line[6..])); else if (line.StartsWith("build: ")) facts.Add(("Compiled game", line[7..])); else rest.Add(line);
+            if (line.StartsWith("dump: ")) facts.Add(("Game files", line[6..])); else if (line.StartsWith(linux)) facts.Add(("Compiled game", line[linux.Length..]));
+            else if (line.StartsWith("build: ")) { if (!own) facts.Add(("Compiled game", line[7..])); } else rest.Add(line);
         LookAtSaveRow(); if (_ownFile != "") facts.Add((OpenSmash.Core.GameSource.CopyTitle, _ownFile));   // (ClassicDetails.cs)
         string text = rest.Count > 0 ? OpenSmash.Launcher.UiLocale.Message(string.Join("\n", rest)) : _ownFile != "" ? "The game needs the update file. Do not delete or move it." : "You can move these folders to another drive.";
         var st = PushIn(g, 0);
