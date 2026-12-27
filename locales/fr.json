@@ -1384,6 +1384,8 @@
     "No game files in this folder": "Aucun fichier de jeu dans ce dossier",
     "The game itself is missing here": "Le jeu lui-même manque ici",
     "Checking your game files…": "Vérification des fichiers de jeu…",
+    "Your keys do not open these game files": "Vos clés n'ouvrent pas ces fichiers de jeu",
+    "Getting ready to check your game files…": "Préparation de la vérification des fichiers de jeu…",
     "Game and update {0} found, {1} DLC": "Jeu et mise à jour {0} trouvés, {1} DLC",
     "Game and update {0} found, no DLC": "Jeu et mise à jour {0} trouvés, aucun DLC",
     "Update {0} found, but the game itself is missing": "Mise à jour {0} trouvée, mais le jeu lui-même manque",

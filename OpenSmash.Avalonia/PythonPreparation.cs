@@ -26,11 +26,12 @@ public sealed partial class MainWindow
         using var stop=new CancellationTokenSource();
         if(ownsBusy||quiet)_pythonStop=stop;
         if(ownsBusy){Surface.SetOperationLabel("Setting up Python");Surface.OperationRunning=true;}
+        if(quiet)Surface.PreparingCheck=true;
         try
         {
             int code=await ProcessRunner.Run(new Command("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",script,"-PythonOnly"],p.Root),_=>{},stop.Token,logPath:p.PathIn("build","logs","python_setup.log"));
             if(code!=0)throw new InvalidOperationException("Python setup stopped. See build/logs/python_setup.log; try again when the connection is available.");
         }
-        finally{if(_pythonStop==stop)_pythonStop=null;if(ownsBusy){Surface.OperationRunning=false;Surface.InvalidateVisual();}}
+        finally{if(_pythonStop==stop)_pythonStop=null;if(quiet)Surface.PreparingCheck=false;if(ownsBusy){Surface.OperationRunning=false;Surface.InvalidateVisual();}}
     }
 }

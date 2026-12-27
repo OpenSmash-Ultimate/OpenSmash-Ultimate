@@ -1383,6 +1383,8 @@
     "No game files in this folder": "이 폴더에 게임 파일이 없습니다",
     "The game itself is missing here": "게임 본체가 없습니다",
     "Checking your game files…": "게임 파일을 확인하는 중…",
+    "Your keys do not open these game files": "가지고 있는 키로 이 게임 파일을 열 수 없습니다",
+    "Getting ready to check your game files…": "게임 파일 확인을 준비하는 중…",
     "Game and update {0} found, {1} DLC": "게임과 업데이트 {0} 확인, DLC {1}개",
     "Game and update {0} found, no DLC": "게임과 업데이트 {0} 확인, DLC 없음",
     "Update {0} found, but the game itself is missing": "업데이트 {0}은 있지만 게임 본체가 없습니다",

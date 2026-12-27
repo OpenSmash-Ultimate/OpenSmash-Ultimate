@@ -71,6 +71,9 @@ public sealed partial class ClassicSurface
     /// <summary>the game files are being read (MainWindow.CheckFiles)</summary>
     public bool CheckingFiles { get => _checkingFiles; set { _checkingFiles = value; if (IsInstaller && !_running) CheckFolders(); InvalidateVisual(); } }
     bool _checkingFiles;
+    /// <summary>...and what reads them is still being set up, the first time (PythonPreparation.cs; Linux and macOS: GameFileCheck.cs)</summary>
+    public bool PreparingCheck { get => _preparingCheck; set { _preparingCheck = value; if (IsInstaller && !_running) CheckFolders(); } }
+    bool _preparingCheck;
 
     string SetupPage => _view == "setup" ? "setup" + _setupTab : _view == "build" ? _logTab ? "log" : "build" : _bootstrapBusy ? "download" : "bootstrap";
     static int SetupPlace(string page) => Array.IndexOf(["bootstrap", "download", "setup0", "setup1", "build", "log"], page);

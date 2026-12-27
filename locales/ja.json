@@ -1383,6 +1383,8 @@
     "No game files in this folder": "このフォルダーにゲームファイルがありません",
     "The game itself is missing here": "ゲーム本体がありません",
     "Checking your game files…": "ゲームファイルを確認しています…",
+    "Your keys do not open these game files": "お使いのキーではこのゲームファイルを開けません",
+    "Getting ready to check your game files…": "ゲームファイルの確認を準備しています…",
     "Game and update {0} found, {1} DLC": "ゲーム本体と更新データ {0} を確認、DLC {1} 個",
     "Game and update {0} found, no DLC": "ゲーム本体と更新データ {0} を確認、DLC なし",
     "Update {0} found, but the game itself is missing": "更新データ {0} はありますが、ゲーム本体がありません",

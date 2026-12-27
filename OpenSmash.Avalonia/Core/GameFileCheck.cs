@@ -10,12 +10,12 @@ namespace OpenSmash.Core;
 /// the installer goes on with it.</summary>
 public static class GameFileCheck
 {
-    /// <summary>The answer, or null when the check itself did not run; <paramref name="log"/> then holds why.</summary>
-    public static async Task<JsonDocument?> Run(Project p, string game, string keys, StringBuilder log, CancellationToken cancellation)
+    /// <summary>The answer, or null when the check itself did not run; <paramref name="log"/> then holds why. <paramref name="preparing"/>: Python is being set up first, or that is over.</summary>
+    public static async Task<JsonDocument?> Run(Project p, string game, string keys, StringBuilder log, CancellationToken cancellation, Action<bool>? preparing = null)
     {
         try
         {
-            if (p.Platform != DesktopPlatform.Windows) await PreparePython(p, log, cancellation);   // (Windows: EnsureToolsPython)
+            if (p.Platform != DesktopPlatform.Windows) try { await PreparePython(p, log, cancellation, preparing); } finally { preparing?.Invoke(false); }   // (Windows: EnsureToolsPython)
             var output = new StringBuilder();
             await ProcessRunner.Run(new Command(p.Python, [p.PathIn("tools", "gamefiles.py"), game, "--keys", keys, "--json"], p.Root), line => output.AppendLine(line), cancellation);
             log.Append(output);
@@ -33,10 +33,11 @@ public static class GameFileCheck
         catch (JsonException) { return null; }
     }
 
-    static async Task PreparePython(Project p, StringBuilder log, CancellationToken cancellation)
+    static async Task PreparePython(Project p, StringBuilder log, CancellationToken cancellation, Action<bool>? preparing)
     {
         Task<int> Do(string program, params string[] arguments) => ProcessRunner.Run(new Command(program, arguments, p.Root), line => log.AppendLine(line), cancellation);
         if (await Do(p.Python, "-c", "import Cryptodome") == 0) { log.Clear(); return; }
+        preparing?.Invoke(true);
         string folder = p.PathIn("deps", "venv"), own = Path.Combine(folder, "bin", "python");
         if (!File.Exists(own))
         {

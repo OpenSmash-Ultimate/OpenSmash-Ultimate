@@ -269,19 +269,21 @@ static class SetupChecks
     // something it needs is missing.
     static void Known(Page p, string games, string keys, Action<string, string> need)
     {
-        const string Base = "\"the game (base): 1.0.0 - abc.nca in Game.nsp (encrypted, will be decrypted)\"", Dlc = "\"DLC: 11 add-on contents\""; static string Update(string v) => $"\"the game's update: {v} - def.nca in Update.nsp (a patch over the base)\"";
-        void Tell(bool ok, string problem, params string[] lines) { using var doc = System.Text.Json.JsonDocument.Parse($"{{\"program\":{(ok ? "{}" : "null")},\"problem\":\"{problem}\",\"summary\":[{string.Join(",", lines)}]}}"); p.S.KnowFiles(doc.RootElement); p.Step(); }
+        const string Nothing = "\"No game files (.nca, .nsp or .xci) found here.\"", Base = "\"the game (base): 1.0.0 - abc.nca in Game.nsp (encrypted, will be decrypted)\"", Dlc = "\"DLC: 11 add-on contents\""; static string Update(string v) => $"\"the game's update: {v} - def.nca in Update.nsp (a patch over the base)\"";
+        void Tell(bool ok, string problem, params string[] lines) { string contents = lines.Any(l => l.Contains("No game files")) ? "" : "{}", unread = lines.Any(l => l.Contains("could not be read") || l.Contains("title.keys")) ? "\"a.nca: synthetic\"" : ""; using var doc = System.Text.Json.JsonDocument.Parse($"{{\"contents\":[{contents}],\"unread\":[{unread}],\"program\":{(ok ? "{}" : "null")},\"problem\":\"{problem}\",\"summary\":[{string.Join(",", lines)}]}}"); p.S.KnowFiles(doc.RootElement); p.Step(); }
         string Says() => p.Get<string>("_gameStatus"); bool Off() => p.Get<Dictionary<string, string>>("_cant").ContainsKey("act:install");
         int asked = 0; p.S.FilesChosen = () => asked++;
         try
         {
             p.S.SetFolder("game", games); p.S.CheckFolders(); p.S.CheckFolders(); p.Step(); Check(asked == 1 && Says() == "Folder found" && !Off(), "setup: a chosen folder is looked into, once: " + asked);
-            p.S.CheckingFiles = true; p.Step(); Check(Says() == "Checking your game files\u2026" && !Off(), "setup: the page says so while it is, and the build can be asked for"); p.S.CheckingFiles = false;
+            p.S.CheckingFiles = true; p.Step(); Check(Says() == "Checking your game files\u2026" && !Off(), "setup: the page says so while it is, and the build can be asked for");
+            p.S.PreparingCheck = true; p.Step(); Check(Says() == "Getting ready to check your game files\u2026" && !Off(), "setup: and that it gets ready first, where Python is not there yet: " + Says()); p.S.PreparingCheck = false; Check(Says() == "Checking your game files\u2026", "setup: then that it checks"); p.S.CheckingFiles = false;
             Check(Says() == "Folder found" && !Off(), "setup: a check that could not run changes nothing");
             foreach (var (what, told, lines) in new[] {
                 ("the update alone", "Update 13.0.5 found, but the game itself is missing", new[] { Update("13.0.5") }), ("DLC alone", "The game itself is missing here", new[] { Dlc }),
                 ("an older update", "Update 13.0.4 found, but 13.0.5 is needed", new[] { Base, Update("13.0.4") }), ("no update", "Game found, but the update 13.0.5 is missing", new[] { Base, Dlc }),
-                ("another game", "The files here are of other games", new[] { "\"None of them is Super Smash Bros. Ultimate's.\"", "\"(1 other game here, ignored)\"" }), ("nothing it can read", "No game files in this folder", new[] { "\"No game files (.nca, .nsp or .xci) found here.\"" }) })
+                ("another game", "The files here are of other games", new[] { "\"None of them is Super Smash Bros. Ultimate's.\"", "\"(1 other game here, ignored)\"" }), ("keys that open none of them", "Your keys do not open these game files", new[] { Nothing, "\"(3 files could not be read: keys missing or too old?)\"" }), ("parts of the game alone, some without a title key", "The game itself is missing here", new[] { "\"(2 files under title keys that are not in title.keys, skipped)\"" }),
+                ("nothing it can read", "No game files in this folder", new[] { Nothing }) })
             {
                 p.S.SetFolder("game", games); Tell(false, "synthetic", lines);
                 Check(Says() == told && Off() && !p.S.HasPrompt && p.S.FolderOf("game") == games, $"setup: {what}: said on the page, without a box, and the build is off: {Says()}");
@@ -292,8 +294,11 @@ static class SetupChecks
             Tell(true, "", Base, Update("13.0.5"), Dlc); Check(Says() == "Game and update 13.0.5 found, 11 DLC" && !Off(), "setup: all there: " + Says());
             Tell(true, "", Base, Update("13.0.5")); Check(Says() == "Game and update 13.0.5 found, no DLC", "setup: DLC may be missing: " + Says());
             Tell(true, "", "\"the game (base): 13.0.5 - abc.nca in Game.xci (readable in place)\""); Check(Says() == "Game and update 13.0.5 found, no DLC", "setup: a game that has the update in it: " + Says());
+            Tell(false, "synthetic", Update("13.0.4")); Check(Off(), "setup: a bad answer"); p.S.ForgetFiles(); p.S.CheckFolders(); p.Step(); Check(!Off() && Says() == "Folder found", "setup: and a check after it that could not run leaves the build on: " + Says());
             // an emulator's folder that setup found by itself
-            Tell(false, "synthetic", Update("13.0.5")); Check(p.S.FolderOf("game") == games, "setup: a folder the player chose stays, with what is wrong");
+            p.S.SetFolder("game", games); p.Set("_gameFound", true); Tell(false, "synthetic", "\"(2 files under title keys that are not in title.keys, skipped)\""); Check(p.S.FolderOf("game") == "", "setup: one with parts of the game alone is not proposed: " + Says()); p.Get<HashSet<string>>("_noGameIn").Clear();
+            p.S.SetFolder("game", games); p.Set("_gameFound", true); Tell(false, "synthetic", Nothing, "\"(3 files could not be read: keys missing or too old?)\""); Check(p.S.FolderOf("game") == games && p.Get<HashSet<string>>("_noGameIn").Count == 0 && Off(), "setup: with keys that open nothing it stays, as nothing is known of it: " + Says()); p.S.SetFolder("game", games);
+                        Tell(false, "synthetic", Update("13.0.5")); Check(p.S.FolderOf("game") == games, "setup: a folder the player chose stays, with what is wrong");
             p.S.SetFolder("game", games); p.Set("_gameFound", true); Tell(false, "synthetic", Update("13.0.5"));
             Check(p.S.FolderOf("game") == "" && Says().StartsWith("Your emulator's folder does not have the game itself"), "setup: an emulator's folder without the game is not proposed: " + Says());
             p.S.SetFolder("game", games); p.Set("_gameFound", true); Tell(false, "synthetic", Base, Update("13.0.4")); Check(p.S.FolderOf("game") == games && Off(), "setup: one that has the game and an older update stays, and says so");

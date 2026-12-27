@@ -12,7 +12,7 @@ public sealed partial class ClassicSurface
     const string NeededUpdate = "13.0.5";
 
     /// <summary>what the check said of these two folders; of any others it says nothing</summary>
-    sealed record Verdict(string Game, string Keys, bool Ok, List<FoundFile> Found, string Problem, string Told);
+    sealed record Verdict(string Game, string Keys, bool Ok, List<FoundFile> Found, string Problem, string Told, bool Shut);
     Verdict? _verdict; (string Game, string Keys) _lookedAt;
     Verdict? VerdictHere => _verdict is { } v && v.Game == _gamePath && v.Keys == _keysPath ? v : null;
     /// <summary>a folder with game files and one with keys are there, and not looked into yet (the window looks: LookAtFiles)</summary>
@@ -24,25 +24,30 @@ public sealed partial class ClassicSurface
     public void KnowFiles(JsonElement result)
     {
         Judge(result);
-        if (_gameFound && VerdictHere is { Ok: false } v && !v.Found.Any(f => f is { Label: "Game", Ok: true })) { _noGameIn.Add(_gamePath); _gamePath = ""; _gameFound = false; }
+        if (_gameFound && VerdictHere is { Ok: false, Shut: false } v && !v.Found.Any(f => f is { Label: "Game", Ok: true })) { _noGameIn.Add(_gamePath); _gamePath = ""; _gameFound = false; }
         CheckFolders(); UpdateNativeControls();
     }
 
     /// <summary>the check found something missing in the folder that is chosen</summary>
     public bool FilesWrong => IsInstaller && VerdictHere is { Ok: false };
+    /// <summary>the check could not run this time: what an earlier one said may be over</summary>
+    public void ForgetFiles() => _verdict = null;
     public void SayFilesWrong() => SetupNeeds(true);
 
     void Judge(JsonElement result)
     {
         string problem = Str(result, "problem"); bool ok = result.TryGetProperty("program", out var program) && program.ValueKind == JsonValueKind.Object;
         var found = FoundFiles(Summary(result), ok);
+        int Many(string list) => result.TryGetProperty(list, out var all) && all.ValueKind == JsonValueKind.Array ? all.GetArrayLength() : 0;
+        bool shut = !ok && Many("contents") == 0 && Many("unread") > 0;   // (not one of the files there could be opened: the keys, and not the folder)
         FoundFile? Row(string label) => found.FirstOrDefault(f => f.Label == label);
         string update = Row("Update")?.Value ?? "", told = "These files can't be used yet"; if (update == "Included") update = NeededUpdate; bool numbered = update != "" && char.IsAsciiDigit(update[0]);
         if (ok) told = !numbered ? "Game files checked and ready" : Row("DLC") is { } dlc ? UiFormat("Game and update {0} found, {1} DLC", update, dlc.Value) : UiFormat("Game and update {0} found, no DLC", update);
-        else if (found.Count == 0) told = Summary(result).Any(l => l.StartsWith("None of them is")) ? "The files here are of other games" : "No game files in this folder";
+        else if (found.Count == 0) told = shut ? "Your keys do not open these game files" : Summary(result).Any(l => l.StartsWith("None of them is")) ? "The files here are of other games"
+            : Many("contents") > 0 ? "The game itself is missing here" : "No game files in this folder";   // (parts of it that are no program: an emulator's folder)
         else if (Row("Game") is { Ok: false }) told = numbered ? UiFormat("Update {0} found, but the game itself is missing", update) : "The game itself is missing here";
         else if (Row("Update") is { Ok: false }) told = numbered ? UiFormat("Update {0} found, but {1} is needed", update, NeededUpdate) : UiFormat("Game found, but the update {0} is missing", NeededUpdate);
-        _verdict = new(_gamePath, _keysPath, ok, found, problem, told);
+        _verdict = new(_gamePath, _keysPath, ok, found, problem, told, shut);
     }
     static string UiFormat(string text, params object?[] with) => OpenSmash.Launcher.UiLocale.Format(text, with);
     static List<string> Summary(JsonElement result) => result.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.Array ? summary.EnumerateArray().Select(v => v.GetString() ?? "").ToList() : [];
