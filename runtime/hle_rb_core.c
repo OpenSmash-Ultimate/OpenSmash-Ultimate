@@ -5776,7 +5776,22 @@ static int online_setup_try(u64 st) {
         peers = lw_room_others(seen, 8);
         if (!peers) { fprintf(stderr, "[rb] online: a match of melee mode %u (not an Online one, no Local Wireless room): played here alone\n", mode); return 0; }
         what = "a Local Wireless room's match";
-    } else peers = net_recent_peers(seen, 8, 30000);
+    } else {
+        peers = net_recent_peers(seen, 8, 30000);
+        /* (the last match's opponent stays in that window after its results: a Quickplay match found within 30 s
+         * counted 3 players and went to the game's own netcode. Left out unless heard just now.) */
+        if (peers > 1 && online_peer_ip) {
+            u32 now_heard[8];
+            int k = net_recent_peers(now_heard, 8, (u32)ONLINE_HEARD_MS), fresh = 0;
+            for (int i = 0; i < k; i++) fresh |= now_heard[i] == online_peer_ip;
+            for (int i = 0; i < peers && !fresh; i++)
+                if (seen[i] == online_peer_ip) {
+                    seen[i] = seen[--peers];
+                    fprintf(stderr, "[rb] online: the last match's opponent, not heard for %.0f s, left out of this set-up's players\n", ONLINE_HEARD_MS / 1000.0);
+                    break;
+                }
+        }
+    }
     if (!readable(st, 0x460)) return 0;
     if (peers != 1) {
         fprintf(stderr, "[rb] online: %s with %d other players' games: left to the game's own netcode (rollback plays 2)\n", what, peers);
