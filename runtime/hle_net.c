@@ -248,13 +248,13 @@ static DWORD WINAPI ldn_agent(LPVOID unused) {   /* advertising, keeping in touc
             if (tick) test_room_save();
             for (int i = 1; i < 8; i++)
                 if (L.net[NODE(i) + 0xB] && silent_for(t, L.node_heard[i], 6000)) {
-                    if (net_log()) fprintf(stderr, "[net] ldn: node %d not heard from for %llu ms\n", i, t - L.node_heard[i]);
+                    if (net_log()) fprintf(stderr, "[net] ldn: node %d not heard from for %llu ms\n", i, (unsigned long long)(t - L.node_heard[i]));
                     drop_node(i);
                 }
         } else if (L.state == LS_CONNECTED) {
             if (tick) ldn_send(get_u32(L.net + NODE(0)), LM_KEEP, L.net + NI_SESSION, 16);
             if (silent_for(t, L.host_heard, 6000)) {
-                if (net_log()) fprintf(stderr, "[net] ldn: the host not heard from for %llu ms\n", t - L.host_heard);
+                if (net_log()) fprintf(stderr, "[net] ldn: the host not heard from for %llu ms\n", (unsigned long long)(t - L.host_heard));
                 lost_network(DR_SIGNAL_LOST);
             }
         }
