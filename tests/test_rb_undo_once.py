@@ -7,7 +7,6 @@ made-up memory (no game files), many random sets of records of 1 to 6 states.
 - nothing outside the records' pages is touched, and the marks of one load are gone at the next;
 - records that hold more than content (a page given back or committed) still go the old way."""
 from pathlib import Path
-import os
 import subprocess
 import sys
 import tempfile
@@ -15,11 +14,13 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_rb_shadow_drop as base  # noqa: E402
-from test_rb_shadow_drop import HAVE, blocks, body  # noqa: E402
+import rb_code  # noqa: E402
+from test_rb_shadow_drop import blocks, body  # noqa: E402
 
-if HAVE:
-    import cc  # noqa: E402
 STATE = base.STATE
+
+
+HASH = '#if defined(__x86_64__) || defined(_M_X64)\n__attribute__((target("aes,sse4.1")))\n#endif\nstatic u64 page_hash(const u8 *p) {'
 
 
 def line(head):
@@ -34,6 +35,9 @@ STUBS = r'''
 #include <emmintrin.h>
 #include <smmintrin.h>
 #include <wmmintrin.h>
+#ifdef __APPLE__   /* (its pages are 16 KiB: one of 4 cannot be closed alone; there the marks alone say which ones are) */
+#define VirtualProtect(a, n, p, old) (*(old) = 0, 1)
+#endif
 enum { U_CONTENT, U_COMMIT, U_ABSENT };
 #define NO_SLOT 0xFFFFFFFFu
 static volatile LONG jobs_next, jobs_pub, jobs_shut;
@@ -167,21 +171,19 @@ int main(void) {
 '''
 
 
-@unittest.skipUnless(HAVE, 'made-up memory: Windows with the compiler')
+@unittest.skipUnless(rb_code.HAVE, rb_code.NEEDS)
 class Once(unittest.TestCase):
     def run_it(self, change=lambda c: c):
         code = BEFORE.replace('typedef struct Undo { u8 **cur;', 'typedef struct Undo { u8 **cur;') + blocks() + STUBS + line('typedef struct CopyJob {') + 'static CopyJob *jobs;\n' + ''.join(body(STATE, h) for h in (
-            'static void job_add(u8 *d1, const u8 *s1, u8 *d2, const u8 *s2, u32 slot) {', "__attribute__((target(\"aes,sse4.1\")))\n#endif\nstatic u64 page_hash(const u8 *p) {",
-            'static void ph_job(u64 a, int dir) {', 'static void page_copy_as(u8 *d, const u8 *s, int nt) {')).replace('#endif\nstatic u64', 'static u64') + \
+            'static void job_add(u8 *d1, const u8 *s1, u8 *d2, const u8 *s2, u32 slot) {', HASH,
+            'static void ph_job(u64 a, int dir) {', 'static void page_copy_as(u8 *d, const u8 *s, int nt) {')) + \
             'static u64 once_seen;\nstatic int once_now;\n' + ''.join(body(STATE, h) for h in (
                 'static void page_put(u8 *d, const u8 *s) {',)) + line('static void page_copy(u8 *d, const u8 *s) {') + ''.join(body(STATE, h) for h in (
                     'static void jobs_work(void) {', 'static void undo_apply(const Undo *u, int part) {')) + line('static const Undo *undo_at(int age) {') + ''.join(line(h) for h in (
                         'static CopyJob *ujobs;', 'static Chunk **put_on;', 'static int is_put(const Chunk *c, u32 k) {')) + ''.join(body(STATE, h) for h in ('static void undo_marks_off(void) {',
                         'static u64 undo_put_list(int age, int gpu) {', 'static int undo_content_only(int age) {', 'static u64 undo_beside(int age, int phase) {')) + MAIN
         with tempfile.TemporaryDirectory(prefix='undo once ') as tmp:
-            src, exe = os.path.join(tmp, 'once.c'), os.path.join(tmp, 'once.exe')
-            Path(src).write_text(change(code), encoding='utf-8')
-            r = subprocess.run([cc.CLANG, '/nologo', '/O2', *cc.LINK_FLAGS, src, '/Fe' + exe, '/Fo' + tmp + os.sep, '/link', *cc.LINK_OPTIONS], capture_output=True, text=True)
+            r, exe = rb_code.build(change(code), tmp, 'once')
             self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-3000:])
             return subprocess.run([exe], capture_output=True, text=True, timeout=120)
 
