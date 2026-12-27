@@ -1221,19 +1221,37 @@ def step_python(a):
     step_python_optional(py)
 
 
+PY7ZR_PIP = None   # the pip that adds py7zr beside the next steps
+
+
 def step_python_optional(py):
     """py7zr: the mod manager opens .7z mods with it when no 7-Zip or bsdtar is installed (GNU tar can't); as the
     Windows installer adds it. Not needed for the game: a failure is only said, in one line (two of its parts have no wheel for
     a new Python at first, and pip's 100 lines about compiling them look like a broken setup: build/logs/py7zr.log has them)."""
     if subprocess.run([py, "-c", "import py7zr"], capture_output=True).returncode == 0:
         return
-    info("adding py7zr (the mod manager opens .7z mods with it)")
-    r = subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", PY7ZR],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if r.returncode:
+    info("adding py7zr beside the next steps (the mod manager opens .7z mods with it)")
+    global PY7ZR_PIP
+    out = tempfile.TemporaryFile()   # (no pipe: nobody reads it before the end, and a full one would hold pip up)
+    PY7ZR_PIP = subprocess.Popen([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", PY7ZR],
+                                 stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT), out
+
+
+def python_optional_said():
+    """step_python_optional's pip has ended: what is to be said of it. Beside the other steps since 0.6.4: where two of its parts have no
+    wheel it took 6 s to fail, with everything waiting."""
+    global PY7ZR_PIP
+    if not PY7ZR_PIP:
+        return
+    (pip, out), PY7ZR_PIP = PY7ZR_PIP, None
+    failed = pip.wait()
+    out.seek(0)
+    said = out.read()
+    out.close()
+    if failed:
         os.makedirs(os.path.join(ROOT, "build", "logs"), exist_ok=True)
         with open(os.path.join(ROOT, "build", "logs", "py7zr.log"), "wb") as f:
-            f.write(r.stdout)
+            f.write(said)
         own = next((n for n in ("bsdtar", "7zz", "7z", "7za") if shutil.which(n)), None)   # (tools/mods.py's UNPACKERS)
         info(f"py7zr could not be added (build/logs/py7zr.log): .7z mods are opened with this system's {own}" if own else
              "py7zr could not be added (build/logs/py7zr.log): .7z mods need 7-Zip or bsdtar from your distribution (p7zip, 7zip or libarchive-tools)")
@@ -1657,6 +1675,7 @@ def main(argv=None):
         files = step_files(a)
         step_launchers(a)
         built = step_build(a, files)
+        python_optional_said()
         if not built:
             print("\nSetup done.")
         elif shaders_follow():
@@ -1665,9 +1684,11 @@ def main(argv=None):
             print("\nThe game is built. Its shaders are made next, or at the first start, before the menu.")
         return 0
     except Stop as e:
+        python_optional_said()
         print(f"\nERROR: {e}")
         return 1
     except KeyboardInterrupt:
+        python_optional_said()   # (its pip was stopped by the same Ctrl+C)
         print("\nStopped. Run bash install-opensmash.sh again to carry on from here.")
         return 1
 
