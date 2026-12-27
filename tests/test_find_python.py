@@ -1,6 +1,7 @@
 """tools/find_python.ps1: the Python the Windows build scripts use. A PC with no Python from python.org has the Microsoft Store's
 shortcuts named python3 and python, which print that Python was not found and end with 9009: passed over."""
 from pathlib import Path
+import base64
 import os
 import subprocess
 import sys
@@ -27,23 +28,36 @@ class FindPythonTests(unittest.TestCase):
     def find(self, *folders):
         env = {k: v for k, v in os.environ.items() if k.upper() != 'PATH'}
         env['PATH'] = ';'.join(str(self.root / f) for f in folders)
-        script = f"$ErrorActionPreference = 'Stop'; . '{ROOT / 'tools/find_python.ps1'}'; 'FOUND ' + (Find-BuildPython '{self.root}')"
+        script = (f"$ErrorActionPreference = 'Stop'; . '{ROOT / 'tools/find_python.ps1'}'; "
+                  f"'FOUND ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string](Find-BuildPython '{self.root}')))")
         r = subprocess.run([str(PS), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], env=env, capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stderr), (0, ''), r.stdout)
-        return r.stdout.strip().removeprefix('FOUND').strip()
+        return base64.b64decode(r.stdout.strip().removeprefix('FOUND')).decode('utf-8')
 
     def test_the_store_shortcuts_are_passed_over(self):
         for name in ('python3', 'python'):
             self.write(f'store/{name}.cmd', STUB)
         self.assertEqual(self.find('store'), '')
         self.write('real/python.cmd', f'@"{sys.executable}" %*\n')
-        self.assertEqual(os.path.normcase(self.find('store', 'real')), os.path.normcase(sys.executable))   # (behind both, in the PATH too)
+        self.assertEqual(Path(self.find('store', 'real')), self.root / 'real/python.cmd')   # (behind both, in the PATH too)
 
     def test_a_python_too_old_is_passed_over(self):
         self.write('old/python3.cmd', '@echo.\n')   # (what the question prints below 3.10)
-        self.write('real/py.cmd', f'@shift\n@"{sys.executable}" -c "import sys; print(sys.executable)"\n')
+        self.write('real/python.cmd', f'@"{sys.executable}" %*\n')
         self.assertEqual(self.find('old'), '')
-        self.assertEqual(os.path.normcase(self.find('old', 'real')), os.path.normcase(sys.executable))
+        self.assertEqual(Path(self.find('old', 'real')), self.root / 'real/python.cmd')
+
+    def test_a_folder_with_an_accent(self):
+        # (a real python.exe there, as sys.executable names it: "C:\\Users\\Nicol\u00f2\\...", and a letter no Western code page has)
+        for folder in ('Nicol\u00f2', '\u0141ukasz'):
+            with self.subTest(folder.encode('ascii', 'backslashreplace')):
+                made = self.root / folder
+                subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(made)], check=True)
+                python = made / 'Scripts/python.exe'
+                self.assertEqual(Path(self.find(f'{folder}/Scripts')), python)
+                (made / 'launcher').mkdir()   # (py answers for a Python elsewhere: its path comes from its answer)
+                (made / 'launcher/py.cmd').write_text('@"%~dp0..\\Scripts\\python.exe" %2 %3\n', encoding='ascii')
+                self.assertEqual(Path(self.find(f'{folder}/launcher')), python)
 
     def test_opensmash_own_comes_first(self):
         self.write('real/python.cmd', f'@"{sys.executable}" %*\n')
