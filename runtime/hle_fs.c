@@ -88,9 +88,10 @@ static int pread_all(HANDLE h, u64 offset, void *buf, u64 size) {
  * tools/nca.py --in-place) there is no copy: romfs.cfg names the game's own file and romfs.crypt, beside it,
  * lists that file's encrypted bytes: "<file>\t<from>\t<to>\t<nca>\t<key>\t<counter>" for file bytes [from, to),
  * the counter block of a byte being <counter> (8 bytes) then (offset - <nca>) / 16, big-endian. What is read of
- * those bytes is decrypted here, with the processor's AES instructions (every x86-64 processor since 2011 has
- * them; without them the game says so at start and the installer's decrypted copy is the way). Without a
- * romfs.crypt nothing here runs. Its first line, "#romfs.crypt\t<lines>\t<crc32>" (tools/nca.py crypt_sum), says how
+ * those bytes is decrypted here, with the processor's AES instructions, or by rom_aes_plain_* below where there are
+ * none: a few processors that run the game never had them, and a PC's BIOS or a virtual machine can turn them off on
+ * any other (0.6.4-rc.5: a 12th generation Intel, stopped at every start by an instruction that was not there). Without
+ * a romfs.crypt nothing here runs. Its first line, "#romfs.crypt\t<lines>\t<crc32>" (tools/nca.py crypt_sum), says how
  * many there are: one lost or damaged would leave encrypted bytes taken for the game's. */
 enum { ROM_SAMPLE_MAX = 65536 };
 typedef struct { u64 from, to, nca; u8 rk[11][16]; u8 ctr[8]; } RomCrypt;
@@ -227,6 +228,89 @@ static void rom_aes_key(const u8 *key, u8 rk[11][16]) { (void)key; (void)rk; }
 static void rom_aes_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) { (void)c; (void)pos; (void)p; (void)n; }
 #endif
 
+#if defined(__APPLE__) && defined(__aarch64__)
+#define rom_crypt_choose() ((void)rom_aes_ok())   /* (every Apple silicon processor has the instructions) */
+#define rom_crypt_key rom_aes_key
+#define rom_crypt_ctr rom_aes_ctr
+#else
+/* The same in plain C, for a processor without the instructions: about 10 times slower (300 MB a second on a Zen 2). A
+ * round is four table look-ups a column (the bytes' substitution and the columns' mix in one). Same round keys, byte for byte. */
+static int rom_aes_plain;   /* chosen once, by rom_crypt_choose, before anything is read: 1, the functions here */
+static u8 rom_aes_sub[256];
+static u32 rom_aes_mix[4][256];   /* a substituted byte's part of its column, by the row it came from */
+static void rom_aes_plain_tables(void) {
+    u8 p = 1, q = 1;   /* (q: p's inverse, p going through every byte but 0: 3 times the one before) */
+    do {
+        p = (u8)(p ^ p << 1 ^ (p >> 7) * 0x1B);
+        q ^= (u8)(q << 1); q ^= (u8)(q << 2); q ^= (u8)(q << 4); q ^= (u8)((q >> 7) * 0x09);
+        rom_aes_sub[p] = (u8)(0x63 ^ q ^ (q << 1 | q >> 7) ^ (q << 2 | q >> 6) ^ (q << 3 | q >> 5) ^ (q << 4 | q >> 4));
+    } while (p != 1);
+    rom_aes_sub[0] = 0x63;
+    for (int i = 0; i < 256; i++) {
+        u32 b = rom_aes_sub[i], b2 = (b << 1 ^ (b >> 7) * 0x1B) & 0xFF, w = b2 | b << 8 | b << 16 | (b2 ^ b) << 24;
+        for (int r = 0; r < 4; r++, w = w << 8 | w >> 24) rom_aes_mix[r][i] = w;
+    }
+}
+static u32 rom_aes_sub4(u32 a, u32 b, u32 c, u32 d) {   /* one byte of each, in its row */
+    return rom_aes_sub[a & 0xFF] | (u32)rom_aes_sub[b >> 8 & 0xFF] << 8 | (u32)rom_aes_sub[c >> 16 & 0xFF] << 16 | (u32)rom_aes_sub[d >> 24] << 24;
+}
+static void rom_aes_plain_key(const u8 *key, u8 rk[11][16]) {
+    memcpy(rk[0], key, 16);
+    for (u32 i = 1, rcon = 1; i < 11; i++, rcon = rcon << 1 ^ (rcon >> 7) * 0x11B) {
+        u32 w[4], t;
+        memcpy(w, rk[i - 1], 16);
+        t = rom_aes_sub4(w[3], w[3], w[3], w[3]);
+        w[0] ^= (t >> 8 | t << 24) ^ rcon;
+        w[1] ^= w[0]; w[2] ^= w[1]; w[3] ^= w[2];
+        memcpy(rk[i], w, 16);
+    }
+}
+static inline void rom_aes_plain_block(u32 rk[11][4], u32 s[4]) {   /* one block encrypted; s: its four columns */
+    u32 a = s[0] ^ rk[0][0], b = s[1] ^ rk[0][1], c = s[2] ^ rk[0][2], d = s[3] ^ rk[0][3];
+#define ROM_AES_COLUMN(w, x, y, z) (rom_aes_mix[0][(w) & 0xFF] ^ rom_aes_mix[1][(x) >> 8 & 0xFF] ^ rom_aes_mix[2][(y) >> 16 & 0xFF] ^ rom_aes_mix[3][(z) >> 24])
+    for (int i = 1; i < 10; i++) {
+        u32 a1 = ROM_AES_COLUMN(a, b, c, d) ^ rk[i][0], b1 = ROM_AES_COLUMN(b, c, d, a) ^ rk[i][1];
+        u32 c1 = ROM_AES_COLUMN(c, d, a, b) ^ rk[i][2], d1 = ROM_AES_COLUMN(d, a, b, c) ^ rk[i][3];
+        a = a1; b = b1; c = c1; d = d1;
+    }
+#undef ROM_AES_COLUMN
+    s[0] = rom_aes_sub4(a, b, c, d) ^ rk[10][0]; s[1] = rom_aes_sub4(b, c, d, a) ^ rk[10][1];
+    s[2] = rom_aes_sub4(c, d, a, b) ^ rk[10][2]; s[3] = rom_aes_sub4(d, a, b, c) ^ rk[10][3];
+}
+/* p[0..n): the bytes at offset pos of the NCA, decrypted in place (CTR: the same for encrypting). */
+static void rom_aes_plain_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) {
+    u32 rk[11][4], iv[2], ks[4], w[4];
+    memcpy(rk, c->rk, sizeof rk);
+    memcpy(iv, c->ctr, sizeof iv);
+    u32 skip = (u32)(pos & 15);
+    for (u64 block = pos >> 4; n; block++) {
+        ks[0] = iv[0]; ks[1] = iv[1]; ks[2] = __builtin_bswap32((u32)(block >> 32)); ks[3] = __builtin_bswap32((u32)block);
+        rom_aes_plain_block(rk, ks);
+        if (!skip && n >= 16) {
+            memcpy(w, p, 16);
+            for (int i = 0; i < 4; i++) w[i] ^= ks[i];
+            memcpy(p, w, 16);
+            p += 16; n -= 16;
+            continue;
+        }
+        u32 m = 16 - skip < n ? 16 - skip : (u32)n;
+        for (u32 i = 0; i < m; i++) p[i] ^= ((const u8 *)ks)[skip + i];
+        p += m; n -= m; skip = 0;
+    }
+}
+static void rom_crypt_choose(void) {
+    const char *e = getenv("SSBU_ROM_AES");   /* (0: as if the processor had no AES instructions, to test it on one that has) */
+    int has = rom_aes_ok();
+    if (has && !(e && !strcmp(e, "0"))) return;
+    rom_aes_plain_tables();
+    rom_aes_plain = 1;
+    fprintf(stderr, "[fs] RomFS: %s: the game's data is decrypted without them, more slowly\n",
+            has ? "the processor's AES instructions are not used (SSBU_ROM_AES=0)" : "this processor has no AES instructions, or they are turned off (BIOS, virtual machine)");
+}
+static void rom_crypt_key(const u8 *key, u8 rk[11][16]) { if (rom_aes_plain) rom_aes_plain_key(key, rk); else rom_aes_key(key, rk); }
+static void rom_crypt_ctr(const RomCrypt *c, u64 pos, u8 *p, u64 n) { if (rom_aes_plain) rom_aes_plain_ctr(c, pos, p, n); else rom_aes_ctr(c, pos, p, n); }
+#endif
+
 /* pread_all of a RomFS source, with what romfs.crypt says is encrypted of it decrypted. */
 static int rom_src_read(u32 src, HANDLE h, u64 offset, void *buf, u64 size) {
     if (!pread_all(h, offset, buf, size)) return 0;
@@ -239,7 +323,7 @@ static int rom_src_read(u32 src, HANDLE h, u64 offset, void *buf, u64 size) {
         const RomCrypt *c = &rom_crypt[src].v[k];
         if (c->from >= offset + size) break;
         u64 lo = offset > c->from ? offset : c->from, hi = offset + size < c->to ? offset + size : c->to;
-        if (lo < hi) rom_aes_ctr(c, lo - c->nca, (u8 *)buf + (lo - offset), hi - lo);
+        if (lo < hi) rom_crypt_ctr(c, lo - c->nca, (u8 *)buf + (lo - offset), hi - lo);
     }
     return 1;
 }
@@ -299,6 +383,7 @@ static void rom_crypt_open(void) {
     snprintf(path, sizeof path, "%s/romfs.crypt", rt_data_dir);
     FILE *f = fopen(path, "r");
     if (!f) return;
+    rom_crypt_choose();
     u32 found = 0, lines = 0, sum = 0, want_lines = 0, want_sum = 0;
     int headed = 0;
     RomSample *samples = NULL;
@@ -341,7 +426,7 @@ static void rom_crypt_open(void) {
             memset(c, 0, sizeof *c);
             c->from = from; c->to = to; c->nca = nca;
             if (!rom_hex(key, k, 16) || !rom_hex(ctr, c->ctr, 8)) rt_fatal("%s: a line's key cannot be read", path);
-            rom_aes_key(k, c->rk);
+            rom_crypt_key(k, c->rk);
             rom_crypt[s].n++;
             found++;
         }
@@ -366,9 +451,6 @@ static void rom_crypt_open(void) {
         }
         rom_crypt[s].n = n;
     }
-    if (found && !rom_aes_ok())
-        rt_fatal("the game's data is read in place from the game's own encrypted file (%s), which needs a processor with AES "
-                 "instructions: this one has none. Run the installer again without SSBU_DATA_IN_PLACE (it makes a decrypted copy).", path);
     if (found) fprintf(stderr, "[fs] RomFS: %u encrypted region%s of the game's own file read in place, decrypted as read (%s)\n", found, found == 1 ? "" : "s", path);
     rom_samples_check(samples, nsamples);
     free(samples);
