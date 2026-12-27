@@ -236,6 +236,8 @@ static class BootstrapChecks
             string resources=Path.Combine(root,"Original.app","Contents","Resources");Directory.CreateDirectory(resources);File.WriteAllText(Path.Combine(resources,"notice.txt"),"notice");
             string destination=Parent();Directory.CreateDirectory(destination);string installed=new LauncherDeployment(source,DesktopPlatform.MacOS).CopyInto(destination);
             check(File.Exists(installed)&&File.Exists(Path.Combine(Path.GetDirectoryName(installed)!,"library.dylib"))&&File.Exists(Path.Combine(destination,"OpenSmash.Avalonia.app","Contents","Resources","notice.txt")),"macOS handoff copies the complete app bundle, including native libraries and resources");
+            string left=Path.Combine(destination,"OpenSmash.Avalonia.app","Contents","MacOS","left.dll");File.WriteAllText(left,"of an older version");new LauncherDeployment(source,DesktopPlatform.MacOS).CopyInto(destination);
+            check(!File.Exists(left)&&File.Exists(installed),"macOS handoff leaves nothing of an app that was there");
         }
     }
 

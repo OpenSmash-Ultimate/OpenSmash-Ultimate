@@ -297,7 +297,7 @@ namespace OpenSmash.Core
             string own = AppContext.BaseDirectory;
             if (string.IsNullOrEmpty(own)) yield break;
             yield return own;
-            if (OperatingSystem.IsMacOS()) yield return Path.Combine(own, "..", "Resources");
+            if (OperatingSystem.IsMacOS()) { yield return Path.Combine(own, ".."); yield return Path.Combine(own, "..", "Resources"); }   // (own: Contents/Resources/app, or Contents/MacOS as one file)
         }
 
         /// <summary>the copy downloaded and kept, &lt;icon folder&gt;/opensmash-fighter-icons.zip, or null (no icon folder)</summary>

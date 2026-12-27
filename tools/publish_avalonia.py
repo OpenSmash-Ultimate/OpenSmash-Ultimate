@@ -88,6 +88,46 @@ def icons_folder(rid, output):
     return output
 
 
+# (macOS) where the program looks for its .dlls and native libraries: Contents/Resources/app, seen from Contents/MacOS. Beside the
+# program, codesign signs each .dll as code of its own and keeps that signature in the file's attributes, which no archive of ours
+# and no launcher that unpacks one carries over; under Resources a file is sealed by the app's own signature.
+MAC_FILES = "../Resources/app/"
+
+
+def place_mac(published, program, target):
+    """What dotnet published, into the app: program alone in Contents/MacOS (target), the rest in Contents/Resources/app."""
+    if (MAC_FILES + "OpenSmash.Avalonia.dll\0").encode() not in (published / program).read_bytes():
+        raise ValueError(f"The macOS program does not look for its files in {MAC_FILES} (OpenSmash.csproj, ProgramApartFromItsFiles)")
+    target.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(published, target.parent / "Resources" / "app", ignore=lambda folder, names: [program] if pathlib.Path(folder) == published else [])
+    shutil.copy2(published / program, target / program)
+
+
+def codesign(*arguments, run=subprocess.run):
+    """What macOS's codesign answers: None, or what it complains of."""
+    done = run(["/usr/bin/codesign", *arguments], capture_output=True, text=True)
+    return ((done.stdout or "") + (done.stderr or "")).strip() or "codesign failed" if done.returncode else None
+
+
+def sign_mac(app, sign=codesign):
+    """The whole app signed (ad hoc) as the last thing done to it, and checked. .NET signs its program alone, and macOS then
+    says of the app "code has no resources but signature indicates they must be present"."""
+    for step in (("--force", "--deep", "--sign", "-", str(app)), ("--verify", str(app))):
+        why = sign(*step)
+        if why:
+            raise ValueError(f"The macOS app's signature is not right (codesign {step[0]}): {why}")
+
+
+def check_mac_archive(archive, sign=codesign):
+    """The app as a player gets it, unpacked from the archive: its signature must have come through the packing."""
+    with tempfile.TemporaryDirectory(prefix="opensmash-signature-") as temporary:
+        with tarfile.open(archive, "r:gz") as bundle:
+            bundle.extractall(temporary)   # (made by this script a moment ago)
+        why = sign("--verify", str(pathlib.Path(temporary) / "OpenSmash.Avalonia.app"))
+    if why:
+        raise ValueError(f"The macOS app's signature did not come through the archive: {why}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rid", required=True, choices=RIDS)
@@ -164,6 +204,7 @@ def main():
             "-p:DebugType=embedded", "-p:DebugSymbols=false",
             f"-p:EmbeddedNoticesArchive={notice_archive}",
             *source_properties,
+            *([f"-p:OpenSmashProgramFiles={MAC_FILES}"] if rid.startswith("osx") and not single else []),
             "-o", str(published),
         ], check=True)
         executable = "OpenSmash.Avalonia.exe" if rid.startswith("win") else "OpenSmash.Avalonia"
@@ -179,6 +220,8 @@ def main():
             shutil.copy2(published / executable, target / executable)
             for library in extras:
                 shutil.copy2(library, target / library.name)
+        elif rid.startswith("osx"):
+            place_mac(published, executable, target)
         else:
             shutil.copytree(published, target, dirs_exist_ok=True)
         legal = target.parent / "Resources" if rid.startswith("osx") else output
@@ -198,6 +241,11 @@ def main():
                 "CFBundleShortVersionString": (args.version or "0.1.0").split("-")[0], "CFBundleVersion": args.version or "1",
                 "LSMinimumSystemVersion": "14.0", "NSHighResolutionCapable": True,
             }, stream)
+        if sys.platform == "darwin":
+            sign_mac(output / "OpenSmash.Avalonia.app")
+            print("Signed the app and checked its signature")
+        else:
+            print("Not signed: only macOS has codesign")
         # Cross-publishing on Windows cannot set the Unix executable bit; tar preserves it
         # when built on macOS/Linux. CI publishes each artifact on its target OS.
     # On native build runners, inspect the actual published host (including the
@@ -226,6 +274,9 @@ def main():
 
         with tarfile.open(archive, "w:gz") as bundle:
             bundle.add(output, arcname=".", filter=permissions)
+        if rid.startswith("osx") and sys.platform == "darwin":
+            check_mac_archive(archive)
+            print("The app's signature is right in the archive too")
     print(f"Published {rid}: {output}")
     print(f"Archive: {archive}")
 

@@ -133,7 +133,9 @@ static class LauncherCrash
     static int s_inside,s_fatal;
     static readonly Queue<long> s_uiErrors=new();
 
-    static string LogPath=>Root!=null?Path.Combine(Root,"build","launcher_crash.log"):Path.Combine(AppContext.BaseDirectory,"launcher_crash.log");
+    static string LogPath=>Root!=null?Path.Combine(Root,"build","launcher_crash.log"):Path.Combine(BeforeAnInstall,"launcher_crash.log");
+    // (macOS: a file written into the app would break its signature)
+    static string BeforeAnInstall=>OperatingSystem.IsMacOS()?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OpenSmash"):AppContext.BaseDirectory;
 
     internal static bool Expected(Exception ex)
     {

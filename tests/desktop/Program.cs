@@ -426,6 +426,10 @@ try
     Check(Project.AtLauncherLocation(empty)==null,"an empty folder inside another project does not inherit its parent project");
     string appBinary=Path.Combine(root,"OpenSmash.app","Contents","MacOS");Directory.CreateDirectory(appBinary);
     Check(Project.AtLauncherLocation(appBinary)==root,"macOS app resolves only the folder containing its bundle");
+    string appFiles=Path.Combine(root,"OpenSmash.app","Contents","Resources","app");Directory.CreateDirectory(appFiles);
+    Check(Project.AtLauncherLocation(appFiles)==root&&Project.AtLauncherLocation(appFiles+Path.DirectorySeparatorChar)==root,"macOS app: the same from the folder of its files");
+    string notApp=Path.Combine(root,"other","Resources","app");Directory.CreateDirectory(notApp);
+    Check(Project.AtLauncherLocation(notApp)==null,"a folder Resources/app outside an app is no launcher's place");
     Check(project.ConfigFile("display.ini") == Path.Combine(root, "display.ini"), "unmigrated configuration stays at root");
     Directory.CreateDirectory(Path.Combine(root, "config"));
     File.WriteAllText(Path.Combine(root, "config", "version.ini"), "1");

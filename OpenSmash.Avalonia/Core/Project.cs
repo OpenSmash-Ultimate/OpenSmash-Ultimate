@@ -22,8 +22,9 @@ public sealed class Project
     public static string? AtLauncherLocation(string directory)
     {
         var location=new DirectoryInfo(Path.GetFullPath(directory));
-        // macOS distributes one .app item, whose executable lives two levels inside it.
-        if(location.Name=="MacOS"&&location.Parent?.Name=="Contents"&&location.Parent.Parent is {} app&&app.Name.EndsWith(".app",StringComparison.OrdinalIgnoreCase))
+        // macOS distributes one .app item: its executable lives two levels inside it, the files of .NET in Contents/Resources/app.
+        if(location.Name=="app"&&location.Parent is {Name:"Resources",Parent.Name:"Contents"})location=location.Parent;
+        if(location.Name is "MacOS" or "Resources"&&location.Parent?.Name=="Contents"&&location.Parent.Parent is {} app&&app.Name.EndsWith(".app",StringComparison.OrdinalIgnoreCase))
             location=app.Parent!;
         return IsProject(location.FullName)?location.FullName:null;
     }
