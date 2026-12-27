@@ -413,7 +413,10 @@ static void rom_crypt_open(void) {
         char ctr[24];
         RomSample one;
         if (sscanf(tab + 1, "=\t%llu\t%u\t%x", &from, &one.size, &one.crc) == 3) {
-            if (one.size > ROM_SAMPLE_MAX) rt_fatal("%s: a sample of %u bytes", path, one.size);
+            if (one.size > ROM_SAMPLE_MAX) {
+                rom_wipe(line, sizeof line); rom_wipe(key, sizeof key);   /* (an earlier line's) */
+                rt_fatal("%s: a sample of %u bytes", path, one.size);
+            }
             for (one.at = from, one.src = 0; one.src <= ROM_SOURCES; one.src++)
                 if (rom_paths[one.src][0] && rom_same_path(rom_paths[one.src], line)) {
                     samples = realloc(samples, sizeof one * (nsamples + 1));
