@@ -7134,6 +7134,10 @@ static void record_before_steps(Cpu *c) {
             if (!net_armed) fprintf(stderr, "[rb] net mode: not a match's set-up (another screen builds records: controls?): no wait, played here alone\n");
         }
     }
+    if (idx == 0 && c->x[30] == MATCH_SETUP_CALLER && ((net_mode == 2 && net_armed) || net_match_on())) {   /* (HDR's custom modes: off online) */
+        void web_modes_online(Cpu *c);   /* (hle_applet.c) */
+        web_modes_online(c);
+    }
     if (net_mode == 2 && idx == 0 && net_armed) {
         fprintf(stderr, "[rb] net mode: player 1's record is built (a match set-up): the %d players hold nothing until the fight\n", net_n);
         InterlockedExchange64(&own_reads, 0); InterlockedExchange64(&own_live, 0); own_first = 0;   /* (this match's own input counted anew) */

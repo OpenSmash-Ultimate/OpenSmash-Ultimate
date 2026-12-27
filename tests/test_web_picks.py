@@ -138,5 +138,34 @@ class WebPicksTests(unittest.TestCase):
         self.assertEqual(self.read(None, None, 1, 0)['names'], '')
 
 
+
+@unittest.skipUnless(HAVE_CLANG and os.name == 'nt', 'needs Windows and clang-cl')
+class OnlineModesTests(unittest.TestCase):
+    def test_off_online(self):
+        """HDR's modes are switched off at an online character select and as a networked match is set up: HDR does not tell
+        the other game which are on (tools/dev/webmodestest.c: hle_applet.c itself, with a made-up HDR)."""
+        with tempfile.TemporaryDirectory() as d:
+            exe = os.path.join(d, 'webmodestest.exe')
+            src = [str(ROOT / 'tools' / 'dev' / 'webmodestest.c'), str(ROOT / 'runtime' / 'hle_web_picks.c')]
+            r = subprocess.run([cc.CLANG, '/nologo', '/O1', *cc.LINK_FLAGS, *cc.CFLAGS, *src, '/Fe' + exe, '/Fo' + d + os.sep,
+                                '/link', *cc.LINK_OPTIONS, 'user32.lib'], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            page = Path(d, 'skyline', 'sd', 'atmosphere', 'contents', '01006A800016E000', 'manual_html', 'html-document', 'made.htdocs')
+            page.mkdir(parents=True)
+            Path(d, 'modules').mkdir()
+            (page / 'index.html').write_text(PAGE, encoding='utf-8')
+            (page / 'toggles.js').write_text(SCRIPT, encoding='utf-8')
+            env = {k: v for k, v in os.environ.items() if not k.upper().startswith('SSBU_')}
+            r = subprocess.run([exe, os.path.join(d, 'modules')], capture_output=True, text=True, timeout=60, env=env)
+            self.assertRegex(r.stdout, r'^\d+ checks, 0 failed\n$', r.stdout + r.stderr)
+
+    def test_the_set_up_calls_it(self):
+        """The match's set-up switches them off after the match is known to be a networked one, before its wait for the other game."""
+        text = (ROOT / 'runtime' / 'hle_rb_core.c').read_text(encoding='utf-8')
+        body = text[text.index('static void record_before_steps(Cpu *c) {'):]
+        armed, off, wait = (body.index(t) for t in ('online_setup(st)', 'web_modes_online(c);', 'net_hello_wait();'))
+        self.assertTrue(armed < off < wait)
+
+
 if __name__ == '__main__':
     unittest.main()

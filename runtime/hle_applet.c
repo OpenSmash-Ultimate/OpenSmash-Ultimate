@@ -89,7 +89,7 @@ static void web_answer(u64 ret, const char *url) {
 /* ---- the modes at the character select: a button beside its title (gpu_menu.c menu_corner) that says which are on and
  * opens the list. HDR opens its page there itself when Minus goes down (src/chara_select/player_port.rs, in its hook of the
  * screen's own loop), so the button, pressed with the hand and A, presses Minus for it. The page is answered at once with
- * the modes as they are and the list opens over the running game (an online room goes on); Done presses Minus once more,
+ * the modes as they are and the list opens over the running game; Done presses Minus once more,
  * and that page is answered with what was picked. Every change is HDR's own code's.
  * The screen's loop (main+0x1a2b570, once a frame while it is up) is hooked for its object: +0x16c the kind of match and
  * +0x170 1 in Local Wireless, +0x250 the players (8 of {?, card}; a card's +0x390 is its controller, 8 the handheld's),
@@ -99,6 +99,7 @@ static void web_answer(u64 ret, const char *url) {
 enum { ASK_NONE, ASK_LIST, ASK_SET };
 static u64 css_next;
 static volatile LONG css_running;              /* (inside the screen's loop: a page asked now is the character select's) */
+static volatile LONG css_online;               /* (that screen is an arena's or Local Wireless's: no modes there) */
 static volatile LONG css_seen, css_up;         /* GetTickCount of its last frame; 1 while it is up, for a match with modes */
 static volatile LONG css_hot;                  /* a bit for each controller whose hand is on the button */
 static volatile LONG modes_ask, modes_ask_at;  /* Minus is held for HDR until its page comes */
@@ -111,6 +112,21 @@ static int modes_are_on(Cpu *c) {              /* (HDR forgets them by itself: a
     rt_call(&at, fn);
     return at.x[0] & 1;
 }
+/* Off in every networked match. HDR keeps the modes to itself: a player sets the same ones as the others by hand, no game
+ * tells another which are on, and two games with different ones play different matches (a desync). The mods' comparison
+ * cannot hold them: it is made when a room is joined, before the modes are picked. HDR's own reset, on the game's thread:
+ * at each frame of an online character select, and as a networked match is set up (hle_rb_core.c record_before_steps),
+ * which also catches the modes set before, or from a room's list. */
+static void modes_off(Cpu *c, const char *where) {
+    if (!modes_are_on(c)) return;
+    u64 fn = rt_symbol("hdr__game_modes__reset_custom_mode");
+    if (!fn) { fprintf(stderr, "[web] %s: this HDR has no way to switch its modes off\n", where); return; }
+    Cpu at = *c;
+    rt_call(&at, fn);
+    fprintf(stderr, "[web] %s: the modes are switched off (%s)\n", where, modes_names[0] ? modes_names : "not picked here");
+    menu_toast("Custom modes are off in online play");
+}
+void web_modes_online(Cpu *c) { modes_off(c, "a networked match is set up"); }
 static const char *modes_now(Cpu *c) { return modes_url[0] && modes_are_on(c) ? modes_url : "http://localhost/"; }
 
 static void modes_answer(const WebPicks *w, int ok) {
@@ -130,7 +146,9 @@ static int css_pad_bit(u32 id) { return id < 8 ? 1 << id : id == 0x20 || id == 8
 static void css_loop(Cpu *c) {
     u64 css = c->x[0];
     u32 kind = ld32(css + 0x16c);
-    int has_modes = kind == 0 || kind == 0xb || kind == 0x13 || ld32(css + 0x170) == 1;   /* Smash, Training, an arena */
+    int online = kind == 0x13 || ld32(css + 0x170) == 1, has_modes = !online && (kind == 0 || kind == 0xb);   /* an arena, Local Wireless; Smash, Training */
+    if (online) modes_off(c, "an online character select");
+    InterlockedExchange(&css_online, online);
     int hot = 0;
     u64 hands = ld64(css + 0xdf0), players = ld64(css + 0x250), end = ld64(css + 0x258);
     for (int i = 0; has_modes && hands && players && i < 8 && players + 0x10ull * i < end; i++) {
@@ -210,6 +228,12 @@ HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22Sh
         fprintf(stderr, "[web] offline page answered with SSBU_WEB: %s\n", fixed);
         web_answer(ret, fixed);
         InterlockedExchange(&modes_ask, ASK_NONE);
+        return;
+    }
+    if (css_running && css_online) {   /* (Minus at an online character select: HDR asks for its list) */
+        InterlockedExchange(&modes_ask, ASK_NONE);
+        web_answer(ret, "http://localhost/");
+        menu_toast("Custom modes are off in online play");
         return;
     }
     char page[512];
