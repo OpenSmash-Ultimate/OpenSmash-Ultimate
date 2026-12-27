@@ -4,10 +4,13 @@ from pathlib import Path
 import os
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
+import hdr_motion  # noqa: E402
 import mods  # noqa: E402
 
 OLD = 'D:\\Games\\OpenSmash\\dump\\modules\\' if os.name == 'nt' else '/old/OpenSmash/dump/modules/'
@@ -33,6 +36,21 @@ class MovedFolderTests(unittest.TestCase):
         self.assertEqual(mods.vanilla_cfg(self.tree), here)
         for name in ('romfs.cfg', 'romfs_vanilla.cfg'):
             self.assertEqual((self.modules / name).read_text(encoding='utf-8').splitlines(), here)
+
+    def test_hdr_reads_the_data_before_apply(self):
+        # (HDR's motion lists are written before mods.apply: hdr.py bake_motion, in turning HDR on, "only HDR" and its update)
+        opened = []
+
+        def image(cfg):
+            opened.append(Path(cfg).read_text(encoding='utf-8').splitlines())
+            return types.SimpleNamespace(read=lambda off, n: b'')
+        for name in ('romfs.cfg', 'romfs_vanilla.cfg'):   # (the second is there once mods were applied)
+            self.write(name, OLD)
+            with mock.patch.object(mods, 'RomfsImage', image), mock.patch.object(mods, 'romfs_entries', lambda _image: [('data.arc', 0, 1)]), \
+                    mock.patch.object(mods, 'Arc', lambda read: types.SimpleNamespace(get=None)):
+                hdr_motion.game_files(self.tree)
+        here = ['layered', str(self.modules / 'romfs.layers'), str(self.modules / 'romfs_update.bin')]
+        self.assertEqual(opened, [here, here])
 
     def test_an_install_in_its_place_is_left_alone(self):
         self.write('romfs.cfg', str(self.modules) + os.sep)
