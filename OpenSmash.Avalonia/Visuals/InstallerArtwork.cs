@@ -143,7 +143,7 @@ public sealed partial class ClassicSurface
         var rows = new List<(string Id, Action<float, int> Paint)>();
         if (files)
         {
-            rows.Add(("game", (ry, k) => PaintPathRow(g, "game", "opt:card", "Game files", _gamePath, _gameStatus, _gameOk, GameHint, x, ry, w, h)));
+            rows.Add(("game", (ry, k) => PaintPathRow(g, "game", "opt:card", "Game files", _gamePath, _gameStatus, CheckingFiles && VerdictHere == null ? null : _gameOk, VerdictHere is { Ok: false, Problem.Length: > 0 } v ? char.ToUpperInvariant(v.Problem[0]) + v.Problem[1..] : GameHint, x, ry, w, h)));
             rows.Add(("keys", (ry, k) => PaintPathRow(g, "keys", "opt:key", "Keys", _keysPath, _keysStatus, _keysOk, KeysHint, x, ry, w, h)));
             rows.Add(("firmware", (ry, k) => PaintPathRow(g, "firmware", "opt:chip", "Firmware", _fwPath, _fwStatus, _fwOk, FirmwareHint, x, ry, w, h)));
             rows.Add(("name", (ry, k) => PaintNameRow(g, x, ry, w, h, k)));
@@ -173,7 +173,7 @@ public sealed partial class ClassicSurface
         PopFade(g, last);
         if (_setupSel == _setupNeed && SetupMissing(_setupNeed)) _help = OpenSmash.Launcher.UiLocale.Text(_setupNeedText);
         string label = _failedBefore || BuildBegun ? "Resume" : _succeeded && _jobKind == "install" && !_jobDry ? "Build again" : Installed ? "Rebuild" : "Build the game";
-        _corner = ("act:install", label, "build", true);
+        _corner = ("act:install", label, "build", VerdictHere is not { Ok: false });   // (off while the build would stop at the game files: CantUse.cs)
         if (Sel("act:install")) _help = OpenSmash.Launcher.UiLocale.Text(_gameOk == true && _keysOk == true ? BuildHint : "Choose your game files and keys first.");
     }
 
@@ -212,7 +212,7 @@ public sealed partial class ClassicSurface
         {
             SinkDoes(g, "clear:" + id, "Clear", "bin", end - pw, py, pw, ph, Sel("clear:" + id)); AddHit("clear:" + id, end - pw - 6 * s, y, pw + 6 * s + 22 * s, h); end -= pw + 14 * s;
         }
-        Says(pick, title, chosen ? path : UiLocaleText(status)); Says("clear:" + id, "Clear", UiLocaleText(title));
+        Says(pick, title, chosen ? path + ", " + UiLocaleText(status) : UiLocaleText(status)); Says("clear:" + id, "Clear", UiLocaleText(title));
         SinkDoes(g, pick, "Browse", "folder", end - pw, py, pw, ph, Sel(pick));
         AddHit(pick, x, y, (clear ? end + 7 * s : x + w) - x, h);
         // the folder, and under it what was found there

@@ -1,5 +1,6 @@
-// What "Check files" found in the folder with the game files (tools/gamefiles.py --json): the game, its update and its DLC as a list
-// with marks, and in words only what is wrong and what to do about it.
+// What the setup's check found in the folder with the game files (tools/gamefiles.py --json): the game, its update and its DLC as a list
+// with marks, and in words only what is wrong and what to do about it. The check runs by itself once a folder is there
+// (MainWindow.FileCheck.cs) and its answer stays on the page; "Check files" shows all of it.
 using System.Drawing;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -10,14 +11,45 @@ public sealed partial class ClassicSurface
     sealed record FoundFile(string Label, string Value, string File, bool? Ok);
     const string NeededUpdate = "13.0.5";
 
-    public void ShowFileCheck(JsonElement result)
+    /// <summary>what the check said of these two folders; of any others it says nothing</summary>
+    sealed record Verdict(string Game, string Keys, bool Ok, List<FoundFile> Found, string Problem, string Told);
+    Verdict? _verdict; (string Game, string Keys) _lookedAt;
+    Verdict? VerdictHere => _verdict is { } v && v.Game == _gamePath && v.Keys == _keysPath ? v : null;
+    /// <summary>a folder with game files and one with keys are there, and not looked into yet (the window looks: LookAtFiles)</summary>
+    public Action? FilesChosen;
+    // (an emulator's folder that setup found by itself, and the ones that have no game in them: not proposed again)
+    bool _gameFound; readonly HashSet<string> _noGameIn = [];
+
+    /// <summary>the check that ran by itself: its answer goes into the rows, without a box</summary>
+    public void KnowFiles(JsonElement result)
+    {
+        Judge(result);
+        if (_gameFound && VerdictHere is { Ok: false } v && !v.Found.Any(f => f is { Label: "Game", Ok: true })) { _noGameIn.Add(_gamePath); _gamePath = ""; _gameFound = false; }
+        CheckFolders(); UpdateNativeControls();
+    }
+
+    /// <summary>the check found something missing in the folder that is chosen</summary>
+    public bool FilesWrong => IsInstaller && VerdictHere is { Ok: false };
+    public void SayFilesWrong() => SetupNeeds(true);
+
+    void Judge(JsonElement result)
     {
         string problem = Str(result, "problem"); bool ok = result.TryGetProperty("program", out var program) && program.ValueKind == JsonValueKind.Object;
-        var lines = result.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.Array ? summary.EnumerateArray().Select(v => v.GetString() ?? "").ToList() : [];
-        var found = FoundFiles(lines, ok);
-        _gameOk = ok;
-        _gameStatus = ok ? "Game files checked and ready" : found.Count == 0 ? "No game files in this folder" : found.Any(f => f is { Label: "Game", Ok: false }) ? "The game itself is missing here"
-            : found.Any(f => f is { Label: "Update", Ok: false }) ? "Needs the update 13.0.5" : "These files can't be used yet";
+        var found = FoundFiles(Summary(result), ok);
+        FoundFile? Row(string label) => found.FirstOrDefault(f => f.Label == label);
+        string update = Row("Update")?.Value ?? "", told = "These files can't be used yet"; if (update == "Included") update = NeededUpdate; bool numbered = update != "" && char.IsAsciiDigit(update[0]);
+        if (ok) told = !numbered ? "Game files checked and ready" : Row("DLC") is { } dlc ? UiFormat("Game and update {0} found, {1} DLC", update, dlc.Value) : UiFormat("Game and update {0} found, no DLC", update);
+        else if (found.Count == 0) told = Summary(result).Any(l => l.StartsWith("None of them is")) ? "The files here are of other games" : "No game files in this folder";
+        else if (Row("Game") is { Ok: false }) told = numbered ? UiFormat("Update {0} found, but the game itself is missing", update) : "The game itself is missing here";
+        else if (Row("Update") is { Ok: false }) told = numbered ? UiFormat("Update {0} found, but {1} is needed", update, NeededUpdate) : UiFormat("Game found, but the update {0} is missing", NeededUpdate);
+        _verdict = new(_gamePath, _keysPath, ok, found, problem, told);
+    }
+    static string UiFormat(string text, params object?[] with) => OpenSmash.Launcher.UiLocale.Format(text, with);
+    static List<string> Summary(JsonElement result) => result.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.Array ? summary.EnumerateArray().Select(v => v.GetString() ?? "").ToList() : [];
+
+    public void ShowFileCheck(JsonElement result)
+    {
+        Judge(result); CheckFolders(); var (ok, found, problem) = (_verdict!.Ok, _verdict.Found, _verdict.Problem); var lines = Summary(result);
         if (!ok) _setupSel = "pick:game";
         // (what could not be read is said only when it may be the reason)
         string words = ok && _unconfirmed ? OpenSmash.Core.UnconfirmedFiles.Text : ok ? "Everything the build needs is here." : problem != "" ? char.ToUpperInvariant(problem[0]) + problem[1..] : "No supported game program found";

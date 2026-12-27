@@ -281,6 +281,7 @@ public sealed partial class ClassicSurface : Control
     public void SetFolder(string kind,string path)
     {
         if(path!="")path=ChosenFolders.Meant(kind,path);
+        if(kind!="firmware"){_verdict=null;_lookedAt=default;}if(kind=="game")_gameFound=false;   // (chosen again: its files may be others by now)
         switch(kind) { case "game":_gamePath=path;break;case "keys":_keysPath=path;break;case "firmware":_fwPath=path;break; }
         CheckFolders();
     }
@@ -297,7 +298,7 @@ public sealed partial class ClassicSurface : Control
         {
             string dir=Path.Combine(basePath,name);
             foreach(string key in new[]{Path.Combine(dir,"keys"),Path.Combine(dir,"system")}) if(_keysPath==""&&File.Exists(Path.Combine(key,"prod.keys")))_keysPath=key;
-            foreach(string game in new[]{Path.Combine(dir,"nand","user","Contents","registered"),Path.Combine(dir,"bis","user","Contents","registered")}) if(_gamePath==""&&ChosenFolders.Game(game)==ChosenFolders.Look.Fine)_gamePath=game;
+            foreach(string game in new[]{Path.Combine(dir,"nand","user","Contents","registered"),Path.Combine(dir,"bis","user","Contents","registered")}) if(_gamePath==""&&!_noGameIn.Contains(game)&&ChosenFolders.Game(game)==ChosenFolders.Look.Fine)(_gamePath,_gameFound)=(game,true);
             foreach(string fw in new[]{Path.Combine(dir,"nand","system","Contents","registered"),Path.Combine(dir,"bis","system","Contents","registered")}) if(_fwPath==""&&!without&&ChosenFolders.Firmware(fw)==ChosenFolders.Look.Fine)_fwPath=fw;
         }
         if(_keysPath==""&&File.Exists(Path.Combine(home,".switch","prod.keys")))_keysPath=Path.Combine(home,".switch");
@@ -314,9 +315,13 @@ public sealed partial class ClassicSurface : Control
         _gameOk=game==ChosenFolders.Look.Fine;_keysOk=keys==ChosenFolders.Look.Fine;_fwOk=_fwPath==""||fw==ChosenFolders.Look.Fine;
         static string Wrong(ChosenFolders.Look look,string none)=>look switch{ChosenFolders.Look.Missing=>"Folder not found",ChosenFolders.Look.Closed=>"This folder can't be opened.",ChosenFolders.Look.Empty=>"The files in this folder are empty",_=>none};
         _gameStatus=_gamePath==""?"Choose the folder containing your own dumped game":_gameOk==true?"Folder found":Wrong(game,"No game files in this folder");
+        if(_gamePath==""&&_noGameIn.Count>0)_gameStatus="Your emulator's folder does not have the game itself: choose yours";
+        else if(IsInstaller&&_gameOk==true&&VerdictHere is {} v)(_gameOk,_gameStatus)=(v.Ok,v.Told);
+        else if(_gameOk==true&&CheckingFiles)_gameStatus="Checking your game files\u2026";
         _keysStatus=_keysPath==""?"Choose the folder with your prod.keys":_keysOk==true?"prod.keys found":keys==ChosenFolders.Look.Empty?"prod.keys is empty":"prod.keys was not found in this folder";
         _fwStatus=_fwPath==""?"Optional: open-source fonts will be used":_fwOk==true?"Firmware folder chosen":Wrong(fw,"No firmware files in this folder");
         _status=Installed?"Check the folders, then Rebuild. Steps already done are skipped.":"Choose your files, type your name, then build the game.";
+        if(IsInstaller&&_gameOk==true&&_keysOk==true&&VerdictHere==null&&_lookedAt!=(_gamePath,_keysPath)){_lookedAt=(_gamePath,_keysPath);FilesChosen?.Invoke();}   // (FileCheck.cs)
         InvalidateVisual();return _gameOk==true&&_keysOk==true&&_fwOk==true;
     }
     void UpdateNativeControls()
@@ -520,7 +525,7 @@ public sealed partial class ClassicSurface : Control
         if(_board!=null&&id is not ("close" or "min" or "max")){Choose(id,ActivateBoard);return;}   // (PadBoard.cs)
         if(_folders!=null&&id is not ("close" or "min" or "max")){ActivateFolder(id);return;}   // (FolderBoard.cs)
         if(StartingGame&&!HasPrompt&&id is not ("close" or "min" or "max" or "play:stop"))return;   // (what a start asks is answered)
-        if(!HasPrompt&&_cant.ContainsKey(id)){Refuse(Key.Right);return;}   // (CantUse.cs)
+        if(!HasPrompt&&_cant.ContainsKey(id)&&id!="act:install"){Refuse(Key.Right);return;}   // (CantUse.cs)
         Fired(id);Choose(id,CarryOut);   // (Feel.cs, MenuSounds.cs)
     }
     void CarryOut(string id)

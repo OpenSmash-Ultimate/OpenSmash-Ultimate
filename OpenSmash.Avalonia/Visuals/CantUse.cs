@@ -12,6 +12,7 @@ public sealed partial class ClassicSurface
     // Why a grey button cannot be pressed. (Play's choices: WhyNot in PlayArtwork.cs; Settings' rows: SettingsWhyOff.cs)
     string WhyCant(string id)
     {
+        if (id == "act:install" && VerdictHere is { Ok: false } v) return v.Told;
         if (IsInstaller || id == "sticks:done") return "";   // (setup says it itself; the sticks: what to do is there)
         if (id.StartsWith("remap:") || id.StartsWith("sticks:")) return "Connect a controller.";
         if (id == "storage:shaders" && Project?.IsBuilt != true) return "Set up the game first";

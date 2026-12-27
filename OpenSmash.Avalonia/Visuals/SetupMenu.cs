@@ -69,7 +69,7 @@ public sealed partial class ClassicSurface
     GraphicsState PushRound(Graphics g, int i) { if (!SetupTabbed) return PushIn(g, i); _alpha = 1; return g.Save(); }
 
     /// <summary>the game files are being read (MainWindow.CheckFiles)</summary>
-    public bool CheckingFiles { get => _checkingFiles; set { _checkingFiles = value; InvalidateVisual(); } }
+    public bool CheckingFiles { get => _checkingFiles; set { _checkingFiles = value; if (IsInstaller && !_running) CheckFolders(); InvalidateVisual(); } }
     bool _checkingFiles;
 
     string SetupPage => _view == "setup" ? "setup" + _setupTab : _view == "build" ? _logTab ? "log" : "build" : _bootstrapBusy ? "download" : "bootstrap";
@@ -202,7 +202,7 @@ public sealed partial class ClassicSurface
     bool SetupNeeds(bool build)
     {
         CheckFolders();
-        (_setupNeed, _setupNeedText) = _gameOk != true ? ("pick:game", "Choose your game files first.") : _keysOk != true ? ("pick:keys", "Choose the folder with prod.keys first.") : _fwOk == false ? ("pick:firmware", _fwStatus == "Folder not found" ? "This folder is gone. Choose another or clear it." : "Choose another folder or clear it.")
+        (_setupNeed, _setupNeedText) = _gameOk != true ? ("pick:game", VerdictHere is { Ok: false } v ? v.Told : "Choose your game files first.") : _keysOk != true ? ("pick:keys", "Choose the folder with prod.keys first.") : _fwOk == false ? ("pick:firmware", _fwStatus == "Folder not found" ? "This folder is gone. Choose another or clear it." : "Choose another folder or clear it.")
             : build && Username == "" ? ("setup:name", "Type your name first.") : build && Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows && !_optLicense ? ("opt:license", "Building needs Microsoft's license terms accepted.") : ("", "");
         if (_setupNeed == "") return false;
         _view = "setup"; _setupTab = 0; UpdateNativeControls(); (_setupSel, _hover) = (_setupNeed, ""); Refuse(Key.Right); return true;
@@ -220,6 +220,7 @@ public sealed partial class ClassicSurface
         if (id == "act:home") { if (Installed && !_running) LeaveSetup(); return true; }
         if (id == "opt:save_disk") { ToggleSaveDisk(); return true; }
         if (id == "bootstrap:download" && _bootstrapPlace == FolderState.Taken) { _setupSel = "bootstrap:browse"; Refuse(Key.Down); return true; }
+        if (id == "act:check") _verdict = null;   // (asked for: looked at anew)
         if (id is "act:install" or "act:check" && _view == "setup" && SetupNeeds(id == "act:install")) return true;
         if (id == "setup:terms") { OpenOrSay("https://go.microsoft.com/fwlink/?LinkId=2327714"); return true; }
         if (id == "setup:guide" && ByPad)

@@ -74,6 +74,7 @@ public sealed partial class MainWindow : Window
         };
         Closed+=(_,_)=>{_closed=true;_modQueueLook?.Stop();KeepSize();_=_fileCheckCancel?.CancelAsync();ArenaClosed();CommunityStop();Surface.CancelChangePrompt();_shaderCancel?.Cancel();_store?.Cancel();};
         if(enableBackgroundActions)Activated+=(_,_)=>{if(_opened)_=CheckExternalChanges();};
+        if(enableBackgroundActions){Surface.FilesChosen=()=>Dispatcher.UIThread.Post(()=>_=LookAtFiles());Activated+=(_,_)=>LookAgain();}   // (MainWindow.FileCheck.cs)
         if(enableBackgroundActions)Activated+=(_,_)=>_=ArenaLook();   // (installed, updated or started by SSBU Arena itself meanwhile)
         Activated+=(_,_)=>Surface.InvalidateVisual();   // (Pace.cs)
         if(enableBackgroundActions){Surface.FollowSystemMotion();Activated+=(_,_)=>Surface.FollowSystemMotion();}   // (Calm.cs)
@@ -305,6 +306,8 @@ public sealed partial class MainWindow : Window
     {
         if(Surface.IsInstalling)return;
         var p=RequireProject();
+        if(Surface.CheckingFiles){await Task.WhenAny(_fileCheck,Task.Delay(15000));if(_closed||Surface.IsInstalling)return;}   // (its answer is seconds away; Python's first set-up is the build's to do)
+        if(Surface.FilesWrong){Surface.SayFilesWrong();return;}
         if(!Surface.CheckFolders()){Surface.Alert("Fix these folders","Choose your game files and keys. The line under each folder says what is missing.");return;}
         if(Surface.Username==""){Surface.Alert("Your name","Type your name first.");return;}
         if(p.Platform==DesktopPlatform.Windows&&!Surface.AcceptLicense){Surface.Alert("License terms","Accept Microsoft's license terms in Options before installing the compiler, or install the build tools yourself first.");return;}
