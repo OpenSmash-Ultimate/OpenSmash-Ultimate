@@ -144,6 +144,12 @@ int gpu_rb_written_at(u64 i, u64 *lo, u64 *hi) {
     return 1;
 }
 
+#ifdef __linux__
+#include "gpu_renderer.h"
+#include "renderer.h"
+#include "linux/include/read_guard.h"
+#include "linux/gpu_apart.inc"
+#endif
 static DWORD WINAPI gpu_thread(LPVOID unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"gpu");
@@ -166,6 +172,9 @@ static DWORD WINAPI gpu_thread(LPVOID unused) {
         if (j->hide) gpu_hidden_since_present = 1;
         gpu_submit(j->channel, j->entries, j->count);   /* (the job stays put until `done` passes it) */
         gpu_job_hidden = 0;
+#ifdef __linux__
+        if (gpu_apart_on) gpu_apart_end();
+#endif
         rbw_publish();   /* (before `done` passes it: a save that waited for this submission finds its writes) */
         gpu_q_busy_ms[j->fast] += (double)(rt_now_ns() - q0) / 1e6; gpu_q_jobs[j->fast]++;
         AcquireSRWLockExclusive(&lock);

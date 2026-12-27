@@ -2057,6 +2057,7 @@ static int gone_in(const void *p, size_t n) {
 #endif
 /* n bytes of guest memory at host address src into dst: 0 (dst partly written) if any of it is gone. */
 static int guest_read(void *dst, const void *src, size_t n) {
+    src = GPU_SEEN(src, n);
     volatile int ok = 1;
     int was = rt_probing;
     rt_probing = 1;
@@ -2076,6 +2077,7 @@ static int guest_read(void *dst, const void *src, size_t n) {
 /* Whether a (a host copy) holds the n bytes of guest memory at src: 0 if they differ or some are gone. */
 static int guest_same(const void *a, const void *src, size_t n) {
     if (gone_in(src, n)) return 0;
+    src = GPU_SEEN(src, n);
     volatile int same = 0, ok = 1;
     int was = rt_probing;
     rt_probing = 1;
@@ -2613,7 +2615,7 @@ static void write_gpu(u64 va, const u8 *src, u64 n) {
         u64 k = 0x1000 - ((va + done) & 0xFFF);
         if (k > n - done) k = n - done;
         u64 g = gpu_va_to_guest(va + done);
-        if (g) { memcpy(P(void, g), src + done, k); gpu_rb_wrote(g, k); }
+        if (g && !GPU_PUT(g, src + done, k)) { memcpy(P(void, g), src + done, k); gpu_rb_wrote(g, k); }
         done += k;
     }
 }
@@ -3553,6 +3555,9 @@ static VShader *find_shader_new(u64 g, int stage, u32 vs_outputs, const CbBindin
     u64 key = (u64)stage | (u64)vs_outputs << 4 | (stage == SHADER_COMPUTE ? ((u64)local[0] ^ (u64)local[1] << 11 ^ (u64)local[2] << 22 ^ (u64)shared << 33) << 36 : 0)
             | (u64)(alpha_tested != 0) << 63;
     VSlot *slot = &vslots[((g >> 4) * 0x9E3779B97F4A7C15ull ^ key) >> 50 & (VSLOTS - 1)];
+#ifdef __linux__
+    if (gpu_apart_on) gpu_apart_missed(g, (slot->s && slot->g == g && slot->key == key ? slot->size : shader_size(p, 0x40000)) - skip);
+#endif
     u64 gen = 0;
     int have_gen = 0, same_batch = 0;
     if (slot->s && slot->g == g && slot->key == key && slot->batch == gpu_stat_batches && memo_on()) {
@@ -3983,6 +3988,11 @@ static VkImageView crop_view(Surface *rt, const TextureDesc *d, int srgb) {
 /* The texture a header describes, as a draw reads it (gpu_d3d11.c's get_texture): a render target at
  * its address, else the texture cache's (made from guest memory, again when the write watch or a
  * sample of its bytes says it changed). *rt: the render target it is, if one. */
+#ifdef __linux__
+#define TEX_FROM guest_at   /* (the frame drawn beside a rollback's load: from its own copy, gpu_apart.h) */
+#else
+#define TEX_FROM g
+#endif
 static Texture *got_texture;   /* (get_texture: the cache's texture it gave a view of, else NULL) */
 static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Surface **rt_out) {
     TextureDesc d;
@@ -4038,6 +4048,10 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
     u64 size = is3d ? texture_3d_size(&d) : texture_layer_size(&d) * layers;
     int watch = watched(g, size);
     u64 sh = watch ? 0 : sample_hash(g, size);
+#ifdef __linux__
+    u64 guest_at = g;
+    if (gpu_apart_on && !watch) gpu_apart_missed(g, size);
+#endif
     Texture *free_slot = NULL, *lru = NULL, *hit = texture_find(g, tic);
     if (hit) {
         if (watch && !hit->stale && hit->asked != gfx_stat_presented) {   /* (asked once a frame) */
@@ -4057,6 +4071,9 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
     texture_drop(t);
     if (t != hit) { t->guest = g; memcpy(t->tic, tic, 32); texture_index_add(t); }
     if (watch) watch_written(g, size, &t->seen);   /* (before reading: a write meanwhile is news next frame) */
+#ifdef __linux__
+    if (gpu_apart_on) guest_at = H2G(GPU_SEEN(P(void, g), size));
+#endif
     u32 levels = is3d ? 1 : d.levels, max_levels = 1;
     while ((d.width >> max_levels) || (!want1d && (d.height >> max_levels))) max_levels++;
     if (levels > max_levels) levels = max_levels;
@@ -4079,7 +4096,7 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
                 u64 n = (u64)((w + d.bw - 1) / d.bw) * ((h + d.bh - 1) / d.bh);
                 u8 *blk = malloc((size_t)n * d.bytes + 64);
                 if (!blk) { need = 1; break; }
-                texture_read(&d, g, i / levels, l, blk);
+                texture_read(&d, TEX_FROM, i / levels, l, blk);
                 need = blocks_need_punch(nvn, blk, n);
                 free(blk);
             }
@@ -4091,7 +4108,7 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
             rgba[i] = malloc((size_t)w * h * 4);
             if (!blk || !rgba[i]) ok = 0;
             else {
-                texture_read(&d, g, i / levels, l, blk);
+                texture_read(&d, TEX_FROM, i / levels, l, blk);
                 if (tex_decode_rgba8(nvn, blk, (int)w, (int)h, rgba[i])) ok = 0;
                 else if (!d.astc) punched += punch_clear_texels(rgba[i], w * h);
             }
@@ -4146,9 +4163,9 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
         return VK_NULL_HANDLE;
     }
     for (u32 i = 0; i < nregions; i++) {
-        if (is3d) texture_read_3d(&d, g, data + regions[i].bufferOffset);
+        if (is3d) texture_read_3d(&d, TEX_FROM, data + regions[i].bufferOffset);
         else if (rgba) { memcpy(data + regions[i].bufferOffset, rgba[i], (size_t)regions[i].imageExtent.width * regions[i].imageExtent.height * 4); free(rgba[i]); }
-        else texture_read(&d, g, i / levels, i % levels, data + regions[i].bufferOffset);
+        else texture_read(&d, TEX_FROM, i / levels, i % levels, data + regions[i].bufferOffset);
         if (depth24) {   /* 24-bit depth words (stencil above) to floats */
             u32 *wd = (u32 *)(data + regions[i].bufferOffset);
             for (u64 j = 0, nw = (u64)regions[i].imageExtent.width * regions[i].imageExtent.height; j < nw; j++) {

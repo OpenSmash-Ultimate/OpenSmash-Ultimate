@@ -1093,7 +1093,7 @@ static void undo_push(Chunk *ch, u32 k, u8 *cur, int how) {
 /* ---- page copies on several threads (M4) ----
  * A save, a load and the undo records each copy some thousands of 4 KB pages: listed first (copy
  * jobs: s1 -> d1, then s2 -> d2; slot: d1 is that slot of undo_to, resolved when they run, as the
- * record may grow meanwhile), then copied by SSBU_RB_COPY_THREADS host threads (default 4) and this
+ * record may grow meanwhile), then copied by SSBU_RB_COPY_THREADS host threads (default: copy_threads_for) and this
  * one. Under 256 pages: here alone. A page is in one job at most within a batch. */
 /* THE STEADY PAGES BY HASH. A save compared each steady page (some 6,000-7,000 in a fight, written at every save, most
  * of them with the same bytes) with its copy in the shadow: two pages read, 1.3-2 ms a save on the copy threads. With this
@@ -1458,14 +1458,17 @@ void rb_copy_wait_report(void) {   /* (at the fight's end, and with hle_rb_core.
                 k ? "every thread, as before" : "only those with work, SSBU_RB_COPY_GATE", jobs_wait_sum[k], jobs_waits_long[k], jobs_wait_max[k]);
 #endif
 }
+/* How many copy threads a computer with n logical processors gets, without SSBU_RB_COPY_THREADS.
+ * Half of them, 4 to 8: the guest threads are held while they copy. 8 against 4 on a 16-thread PC: the steady pages' comparison 0.9 ms a
+ * save instead of 1.4, the hashes then reading memory alone. With 4 or fewer: 2 (it was 4). The listing thread copies as well, so 4 more were
+ * five threads for four processors. 2 against 4 on a 4-core Linux PC, 3 rounds each in turn, one fight: a load 4.78 ms instead of 5.08, 6.60
+ * instead of 7.04 with two games; a save 3.64 instead of 3.71, 5.02 instead of 5.26; the longest wait for them 12.0 ms instead of 23.5. */
+static int copy_threads_for(int n) { return n <= 4 ? 2 : n < 8 ? 4 : n > 16 ? 8 : n / 2; }
 static void jobs_workers(void) {
     if (undo_nt < 0) { const char *e = getenv("SSBU_RB_UNDO_NT"); undo_nt = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     if (nworkers < 0) {
         const char *e = getenv("SSBU_RB_COPY_THREADS");
-        /* (half the logical processors, 4 to 8: the guest threads are held while they copy. 8 against 4 on a 16-thread
-         * PC: the steady pages' comparison 0.9 ms a save instead of 1.4, the hashes then reading memory alone) */
-        int half = (int)rt_cpu_count() / 2;
-        nworkers = e && *e ? atoi(e) : half < 4 ? 4 : half > 8 ? 8 : half;
+        nworkers = e && *e ? atoi(e) : copy_threads_for((int)rt_cpu_count());
         if (nworkers > 16) nworkers = 16;
         for (int i = 0; i < nworkers; i++) {
             jobs_go[i] = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -3342,6 +3345,37 @@ static u64 load_compare_all(void) {
     jobs_run();
     return n;
 }
+#ifdef __linux__
+int rb_apart_in_state(u64 g) {   /* (linux/gpu_apart.inc: a page the frame drawn apart writes) */
+    const u8 *p = G2H(g);
+    Chunk *c = is_skip_page(p) ? NULL : chunk_of(p, 0);
+    return c && is_present(c, (u32)((p - c->base) >> 12));
+}
+const u8 *rb_apart_shadow(u64 page) {
+    const u8 *p = G2H(page);
+    Chunk *c = is_skip_page(p) ? NULL : chunk_of(p, 0);
+    if (!c || !is_present(c, (u32)((p - c->base) >> 12)) || !c->copy) return NULL;
+    if (sm_alias(p) && ((sm_lazy && sm_bit(sm_lazy, sm_ap(p))) || (sm_unc && sm_bit(sm_unc, sm_ap(p))))) return NULL;
+    return c->copy + (p - c->base);
+}
+static u64 rb_apart_saved;
+u64 rb_apart_saves(void) { return __atomic_load_n(&rb_apart_saved, __ATOMIC_RELAXED); }
+static void rb_apart_keep_page(u8 *p) {
+    u8 *d = gpu_apart_page(H2G(p));
+    if (d) job_add(NULL, NULL, d, p, NO_SLOT);
+}
+/* The pages a load puts back once the GPU thread has stopped - its own (djobs), the older states' (ujobs), those written since the
+ * load began - copied by the copy threads for the frame that goes on apart. */
+static void rb_apart_keep(u64 glog) {
+    for (u32 i = 0; i < ndjobs; i++) rb_apart_keep_page(djobs[i].d2);
+    for (u32 i = 0; i < nujobs; i++) rb_apart_keep_page(ujobs[i].d1 ? ujobs[i].d1 : ujobs[i].d2);
+    u64 to = gpu_rb_written_count(), lo, hi;
+    for (u64 i = glog; i < to; i++)
+        if (gpu_rb_written_at(i, &lo, &hi))
+            for (u64 g = lo; g < hi; g += 0x1000) if (rb_apart_in_state(g)) rb_apart_keep_page(G2H(g));
+    jobs_run();
+}
+#endif
 static u64 undo_beside(int age, int phase);   /* (below the ring) */
 static int undo_content_only(int age);
 static u64 undo_entries(int age);
@@ -3402,8 +3436,18 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
         }
 #endif
         double tw = now_ms();
+#ifdef __linux__
+        /* (the frame just drawn goes on apart, with copies of its own: linux/gpu_apart.inc. The newest state too, which has no undo
+         * records: what was queued before its save has run by now, gdef_settle) */
+        int apart = (ld_marks || (!age && sm_on)) && gpu_apart_hold(gmark);
+        if (apart && gpu_rb_written_count() - glog > 16000) { gpu_apart_go(0); apart = 0; }   /* (more written than its log is sure to hold) */
+        if (!apart)
+#endif
         gpu_queue_wait(gmark);   /* (nothing more is queued: every guest thread is held) */
         ld_gpu_wait_ms = now_ms() - tw;
+#ifdef __linux__
+        if (apart) rb_apart_keep(glog);   /* (what is about to be put back, copied first: that frame's own) */
+#endif
         for (u32 i = 0; i < ndjobs; i++) {   /* the GPU's own pages */
             if (njobs == jobs_cap) jobs = realloc(jobs, sizeof *jobs * (jobs_cap = jobs_cap ? jobs_cap * 2 : 8192));
             jobs[njobs++] = djobs[i];
@@ -3435,6 +3479,9 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
         }
         if (over) { if (ld_marks) jobs_run(); njobs = 0; ld_beside_overrun++; again = load_compare_all(); }
         else jobs_run();
+#ifdef __linux__
+        if (apart) gpu_apart_go(1);
+#endif
         ld_beside++; ld_beside_again += again;
         tu = now_ms();
         if (ld_marks) { undo_marks_off(); ld_marks = 0; mstat.undo_pages = undo_entries(age); }
@@ -3767,6 +3814,9 @@ static void sdrop_over(const char *how) {
  * still there that loading was a match's highest memory in use (a Mac: 5.13 GB, 0.41 of copies and 0.26 of empty records). */
 void rb_shadow_drop_step(void) {
     if (!sdrop_run) return;
+#ifdef __linux__
+    if (__atomic_load_n(&gpu_apart_on, __ATOMIC_ACQUIRE)) return;   /* (a frame drawn apart asks which pages are in the states: its writes would go into memory) */
+#endif
     static double most = -1;   /* (SSBU_RB_SHADOW_DROP_MS: ms a step, 1.5; 0: 16 MB of blocks and SDROP_STEP chunks whatever they take, up to 30 ms) */
     if (most < 0) { const char *e = getenv("SSBU_RB_SHADOW_DROP_MS"); most = e && *e ? atof(e) : 1.5; if (!(most >= 0)) most = 1.5; }
     double t = now_ms();
@@ -3787,6 +3837,9 @@ void rb_shadow_drop_step(void) {
  * save's states. */
 static void sdrop_rest(void) {
     if (!sdrop_run) return;
+#ifdef __linux__
+    while (__atomic_load_n(&gpu_apart_on, __ATOMIC_ACQUIRE)) YieldProcessor();   /* (as in the step; long over by then) */
+#endif
     double t = now_ms();
     sdrop_chunks(nchunks);
     sdrop.ms += now_ms() - t;
@@ -3941,6 +3994,9 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     if (rb_resumed) { rb_resumed = 0; finish_load(); return 2; }
     if (prev) undo_empty(&prev->undo);
     undo_to = prev ? &prev->undo : NULL;
+#ifdef __linux__
+    __atomic_fetch_add(&rb_apart_saved, 1, __ATOMIC_RELAXED);
+#endif
     int barrier = 0;
     if (!memory_save(&barrier)) { undo_to = NULL; release(); return 0; }
     double tw = now_ms();
@@ -4333,6 +4389,9 @@ static void finish_load(void) {
         if (put_side >= 0) { for (int i = 0; i < PL_N; i++) pld_side[put_side].ms[i] += pl_t[i]; pld_side[put_side].n++; pld_side[put_side].cnt[PC_UNDO] += mstat.undo_pages; pld_side[put_side].cnt[PC_COPIED] += once_seen; }
         load_prof = 0;
     }
+#ifdef __linux__
+    if (!(loads % 100)) { char b[600]; gpu_apart_counts(b, sizeof b); fprintf(stderr, "[rb] apart: %s\n", b); }
+#endif
     if (!quiet || total > 12 || !(loads % 100))
         fprintf(stderr, "[rb] LOAD %lld: %.1f ms (save %lld, %d back); memory: %llu pages copied back (%llu MB; layout walk %u, %llu pages committed or decommitted) in %.1f ms "
                 "[layout %.1f, alias stamps %.1f, alias pages %.1f, watched %.1f, (de)commits %.1f, compared %.1f], undo %llu pages in %.1f ms; state map %llu hot pages (%llu steady), %llu calls over %llu pages; "

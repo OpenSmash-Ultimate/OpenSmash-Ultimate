@@ -83,6 +83,21 @@ static void watch_take_locked(u64 lo, u64 hi) {
     }
 }
 
+#ifdef __linux__
+/* (linux/gpu_apart.inc) These pages written, for everyone who asks from now on: what was read of them meanwhile was not memory's. */
+void watch_restamp(const u64 *pages, u32 n) {
+    AcquireSRWLockExclusive(&watch_lock);
+    u64 stamp = ++watch_clock;
+    for (u32 i = 0; i < n; i++) {
+        if (pages[i] < ALIAS_BASE || pages[i] >= ALIAS_BASE + ALIAS_SIZE) continue;
+        u64 p = (pages[i] - ALIAS_BASE) >> 12;
+        WatchChunk **c = &watch_chunks[p / WATCH_CHUNK];
+        if (*c || (*c = calloc(1, sizeof **c))) (*c)->page[p % WATCH_CHUNK] = (*c)->newest = stamp;
+    }
+    ReleaseSRWLockExclusive(&watch_lock);
+}
+#endif
+
 /* (rollback netplay, SSBU_RB) The savestate's own questions about the alias area, through the same
  * stamps, so the textures' news stays theirs: take the news for [lo, hi) and say the clock; the
  * first page in [p, hi) stamped after `seen`. */
