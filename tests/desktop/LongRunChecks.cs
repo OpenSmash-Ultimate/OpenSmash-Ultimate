@@ -519,7 +519,8 @@ while True:
             // "OpenSmash updated" is no word for a game that cannot be started yet: it comes when the shaders are prepared
             Environment.SetEnvironmentVariable("OPENSMASH_SHADERS_AUTO", null); File.WriteAllText(In("tools/shader_aot.py"), "import os,sys,time\nif '--state' in sys.argv:\n print('{\"state\":\"'+('ready' if os.path.exists('made') else 'needed')+'\"}');sys.exit(0)\nwhile not os.path.exists('go'): time.sleep(.05)\nif os.path.exists('bad'): sys.exit(10)\nopen('made','w').close()\n");
             foreach (bool bad in new[] { false, true })
-            {
+            {   // (the first: just replaced by the new launcher, and GitHub refuses to the end. The game is updated all the same)
+                if (!bad) { Refuse(commit); global::OpenSmash.Program.Arguments = ["--updated"]; } else { net.Codes.Clear(); global::OpenSmash.Program.Arguments = arguments; }
                 File.Delete(In("made")); File.Delete(In("go")); if (bad) File.WriteAllText(In("bad"), ""); UpdateState.Mark(marker, Mine); window = Opened(root); s = window.Surface; Call(window, "WatchShaders"); boot = (Task)Call(window, "CheckExternalChanges", true, false)!; var seen = new List<string>();
                 bool Look() { Call(window, "GateTick"); string now = Says(s); if (now != "" && (seen.Count == 0 || seen[^1] != now)) seen.Add(now); return false; }
                 Wait(() => { Look(); return !File.Exists(marker) && boot.IsCompleted; }); var clock = Stopwatch.StartNew(); Wait(() => Look() || clock.Elapsed.TotalSeconds > 3); var gate = s.ShaderGate();

@@ -63,8 +63,8 @@ public sealed partial class MainWindow
             // (an update that was stopped halfway goes on by itself: a GitHub that was too slow, or gone for a moment, is asked once more
             // before the player is, and its game built from what is here: a newer release may be out, and would be built instead)
             if(_updateUnknown&&!_closed&&_project is {} p&&UpdateMayBeRequired()&&await LeftUnbuilt(p,await LocalSourceCommit())){_askedBefore=true;try{await CheckUpdates(atBoot:true);}finally{_askedBefore=false;}}
-            // (the new launcher is here, and what belongs to it could not be asked for: nothing on screen said so)
-            if(AfterSwap&&_updateStatus=="error"&&!_closed&&!Surface.HasPrompt&&!Surface.StartingGame&&!Surface.GameRunning)Surface.Alert("Update did not finish","GitHub did not answer, so this update may not be complete. You can play now. Open OpenSmash again later: it goes on by itself.");
+            // (the new launcher is here, and what belongs to it could not be asked for: nothing on screen said so. _sayUpdated: it was updated, and only the look after it failed)
+            if(AfterSwap&&_updateStatus=="error"&&_sayUpdated==null&&!_closed&&!Surface.HasPrompt&&!Surface.StartingGame&&!Surface.GameRunning)Surface.Alert("Update did not finish","GitHub did not answer, so this update may not be complete. You can play now. Open OpenSmash again later: it goes on by itself.");
         }
         catch(Exception error){if(!_closed)Surface.Alert("Startup check",error.Message);}
     }
