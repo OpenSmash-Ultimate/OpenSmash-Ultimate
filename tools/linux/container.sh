@@ -105,6 +105,11 @@ _installer_says() {   # <root> <option>
     return 1
 }
 
+# <root>: whether the set-up would ask to make a container first
+container_waits() {
+    ! container_inside && [ "${SSBU_CONTAINER:-}" != 0 ] && [ -n "$(container_image_system)" ] && ! _host_ready "$1" && ! _kit_ready "$1"
+}
+
 container_setup() {
     local root="$1" system tool image arg yes="" answer create
     container_note "$root"

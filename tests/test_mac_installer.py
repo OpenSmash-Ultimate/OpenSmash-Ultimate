@@ -1034,6 +1034,39 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn('RAN ', log)
         self.assertNotIn('Press Return', r.stdout)   # (no one to press it)
 
+    def test_says_its_python(self):
+        """OPENSMASH_FIND_PYTHON=1 (the launcher's check of the game files): the Python it would use, and no set-up."""
+        old, new = self.bin / 'old', self.bin / 'new'
+        self.fake_python(old / 'python3', usable=False)        # (Apple's 3.9 in this one's place)
+        py = self.fake_python(new / 'python3.12')
+        write(self.bin / 'uname', '#!/bin/bash\necho arm64\n', 0o755)
+        for n, script in enumerate((INSTALL, ROOT / 'OpenSmash.Avalonia/Layout/mac/install.sh')):
+            root = self.top / f'Open Smash {n}'
+            own = root / ('tools/mac/install.sh' if n else INSTALL.name)
+            own.parent.mkdir(parents=True)
+            shutil.copy2(script, own)
+            for ready in (True, False):
+                if not ready:   # (none that fits: it gets its own, which cannot be downloaded here)
+                    write(self.bin / 'curl', '#!/bin/bash\nexit 6\n', 0o755)
+                line = 'export PATH="$1"; exec bash "$2"'
+                path = ':'.join([self.shell_path(self.bin), self.shell_path(old)] + [self.shell_path(new)] * ready + ['/usr/bin', '/bin'])
+                r = subprocess.run([BASH, '-c', line, 'x', path, own.as_posix()], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                   env={**os.environ, 'OPENSMASH_FIND_PYTHON': '1'})
+                if ready:
+                    self.assertEqual((r.returncode, r.stdout.strip()), (0, f'PYTHON {self.shell_path(py)}'), r.stderr)
+                elif not any(os.path.exists(d + '/' + p) for d in ('/opt/homebrew/bin', '/usr/local/bin', '/Library/Frameworks/Python.framework/Versions/Current/bin')
+                             for p in ('python3', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14', 'python3.15')):
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertIn('Could not download Python', r.stdout)
+                    self.assertNotIn('PYTHON ', r.stdout)
+                self.assertFalse((root / 'install.log').exists())   # (nothing was set up)
+
+    @staticmethod
+    def shell_path(path):
+        """As bash writes it (Git's, on Windows: /c/...)."""
+        s = Path(path).as_posix()
+        return f'/{s[0].lower()}{s[2:]}' if s[1:2] == ':' else s
+
     def python_download(self, sha_matches):
         root = self.top / 'root'
         root.mkdir(exist_ok=True)

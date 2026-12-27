@@ -277,7 +277,7 @@ static class SetupChecks
         {
             p.S.SetFolder("game", games); p.S.CheckFolders(); p.S.CheckFolders(); p.Step(); Check(asked == 1 && Says() == "Folder found" && !Off(), "setup: a chosen folder is looked into, once: " + asked);
             p.S.CheckingFiles = true; p.Step(); Check(Says() == "Checking your game files\u2026" && !Off(), "setup: the page says so while it is, and the build can be asked for");
-            p.S.PreparingCheck = true; p.Step(); Check(Says() == "Getting ready to check your game files\u2026" && !Off(), "setup: and that it gets ready first, where Python is not there yet: " + Says()); p.S.PreparingCheck = false; Check(Says() == "Checking your game files\u2026", "setup: then that it checks"); p.S.CheckingFiles = false;
+            p.S.PreparingCheck = true; p.Step(); Check(Says() == "Getting ready to check your game files\u2026" && !Off(), "setup: and that it gets ready first, where Python is not there yet: " + Says()); p.S.BuildWaits = true; Check(Says() == "The build starts after this check\u2026", "setup: Build pressed meanwhile: said too: " + Says()); p.S.BuildWaits = false; p.S.PreparingCheck = false; Check(Says() == "Checking your game files\u2026", "setup: then that it checks"); p.S.CheckingFiles = false;
             Check(Says() == "Folder found" && !Off(), "setup: a check that could not run changes nothing");
             foreach (var (what, told, lines) in new[] {
                 ("the update alone", "Update 13.0.5 found, but the game itself is missing", new[] { Update("13.0.5") }), ("DLC alone", "The game itself is missing here", new[] { Dlc }),
@@ -304,9 +304,10 @@ static class SetupChecks
                 {
                     OpenSmash.Launcher.UiLocale.Select(code); p.Window.Width = w; p.Window.Height = h; p.S.SetFolder("game", games); p.Step(); float z = p.Get<float>("_s"); var row = p.Hits.First(x => x.Id == "pick:game").R;
                     float button = Math.Max(150 * z, Math.Max((float)word.Invoke(p.S, ["Browse", 19 * z])!, (float)word.Invoke(p.S, ["Clear", 19 * z])!) + 38 * z * 1.1f + 30 * z), room = row.Width - 22 * z - button - 22 * z - (Math.Min(330 * z, row.Width * .34f) + row.Height * .21f + 18 * z) - 22 * z;
-                    foreach (var lines in new[] { new[] { Nothing, Shut }, [Update("13.0.5"), Shut], [Base, Shut] })
+                    foreach (var lines in new[] { null, new[] { Nothing, Shut }, [Update("13.0.5"), Shut], [Base, Shut] })
                     {
-                        Tell(false, "synthetic", lines); var (font, text) = ((OpenSmash.Visuals.Font, string))fit.Invoke(p.S, [g, Says(), 14 * z, room, false])!; least = Math.Min(least, font.Size / z);
+                        if (lines == null) { p.S.CheckingFiles = p.S.BuildWaits = true; } else { p.S.CheckingFiles = p.S.BuildWaits = false; Tell(false, "synthetic", lines); }
+                        var (font, text) = ((OpenSmash.Visuals.Font, string))fit.Invoke(p.S, [g, Says(), 14 * z, room, false])!; least = Math.Min(least, font.Size / z);
                         if (text != Says()) cut.Add($"{code} {w}x{h}: {text}");
                     }
                 }

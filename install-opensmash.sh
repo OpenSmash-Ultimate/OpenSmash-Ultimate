@@ -11,12 +11,6 @@
 {
     cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" || exit 1
 
-    # An image-based system (Fedora Atomic, Universal Blue, SteamOS): in a container of its own, which it asks about first
-    if [ -f tools/linux/container.sh ]; then
-        . tools/linux/container.sh
-        container_setup "$PWD" "$(readlink -f "${BASH_SOURCE[0]}")" "$@"
-    fi
-
     # Python 3.10 or newer runs the rest
     find_python() {
         local p
@@ -28,6 +22,22 @@
         done
         return 1
     }
+
+    # (the launcher's check of the game files, which comes before the set-up: only the Python that this will use. Nothing is
+    # installed, and none is named where a container not made yet will have its own. OpenSmash.Avalonia/Core/GameFileCheck.cs)
+    if [ -n "${OPENSMASH_FIND_PYTHON:-}" ]; then
+        [ -f tools/linux/container.sh ] && . tools/linux/container.sh && container_waits "$PWD" && exit 1
+        py=$(find_python) || exit 1
+        echo "PYTHON $(command -v "$py")"
+        exit 0
+    fi
+
+    # An image-based system (Fedora Atomic, Universal Blue, SteamOS): in a container of its own, which it asks about first
+    if [ -f tools/linux/container.sh ]; then
+        . tools/linux/container.sh
+        container_setup "$PWD" "$(readlink -f "${BASH_SOURCE[0]}")" "$@"
+    fi
+
     py=$(find_python)
     if [ -z "$py" ]; then
         echo "Setting up OpenSmash needs Python 3.10 or newer: installing it (sudo asks for your password)."

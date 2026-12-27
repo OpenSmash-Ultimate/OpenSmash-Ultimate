@@ -217,6 +217,16 @@ static class BootstrapChecks
             using var answer=GameFileCheck.Answer("warning: synthetic\n{\n \"problem\": \"\",\n \"summary\": []\n}\nlast words\n");
             check(answer!=null&&answer.RootElement.GetProperty("problem").GetString()==""&&GameFileCheck.Answer("Traceback\nModuleNotFoundError: synthetic")==null,"the file check's answer is found between other lines, and its absence noticed");
         }
+        // (the check's Python is the installer's: its own script says which, and one that does not know the question is not started)
+        if((OperatingSystem.IsWindows()?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Git","bin","bash.exe"):"/bin/bash") is var bash&&File.Exists(bash))
+            foreach(var platform in new[]{DesktopPlatform.MacOS,DesktopPlatform.Linux})
+            {
+                string folder=Parent(),script=Path.Combine(folder,"tools",platform==DesktopPlatform.MacOS?"mac":"linux","install.sh");Directory.CreateDirectory(Path.GetDirectoryName(script)!);Directory.CreateDirectory(Path.Combine(folder,"runtime"));File.WriteAllText(Path.Combine(folder,"tools","os_mods.py"),"");
+                async Task<string?> Asked(string text){File.WriteAllText(script,text);return await GameFileCheck.InstallersPython(new Project(folder,platform),new(),CancellationToken.None,bash);}
+                check(await Asked("[ -n \"$OPENSMASH_FIND_PYTHON\" ] || exit 1\necho downloading\necho PYTHON /own/3.14\n")=="/own/3.14","the file check uses the Python the installer names");
+                check(await Asked("# OPENSMASH_FIND_PYTHON\necho PYTHON /half/3.14\nexit 1\n")==null&&await Asked("# OPENSMASH_FIND_PYTHON\necho none\n")==null,"and none when it has none");
+                check(await Asked("echo PYTHON /x\necho ran > ran.txt\n")==null&&!File.Exists(Path.Combine(folder,"ran.txt")),"an installer that does not know the question is not started by it");
+            }
         if(!OperatingSystem.IsWindows())
         {
             using var stop=new CancellationTokenSource();var clock=System.Diagnostics.Stopwatch.StartNew();bool stopped=false;

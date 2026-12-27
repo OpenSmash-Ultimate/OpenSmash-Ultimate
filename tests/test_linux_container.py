@@ -88,6 +88,20 @@ class ContainerTests(unittest.TestCase):
         self.assertIn("4 GB of disk", out)           # (said before the question)
         self.assertNotIn("INSTALLER", out)
 
+    def test_says_its_python(self):
+        """OPENSMASH_FIND_PYTHON=1 (the launcher's check of the game files): the Python the set-up would use, nothing asked or
+        installed; none where a container is still to be made, which has its own."""
+        (self.root / "tools/linux/install.sh").write_bytes((ROOT / "OpenSmash.Avalonia/Layout/linux/install.sh").read_bytes())
+        self.tool("python3", "exit 1")   # (3.9)
+        self.tool("python3.14", f'exec "{Path(sys.executable).as_posix()}" "$@"')
+        for system, env, there in (('ID=ubuntu\n', {}, True), (BAZZITE, {}, False), (BAZZITE, {"FAKE_KIT": "1"}, True)):
+            self.system(system, ostree=system == BAZZITE)
+            for script in ("install-opensmash.sh", "tools/linux/install.sh"):
+                code, out, ran = self.run_script(script, env={"OPENSMASH_FIND_PYTHON": "1", **env})
+                self.assertEqual((code, ran), (0 if there else 1, []), out)
+                self.assertRegex(out, r"^PYTHON /.*/bin/python3\.14\n$" if there else "^$")
+        self.assertIsNone(self.noted())
+
     def test_silverblue_uses_its_toolbox(self):
         if shutil.which("distrobox"):
             self.skipTest("a real distrobox is here, and it comes first")

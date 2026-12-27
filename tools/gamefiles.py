@@ -371,6 +371,8 @@ def folder_problem(result, program, app=APP_ID):
     if not contents and not result.get("unread"):
         return " ".join(["there are no game files here (.nsp, .xci, .nsz or .nca).", hint or
                          "Choose the folder with the game's .nsp or .xci and its 13.0.5 update."])
+    if not contents:   # (else pick_program's "no Program NCA among them", which says nothing to a player)
+        return "none of the game files here could be opened: they are damaged, or the keys are too old."
     ours = [c for c in contents if int(c["app"], 16) == app]
     others = sorted({c["app"] for c in contents if int(c["app"], 16) != app})
     if not ours and others and os.environ.get("OPENSMASH_OTHER_GAME") != "1":

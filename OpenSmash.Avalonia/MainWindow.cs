@@ -306,7 +306,7 @@ public sealed partial class MainWindow : Window
     {
         if(Surface.IsInstalling)return;
         var p=RequireProject();
-        if(Surface.CheckingFiles){await Task.WhenAny(_fileCheck,Task.Delay(15000));if(_closed||Surface.IsInstalling)return;}   // (its answer is seconds away; Python's first set-up is the build's to do)
+        if(Surface.CheckingFiles){Surface.BuildWaits=true;await Task.WhenAny(_fileCheck,Task.Delay(15000));Surface.BuildWaits=false;if(_closed||Surface.IsInstalling)return;}   // (its answer is seconds away; Python's first set-up is the build's to do)
         if(Surface.FilesWrong){Surface.SayFilesWrong();return;}
         if(!Surface.CheckFolders()){Surface.Alert("Fix these folders","Choose your game files and keys. The line under each folder says what is missing.");return;}
         if(Surface.Username==""){Surface.Alert("Your name","Type your name first.");return;}

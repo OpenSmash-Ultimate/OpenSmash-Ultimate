@@ -110,6 +110,18 @@
         usable_python "$PWD/deps/python/bin/python3"
     }
 
+    # (the launcher's check of the game files, which comes before the set-up: only the Python that this will use, had first
+    # when there is none. OpenSmash.Avalonia/Core/GameFileCheck.cs)
+    if [ -n "$OPENSMASH_FIND_PYTHON" ]; then
+        py=$(find_python)
+        if [ -z "$py" ]; then
+            get_python || exit 1
+            py="$PWD/deps/python/bin/python3"
+        fi
+        echo "PYTHON $py"
+        exit 0
+    fi
+
     setup() {
         local py f
         echo "OpenSmash setup: $(date '+%Y-%m-%d %H:%M')"

@@ -317,7 +317,7 @@ public sealed partial class ClassicSurface : Control
         _gameStatus=_gamePath==""?"Choose the folder containing your own dumped game":_gameOk==true?"Folder found":Wrong(game,"No game files in this folder");
         if(_gamePath==""&&_noGameIn.Count>0)_gameStatus="Your emulator's folder does not have the game itself: choose yours";
         else if(IsInstaller&&_gameOk==true&&VerdictHere is {} v)(_gameOk,_gameStatus)=(v.Ok,v.Told);
-        else if(_gameOk==true&&CheckingFiles)_gameStatus=PreparingCheck?"Getting ready to check your game files\u2026":"Checking your game files\u2026";
+        else if(_gameOk==true&&CheckingFiles)_gameStatus=BuildWaits?"The build starts after this check\u2026":PreparingCheck?"Getting ready to check your game files\u2026":"Checking your game files\u2026";
         _keysStatus=_keysPath==""?"Choose the folder with your prod.keys":_keysOk==true?"prod.keys found":keys==ChosenFolders.Look.Empty?"prod.keys is empty":"prod.keys was not found in this folder";
         _fwStatus=_fwPath==""?"Optional: open-source fonts will be used":_fwOk==true?"Firmware folder chosen":Wrong(fw,"No firmware files in this folder");
         _status=Installed?"Check the folders, then Rebuild. Steps already done are skipped.":"Choose your files, type your name, then build the game.";

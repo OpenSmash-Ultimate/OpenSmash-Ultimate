@@ -177,8 +177,9 @@ class FolderProblemTests(unittest.TestCase):
         self.assertIn('Ryujinx does not keep games in this folder', got)
         got = gamefiles.folder_problem({'folder': 'D:\\Empty', 'contents': [], 'unread': []}, None)
         self.assertNotIn('Ryujinx', got)
-        # files there but unreadable (keys): pick_program's own message stays
-        self.assertIsNone(gamefiles.folder_problem({'folder': 'D:\\X', 'contents': [], 'unread': ['a.nca: key']}, None))
+        # files there but unreadable
+        got = gamefiles.folder_problem({'folder': 'D:\\X', 'contents': [], 'unread': ['a.nca: key']}, None)
+        self.assertEqual(got, 'none of the game files here could be opened: they are damaged, or the keys are too old.')
 
     def test_dlc_without_the_game(self):
         dlc = [record('dlc1.nca', 'dlc', type='data'), record('dlc2.nca', 'dlc', type='meta')]

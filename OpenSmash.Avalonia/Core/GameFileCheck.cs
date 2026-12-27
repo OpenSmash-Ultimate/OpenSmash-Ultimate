@@ -42,11 +42,24 @@ public static class GameFileCheck
         if (!File.Exists(own))
         {
             bool made = false;
-            try { made = await Do("python3", "-m", "venv", folder) == 0; }
+            if (await InstallersPython(p, log, cancellation) is not { } python) return;
+            try { made = await Do(python, "-m", "venv", folder) == 0; }
             finally { if (!made && Directory.Exists(folder)) Clear(folder); }   // (half of one would stop the installer, which looks only for its program)
             if (!made) return;
         }
         await Do(own, "-m", "pip", "install", "--disable-pip-version-check", "--quiet", "-r", p.PathIn("requirements.txt"));
+    }
+
+    const string Asks = "OPENSMASH_FIND_PYTHON";
+    /// <summary>The Python the installer itself would use, which its own script says: one of another choice (Apple's 3.9) it would make again.
+    /// The Mac's script downloads one into deps/python when there is none that fits; Linux's installs nothing. Null: none.</summary>
+    public static async Task<string?> InstallersPython(Project p, StringBuilder log, CancellationToken cancellation, string bash = "/bin/bash")
+    {
+        string script = p.PathIn("tools", p.Platform == DesktopPlatform.MacOS ? "mac" : "linux", "install.sh"), found = "";
+        if (!File.Exists(script) || !(await File.ReadAllTextAsync(script, cancellation)).Contains(Asks)) return null;   // (an older one would begin the set-up)
+        void Line(string line) { log.AppendLine(line); if (line.StartsWith("PYTHON ", StringComparison.Ordinal)) found = line[7..]; }
+        int exit = await ProcessRunner.Run(new Command(bash, [script], p.Root), Line, cancellation, environment: new Dictionary<string, string> { [Asks] = "1" });
+        return exit == 0 && found != "" ? found : null;
     }
 
     static void Clear(string folder)
