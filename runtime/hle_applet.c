@@ -6,6 +6,8 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "host.h"
 #include "gpu_backend.h"
+#include "frame_hooks.h"
+#include "net.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -115,8 +117,10 @@ static int modes_are_on(Cpu *c) {              /* (HDR forgets them by itself: a
 /* Off in every networked match. HDR keeps the modes to itself: a player sets the same ones as the others by hand, no game
  * tells another which are on, and two games with different ones play different matches (a desync). The mods' comparison
  * cannot hold them: it is made when a room is joined, before the modes are picked. HDR's own reset, on the game's thread:
- * at each frame of an online character select, and as a networked match is set up (hle_rb_core.c record_before_steps),
- * which also catches the modes set before, or from a room's list. */
+ * at each frame of an online character select, and as any networked match is set up, rollback or not (modes_set_up), which
+ * also catches the modes set before, or after the character select. HDR opens its list in an arena's room and at the Local
+ * Wireless room list too (d-pad down: src/online.rs, game_modes.rs): there the page is answered at once (modes_barred). */
+#define MODES_OFF_TEXT "Custom modes are off in online play"
 static void modes_off(Cpu *c, const char *where) {
     if (!modes_are_on(c)) return;
     u64 fn = rt_symbol("hdr__game_modes__reset_custom_mode");
@@ -124,9 +128,30 @@ static void modes_off(Cpu *c, const char *where) {
     Cpu at = *c;
     rt_call(&at, fn);
     fprintf(stderr, "[web] %s: the modes are switched off (%s)\n", where, modes_names[0] ? modes_names : "not picked here");
-    menu_toast("Custom modes are off in online play");
+    menu_toast(MODES_OFF_TEXT);
 }
 void web_modes_online(Cpu *c) { modes_off(c, "a networked match is set up"); }
+
+/* The player record builder's hook, outside rollback's (which waits for the other game there, and is not there at all with
+ * rollback off). The match block's melee mode is this match's at its set-up: 14 Online, 20 an arena's; a Local Wireless
+ * room's is a local melee's. (hle_rb_core.c has the same addresses and numbers.) */
+#ifndef MODES_MELEE_INFO
+#define MODES_MELEE_INFO 0x71052c51b0ull
+#endif
+#define MODES_SET_UP_CALLER 0x710178f3b8ull
+int net_match_on(void);   /* (hle_rb_core.c) */
+static void modes_set_up(Cpu *c, const u64 args[8], void *ctx) {
+    (void)args; (void)ctx;
+    if (c->x[1] != 0 || c->x[30] != MODES_SET_UP_CALLER) return;   /* (player 1's record, for a match) */
+    u8 melee = ld8(MODES_MELEE_INFO);
+    if (melee == 14 || melee == 20 || ldn_active() || net_match_on()) web_modes_online(c);
+}
+/* Whether a page asked for now is an online one: the character select's own kind, else Local Wireless, or other players this
+ * game sent to in the last 15 s (an arena; alone in one, the list opens, and the set-up switches the modes off). */
+static int modes_barred(void) {
+    u32 other;
+    return css_running ? css_online : ldn_active() || net_recent_peers(&other, 1, 15000) > 0;
+}
 static const char *modes_now(Cpu *c) { return modes_url[0] && modes_are_on(c) ? modes_url : "http://localhost/"; }
 
 static void modes_answer(const WebPicks *w, int ok) {
@@ -182,6 +207,8 @@ void web_modes_poll(void) {
     if (!hooked) {
         static int skip;
         if (skip++ % 20 || !rt_symbol("hdr__game_modes__is_custom_mode") || InterlockedExchange(&hooked, 1)) return;
+        if (!frame_hook_add(FRAME_HOOK_RECORD, FRAME_ORDER_ROLLBACK - 50, modes_set_up, NULL, NULL))
+            fprintf(stderr, "[web] no room for the match set-up's hook: modes may stay on online\n");
         css_next = rt_hook_function(CSS_LOOP, rt_native(css_loop, "the character select's loop"));
         return;
     }
@@ -230,12 +257,6 @@ HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22Sh
         InterlockedExchange(&modes_ask, ASK_NONE);
         return;
     }
-    if (css_running && css_online) {   /* (Minus at an online character select: HDR asks for its list) */
-        InterlockedExchange(&modes_ask, ASK_NONE);
-        web_answer(ret, "http://localhost/");
-        menu_toast("Custom modes are off in online play");
-        return;
-    }
     char page[512];
     if (!arg || !web_page_path(arg, page, sizeof page)) return;
     char dir[900], path[1200];
@@ -259,6 +280,12 @@ HLE(_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22Sh
     free(html);
     free(js);
     if (!is_picks) { fprintf(stderr, "[web] offline page %s: no browser here, closed\n", page); return; }
+    if (modes_barred()) {   /* (the game's thread is not held in an online room, for modes that would be switched off) */
+        InterlockedExchange(&modes_ask, ASK_NONE);
+        web_answer(ret, "http://localhost/");
+        menu_toast(MODES_OFF_TEXT);
+        return;
+    }
     if (css_running) {
         int set = modes_ask == ASK_SET;
         if (set) modes_answer(w, 1);

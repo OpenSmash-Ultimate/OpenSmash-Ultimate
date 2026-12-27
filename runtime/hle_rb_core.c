@@ -7134,8 +7134,8 @@ static void record_before_steps(Cpu *c) {
             if (!net_armed) fprintf(stderr, "[rb] net mode: not a match's set-up (another screen builds records: controls?): no wait, played here alone\n");
         }
     }
-    if (idx == 0 && c->x[30] == MATCH_SETUP_CALLER && ((net_mode == 2 && net_armed) || net_match_on())) {   /* (HDR's custom modes: off online) */
-        void web_modes_online(Cpu *c);   /* (hle_applet.c) */
+    if (net_mode == 2 && idx == 0 && net_armed) {   /* (HDR's custom modes, off in a relay room's match too: known as one only now) */
+        void web_modes_online(Cpu *c);   /* (hle_applet.c, whose own hook has the other networked matches) */
         web_modes_online(c);
     }
     if (net_mode == 2 && idx == 0 && net_armed) {

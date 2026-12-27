@@ -5,6 +5,7 @@ HDR 0.50's gamemodes.html and toggles.js have; no plugin files. Skipped where th
 from pathlib import Path
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -159,10 +160,17 @@ class OnlineModesTests(unittest.TestCase):
             r = subprocess.run([exe, os.path.join(d, 'modules')], capture_output=True, text=True, timeout=60, env=env)
             self.assertRegex(r.stdout, r'^\d+ checks, 0 failed\n$', r.stdout + r.stderr)
 
-    def test_the_set_up_calls_it(self):
-        """The match's set-up switches them off after the match is known to be a networked one, before its wait for the other game."""
-        text = (ROOT / 'runtime' / 'hle_rb_core.c').read_text(encoding='utf-8')
-        body = text[text.index('static void record_before_steps(Cpu *c) {'):]
+    def test_rollback_agrees(self):
+        """hle_applet.c's own hook has hle_rb_core.c's addresses and numbers; and a relay room's match, known as a networked one
+        only by rollback, switches them off before its wait for the other game."""
+        rb = (ROOT / 'runtime' / 'hle_rb_core.c').read_text(encoding='utf-8')
+        applet = (ROOT / 'runtime' / 'hle_applet.c').read_text(encoding='utf-8')
+        for ours, theirs in (('MODES_MELEE_INFO', 'MELEE_INFO'), ('MODES_SET_UP_CALLER', 'MATCH_SETUP_CALLER')):
+            at = [re.search(r'#define ' + n + r' (\w+)', t).group(1) for n, t in ((ours, applet), (theirs, rb))]
+            self.assertEqual(at[0], at[1])
+        modes = [re.search(r'#define ' + n + r' (\d+)', rb).group(1) for n in ('ONLINE_MELEE', 'ARENA_MELEE')]
+        self.assertIn('melee == %s || melee == %s ||' % tuple(modes), applet)
+        body = rb[rb.index('static void record_before_steps(Cpu *c) {'):]
         armed, off, wait = (body.index(t) for t in ('online_setup(st)', 'web_modes_online(c);', 'net_hello_wait();'))
         self.assertTrue(armed < off < wait)
 

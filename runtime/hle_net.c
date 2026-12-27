@@ -737,6 +737,12 @@ HLE(_ZN2nn3ldn10DisconnectEv) { LDN_TRACE;
 }
 
 static int has_network(void) { return L.state == LS_AP_CREATED || L.state == LS_CONNECTED; }
+int ldn_active(void) {   /* (from the room list on, or the making of a room, to its leaving) */
+    AcquireSRWLockShared(&L.lock);
+    int on = L.state != LS_NONE && L.state != LS_INITIALIZED;
+    ReleaseSRWLockShared(&L.lock);
+    return on;
+}
 int ldn_in_network(u32 ip) {
     AcquireSRWLockShared(&L.lock);
     int in = has_network() && node_of(ip) >= 0;
