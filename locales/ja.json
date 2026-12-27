@@ -2068,7 +2068,7 @@
     "Play opens when the shaders are ready.": "シェーダーの準備ができるとプレイできます。",
     "Working… this takes about 10 minutes on a PC with 6 cores, longer on a slower one.": "処理中… 6コアのPCで約10分、遅いPCではさらにかかります。",
     "Takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can stop and pick up later.": "6コアのPCで約10分、遅いPCではさらにかかります。途中で止めて、あとで続けられます。",
-    "About 10 min on 6 cores": "6コアで約10分",
+    "About 10 min or more": "約10分、またはそれ以上",
     "This takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can't play until it's done.": "6コアのPCで約10分、遅いPCではさらにかかります。終わるまでプレイできません。",
     "This takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can close the window and pick up later.": "6コアのPCで約10分、遅いPCではさらにかかります。ウィンドウを閉じて、あとで続けられます。",
     "If your firewall is on, macOS asks once about connections when you host a room: choose Allow.": "ファイアウォールがオンの場合、部屋を作るとmacOSが接続について一度確認します。「許可」を選んでください。",

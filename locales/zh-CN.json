@@ -2735,7 +2735,7 @@
     "Start the game without mods and their plugins.": "不使用模组及其插件启动游戏。",
     "Play opens when the shaders are ready.": "着色器准备好后即可开始游戏。",
     "Takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can stop and pick up later.": "6 核电脑大约需要 10 分钟，较慢的电脑需要更久。可以中途停止，稍后继续。",
-    "About 10 min on 6 cores": "6 核约 10 分钟",
+    "About 10 min or more": "约 10 分钟或更久",
     "This takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can't play until it's done.": "6 核电脑大约需要 10 分钟，较慢的电脑需要更久。完成之前无法游戏。",
     "This takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can close the window and pick up later.": "6 核电脑大约需要 10 分钟，较慢的电脑需要更久。可以关闭窗口，稍后继续。",
     "If your firewall is on, macOS asks once about connections when you host a room: choose Allow.": "如果防火墙已开启，创建房间时 macOS 会询问一次是否允许连接：请选择“允许”。",

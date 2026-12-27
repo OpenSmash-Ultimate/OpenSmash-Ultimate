@@ -2068,7 +2068,7 @@
     "Play opens when the shaders are ready.": "셰이더가 준비되면 플레이할 수 있습니다.",
     "Working… this takes about 10 minutes on a PC with 6 cores, longer on a slower one.": "진행 중… 6코어 PC에서 약 10분, 더 느린 PC에서는 더 걸립니다.",
     "Takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can stop and pick up later.": "6코어 PC에서 약 10분, 더 느린 PC에서는 더 걸립니다. 중단했다가 나중에 이어서 할 수 있습니다.",
-    "About 10 min on 6 cores": "6코어에서 약 10분",
+    "About 10 min or more": "약 10분 이상",
     "This takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can't play until it's done.": "6코어 PC에서 약 10분, 더 느린 PC에서는 더 걸립니다. 끝날 때까지 플레이할 수 없습니다.",
     "This takes about 10 minutes on a PC with 6 cores, longer on a slower one. You can close the window and pick up later.": "6코어 PC에서 약 10분, 더 느린 PC에서는 더 걸립니다. 창을 닫고 나중에 이어서 할 수 있습니다.",
     "If your firewall is on, macOS asks once about connections when you host a room: choose Allow.": "방화벽이 켜져 있으면 방을 만들 때 macOS가 연결에 대해 한 번 묻습니다. '허용'을 선택하세요.",
