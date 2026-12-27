@@ -132,6 +132,7 @@ int gpu_queue_after(u64 mark, void (*fn)(void)) {
     ReleaseSRWLockExclusive(&lock);
     return later;   /* 0: they have run already (the caller does it itself) */
 }
+int gpu_queue_after_done(void) { return !after_busy; }
 void gpu_queue_after_wait(void) {
     if (!after_busy) return;
     AcquireSRWLockExclusive(&lock);

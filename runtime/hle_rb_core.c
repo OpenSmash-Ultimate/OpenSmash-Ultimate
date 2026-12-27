@@ -3962,6 +3962,10 @@ void rb_wait_point(Cpu *c) {
     if (!on || !rb_on || !S.in_fight || !net_mode || (net_mode == 2 && !net_armed) || rb_fast > 0 || rb_catchup || !we_sp_ok || !net_got || net_done) return;
     if (GetCurrentThreadId() != S.thread || c->thread != rb_main_kthread || net_resync_pending || ra_engaged) return;
     if (kind == 2) {
+#ifdef SSBU_STORE_MARKS
+        static long long looked;
+        if (looked != S.points) { looked = S.points; rb_look_start(); }   /* (the wait for the display begins) */
+#endif
         if (!(inwait >= 2 || (inwait == 1 && net_mode == 2))) return;
         static double last;
         double now = now_ms();

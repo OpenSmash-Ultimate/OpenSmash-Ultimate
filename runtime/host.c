@@ -1364,6 +1364,8 @@ static void crash_reporter_start(void) {
 /* The table of the store marks (rt_marks.h): reserved first thing, whatever the library; its memory comes 64 KB at a time (the marks
  * of 16 MB) with the first access. */
 int rt_marks_on;
+u8 rt_held[1u << 16];
+volatile int rt_held_any;
 static int marks_there;
 static LONG WINAPI marks_fault(EXCEPTION_POINTERS *e) {
     EXCEPTION_RECORD *r = e->ExceptionRecord;

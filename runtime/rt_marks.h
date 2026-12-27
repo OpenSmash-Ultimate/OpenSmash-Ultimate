@@ -25,8 +25,22 @@ static inline void rt_wrote(u64 addr, u64 bytes) {
     __atomic_thread_fence(__ATOMIC_RELEASE);
     do __atomic_store_n(m, 1, __ATOMIC_RELEASE); while (++m <= last);
 }
+/* The blocks said to be written before they are, since the last save (by the block's number, its low 16 bits): hle_rb_look.h leaves
+ * their marks alone. */
+extern u8 rt_held[1u << 16];
+extern volatile int rt_held_any;
+static inline void rt_holding(u64 addr, u64 bytes) {
+    if (!rt_marks_on || !bytes) return;
+    u64 b = addr >> RT_MARK_SHIFT, n = ((addr + bytes - 1) >> RT_MARK_SHIFT) - b + 1;
+    if (n > sizeof rt_held) n = sizeof rt_held;
+    for (; n; n--, b++) __atomic_store_n(&rt_held[(u16)b], 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&rt_held_any, 1, __ATOMIC_RELAXED);
+}
+void rb_look_start(void);                  /* (hle_rb_look.h) */
+void rb_look_end(void);
 #else
 static inline void rt_wrote(u64 addr, u64 bytes) { (void)addr; (void)bytes; }
+static inline void rt_holding(u64 addr, u64 bytes) { (void)addr; (void)bytes; }
 #endif
 /* Guest memory that the caller writes now, before it waits for anything or calls guest code. */
-static inline void *rt_writing(u64 addr, u64 bytes) { rt_wrote(addr, bytes); return RT_HOST(addr); }
+static inline void *rt_writing(u64 addr, u64 bytes) { rt_holding(addr, bytes); rt_wrote(addr, bytes); return RT_HOST(addr); }

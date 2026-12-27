@@ -493,7 +493,7 @@ static int hold(void *self, u32 *n) {
 #define CH_PAGES 512
 #define CH_COUNT (0x8000000000ull >> CH_SHIFT)
 enum { K_ALIAS, K_WATCHED, K_COMPARE };
-typedef struct Chunk { u8 *base, *copy; u64 present[CH_PAGES / 64], pushed[CH_PAGES / 64], put[CH_PAGES / 64]; int kind, put_on; } Chunk;   /* pushed: an undo entry this save; put: listed by undo_put_list, in this pass */
+typedef struct Chunk { u8 *base, *copy; u64 present[CH_PAGES / 64], pushed[CH_PAGES / 64], put[CH_PAGES / 64]; int kind, put_on; u32 pre; } Chunk;   /* pushed: an undo entry this save; put: listed by undo_put_list, in this pass */
 static Chunk **chunk_map;            /* by guest address >> 21 */
 static u32 *chunk_ids, nchunks, chunks_cap;   /* the chunks made, in address order */
 static int shadow_ok, check_after = -1;
@@ -2490,13 +2490,23 @@ static void mk_say(void) {   /* (since the fight's start; every 500 saves, 100 w
     if (mk_chk_saves) fprintf(stderr, "[rb] marks check: %lld saves, %lld written pages seen by the write watch (%lld of them fiber stacks), %lld without a mark; %lld pages not the shadow's\n",
                               mk_chk_saves, mk_chk_written, mk_chk_stack, mk_chk_unmarked, mk_chk_bad);
 }
+static void lk_say(void);
 static void mk_report(void) {
     mk_say();
+    lk_say();
     mk_saves = mk_pages = mk_blocks = mk_changed = mk_chk_saves = mk_chk_written = mk_chk_stack = mk_chk_unmarked = mk_chk_bad = 0;
     mk_seen = 0;
 }
 #endif
 /* ---- the sync ---- */
+#ifdef SSBU_STORE_MARKS
+static int lk_stays;   /* (hle_rb_look.h) this save's record keeps what the looks put there */
+static u32 lk_epoch;
+static Undo *lk_undo;
+#define LK_STAYS lk_stays
+#else
+#define LK_STAYS 0
+#endif
 static int ld_marks;   /* (SSBU_RB_LOAD_MERGE: the older states' pages are listed already, their marks on: undo_put_list) */
 /* A page written since the last sync, where present then and now: listed (1). */
 static int sync_page(Chunk *c, u8 *cur, int to_shadow) {
@@ -2610,6 +2620,12 @@ static void sync(int to_shadow) {
     mk_last_page = ~0ull;
     if (mk_check && !++mk_gen) { memset(mk_had, 0, SM_PAGES); mk_gen = 1; }
 #endif
+#ifdef SSBU_STORE_MARKS
+    if (to_shadow && rt_held_any) { rt_held_any = 0; memset(rt_held, 0, sizeof rt_held); }
+    int lk = to_shadow && lk_stays;   /* (hle_rb_look.h: the record has entries already) */
+    for (u32 i = 0; lk && i < nchunks; i++) { Chunk *c = chunk_map[chunk_ids[i]]; if (c->pre != lk_epoch) memset(c->pushed, 0, sizeof c->pushed); }
+    if (!lk)
+#endif
     if (to_shadow) for (u32 i = 0; i < nchunks; i++) memset(chunk_map[chunk_ids[i]]->pushed, 0, sizeof chunk_map[chunk_ids[i]]->pushed);
     if (to_shadow && sm_on) fight_saves++;
     gpu_set_refresh(to_shadow);   /* (after the undo marks' reset: pages leaving the left-out set get their entries) */
@@ -2663,7 +2679,7 @@ static void sync(int to_shadow) {
     LONG nch = rb_mem_nchanged;
     u32 ng;
     u64 sig = kmap(guest, &ng);
-    if ((nch > RB_CHANGES && (rb_mem_wide || !ovf_on())) || (sig != kmap_sig && !nch)) { ovf_walks += nch > RB_CHANGES; settle_all(to_shadow); mstat.whole = 1; }
+    if ((nch > RB_CHANGES && (rb_mem_wide || !ovf_on())) || (sig != kmap_sig && !nch)) { ovf_walks += nch > RB_CHANGES; settle_all(to_shadow); mstat.whole = 1; undo_lost |= LK_STAYS && to_shadow; }   /* (a layout that changed unseen: the entries made ahead may be wrong) */
     else {
         if (nch > RB_CHANGES) settle_overflow(to_shadow);
         for (LONG i = 0; i < nch && i < RB_CHANGES; i++) {
@@ -3072,6 +3088,9 @@ static void sm_end(void) {
 }
 /* (hle_rb_core.c) A fight's savestates begin (1: the next save turns the state map on) or end (0: off now). */
 void rb_state_map_fight(int on) {
+#ifdef SSBU_STORE_MARKS
+    rb_look_end();
+#endif
 #if !defined(_WIN32) && !defined(__APPLE__)
     /* (Linux: the faults reach sm_fault through host.c's signal handler, rt_veh_fault. Never with the write watch that
      * protects pages itself: a page opened here would be written without that watch seeing it) */
@@ -3733,6 +3752,10 @@ static void stk_left_out(long long *n, u32 i, const char *why) {
 }
 
 static void slot_free(Slot *s) {
+#ifdef SSBU_STORE_MARKS
+    rb_look_end();
+    if (lk_undo == &s->undo) lk_undo = NULL;
+#endif
     if (s->freed) fprintf(stderr, "[rb] DOUBLE slot_free: slot %d, have %d, head %d, count %d, size %d, net %p\n",
                           (int)(s - ring), s->have, ring_head, ring_count, ring_size, s->net);
     s->freed = 1;
@@ -3805,6 +3828,9 @@ void rb_stacks_release(void) {
 
 /* N states (1..64), before the first save. */
 void rb_ring_size(int n) {
+#ifdef SSBU_STORE_MARKS
+    rb_look_end();
+#endif
     if (n < 1) n = 1;
     if (n > RING_MAX) n = RING_MAX;
     ring_keep(0);
@@ -3860,6 +3886,9 @@ static void gdef_settle(void) {
         while (ring_count) { Slot *z = slot_at(ring_count - 1); ring_count--; slot_free(z); }
     }
 }
+#ifdef SSBU_STORE_MARKS
+#include "hle_rb_look.h"
+#endif
 /* ---- THE COPY GIVEN BACK ONCE AN ONLINE MATCH IS OVER ---- (SSBU_RB_SHADOW_DROP, on unless 0: as before)
  * The states go at the match's end (rb_ring_drop), but the copy of memory they were built on stayed, for the next match to
  * refresh: nearly all of it shared with memory then (sm_lazy), and each page the menus and the next loading wrote first got
@@ -4119,6 +4148,10 @@ __declspec(noinline) int rb_save(Cpu *c, u64 frame) {
     s->freed = 0;
     RtlCaptureContext(&s->main);
     if (rb_resumed) { rb_resumed = 0; finish_load(); return 2; }
+#ifdef SSBU_STORE_MARKS
+    lk_stays = lk_take(prev ? &prev->undo : NULL);
+    if (!lk_stays)
+#endif
     if (prev) undo_empty(&prev->undo);
     undo_to = prev ? &prev->undo : NULL;
 #ifdef __linux__
@@ -4380,6 +4413,9 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     {   static int cut = -1; int rb_vi_catchup(void); void gpu_queue_cut(void); extern volatile LONG rb_fast;
         if (cut < 0) { const char *e = getenv("SSBU_RB_CUT"); cut = !(e && *e == '0'); }
         if (cut && rb_vi_catchup() && rb_fast <= 0) gpu_queue_cut(); }   /* (the last frame's picture goes, and the frame runs again and is drawn) */
+#endif
+#ifdef SSBU_STORE_MARKS
+    rb_look_end(); lk_undo = NULL;   /* (what the looks put into the newest state's record goes with this load) */
 #endif
     /* every other thread onto its scratch stack */
     park_reset(copy_ev);

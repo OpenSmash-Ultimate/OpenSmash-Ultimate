@@ -872,6 +872,9 @@ void rb_mem_note(u64 at, u64 size) {   /* (host.c too: modules loaded) */
     LONG i = InterlockedIncrement(&rb_mem_nchanged) - 1;
     if (i < RB_CHANGES) { rb_mem_changed[i][0] = at; rb_mem_changed[i][1] = size; }
     else rb_mem_ovf_mark(at, size);
+#ifdef SSBU_STORE_MARKS
+    rb_look_end();   /* (after the count: hle_rb_look.h's threads read guest memory, and this may go away now) */
+#endif
 }
 /* ---- the memory map's recent changes, for a crash report (kernel_fault_report) ----
  * Every commit and decommit of guest memory the kernel makes (and a rollback load's, hle_rb_state.c), the last 1024,
