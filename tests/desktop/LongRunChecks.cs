@@ -384,7 +384,8 @@ while True:
     {
         Made(root); string In(string file) => Path.Combine(root, file); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", null); net.Way = Way.Good; string? auto = Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO");
         net.Text[Repo + "/releases/latest"] = ("{\"tag_name\":\"v99.0.0\"}", ""); net.Text[Repo + "/commits/v99.0.0"] = (Newer, ""); net.Text[Repo + "/compare/" + Mine + "..." + Newer] = ("{\"status\":\"ahead\",\"ahead_by\":3}", "");
-        File.WriteAllText(In("tools/linux/install_linux.py"), "# OPENSMASH_UPDATE_COMMIT\n"); File.WriteAllText(In("tools/linux/install.sh"), "cd \"$(dirname \"$0\")/../..\"\necho x > updated\nexit 1\n");
+        File.WriteAllText(In("tools/linux/install_linux.py"), "# OPENSMASH_UPDATE_COMMIT\n"); Directory.CreateDirectory(In("tools/mac"));
+        foreach (string system in new[] { "linux", "mac" }) File.WriteAllText(In("tools/" + system + "/install.sh"), "cd \"$(dirname \"$0\")/../..\"\necho x > updated\nexit 1\n");   // (each system runs its own)
         File.WriteAllText(In("tools/install_opensmash.ps1"), "param([switch]$UpdateOnly)\n$InstallerRevision = 99\nfunction Expand-ZipShort {}\nSet-Content -Path (Join-Path $PSScriptRoot '../updated') -Value x\nexit 1\n");
         File.WriteAllText(In("tools/shader_aot.py"), "import sys\nif '--state' in sys.argv:\n open('shaders','a').write('x');print('{\"state\":\"needed\"}');sys.exit(0)\nsys.exit(10)\n");
         var patience = typeof(MainWindow).GetField("OpeningPatience", Any | BindingFlags.Static); object? usual = patience?.GetValue(null); bool Updated() => File.Exists(In("updated"));
