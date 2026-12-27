@@ -269,7 +269,7 @@ static class SetupChecks
     // something it needs is missing.
     static void Known(Page p, string games, string keys, Action<string, string> need)
     {
-        const string Nothing = "\"No game files (.nca, .nsp or .xci) found here.\"", Base = "\"the game (base): 1.0.0 - abc.nca in Game.nsp (encrypted, will be decrypted)\"", Dlc = "\"DLC: 11 add-on contents\""; static string Update(string v) => $"\"the game's update: {v} - def.nca in Update.nsp (a patch over the base)\"";
+        const string Shut = "\"(2 files under title keys that are not in title.keys, skipped)\"", Nothing = "\"No game files (.nca, .nsp or .xci) found here.\"", Base = "\"the game (base): 1.0.0 - abc.nca in Game.nsp (encrypted, will be decrypted)\"", Dlc = "\"DLC: 11 add-on contents\""; static string Update(string v) => $"\"the game's update: {v} - def.nca in Update.nsp (a patch over the base)\"";
         void Tell(bool ok, string problem, params string[] lines) { string contents = lines.Any(l => l.Contains("No game files")) ? "" : "{}", unread = lines.Any(l => l.Contains("could not be read") || l.Contains("title.keys")) ? "\"a.nca: synthetic\"" : ""; using var doc = System.Text.Json.JsonDocument.Parse($"{{\"contents\":[{contents}],\"unread\":[{unread}],\"program\":{(ok ? "{}" : "null")},\"problem\":\"{problem}\",\"summary\":[{string.Join(",", lines)}]}}"); p.S.KnowFiles(doc.RootElement); p.Step(); }
         string Says() => p.Get<string>("_gameStatus"); bool Off() => p.Get<Dictionary<string, string>>("_cant").ContainsKey("act:install");
         int asked = 0; p.S.FilesChosen = () => asked++;
@@ -282,7 +282,8 @@ static class SetupChecks
             foreach (var (what, told, lines) in new[] {
                 ("the update alone", "Update 13.0.5 found, but the game itself is missing", new[] { Update("13.0.5") }), ("DLC alone", "The game itself is missing here", new[] { Dlc }),
                 ("an older update", "Update 13.0.4 found, but 13.0.5 is needed", new[] { Base, Update("13.0.4") }), ("no update", "Game found, but the update 13.0.5 is missing", new[] { Base, Dlc }),
-                ("another game", "The files here are of other games", new[] { "\"None of them is Super Smash Bros. Ultimate's.\"", "\"(1 other game here, ignored)\"" }), ("keys that open none of them", "Your keys do not open these game files", new[] { Nothing, "\"(3 files could not be read: keys missing or too old?)\"" }), ("parts of the game alone, some without a title key", "The game itself is missing here", new[] { "\"(2 files under title keys that are not in title.keys, skipped)\"" }),
+                ("another game", "The files here are of other games", new[] { "\"None of them is Super Smash Bros. Ultimate's.\"", "\"(1 other game here, ignored)\"" }), ("not one file opened", "Unreadable files: damaged, or old keys", new[] { Nothing, "\"(3 files could not be read: keys missing or too old?)\"" }), ("parts of the game alone, some not opened", "Game: missing, damaged, or old keys", new[] { Shut }), ("the update, and a file not opened", "Game: missing, damaged, or old keys", new[] { Update("13.0.5"), Shut }),
+                ("the game, and an update not opened", "Update 13.0.5: missing, damaged, or old keys", new[] { Base, Dlc, Shut }), ("an older update, and a file not opened", "Update 13.0.5: missing, damaged, or old keys", new[] { Base, Update("13.0.4"), Shut }), ("another game, and a file not opened", "Game: missing, damaged, or old keys", new[] { "\"None of them is Super Smash Bros. Ultimate's.\"", Shut }),
                 ("nothing it can read", "No game files in this folder", new[] { Nothing }) })
             {
                 p.S.SetFolder("game", games); Tell(false, "synthetic", lines);
@@ -295,6 +296,23 @@ static class SetupChecks
             Tell(true, "", Base, Update("13.0.5")); Check(Says() == "Game and update 13.0.5 found, no DLC", "setup: DLC may be missing: " + Says());
             Tell(true, "", "\"the game (base): 13.0.5 - abc.nca in Game.xci (readable in place)\""); Check(Says() == "Game and update 13.0.5 found, no DLC", "setup: a game that has the update in it: " + Says());
             Tell(false, "synthetic", Update("13.0.4")); Check(Off(), "setup: a bad answer"); p.S.ForgetFiles(); p.S.CheckFolders(); p.Step(); Check(!Off() && Says() == "Folder found", "setup: and a check after it that could not run leaves the build on: " + Says());
+            // the longest of these lines, whole in every language and window: beside the folder's name and "Browse" (InstallerArtwork.cs PaintPathRow)
+            string language = OpenSmash.Launcher.UiLocale.Language; using (var picture = new OpenSmash.Visuals.Bitmap(8, 8)) using (var g = OpenSmash.Visuals.Graphics.FromImage(picture))
+            {
+                var priv = BindingFlags.Instance | BindingFlags.NonPublic; var fit = typeof(ClassicSurface).GetMethod("FitNav", priv)!; var word = typeof(ClassicSurface).GetMethod("WordWidth", priv)!; var cut = new List<string>(); float least = 99;
+                foreach (string code in new[] { "en", "de", "es", "fr", "ja", "ko", "zh-CN" }) foreach (var (w, h) in new[] { (1280, 720), (960, 540), (960, 1040), (800, 1000) })
+                {
+                    OpenSmash.Launcher.UiLocale.Select(code); p.Window.Width = w; p.Window.Height = h; p.S.SetFolder("game", games); p.Step(); float z = p.Get<float>("_s"); var row = p.Hits.First(x => x.Id == "pick:game").R;
+                    float button = Math.Max(150 * z, Math.Max((float)word.Invoke(p.S, ["Browse", 19 * z])!, (float)word.Invoke(p.S, ["Clear", 19 * z])!) + 38 * z * 1.1f + 30 * z), room = row.Width - 22 * z - button - 22 * z - (Math.Min(330 * z, row.Width * .34f) + row.Height * .21f + 18 * z) - 22 * z;
+                    foreach (var lines in new[] { new[] { Nothing, Shut }, [Update("13.0.5"), Shut], [Base, Shut] })
+                    {
+                        Tell(false, "synthetic", lines); var (font, text) = ((OpenSmash.Visuals.Font, string))fit.Invoke(p.S, [g, Says(), 14 * z, room, false])!; least = Math.Min(least, font.Size / z);
+                        if (text != Says()) cut.Add($"{code} {w}x{h}: {text}");
+                    }
+                }
+                OpenSmash.Launcher.UiLocale.Select(language); p.Window.Width = 1280; p.Window.Height = 720; p.S.SetFolder("game", games); p.Step();
+                Check(cut.Count == 0, $"setup: what is wrong with the files is read whole in every language (smallest letters {least:0.0}): " + string.Join(" / ", cut));
+            }
             // an emulator's folder that setup found by itself
             p.S.SetFolder("game", games); p.Set("_gameFound", true); Tell(false, "synthetic", "\"(2 files under title keys that are not in title.keys, skipped)\""); Check(p.S.FolderOf("game") == "", "setup: one with parts of the game alone is not proposed: " + Says()); p.Get<HashSet<string>>("_noGameIn").Clear();
             p.S.SetFolder("game", games); p.Set("_gameFound", true); Tell(false, "synthetic", Nothing, "\"(3 files could not be read: keys missing or too old?)\""); Check(p.S.FolderOf("game") == games && p.Get<HashSet<string>>("_noGameIn").Count == 0 && Off(), "setup: with keys that open nothing it stays, as nothing is known of it: " + Says()); p.S.SetFolder("game", games);

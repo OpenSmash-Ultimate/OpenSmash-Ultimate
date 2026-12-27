@@ -39,14 +39,19 @@ public sealed partial class ClassicSurface
         string problem = Str(result, "problem"); bool ok = result.TryGetProperty("program", out var program) && program.ValueKind == JsonValueKind.Object;
         var found = FoundFiles(Summary(result), ok);
         int Many(string list) => result.TryGetProperty(list, out var all) && all.ValueKind == JsonValueKind.Array ? all.GetArrayLength() : 0;
-        bool shut = !ok && Many("contents") == 0 && Many("unread") > 0;   // (not one of the files there could be opened: the keys, and not the folder)
+        bool shut = !ok && Many("contents") == 0 && Many("unread") > 0;   // (not one of the files there could be opened: nothing is known of the folder)
         FoundFile? Row(string label) => found.FirstOrDefault(f => f.Label == label);
         string update = Row("Update")?.Value ?? "", told = "These files can't be used yet"; if (update == "Included") update = NeededUpdate; bool numbered = update != "" && char.IsAsciiDigit(update[0]);
         if (ok) told = !numbered ? "Game files checked and ready" : Row("DLC") is { } dlc ? UiFormat("Game and update {0} found, {1} DLC", update, dlc.Value) : UiFormat("Game and update {0} found, no DLC", update);
-        else if (found.Count == 0) told = shut ? "Your keys do not open these game files" : Summary(result).Any(l => l.StartsWith("None of them is")) ? "The files here are of other games"
+        else if (found.Count == 0) told = Summary(result).Any(l => l.StartsWith("None of them is")) ? "The files here are of other games"
             : Many("contents") > 0 ? "The game itself is missing here" : "No game files in this folder";   // (parts of it that are no program: an emulator's folder)
         else if (Row("Game") is { Ok: false }) told = numbered ? UiFormat("Update {0} found, but the game itself is missing", update) : "The game itself is missing here";
         else if (Row("Update") is { Ok: false }) told = numbered ? UiFormat("Update {0} found, but {1} is needed", update, NeededUpdate) : UiFormat("Game found, but the update {0} is missing", NeededUpdate);
+        // (something it needs was not found, and there are files that could not be opened: which of them, and why, the check cannot tell)
+        if (!ok && Many("unread") > 0)
+            if (shut) told = "Unreadable files: damaged, or old keys";
+            else if (Row("Game") is not { Ok: true }) told = "Game: missing, damaged, or old keys";
+            else if (Row("Update") is { Ok: false }) told = UiFormat("Update {0}: missing, damaged, or old keys", NeededUpdate);
         _verdict = new(_gamePath, _keysPath, ok, found, problem, told, shut);
     }
     static string UiFormat(string text, params object?[] with) => OpenSmash.Launcher.UiLocale.Format(text, with);
