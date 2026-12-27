@@ -379,7 +379,7 @@ class CertificateTests(unittest.TestCase):
 
 def arguments(**kw):
     base = dict(game=None, keys=None, firmware=None, online_name=None, jobs=None, skip_build=False, no_update=False,
-                no_wizard=False, no_launcher=False, yes=False, dry_run=False)
+                no_wizard=False, no_launcher=False, keep_launcher=False, yes=False, dry_run=False)
     base.update(kw)
     return types.SimpleNamespace(**base)
 
@@ -965,6 +965,36 @@ class LauncherAppTests(unittest.TestCase):
                 self.assertFalse(im.make_launcher_app(app, '/Users/me/Win Smash', 'io.github.sno2207.windowsmash.test-launcher'))
                 self.assertTrue(im.make_launcher_app(app, '/Users/me/Elsewhere', 'io.github.sno2207.windowsmash.test-launcher'))
             self.assertIn("root=/Users/me/Elsewhere", Path(exe).read_text())
+
+    @unittest.skipUnless(DARWIN and shutil.which('iconutil'), 'needs macOS')
+    def test_update_brings_no_launcher_back(self):
+        # --keep-launcher (the launcher's update): only what is there is made anew; without it, both are made
+        with tempfile.TemporaryDirectory(prefix='launcher app ') as home:
+            os.makedirs(os.path.join(home, 'Desktop'))
+            app, link = (os.path.join(home, d, 'Play SSBU.app') for d in ('Applications', 'Desktop'))
+            make = im.make_launcher_app
+
+            def step(keep, root=im.ROOT):
+                with mock.patch.dict(os.environ, {'HOME': home}), mock.patch.object(im, 'make_executable'), \
+                        mock.patch.object(im, 'step_opensmash_launcher'), contextlib.redirect_stdout(io.StringIO()), \
+                        mock.patch.object(im, 'make_launcher_app',
+                                          lambda path: make(path, root, 'io.github.sno2207.windowsmash.test-launcher')):
+                    made = im.step_launchers(arguments(keep_launcher=keep), {'launcher': True})
+                return made, os.path.isdir(app), os.path.islink(link)
+
+            self.assertEqual(step(True), (None, False, False))    # (not wanted at the setup, or thrown away)
+            self.assertEqual(step(False), (app, True, True))      # (a setup that wants it)
+            self.assertEqual(step(True), (app, True, True))
+            play = Path(app, 'Contents', 'MacOS', 'play')
+            play.write_text(play.read_text() + '# an older version\n')
+            self.assertEqual(step(True), (app, True, True))       # (there: made anew)
+            self.assertNotIn('an older version', play.read_text())
+            os.remove(link)
+            self.assertEqual(step(True), (app, True, False))      # (only the one on the Desktop was thrown away)
+            step(False, '/Users/me/Elsewhere')
+            before = play.read_text()
+            self.assertEqual(step(True), (None, True, True))      # (another OpenSmash folder's: left as it is)
+            self.assertEqual(play.read_text(), before)
 
 
 @unittest.skipUnless(BASH, 'needs bash')

@@ -74,6 +74,15 @@ public static class Commands
         if(!options.Updates)unix.Add("--no-update");
         return new("/bin/bash",unix,p.Root);
     }
+    /// <summary>(Linux and macOS) the game built again after an update, with the folders and answers of before. --keep-launcher: Play SSBU
+    /// in the Applications folder and on the Desktop is made anew only where it still is; the update brought it back to players who had said
+    /// no to it, or had thrown it away</summary>
+    public static Command BuildAfterUpdate(Project p)
+    {
+        var args=new List<string>{p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux","install.sh"),"--yes","--no-update"};
+        if(p.Platform==DesktopPlatform.MacOS){args.Add("--no-wizard");if(OldInstaller.TakesKeepLauncher(p))args.Add("--keep-launcher");}
+        return new("/bin/bash",args,p.Root);
+    }
     /// <summary>(Windows) this program is the install's own OpenSmash.exe</summary>
     public static bool IsInstallsLauncher(Project p,string? program)=>p.Platform==DesktopPlatform.Windows&&program!=null
         &&Path.GetFullPath(program).Equals(Path.GetFullPath(p.PathIn("OpenSmash.exe")),StringComparison.OrdinalIgnoreCase);

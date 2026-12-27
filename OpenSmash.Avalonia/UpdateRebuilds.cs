@@ -79,8 +79,7 @@ public sealed partial class MainWindow
         async Task Build()
         {
             if(p.Platform==DesktopPlatform.Windows){await BuildAfterUpdate(p);return;}   // (MainWindow.UpdateBuild.cs)
-            Command command=new("/bin/bash",new[]{p.PathIn("tools",p.Platform==DesktopPlatform.MacOS?"mac":"linux","install.sh"),"--yes","--no-update"}.Concat(p.Platform==DesktopPlatform.MacOS?new[]{"--no-wizard"}:Array.Empty<string>()).ToArray(),p.Root);
-            try{await RunUpdateStep(command,"update_game_build.log",BuildStoppable());}finally{BuildStoppableDone();}
+            try{await RunUpdateStep(Commands.BuildAfterUpdate(p),"update_game_build.log",BuildStoppable());}finally{BuildStoppableDone();}
         }
     }
     async Task<bool> FinishPendingGameUpdate()

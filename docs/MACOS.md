@@ -115,6 +115,7 @@ The installer's options, for a Terminal window in the OpenSmash folder
 | `--online-name <name>` | The name other players see (up to 32 characters). |
 | `--no-wizard` | Ask in the Terminal window instead of in dialogs. |
 | `--no-launcher` | Don't put Play SSBU in `~/Applications` and on the Desktop. |
+| `--keep-launcher` | Play SSBU only where it is already: one you didn't want, or threw away, doesn't come back. The launcher's update uses it. |
 | `--yes` | Take the folders found or named, without asking. |
 | `--jobs <n>` | How many files to compile at a time. The default goes by the Mac's processor and its memory (3 GB of it are left for everything else). |
 | `--skip-build` | Everything but compiling the game. |

@@ -4,7 +4,8 @@ OpenSmash.exe, tools/install_opensmash.ps1, and of tools/linux/install_linux.py,
 platform-neutral helpers it uses: the update, the downloads, the folder checks).
 
 Usage: Install OpenSmash.command [--game <dir>] [--keys <dir>] [--firmware <dir> | --no-firmware] [--online-name <name>]
-                                   [--jobs N] [--skip-build] [--no-update] [--no-wizard] [--no-launcher] [--yes] [--dry-run]
+                                   [--jobs N] [--skip-build] [--no-update] [--no-wizard] [--no-launcher] [--keep-launcher]
+                                   [--yes] [--dry-run]
 
   1. update     the newest OpenSmash from GitHub (the BRANCH below): a git checkout of it is
                 pulled; a ZIP download gets the files of the newer commit (tools/source_version.txt
@@ -1211,6 +1212,16 @@ def make_launcher_app(app, root=ROOT, bundle_id=LAUNCHER_ID, icns=None):
     return True
 
 
+def launcher_app_here(app, root=ROOT):
+    """Whether app is a Play SSBU that starts the game from this folder (not another folder's, not somebody else's)."""
+    script = (read_bytes(os.path.join(app, "Contents", "MacOS", "play")) or b"").decode("utf-8", "replace")
+    line = re.search(r"^root=(.+)$", script, re.M)   # (launcher_script's; the rest of it may be an older version's)
+    try:
+        return bool(line) and os.path.realpath("".join(shlex.split(line.group(1))[:1])) == os.path.realpath(root)
+    except ValueError:
+        return False
+
+
 class LauncherAhead:
     """step_opensmash_launcher's download while the game is built: the network's two seconds, of which the build needs nothing.
     (Not where the launcher is built here with the .NET SDK: the processors are the game's then.)"""
@@ -1267,6 +1278,9 @@ def step_launchers(a, files, ahead=None):
         return None
     app = os.path.join(os.path.expanduser("~"), "Applications", LAUNCHER_NAME + ".app")
     link = os.path.join(os.path.expanduser("~"), "Desktop", LAUNCHER_NAME + ".app")
+    if a.keep_launcher and not launcher_app_here(app):
+        info(f"{LAUNCHER_NAME} in ~/Applications: none for this folder, and an update adds none")
+        return None
     if a.dry_run:
         would(f"make {shown(app)}, which starts the game from this folder, and link it on the Desktop ({shown(link)})")
         return app
@@ -1275,6 +1289,8 @@ def step_launchers(a, files, ahead=None):
     try:
         if os.path.islink(link) and os.path.realpath(link) == os.path.realpath(app):
             info(f"on the Desktop: {shown(link)} (there already)")
+        elif a.keep_launcher and not os.path.lexists(link):
+            info("on the Desktop: none, and an update adds none")
         elif os.path.lexists(link):
             info(f"on the Desktop: something else is called {LAUNCHER_NAME} there already; left as it is")
         else:
@@ -1350,6 +1366,8 @@ def main(argv=None):
     ap.add_argument("--update-only", action="store_true", help="only get the newest OpenSmash (the launcher's Update)")
     ap.add_argument("--no-wizard", action="store_true", help="ask in this window instead of in dialogs")
     ap.add_argument("--no-launcher", action="store_true", help=f"no {LAUNCHER_NAME} in ~/Applications and on the Desktop (with the dialogs: not ticked)")
+    ap.add_argument("--keep-launcher", action="store_true", help=f"{LAUNCHER_NAME} only where it is already (an update from the launcher: "
+                                                                 "one that was not wanted, or was thrown away, does not come back)")
     ap.add_argument("--yes", action="store_true", help="take the folders found or given, without asking")
     ap.add_argument("--dry-run", action="store_true", help="say what each step would do, do nothing")
     a = ap.parse_args(argv)

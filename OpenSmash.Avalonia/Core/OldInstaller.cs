@@ -40,10 +40,13 @@ public static class OldInstaller
 
     /// <summary>(macOS) whether this folder's set-up knows --no-launcher (0.6.4 on). An older one stops at once at a word it does not know;
     /// without it, it makes its shortcut.</summary>
-    public static bool TakesNoLauncher(Project project)
+    public static bool TakesNoLauncher(Project project) => MacSetupKnows(project, "--no-launcher");
+    /// <summary>(macOS) the same for --keep-launcher (0.6.4's final version on)</summary>
+    public static bool TakesKeepLauncher(Project project) => MacSetupKnows(project, "--keep-launcher");
+    static bool MacSetupKnows(Project project, string option)
     {
         string script = project.PathIn("tools", "mac", "install_mac.py");
-        return !File.Exists(script) || File.ReadAllText(script).Contains("--no-launcher", StringComparison.Ordinal);
+        return !File.Exists(script) || File.ReadAllText(script).Contains(option, StringComparison.Ordinal);
     }
 
     /// <summary>whether the set-up of this folder can be brought to a commit. Linux: always, SourcesFirst does it for an older installer.
