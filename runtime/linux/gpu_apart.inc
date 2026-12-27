@@ -15,7 +15,7 @@
  * game, already running again, may have written meanwhile (with the GPU thread held up 3 ms: 4 reads in 48,000). Until the next
  * save, which changes that copy: from memory then. Such a read took the news of the game's write (watch_written) and kept the bytes
  * from before it: those pages are noted (ap_note), and the ones that differ from memory at the end count as written too.
- * SSBU_RB_LOAD_APART=1: on. Off unless asked for. =2, tests: on, and the reads whose memory had been written again counted. */
+ * SSBU_RB_LOAD_APART=0: off, the load waits. =2, tests: on, and the reads whose memory had been written again counted. */
 #include <sys/mman.h>
 #define AP_PAGES 4096
 #define AP_HASH 16384
@@ -80,7 +80,7 @@ int gpu_apart_hold(u64 mark) {
     if (want < 0) {
         const char *e = getenv("SSBU_RB_LOAD_APART");
         ap_check = e && *e == '2';
-        want = e && (*e == '1' || *e == '2') && gfx_renderer() == RENDERER_VULKAN;   /* (the other renderer's reads do not look for the copies) */
+        want = !(e && *e == '0') && gfx_renderer() == RENDERER_VULKAN;   /* (the other renderer's reads do not look for the copies) */
         if (want && (ap.data = mmap(NULL, (size_t)AP_PAGES << 12, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0)) == MAP_FAILED) want = 0;
         if (want) fprintf(stderr, "[rb] loads do not wait for the frame just drawn (SSBU_RB_LOAD_APART)\n");
     }
