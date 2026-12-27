@@ -50,6 +50,9 @@ namespace OpenSmash.Core
             _timer = new Timer(_ => Free(), null, 2000, 2000);
         }
 
+        /// <summary>of one that was stopped: who asked for it, in our own words (sent as error_line, which the server knows)</summary>
+        public string StoppedBy { get; set; }
+
         readonly Dictionary<string, long> _was = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         const int LogMost = 256 * 1024, LogHead = 64 * 1024;
 
@@ -160,6 +163,7 @@ namespace OpenSmash.Core
                 string line = BetaClean.Install(SetupReport.FirstLine(error), _root, own);
                 _d["error_line"] = line.Length > 200 ? line.Substring(0, 200) : line;
             }
+            if (!ok && error == "stopped" && !string.IsNullOrEmpty(StoppedBy)) _d["error_line"] = StoppedBy;
             if (_downloaded > 0) { _d["download_mb"] = Math.Round(_downloaded, 1); if (_downloadS > 0) _d["download_mbps"] = Math.Round(_downloaded / _downloadS, 1); }   // (MB a second)
             if (_least < double.MaxValue) _d["free_least_gb"] = Math.Round(_least, 2);
             if (after >= 0) _d["free_after_gb"] = Math.Round(after, 2);

@@ -57,7 +57,7 @@ public sealed partial class MainWindow : Window
             else if(_hdrCancel!=null){e.Cancel=true;Surface.Confirm("Stop and close?","HDR isn't ready yet. What it already downloaded is kept for next time.",()=>{if(_hdrCancel==null){Close();return;}_closeAfterHdr=true;HdrStop();},"Stop","Keep going");}
             else if(_pythonStop is { } python)python.Cancel();
             else if(_closeAfterBuild&&_buildStop==null){}   // (the game's build was stopped: BuildStoppableDone)
-            else if(_buildStop!=null){e.Cancel=true;Surface.Confirm("Stop the build?","Nothing that finished is lost. The next start goes on from where it stopped.",StopBuildAndClose,"Stop","Keep going");}
+            else if(_buildStop!=null){e.Cancel=true;StopAsked(StopAsker(_closeButton,e.CloseReason,e.IsProgrammatic));Surface.Confirm("Stop the build?","Nothing that finished is lost. The next start goes on from where it stopped.",StopBuildAndClose,"Stop","Keep going");}
             else if(Surface.OperationRunning&&_closingAnyway){}   // (the mod's install was stopped and cleared away: below)
             else if(Surface.OperationRunning&&_modStop!=null){e.Cancel=true;Surface.Confirm("Not done yet","Closing now stops this. What is half done is cleared away, and your other mods stay as they are.",()=>_=CloseAnyway(),"Close anyway","Wait");}
             else if(Surface.OperationRunning){e.Cancel=true;Surface.Alert("Not done yet","Wait until this is done, then close the launcher.");}
@@ -208,7 +208,7 @@ public sealed partial class MainWindow : Window
             if((_checkingChanges||_playPreflight)&&id is not ("close" or "min" or "max" or "arena:cancel" or "hdr:cancel" or "play:stop"))return;
             switch(id)
             {
-                case "close":Close();break;
+                case "close":_closeButton=true;try{Close();}finally{_closeButton=false;}break;
                 case var community when community.StartsWith("community:"):await CommunityAction(community);break;   // (MainWindow.Discord.cs)
                 case var arena when arena.StartsWith("arena:"):await ArenaAction(arena);break;   // (MainWindow.Arena.cs)
                 case "min":MinimizeWindow();break;
@@ -409,7 +409,7 @@ public sealed partial class MainWindow : Window
     // The game being built again, after an update or for its plugins, takes minutes: closing the launcher stops it, asked first. What is
     // waiting to be built stays written down, so the next start asks for it again and goes on.
     CancellationTokenSource? _buildStop;bool _closeAfterBuild;
-    CancellationToken BuildStoppable(){_buildStop=new();return _buildStop.Token;}
+    CancellationToken BuildStoppable(){_buildStop=new();StopAskedNoMore();return _buildStop.Token;}
     void StopBuildAndClose(){_closeAfterBuild=true;if(_buildStop is not{} stop){Close();return;}Surface.SetOperationLabel("Stopping");_=stop.CancelAsync();}
     void BuildStoppableDone(){_buildStop?.Dispose();_buildStop=null;if(_closeAfterBuild&&!_closed)Close();}
     CancellationToken ModStoppable(string name="")

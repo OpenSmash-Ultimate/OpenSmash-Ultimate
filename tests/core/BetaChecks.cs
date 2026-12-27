@@ -452,6 +452,11 @@ static class BetaChecks
                 string l = got.TryGetValue("error_line", out var v) ? (string)v : null;
                 check(told == "stopped" ? l == null : bare ? l == told : l != null && !l.Contains(Me) && !l.Contains("Luigi") && !l.Contains("my keys"), "beta data: the error's line, cleaned as the logs: " + l);
             }
+            foreach (var (told, ok) in new[] { ("stopped", false), ("no room", false), ("", true) })
+            {   // (who asked for a stop: only a stopped one says it)
+                var got = new BetaInstall(root, "update", null) { StoppedBy = "asked by the launcher itself" }.Items(ok, DateTime.UtcNow, 80, null, told, "rebuild", null, new[] { Me }, null)[0].Data;
+                check((got.TryGetValue("error_line", out var v) && (string)v == "asked by the launcher itself") == (told == "stopped"), "beta data: who asked for the stop, for a stopped one only: " + (told == "" ? "ok" : told));
+            }
             if (Environment.GetEnvironmentVariable("BETA_DUMP") is { Length: > 0 } dump) File.WriteAllLines(dump, s.Bodies);
 
             // ---- the queue: no network, limits, refusals

@@ -92,12 +92,22 @@ static class SetupReportChecks
                 Environment.SetEnvironmentVariable(BetaReport.Variable,null);Environment.SetEnvironmentVariable(SetupReport.Variable,null);Environment.SetEnvironmentVariable("OPENSMASH_SUPABASE_URL","http://127.0.0.1:9");
                 SemVer.TryParse("0.6.4-rc.9",out BetaReport.TestVersion);BetaReport.TestFolder=queue;
                 var beta=typeof(MainWindow).GetField("_beta",flags)!;beta.SetValue(window,BetaInstall.Start(repo,"update","0.6.3"));Check(beta.GetValue(window)!=null,"update stop: a pre-release collects it");
-                using var stop=new CancellationTokenSource();var waits=OperatingSystem.IsWindows()?new Command("powershell.exe",["-NoProfile","-Command","'[9/9] Build the game'; Start-Sleep 60"],repo):new Command("/bin/sh",["-c","echo '[9/9] Build the game'; sleep 60"],repo);
-                bool began=false;var run=(Task)typeof(MainWindow).GetMethod("RunUpdateStep",flags)!.Invoke(window,[waits,"update_game_build.log",stop.Token,(Action<string>)(l=>began|=l.Contains("Build the game"))])!;
-                Until(()=>began,"update stop: the build runs");stop.Cancel();Until(()=>run.IsCompleted,"update stop: the build is stopped");
+                var stop=(CancellationToken)typeof(MainWindow).GetMethod("BuildStoppable",flags)!.Invoke(window,null)!;var waits=OperatingSystem.IsWindows()?new Command("powershell.exe",["-NoProfile","-Command","'[9/9] Build the game'; Start-Sleep 60"],repo):new Command("/bin/sh",["-c","echo '[9/9] Build the game'; sleep 60"],repo);
+                bool began=false;var run=(Task)typeof(MainWindow).GetMethod("RunUpdateStep",flags)!.Invoke(window,[waits,"update_game_build.log",stop,(Action<string>)(l=>began|=l.Contains("Build the game"))])!;
+                Until(()=>began,"update stop: the build runs");typeof(MainWindow).GetMethod("Action",flags)!.Invoke(window,["close"]);Check(surface.HasPrompt&&!run.IsCompleted,"update stop: closing the launcher asks first");surface.Activate("modal:yes");Until(()=>run.IsCompleted,"update stop: the build is stopped");
                 typeof(MainWindow).GetMethod("KeepBetaData",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,null);
                 var kept=Directory.Exists(Path.Combine(queue,"queue"))?Directory.GetFiles(Path.Combine(queue,"queue"),"*.gz").Select(f=>{using var z=new System.IO.Compression.GZipStream(File.OpenRead(f),System.IO.Compression.CompressionMode.Decompress);return new StreamReader(z).ReadToEnd();}).ToList():[];
                 Check(run.IsCanceled&&beta.GetValue(window)==null&&kept.Count(k=>k.Contains("\"error_code\":\"stopped\"")&&k.Contains("\"failed_step\":\"rebuild\""))==1,"update stop: closing the launcher keeps the data: "+string.Join(" ",kept.Select(k=>k[..Math.Min(400,k.Length)])));
+                // ... with who asked for it
+                using(var sent=JsonDocument.Parse(kept.Single(k=>k.Contains("\"error_code\":\"stopped\""))))
+                {
+                    var row=sent.RootElement.GetProperty("item").GetProperty("data");
+                    string by=row.TryGetProperty("error_line",out var l)?l.GetString()!:"";
+                    Check(System.Text.RegularExpressions.Regex.IsMatch(by,@"^asked with the launcher's x or its Close question, answered after \d+ s, \d+ s after the build began$"),"update stop: the data says who asked for it: "+by);
+                }
+                string Asker(bool button,Avalonia.Controls.WindowCloseReason why,bool code)=>(string)typeof(MainWindow).GetMethod("StopAsker",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[button,why,code])!;
+                Check(Asker(false,Avalonia.Controls.WindowCloseReason.WindowClosing,false).StartsWith("from outside the launcher")&&Asker(false,Avalonia.Controls.WindowCloseReason.WindowClosing,true)=="by the launcher itself"&&Asker(false,Avalonia.Controls.WindowCloseReason.OSShutdown,false).StartsWith("by the system"),"update stop: the window, the launcher and the system told apart");
+                typeof(MainWindow).GetField("_buildStop",flags)!.SetValue(window,null);typeof(MainWindow).GetField("_closeAfterBuild",flags)!.SetValue(window,false);   // (the window stays for the checks below)
             }
             finally{BetaReport.TestVersion=null;BetaReport.TestFolder=null;foreach(var (n,v) in had)Environment.SetEnvironmentVariable(n,v);}
             // a game that could not use its game library

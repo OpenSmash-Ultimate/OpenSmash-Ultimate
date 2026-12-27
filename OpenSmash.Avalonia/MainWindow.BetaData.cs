@@ -43,6 +43,23 @@ public sealed partial class MainWindow
         }
     }
 
+    // Who asked for the build to stop, for the test data: two testers' updates to 0.6.4-rc.6 ended "stopped" about 55 s into the build, and
+    // nothing in them said whether it was the player, Windows or the launcher.
+    bool _closeButton;
+    string _stopAsker = "";
+    readonly System.Diagnostics.Stopwatch _stopBuild = new(), _stopQuestion = new();
+
+    internal static string StopAsker(bool button, Avalonia.Controls.WindowCloseReason reason, bool byCode) =>
+        button ? "with the launcher's x or its Close question"
+        : reason == Avalonia.Controls.WindowCloseReason.OSShutdown ? "by the system shutting down or signing out"
+        : byCode || reason == Avalonia.Controls.WindowCloseReason.ApplicationShutdown ? "by the launcher itself"
+        : "from outside the launcher's page (Alt F4, the taskbar or another program)";
+
+    void StopAskedNoMore() { _stopAsker = ""; _stopBuild.Restart(); _stopQuestion.Reset(); }
+    void StopAsked(string by) { _stopAsker = by; _stopQuestion.Restart(); }
+    string StopSaid() => (_stopAsker == "" ? "without a question" : $"asked {_stopAsker}, answered after {_stopQuestion.Elapsed.TotalSeconds:0} s")
+                         + $", {_stopBuild.Elapsed.TotalSeconds:0} s after the build began";
+
     static Task s_betaKept = Task.CompletedTask;
     /// <summary>(Program, the window is gone) an install or update that was stopped by closing the launcher: its data was collected in the
     /// background, and the program ended before it was in the queue</summary>
