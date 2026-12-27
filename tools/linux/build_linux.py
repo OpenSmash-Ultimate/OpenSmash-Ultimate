@@ -98,6 +98,7 @@ ESTIMATES = {}
 RUNTIME_PER_BYTE = 1e-5   # (gpu_d3d11.c, 210 KB: about 2 s)
 LINK = 10.0               # the link and the symbol list (4 s on a fast PC)
 INFOS = {}                # object -> its ladder.Info, of each generated file to compile (game_jobs)
+BESIDE = False            # what follows the link is done beside the shaders (after_link.py)
 TIMES = None              # <out>/compile_times.json (ladder.Times), once game_jobs has read it
 STEPS = None              # the build's ladder.Ladder (main): one pace, one report
 
@@ -526,7 +527,10 @@ def link():
         own_sdl2()
     if HOST_LINUX:   # (the commit it is built from, for its log and reports, as tools/recomp.py's link does)
         import build_commit
-        build_commit.record(exe)
+        if BESIDE:   # (what every source file held: after_link.py)
+            build_commit._record_commit(exe)
+        else:
+            build_commit.record(exe)
     print(f"linked {len(objs)} objects into {exe} ({os.path.getsize(exe) / 1048576:,.0f} MB) in {time.time() - t0:,.0f}s")
     return library is None or link_library(library)
 
@@ -686,6 +690,9 @@ def main():
     shown.module("runtime", 0, [(job[0], estimate(job)) for job in rt])
     shown.module("game", 0, [(job[0], estimate(job)) for job in game])
     STEPS = new_ladder()
+    global BESIDE
+    import after_link
+    BESIDE = HOST_LINUX and not runtime_only and not GAME_DLL and not os.path.exists(os.path.join(OUT, "ssbu")) and after_link.beside(PORT)
     if not runtime_only:
         early_shaders()
     with progress.Line(shown.status, title="building ssbu"):
@@ -701,8 +708,11 @@ def main():
         shown.begin("link")
         ok = link()
         shown.end("link")
-    if ok and HOST_LINUX:
-        objstore.after_link(PORT)
+    if ok and HOST_LINUX and not (BESIDE and after_link.begin(PORT)):
+        if BESIDE:   # (it could not be started)
+            after_link.work(PORT)
+        else:
+            objstore.after_link(PORT)
     return ok
 
 

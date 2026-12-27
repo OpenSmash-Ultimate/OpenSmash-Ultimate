@@ -320,6 +320,7 @@ The Vulkan back end ([`gpu_vk.c`](../runtime/gpu_vk.c)) is chosen with `SSBU_REN
 | `SSBU_SHADER_PACK_KEEP=1` | Prepare Shaders: the programs taken from the game's files (`dump/aot/programs.pack`, 410 MB) stay once everything is made. They are removed otherwise; on Linux only with *Save disk space*. |
 | `SSBU_SHADER_DROP_UNUSED=0` | Prepare Shaders: shader files that this version's game does not read stay: those an older version made (3.5 GB after an update from 0.6.3), and with only AMD cards the other translation's. They are removed otherwise with *Save disk space*. |
 | `SSBU_STORE_OBJECTS=0` | Linux: the build's objects stay as they are after the link. With *Save disk space* they are kept as `.zst` until the next build (`tools/linux/objstore.py`). |
+| `SSBU_AFTER_LINK_BESIDE=0` | Linux, a first install: the objects stored compressed and the record of the source files are done by the build, before the shaders, not beside them (`tools/linux/after_link.py`, output in `build-linux/after_link.log`). |
 
 **What is kept on disk, and when a stall is left.** The files are in the shader cache's folder (`dump/shadercache`, or `SSBU_SHADER_CACHE`):
 

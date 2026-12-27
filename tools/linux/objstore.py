@@ -100,8 +100,17 @@ def pack(tree=ROOT, log=print):
         return 0
 
 
+def packed_beside(tree, log, redo=False):
+    """The packing begun beside the shaders (after_link.py) waited for: two at once would take the files from each other."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import after_link
+    after_link.finish(tree, log, redo)   # (redo: not before a build, which takes both kinds and records its files again)
+
+
 def unpack(tree=ROOT, log=print):
     """Every packed object there again: how many. A full disk is raised (nothing is lost); a packed one that cannot be read goes."""
+    packed_beside(tree, log)
     drop_half_written(tree)
     some = sorted(files(tree, ".o" + END))
     if not some:
@@ -138,10 +147,12 @@ def unpack(tree=ROOT, log=print):
     return n
 
 
-def tidy(tree=ROOT, log=print):
+def tidy(tree=ROOT, log=print, wait=True):
     """A build with nothing to do (build_game.py): what one killed on the way left goes, and packing that was cut short is finished;
     where neither is, only the folders are read. Never a reason to fail."""
     try:
+        if wait:
+            packed_beside(tree, log, True)
         drop_half_written(tree)
         return after_link(tree, log)
     except Exception as e:

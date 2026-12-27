@@ -3263,5 +3263,18 @@ def forget_stale_marker(root=ROOT, expected=None, log=print):
     return True
 
 
+def build_ended():
+    """Linux, a first install: what the build left to be done beside this preparation has ended, and is said here (tools/linux/after_link.py)."""
+    if not HOST_LINUX or not os.path.exists(os.path.join(ROOT, "build-linux", "after_link.log")) or {"--early", "--state", "--by-game"} & set(sys.argv[1:]):
+        return
+    sys.path.insert(0, os.path.join(ROOT, "tools", "linux"))
+    import after_link
+    after_link.finish(ROOT, lambda line: print(line, flush=True))
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        code = main()
+    finally:   # (stopped or failed: that work goes on, and is waited for)
+        build_ended()
+    sys.exit(code)
