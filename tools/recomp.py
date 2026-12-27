@@ -707,6 +707,23 @@ CODE_PATCHES = {
 }
 
 
+# Bugs of the game's own, put right in its code: always on, unlike CODE_PATCHES (a mod's, with a switch).
+# {module build id: {offset: ([words], what)}}: the build id says which code is there, so the game's own words are
+# not needed here.
+GAME_FIXES = {
+    "21450C647B8C5940ED5B68218EA128FD3C5D597D": {   # main, 13.0.5
+        # main+0x3af040 takes an object (a fighter, a weapon, an item) out of the battle objects' list and clears the
+        # entry's own links (previous +0x28, next +0x30). The job main+0x3ab590 walks that list every frame and holds
+        # the list's mutex only to read each next link, not while it is at an entry. As a match loads, a background
+        # thread (the loading job, main+0x135dd50) takes objects out while that job already runs: at an entry just
+        # taken out it read a null next link and locked a mutex in it (access violation reading 0x41). The entry now
+        # keeps its next link, which leads back into the list; inserting it again (main+0x3aeef0) sets both links.
+        0x3AF090: ([0xB4000109], "cbz x9, 0x3af0b0: an entry already out (no previous one) leaves the list as it is, as before"),
+        0x3AF0AC: ([0xF90016BF], "str xzr, [x21, #0x28]: only the previous link cleared"),
+    },
+}
+
+
 def local_patches(name):
     """[(offset, old word, new word)] of dump/patches/<module>.txt, this PC's own patches of a module's code:
     one `<offset or main address> <old word> <new word>` a line, `#` a comment (ssbu-recomp's
@@ -778,7 +795,7 @@ def adr_landing_pads(mod, funcs):
 
 def code_patches(mod, name):
     """offset -> [words] or ("switch", [words][, guard]) of CODE_PATCHES, Skyline plugins' patches,
-    and local_patches for this module, each checked against its code."""
+    and local_patches for this module, each checked against its code, and of its GAME_FIXES."""
     out = {}
     sky = skyline_patches(name)
     loc = local_patches(name)
@@ -822,6 +839,7 @@ def code_patches(mod, name):
             out[off] = ("switch", words)   # (lift.py: on or off as the game starts, rt_code_patches_on)
         else:
             print(f"{name}: code patch at {off:#x} ({what}) left out: {mod.u32(off):08x} is there, not {was:08x}")
+    out.update((off, words) for off, (words, _what) in GAME_FIXES.get(mod.build_id, {}).items())
     return out
 
 
