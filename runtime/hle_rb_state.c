@@ -1650,6 +1650,9 @@ static void settle_page(u8 *p, int now, int to_shadow) {
     int was = is_present(c, k);
     if (!c && (to_shadow || !now)) return;
     if (to_shadow) ph_forget(p);   /* (merged: SSBU_RB_PHASH's hash of the shadow's page too) */
+#ifdef SSBU_STORE_MARKS
+    if (to_shadow && mk_had && sm_alias(p)) mk_had[sm_ap(p)] = mk_gen;   /* (the check: this save takes it whole) */
+#endif
     if (to_shadow && sm_alias(p)) sm_hash_forget(sm_ap(p));
     if (to_shadow) {
         if (now) {
@@ -2442,10 +2445,10 @@ static void mk_verify(void) {
         for (u64 p = watch_rb_next(lo, hi, mk_seen); p < hi; p = watch_rb_next(p + 0x1000, hi, mk_seen)) {
             u64 a = (p - ALIAS_BASE) >> 12;
             Chunk *c = chunk_of(G2V(p), 0);
-            if (!sm_bit(sm_hot, a) || !c || !is_present(c, (u32)((p >> 12) & (CH_PAGES - 1)))) continue;
+            if (!(cmp_word(a >> 6) >> (a & 63) & 1) || !c || !is_present(c, (u32)((p >> 12) & (CH_PAGES - 1)))) continue;
             mk_chk_written++;
             if (sm_bit(mk_stack, a)) { mk_chk_stack++; continue; }
-            if (mk_had[a] || mk_marked(a)) continue;
+            if (mk_had[a] == mk_gen || mk_marked(a)) continue;
             mk_chk_unmarked++;
             if (told++ < 60) fprintf(stderr, "[rb] marks check: page %#llx written without a mark%s\n", p, sm_gpu && sm_bit(sm_gpu, a) ? " (the GPU's memory)" : "");
         }
@@ -2605,6 +2608,7 @@ static void sync(int to_shadow) {
 #ifdef SSBU_STORE_MARKS
     mk_on = mk_use() && sm_cmp > 0;
     mk_last_page = ~0ull;
+    if (mk_check && !++mk_gen) { memset(mk_had, 0, SM_PAGES); mk_gen = 1; }
 #endif
     if (to_shadow) for (u32 i = 0; i < nchunks; i++) memset(chunk_map[chunk_ids[i]]->pushed, 0, sizeof chunk_map[chunk_ids[i]]->pushed);
     if (to_shadow && sm_on) fight_saves++;
@@ -3610,9 +3614,6 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
         ld_undo_ms += now_ms() - tu;
     }
     mstat.ms = now_ms() - t0 - ld_gpu_wait_ms - ld_undo_ms;
-#ifdef SSBU_STORE_MARKS
-    mk_after_load();
-#endif
     if (check_after) {
         u64 first, lay, bad = shadow_mismatches(&first, &lay);
         fprintf(stderr, "[rb] check after the load%s: %llu pages differ from the shadow (first %#llx), %llu pages' presence differs\n",
@@ -4413,6 +4414,9 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     }
     ld_ev_flush();
     rb_loading_mem = 0;
+#ifdef SSBU_STORE_MARKS
+    mk_after_load();   /* (after the undo records) */
+#endif
     double late_drain = 0;
     if (drain_late) { double td = now_ms(); gpu_queue_drain(); late_drain = now_ms() - td; }
     double lt_f0 = now_ms();

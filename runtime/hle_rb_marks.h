@@ -16,7 +16,7 @@
 static int mk_on;                              /* this save or load goes by the marks */
 static u64 *mk_stack;                          /* a bit per alias page: a guest fiber's stack */
 static u16 *mk_diff;                           /* by alias page: the blocks the last comparison found changed */
-static u8 *mk_had;                             /* (the check) by alias page: 1 if the last look found it marked */
+static u8 *mk_had, mk_gen;                     /* (the check) by alias page: the last save or load, counted, that found it marked */
 extern long rt_fiber_no_stack;                 /* (hle_fiber.c) */
 static int mk_check;                           /* SSBU_RB_MARKS_CHECK=1 */
 static u64 mk_seen;                            /* (the check) the write watch's clock at the last save or load */
@@ -65,7 +65,7 @@ static inline u32 mk_take(u64 a) {
         }
     mk_last_page = a; mk_last_block = b >> 15 & 1;
     if (sm_bit(mk_stack, a)) b = 0xFFFF;
-    if (mk_check) mk_had[a] = b != 0 || before;
+    if (mk_check) { if (b || before) mk_had[a] = mk_gen; }
     return b | (((b << 1 | (before & 1)) & ~b & 0xFFFF) << 16);
 }
 static int mk_marked(u64 a) { const u64 *m = (const u64 *)RT_MARK_OF(ALIAS_BASE + (a << 12)); return (m[0] | m[1]) != 0 || (a && ((const u8 *)m)[-1]); }
