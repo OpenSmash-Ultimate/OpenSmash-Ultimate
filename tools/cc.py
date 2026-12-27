@@ -129,6 +129,8 @@ def base_cflags(target):
 
 
 BASE_CFLAGS = base_cflags(ISA)
+if os.environ.get("SSBU_STORE_MARKS", "").strip() == "1":   # (the game's stores mark what they write: runtime/recomp.h rt_mark)
+    BASE_CFLAGS.append("/DSSBU_STORE_MARKS")
 # Windows: no 32-byte moves in the game's and the runtime's code (runtime/upper_halves.h: a page fault can lose the upper
 # halves of the registers there). The second one: pairs and constants it joined into 32 bytes all the same. Not the codec
 # libraries', which write their own memory. SSBU_UPPER_HALVES=1: as before.

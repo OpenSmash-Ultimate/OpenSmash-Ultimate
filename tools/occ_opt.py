@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 from a64 import Unsupported
+import lift
 from lift import ANY_SP
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
@@ -31,7 +32,7 @@ class In(ctypes.Structure):
                 ("entry", ctypes.c_void_p), ("pad", ctypes.c_void_p), ("npad", u64), ("tab", ctypes.c_void_p), ("ntab", u64),
                 ("targets", ctypes.c_void_p), ("word", ctypes.c_void_p), ("nword", u64), ("tag", ctypes.c_char_p),
                 ("path", ctypes.c_char_p), ("result", ctypes.c_void_p), ("stats", u64 * 8),
-                ("missing", ctypes.c_void_p), ("cmissing", u64), ("nmissing", u64), ("isa", u64), ("count", u64), ("xfer", u64), ("open", u64), ("enter", ctypes.c_void_p), ("nenter", u64), ("reach", ctypes.c_void_p), ("sysv", u64), ("elf", u64)]
+                ("missing", ctypes.c_void_p), ("cmissing", u64), ("nmissing", u64), ("isa", u64), ("count", u64), ("xfer", u64), ("open", u64), ("enter", ctypes.c_void_p), ("nenter", u64), ("reach", ctypes.c_void_p), ("sysv", u64), ("elf", u64), ("marks", u64)]
 
 
 def digest():
@@ -202,6 +203,7 @@ class Module:
         s.xfer = self.L.xfer   # (a Skyline plugin: lift.FLAGS_IN, FLAGS_OUT)
         s.open = getattr(self, "open", False)
         s.sysv, s.elf = getattr(self, "sysv", LINUX), getattr(self, "elf", LINUX)
+        s.marks = getattr(self, "marks", lift.store_marks())
         s.reach = getattr(self, "reach", None)
         enter = getattr(self, "enter", b"")
         if enter:   # (occsweep.py: sorted u32 offsets)
@@ -224,7 +226,7 @@ class Module:
             raise RuntimeError("too many calls to nowhere")
         if s.stats[4]:
             print(f"occ_opt: {s.stats[4]} functions of {self.tag} failed the compiler's own check and stay on clang (the last: reason {s.stats[5]} at {s.stats[6]:x})", flush=True)
-        return done, left, set(missing[:s.nmissing]), dict(zip(("insns", "bytes", "helper_calls", "traps", "failed_check"), s.stats))
+        return done, left, set(missing[:s.nmissing]), {**dict(zip(("insns", "bytes", "helper_calls", "traps", "failed_check"), s.stats)), "marks": s.stats[7]}
 
     def helpers(self):
         """{name: statement} of the words' helpers, for occ.helpers_c."""

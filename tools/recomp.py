@@ -623,6 +623,7 @@ def tools_fingerprint(legacy=None):
                                 + f"\nregcache {int(lift.REGCACHE)}"
                                 + (f"\nvcache {int(lift.VCACHE)}" if lift.VCACHE else "")   # (SSBU_VCACHE: off, the fingerprint as before it)
                                 + ("\nicache 1" if lift.ICACHE else "")   # (SSBU_ICACHE: the same)
+                                + ("\nstore marks" if lift.store_marks() else "")
                                 # (in the sources' order: the order of the wrappers of a function exported under several)
                                 + (f"\nexport wraps {list(by_name.items())!r}" if by_name else ""), legacy)
 

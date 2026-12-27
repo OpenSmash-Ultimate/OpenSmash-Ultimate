@@ -259,7 +259,7 @@ def fingerprint_tag(name, env=None):
     m = mode(env)
     if not m or not applies(name, env):
         return ""
-    counted = " counted" * ((env or os.environ).get("SSBU_OCC_COUNT") == "1")
+    counted = " counted" * ((env or os.environ).get("SSBU_OCC_COUNT") == "1") + " marks" * ((env or os.environ).get("SSBU_STORE_MARKS", "").strip() == "1")
     if m == "all":
         return f"\nocc all {tier(env)}{counted} {_tools_digest()}"
     e = _entry(name, env)
