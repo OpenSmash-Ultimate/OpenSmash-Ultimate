@@ -52,7 +52,8 @@ public sealed partial class MainWindow
     internal static string StopAsker(bool button, Avalonia.Controls.WindowCloseReason reason, bool byCode) =>
         button ? "with the launcher's x or its Close question"
         : reason == Avalonia.Controls.WindowCloseReason.OSShutdown ? "by the system shutting down or signing out"
-        : byCode || reason == Avalonia.Controls.WindowCloseReason.ApplicationShutdown ? "by the launcher itself"
+        : byCode ? "by the launcher itself"
+        : reason == Avalonia.Controls.WindowCloseReason.ApplicationShutdown ? "by Quit (Cmd Q or the Dock)"
         : "from outside the launcher's page (Alt F4, the taskbar or another program)";
 
     void StopAskedNoMore() { _stopAsker = ""; _stopBuild.Restart(); _stopQuestion.Reset(); }

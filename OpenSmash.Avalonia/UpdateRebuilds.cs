@@ -35,6 +35,7 @@ public sealed partial class MainWindow
         // (the launcher closes as soon as the build has ended, before ApplyUpdate gets to its own end)
         catch(OperationCanceledException) when(stop.IsCancellationRequested){if(_beta!=null)_beta.StoppedBy=StopSaid();UpdateOver(RequireProject(),"stopped","rebuild");throw;}
         finally{if(asks){_installerInput=null;Surface.ContainerOver();}}
+        if(asks&&exit==130&&_beta!=null)_beta.StoppedBy="the build ended with 130: the container was refused";
         if(asks&&exit==130)throw new OperationCanceledException("Nothing was made. OpenSmash needs the container to be built on this system; the next rebuild asks again.");
         if(exit!=0)throw new UpdateStepStopped(exit,step,lines);
     }

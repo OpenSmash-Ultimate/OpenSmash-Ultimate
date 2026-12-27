@@ -410,7 +410,7 @@ public sealed partial class MainWindow : Window
     // waiting to be built stays written down, so the next start asks for it again and goes on.
     CancellationTokenSource? _buildStop;bool _closeAfterBuild;
     CancellationToken BuildStoppable(){_buildStop=new();StopAskedNoMore();return _buildStop.Token;}
-    void StopBuildAndClose(){_closeAfterBuild=true;if(_buildStop is not{} stop){Close();return;}Surface.SetOperationLabel("Stopping");_=stop.CancelAsync();}
+    void StopBuildAndClose(){_closeAfterBuild=true;_stopQuestion.Stop();_stopBuild.Stop();if(_buildStop is not{} stop){Close();return;}Surface.SetOperationLabel("Stopping");_=stop.CancelAsync();}
     void BuildStoppableDone(){_buildStop?.Dispose();_buildStop=null;if(_closeAfterBuild&&!_closed)Close();}
     CancellationToken ModStoppable(string name="")
     {
