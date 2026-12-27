@@ -50,6 +50,10 @@ typedef struct Fib {
     int spare_on_leave; /* finalized while running: spare once switched away from */
 } Fib;
 
+#ifdef SSBU_STORE_MARKS
+void rb_fiber_stack(u64 lo, u64 hi);   /* (hle_rb_marks.h) */
+long rt_fiber_no_stack;                 /* (fibers whose stack was not found in their FiberType: none, or marks can't be used) */
+#endif
 static Fib *fibs[MAX_FIBERS];
 static u32 fib_count;
 static Fib *spare[MAX_FIBERS];   /* finalized, not running: their slots go to new fibers */
@@ -589,6 +593,14 @@ HLE(_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_) {
         for (int q = 8; q <= 15; q++) memcpy(&n->v[q], P(void, target + 0x70 + 16ull * (q - 8)), 16);
         n->sp = target + FRAME;
         next->guest = load - CONTEXT;
+#ifdef SSBU_STORE_MARKS
+        /* (its stores to its stack set no marks: the savestates take those pages whole. FiberType holds the stack's start and size) */
+        for (u32 o = 0; o + 16 <= CONTEXT; o += 8) {
+            u64 at = ld64(next->guest + o), size = ld64(next->guest + o + 8);
+            if (size >= 0x400 && size <= 16u << 20 && at < target && at + size >= n->sp && at + size - n->sp < 0x100) { rb_fiber_stack(at, at + size); break; }
+            if (o + 24 > CONTEXT) rt_fiber_no_stack++;
+        }
+#endif
         LPVOID fiber = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, next);
         if (!fiber) rt_fatal("cannot create a host fiber (error %lu)", (unsigned long)GetLastError());
         host_made(next, fiber);

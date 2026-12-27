@@ -40,7 +40,7 @@ HLE(_ZN2nn2ro20UnregisterModuleInfoEPNS0_16RegistrationInfoE) { c->x[0] = 0; }
 
 /* GetBufferSize(size_t *size, const void *image): the module's .bss, which the caller provides. */
 HLE(_ZN2nn2ro13GetBufferSizeEPmPKv) {
-    *P(u64, c->x[0]) = (*P(u32, c->x[1] + 0x38) + 0xFFFull) & ~0xFFFull;
+    *PW(u64, c->x[0]) = (*P(u32, c->x[1] + 0x38) + 0xFFFull) & ~0xFFFull;
     c->x[0] = 0;
 }
 
@@ -65,11 +65,11 @@ void ro_load_module_native(Cpu *c) {
         base = image;
     }
     u64 object = rtld_object(base);
-    *P(Module, module) = (Module){object ? object : base, STATE_LOADED, 0, image, buffer};
+    *PW(Module, module) = (Module){object ? object : base, STATE_LOADED, 0, image, buffer};
     c->x[0] = 0;
 }
 
 HLE(_ZN2nn2ro12UnloadModuleEPNS0_6ModuleE) {   /* the code stays mapped: nothing reuses the address */
-    P(Module, c->x[0])->state = 0;
+    PW(Module, c->x[0])->state = 0;
     c->x[0] = 0;
 }

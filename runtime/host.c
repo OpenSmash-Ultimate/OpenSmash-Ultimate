@@ -538,7 +538,7 @@ static void framing_dump(Cpu *c) {
     if (game_wide < 0) game_wide = getenv("SSBU_DEBUG_REFERENCE_VIEW") != NULL;
     if (game_wide) {
         u64 cam = c->x[0], src = *P(u64, cam + 0x8);
-        float a = display_aspect(), *own = P(float, cam + 0x134), *from = src ? P(float, src + 0x128) : NULL;
+        float a = display_aspect(), *own = PW(float, cam + 0x134), *from = src ? PW(float, src + 0x128) : NULL;
         if (from && fabsf(*from - 16.0f / 9) < 1e-3f) *from = a;
         if (fabsf(*own - 16.0f / 9) < 1e-3f) *own = a;
         if (fabsf(c->v[0].f[0] - 16.0f / 9) < 1e-3f) c->v[0].f[0] = a;
@@ -572,7 +572,7 @@ static struct { u64 block; float t[3], eye[3], at[3]; int on; } wide_applied;
 static volatile float shadow_k = 1;
 volatile float shadow_k_out = 1;   /* (for SSBU_DEBUG_CAM_TRACE) */   /* (stage style: the shadow's distance over the game's; d is then the look-at's shift) */
 static void wide_apply(u64 block, const float d[3]) {
-    float *v = P(float, block), *eye = P(float, block + 0xb0), *at = P(float, block + 0x100);
+    float *v = G2W(block, 64), *eye = G2W(block + 0xb0, 12), *at = G2W(block + 0x100, 12);
     wide_applied.block = block;
     memcpy(wide_applied.t, v + 12, 12); memcpy(wide_applied.eye, eye, 12); memcpy(wide_applied.at, at, 12);
     if (wide_style_stage() || wide_style_shadow()) {
@@ -593,7 +593,7 @@ static void wide_apply(u64 block, const float d[3]) {
 static void wide_restore(void) {
     if (!wide_applied.on) return;
     u64 b = wide_applied.block;
-    memcpy(P(float, b) + 12, wide_applied.t, 12); memcpy(P(float, b + 0xb0), wide_applied.eye, 12); memcpy(P(float, b + 0x100), wide_applied.at, 12);
+    memcpy(G2W(b + 48, 12), wide_applied.t, 12); memcpy(G2W(b + 0xb0, 12), wide_applied.eye, 12); memcpy(G2W(b + 0x100, 12), wide_applied.at, 12);
     wide_applied.on = 0;
 }
 /* The hybrid view: the game's own camera, its view only widened, as long as that view stays inside
@@ -641,7 +641,7 @@ static void wide_copy(Cpu *c) {
      * game's own 16:9 matrix is changed (the check), so a second copy in one frame leaves it alone. */
     if (cam && dst == cam + 0x1d0 && view_on() && *P(u32, cam + 0x150) == 1) {
         const float *box = P(float, cam + 0x140);
-        float *pr = P(float, cam + 0x290), *inv = P(float, cam + 0x2d0), w = box[1] - box[0];
+        float *pr = PW(float, cam + 0x290), *inv = PW(float, cam + 0x2d0), w = box[1] - box[0];
         if (w > 1e-3f && fabsf(pr[0] * w - 2) < 1e-3f) {
             pr[0] = 2 / (w * display_aspect() / (16.0f / 9));
             inv[0] = 1 / pr[0];
@@ -709,7 +709,7 @@ static void rec_move_call(Cpu *c) { rec_call(&rec_move, c, move_fn_orig); }
 static void replay_call(const CallRec *r, Cpu *base_c, u64 base, u64 blk, u64 x3, GuestFn *fn) {
     Cpu s = r->c;
     u64 out = base + 0x100;
-    memcpy(G2H(out), r->x1buf, sizeof r->x1buf);
+    memcpy(G2W(out, sizeof r->x1buf), r->x1buf, sizeof r->x1buf);
     s.x[1] = out;
     s.x[2] = blk;
     if (fn == move_fn_orig) s.x[3] = x3;
@@ -739,14 +739,14 @@ static void shadow_update(Cpu *c) {
     u64 m = *P(u64, 0x71052b8f00ull);
     m = m ? *P(u64, m) : 0;
     float keep_c80 = m ? *P(float, m + 0xc80) : 0;
-    memcpy(G2H(blk), shadow_block, sizeof shadow_block);
-    memcpy(G2H(x3), shadow_x3, sizeof shadow_x3);
+    memcpy(G2W(blk, sizeof shadow_block), shadow_block, sizeof shadow_block);
+    memcpy(G2W(x3, sizeof shadow_x3), shadow_x3, sizeof shadow_x3);
     (void)out;
     replay_call(&rec_frame, c, base, blk, x3, frame_fn_orig);
     replay_call(&rec_move, c, base, blk, x3, move_fn_orig);
     memcpy(shadow_block, G2H(blk), sizeof shadow_block);
     memcpy(shadow_x3, G2H(x3), sizeof shadow_x3);
-    if (m) *P(float, m + 0xc80) = keep_c80;
+    if (m) *PW(float, m + 0xc80) = keep_c80;
     /* the picture's change: the shadow's look-at minus the game's, and its distance over the game's */
     const float *sl = (const float *)shadow_block, *gl = P(float, cam + 0x70);
     const float *sp = (const float *)(shadow_block + 0x20), *gp = P(float, cam + 0x90);
@@ -819,7 +819,7 @@ static void wide_camera(Cpu *c, const u64 args[8], void *ctx) {
     u64 a = *P(u64, 0x7105337ce8ull);
     if (!a || !(a = *P(u64, a + 0x490))) return;
     u64 cam = *P(u64, a + 0xd8) ? *P(u64, a + 0xe0) : 0x7105334060ull;
-    float *f = P(float, cam + 0x164);
+    float *f = G2W(cam + 0x164, 12);
     if (f[1] != 1080.0f) return;   /* (not the camera this was measured on) */
     static float written;   /* (the shape last written: at 16:9 nothing, once 16:9's own values are back) */
     float shape = display_aspect(), w = 1080.0f * shape;
@@ -865,7 +865,7 @@ static void hud_call(int k, Cpu *c) {
     int view_here = 0;
     if (cam && wide_applied.on && wide_applied.block == cam + 0x1d0 && !memcmp(P(float, cam), P(float, cam + 0x1d0), 48)) {
         memcpy(view_t, P(float, cam) + 12, 12);
-        memcpy(P(float, cam) + 12, P(float, cam + 0x1d0) + 12, 12);
+        memcpy(G2W(cam + 48, 12), P(float, cam + 0x1d0) + 12, 12);
         view_here = 1;
     } else if (cam && wide_applied.on && wide_applied.block == cam + 0x1d0) {
         static int told;
@@ -874,7 +874,7 @@ static void hud_call(int k, Cpu *c) {
             printf("[aspect] HUD view: the camera's +0x0 is not the block's view, left alone: %g %g %g / %g %g %g\n", a[0], a[1], a[2], b[0], b[1], b[2]);
         }
     }
-    float *p = cam ? P(float, cam + 0x290) : NULL, *inv = cam ? P(float, cam + 0x2d0) : NULL;
+    const float *p = cam ? P(float, cam + 0x290) : NULL, *inv = cam ? P(float, cam + 0x2d0) : NULL;
     /* The widening the projection was built with (its y scale over its x scale is its shape), not the shape asked
      * for now: the renderer takes a new shape between two frames, and in the frame or two after it the camera's
      * projection and display_aspect disagreed - a tag sat off its fighter by their ratio (owner, 2026-11-14:
@@ -887,11 +887,11 @@ static void hud_call(int k, Cpu *c) {
     }
     int swap = p && *P(float, cam + 0x168) == 1080.0f && InterlockedIncrement(&hud_depth) == 1;   /* (outermost only) */
     float p0 = 0, i0 = 0;
-    if (swap) { p0 = p[0]; i0 = inv[0]; p[0] = p0 * wide; inv[0] = i0 / wide; }
+    if (swap) { p0 = p[0]; i0 = inv[0]; *PW(float, cam + 0x290) = p0 * wide; *PW(float, cam + 0x2d0) = i0 / wide; }
     hud_orig[k](c);
-    if (view_here) memcpy(P(float, cam) + 12, view_t, 12);
+    if (view_here) memcpy(G2W(cam + 48, 12), view_t, 12);
     if (wide_here) wide_restore();
-    if (swap) { p[0] = p0; inv[0] = i0; }
+    if (swap) { *PW(float, cam + 0x290) = p0; *PW(float, cam + 0x2d0) = i0; }
     if (p && *P(float, cam + 0x168) == 1080.0f) InterlockedDecrement(&hud_depth);
 }
 #define HUDW(k) static void hud_w##k(Cpu *c) { hud_call(k, c); }
@@ -990,16 +990,16 @@ static void pane_place(Cpu *c) {
         int where = display_timer();
         float gw = on ? g : 1, half = 960 * gw, w = *P(float, pane + 0x50) * fabsf(*P(float, pane + 0x48)), l0, r0;
         pane_extent(pane, &l0, &r0, 99);   /* (depth 99: its own box, not its digits) */
-        x = P(float, pane + 0x30);
+        x = PW(float, pane + 0x30);
         x0 = *x;
-        if (where == TIMER_HIDDEN) { sx = P(float, pane + 0x48); sx0 = *sx; *sx = 0; }
+        if (where == TIMER_HIDDEN) { sx = PW(float, pane + 0x48); sx0 = *sx; *sx = 0; }
         else if (where == TIMER_CENTER) *x = x0 - (l0 + r0) / 2;
         else if (where == TIMER_LEFT) *x = x0 + (-half + (960 - r0)) - l0;
         else *x = x0 + 960 * (gw - 1);
         (void)w;
         pane_place_orig(c);
-        *x = x0;
-        if (sx) *sx = sx0;
+        *PW(float, pane + 0x30) = x0;
+        if (sx) *PW(float, pane + 0x48) = sx0;
         return;
     }
     if (*P(u64, 0x71052b8f00ull) && !hud_over && !strcmp(name, "edge_y")) {
@@ -1008,7 +1008,7 @@ static void pane_place(Cpu *c) {
          * scale says, so on a wider picture its border would stand at the 16:9 edges). At every shape, 16:9 too,
          * where it is off the screen anyway: hidden only while wider, the frames the game had placed before a
          * switch from 16:9 showed it for a moment (owner, 2026-11-14) */
-        sx = P(float, pane + 0x48);
+        sx = PW(float, pane + 0x48);
         sx0 = *sx;
         *sx = 0;
     }
@@ -1027,7 +1027,7 @@ static void pane_place(Cpu *c) {
      * fighter is off this side", where the bubble marks a place (and is custom: by view, gpu_aspect.c)) */
     int arrows = !strncmp(name, "set_parts_arrow_", 16) && parent && !*P(u64, parent + 0x18);   /* (not the menus' set_parts_arrow_l/_r, under anim_POP_00) */
     if (arrows && on && g > 1.001f) {
-        x = P(float, pane + 0x30);
+        x = PW(float, pane + 0x30);
         x0 = *x;
         if (fabsf(x0) > 960 * 0.5f) *x = x0 + (x0 < 0 ? -1 : 1) * 960 * (g - 1);
     }
@@ -1054,12 +1054,12 @@ static void pane_place(Cpu *c) {
     }
     if (!strcmp(name, "menu_L") || !strcmp(name, "anim_T_00") || !strcmp(name, "option_menu")) menu = 1;
     if (timeup && on && g > 1.001f) {
-        x = P(float, pane + 0x30);
+        x = PW(float, pane + 0x30);
         x0 = *x;
         *x = x0 * g;
     }
     if (parent && on && g > 1.001f && !meter && !tag && !arrows && !timeup && !vs_bg && screen_chain(parent) && strncmp(name, "set_parts_message_", 18) && !screen_group(pane)) {
-        x = P(float, pane + 0x30);
+        x = PW(float, pane + 0x30);
         x0 = *x;
         if (screen_like(pane)) {
             *x = x0 * g;                              /* (a screen: parked one screen away stays one picture away) */
@@ -1068,7 +1068,7 @@ static void pane_place(Cpu *c) {
              * stretched the results wipe's still of the fight's last frame too, which already fills the picture (it reads the
              * wide picture, so the renderer does not squeeze it) - the damage meters spread out for a few frames after GAME!) */
             if (!sx && !strcmp(name, "set_bg_00") && !strcmp(P(char, parent + 0xb0), "anim_BG_00")) {
-                sx = P(float, pane + 0x48);
+                sx = PW(float, pane + 0x48);
                 sx0 = *sx;
                 *sx = sx0 * g;
             }
@@ -1111,8 +1111,8 @@ static void pane_place(Cpu *c) {
                    *P(u8, pane + 0x58) & 1, *P(u8, pane + 0x59), *P(u8, pane + 0x5b) & 3, *P(float, pane + 0x30), *P(float, pane + 0x34), *P(float, pane + 0x50), *P(float, pane + 0x54), *P(float, pane + 0x48));
     }
     pane_place_orig(c);
-    if (x) *x = x0;
-    if (sx) *sx = sx0;
+    if (x) *PW(float, pane + 0x30) = x0;
+    if (sx) *PW(float, pane + 0x48) = sx0;
 }
 static void hook_hud_anchors(void) {
     u64 orig = rt_hook_function(0x71000589a0ull, rt_native(pane_place, "ultrawide HUD anchors"));
@@ -1360,8 +1360,28 @@ static void crash_reporter_start(void) {
     else fault.go = NULL;
 }
 
+#ifdef SSBU_STORE_MARKS
+/* The table of the store marks (rt_marks.h): reserved first thing, whatever the library; its memory comes 64 KB at a time (the marks
+ * of 16 MB) with the first access. */
+int rt_marks_on;
+static int marks_there;
+static LONG WINAPI marks_fault(EXCEPTION_POINTERS *e) {
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
+    u64 at = (u64)r->ExceptionInformation[1];
+    if (at - RT_MARK_TABLE >= RT_MARK_TABLE_BYTES || !marks_there) return EXCEPTION_CONTINUE_SEARCH;
+    return VirtualAlloc((void *)(uintptr_t)(at & ~0xFFFFull), 0x10000, MEM_COMMIT, PAGE_READWRITE) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+}
+static void marks_reserve(void) {
+    marks_there = VirtualAlloc((void *)(uintptr_t)RT_MARK_TABLE, RT_MARK_TABLE_BYTES, MEM_RESERVE, PAGE_READWRITE) == (void *)(uintptr_t)RT_MARK_TABLE;
+    if (marks_there) AddVectoredExceptionHandler(1, marks_fault);
+}
+#endif
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
+#ifdef SSBU_STORE_MARKS
+    if (marks_fault(e) == EXCEPTION_CONTINUE_EXECUTION) return EXCEPTION_CONTINUE_EXECUTION;   /* (asked before marks_fault itself) */
+#endif
     if (rt_probing) return EXCEPTION_CONTINUE_SEARCH;
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW &&
         code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_IN_PAGE_ERROR)
@@ -1898,7 +1918,7 @@ u64 rt_guest_copy(const void *data, size_t size) {
     static volatile LONG64 used;
     u64 at = NATIVE_BASE + 0x80000 + (u64)InterlockedExchangeAdd64(&used, (LONG64)((size + 15) & ~15ull));
     if (at + size > NATIVE_BASE + 0x100000) rt_fatal("native data region exhausted");
-    memcpy(P(void, at), data, size);
+    memcpy(G2W(at, size), data, size);
     return at;
 }
 
@@ -2008,10 +2028,10 @@ static void map_module(u32 m, const char *dir) {
         rt_fatal("cannot open %s: system error %lu, %s", path, (unsigned long)e, host_open_why(e));
     }
     u64 size = (mod->image_size + 0xFFFF) & ~0xFFFFull, text = (mod->text_size + 0xFFF) & ~0xFFFull;
-    u8 *image = VirtualAlloc(G2H(mod->base), size, MEM_COMMIT, PAGE_READWRITE);   /* inside its reservation (NROs) */
+    u8 *image = VirtualAlloc(G2V(mod->base), size, MEM_COMMIT, PAGE_READWRITE);   /* inside its reservation (NROs) */
     /* (rollback netplay, SSBU_RB: modules' writes are watched, so a savestate copies only the pages written) */
     if (image != G2H(mod->base))
-        image = VirtualAlloc(G2H(mod->base), size, MEM_RESERVE | MEM_COMMIT | (kernel_rb_switch() ? MEM_WRITE_WATCH : 0), PAGE_READWRITE);
+        image = VirtualAlloc(G2V(mod->base), size, MEM_RESERVE | MEM_COMMIT | (kernel_rb_switch() ? MEM_WRITE_WATCH : 0), PAGE_READWRITE);
     if (image != G2H(mod->base)) rt_fatal("cannot map %s at %#llx", mod->name, mod->base);
 #ifdef __APPLE__
     rt_ww_prepare_write(image, mod->image_size);   /* (watched, SSBU_RB: read-only until written, and the system's own write is no fault to go on from) */
@@ -2129,7 +2149,7 @@ static void load(const char *dir) {
     for (u32 k = 0; k < nro_count_all(); k++) {
         const RtModule *nro = nro_by_index(k);
         u64 size = (nro->image_size + 0xFFFF) & ~0xFFFFull;
-        if (VirtualAlloc(G2H(nro->base), size, MEM_RESERVE | (kernel_rb_switch() ? MEM_WRITE_WATCH : 0), PAGE_NOACCESS) != G2H(nro->base))   /* (SSBU_RB: watched, as above) */
+        if (VirtualAlloc(G2V(nro->base), size, MEM_RESERVE | (kernel_rb_switch() ? MEM_WRITE_WATCH : 0), PAGE_NOACCESS) != G2H(nro->base))   /* (SSBU_RB: watched, as above) */
             fprintf(stderr, "[ro] warning: cannot reserve %s's range at %#llx (error %lu)\n", nro->name, nro->base, (unsigned long)GetLastError());
     }
     GuestFn *own[] = {(GuestFn *)rt_call, (GuestFn *)rt_lookup, (GuestFn *)rt_backtrace, (GuestFn *)rt_fatal,
@@ -2144,7 +2164,7 @@ static void load(const char *dir) {
     sym_slot("nninitStartup")->addr = rt_native(wrap_startup, "nninitStartup");
     sym_slot("nnMain")->addr = rt_native(wrap_main, "nnMain");
 
-    if (VirtualAlloc(G2H(NATIVE_BASE), 0x100000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != G2H(NATIVE_BASE)) {
+    if (VirtualAlloc(G2V(NATIVE_BASE), 0x100000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != G2H(NATIVE_BASE)) {
         fprintf(stderr, "cannot map the native-function region\n");
         exit(2);
     }
@@ -2325,7 +2345,7 @@ u64 rt_module_clone(const char *donor, const char *name, GuestFn ***code_out, Gu
     if ((base + size - SLOT_BASE) >> SLOT_SHIFT > SLOT_COUNT) { ReleaseSRWLockExclusive(&lock); return 0; }
     for (u64 a = base; a < base + size; a += slot_size)
         if (slot_module[(a - SLOT_BASE) >> SLOT_SHIFT]) { ReleaseSRWLockExclusive(&lock); return 0; }
-    VirtualAlloc(G2H(base), size, MEM_RESERVE, PAGE_NOACCESS);
+    VirtualAlloc(G2V(base), size, MEM_RESERVE, PAGE_NOACCESS);
     struct Clone *k = &clones[clone_count];
     snprintf(k->name, sizeof k->name, "%s", name);
     k->base = base; k->image_size = d->image_size; k->text_size = d->text_size;
@@ -2675,6 +2695,11 @@ static int game_open(int quiet) {
     RtGameEntry *entry = (RtGameEntry *)dlsym(lib, RT_GAME_ENTRY);
 #endif
     if (!entry) return game_refused(quiet, path, "it has no " RT_GAME_ENTRY ": not a game library");
+#if defined(SSBU_STORE_MARKS) && defined(_WIN32)
+    const int *marked = (const int *)(void *)GetProcAddress(lib, "ssbu_store_marks");
+    if (marked && *marked && !marks_there) return game_refused(quiet, path, "its stores set marks, and the marks' place in memory is taken");
+    rt_marks_on = marked && *marked;
+#endif
     const RtGameTables *t = entry();
     if (!t || t->abi != RT_GAME_ABI) {
         snprintf(detail, sizeof detail, "it is built for game interface %u, and this runtime's is %u", t ? t->abi : 0, RT_GAME_ABI);
@@ -2785,6 +2810,9 @@ static DWORD WINAPI crash_test(void *seconds) {
 
 int main(int argc, char **argv) {
     const char *dir = argc >= 2 ? argv[1] : NULL;
+#if defined(SSBU_STORE_MARKS) && defined(_WIN32)
+    marks_reserve();
+#endif
     int options = 2;   /* (where the options after it start) */
 #ifdef _WIN32
     if (argc == 2 && !strcmp(argv[1], "--yuzu-client-check")) { puts("yuzu-room-client protocol=1"); return 0; }

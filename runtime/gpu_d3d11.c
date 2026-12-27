@@ -4185,7 +4185,7 @@ static void resident_snapshot(Resident *r) {
 #ifdef _WIN32
 extern __declspec(thread) int rt_probing;   /* host.c: the crash handler leaves a fault to us */
 static __declspec(noinline) void copy_guest(void *dst, const void *src, u32 n) { memcpy(dst, src, n); }
-static int read_guarded(void *dst, u64 g, u32 n) {
+static int read_guarded(void *dst, u64 g, u32 n) { return !rt_copy_guarded(dst, G2V(g), n); }
     volatile int ok = 1;
     rt_probing = 1;
     __try {
@@ -4197,7 +4197,7 @@ static int read_guarded(void *dst, u64 g, u32 n) {
     return ok;
 }
 #else   /* (Linux: process_vm_readv fails with EFAULT where a read would fault) */
-static int read_guarded(void *dst, u64 g, u32 n) {
+static int read_guarded(void *dst, u64 g, u32 n) { return !rt_copy_guarded(dst, G2V(g), n); }
     struct iovec to = {dst, n}, from = {P(void, g), n};
     ssize_t got = process_vm_readv(getpid(), &to, 1, &from, 1, 0);
     if (got == (ssize_t)n) return 1;

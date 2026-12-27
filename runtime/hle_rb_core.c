@@ -4442,7 +4442,7 @@ static int tag_noname(u8 *head) {
                 if (!was) break;
                 memcpy(was, G2H(s), TAG_STRIDE);
                 tag_kept[tag_nkept].at = s; tag_kept[tag_nkept].was = was; tag_nkept++;
-                memcpy(G2H(s + 0x24), G2H(e + 0x24), RBN_TAG_BYTES - 0x24);
+                memcpy(G2W(s + 0x24, RBN_TAG_BYTES - 0x24), G2H(e + 0x24), RBN_TAG_BYTES - 0x24);
             }
             fprintf(stderr, "[rb] name tags: (test) this game's no-name controls set to the defaults for the match\n");
             break;
@@ -4482,7 +4482,7 @@ static void tag_mine(u64 st) {
 static void tag_restore(const char *why) {
     if (!tag_nkept) return;
     for (int i = 0; i < tag_nkept; i++) {
-        if (readable(tag_kept[i].at, TAG_STRIDE)) memcpy(G2H(tag_kept[i].at), tag_kept[i].was, TAG_STRIDE);
+        if (readable(tag_kept[i].at, TAG_STRIDE)) memcpy(G2W(tag_kept[i].at, TAG_STRIDE), tag_kept[i].was, TAG_STRIDE);
         free(tag_kept[i].was);
     }
     fprintf(stderr, "[rb] name tags: the %d slot copies written for the match put back (%s)\n", tag_nkept, why);
@@ -4507,7 +4507,7 @@ static u32 tag_place(const u8 *head, int player) {
             if (!was) break;
             memcpy(was, G2H(s), TAG_STRIDE);
             tag_kept[tag_nkept].at = s; tag_kept[tag_nkept].was = was; tag_nkept++;
-            memcpy(G2H(s), head, RBN_TAG_BYTES);
+            memcpy(G2W(s, RBN_TAG_BYTES), head, RBN_TAG_BYTES);
         }
         fprintf(stderr, "[rb] name tags: player %d's tag \"%s\" put in this PC's free slot %d for the match\n", player + 1, nm, slot);
         return (u32)slot + 1;
@@ -6425,7 +6425,7 @@ static void online_restore(void) {
     for (int p = 0; p < RBN_PLAYERS; p++)
         if (online_rec_have[p]) {
             u64 rec = MELEE_INFO + ONLINE_HDR + (u64)p * ONLINE_REC;
-            rbm_record_back(P(u8, rec), online_rec[p], ONLINE_REC, keep); n++;
+            rbm_record_back(G2W(rec, ONLINE_REC), online_rec[p], ONLINE_REC, keep); n++;
             fprintf(stderr, "[rb] online: player %d's record back, its fighter's number %d%s\n", p + 1, (int)ld32(rec + RBM_REC_FIGHTER), keep ? " (the fight's)" : "");
         }
     fprintf(stderr, "[rb] online: the fight is over: the game's own match set-up back (melee mode %u, %d players' records) for its results\n",
@@ -7074,14 +7074,14 @@ static void record_after(Cpu *c, const u64 args[8], void *ctx) {
         static Cpu keep;
         memcpy(conv_rec, P(u8, rec), ONLINE_REC);
         memcpy(conv_panel, P(u8, args[0]), 0x460);
-        memcpy(P(u8, args[0]), online_panel[idx], 0x460);
+        memcpy(G2W(args[0], 0x460), online_panel[idx], 0x460);
         keep = *c;
         for (int k = 0; k < 8; k++) c->x[k] = args[k];
         f_71017880c0_orig(c);
         *c = keep;
         memcpy(online_rec[idx], P(u8, rec), ONLINE_REC); online_rec_have[idx] = 1;
-        memcpy(P(u8, rec), conv_rec, ONLINE_REC);
-        memcpy(P(u8, args[0]), conv_panel, 0x460);
+        memcpy(G2W(rec, ONLINE_REC), conv_rec, ONLINE_REC);
+        memcpy(G2W(args[0], 0x460), conv_panel, 0x460);
     }
     if (!rb_log) return;
     fprintf(stderr, "[rb] record %d built (caller %#llx): melee mode %u, record at %#llx\n", (int)args[1],

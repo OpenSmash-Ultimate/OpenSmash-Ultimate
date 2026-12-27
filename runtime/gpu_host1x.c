@@ -487,17 +487,19 @@ static void vic_execute(Engine *e) {
     if (format == 0x44) {   /* YUV 4:2:0, chroma interleaved (NV12), rows 256-byte aligned */
         u32 pitch = (w + 255) & ~255u;
         if (!yg || !uvg || (u64)pitch * h > left_y || (u64)pitch * (h / 2) > left_c) return;
-        for (u32 r = 0; r < h; r++) memcpy(P(u8, yg + (u64)r * pitch), p->y + (size_t)r * p->w, w);
+        for (u32 r = 0; r < h; r++) memcpy(G2W(yg + (u64)r * pitch, w), p->y + (size_t)r * p->w, w);
         for (u32 r = 0; r < h / 2; r++) {
-            u8 *d = P(u8, uvg + (u64)r * pitch);
+            u8 *d = G2W(uvg + (u64)r * pitch, w);
             const u8 *u = p->u + (size_t)r * cw, *v = p->v + (size_t)r * cw;
             for (u32 x = 0; x < w / 2; x++) { d[2 * x] = u[x]; d[2 * x + 1] = v[x]; }
         }
+        rt_wrote(yg, (u64)pitch * h);   /* (again, now that they are written: no save waits for this thread, rt_marks.h) */
+        rt_wrote(uvg, (u64)pitch * (h / 2));
     } else if (format == 0x1F || format == 0x20 || format == 0x23) {   /* RGBA, BGRA, RGBX: BT.601, studio range */
         u32 pitch = (w * 4 + 255) & ~255u;
         if (!yg || (u64)pitch * h > left_y) return;
         for (u32 r = 0; r < h; r++) {
-            u8 *d = P(u8, yg + (u64)r * pitch);
+            u8 *d = G2W(yg + (u64)r * pitch, (u64)w * 4);
             for (u32 x = 0; x < w; x++) {
                 int Y = (p->y[(size_t)r * p->w + x] - 16) * 298, U = p->u[(size_t)(r / 2) * cw + x / 2] - 128, V = p->v[(size_t)(r / 2) * cw + x / 2] - 128;
                 int R = (Y + 409 * V + 128) >> 8, G = (Y - 100 * U - 208 * V + 128) >> 8, B = (Y + 516 * U + 128) >> 8;
@@ -505,6 +507,7 @@ static void vic_execute(Engine *e) {
                 d[4 * x] = (u8)(format == 0x20 ? B : R); d[4 * x + 1] = (u8)G; d[4 * x + 2] = (u8)(format == 0x20 ? R : B); d[4 * x + 3] = 255;
             }
         }
+        rt_wrote(yg, (u64)pitch * h);
     } else {
         static int said;
         if (!said++) fprintf(stderr, "[vic] output format %#x is not written\n", format);
