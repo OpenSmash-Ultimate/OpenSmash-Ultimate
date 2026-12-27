@@ -54,6 +54,7 @@ public static partial class UiLocale
         ("{0} files under title keys that are not in title.keys, skipped", []),
         // (what CrashBlame says about the plugin a crash came from)
         ("The mod \"{0}\" adds characters through it.", []),
+        ("The mod \"{0}\" may be the cause.", []),
         ("These mods add characters through it: {0}.", []),
         ("These mods add characters through it: {0} and {1} more.", []),
         ("The game crashed in a way seen so far only with the plugin {0} loaded (in the game's own code, as a match loads or right after one).", []),

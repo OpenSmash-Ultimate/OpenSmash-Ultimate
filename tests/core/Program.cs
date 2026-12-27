@@ -1257,6 +1257,15 @@ static class Program
             h = CrashBlame.HintFor(broot, std);
             Check(h.Mod == null && h.Text != null && !h.Text.Contains("turn that mod off"), "crash blame: a standard plugin - no mod to turn off");
             Check(CrashBlame.HintFor(broot, none) == (null, null), "crash blame: nothing named, nothing said");
+            // (a mod further down a crash's backtrace: named as a maybe, and only within the innermost six lines)
+            string frames = "memory at the address:\n" + new string('0', 5000) + "\nguest backtrace (innermost first):\n  main+0x10\n  smashline+0x147a8\n  ", quiet = "\n*** host exception 0xc0000005 during nnMain: reading address 0x20\n" + frames;
+            h = CrashBlame.HintFor(broot, quiet + "sdk+0x5\n  made_up_menu_+0x5b8\n  made_up_moveset+0x1c4\n");
+            Check(h.Mod == "Made-up Menu" && h.Text == "The game crashed. The mod \"Made-up Menu\" may be the cause. If it happens again, turn that mod off in Mods.", "crash blame: the first mod of the backtrace is named with care: " + h.Text);
+            Check(CrashBlame.HintFor(broot, std + frames + "made_up_moveset+0x1c4\n").Mod == "Made-up Moveset (1.0)", "crash blame: also when the first line names a standard plugin");
+            Check(CrashBlame.HintFor(broot, quiet + "sdk+0x5\n") == (null, null) && CrashBlame.HintFor(broot, std + frames + "sdk+0x5\n") == CrashBlame.HintFor(broot, std), "crash blame: standard plugins alone are not named");
+            Check(CrashBlame.HintFor(broot, quiet.Replace("  smashline+0x147a8\n", "") + "sdk+0x5\n") == (null, null), "crash blame: a backtrace without plugins says nothing, as before");
+            Check(CrashBlame.HintFor(broot, quiet + "a+0x1\n  b+0x1\n  c+0x1\n  d+0x1\n  made_up_menu+0x1\n") == (null, null) && CrashBlame.HintFor(broot, quiet + "a+0x1\nregisters:\n  made_up_menu+0x1\n") == (null, null), "crash blame: not a seventh line, nor what follows the backtrace");
+            Check(CrashBlame.HintFor(broot, own + frames + "made_up_menu+0x1\n") == CrashBlame.HintFor(broot, own), "crash blame: the first line's mod comes first");
             string old1304 = own.Replace("(made_up_moveset+0x12e04)", "(made_up_moveset+0x12e04), built for game 13.0.4");
             Check(CrashBlame.Plugin(old1304) is { Module: "made_up_moveset", Own: true } && CrashBlame.OldGame(old1304) && !CrashBlame.OldGame(own), "crash blame: a plugin built for 13.0.4 (SSBU_PLUGIN_VERSION_WARN)");
             h = CrashBlame.HintFor(broot, old1304);
@@ -1291,6 +1300,8 @@ static class Program
             Directory.CreateDirectory(Path.Combine(broot, "reports"));
             File.WriteAllText(Path.Combine(broot, "reports", "crash_20990101_000000.txt"), own);
             Check(CrashBlame.Hint(broot, DateTime.UtcNow.AddMinutes(-1)).Mod == "Made-up Moveset (1.0)", "crash blame: the newest crash report after a game");
+            File.WriteAllText(Path.Combine(broot, "reports", "crash_20990101_000000.txt"), quiet + "made_up_menu+0x1\n" + new string('1', 9000));
+            Check(CrashBlame.Hint(broot, DateTime.UtcNow.AddMinutes(-1)).Mod == "Made-up Menu", "crash blame: a backtrace after the first 4096 bytes is read");
             Check(CrashBlame.Hint(broot, DateTime.UtcNow.AddMinutes(1)).Text == null, "crash blame: a report from before the game is not taken");
             // (a game that stopped itself: the plugin that ended it, or that called what nothing has; rc.4 and rc.5's reports, 26/12)
             File.WriteAllText(Path.Combine(broot, "dump", "skyline", "plugins.json"),

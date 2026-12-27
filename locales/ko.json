@@ -1900,6 +1900,7 @@
     "If it happens again, try turning off the mods you added most recently.": "다시 발생하면 최근에 추가한 모드를 꺼 보세요.",
     "This plugin was made for game version 13.0.4: an update of the mod made for 13.0.5 should not crash so.": "이 플러그인은 게임 버전 13.0.4용입니다. 13.0.5용으로 업데이트된 모드라면 이렇게 종료되지 않을 것입니다.",
     "The mod \"{0}\" adds characters through it.": "모드 “{0}”이(가) 이것으로 캐릭터를 추가합니다.",
+    "The mod \"{0}\" may be the cause.": "모드 “{0}”이(가) 원인일 수 있습니다.",
     "These mods add characters through it: {0}.": "다음 모드가 이것으로 캐릭터를 추가합니다: {0}.",
     "These mods add characters through it: {0} and {1} more.": "다음 모드가 이것으로 캐릭터를 추가합니다: {0} 외 {1}개.",
     "The game crashed in a way seen so far only with the plugin {0} loaded (in the game's own code, as a match loads or right after one).": "지금까지 플러그인 {0}을(를) 불러왔을 때만 나타난 방식으로 게임이 종료되었습니다(게임 자체 코드에서, 대전을 불러오는 중이거나 직후).",

@@ -347,6 +347,7 @@ static class SettingsChecks
         File.WriteAllText(Path.Combine(skyline, "plugins.json"), """{"a.nro":{"mod":"Synthetic Mod 2.","module":"libx_1"},"b.nro":{"mod":"(standard) Hook","module":"libstd"}}""");
         string[] crashes = [.. new[] { "libx_1", "libstd", "libunknown" }.SelectMany(plugin => new[] { $"in plugin {plugin}{at}", $"in code called from plugin {plugin}{at}, built for game 13.0.4", $"with plugin {plugin} (a known crash with it loaded: main+0x10)" })
             .Select(where => OpenSmash.Core.CrashBlame.HintFor(game, "*** host exception - " + where).Text)];
+        crashes = [.. crashes, OpenSmash.Core.CrashBlame.HintFor(game, "*** host exception\nguest backtrace (innermost first):\n  main+0x1\n  libx_1+0x10").Text];
         // (and the mods that add characters through the CSK collection: one, two, more than are named)
         foreach (int count in new[] { 1, 2, 8 })
         {

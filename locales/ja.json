@@ -1900,6 +1900,7 @@
     "If it happens again, try turning off the mods you added most recently.": "また起きる場合は、最近追加したMODをオフにしてみてください。",
     "This plugin was made for game version 13.0.4: an update of the mod made for 13.0.5 should not crash so.": "このプラグインはゲームのバージョン13.0.4用です。13.0.5用に更新されたMODなら、このようには落ちないはずです。",
     "The mod \"{0}\" adds characters through it.": "MOD「{0}」がこれを使ってキャラクターを追加しています。",
+    "The mod \"{0}\" may be the cause.": "MOD「{0}」が原因かもしれません。",
     "These mods add characters through it: {0}.": "次のMODがこれを使ってキャラクターを追加しています: {0}。",
     "These mods add characters through it: {0} and {1} more.": "次のMODがこれを使ってキャラクターを追加しています: {0}、ほか{1}個。",
     "The game crashed in a way seen so far only with the plugin {0} loaded (in the game's own code, as a match loads or right after one).": "これまでプラグイン {0} の使用時にだけ見られた形でゲームが落ちました（ゲーム自体のコード内で、試合の読み込み中または直後）。",

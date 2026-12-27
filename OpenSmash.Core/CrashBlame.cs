@@ -16,6 +16,8 @@
 // plugin too: the one whose own code ended ("guest trap at <module>+0x...", a plugin's panic), or the one that called a
 // function nothing here has (a moveset built for another Smashline; the innermost line of the guest backtrace). Until
 // 26/12 the player was told nothing: one of rc.4's testers had nine such stops in a row, HDR's stop at its start two more.
+// A crash whose first line names no mod (none, or one of the standard plugins): the first plugin of a mod in the backtrace's innermost
+// Frames lines is named too, as a maybe: one that deep is only a suspect (runtime/host.c crash_blame).
 // OPENSMASH_CRASH_MOD_HINT=0 (or off): no suggestion, as before.
 using System;
 using System.Collections.Generic;
@@ -57,6 +59,23 @@ namespace OpenSmash.Core
                 if (calls > 0 && calls + 1 < lines.Length) m = Regex.Match(lines[calls + 1], @"^([A-Za-z0-9_.\-]+)\+0x[0-9a-f]+$");
             }
             return m.Success && ModOf(root, m.Groups[1].Value) != null ? m.Groups[1].Value : null;
+        }
+
+        const int Frames = 6;
+
+        /// <summary>the mod of the first plugin in a crash's guest backtrace (its innermost lines) that is neither a standard one nor
+        /// HDR's; null: none, or no crash (a game that stopped itself says more in its first line: StoppedBy)</summary>
+        public static string Suspect(string root, string report)
+        {
+            var lines = (report ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+            if (lines.Length == 0 || !lines[0].StartsWith("*** host exception", StringComparison.Ordinal)) return null;
+            foreach (string line in lines.SkipWhile(l => !l.StartsWith("guest backtrace", StringComparison.Ordinal)).Skip(1).Take(Frames))
+            {
+                var m = Regex.Match(line, @"^([A-Za-z0-9_.\-]+)\+0x[0-9a-f]+");
+                if (!m.Success) break;   // (the backtrace is over)
+                if (ModOf(root, m.Groups[1].Value) is { Standard: false } mod && !HdrInstall.Folders.Contains(mod.Mod)) return mod.Mod;
+            }
+            return null;
         }
 
         /// <summary>the mods (not the standard plugins) whose plugins added characters through The CSK Collection
@@ -131,7 +150,7 @@ namespace OpenSmash.Core
             string file = CrashReport.NewReport(root, startedUtc, stopped: true);
             if (file == null || !new[] { "crash_", "stopped_" }.Any(k => Path.GetFileName(file).StartsWith(k, StringComparison.OrdinalIgnoreCase))) return (null, null);
             string head;
-            try { head = CrashReport.HeadAndTail(file, 4096, 4096); }
+            try { head = CrashReport.HeadAndTail(file, 8192, 8192); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (null, null); }
             return HintFor(root, head);
         }
@@ -148,8 +167,10 @@ namespace OpenSmash.Core
         public static (string Mod, string Text) HintFor(string root, string report)
         {
             var p = Plugin(report) ?? (StoppedBy(root, report) is { } by ? (by, true, false) : ((string, bool, bool)?)null);
+            var mod = p == null ? null : ModOf(root, p.Value.Module);
+            if ((p == null || mod is { Standard: true } && !p.Value.Known) && Suspect(root, report) is { } suspect)
+                return (suspect, "The game crashed. The mod \"" + suspect + "\" may be the cause. If it happens again, turn that mod off in Mods.");
             if (p == null) return (null, null);
-            var mod = ModOf(root, p.Value.Module);
             if (p.Value.Known)
             {
                 string known = "The game crashed in a way seen so far only with the plugin " + p.Value.Module + " loaded (in the game's own code, as a match loads or right after one)";

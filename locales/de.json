@@ -1901,6 +1901,7 @@
     "If it happens again, try turning off the mods you added most recently.": "Wenn es wieder passiert, schalte die zuletzt hinzugefügten Mods aus.",
     "This plugin was made for game version 13.0.4: an update of the mod made for 13.0.5 should not crash so.": "Dieses Plugin wurde für die Spielversion 13.0.4 gemacht. Mit einem Update der Mod für 13.0.5 sollte das nicht mehr passieren.",
     "The mod \"{0}\" adds characters through it.": "Die Mod „{0}“ fügt darüber Charaktere hinzu.",
+    "The mod \"{0}\" may be the cause.": "Die Mod „{0}“ könnte die Ursache sein.",
     "These mods add characters through it: {0}.": "Diese Mods fügen darüber Charaktere hinzu: {0}.",
     "These mods add characters through it: {0} and {1} more.": "Diese Mods fügen darüber Charaktere hinzu: {0} und {1} weitere.",
     "The game crashed in a way seen so far only with the plugin {0} loaded (in the game's own code, as a match loads or right after one).": "Das Spiel ist auf eine Weise abgestürzt, die bisher nur mit dem Plugin {0} vorkam (im Code des Spiels, beim Laden eines Matches oder direkt danach).",
