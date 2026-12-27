@@ -349,6 +349,8 @@ static void scene_now(char name[32], u32 *hash) {
         if (name[i] < 32 || name[i] > 126) { name[i] = 0; break; }
 }
 
+int game_scene_now(char name[32]) { u32 hash; scene_now(name, &hash); return name[0] != 0; }   /* (also hle_arena.c, net_friends.c) */
+
 /* Whether the main menu's top screen is up, not one of its sub-screens (Smash, Spirits, Games & More, Vault...): the
  * scene stays MainMenuScene in those. b = [[S+0x88]+0x58] (S = [X+0x148] the scene object, its +0x78 is X) holds
  * the menu's layout parts in 0x100-byte slots from b+0x100 (found M128.9/M128.10 by snapshots, game 13.0.5). The
@@ -482,6 +484,7 @@ static int menu_top_now(float *v, int fresh) {
 
 /* For the rest of the game, after the start popup: whether the main menu is up (the NEWS tab and Y, gpu_menu.c), and
  * whether a post is not read yet (its light). The scene ten times a second; the files every two seconds, or at an ask. */
+static int watch_only;   /* (news_watch_menu: no news in this run) */
 static void main_menu_watch(void) {
     char last[32] = "";
     ULONGLONG files = 0;
@@ -516,7 +519,7 @@ static void main_menu_watch(void) {
         if (!scene_on) scene_was_on = 0;
         else if (on) scene_was_on = 1;
         ULONGLONG now = GetTickCount64();
-        if (InterlockedExchange(&read_wake, 0) || now - files >= 2000) {
+        if (!watch_only && (InterlockedExchange(&read_wake, 0) || now - files >= 2000)) {
             files = now;
             read_update();
         }
@@ -566,8 +569,8 @@ static DWORD WINAPI start_thread(LPVOID arg) {
     return 0;
 }
 
+static int started, watched;
 void news_start(void) {
-    static int started;
     if (started) return;
     started = 1;
     const char *off = getenv("SSBU_NEWS"), *at = getenv("SSBU_NEWS_AT");
@@ -582,8 +585,21 @@ void news_start(void) {
         ms = (DWORD)(s * 1000);
     }
     HANDLE t = CreateThread(NULL, 0, start_thread, (LPVOID)(uintptr_t)ms, 0, NULL);
+    if (t) { CloseHandle(t); watched = 1; }
+}
+
+/* (the friends' tab, gpu_friends.c) The main menu looked for with the news off too. */
+#ifdef _WIN32
+static DWORD WINAPI watch_thread(LPVOID unused) { (void)unused; main_menu_watch(); return 0; }
+void news_watch_menu(void) {
+    if (!started || watched) return;
+    watched = watch_only = 1;
+    HANDLE t = CreateThread(NULL, 0, watch_thread, NULL, 0, NULL);
     if (t) CloseHandle(t);
 }
+#else
+void news_watch_menu(void) {}
+#endif
 
 int news_take_start(void) { return start_pick < 0 ? -1 : (int)InterlockedExchange(&start_pick, -1); }
 

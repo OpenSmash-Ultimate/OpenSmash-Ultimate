@@ -6,7 +6,9 @@
 int menu_is_open(void);
 int menu_blocks_input(void);         /* open, or just closed and its keys or buttons still held */
 int menu_visible(void);              /* open, or a message showing */
-int menu_tab_visible(void);          /* (not menu_visible) only the NEWS tab on the game's main menu: menu_draw draws it */
+void menu_let_go(void);              /* the friends screen closed: input to the game again once nothing is held */
+int menu_tab_visible(void);          /* (not menu_visible) only the NEWS or FRIENDS tab on the game's main menu: menu_draw draws them */
+const char *menu_text(const char *source);   /* source in the interface's language (docs/LOCALIZATION.md) */
 
 /* The window's thread (Win32 window procedure, Linux's SDL loop): keys while the menu is open
  * (Esc also while it is closed), and typed characters (printable ASCII). */

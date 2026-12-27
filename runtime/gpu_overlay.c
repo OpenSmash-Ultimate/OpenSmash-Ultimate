@@ -29,7 +29,16 @@
 #define TEXT_H 24
 #define COLS UI_FONT_COLS
 #define ATLAS_W (CELL_W * COLS)
-#define ATLAS_H (CELL_H * UI_FONT_ROWS)      /* ' '..'~', then the solid cell (127) */
+#define FIXED_H (CELL_H * UI_FONT_ROWS)      /* ' '..'~', then the solid cell (127) */
+#ifdef _WIN32
+#define FACE_H 72                 /* under them ovl_face_text's two faces: lines this high, letters as wide as they are */
+#define FACE_LINES 8              /* (a face's: ASCII, then from 161 Latin-1, for the languages that need no more) */
+#define FACE_LETTERS (95 + 95)
+#define FACE_EM 52
+#define ATLAS_H (FIXED_H + 2 * FACE_LINES * FACE_H)
+#else
+#define ATLAS_H FIXED_H
+#endif
 #define MAX_QUADS 8192
 #define HISTORY 240
 
@@ -74,6 +83,39 @@ static ID3DBlob *compile(const char *entry, const char *target) {
 #include "overlay_font.h"
 #endif
 static unsigned char coverage[ATLAS_W * ATLAS_H];
+#ifdef _WIN32
+static int face_letter(unsigned c) { return c >= 32 && c < 127 ? (int)c - 32 : c >= 161 && c < 256 ? (int)c - 161 + 95 : -1; }
+static struct { short x, y, w; } face_cell[2][FACE_LETTERS];   /* a letter's place in the atlas, its width (the advance) */
+static float face_mid[2];                            /* a capital's middle, from its line's top */
+#define FACE_PAD 4                                   /* round each letter: its overhang, and none of the next */
+
+static void make_faces(HDC dc) {
+    static const struct { const WCHAR *name; int weight; } FACES[2] = {{L"Segoe UI Black", FW_BLACK}, {L"Segoe UI Semibold", FW_SEMIBOLD}};
+    SetBkMode(dc, TRANSPARENT);
+    for (int f = 0; f < 2; f++) {
+        HFONT font = CreateFontW(-FACE_EM, 0, 0, 0, FACES[f].weight, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                 ANTIALIASED_QUALITY, VARIABLE_PITCH | FF_SWISS, FACES[f].name);
+        HGDIOBJ old = SelectObject(dc, font);
+        TEXTMETRICW tm;
+        GetTextMetricsW(dc, &tm);
+        face_mid[f] = (float)tm.tmAscent - FACE_EM * 0.35f;
+        int x = FACE_PAD, line = 0;
+        for (int i = 0; i < FACE_LETTERS; i++) {
+            WCHAR ch = (WCHAR)(i < 95 ? 32 + i : 161 + i - 95);
+            SIZE z;
+            GetTextExtentPoint32W(dc, &ch, 1, &z);
+            if (x + z.cx + FACE_PAD > ATLAS_W) { x = FACE_PAD; if (line < FACE_LINES - 1) line++; }
+            int y = FIXED_H + (f * FACE_LINES + line) * FACE_H;
+            TextOutW(dc, x, y, &ch, 1);
+            face_cell[f][i].x = (short)x; face_cell[f][i].y = (short)y; face_cell[f][i].w = (short)z.cx;
+            x += z.cx + 2 * FACE_PAD;
+        }
+        SelectObject(dc, old);
+        DeleteObject(font);
+    }
+}
+#endif
+
 static int make_coverage(void) {
     static int made;   /* 0 not yet, 1 made, -1 failed */
     if (made) return made > 0;
@@ -112,6 +154,8 @@ static int make_coverage(void) {
         else chars[0] = (WCHAR)cp;
         TextOutW(dc, cell % COLS * CELL_W, cell / COLS * CELL_H + 2, chars, count);
     }
+    SelectObject(dc, old_font);
+    make_faces(dc);
     GdiFlush();
     const unsigned *px = bits;
     for (int i = 0; i < ATLAS_W * ATLAS_H; i++) coverage[i] = (unsigned char)(px[i] >> 16);   /* red */
@@ -271,6 +315,35 @@ void ovl_quad_soft(const float p[8], unsigned color) {
     }
 }
 float ovl_text(float x, float y, float size, unsigned color, const char *s) { return text_sized(x, y, size, color, s); }
+#ifdef _WIN32
+float ovl_face_text(float x, float y, float size, unsigned color, const char *s, int face) {
+    float k = size / FACE_EM;
+    make_coverage();
+    while (*s) {
+        unsigned c = ui_utf8_next(&s);
+        int i = face_letter(c);
+        if (i < 0) {   /* (a letter the faces do not have: the menu's) */
+            int columns = ui_columns(c);
+            if (color >> 24 && columns && c > 126) quad(x, y - size / 2, size / 2 * columns, size, ui_font_cell(c), color);
+            x += size / 2 * columns;
+            continue;
+        }
+        float w = face_cell[face][i].w, cx = face_cell[face][i].x, cy = face_cell[face][i].y;
+        if (c > 32 && color >> 24 && nverts + 6 <= MAX_QUADS * 6) {
+            const float p = FACE_PAD - 1;
+            float x0 = x - p * k, x1 = x + (w + p) * k, y0 = y - face_mid[face] * k, y1 = y0 + (FACE_H - 1) * k;
+            float u0 = (cx - p) / ATLAS_W, u1 = (cx + w + p) / ATLAS_W, v0 = (cy + 0.5f) / ATLAS_H, v1 = (cy + FACE_H - 0.5f) / ATLAS_H;
+            Vertex a = {x0, y0, u0, v0, color}, b = {x1, y0, u1, v0, color}, d = {x0, y1, u0, v1, color}, e = {x1, y1, u1, v1, color};
+            Vertex *o = &verts[nverts];
+            o[0] = a; o[1] = b; o[2] = d; o[3] = d; o[4] = b; o[5] = e;
+            nverts += 6;
+        }
+        x += w * k;
+    }
+    return x;
+}
+float ovl_face_width(const char *s, float size, int face) { return ovl_face_text(0, 0, size, 0, s, face); }
+#endif
 
 static int lines_of(const char *s, int *widest) {
     int n = 1, w = 0, cur = 0;
