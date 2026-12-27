@@ -107,9 +107,16 @@ static class Program
             Check(await Releases.LatestAsync("stable") == null, "the page says no release: none");
             noRelease = false;
             web.Stop();
-            string why = "";
-            try { await Releases.LatestAsync("stable"); } catch (HttpRequestException e) { why = e.Message; }
+            string why = ""; HttpStatusCode? code = null;
+            try { await Releases.LatestAsync("stable"); } catch (HttpRequestException e) { why = e.Message; code = e.StatusCode; }
             Check(why.Contains("HTTP 403 (the request limit)") && Releases.LastCheckError != null, "neither answers: it throws, and says why (" + why + ")");
+            Check(code == HttpStatusCode.Forbidden, "neither answers: the API's refusal goes with it (" + code + ")");
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", apiBase); Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", webBase);
+            code = null; try { await Releases.LatestAsync("stable"); } catch (HttpRequestException e) { code = e.StatusCode; }
+            Check(code == HttpStatusCode.Forbidden, "the API out of reach, the page refuses: the page's refusal goes with it (" + code + ")");
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", webBase);
+            why = ""; try { await Releases.LatestAsync("stable"); } catch (HttpRequestException e) { why = e.Message; code = e.StatusCode; }
+            Check(why != "" && code == null, "no connection to either: no answer goes with it (" + why + "; " + code + ")");
         }
         finally
         {
