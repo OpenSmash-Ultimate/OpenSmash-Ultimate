@@ -1807,7 +1807,7 @@ NOT_BUILT += OTHER_SYSTEMS["windows" if os.name == "nt" else "macos" if sys.plat
 # launchers', the releases' and the prebuilt runtime's own tools. 0: only the list above, as before.
 NOT_BUILT_UPDATE = ("tools/source_version.txt", "tools/release/", "tools/build_avalonia.", "tools/build_launcher.ps1",
                     "tools/publish_avalonia.py", "tools/rebuild_avalonia_after_update.", "tools/rebuild_launcher_after_update.ps1",
-                    "tools/rebuild-all.ps1", "tools/launcher.ps1", "tools/launcher_fetch.py", "tools/make_recomplauncher_zip.py",
+                    "tools/rebuild-all.ps1", "tools/find_python.ps1", "tools/launcher.ps1", "tools/launcher_fetch.py", "tools/make_recomplauncher_zip.py",
                     "tools/recomplauncher_prepare.ps1", "tools/runtime_fetch.py", "tools/yuzu_client.ps1",
                     "tools/yuzu_client_deps.py", "tools/latency_trace.py", "tools/runahead_trace.py",
                     "tools/Unlock-All-Fighters.ps1")

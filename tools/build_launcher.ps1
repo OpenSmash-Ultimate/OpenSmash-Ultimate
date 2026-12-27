@@ -17,13 +17,9 @@ $StagedExe = Join-Path $Root "OpenSmash.new.exe"
 if (-not (Test-Path -LiteralPath $Publisher)) { throw "Launcher build script not found: $Publisher" }
 $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $dotnet) { throw "dotnet was not found. Install the .NET 8 SDK, then run this again." }
-$python = @("deps\venv\Scripts\python.exe", "deps\python\python.exe") | ForEach-Object { Join-Path $Root $_ } |
-    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-if (-not $python) {
-    $command = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $command) { throw "Python 3.10 or newer was not found. Run the setup first." }
-    $python = $command.Source
-}
+. (Join-Path $PSScriptRoot "find_python.ps1")
+$python = Find-BuildPython $Root
+if (-not $python) { throw "Python 3.10 or newer was not found. Run the setup first." }
 
 if ($LauncherPid -gt 0) {
     $launcher = Get-Process -Id $LauncherPid -ErrorAction SilentlyContinue

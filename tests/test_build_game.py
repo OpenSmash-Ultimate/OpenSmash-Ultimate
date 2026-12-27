@@ -715,7 +715,8 @@ class UnattendedFolderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / 'tools').mkdir()
-            shutil.copy(ROOT / 'tools/rebuild-all.ps1', root / 'tools')
+            for name in ('rebuild-all.ps1', 'find_python.ps1'):
+                shutil.copy(ROOT / 'tools' / name, root / 'tools')
             (root / 'tools/build_game.py').write_text("print('GAME BUILT')", encoding='utf-8')
             (root / 'tools/build_launcher.ps1').write_text("Write-Output 'LAUNCHER BUILT'", encoding='utf-8')
             shutil.copy(Path(os.environ['SystemRoot'], 'System32', 'PING.EXE'), root / 'OpenSmash.exe')

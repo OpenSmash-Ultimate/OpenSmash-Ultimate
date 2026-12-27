@@ -17,16 +17,8 @@ if (-not (Test-Path -LiteralPath $LauncherBuild)) { throw "Launcher build script
 # (no .NET SDK: the game is still rebuilt; the launcher is then the latest release's, as after a failed rebuild)
 $HaveDotnet = [bool](Get-Command dotnet -ErrorAction SilentlyContinue)
 
-$python = @(
-    (Join-Path $Root "deps\venv\Scripts\python.exe"),
-    (Join-Path $Root "deps\python\python.exe")
-) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-if (-not $python) {
-    foreach ($name in @("python3", "python")) {
-        $command = Get-Command $name -ErrorAction SilentlyContinue
-        if ($command) { $python = $command.Source; break }
-    }
-}
+. (Join-Path $PSScriptRoot "find_python.ps1")
+$python = Find-BuildPython $Root
 if (-not $python) { throw "Python 3.10 or newer was not found. Run the setup first." }
 
 # (SSBU_GAME_CHECK_PATH, on unless 0) only a game running from THIS folder's build\ssbu.exe stops the build: an ssbu.exe

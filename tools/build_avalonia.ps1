@@ -2,15 +2,9 @@
 param([ValidateSet('Release','Debug')][string]$Configuration = 'Release')
 $ErrorActionPreference = 'Stop'
 $launcherRoot = Split-Path -Parent $PSScriptRoot
-$embeddedPython = Join-Path $launcherRoot 'deps/python/python.exe'
 $builder = Join-Path $PSScriptRoot 'build_avalonia.py'
-if (Test-Path -LiteralPath $embeddedPython) {
-    & $embeddedPython $builder --rid win-x64 --configuration $Configuration
-} elseif (Get-Command py -ErrorAction SilentlyContinue) {
-    & py -3 $builder --rid win-x64 --configuration $Configuration
-} elseif (Get-Command python -ErrorAction SilentlyContinue) {
-    & python $builder --rid win-x64 --configuration $Configuration
-} else {
-    throw 'Python 3 was not found. Install Python 3 and the .NET 8 SDK, then run this again.'
-}
+. (Join-Path $PSScriptRoot 'find_python.ps1')
+$python = Find-BuildPython $launcherRoot
+if (-not $python) { throw 'Python 3.10 or newer was not found. Install it and the .NET 8 SDK, then run this again.' }
+& $python $builder --rid win-x64 --configuration $Configuration
 if ($LASTEXITCODE -ne 0) { throw "OpenSmash build failed ($LASTEXITCODE)." }
