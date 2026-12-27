@@ -139,6 +139,23 @@ class ProbeHdrTests(unittest.TestCase):
             self.assertEqual(skyline.build(str(self.tree), 1, QUIET), 0)
         self.assertEqual(calls, ["play", "hdr", "play"])
 
+    def test_a_build_cut_in_the_middle_leaves_its_file_and_one_that_ends_does_not(self):
+        there = Path(self.tree, skyline.CHECK_OPEN)
+        for end, raised, left in ((None, None, False), (RuntimeError("synthetic"), RuntimeError, False), (KeyboardInterrupt(), KeyboardInterrupt, True)):
+            seen = []
+
+            def start(*_a):
+                seen.append(there.is_file())
+                if end:
+                    raise end
+            with self.subTest(end=end), mock.patch.multiple(skyline, sync=mock.DEFAULT, cache_mod_plugins=mock.DEFAULT, _note_left=mock.DEFAULT, probe_hdr=mock.DEFAULT,
+                                                            game_link_reason=mock.Mock(return_value=None), stale_hooks=mock.Mock(return_value=[]), probe_and_apply=start):
+                if raised:
+                    self.assertRaises(raised, skyline.build, str(self.tree), 1, QUIET)
+                else:
+                    self.assertEqual(skyline.build(str(self.tree), 1, QUIET), 0)
+                self.assertEqual((seen, there.exists()), ([True], left))
+
     # What a start in HDR mode prints, in its order (HDR 0.50.12): the modules' lines come before the hooks in them.
     COMMON = "[ro] loaded lua2cpp_common at 0x72: 1 functions\n"
     HOOKS = "[skyline] A64HookFunction lua2cpp_common+0x10 -> hdr+0x20\n"

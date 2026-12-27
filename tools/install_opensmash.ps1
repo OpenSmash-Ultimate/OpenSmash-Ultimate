@@ -2481,6 +2481,13 @@ function Step-Extras {
 }
 
 # ---- step 9: the build ---------------------------------------------------------------------------------------
+function Invoke-PluginBuild {
+    <# The plugins built into the game, and their check in it (tools\skyline.py build). #>
+    $sky = @((Join-Path $Root 'tools\skyline.py'), 'build')
+    if ($Jobs) { $sky += @('--jobs', "$Jobs") }
+    if ((Invoke-Python $sky) -ne 0) { Write-Warn 'building the plugins in stopped (see above); the game itself is built' }
+}
+
 function Step-Build {
     param([hashtable]$Answers)
     Write-Step '[9/10] Build the game'
@@ -2495,6 +2502,7 @@ function Step-Build {
     # SSBU_PLUGINS_FIRST=0: after the build, as before.
     $build += '--std-plugins'
     $buildStart = Get-Date
+    $checkOpen = Join-Path $Root 'dump\skyline\check_open.txt'   # (tools\skyline.py CHECK_OPEN)
     # (v0.5.0) the game as a library of its own (ssbu_game.dll), and for an install of a release (the launcher names its
     # tag in OPENSMASH_RELEASE_TAG) the release's prebuilt runtime in place of the one built here (tools/runtime_fetch.py),
     # so a runtime fix of a later release needs no compile of the game. The library also without a tag (this script run by
@@ -2516,6 +2524,11 @@ function Step-Build {
         (Test-Path (Join-Path $Root 'build\ssbu_game.dll')) -and
         (Invoke-Python @((Join-Path $Root 'tools\skyline.py'), 'uptodate')) -eq 0) {
         Write-Info 'nothing that goes into the game changed: no build'
+        # (the launcher or the PC was closed between the game's link and the end of the plugins' check: made now)
+        if (Test-Path -LiteralPath $checkOpen) {
+            Write-Info "the plugins' check was stopped before its end: it is made again"
+            Invoke-PluginBuild
+        }
         # (DLC put in the game folder since the last build: build_game.py's step 7 reads it, quickly and without a
         # build, since the game reads its DLC list when it starts. Once a build had found none, nothing ran step 7
         # again: issue #340. Not being able to read it leaves the game as it was.)
@@ -2539,6 +2552,8 @@ function Step-Build {
     if ($SkipBuild) { Write-Info 'the program, fonts, data, DLC and fighters; not the build itself (-SkipBuild)' }
     else { Write-Info 'the program, fonts, data, DLC and fighters, then the build and the shaders: about 10 minutes on a PC with 6 cores, longer on a slower one' }
     if ($Script:CompilerLater -or ($BuildAfterUpdate -and $AcceptLicense)) { $build += '--accept-license' }   # (the second: LauncherForm.cs asked)
+    # (before the build, not after: the game is current from its link on, and build_game.py goes on for some time after that)
+    if (-not $SkipBuild) { $null = New-Item -ItemType File -Path $checkOpen -Force -ErrorAction SilentlyContinue }   # (tools\skyline.py build takes it away at its end)
     $code = Invoke-Python $build
     if ($code -eq 3 -and $Script:CompilerLater) {   # (build_game.py COMPILER_FAILED: the other ways, as before the build)
         Write-Warn 'the compiler could not be set up in the background (see above): trying again now'
@@ -2563,9 +2578,7 @@ function Step-Build {
     if (-not $fetched -and (Invoke-Python @((Join-Path $Root 'tools\std_plugins.py'), 'fetch')) -ne 0) {
         Write-Warn 'the plugins could not be fetched (see above): mods that need them will not work until this runs again'
     } else {
-        $sky = @((Join-Path $Root 'tools\skyline.py'), 'build')
-        if ($Jobs) { $sky += @('--jobs', "$Jobs") }
-        if ((Invoke-Python $sky) -ne 0) { Write-Warn 'building the plugins in stopped (see above); the game itself is built' }
+        Invoke-PluginBuild
     }
     return $true
 }

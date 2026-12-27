@@ -566,6 +566,28 @@ class InstallerDecisionTests(unittest.TestCase):
                           "Step-Build @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' } | Out-Null")
         self.assertIn('nothing that goes into the game changed: no build', out)
 
+    def test_a_plugin_check_that_was_cut_is_made_again(self):
+        # (27/12: an update stopped in the plugins' test start went on at the next start, found the game current and never made it)
+        with tempfile.TemporaryDirectory() as tmp:
+            left = Path(tmp, 'dump', 'skyline', 'check_open.txt')
+            os.makedirs(os.path.join(tmp, 'build'))
+            run = (f"$Root = '{tmp}'; $DryRun = $false; $Rebuild = $false; $SkipBuild = $false; $global:calls = [Collections.Generic.List[string]]::new(); "
+                   "function Invoke-Python { param($Arguments) $a = @($Arguments); $a[0] = Split-Path $a[0] -Leaf; "
+                   "$global:calls.Add((@($a | Select-Object -First 2) -join ' ') + ' ' + (Test-Path (Join-Path $Root 'dump\\skyline\\check_open.txt'))); return 0 }; "
+                   "Step-Build @{ Game = ''; Keys = ''; Firmware = '' } | Out-Null; 'CALLS: ' + ($global:calls -join '|')")
+
+            def calls():
+                return [c for c in ps_text(run).split('CALLS: ')[-1].strip().split('|') if c.startswith(('skyline.py', 'build_game.py', 'std_plugins.py'))]
+            got = calls()   # (no game yet: built, and the file is there from before that until skyline.py's build takes it away)
+            self.assertTrue(got[0].startswith('build_game.py') and got[0].endswith('True'), got)
+            self.assertEqual(got[-1], 'skyline.py build True', got)
+            for name in ('ssbu.exe', 'ssbu_game.dll'):
+                Path(tmp, 'build', name).write_bytes(b'current game')
+            self.assertTrue(left.is_file())   # (as a stop leaves it)
+            self.assertEqual(calls(), ['skyline.py uptodate True', 'skyline.py build True'])
+            left.unlink()
+            self.assertEqual(calls(), ['skyline.py uptodate False'])
+
     def test_a_release_build_without_its_game_library_is_built_again(self):
         # (a release's install builds the game as build\ssbu_game.dll beside the program, --game-dll: a program left
         # without its library, by a build whose library link failed, does not start - "carry on" must build it again,

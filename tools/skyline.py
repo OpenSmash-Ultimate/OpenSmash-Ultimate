@@ -25,6 +25,7 @@ dump/skyline/hooks.txt, and the targets the generated C calls directly are made 
 (that takes long for main: tens of minutes)."""
 import contextlib
 import filecmp
+import functools
 import hashlib
 import json
 import os
@@ -1735,6 +1736,39 @@ def game_link_reason(tree, mods=True):
     return None
 
 
+CHECK_OPEN = os.path.join("dump", "skyline", "check_open.txt")
+
+
+def says_when_cut(build):
+    """A file for as long as build runs (CHECK_OPEN; tools/install_opensmash.ps1 writes it too, before the game's own build). A
+    launcher or PC closed in the middle leaves it, and the update that goes on finds the game itself current: without it the
+    plugins' test start and the build it may ask for were never made up for (27/12). A build that ends by itself, also with an
+    error, takes it away. Read on Windows alone: the other installers make no such check."""
+    @functools.wraps(build)
+    def run(tree, *args, **kw):
+        path = os.path.join(tree, CHECK_OPEN)
+        try:
+            open(path, "w").close()   # (no dump/skyline yet: no plugin either)
+        except OSError:
+            pass
+        try:
+            code = build(tree, *args, **kw)
+        except Exception:
+            _check_ended(path)
+            raise
+        _check_ended(path)   # (not after Ctrl+C or a step that said to stop: that is no end of it)
+        return code
+    return run
+
+
+def _check_ended(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+@says_when_cut
 def build(tree, jobs, log=print, again=True):
     """Translate each turned-on mod plugin into its own file (Windows; on macOS and Linux it is linked
     into the program). Link the game only when a plugin it should have is missing, the runtime
