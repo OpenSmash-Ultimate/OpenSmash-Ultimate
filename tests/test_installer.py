@@ -1625,6 +1625,35 @@ class InstallerFolderArgumentTests(unittest.TestCase):
             self.assertFalse(r['Ok'])
             self.assertIn('there are no game files here', r['Text'])
 
+    def test_a_folder_given_as_a_device_path_is_read(self):
+        # (0.6.4-rc.5, one PC: "the value of argument "drive" is null": Join-Path on a device path, right after the Python step)
+        with tempfile.TemporaryDirectory() as tmp:
+            python = sys.executable.replace("'", "''")
+            for name in ('games', 'my games.'):   # (the second opens in this form only)
+                game = '\\\\?\\' + os.path.join(tmp, name)
+                os.mkdir(game)
+                for file in ('prod.keys', 'title.keys', 'romfs.bin'):
+                    open(game + '\\' + file, 'w').close()
+                r = ps(f"$(& {{ $Script:Python = @('{python}'); @((Test-KeysFolder '{game}'), (Test-GameFolder '{game}' '{game}'), "
+                       f"@{{ Text = (Get-PlainFolder '{game}') }}) }})")
+                self.assertEqual(r[0]['Text'], 'prod.keys and title.keys found.')
+                self.assertIn('romfs.bin found', r[1]['Text'])
+                self.assertEqual(r[2]['Text'], game[4:] if name == 'games' else game)
+                for file in ('prod.keys', 'title.keys', 'romfs.bin'):
+                    os.remove(game + '\\' + file)
+                os.rmdir(game)
+
+    def test_only_a_device_path_is_shortened(self):
+        for folder in ('', 'D:\\games', '\\\\server\\share', '\\\\?\\Volume{0}\\games', '\\\\?\\Q:\\not there', '\\\\?\\UNC\\127.0.0.1\\not there\\x'):
+            self.assertEqual(ps(f"@{{ r = (Get-PlainFolder '{folder}') }}")['r'], folder)
+
+    def test_the_setup_begins_with_the_plain_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = ps_text("function Start-Transcript { }; function Stop-Transcript { }; function Clear-PythonVariables { }; "
+                          "function Step-Python { Write-Host \"<$Game|$Keys|$Firmware>\" }; $PythonOnly = $true; "
+                          f"$Game = '\\\\?\\{tmp}'; $Keys = '{tmp}'; $Firmware = ''; [void](Main)")
+            self.assertIn(f'<{tmp}|{tmp}|>', out)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1063,6 +1063,19 @@ function Invoke-Python {
     return $LASTEXITCODE
 }
 
+function Get-PlainFolder {
+    <# (0.6.4) A chosen folder that came as \\?\D:\games, as D:\games when that opens it too; else it stays: a long path, or a name
+       with a dot or a space at its end, opens in that form only. #>
+    param([string]$Folder)
+    if (-not $Folder -or -not $Folder.StartsWith('\\?\')) { return $Folder }
+    $plain = $Folder.Substring(4)
+    if ($plain.StartsWith('UNC\', [StringComparison]::OrdinalIgnoreCase)) { $plain = '\\' + $plain.Substring(4) }
+    elseif ($plain -notmatch '^[A-Za-z]:\\') { return $Folder }   # (\\?\Volume{...}\)
+    foreach ($part in $plain.Split('\')) { if ($part -match '[. ]$') { return $Folder } }   # (without \\?\ it is another folder)
+    if (Test-Path -LiteralPath $plain -PathType Container) { return $plain }
+    return $Folder
+}
+
 function ConvertTo-FolderArgument {
     <# A folder as it can be passed to a program. Windows PowerShell 5.1 puts quotes around an argument with a space and
        does not double a backslash at its end: "D:\my games\" then swallows the arguments after it (gamefiles.py: "the
@@ -2068,8 +2081,9 @@ function Get-UpdateBuildAnswers {
 function Test-KeysFolder {
     param([string]$Folder)
     if (-not $Folder -or -not (Test-Path -LiteralPath $Folder -PathType Container)) { return @{ Ok = $false; Text = 'Choose the folder with prod.keys and title.keys.' } }
-    $prod = Test-Path -LiteralPath (Join-Path $Folder 'prod.keys')
-    $title = Test-Path -LiteralPath (Join-Path $Folder 'title.keys')
+    # (IO.Path, not Join-Path, for a chosen folder: on \\?\D:\games Windows PowerShell's Join-Path throws 'the value of argument "drive" is null')
+    $prod = Test-Path -LiteralPath ([IO.Path]::Combine($Folder, 'prod.keys'))
+    $title = Test-Path -LiteralPath ([IO.Path]::Combine($Folder, 'title.keys'))
     if (-not $prod) { return @{ Ok = $false; Text = 'There is no prod.keys here.' } }
     if (-not $title) { return @{ Ok = $true; Text = 'prod.keys found; no title.keys (needed for games bought from the eShop).' } }
     return @{ Ok = $true; Text = 'prod.keys and title.keys found.' }
@@ -2089,7 +2103,7 @@ function Test-GameFolder {
     <# What tools\gamefiles.py finds in the folder, with the keys. #>
     param([string]$Folder, [string]$KeysFolder)
     if (-not $Folder -or -not (Test-Path -LiteralPath $Folder -PathType Container)) { return @{ Ok = $false; Text = 'Choose the folder with your game files.' } }
-    if (-not $KeysFolder -or -not (Test-Path -LiteralPath (Join-Path $KeysFolder 'prod.keys'))) { return @{ Ok = $false; Text = 'The keys folder is needed to read the game files.' } }
+    if (-not $KeysFolder -or -not (Test-Path -LiteralPath ([IO.Path]::Combine($KeysFolder, 'prod.keys')))) { return @{ Ok = $false; Text = 'The keys folder is needed to read the game files.' } }
     $r = Get-PythonOutput @((Join-Path $Root 'tools\gamefiles.py'), (ConvertTo-FolderArgument $Folder), '--keys', (ConvertTo-FolderArgument $KeysFolder), '--json')
     try {
         $scan = $r.Output | ConvertFrom-Json
@@ -2097,7 +2111,7 @@ function Test-GameFolder {
         return @{ Ok = $false; Text = ('Could not read the folder: ' + ($r.Output -split "`n" | Select-Object -Last 1)) }
     }
     $lines = @($scan.summary)
-    if (Test-Path -LiteralPath (Join-Path $Folder 'romfs.bin')) { $lines += 'romfs.bin found (the game data, used as it is).' }
+    if (Test-Path -LiteralPath ([IO.Path]::Combine($Folder, 'romfs.bin'))) { $lines += 'romfs.bin found (the game data, used as it is).' }
     if ($scan.program) { return @{ Ok = $true; Text = ($lines -join ' ') } }
     return @{ Ok = $false; Text = ((@("Problem: $($scan.problem)") + $lines) -join ' ') }   # (the problem first: two lines show)
 }
@@ -2816,6 +2830,9 @@ function Main {
         if ($DryRun) { Write-Host '  dry run: saying what each step would do, doing nothing' -ForegroundColor DarkGray }
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Clear-PythonVariables
+        $Script:Game = Get-PlainFolder $Game
+        $Script:Keys = Get-PlainFolder $Keys
+        $Script:Firmware = Get-PlainFolder $Firmware
         if ($PythonOnly) {
             Step-Python
             return 0
