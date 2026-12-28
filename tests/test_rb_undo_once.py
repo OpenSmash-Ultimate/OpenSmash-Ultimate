@@ -5,7 +5,8 @@ made-up memory (no game files), many random sets of records of 1 to 6 states.
 - memory, the shadow and the pages' presence end byte for byte as the old way leaves them;
 - the hash kept for a page is its shadow's, for the next sync; the pages the old way opens are open;
 - nothing outside the records' pages is touched, and the marks of one load are gone at the next;
-- records that hold more than content (a page given back or committed) still go the old way."""
+- records that hold more than content (a page given back or committed) still go the old way;
+- entries of whole pages and of some of a page's 256-byte blocks, in one record and across them: each block once."""
 from pathlib import Path
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_rb_shadow_drop as base  # noqa: E402
 import rb_code  # noqa: E402
-from test_rb_shadow_drop import blocks, body  # noqa: E402
+from test_rb_shadow_drop import blocks, body, line  # noqa: E402
 
 STATE = base.STATE
 
@@ -23,12 +24,7 @@ STATE = base.STATE
 HASH = '#if defined(__x86_64__) || defined(_M_X64)\n__attribute__((target("aes,sse4.1")))\n#endif\nstatic u64 page_hash(const u8 *p) {'
 
 
-def line(head):
-    a = STATE.index(head)
-    return STATE[a:STATE.index('\n', a) + 1]
-
-
-BEFORE = base.BEFORE.replace('pushed[CH_PAGES / 64]; int kind; } Chunk;', 'pushed[CH_PAGES / 64], put[CH_PAGES / 64]; int kind, put_on; } Chunk;').replace(
+BEFORE = base.BEFORE.replace(
     'static struct { Undo undo; } ring[RING_MAX];', 'typedef struct Slot { Undo undo; } Slot;\nstatic Slot ring[RING_MAX];').replace('#define N 100 ', '#define N 6 ')
 
 STUBS = r'''
@@ -39,12 +35,12 @@ STUBS = r'''
 #define VirtualProtect(a, n, p, old) (*(old) = 0, 1)
 #endif
 enum { U_CONTENT, U_COMMIT, U_ABSENT };
-#define NO_SLOT 0xFFFFFFFFu
+enum { wk_pub = 0 };
 static volatile LONG jobs_next, jobs_pub, jobs_shut;
 static int js_open;
 static void jobs_start(void) {}
 static u32 njobs, jobs_cap, nscan;
-static Undo *jobs_undo;
+static Undo *undo_to;
 static u64 *scan_dirty, scan_stamp, (*scan_ranges)[2];
 static void watch_rb_scan(u64 lo, u64 hi, u64 s, void **p) { (void)lo; (void)hi; (void)s; (void)p; }
 static void watch_rb_dirty_scan(u64 lo, u64 hi, u64 *b, void **p) { (void)lo; (void)hi; (void)b; (void)p; }
@@ -101,7 +97,7 @@ int main(void) {
     CHECK(area && shadow && m0 && m1);
     for (u32 i = 0; i < N; i++) { chunk_map[i] = &chunks[i]; chunk_ids[i] = i; chunks[i].base = (u8 *)area + ((u64)i << CH_SHIFT); chunks[i].copy = shadow + ((u64)i << CH_SHIFT); ph_ok[i] = 1; }
     sm_on = 1;
-    long long entries = 0, put = 0;
+    long long entries = 0, put = 0, whole = 0, some = 0;   /* (entries, put: the blocks in the records, and those written) */
     for (int round = 0; round < 60; round++) {
         int age = 1 + rnd(6), other = round % 10 == 9;      /* (other: a record with more than content) */
         for (size_t i = 0; i < 2 * BYTES / 8; i++) ((u64 *)m0)[i] = i * 0x9e3779b97f4a7c15ull + round;
@@ -114,19 +110,22 @@ int main(void) {
             if (r == 5) memcpy(m0 + BYTES + ((size_t)a << 12), m0 + ((size_t)a << 12), 0x1000);
         }
         for (int s = 1; s <= age; s++) {
-            Undo *u = &ring[s].undo; static u8 used[N * CH_PAGES];
-            while (u->cap < N * CH_PAGES) CHECK(undo_more(u));
-            memset(used, 0, sizeof used); u->n = 0;
+            Undo *u = &ring[s].undo; static u16 used[N * CH_PAGES];   /* (the blocks of a page this record has) */
+            memset(used, 0, sizeof used); u->n = u->fill = 0;
             u32 want = rnd(3) ? 200 + rnd(900) : rnd(5);
             for (u32 i = 0; i < want; i++) {
                 u32 a = rnd(4) ? rnd(600) : rnd(N * CH_PAGES);   /* (most of them the same pages again) */
-                if (used[a]) continue;
-                used[a] = 1;
-                u8 *d = undo_page(u, u->n);
+                u32 part = (rnd(3) ? UNDO_ALL : rnd(0x10000)) & ~used[a];   /* (whole, or some of its blocks; each once a record) */
+                if (!part) continue;
+                u8 d[0x1000];
                 memcpy(d, m0 + (rnd(2) ? BYTES : 0) + ((size_t)a << 12), 0x1000);          /* as it was, but for some bytes, or none */
                 for (u32 k = rnd(4) ? rnd(6) : 0; k; k--) d[rnd(0x1000)] = (u8)rnd(256);
                 if (!rnd(8)) memset(d, rnd(256), 0x1000);
-                u->cur[u->n] = (u8 *)area + ((u64)a << 12); u->how[u->n++] = (u8)(other && !rnd(50) ? U_COMMIT : U_CONTENT);
+                u32 e = undo_new(u, (u8 *)area + ((u64)a << 12), other && part == UNDO_ALL && !rnd(50) ? U_COMMIT : U_CONTENT, part);
+                CHECK(e == u->n - 1);
+                used[a] |= (u16)part;
+                u8 *to = undo_page(u, e);
+                for (u32 b = 0; b < 16; b++) if (part >> b & 1) { memcpy(to, d + b * 0x100, 0x100); to += 0x100; }
             }
         }
         u64 n_old, n_new;
@@ -146,9 +145,21 @@ int main(void) {
         for (u32 i = 0; i < N; i++) { CHECK(!memcmp(pres1[i], chunks[i].present, 64) && !chunks[i].put_on); for (int w = 0; w < 8; w++) CHECK(!chunks[i].put[w]); }
         CHECK(!memcmp(cold1, sm_cold, sizeof cold1));
         int content = committed == was;
-        if (content) { CHECK(once_seen <= n_new); entries += (long long)n_new; put += (long long)once_seen; }
+        if (content) CHECK(once_seen <= n_new);
         else CHECK(other && once_seen == 0);
-        if (content) for (int s = 1; s <= age; s++) for (u32 i = 0; i < ring[s].undo.n; i++) CHECK(ph_tag[sm_ap(ring[s].undo.cur[i])] == ph_seq);
+        /* (a page first met whole has its hash, one put together from entries of some blocks none) */
+        static u16 met[N * CH_PAGES];   /* (its blocks met) */
+        long long listed = 0;
+        memset(met, 0, sizeof met);
+        if (content) for (int s = age; s >= 1; s--) for (u32 i = 0; i < ring[s].undo.n; i++) {
+            u64 a = sm_ap(ring[s].undo.cur[i]);
+            u32 part = ring[s].undo.part[i], fresh = part & ~met[a];
+            int all = part == UNDO_ALL;
+            if (!met[a]) { CHECK(ph_tag[a] == (all ? ph_seq : 0)); whole += all; some += !all; }
+            met[a] |= (u16)part; listed += fresh != 0;
+            entries += __popcnt(part); put += __popcnt(fresh);
+        }
+        if (content) CHECK((long long)once_seen == listed);          /* (an entry with nothing new in it is not listed) */
         ph_seq++;
         if (content) {   /* SSBU_RB_LOAD_MERGE: the records gone through once, the GPU's pages after the others */
             set_marks(); u64 seen = undo_put_list(age, 2);
@@ -164,7 +175,7 @@ int main(void) {
             ph_seq++;
         }
     }
-    CHECK(put * 10 < entries * 7 && committed);          /* (many pages were in more than one record, and both ways were walked) */
+    CHECK(put * 10 < entries * 7 && committed && whole > 1000 && some > 1000);          /* (many blocks were in more than one record, and both ways were walked) */
     puts("ok");
     return 0;
 }
@@ -174,13 +185,14 @@ int main(void) {
 @unittest.skipUnless(rb_code.HAVE, rb_code.NEEDS)
 class Once(unittest.TestCase):
     def run_it(self, change=lambda c: c):
-        code = BEFORE.replace('typedef struct Undo { u8 **cur;', 'typedef struct Undo { u8 **cur;') + blocks() + STUBS + line('typedef struct CopyJob {') + 'static CopyJob *jobs;\n' + ''.join(body(STATE, h) for h in (
+        code = BEFORE + blocks() + STUBS + line('typedef struct CopyJob {') + 'static CopyJob *jobs;\n' + ''.join(body(STATE, h) for h in (
             'static void job_add(u8 *d1, const u8 *s1, u8 *d2, const u8 *s2, u32 slot) {', HASH,
             'static void ph_job(u64 a, int dir) {', 'static void page_copy_as(u8 *d, const u8 *s, int nt) {')) + \
             'static u64 once_seen;\nstatic int once_now;\n' + ''.join(body(STATE, h) for h in (
-                'static void page_put(u8 *d, const u8 *s) {',)) + line('static void page_copy(u8 *d, const u8 *s) {') + ''.join(body(STATE, h) for h in (
-                    'static void jobs_work(void) {', 'static void undo_apply(const Undo *u, int part) {')) + line('static const Undo *undo_at(int age) {') + ''.join(line(h) for h in (
-                        'static CopyJob *ujobs;', 'static Chunk **put_on;', 'static int is_put(const Chunk *c, u32 k) {')) + ''.join(body(STATE, h) for h in ('static void undo_marks_off(void) {',
+                'static void page_put(u8 *d, const u8 *s) {', 'static void blocks_put(u8 *d, u8 *e, const u8 *s, u32 part, u32 mk) {')) + line('static void page_copy(u8 *d, const u8 *s) {') + ''.join(body(STATE, h) for h in (
+                    'static void jobs_work(void) {', 'static int settle_runs(void) {', 'static void give_back(u8 *lo, u8 *hi) {', 'static void undo_apply(const Undo *u, int part) {')) + line('static const Undo *undo_at(int age) {') + ''.join(line(h) for h in (
+                        'static CopyJob *ujobs;', 'static Chunk **put_on;', 'static int is_put(const Chunk *c, u32 k) {', 'static u32 put_got(const Chunk *c, u32 k) {')) + ''.join(body(STATE, h) for h in ('static void undo_marks_off(void) {',
+                        'static void put_on_add(Chunk *c) {', 'static int undo_put_one(const Undo *u, u32 i, int gpu) {',
                         'static u64 undo_put_list(int age, int gpu) {', 'static int undo_content_only(int age) {', 'static u64 undo_beside(int age, int phase) {')) + MAIN
         with tempfile.TemporaryDirectory(prefix='undo once ') as tmp:
             r, exe = rb_code.build(change(code), tmp, 'once')
@@ -193,10 +205,12 @@ class Once(unittest.TestCase):
 
     def test_the_test_sees_a_break(self):
         for old, new in (('for (int a = age; a >= 1; a--) {', 'for (int a = 1; a <= age; a++) {'),                     # the newest record's bytes
-                         ('if (is_put(c, k)) continue;', ''),                                          # not once
+                         ('m = part & ~got;', 'm = part;'),                                                               # not once
                          ('if (x) memcpy(d + i, a, 64);', 'if (x >> 8) memcpy(d + i, a, 64);'),                          # a changed byte left out
                          ('page_put(q->d2, q->s1);', ''),                                                                # the shadow forgotten
                          ('memset(put_on[i]->put, 0, sizeof put_on[i]->put);', ''),                                           # marks left over
+                         ('if (!(mk >> (o >> 8) & 1)) continue;', ''),                                                    # a block an older record had
+                         ('(__m128i *)((t ? e : d) + o + i)', '(__m128i *)(d + o + i)'),                                  # some blocks: the shadow forgotten
                          ('ph_hash[q->hx - 1] = page_hash(q->s1);', 'ph_hash[q->hx - 1] = page_hash(q->s1) + 1;'),       # a wrong hash
                          ('ujobs[nujobs++] = jobs[--njobs];', 'nujobs++; njobs--;'),                                     # merged: a GPU page lost
                          ('if (gpu == 2 && gp) {', 'if (0) {')):                                                         # merged: a GPU page too early

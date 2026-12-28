@@ -110,7 +110,12 @@ class PageHash(unittest.TestCase):
 
 class OtherHash(unittest.TestCase):
     def test_used_only_when_asked_for(self):   # (every system: the one place that gives a page to it asks both)
-        self.assertEqual(STATE.count('.hpage = '), 1)
+        self.assertEqual(STATE.count('.hpage = '), 2)
+        # (the second is a marked page's place in mk_diff: such a job is done with before a hash would be looked at)
+        self.assertIn('if (djobs[i].mk) jobs[njobs - 1].hpage = sm_ap(djobs[i].d2);', STATE)
+        work = STATE[STATE.index('static void jobs_work(void) {'):]
+        marked = work[work.index('if (q->mk) {'):work.index('if (q->same && q->hpage) {')]
+        self.assertEqual(marked[:marked.index('#endif')].split()[-2:], ['continue;', '}'])
         self.assertIn('else if (ph_on <= 0 && sm_hash_want > 0) { jobs[njobs - 1].hpage = ', STATE)
         self.assertIn("getenv(\"SSBU_RB_SM_HASH\"); sm_hash_want = e && *e == '1'; }", STATE)
 

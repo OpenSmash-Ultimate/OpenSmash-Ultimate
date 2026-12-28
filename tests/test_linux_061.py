@@ -78,7 +78,8 @@ class NewerCompilers(unittest.TestCase):
         lenient = re.search(r"RUNTIME_LENIENT = \[(.*?)\]", b, re.S).group(1)
         for w in ("incompatible-pointer-types", "int-conversion", "implicit-function-declaration"):
             self.assertIn('"-Wno-error=%s"' % w, lenient)
-        self.assertIn("+ RUNTIME_LENIENT\n", b)
+        self.assertIn("+ RUNTIME_LENIENT + CONST_KEPT + MARKS\n", b)
+        self.assertEqual(b.count("RUNTIME_LENIENT"), 2, "the runtime's flags alone")
         self.assertNotIn("Wno-error", read("tools", "linux", "toolchain.py"), "the game's objects keep their command")
 
     def test_ci_strict(self):

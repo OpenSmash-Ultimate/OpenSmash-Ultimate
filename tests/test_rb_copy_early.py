@@ -1,6 +1,6 @@
 """runtime/hle_rb_state.c, the copy threads at work while the pages are still being listed (SSBU_RB_COPY_EARLY): the code itself, taken from
 the source, with its threads, on made-up pages (no game files). Some thousand lists of random length, with compares, plain copies and copies
-with an undo entry, the listing thread stopping now and then: every page ends as the list says, every comparison's answer is right, each job is
+with an undo entry (a whole page's, or some of its 256-byte blocks), the listing thread stopping now and then: every page ends as the list says, every comparison's answer is right, each job is
 done exactly once, and no copy thread goes to the list or is still at it after jobs_run (one woken late may count itself at the closed
 gate for a moment and go back to sleep). Lists longer than the array (it moves) and the closed lists of before too."""
 from pathlib import Path
@@ -13,7 +13,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_rb_shadow_drop as base  # noqa: E402
 import rb_code  # noqa: E402
-from test_rb_shadow_drop import body  # noqa: E402
+from test_rb_shadow_drop import body, line  # noqa: E402
 
 STATE = base.STATE
 
@@ -33,8 +33,8 @@ STUBS = r'''
 #include <wmmintrin.h>
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64;
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
-#define NO_SLOT 0xFFFFFFFFu
-typedef struct Undo { u8 *data; } Undo;   /* (one run of pages here; its blocks: tests/test_rb_undo_pool.py) */
+@OWN@enum { wk_pub = 0 };
+typedef struct Undo { u8 *data; u16 *part; } Undo;   /* (one run of pages here; its blocks: tests/test_rb_undo_pool.py) */
 static u8 *undo_page(const Undo *u, u32 i) { return u->data + ((size_t)i << 12); }
 static Undo undo_rec, *undo_to = &undo_rec;
 static u32 nscan; static u64 *scan_dirty, scan_stamp, (*scan_ranges)[2];
@@ -49,7 +49,7 @@ static u32 rt_cpu_count(void) { return CPUS; }
 static u32 ld32(u64 a) { (void)a; return 0; }
 static void rt_fatal(const char *s) { puts(s); exit(3); }
 static double now_ms(void) { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return c.QuadPart * 1e3 / f.QuadPart; }
-'''
+'''.replace('@OWN@', line('#define NO_SLOT ') + line('#define UNDO_ALL '))   # (the source's own)
 
 MAIN = r'''
 static u64 rs = 88172645463325252ull;
@@ -58,7 +58,8 @@ static u32 rnd(u32 n) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (u
 int main(void) {
     u8 *a = VirtualAlloc(NULL, (size_t)PAGES << 12, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE), *b = VirtualAlloc(NULL, (size_t)PAGES << 12, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     undo_rec.data = VirtualAlloc(NULL, (size_t)PAGES << 12, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    static u8 same[PAGES], kind[PAGES]; static u64 was[PAGES];
+    static u8 same[PAGES], kind[PAGES]; static u64 was[PAGES]; static u16 part[PAGES];
+    undo_rec.part = part;
     CHECK(a && b && undo_rec.data);
     long long opened = 0;
     for (int round = 0; round < ROUNDS; round++) {
@@ -76,12 +77,13 @@ int main(void) {
         for (u32 i = 0; i < n; i++) {
             if (open && i == before) { InterlockedExchange(&list_on, 1); jobs_start(); if (js_open) opened++; }
             u8 *x = a + ((size_t)i << 12), *y = b + ((size_t)i << 12);
-            job_add(NULL, NULL, NULL, NULL, NO_SLOT);                                /* (as the source does: added, then filled in) */
+            if (kind[i] == 3) part[i] = (u16)(rnd(2) ? UNDO_ALL : rnd(0x8000) | 0x8000);   /* (the page's last block, where `v` is, always among them) */
+            job_add(NULL, NULL, NULL, NULL, kind[i] == 3 ? i : NO_SLOT);                                /* (as the source does: added, then filled in) */
             if (open && !rnd(300)) for (u32 k = rnd(3000); k; k--) YieldProcessor();
             jobs[njobs - 1].d2 = y; jobs[njobs - 1].s2 = x;
             if (kind[i] <= 1) { jobs[njobs - 1].same = &same[i]; jobs[njobs - 1].cmp_only = 1; }
             if (kind[i] == 2) { jobs[njobs - 1].same = &same[i]; }
-            if (kind[i] == 3) { jobs[njobs - 1].slot = i; jobs[njobs - 1].s1 = y; }
+            if (kind[i] == 3) jobs[njobs - 1].s1 = y;
         }
         InterlockedExchange(&list_on, 1);
         jobs_run();
@@ -94,7 +96,7 @@ int main(void) {
             u64 v = ((u64)round << 32) + i, now = *(u64 *)(b + ((size_t)i << 12) + 4088);
             if (kind[i] <= 2) CHECK(same[i] == (was[i] == v));
             CHECK(now == (kind[i] <= 1 ? was[i] : v));
-            if (kind[i] == 3) CHECK(*(u64 *)(undo_rec.data + ((size_t)i << 12) + 4088) == was[i]);   /* (once: a second time would find v there) */
+            if (kind[i] == 3) CHECK(*(u64 *)(undo_rec.data + ((size_t)i << 12) + __builtin_popcount(part[i]) * 256 - 8) == was[i]);   /* (once: a second time would find v there) */
         }
         for (u32 i = 0; i < n; i++) memset(a + ((size_t)i << 12) + 4088, 0xEE, 8);   /* (a thread still at the list would read this) */
         CHECK(!astray);
@@ -143,8 +145,9 @@ def lists_code():
 @unittest.skipUnless(rb_code.HAVE, rb_code.NEEDS)
 class Early(unittest.TestCase):
     def run_it(self, change=lambda c: c, rounds=3000, limit=120, cpus=8, threads=4, main=None, env=None):
-        code = STUBS.replace('CPUS', str(cpus)) + lists_code() + cut('#if defined(__x86_64__) || defined(_M_X64)\n__attribute__((target("aes,sse4.1")))', 'static int ph_init(void) {') + \
+        code = STUBS.replace('CPUS', str(cpus)) + body(STATE, 'static void blocks_pack(u8 *d, const u8 *s, u32 part, int nt) {') + lists_code() + cut('#if defined(__x86_64__) || defined(_M_X64)\n__attribute__((target("aes,sse4.1")))', 'static int ph_init(void) {') + \
             body(STATE, 'static void page_copy_as(u8 *d, const u8 *s, int nt) {') + body(STATE, 'static void page_put(u8 *d, const u8 *s) {') + \
+            body(STATE, 'static void blocks_put(u8 *d, u8 *e, const u8 *s, u32 part, u32 mk) {') + \
             'static void page_copy(u8 *d, const u8 *s) { page_copy_as(d, s, jobs_nt); }\n' + threads_code() + (main or MAIN.replace('ROUNDS', str(rounds)).replace('THREADS', str(threads)))
         with tempfile.TemporaryDirectory(prefix='copy early ') as tmp:
             r, exe = rb_code.build(change(code), tmp, 'early')
@@ -188,7 +191,7 @@ class Early(unittest.TestCase):
             self.assertRegex(said, r'^line \d+: ')   # (one of its checks: !astray, or first the wrong bytes such a thread left)
 
     def test_the_test_sees_a_break(self):
-        for _ in self.sees(('__atomic_store_n(&jobs_pub, (LONG)njobs, __ATOMIC_RELEASE);\n    jobs[njobs++]', '__atomic_store_n(&jobs_pub, (LONG)njobs + 1, __ATOMIC_RELEASE);\n    jobs[njobs++]'),   # a job shown before it is filled in
+        for _ in self.sees(('if (js_open && !(njobs & 31)) __atomic_store_n(&jobs_pub, (LONG)njobs, __ATOMIC_RELEASE);', 'if (js_open && !(njobs & 31)) __atomic_store_n(&jobs_pub, (LONG)njobs + 1, __ATOMIC_RELEASE);'),   # a job shown before it is filled in
                          ('if (InterlockedCompareExchange(&jobs_next, e, j) == j) break;', 'jobs_next = e; break;'),                                                                 # taken twice
                          ('        __atomic_store_n(&jobs_pub, (LONG)njobs, __ATOMIC_RELEASE);\n', ''),                                                                             # the last ones left out
                          ('if (open) jobs_run();', '')):                                                                                                                              # the array moved under them

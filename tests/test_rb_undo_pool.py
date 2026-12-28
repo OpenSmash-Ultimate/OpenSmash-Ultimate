@@ -5,7 +5,8 @@ memory with a ring of 21 states whose records' sizes are those of a long match (
 - what is committed is what the states kept needed together at most, and does not grow with the match's length (before, it did);
 - a frame that needed far more gives its memory back after two windows; a system without memory left refuses the entry, and the
   blocks already there go on serving;
-- the graphics thread takes blocks beside the game's."""
+- the graphics thread takes blocks beside the game's;
+- an entry of some 256-byte blocks of a page keeps its bytes too, beside whole ones, and lies in one block of the pool."""
 from pathlib import Path
 import os
 import subprocess
@@ -30,7 +31,14 @@ def part(head, end):
     return STATE[a:STATE.index(end, a)]
 
 
-BEFORE = r'''#include <windows.h>
+def line(head):
+    a = STATE.index(head)
+    return STATE[a:STATE.index('\n', a) + 1]
+
+
+BEFORE = (r'''#include <windows.h>
+#include <intrin.h>
+#include <emmintrin.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,17 +47,25 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 static int no_memory, commits;
 static void *commit(void *p, size_t n, DWORD how, DWORD prot) { if (how == MEM_COMMIT) { commits++; if (no_memory) return NULL; } return VirtualAlloc(p, n, how, prot); }
 #define VirtualAlloc commit
-typedef struct Undo { u8 **cur; u8 *how; u16 *blk; u32 n, cap, acap; } Undo;
-#define RING 21
+#define CH_PAGES 512
+@OWN@#define RING 21
 static struct { Undo undo; } ring[RING];
 static int ring_size = RING;
-'''
+''').replace('@OWN@', ''.join(line(h) for h in ('typedef struct Chunk {', 'typedef struct Undo {', '#define UNDO_ALL ', '#define NO_SLOT ')))   # (the source's own)
 
 AFTER = r'''
 static u64 rs = 88172645463325252ull;
 static u32 rnd(u32 n) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (u32)(rs % n); }
 static u64 mark(int slot, u32 i, u64 save) { return save << 32 ^ (u64)slot << 24 ^ i; }
 static u64 made[RING];
+static int parts;   /* (some records: entries of some of a page's 16 blocks, as a save writes them; else whole pages) */
+static u32 part_of(u64 save, u32 i) { u32 r = (u32)(save * 2654435761u ^ i * 40503u); r ^= r >> 13; return !parts || r % 3 == 0 ? UNDO_ALL : (r >> 8 & 0xFFFF) | 1u << (r & 15); }
+static u8 *word(const Undo *u, u32 i, int k) {   /* entry i's word at a place of its own (0), its first (1), its last (2) */
+    u32 n = __popcnt(u->part[i]) * 32;
+    u8 *p = undo_page(u, i);
+    CHECK((u64)(p - undo_mem) / (UNDO_STEP << 12) == (u64)(p + 8 * n - 1 - undo_mem) / (UNDO_STEP << 12));
+    return p + 8 * (k == 0 ? i % n : k == 1 ? 0 : n - 1);
+}
 static void whole(void) {   /* every record's pages as they were written, every block in one place */
     static u8 seen[UNDO_BLOCKS];
     memset(seen, 0, sizeof seen);
@@ -57,7 +73,7 @@ static void whole(void) {   /* every record's pages as they were written, every 
     for (int s = 0; s < RING; s++) {
         Undo *u = &ring[s].undo;
         for (u32 b = 0; b < u->cap / UNDO_STEP; b++) { CHECK(!seen[u->blk[b]]); seen[u->blk[b]] = 1; out++; }
-        for (u32 i = 0; i < u->n; i++) CHECK(*(u64 *)(undo_page(u, i) + 8 * (i % 512)) == mark(s, i, made[s]));
+        for (u32 i = 0; i < u->n; i++) for (int k = 0; k < 3; k++) CHECK(*(u64 *)word(u, i, k) == mark(s, i, made[s]));
     }
     for (u32 i = 0; i < undo_nfree; i++) { CHECK(!seen[undo_free[i]]); seen[undo_free[i]] = 1; }
     for (u32 i = 0; i < undo_nbare; i++) { CHECK(!seen[undo_bare[i]]); seen[undo_bare[i]] = 1; }
@@ -71,10 +87,10 @@ static int save_one(u32 pages) {   /* the ring's oldest record goes, and the new
     undo_empty(u);
     made[s] = saves;
     for (u32 i = 0; i < pages; i++) {
-        if (u->n == u->cap && !undo_more(u)) return 0;
-        *(u64 *)(undo_page(u, u->n) + 8 * (u->n % 512)) = mark(s, u->n, saves); u->n++;
+        if (undo_new(u, NULL, 0, part_of(saves, i)) == NO_SLOT) return 0;
+        for (int k = 0; k < 3; k++) *(u64 *)word(u, i, k) = mark(s, i, saves);
     }
-    undo_window(u->n);
+    undo_window(undo_used(u));
     return 1;
 }
 /* (Linux, 27/12, 20 minutes: some 1,900 pages, at times 4,000 to 6,500) */
@@ -83,9 +99,11 @@ static DWORD WINAPI other(void *arg) {
     static Undo mine;
     (void)arg;
     for (int k = 0; k < 20000; k++) {
-        for (int i = 0; i < 3; i++) CHECK(undo_more(&mine));
+        for (u32 i = 0; i < 3 * UNDO_STEP; i++) CHECK(undo_new(&mine, NULL, 0, UNDO_ALL) == i);
+        CHECK(mine.cap == 3 * UNDO_STEP);
         *(volatile u64 *)undo_page(&mine, 300) = (u64)k;
         CHECK(*(volatile u64 *)undo_page(&mine, 300) == (u64)k);
+        mine.n = mine.fill = 0;
         undo_back(&mine, 0);
     }
     return 0;
@@ -125,6 +143,7 @@ int main(int argc, char **argv) {
     CHECK(save_one(60000));
     whole();
     /* two threads */
+    parts = 1;
     HANDLE t = CreateThread(NULL, 0, other, NULL, 0, NULL);
     CHECK(t);
     for (int k = 0; k < 4000; k++) CHECK(save_one(a_match()));

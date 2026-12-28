@@ -199,7 +199,7 @@ class BuildMacTests(unittest.TestCase):
         self.assertEqual(inc, ['-I', str(ROOT / 'runtime' / 'macos' / 'include'), '-I', str(ROOT / 'runtime' / 'linux' / 'include'),
                                '-I', str(ROOT / 'runtime'), '-I', str(out / 'gen'), '-F', str(ROOT / 'deps' / 'SDL3'),
                                '-I', str(ROOT / 'third_party' / 'libvpx')])
-        self.assertEqual(self.ns['RUNTIME_DEFINES'], ['-DSSBU_HAVE_OPUS', '-DSSBU_HAVE_VPX', '-DSSBU_HAVE_SDL3'])
+        self.assertEqual(self.ns['RUNTIME_DEFINES'], ['-DSSBU_HAVE_OPUS', '-DSSBU_HAVE_VPX', '-DSSBU_HAVE_SDL3', '-DSSBU_STORE_MARKS'])
 
     def test_overlay_font_size(self):
         # (a blank overlay_font.h of another size fails gpu_metal_overlay.m's _Static_assert: #155)
@@ -224,7 +224,7 @@ class BuildMacTests(unittest.TestCase):
         self.assertEqual(wrapper.read_text(), '#include "recomp.h"\nextern "C" {\n#include "%s"\n}\n'
                          % (self.tree / 'build' / 'main' / 'g0001.c'))
         for j in by_obj.values():
-            self.assertEqual(j[3], ['-I', str(ROOT / 'runtime')])
+            self.assertEqual(j[3], ['-I', str(ROOT / 'runtime'), '-DSSBU_STORE_MARKS'])
 
     def compile(self, jobs, ns=None):
         """The jobs as compile_all does them, the compiler stood in for: each object written (an
@@ -448,7 +448,9 @@ class BuildMacTests(unittest.TestCase):
             landing = src == self.ns['landing_source']()[0]   # (it goes with the game's code, maybe in the library)
             self.assertEqual(opt, '-O1' if landing or os.path.dirname(src) == self.ns['GEN'] else '-O2')
             if not landing and not src.endswith('nro_table.c'):
-                self.assertEqual(flags, self.ns['RUNTIME_INCLUDES'] + self.ns['RUNTIME_DEFINES'])
+                # (the runtime's own files: what G2H gives, a pointer to const, handed to what writes is an error)
+                kept = [] if os.path.dirname(src) == self.ns['GEN'] else ['-Wno-everything', '-Werror=incompatible-pointer-types-discards-qualifiers']
+                self.assertEqual(flags, self.ns['RUNTIME_INCLUDES'] + self.ns['RUNTIME_DEFINES'] + kept)
             write(obj)
             later = time.time() + 3600
             os.utime(obj, (later, later))

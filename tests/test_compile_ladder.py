@@ -981,10 +981,10 @@ class LinuxLadderTests(made_up.Folder):
         model would start g0001's first)."""
         made_up.write(self.main / 'g0000.c', generated(('f_7100000000', 30), note='x' * 4000))
         o, m = self.out / 'main', self.main
-        want = sorted([[self.tc.CLANG, '-c', '-O2', *self.tc.CFLAGS, str(m / 'g0000.c'), '-o', str(o / 'g0000.o')],
+        want = sorted([[self.tc.CLANG, '-c', '-O2', *self.tc.CFLAGS, '-DSSBU_STORE_MARKS', str(m / 'g0000.c'), '-o', str(o / 'g0000.o')],
                        [self.tc.CLANG, '-c', '-O1', *self.tc.CFLAGS, '-x', 'c++', '-std=gnu++20', '-fexceptions',
-                        str(o / 'g0001_cxx.cpp'), '-o', str(o / 'g0001.o')],
-                       [self.tc.CLANG, '-c', '-O1', *self.tc.CFLAGS, str(m / 'g_module.c'), '-o', str(o / 'g_module.o')]])
+                        '-DSSBU_STORE_MARKS', str(o / 'g0001_cxx.cpp'), '-o', str(o / 'g0001.o')],
+                       [self.tc.CLANG, '-c', '-O1', *self.tc.CFLAGS, '-DSSBU_STORE_MARKS', str(m / 'g_module.c'), '-o', str(o / 'g_module.o')]])
         for host_linux in (False, True):
             with self.subTest(host_linux=host_linux):
                 shutil.rmtree(self.out, ignore_errors=True)
@@ -1120,7 +1120,7 @@ class MacLadderTests(made_up.Folder):
         self.assertEqual(Pool.handed, ['g0000.c', 'g0001.c', 'g_module.c'])
         self.assertGreater(P.clang_cost(30000, 25000, '-O1'), P.clang_cost(40000, 5000, '-O2'))
         o = self.obj / 'main'
-        want = sorted(['nice', '-n', '10', 'fakeclang', '-c', level, *self.tc.CFLAGS, '-I', str(self.runtime),
+        want = sorted(['nice', '-n', '10', 'fakeclang', '-c', level, *self.tc.CFLAGS, '-I', str(self.runtime), '-DSSBU_STORE_MARKS',
                        str(self.main / (n + '.c')), '-o', str(o / (n + '.o'))]
                       for n, level in (('g0000', '-O2'), ('g0001', '-O1'), ('g_module', '-O1')))
         self.assertEqual(sorted(args for args, _kw in starts), want)

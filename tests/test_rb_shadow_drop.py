@@ -33,6 +33,11 @@ def body(source, head):
     return source[a:source.index('\n}\n', a) + 3]
 
 
+def line(head):
+    a = STATE.index(head)
+    return STATE[a:STATE.index('\n', a) + 1]
+
+
 def section():
     a = STATE.index('/* ---- THE COPY GIVEN BACK ONCE AN ONLINE MATCH IS OVER ----')
     return STATE[a:STATE.index('\n}\n', STATE.index('\nint rb_shadow_drop(void) {', a)) + 3]
@@ -43,8 +48,9 @@ def blocks():
     return STATE[a:STATE.index('/* An entry for the page in undo_to', a)]
 
 
-BEFORE = r'''#include <windows.h>
+BEFORE = (r'''#include <windows.h>
 #include <intrin.h>
+#include <emmintrin.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,10 +65,10 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 #define ALIAS_SIZE ((u64)N << CH_SHIFT)
 #define G2H(a) ((u8 *)(uintptr_t)(a))
 #define H2G(p) ((u64)(uintptr_t)(p))
+#define G2V(a) ((void *)(uintptr_t)(a))
 #define rt_fatal(...) do { printf(__VA_ARGS__); exit(2); } while (0)
 enum { K_ALIAS, K_WATCHED, K_COMPARE };
-typedef struct Chunk { u8 *base, *copy; u64 present[CH_PAGES / 64], pushed[CH_PAGES / 64]; int kind; } Chunk;
-static u64 area;
+@CHUNK@static u64 area;
 static Chunk chunks[N], *chunk_map[N];
 static u32 chunk_ids[N], nchunks = N;
 static u64 sm_cold[N * 8], sm_hot[N * 8], sm_lazy[N * 8], sm_unc[N * 8], sm_near[N * 8];
@@ -96,9 +102,9 @@ static int copy_back(void *p) { return VirtualAlloc(p, 0x1000, MEM_COMMIT, PAGE_
 static int copy_give(void *p, u64 n) { return VirtualFree(p, n, MEM_DECOMMIT) != 0; }
 static Chunk *chunk_of(const u8 *p, int make) { (void)make; return chunk_map[(H2G(p) - area) >> CH_SHIFT]; }
 static volatile int sdrop_nocopy;
-typedef struct Undo { u8 **cur; u8 *how; u16 *blk; u32 n, cap, acap; } Undo;
-static struct { Undo undo; } ring[RING_MAX];
-'''
+@UNDO@static struct { Undo undo; } ring[RING_MAX];
+''').replace('@CHUNK@', line('typedef struct Chunk {')).replace(   # (the source's own: they change with it)
+    '@UNDO@', line('typedef struct Undo {') + line('#define UNDO_ALL ') + line('#define NO_SLOT '))
 
 AFTER = r'''
 #define SHARED 500                  /* a chunk's pages 0..499 shared, 500..505 with a copy of their own, 506..511 not there */
