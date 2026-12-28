@@ -218,7 +218,8 @@ class Module:
         s.img, s.img_len, s.base, s.entry = shared.img.at, shared.img.len, self.L.base, ctypes.addressof(shared.entry)
         s.nfn, s.npad, s.ntab, s.nbad = len(self.funcs), self.npad, self.ntab, getattr(self, "nbad", 0)
         s.path, s.prefix, s.xfer = os.fsencode(path), prefix, int(self.L.xfer)
-        s.marks = int(os.environ.get("SSBU_STORE_MARKS", "").strip() == "1")
+        _mk = os.environ.get("SSBU_STORE_MARKS", "").strip() == "1"
+        s.marks = 0 if not _mk else (1 if os.environ.get("SSBU_MARK_STORE", "").strip() == "strb" else 2)
         return s
 
     def compile(self, path, prefix="f_", fault=0, stops=False):
