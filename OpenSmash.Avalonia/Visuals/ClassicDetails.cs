@@ -195,7 +195,7 @@ public sealed partial class ClassicSurface
             InvalidateVisual();return;
         }
         if(GameRunning) { Alert("Close the game","Close the game before changing its settings.");return; }
-        if(key==UltrawideKey){_openDropdownKey=null;if(value!=UltrawideMenuNow())UltrawideMenuRequested?.Invoke(value);InvalidateVisual();return;}   // (UltrawideMenu.cs)
+        if(key==UltrawideKey){_openDropdownKey=null;UltrawideChosen(value);InvalidateVisual();return;}   // (UltrawideMenu.cs)
         if(AsksForRenderer(key,value))return;
         // (written at once and only on a choice here: closing after a game keeps the game's own language choice)
         if(key=="ui_language")

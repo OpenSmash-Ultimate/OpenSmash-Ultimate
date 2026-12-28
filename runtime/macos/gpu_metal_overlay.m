@@ -159,6 +159,14 @@ float ovl_text_w(float size, const char *s) { return (float)ui_text_columns(s) *
 void ovl_quad_grad(const float p[8], unsigned c0, unsigned c1) { (void)c1; ovl_quad(p, c0); }
 void ovl_round(float x, float y, float w, float h, float r, unsigned c0, unsigned c1) { (void)r; (void)c1; rect(x, y, w, h, c0); }
 void ovl_dot(float cx, float cy, float r, unsigned color) { rect(cx - r * 0.85f, cy - r * 0.85f, r * 1.7f, r * 1.7f, color); }
+/* (the frame rate display's own looks, place and size are gpu_overlay.c's: no row of the menu opens their page here) */
+HudCfg hud_cfg;
+void hud_load(void) {}
+void hud_save(void) {}
+void hud_reset(void) {}
+int hud_boxes(HudBox *whole, HudBox *graph) { *whole = *graph = (HudBox){0, 0, 0, 0}; return 0; }
+void hud_put(float x, float y) { (void)x; (void)y; }
+void hud_size(float *w, float *h) { *w = *h = 0; }
 /* (the news post's card: not drawn on this renderer yet, the post's words are: gpu_menu.c news_draw) */
 void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x, float y,
                float dw, float dh) {

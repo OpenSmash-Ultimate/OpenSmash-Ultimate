@@ -8,8 +8,16 @@ public sealed partial class ClassicSurface
     const string UltrawideKey = "ultrawide_menu", UltrawideGameFolder = "Ultrawide Main Menu (Vanilla)", UltrawideDarkFolder = "Ultrawide Main Menu";
     /// <summary>another one was chosen here: "off", "game" or "dark" (MainWindow.UltrawideMenu.cs)</summary>
     public event Action<string> UltrawideMenuRequested;
+    // (chosen, and its mod not made yet: the row shows it meanwhile, as every other row shows its choice at once)
+    string _ultrawideAsked;
+    void UltrawideChosen(string value)
+    {
+        if (value == UltrawideMenuNow()) return;
+        _iniValues[UltrawideKey] = _ultrawideAsked = value; UltrawideMenuRequested?.Invoke(value);
+    }
     public string UltrawideMenuNow()
     {
+        if (_ultrawideAsked != null) return _ultrawideAsked;
         if (Project == null) return "off";
         try
         {
@@ -21,5 +29,5 @@ public sealed partial class ClassicSurface
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { return "off"; }   // (no mods yet)
     }
-    public void UltrawideMenuShown() { _iniValues[UltrawideKey] = UltrawideMenuNow(); InvalidateVisual(); }
+    public void UltrawideMenuShown() { _ultrawideAsked = null; _iniValues[UltrawideKey] = UltrawideMenuNow(); InvalidateVisual(); }
 }

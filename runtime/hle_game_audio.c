@@ -22,12 +22,20 @@
 #include "settings.h"
 
 const char *display_ini_path(void);
-#ifdef _WIN32
-void news_scene_name(char name[32]);   /* (gpu_news.c: the game's scene now) */
+void news_scene_name(char name[32]);   /* (gpu_news.c: the game's scene now; below off Windows, where that file's reader is not) */
 int rb_ra_predicting(void);            /* (hle_rb_core.c: a pass of a copy, thrown away) */
-#else   /* (neither is there elsewhere) */
-static void news_scene_name(char name[32]) { name[0] = 0; }
-static int rb_ra_predicting(void) { return 0; }
+#ifndef _WIN32
+void news_scene_name(char name[32]) {   /* (the same record, read as hle_fight_test.c scene_name does) */
+    u64 q, x, p, w[4] = {0, 0, 0, 0};
+    name[0] = 0;
+    if (!kernel_read64(0x710523cd78ull, &q) || !q || !kernel_read64(q + 0x20, &x) || !x || !kernel_read64(x + 0x60, &p) || !p) return;
+    for (int i = 0; i < 4; i++)
+        if (!kernel_read64(p + 0x10 + 8ull * (u64)i, &w[i])) return;
+    memcpy(name, w, 31);
+    name[31] = 0;
+    for (int i = 0; i < 31 && name[i]; i++)
+        if (name[i] < 32 || name[i] > 126) { name[i] = 0; break; }
+}
 #endif
 extern volatile LONG rb_fast;
 

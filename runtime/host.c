@@ -1289,24 +1289,7 @@ static void stage_select_update(Cpu *c) {
     { void sel_sss_pictures(Cpu *, u64); sel_sss_pictures(c, scene); }   /* (hle_select_screens.c: the big pictures on bigger icons) */
 }   /* (main+0x1b29cb0: its tokens' update) */
 int select_screen_up(void);   /* (hle_cursor_mouse.c) */
-u32 rt_module_count(void);
-u64 rt_module_base(u32 i);
-int hdr_running(void) {   /* (HDR's plugin among the modules: ARCropolis loads it at the start) */
-    static int found;
-    static u64 looked;
-    if (found) return 1;
-    u64 now = rt_now_ns();
-    if (looked && now - looked < 2000000000ull) return 0;
-    looked = now;
-    char a[96];
-    for (u32 i = 0; i < rt_module_count(); i++)
-        if (!strncmp(rt_describe(rt_module_base(i), a, sizeof a), "hdr+", 4)) {
-            found = 1;
-            printf("[aspect] HDR runs: its menus keep 16:9\n");
-            return 1;
-        }
-    return 0;
-}
+int hdr_running(void);
 static int menu_wide_now(void) {
     static int env = -1;
     if (env < 0) env = !(getenv("SSBU_MENU_WIDE") && *getenv("SSBU_MENU_WIDE") == '0');
@@ -1941,7 +1924,32 @@ static void hook_hud_projection(void) {
 
 #else
 int net_match_now(void) { return 0; }   /* (macOS: held at 16:9) */
+/* (nor is anything of the menus out at a wider picture's edges, or the online menus' popup answered) */
+float menu_dock_shift(void) { return 0; }
+float edit_side_shift(void) { return 0; }
+int edit_pane_side(const char *n) { (void)n; return 0; }
+u64 ui_draw_pane(u64 cb) { (void)cb; return 0; }
+void leave_popup_arm(void) {}
 #endif   /* (ultrawide) */
+
+u32 rt_module_count(void);
+u64 rt_module_base(u32 i);
+int hdr_running(void) {   /* (HDR's plugin among the modules: ARCropolis loads it at the start) */
+    static int found;
+    static u64 looked;
+    if (found) return 1;
+    u64 now = rt_now_ns();
+    if (looked && now - looked < 2000000000ull) return 0;
+    looked = now;
+    char a[96];
+    for (u32 i = 0; i < rt_module_count(); i++)
+        if (!strncmp(rt_describe(rt_module_base(i), a, sizeof a), "hdr+", 4)) {
+            found = 1;
+            printf("[aspect] HDR runs: its menus keep 16:9\n");
+            return 1;
+        }
+    return 0;
+}
 
 #ifdef _WIN32
 static LONG CALLBACK hunt_fault(EXCEPTION_POINTERS *e) {

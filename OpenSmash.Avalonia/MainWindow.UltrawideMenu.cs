@@ -7,7 +7,7 @@ public sealed partial class MainWindow
 {
     async Task UltrawideMenu(string choice)
     {
-        if (Surface.OperationRunning || Surface.ModsRunning || _playPreflight || _checkingChanges) { Surface.Alert("One moment", "Wait for the current job to finish."); return; }
+        if (Surface.OperationRunning || Surface.ModsRunning || _playPreflight || _checkingChanges) { Surface.UltrawideMenuShown(); Surface.Alert("One moment", "Wait for the current job to finish."); return; }
         Surface.SetOperationLabel("Preparing mods"); Surface.OperationRunning = true; Surface.InvalidateVisual();
         bool missing = false; string why = "";
         try
