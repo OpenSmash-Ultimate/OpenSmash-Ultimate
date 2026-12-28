@@ -188,10 +188,12 @@ def write_stamp(d, build_id, base, name, fp):
 
 
 def clear_stamp(d):
-    try:
-        os.remove(os.path.join(d, "module.txt"))
-    except OSError:
-        pass
+    """The module's C is to be written: what said which build and which recompiler (skyline.py c_stale) made the one there."""
+    for n in ("module.txt", "generator.txt"):
+        try:
+            os.remove(os.path.join(d, n))
+        except OSError:
+            pass
 
 
 # ---- imports ---------------------------------------------------------------------------
