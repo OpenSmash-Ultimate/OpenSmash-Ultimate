@@ -3693,6 +3693,13 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
     flags_once();
     memset(mstat.t, 0, sizeof mstat.t);
     ld_defer = beside;
+#ifdef SSBU_STORE_MARKS
+    /* (SSBU_RB_LOAD_GPU_DONE; 0: as before) The GPU's queue has run all that was given to it, and nothing more comes, every guest thread held:
+     * its pages need no list of their own after it. What its thread wrote since glog, all of it before this look, is copied again below */
+    static int gpu_done_on = -1;
+    if (gpu_done_on < 0) { const char *e = getenv("SSBU_RB_LOAD_GPU_DONE"); gpu_done_on = !(e && *e == '0'); }
+    if (beside && gpu_done_on && mk_use() && gpu_queue_done_count() >= gmark) { ld_defer = 0; ld_gpu_done++; }
+#endif
     put_flags(1);
     /* (merged: only with the pages the records open each opened alone, here - none by a copy thread's fault while the list is made) */
     ld_marks = beside && merge_now && once_now && sm_on && sm_near && undo_content_only(age) ? age : 0;

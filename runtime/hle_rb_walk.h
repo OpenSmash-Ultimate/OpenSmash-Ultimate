@@ -34,6 +34,7 @@ static WkLook *wk_gpu; static volatile LONG wk_ngpu;    /* (a load) the GPU's pa
 static SRWLOCK wk_lock = SRWLOCK_INIT;
 static volatile LONG64 wk_sum[7];              /* this sync's: see WkSum */
 static int wk_save;                            /* this walk is a save's */
+static long long ld_gpu_done;                  /* (loads that found the GPU's queue empty: memory_load) */
 static long long wk_walks[2], wk_units, wk_spills, wk_spill_diff, wk_put_n;   /* (for the log) */
 
 static int wk_on(void) {
@@ -128,7 +129,7 @@ static void wk_put(Chunk *c, const WkPut *e, WkSum *s) {
     set_present(c, k, 1);
     s->puts++;
     int put = m != UNDO_ALL || !((sm_lazy && sm_bit(sm_lazy, ap)) || (sm_unc && sm_bit(sm_unc, ap)));
-    if (sm_gpu && sm_bit(sm_gpu, ap)) {   /* (after the GPU's queue) */
+    if (ld_defer && sm_gpu && sm_bit(sm_gpu, ap)) {   /* (after the GPU's queue) */
         CopyJob q = {p, data, sh, data, NO_SLOT};
         q.put = (u8)put;
         if (m != UNDO_ALL) { q.part = (u16)part; q.mk = m; }
@@ -238,6 +239,6 @@ static u64 wk_end(void) {
 }
 static void wk_say(void) {
     if (!(wk_walks[0] + wk_walks[1])) return;
-    fprintf(stderr, "[rb] walks by the copy threads: %lld saves, %lld loads, %.0f units each; pages after a unit's last mark %lld, changed there %lld; records' entries put back by them %lld\n",
-            wk_walks[0], wk_walks[1], (double)wk_units / (double)(wk_walks[0] + wk_walks[1]), wk_spills, wk_spill_diff, wk_put_n);
+    fprintf(stderr, "[rb] walks by the copy threads: %lld saves, %lld loads, %.0f units each; pages after a unit's last mark %lld, changed there %lld; records' entries put back by them %lld; loads that found the GPU's queue empty %lld\n",
+            wk_walks[0], wk_walks[1], (double)wk_units / (double)(wk_walks[0] + wk_walks[1]), wk_spills, wk_spill_diff, wk_put_n, ld_gpu_done);
 }
