@@ -1915,10 +1915,14 @@ void *NtCurrentTeb(void) {
  * return address), the caller's stack pointer, the flags, the control words and the segments;
  * restore rebuilds a frame at the saved stack pointer and jumps to the saved instruction
  * pointer - it never returns. Every caller passes no record. Clang's naked functions take
- * single-% AT&T registers (no %%), and there is no prologue to undo. */
+ * single-% AT&T registers (no %%), and there is no prologue to undo.
+ * The .cfi lines say where the return address is while the stack pointer is moved: the hitch log, F6 and
+ * the freeze reports read a thread's stack wherever it stands, and took the flags pushed here for the
+ * caller's address (a crash in the unwinder at address 0x200206, 28/12/2026). */
 __attribute__((naked)) void RtlCaptureContext(CONTEXT *ctx) {
     __asm__ __volatile__(
         "pushfq\n\t"
+        ".cfi_adjust_cfa_offset 8\n\t"
         "movl $0x100007, 0x30(%rdi)\n\t"   /* ContextFlags = CONTEXT_FULL */
         "movq %rax, 0x78(%rdi)\n\t"
         "movq %rcx, 0x80(%rdi)\n\t"
@@ -1945,6 +1949,7 @@ __attribute__((naked)) void RtlCaptureContext(CONTEXT *ctx) {
         "movw $0x33, 0x38(%rdi)\n\t"      /* SegCs (Linux's __USER_CS) */
         "movw $0x2b, 0x42(%rdi)\n\t"      /* SegSs (Linux's __USER_DS) */
         "addq $8, %rsp\n\t"
+        ".cfi_adjust_cfa_offset -8\n\t"
         "ret\n\t"
     );
 }
@@ -1976,9 +1981,14 @@ __attribute__((naked)) void RtlRestoreContext(CONTEXT *ctx, EXCEPTION_RECORD *re
         "movq 0x80(%rdi), %rcx\n\t"       /* Rcx */
         "movq 0xb0(%rdi), %rdi\n\t"       /* Rdi last (rdi was the context) */
         "movq %rdx, %rsp\n\t"             /* rsp = S */
+        ".cfi_def_cfa %rsp, 0\n\t"        /* (the caller is the context's from here on: its rsp S, its Rip [S-16]) */
+        ".cfi_offset %rip, -0x10\n\t"
         "subq $0x20, %rsp\n\t"            /* rsp = S-32 */
+        ".cfi_adjust_cfa_offset 0x20\n\t"
         "popq %rdx\n\t"                   /* rdx = the restored Rdx */
+        ".cfi_adjust_cfa_offset -8\n\t"
         "popfq\n\t"                       /* eflags = [S-24] */
+        ".cfi_adjust_cfa_offset -8\n\t"
         "retq $8\n\t"                     /* rip = [S-16]; rsp = S */
     );
 }
