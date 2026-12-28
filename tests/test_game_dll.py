@@ -680,9 +680,10 @@ class MacBuild(unittest.TestCase):
 
     def test_the_games_cxx_shares_its_types_by_name(self):
         for ns, extra in ((self.ns, ['-fvisibility-ms-compat']), (self.default, [])):
+            mk = ns['STORE_MARKS_FLAGS']
             by_obj = {self.rel(j[1]): j for j in ns['game_jobs']()}
-            self.assertEqual(by_obj[os.path.join('main', 'g0001.o')][3], ['-I', str(ROOT / 'runtime'), *extra])
-            self.assertEqual(by_obj[os.path.join('main', 'g0000.o')][3], ['-I', str(ROOT / 'runtime')])
+            self.assertEqual(by_obj[os.path.join('main', 'g0001.o')][3], ['-I', str(ROOT / 'runtime'), *mk, *extra])
+            self.assertEqual(by_obj[os.path.join('main', 'g0000.o')][3], ['-I', str(ROOT / 'runtime'), *mk])
         runtime = {os.path.basename(j[0]): j[3] for j in self.ns['runtime_jobs']()}
         self.assertIn('-fvisibility-ms-compat', runtime['eh.cpp'])   # (the runtime's that throws)
         self.assertNotIn('-fvisibility-ms-compat', runtime['host.c'])
@@ -693,9 +694,10 @@ class MacBuild(unittest.TestCase):
                          [('hle_table.c', os.path.join('rt', 'gen', 'hle_table.o')),
                           ('game_funcs.c', os.path.join('rt', 'gen', 'game_funcs.o'))])
         library = self.ns['library_sources']()
+        mk = self.ns['STORE_MARKS_FLAGS']
         self.assertEqual([(os.path.basename(s), self.rel(o), f) for s, o, f in library],
-                         [('game_tables.c', os.path.join('game', 'game_tables.o'), ['-I', str(ROOT / 'runtime')]),
-                          ('nro_table.c', os.path.join('game', 'nro_table.o'), ['-I', str(ROOT / 'runtime')])])
+                         [('game_tables.c', os.path.join('game', 'game_tables.o'), ['-I', str(ROOT / 'runtime'), *mk]),
+                          ('nro_table.c', os.path.join('game', 'nro_table.o'), ['-I', str(ROOT / 'runtime'), *mk])])
         self.assertIn('rt_module_fighter', Path(library[1][0]).read_text())
         self.assertEqual(Path(library[0][0]).read_text(), game_dll.tables_text(str(ROOT / 'runtime')))
         self.assertTrue({o for _s, o, _f in library} <= {j[1] for j in self.ns['runtime_jobs']()})
@@ -711,9 +713,10 @@ class MacBuild(unittest.TestCase):
             self.assertTrue(self.ns['link_library'](objs))
         out = Path(self.ns['OUT'])
         [command] = ran
+        exp = ['-Wl,-exported_symbol,_rt_game_tables', *(['-Wl,-exported_symbol,_ssbu_store_marks'] if self.ns['STORE_MARKS'] else [])]
         self.assertEqual(command, ['clang', *self.ns['TARGET'], '-dynamiclib', '-Xlinker', '-filelist', '-Xlinker',
                                    str(out / 'ssbu_game.filelist'), '-o', str(out / 'ssbu_game.partial'), '-lc++',
-                                   '-Wl,-no_deduplicate', '-Wl,-exported_symbol,_rt_game_tables', '-install_name',
+                                   '-Wl,-no_deduplicate', *exp, '-install_name',
                                    '@rpath/ssbu_game.dylib'])
         self.assertEqual((out / 'ssbu_game.filelist').read_text(), ''.join(o + '\n' for o in objs))
         self.assertTrue(os.path.isfile(self.ns['LIBRARY']))
