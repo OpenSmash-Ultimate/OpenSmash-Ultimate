@@ -125,7 +125,7 @@ namespace OpenSmash.Launcher
             // (online_delay.txt, as the in-game menu's Online > Input delay row: gpu_menu.c R_NET_DELAY, hle_online_delay.c)
             new() { Key = "online_delay", Tab = "Online", Section = "In game", Label = "Input delay", GameLabel = "Input delay",
                     Values = SettingDefaults.Choices["online_delay"], Labels = SettingDefaults.OnlineDelayLabels,
-                    Help = "Frames before your inputs count. Fewer is quicker but can stutter." },
+                    Help = "Only without rollback. With rollback on, the delay is automatic." },
 
             // ---- Privacy
             // (v0.5.0, signed-in players only) what the launcher sends after a game: OpenSmash.Core CrashReport.cs, PerfReport.cs
