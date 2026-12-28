@@ -35,6 +35,7 @@ import os
 import sys
 
 import coldcode
+import marks
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 SOURCES = ("occ.py", "occ_native.py", "occ_x64.py", "occ_opt.py", "occ_opt.c", "occ_build.py")
@@ -259,7 +260,7 @@ def fingerprint_tag(name, env=None):
     m = mode(env)
     if not m or not applies(name, env):
         return ""
-    counted = " counted" * ((env or os.environ).get("SSBU_OCC_COUNT") == "1") + " marks" * ((env or os.environ).get("SSBU_STORE_MARKS", "").strip() == "1")
+    counted = " counted" * ((env or os.environ).get("SSBU_OCC_COUNT") == "1") + " marks" * marks.on(env or None)
     if m == "all":
         return f"\nocc all {tier(env)}{counted} {_tools_digest()}"
     e = _entry(name, env)

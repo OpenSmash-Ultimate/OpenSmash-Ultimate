@@ -45,6 +45,7 @@ ROOT = os.path.dirname(HERE)
 
 import bigdir  # noqa: E402
 import copied  # noqa: E402
+import marks  # noqa: E402
 import progress  # noqa: E402  (a neighbour: after HERE is on sys.path, for python -P)
 
 # Game functions runtime/hle_skyline.c hooks itself that the game also calls directly (the CSK
@@ -314,7 +315,7 @@ def c_stale(table):
     if not modcache.by_meaning():
         return os.path.getmtime(table) < made_by
     mark = os.path.join(os.path.dirname(table), "generator.txt")
-    now = modcache.fingerprint("plugin C", legacy=False)
+    now = modcache.fingerprint("plugin C" + "\nstore marks" * marks.on(), legacy=False)
     stamp = os.path.join(os.path.dirname(table), "module.txt")
     made = max(os.path.getmtime(x) for x in (table, stamp) if os.path.exists(x))
     if made >= made_by:   # (made by these very files: say so, for a later recompiler that does the same)
