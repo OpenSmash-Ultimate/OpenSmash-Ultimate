@@ -125,7 +125,8 @@ def tools_digest():
     """What our code depends on: the compiler, its list, and the runtime headers whose layout it writes into code."""
     import objcache
     marks = os.environ.get("SSBU_STORE_MARKS", "").strip() == "1"
-    h = hashlib.sha256(occ_arm.digest().encode() + b"\nsplit" * split() + b"\nmarks" * marks)
+    mk_kind = os.environ.get("SSBU_MARK_STORE", "").strip().encode() if marks else b""
+    h = hashlib.sha256(occ_arm.digest().encode() + b"\nsplit" * split() + b"\nmarks" * marks + (b"\nmk=" + mk_kind if mk_kind else b""))
     if os.path.exists(UNTESTED):
         with open(UNTESTED, "rb") as f:
             h.update(f.read().replace(b"\r\n", b"\n"))
