@@ -443,6 +443,7 @@ static inline unsigned char _BitScanForward64(unsigned long *index, DWORD64 mask
     return 1;
 }
 static inline DWORD64 __popcnt64(DWORD64 v) { return (DWORD64)__builtin_popcountll(v); }
+static inline unsigned __popcnt(unsigned v) { return (unsigned)__builtin_popcount(v); }
 #endif
 
 /* ---- the process -------------------------------------------------------------------------- */

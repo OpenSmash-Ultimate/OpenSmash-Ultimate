@@ -877,7 +877,7 @@ static int sm_cold_fault(void *a) {
             sm_near[i >> 6] &= ~(1ull << (i & 63));
         }
         al_cpu_wrote(H2G(a), 1); sm_opened += sm_open_locked(g, g + grp); sm_faults++;
-    } else sm_protect(G2H(ALIAS_BASE + (h << 12)), SM_HP << 12, PAGE_READWRITE);   /* (opened by another thread meanwhile, or no page of it cold) */
+    } else sm_protect(G2V(ALIAS_BASE + (h << 12)), SM_HP << 12, PAGE_READWRITE);   /* (opened by another thread meanwhile, or no page of it cold) */
     ReleaseSRWLockExclusive(&sm_lock);
     QueryPerformanceCounter(&f1);
     InterlockedAdd64(&sm_fault_ticks, f1.QuadPart - f0.QuadPart);
