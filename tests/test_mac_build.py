@@ -590,7 +590,8 @@ class BuildMacOnMacTests(unittest.TestCase):
         write(top / 'main.c', '#include <stdio.h>\nvoid rt_build_commit_boot(void);\nconst char *rt_build_commit(void);\n'
               'int main(void) { rt_build_commit_boot(); const char *c = rt_build_commit(); printf("report: %s\\n", c ? c : "-"); return 0; }\n')
         write(top / 'game.c', 'extern const volatile char mark[];\nconst volatile char mark[] = "SSBU-BUILD-COMMIT:' + '?' * 40 + '";\n'
-              'const volatile char *rt_game_tables(void) { return mark; }\n')
+              'const volatile char *rt_game_tables(void) { return mark; }\n'
+              '__attribute__((visibility("default"))) extern const int ssbu_store_marks;\nconst int ssbu_store_marks = 1;\n')   # (tools/game_dll.py)
         write(top / 'landing.c', 'int landing_made_up;\n')
         objs = {}
         for name, src in (('main', top / 'main.c'), ('commit', ROOT / 'runtime' / 'hle_build_commit.c'), ('game', top / 'game.c'),
