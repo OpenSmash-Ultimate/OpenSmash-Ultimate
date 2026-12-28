@@ -47,6 +47,7 @@ typedef struct {
                                           * the general registers, the vector registers, the flags */
     u64 stops;                           /* OCC_TEST: each block counts down the word before the context, and at 0 stops (occ_stopped) */
     u64 xfer;                            /* a Skyline plugin: the flags pass through the context (flagsout, flagsin) */
+    u64 marks;                           /* SSBU_STORE_MARKS=1: every guest store marks its 256-byte block */
 } In;
 #ifdef OCC_TEST
 #define FAULT(n) (j->in->fault == (n))
@@ -69,7 +70,7 @@ enum { K_PLAIN, K_NOP, K_CONST, K_ADDI, K_MEM, K_B, K_BCOND, K_CBZ, K_TBZ, K_BL,
 enum { R = 1, W = 2 };
 typedef struct { u8 pos, g, rw; } Fld;
 typedef struct {
-    u32 w; u8 k, nf, fr, fw, sf, mode, rd, rn, rm, why, keep; Fld f[4];             /* keep: a call the flags live over */
+    u32 w; u8 k, nf, fr, fw, sf, mode, rd, rn, rm, why, keep, st, stsz; Fld f[4]; /* keep: flags live over call; st: guest store of stsz bytes */
     u64 use, def; i64 imm; u32 target;
 } Ins;
 enum { M_OFF, M_POST, M_PRE, M_REG, M_STRUCT };
@@ -205,6 +206,7 @@ static void mem(J *j, Ins *x, u32 pc) {
         if (!n) BAD
         if (!single && !q && n > 1 && (w >> 10 & 3) == 3 && op != 2 && op != 6 && op != 7 && op != 10) { x->k = K_LEAVE; return; }
         for (int i = 0; i < n; i++) { u64 m = V((rt + i) & 31); if (load) { x->def |= m; if (single && op >> 2 != 3) x->use |= m; else if (!q) x->use |= 0; } else x->use |= m; }
+        if (!load) { x->st = 1; x->stsz = (u8)total; }
         x->mode = M_STRUCT; x->rm = 255; x->use |= G(rn);
         if (post) { x->def |= G(rn); x->rm = (u8)(w >> 16 & 31); x->imm = total; if (x->rm != 31) x->use |= G(x->rm); }
         return;
@@ -215,6 +217,7 @@ static void mem(J *j, Ins *x, u32 pc) {
         if (o1) { if (o2 || size < 2) BAD x->k = K_LEAVE; return; }
         if (o2) {
             x->mode = M_OFF; x->w = w = w | 0x1F0000 | 0x7C00 | 0x8000;                /* (ldlar, stllr: as ldar, stlr) */
+            if (!load) { x->st = 1; x->stsz = (u8)(1u << size); }
             x->use |= G(rn); fld(x, 0, zr(rt), load ? W : R); return;
         }
         x->k = load ? K_LXR : K_SXR; x->rd = (u8)(w >> 16 & 31); x->use |= G(rn); x->mode = (u8)size; x->sf = w >> 15 & 1;
@@ -244,6 +247,7 @@ static void mem(J *j, Ins *x, u32 pc) {
         x->use |= G(rn); if (x->mode != M_OFF) x->def |= G(rn);
         if (v) { u64 q = V(rt) | V(rt2); if (load) x->def |= q; else x->use |= q; }
         else { fld(x, 0, zr(rt), load ? W : R); fld(x, 10, zr(rt2), load ? W : R); }
+        if (!load) { x->st = 1; x->stsz = (u8)(2u << sh); }
         if (load && !v && ((x->mode != M_OFF && (rt == rn || rt2 == rn) && rn != 31))) x->k = K_LEAVE;
         if (load && rt == rt2) x->k = K_LEAVE;                                         /* (unpredictable: the lifter's order) */
         return;
@@ -273,6 +277,7 @@ static void mem(J *j, Ins *x, u32 pc) {
     }
     if (v) { if (load) x->def |= V(rt); else x->use |= V(rt); }
     else fld(x, 0, zr(rt), load ? W : R);
+    if (!load) { x->st = 1; x->stsz = (u8)(1u << bits); }
     if (load && !v && (x->mode == M_POST || x->mode == M_PRE) && rt == rn && rn != 31) x->k = K_LEAVE;
 }
 
@@ -543,6 +548,16 @@ static void plain(J *j, Ins *x) {                                               
     for (int i = 0; i < x->nf; i++) if (x->f[i].rw & W) wrote(j, x->f[i].g, out[i]);
     vdid(j, x->def);
 }
+/* Store marks (In.marks: SSBU_STORE_MARKS=1): table at RT_MEMBASE + (guest >> 8).
+ * MB (x17) already holds RT_MEMBASE. Uses strb (with SSBU_RB_LOOK=0 first; stlrb next).
+ * Never touches NZCV flags. The value written must be 1 (hle_rb_marks.h, hle_rb_look.h).
+ * Idea, 256-byte block and 128-byte reach: AlephZeroChill (osu-dragoon, GPL-3.0; Dragoon, MIT). */
+static void emit_mark(J *j, int a, int t) {
+    if (!j->in->marks || FAULT(42)) return;
+    e(j, 0x8B402000 | (u32)a << 16 | (u32)MB << 5 | (u32)a);                           /* add xa, MB, xa, lsr #8 */
+    e(j, 0x52800020 | (u32)t);                                                         /* mov wt, #1 */
+    e(j, 0x39000000 | (u32)a << 5 | (u32)t);                                           /* strb wt, [xa] */
+}
 static void memop(J *j, Ins *x) {
     u32 w = x->w; int g = x->rn;
     /* (the operands first: a slot's register must not land where the address is) */
@@ -569,6 +584,22 @@ static void memop(J *j, Ins *x) {
         }
     }
     e(j, w);
+    if (j->in->marks && x->st) {
+        int ai = b == AREG[0] ? 1 : 0, a = AREG[ai];
+        j->ag[ai] = -1;
+        subr(j, a, b, MB);
+        if (x->mode == M_REG) {
+            int rm_h = (int)(w >> 16 & 31), opt = (int)(w >> 13 & 7), sh = (w >> 12 & 1) ? __builtin_ctz(x->stsz) : 0;
+            e(j, 0x8B200000 | (u32)rm_h << 16 | (u32)opt << 13 | (u32)sh << 10 | (u32)a << 5 | (u32)a);
+        } else if (x->mode == M_POST) {
+            if (g == SP) addi(j, a, a, -x->imm);
+        } else if (x->mode == M_PRE) {
+            if (g != SP) addi(j, a, a, x->imm);
+        } else if (x->mode == M_OFF && x->imm) {
+            addi(j, a, a, x->imm);
+        }
+        emit_mark(j, a, T0);
+    }
     for (int i = 0; i < x->nf; i++) if (x->f[i].rw & W) wrote(j, x->f[i].g, out[i]);
     vdid(j, x->def);
     if (!wb || (FAULT(9) && pair)) return;
@@ -686,7 +717,8 @@ static void insn(J *j, Ins *x, u32 pc, u32 next) {
     case K_MSR: { int r = rd(j, x->rd == 31 ? ZR : x->rd, T0); if (x->sf) stx(j, r, j->ctx, (u32)x->imm); else e(j, 0xB9000000 | (u32)x->imm / 4 << 10 | j->ctx << 5 | r); return; }
     case K_TICKS: sync(j, CALLER | ALLV); ext(j, X_BL, S_TICKS); mov(j, T0, 0); after_call(j, FAULT(24) ? 0 : CALLER | ALLV);
         if (x->rd != 31) { int d = wr(j, x->rd, T0); mov(j, d, T0); wrote(j, x->rd, d); } return;
-    case K_ZVA: { int r = rd(j, x->rn == 31 ? ZR : x->rn, T0); e(j, 0x927AE400 | r << 5 | T0); addr(j, T0, T0, MB); for (u32 i = 0; i < (FAULT(20) ? 3 : 4); i++) e(j, 0xA9007C00 | i * 2 << 15 | T0 << 5 | 31); return; }
+    case K_ZVA: { int r = rd(j, x->rn == 31 ? ZR : x->rn, T0); e(j, 0x927AE400 | r << 5 | T0); addr(j, T0, T0, MB); for (u32 i = 0; i < (FAULT(20) ? 3 : 4); i++) e(j, 0xA9007C00 | i * 2 << 15 | T0 << 5 | 31);
+        if (j->in->marks) { j->ag[0] = -1; subr(j, AREG[0], T0, MB); emit_mark(j, AREG[0], T2); } return; }
     case K_LXR: {
         int b = base_of(j, x->rn, 0), g = rd(j, x->rn, T0); stx(j, g, 31, j->exslot);
         e(j, (x->sf ? 0x08DFFC00 : 0x39400000) | (u32)x->mode << 30 | b << 5 | T0); stx(j, T0, 31, j->exslot + 8);
@@ -696,6 +728,7 @@ static void insn(J *j, Ins *x, u32 pc, u32 next) {
         int v = rd(j, x->rm == 31 ? ZR : x->rm, T1);
         u32 f1 = j->nc; e(j, 0); ldx(j, T0, 31, j->exslot + 8);
         e(j, 0x08E0FC00 | (u32)x->mode << 30 | T0 << 16 | b << 5 | v);                 /* casal T0, v, [b] */
+        if (j->in->marks) { int ai = b == AREG[0] ? 1 : 0, a = AREG[ai]; j->ag[ai] = -1; subr(j, a, b, MB); emit_mark(j, a, T2); }
         /* (the bits compared are the store's, as in cas##N: the load before it may have been a wider one) */
         ldx(j, T2, 31, j->exslot + 8); e(j, (x->mode < 3 && !FAULT(37) ? 0x4A000000 : 0xCA000000) | T2 << 16 | T0 << 5 | T0);
         if (x->mode < 2 && !FAULT(37)) e(j, (x->mode ? 0x53003C00 : 0x53001C00) | T0 << 5 | T0);     /* uxth, uxtb */
