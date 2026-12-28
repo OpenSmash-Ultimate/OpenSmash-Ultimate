@@ -22,3 +22,13 @@ void present_frame(const u8 *graphic_buffer, u32 size) {
     if (!handle || handle >= NVMAP_MAX || !gpu_maps[handle].addr) return;
     gfx_present(gpu_maps[handle].addr + offset, w[26], w[27]);
 }
+
+int present_buffer_guest(const u8 *graphic_buffer, u32 size, u64 *guest) {
+    const u32 *w = (const u32 *)graphic_buffer;
+    if (size < 34 * 4 || w[3] != 0x47424652) return 0;
+    u32 handle = w[32], offset = w[33];
+    if (!handle || handle >= NVMAP_MAX || !gpu_maps[handle].addr) return 0;
+    *guest = gpu_maps[handle].addr + offset;
+    return 1;
+}
+void present_copy(u64 token) { gfx_present(token, 0, 0); }

@@ -301,7 +301,9 @@ class HdrOnly(unittest.TestCase):
         self.assertTrue(hdr.set_only(self.tree, False, quiet))   # (back: an apply, which shows every folder again)
         sync()
         shown = (self.root / 'dump' / 'skyline' / 'mods.txt').read_text().splitlines()
-        self.assertEqual(set(shown), {'My Skin', 'Moveset'})   # (0.6.2: Play mounts no folder of HDR's)
+        # (0.6.2: Play mounts no folder of HDR's; a mod turned off is shown too, its switch in ARCropolis' preset -
+        # mods.every_mod_shown)
+        self.assertEqual(set(shown), {'My Skin', 'Moveset', 'Off Skin'})
         every = (self.root / 'dump' / 'skyline' / 'mods_all.txt').read_text().splitlines()
         self.assertTrue({'My Skin', 'Moveset'} <= set(every) and set(hdr.MODS) <= set(every))
         self.assertEqual(json.loads((d / 'workspace_list').read_text()), {'Default': 'presets', 'HDR': 'hdr_preset'})

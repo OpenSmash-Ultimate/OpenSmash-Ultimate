@@ -278,7 +278,8 @@ class LauncherDefaultsTests(unittest.TestCase):
         rare_ids = set(re.findall(r'R_\w+', rare))
         advanced = re.findall(r'"(\w+)"', re.search(r'AdvancedKeys = \{([^}]*)\}', text).group(1))
         as_row = {'gpu': 'R_GPU', 'overlay': 'R_OVERLAY', 'hide_cursor': 'R_CURSOR'}
-        self.assertEqual({as_row[k] for k in advanced}, rare_ids & set(as_row.values()))
+        # (the frame rate display's row is among the everyday ones in the game's menu, with its looks under it)
+        self.assertEqual({as_row[k] for k in advanced} - {'R_OVERLAY'}, rare_ids & set(as_row.values()))
         # aspect: gpu_display.c's starting value, gpu_menu.c's list
         self.assertRegex(self.display_c, r'\} cfg = \{[^;]*RENDERER_DEFAULT, "%s"' % re.escape(self.table[('display.ini', 'aspect')]))
         shapes = re.search(r'SHAPES\[\] = \{([^}]*)\}', self.menu_c).group(1)

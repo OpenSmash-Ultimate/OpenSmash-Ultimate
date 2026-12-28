@@ -160,6 +160,7 @@ public sealed partial class ClassicSurface
             case "nav:profile": return (Joined(T("Profile"), Community.SignedIn ? Community.Me?.Username ?? "" : T("Sign in")), tab, _view is "profile" or "replay");
             case "brand": return ("OpenSmash", button, null);
             case "log" or "setup_log": return (T("Log"), button, null);
+            case "modsort": return (T(ModSortWords), button, null);
             case "modfind": return (Joined(T("Search"), _modFind), AutomationControlType.Edit, null);
             case "modfind:clear": return (T("Clear"), button, null);
             case "act:open": return (T("Open folder"), button, null);

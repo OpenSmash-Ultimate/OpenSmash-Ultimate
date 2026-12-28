@@ -127,6 +127,10 @@ None of these is in the repository. Their own licenses apply when you obtain, li
 
 `ssbu-recomp/scripts/fetch_media.py` downloads `ssbu-ffmpeg-8.1.3-lgpl-win64.zip` from ssbu-recomp's `ffmpeg-8.1.3-lgpl` release: the five FFmpeg 8.1.3 DLLs that `ssbu-recomp/runtime/mf_ffmpeg.c` loads when Windows' Media Foundation can't play the game's movies, with FFmpeg's headers and `COPYING.LGPLv2.1`. FFmpeg is licensed under the GNU Lesser General Public License, version 2.1 or later (LGPL-2.1-or-later); this build has no GPL or non-free parts. It was built from FFmpeg's release source with [`ssbu-recomp/scripts/ffmpeg/build_ffmpeg_win.sh`](ssbu-recomp/scripts/ffmpeg/build_ffmpeg_win.sh). It includes an H.264 decoder, and H.264 is covered by patents in some countries.
 
+### stb_truetype
+
+`third_party/stb/stb_truetype.h` (version 1.28, by Sean Barrett / RAD Game Tools) draws the settings menu's letters from fonts in the player's own game and firmware files. It is dual-licensed: public domain (Unlicense) or MIT, at your choice.
+
 ### LLVM 9
 
 `ssbu-recomp/scripts/install.py` downloads `llvm-9.0.0-win64-portable.zip` from ssbu-recomp's `llvm-9.0.0-portable` release, pinned by SHA-256: the files of LLVM's official, signed `LLVM-9.0.0-win64.exe`, unchanged, repacked as a zip. LLVM 9 is licensed under the Apache License 2.0 with LLVM Exceptions, with the legacy University of Illinois/NCSA license for its older code.

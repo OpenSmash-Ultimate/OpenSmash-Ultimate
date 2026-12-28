@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
         Surface.ShadersPending=()=>_project?.IsBuilt==true&&(ShadersByHand||Shaders() is {Now:ShaderGate.Phase.Failed});
         Surface.ShadersAtWork=()=>_shaderCancel!=null;
         Surface.RendererChanged+=ShadersOfAnotherRenderer;
+        if(enableBackgroundActions)Surface.UltrawideMenuRequested+=choice=>_=UltrawideMenu(choice);   // (MainWindow.UltrawideMenu.cs)
         if(enableBackgroundActions)WatchShaders();   // (MainWindow.ShaderGate.cs)
         if(enableBackgroundActions)Surface.ActionRequested+=async id=>await Action(id);
         Surface.DragRequested+=e=>

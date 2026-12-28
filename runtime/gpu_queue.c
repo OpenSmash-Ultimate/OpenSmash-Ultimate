@@ -20,6 +20,9 @@
 
 #include "gpu.h"
 #include "input_seq.h"
+#ifndef __APPLE__
+#include "gpu_backend.h"   /* (motion replay: gfx_replay_end) */
+#endif
 
 #define JOBS 4096        /* submissions queued at most (the submitter waits beyond) */
 #define INLINE 16        /* GPFIFO entries kept in the job itself; more are allocated */
@@ -144,6 +147,46 @@ int gpu_rb_written_at(u64 i, u64 *lo, u64 *hi) {
     return 1;
 }
 
+/* ---- motion replay's pictures (2026-12-22; ipc_vi.c, gpu_vk.c) ---------------------------------------------------------
+ * With display.ini's motion_replay each picture the game queues is registered here (gpu_replay_frame): once its
+ * submissions have all run, the GPU thread has the renderer end it - its work submitted as a frame of its own, with its
+ * pictures between ready to run (gfx_replay_end) - before it runs anything of the next. The vsync thread shows a picture
+ * only once that is done (gpu_replay_ended). */
+#define RMARKS 32
+static struct { u64 mark, guest; int n; } rmark[RMARKS];
+static u64 rm_in, rm_out;   /* (under the lock) */
+void gpu_replay_frame(u64 mark, u64 guest, int n) {   /* (ipc_vi.c QUEUE_BUFFER, the game's thread) */
+    if (enabled != 1) return;
+    AcquireSRWLockExclusive(&lock);
+    if (rm_in - rm_out < RMARKS) { u64 i = rm_in++ % RMARKS; rmark[i].mark = mark; rmark[i].guest = guest; rmark[i].n = n; }
+    WakeConditionVariable(&work);
+    ReleaseSRWLockExclusive(&lock);
+}
+static int rmark_due(void) { return rm_out < rm_in && (i64)(rmark[rm_out % RMARKS].mark - done) <= 0; }   /* (the lock held) */
+/* (the vsync thread) the picture with `mark`: its submissions have all run and, if it was registered, the renderer has ended it */
+int gpu_replay_ended(u64 mark) {
+    if (enabled != 1) return 1;
+    AcquireSRWLockShared(&lock);
+    int r = (i64)(done - mark) >= 0 && !(rm_out < rm_in && (i64)(rmark[rm_out % RMARKS].mark - mark) <= 0);
+    ReleaseSRWLockShared(&lock);
+    return r;
+}
+static int rp_ended_one(void) {   /* (the GPU thread, the lock held: a registered picture whose submissions have all run, ended) */
+    if (!rmark_due()) return 0;
+    u64 i = rm_out % RMARKS, mark = rmark[i].mark, guest = rmark[i].guest;
+    int n = rmark[i].n;
+    ReleaseSRWLockExclusive(&lock);
+#ifndef __APPLE__
+    gfx_replay_end(mark, guest, n);
+#else
+    (void)mark; (void)guest; (void)n;
+#endif
+    AcquireSRWLockExclusive(&lock);
+    rm_out++;   /* (after: gpu_replay_ended says ended only once it is) */
+    WakeAllConditionVariable(&progress);
+    return 1;
+}
+
 static DWORD WINAPI gpu_thread(LPVOID unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"gpu");
@@ -151,7 +194,11 @@ static DWORD WINAPI gpu_thread(LPVOID unused) {
     rbw_mine = 1;
     for (;;) {
         AcquireSRWLockExclusive(&lock);
-        while (done == queued) SleepConditionVariableSRW(&work, &lock, INFINITE, 0);
+        for (;;) {   /* (motion replay: a picture whose submissions have all run is ended first) */
+            if (rp_ended_one()) continue;
+            if (done != queued) break;
+            SleepConditionVariableSRW(&work, &lock, INFINITE, 0);
+        }
         Job *j = &jobs[done % JOBS];
         u64 number = done;
         ReleaseSRWLockExclusive(&lock);

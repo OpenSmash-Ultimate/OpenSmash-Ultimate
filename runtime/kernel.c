@@ -708,6 +708,8 @@ int kernel_rb_switch(void) {
     /* (Linux too: the launcher/Online setting and --online's rollback-by-default need the savestates and
      * the write watch, as run-ahead does) */
     if (kernel_rb_wanted || kernel_rb_online) return 1;
+    v = getenv("SSBU_FRAME_PREVIEW");   /* (frame preview: run-ahead's savestates) */
+    if (v && *v == '1') return 1;
     v = getenv("SSBU_RUNAHEAD");   /* (run-ahead needs the savestates) */
     return v && atoi(v) > 0;
 #else
@@ -2530,6 +2532,7 @@ volatile int rb_clock_fixed;
 /* The refreshes the game sees in a 60 Hz frame (display.ini's frame_rate / 60: 1, 2 or 4), as ipc_vi.c's vsync thread
  * paces them now. At 120/240 the main loop - and rollback's safe point with it - runs 2 or 4 times a logic frame. */
 volatile LONG rt_refresh_mult = 1;
+volatile LONG rt_refresh_hz = 60;   /* (the refreshes a second themselves: 144 is 2.4 a 60 Hz frame, rt_refresh_mult 3) */
 volatile u64 rb_vtick;
 static __declspec(thread) u64 tick_gen, tick_reads;
 static u64 real_ticks(void) { return rt_clock_ns() * 12 / 625; }   /* (19.2 MHz) */
@@ -2604,7 +2607,7 @@ static int clock_stall_now(void) {
     }
     return clock_stall_ms;
 }
-static LONG64 rb_stall_cap(void) { LONG m = rt_refresh_mult; return (LONG64)(320000 / (m > 1 ? (u64)m : 1)) * 7 / 8; }   /* (SYNC: 7/8 of a pass) */
+static LONG64 rb_stall_cap(void) { LONG hz = rt_refresh_hz; return (LONG64)(19200000 / (hz > 60 ? hz : 60)) * 7 / 8; }   /* (SYNC: 7/8 of a pass) */
 static void rb_stall_max(volatile LONG64 *at, LONG64 lead) {
     LONG64 was;
     while ((was = *at) < lead && InterlockedCompareExchange64(at, lead, was) != was) {}
@@ -2659,6 +2662,11 @@ int kernel_rb_gpu_clock(u64 *fixed_ns, i64 *off) {
     return 0;
 }
 /* At the safe point, on the main thread, with every other thread at a wait; gpu_now is rt_now_ns(). */
+/* (SSBU_RB_HIGH_FPS, hle_rb_core.c) the logic frame at this safe point, -1 otherwise: the fight clock then steps a whole
+ * frame's 320000 ticks when the logic frame moves on, not 320000 / frame_rate's passes a pass, so the game's logic reads
+ * the same clock at 120 or 240 as at 60 (a pass's share would leave it mid-frame, where the logic pass falls differently) */
+volatile LONG64 rb_clock_logic = -1;
+static LONG64 rb_clock_logic_last = -1;
 void rb_clock_frame(int fight, u64 gpu_now) {
     LONG64 lead = InterlockedExchange64(&rb_stall_lead, 0);   /* (SSBU_RB_CLOCK_STALL: what a stall handed out, kept from now on) */
     if (lead > 0) {
@@ -2696,7 +2704,12 @@ void rb_clock_frame(int fight, u64 gpu_now) {
         rb_gpu_base = gpu_now + (u64)rb_gpu_off; rb_vtick_base = rb_vtick;
         rb_stall_add = 0;
         rb_clock_fixed = 1;
-    } else if (fight) rb_vtick += 320000 / (rt_refresh_mult > 1 ? (u64)rt_refresh_mult : 1);   /* (a pass of the main loop: frame_rate's) */
+        rb_clock_logic_last = rb_clock_logic;
+    } else if (fight && rb_clock_logic >= 0) {   /* (a load set the clock back with its state: a logic frame back is not stepped) */
+        LONG64 k = rb_clock_logic;
+        if (rb_clock_logic_last >= 0 && k > rb_clock_logic_last) rb_vtick += 320000 * (u64)(k - rb_clock_logic_last);
+        rb_clock_logic_last = k;
+    } else if (fight) rb_vtick += 19200000 / (rt_refresh_hz > 60 ? (u64)rt_refresh_hz : 60);   /* (a pass of the main loop: frame_rate's) */
     else if (rb_clock_fixed) {
         rb_clock_fixed = 0;
         rb_vtick += rb_stall_add; rb_stall_add = 0;   /* (the real clock goes on from where the stalls left it) */

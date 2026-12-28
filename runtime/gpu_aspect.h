@@ -32,6 +32,11 @@ typedef struct AspectDecision {
     int clip_l, clip_r;
     int shift;           /* 1: the viewport's x moved by shift * its width / 2, the scissor the whole target (a bubble) */
     float shift_by;
+    /* 1: the draw again, after it: params.fix[0] times extra_k, the viewport's x moved by extra_t * its width / 2, the
+     * scissor's x range [extra_l, extra_r) host pixels (a menu tile's outer part drawn out to the picture's edge) */
+    int extra;
+    float extra_k, extra_t;
+    int extra_l, extra_r;
 } AspectDecision;
 
 void aspect_draw(const AspectDraw *d, AspectDecision *o);

@@ -26,6 +26,7 @@ namespace OpenSmash.Core
         /// <summary>the game's other parts: kept, with Values' rules</summary>
         public static readonly string[] Open =
         {
+            "mouse", "cursor", "select", "controls", "replay", "leave", "menu-wide", "motion src", "motion hunt", "motion trace", "skeleton hunt",
             "rb", "gfx", "vulkan", "input", "display", "draw", "mods", "registry", "fight", "warm", "boot", "audio", "status", "news", "fs", "skyline", "kernel",
             "hitch", "settings", "zstd", "nvdec", "seq", "seq2", "fighter", "watchdog", "profile", "movie", "mem", "config", "stats", "nvdrv", "mastery", "gpu",
             "aspect", "mod", "menu", "rb-io", "gputime", "pl", "ipc", "frame rate", "bench", "ro", "gpu times", "framing", "find", "css", "album", "vic", "test",

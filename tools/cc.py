@@ -392,13 +392,46 @@ def manifest_res(path):
     return path
 
 
-def link(objs, exe, options=()):
+def _keep_program(exe):
+    """The program there now, out of the way of a link: a linker that fails removes it, and the launcher, which finds no
+    program, takes the folder for one that was never set up (2026-12-25). -> what puts it back when the link failed."""
+    kept = exe + ".before"
+    try:
+        if os.path.exists(exe):
+            os.replace(exe, kept)
+    except OSError:   # (held by another program: the link goes on over it, as before)
+        return lambda ok: None
+
+    def done(ok):
+        try:
+            if ok:
+                if os.path.exists(kept):
+                    os.remove(kept)
+            elif os.path.exists(kept):   # (with its own date: older than what it should have been built from, so the next build links again)
+                os.replace(kept, exe)
+                print("the program built before is kept: it can still be started", flush=True)
+        except OSError:
+            pass
+    return done
+
+
+def link(objs, exe, options=(), keep=False):
     """Link objects into an executable; `options` go to the linker. The codec libraries built
-    from third_party/ are made first if they are missing or stale (a few seconds)."""
+    from third_party/ are made first if they are missing or stale (a few seconds). keep: a program there already
+    stays when the link fails."""
     if BUILT_CODECS:
         codec_libs.build(BUILT_CODECS, log=lambda m: print(m, flush=True), target=ISA)
     rsp = exe + ".rsp"
     res = manifest_res(exe[:-4] + ".res")
+    if keep:
+        done = _keep_program(exe)
+        try:
+            link(objs, exe, options)
+        except BaseException:
+            done(False)
+            raise
+        done(True)
+        return exe
     for inputs in ([*objs, res], objs):   # (a linker that takes no .res still links: without the manifest)
         write_response_file(rsp, inputs)
         r = _run_link(lambda map_options: link_command(rsp, exe, ["/HIGHENTROPYVA:NO", "/MANIFEST:NO", "/OPT:REF", "/OPT:NOICF",

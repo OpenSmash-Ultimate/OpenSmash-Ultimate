@@ -32,6 +32,10 @@
 #include "gpu_news.h"
 #include "audio.h"
 #include "gpu_overlay.h"
+#include "select_screens.h"
+static const char *const ONLINE_STAGES[SEL_ONLINE_MODES] = {"tournament legal", "all stages", "your own list"};
+#include "tag_controls.h"
+int net_match_now(void); /* (host.c) */
 #include "gpu_renderer.h"
 #include "language.h"
 #include "ui_locale.h"
@@ -40,6 +44,7 @@
 #include "net.h"
 #include "pad.h"
 #include "padusb.h"
+#include "game_audio.h"
 #include "settings.h"
 #include "sim_version.h"
 
@@ -208,7 +213,7 @@ static void private_play_notices(void)
 int menu_visible(void)
 {
     private_play_notices();
-    return open_ || news_open_ || wait_on || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
+    return open_ || news_open_ || wait_on || sel_any_up() || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
 
 /* ---- keys from the window's thread ---------------------------------------------------- */
 static volatile LONG q[64], q_head, q_tail;
@@ -271,9 +276,11 @@ enum
     P_PADS,
     P_ONLINE,
     P_GAME,
+    P_AUDIO,
     P_LOBBY,
     P_MODS,
     P_EXP,
+    P_THEME,
     P_REMAP,
     P_KEYS,
     P_STICKS,
@@ -283,16 +290,19 @@ enum
     P_ASSIGN,
     P_CTRLS,
     P_PICKS, /* the game's page of switches (menu_picks_run): no tab, L / R and the page keys do nothing there */
+    P_CSS, /* (the character select's arrangement: from its own button, and from the Theme page) */
+    P_NONAME, /* (the controls of a player without a name: gpu_menu_tags.h; from the Controllers page) */
+    P_HUD, /* (the frame rate display's looks, over the game: from the Display page) */
     PAGES = P_REMAP
 }; /* (the pad's buttons, the keyboard's keys, the pad's sticks: no key of their own) */
 #define SUB_PAGE(p) ((p) == P_REMAP || (p) == P_KEYS || (p) == P_STICKS || (p) == P_RUMBLE || (p) == P_INPUTS || (p) == P_CUSTOM || (p) == P_ASSIGN || (p) == P_CTRLS) /* (a page of the Controllers page's) */
 /* Where B / Backspace and the Back rows go from a page of the Controllers page's: Buttons, Sticks and Rumble are inside Customize controller. */
 #define PARENT_PAGE(p) ((p) == P_REMAP || (p) == P_STICKS || (p) == P_RUMBLE || (p) == P_INPUTS ? P_CUSTOM : (p) == P_CUSTOM ? P_CTRLS : P_PADS)
-static const char *const PAGE_NAMES[PAGES] = {"Display", "Controllers", "Online", "Game", "Lobby", "Mods", "Experimental"};
+static const char *const PAGE_NAMES[PAGES] = {"Display", "Controllers", "Online", "Game", "Audio", "Lobby", "Mods", "Experimental", "Theme"};
 enum { K_INFO, K_CHOICE, K_ACTION, K_TEXT };
 enum { W_NONE, W_NOW, W_RESTART };
 enum {
-    R_NONE, R_WINDOW, R_PACING, R_LATENCY, R_CURSOR, R_OVERLAY, R_SIZE, R_SCALE, R_ASPECT, R_VIEW, R_TIMER, R_GPU,
+    R_NONE, R_WINDOW, R_PACING, R_LATENCY, R_CURSOR, R_MOUSE_CURSOR, R_MOUSE_LOCK, R_OVERLAY, R_SIZE, R_SCALE, R_ASPECT, R_VIEW, R_TIMER, R_GPU,
     R_PAD_LAYOUT, R_PAD_DEADZONE, R_PAD_RUMBLE, R_PAD_TRIGGER, R_PAD_DPAD, R_PAD_STICKTAUNT, R_PAD_REMAP, R_PAD_TEST, R_PAD_RESET,
     R_PAD_STICKS, R_PAD_RECAL, R_PAD_CAL, R_STICKS_BACK, R_PAD_RUMBLEPAGE, R_PAD_INPUTS, R_RUMBLE_BACK, R_INPUTS_BACK, R_CUSTOM_BACK,
     R_RUMBLE, R_GC_SWITCH, R_KEYBOARD, R_BACKGROUND, R_PADS_FILE,
@@ -300,7 +310,8 @@ enum {
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
     R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
     R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
-    R_FRAMERATE, R_MOTION, R_KB_MOVE,
+    R_FRAMERATE, R_KB_MOVE, R_MOTION, R_MOTION_LEAD, R_MOTION_FIGHTERS, R_MOTION_REPLAY, R_FRAME_PREVIEW, R_ONLINE_HIGH_FPS, R_ONLINE_HOLD_RATE, R_ONLINE_OMEGA_FD, R_ONLINE_ONLY_TWO, R_ONLINE_STAGES, R_ONLINE_LEAVE, R_LOOK, R_LOOK_COLOR, R_LOOK_BACK, R_LOOK_OPACITY, R_MENU_BG, R_MENU_TEXT,
+    R_SND_MUSIC, R_SND_EFFECTS, R_SND_VOICES, R_SND_EQ,
     R_PADSEL_FIRST = 300, /* + the controller's place (PAD_SLOTS at most): opens its settings */
     R_REMAP_FIRST = 100,  /* + console button */
     R_MOD_FIRST = 200,    /* + the mod's place in mods.json (MENU_MODS at most) */
@@ -308,11 +319,18 @@ enum {
     R_OSK = 500,          /* the game's own text box (menu_osk_run) */
     /* (after the ranges above) */
     R_ASSIGN, R_ASSIGN_BACK, R_ASSIGN_WAIT, R_REMAP_RESET, R_STICKS_RESET, R_RUMBLE_RESET, R_CTRLS, R_CTRLS_BACK,
+    R_NONAME, R_NONAME_BOX,
+    R_CSS_OPEN = 700, R_SSS_OPEN, R_CSS_MODE, R_CSS_REACH, R_CSS_ROW, R_CSS_GAP, R_CSS_BLACK, R_CSS_SHARP, R_CSS_ONLINE, R_CSS_PART, R_CSS_HUE, R_CSS_WHO, R_CSS_W, R_CSS_H, R_CSS_PLACE, R_CSS_RENDER, R_CSS_CLOSER, R_CSS_PROFS, R_CSS_RESET, R_CSS_SAVE, R_CSS_CANCEL,
+    R_PROF_FIRST = 730, R_PROF_KEEP = R_PROF_FIRST + 24, R_PROF_NEW, R_PROF_NAME, R_PROF_DELETE, R_PROF_BACK,
+    R_HUD_OPEN, R_HUD_SHOW, R_HUD_MODE, R_HUD_NAMES, R_HUD_NET, R_HUD_MS, R_HUD_RANGE, R_HUD_GRAPH, R_HUD_HELP, R_HUD_BACK, R_HUD_WHERE, R_HUD_SIZE, R_HUD_GW, R_HUD_GH, R_HUD_RESET, R_HUD_DONE, R_NEWS_TAB,
     R_PICK_PLAY, R_PICK_CYCLE, /* (menu_picks_run's page) */
     R_ROOM_FIRST = 600,   /* + the room's place on the page of rooms shown (ROOM_PAGE at most); the plain ids before R_REMAP_FIRST (100) stay under it */
-    R_PICK_FIRST = 700    /* + the switch's place on menu_picks_run's page (MENU_PICKS at most) */
+    R_PICK_FIRST = 800    /* + the switch's place on menu_picks_run's page (MENU_PICKS at most) */
 };
-_Static_assert(R_KB_MOVE < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
+_Static_assert(R_SND_EQ < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
+#ifdef _WIN32
+static void leave_online(const char *from); /* (below, with the pads: the Online page's row and - held) */
+#endif
 #define IS_KEY(id) ((id) >= R_KEY_FIRST && (id) < R_KEY_FIRST + PAD_KEYS)
 #define IS_REMAP(id) ((id) >= R_REMAP_FIRST && (id) < R_REMAP_FIRST + 16)
 
@@ -335,6 +353,7 @@ static int show_advanced;
 #define R_HEADER (-8) /* a slim row naming a section of the page (a line beside its name); not a row to choose */
 #define R_SPACER (-7) /* an empty row between the rows that can be chosen and those that cannot (a line across it) */
 
+static const char *const EQ_NAMES[3] = {"More Bass", "Normal", "More Treble"};
 static Row *add(int id, int kind, int when, const char *label, const char *help)
 {
     Row *r = &rows[nrows < MENU_ROWS - 1 ? nrows++ : MENU_ROWS - 1];
@@ -348,12 +367,23 @@ static Row *add(int id, int kind, int when, const char *label, const char *help)
 }
 
 /* ---- state ---------------------------------------------------------------------------- */
-static int page, sel[P_PICKS + 1], top[P_PICKS + 1];
+static int page, sel[P_HUD + 1], top[P_HUD + 1];
+static int css_bar;                 /* (gpu_menu_css.h: the colour bar held) */
+static int css_docked(void) { return page == P_CSS && sel_css_up(); }   /* (over the screen it is about, its preview) */
 static int pad_slot = -1;           /* the pad the Controllers page sets up */
 static int confirm;                 /* a row asking yes or no */
 static int foot, foot_page;         /* the cursor on Restart game (1) or Quit game (2), under foot_page's rows */
 static int editing, grid_r, grid_c; /* a text row being typed */
 static char edit_buf[1024];
+static int edit_all;                /* (a number being typed: it is highlighted, the next digit takes its place) */
+static int snd_drag;                /* (the Audio page: the row whose bar is held) */
+/* The rows whose value is a number that can be typed: a click on it, or A / Enter, highlights it in its row. */
+static int typed(int id) { return id == R_FRAMERATE || id == R_VOLUME || (id >= R_SND_MUSIC && id <= R_SND_VOICES); }
+static int slider(int id) { return id == R_VOLUME || (id >= R_SND_MUSIC && id <= R_SND_VOICES); }
+static int typed_least(int id) { return id == R_FRAMERATE ? 60 : 0; }
+static int typed_most(int id) { return id == R_FRAMERATE ? 360 : 100; }
+static int typed_get(int id);
+static void typed_set(int id, int v);
 static int capture_button = -1; /* the console button a new control is wanted for */
 static u32 capture_held;
 static ULONGLONG capture_until;
@@ -535,15 +565,25 @@ static void open_menu(void)
     capture_button = capture_key = -1;
     if (SUB_PAGE(page))
         page = P_PADS;
+    if (page == P_CSS)
+        page = P_THEME;
+    if (page == P_HUD)
+        page = P_DISPLAY;
+    if (page == P_NONAME)
+        page = P_PADS;
     open_ = 1;
     fprintf(stderr, "[menu] open\n");
 }
 
 static void cal_close(void);
+static void css_drop(void); /* (gpu_menu_css.h) */
 static void close_menu(void)
 {
     if (!open_)
         return;
+    if (page == P_NONAME)
+        tagc_close();
+    css_drop();
     if (osk_state == 2)
         InterlockedExchange(&osk_state, 4); /* (the game's text box closed with the menu: cancelled) */
     if (picks_state == 2)
@@ -652,6 +692,95 @@ static const char *language_name(const char *code) /* (SettingDefaults.LanguageL
         if (!strcmp(code, LANGUAGE_CODES[k]))
             return NAMES[k];
     return code;
+}
+
+/* Settings > Theme (display.ini menu_look, menu_color, menu_backdrop, menu_opacity): the colours as they are now. */
+enum { LOOK_LIGHT, LOOK_DARK, LOOK_COLOR, LOOK_CLASSIC, LOOKS };
+enum { BACK_SMASH4, BACK_FIGHTERS, BACK_PLAIN, BACKS };
+typedef unsigned char Rgb[3];
+static struct
+{
+    int loaded, look, color, back, opacity, low_bar;
+    unsigned ink, ink_soft, edge, line, face, face_side, face_over, sea, sea_line, sea_ink, sky, rule;
+    Rgb air, info, band_dark, band_lit, band_peak, top, floor_;
+} look;
+static const char *const LOOK_NAMES[LOOKS] = {"light", "dark", "color", "classic"};
+static const char *const BACK_NAMES[BACKS] = {"smash4", "fighters", "plain"};
+static const struct { const char *name; float turn; } COLORS[] = {{"blue", 0}, {"purple", 79}, {"pink", 135}, {"red", 164}, {"orange", 197}, {"gold", 214}, {"green", 306}};
+enum { NCOLORS = sizeof COLORS / sizeof *COLORS };
+
+/* a colour of the blue set with its hue turned by so many degrees (its lightness and strength kept) */
+static void hue_turn(const Rgb in, float turn, Rgb out)
+{
+    float c[3] = {in[0] / 255.0f, in[1] / 255.0f, in[2] / 255.0f}, hi = fmaxf(c[0], fmaxf(c[1], c[2])), lo = fminf(c[0], fminf(c[1], c[2])), d = hi - lo, h = 0;
+    if (d > 1e-4f)
+        h = hi == c[0] ? (c[1] - c[2]) / d : hi == c[1] ? 2 + (c[2] - c[0]) / d : 4 + (c[0] - c[1]) / d;
+    h = fmodf(h + turn / 60 + 12, 6);
+    for (int i = 0; i < 3; i++)
+    {
+        float k = fmodf((i == 0 ? 5.0f : i == 1 ? 3.0f : 1.0f) + h, 6), m = fminf(k, 4 - k);
+        m = m < 0 ? 0 : m > 1 ? 1 : m;
+        out[i] = (unsigned char)((hi - d * m) * 255 + 0.5f);
+    }
+}
+static unsigned turned(int r, int g, int b, float turn)
+{
+    const Rgb in = {(unsigned char)r, (unsigned char)g, (unsigned char)b};
+    Rgb o;
+    hue_turn(in, turn, o);
+    return OVL_RGBA(o[0], o[1], o[2], 255);
+}
+static int name_at(const char *const *names, int n, const char *v, int otherwise)
+{
+    for (int i = 0; i < n; i++)
+        if (!_stricmp(names[i], v)) return i;
+    return otherwise;
+}
+static void look_load(void)
+{
+    if (look.loaded) return;
+    look.loaded = 1;
+    char v[24] = "";
+    look.opacity = 95;
+    look.look = LOOK_CLASSIC;
+    look.low_bar = 1;
+    if (settings_ini_get(display_ini_path(), NULL, "menu_look", v, sizeof v)) look.look = name_at(LOOK_NAMES, LOOKS, v, LOOK_CLASSIC);
+    if (settings_ini_get(display_ini_path(), NULL, "menu_backdrop", v, sizeof v)) look.back = name_at(BACK_NAMES, BACKS, v, BACK_SMASH4);
+    if (settings_ini_get(display_ini_path(), NULL, "menu_color", v, sizeof v))
+        for (int i = 0; i < NCOLORS; i++)
+            if (!_stricmp(COLORS[i].name, v)) look.color = i;
+    if (settings_ini_get(display_ini_path(), NULL, "menu_opacity", v, sizeof v) && *v) look.opacity = atoi(v) < 0 ? 0 : atoi(v) > 100 ? 100 : atoi(v);
+    if (settings_ini_get(display_ini_path(), NULL, "main_menu_text", v, sizeof v)) look.low_bar = _stricmp(v, "game") != 0;
+}
+int menu_bg_speed(void);   /* (hle_menu_bg.c) */
+void menu_bg_speed_set(int percent);
+int menu_text_bar_low(void) { look_load(); return look.low_bar; }   /* (host.c: the main menu's line of help) */
+static void look_set(void)
+{
+    look_load();
+    float t = COLORS[look.color].turn;
+#define RGB_(dst, r_, g_, b_, turn_) do { const Rgb in_ = {r_, g_, b_}; hue_turn(in_, turn_, dst); } while (0)
+    look.sea = turned(0, 140, 176, t); look.sea_line = turned(0, 128, 162, t); look.sky = turned(17, 190, 236, t);
+    RGB_(look.band_dark, 17, 107, 133, t); RGB_(look.band_lit, 30, 170, 214, t); RGB_(look.band_peak, 48, 208, 255, t);
+    if (look.look == LOOK_DARK)
+    {
+        look.ink = OVL_RGBA(230, 235, 239, 255); look.ink_soft = OVL_RGBA(150, 163, 173, 255);
+        look.edge = OVL_RGBA(98, 114, 126, 255); look.line = OVL_RGBA(98, 114, 126, 255); look.rule = OVL_RGBA(84, 96, 106, 255);
+        look.face = OVL_RGBA(50, 59, 67, 255); look.face_side = OVL_RGBA(39, 47, 54, 255); look.face_over = OVL_RGBA(66, 78, 88, 255);
+        look.sea_ink = turned(96, 206, 236, t);
+        RGB_(look.air, 27, 31, 36, 0); RGB_(look.info, 36, 42, 48, 0); RGB_(look.top, 14, 58, 74, t); RGB_(look.floor_, 10, 72, 92, t);
+        return;
+    }
+    look.ink = OVL_RGBA(31, 42, 47, 255); look.ink_soft = OVL_RGBA(86, 103, 112, 255);
+    look.edge = look.ink; look.line = OVL_RGBA(0, 0, 0, 255); look.rule = OVL_RGBA(150, 162, 170, 255);
+    look.face = turned(197, 213, 221, t); look.face_side = turned(178, 201, 214, t); look.face_over = turned(217, 231, 238, t);
+    look.sea_ink = turned(0, 78, 105, t);
+    RGB_(look.air, 219, 219, 219, 0); RGB_(look.info, 206, 208, 210, 0); RGB_(look.top, 150, 214, 230, t); RGB_(look.floor_, 78, 186, 216, t);
+    if (look.look == LOOK_COLOR)
+    { /* (the whole screen in the colour) */
+        RGB_(look.air, 112, 190, 212, t); RGB_(look.info, 138, 204, 222, t); RGB_(look.top, 58, 158, 190, t); RGB_(look.floor_, 30, 132, 168, t);
+        look.ink_soft = turned(24, 72, 88, t); look.rule = turned(60, 140, 164, t);
+    }
 }
 
 static void note_env(Row *r, const char *var)
@@ -1159,6 +1288,24 @@ static void set_pad_notes(const PadInfo *pad)
             snprintf(rows[i].note, sizeof rows[i].note, "[%.40s]", section);
 }
 
+static void css_rows(void); /* (gpu_menu_css.h) */
+static int css_change(int id, int dir);
+static int css_prof;                /* (its page of profiles is up: gpu_menu_css.h) */
+static void prof_action(int id);
+static void prof_ask_yes(int id);
+static void prof_close(void);
+static void prof_named(const char *name);
+static void prof_wheel(int dir);
+static int css_docked(void);
+static void boxes_draw(float w, float h, float s);
+static void hud_rows(void); /* (gpu_menu_hud.h) */
+static void hud_change(int id, int dir);
+static int hud_hover(void);
+static int hud_mouse(int v);
+static void hud_edit_draw(float w, float h, float s);
+static int news_tab_mode(void);
+static void news_tab_set(int m);
+static void css_open(void);
 static void build(void)
 {
     if (!ui_locale_initialized) ui_locale_load(display_ini_path());
@@ -1203,16 +1350,46 @@ static void build(void)
         note_env(r, "SSBU_PACING");
 #ifdef _WIN32   /* (the others draw 60 whatever is chosen: gpu_display.c display_refresh_mult) */
         r = add(R_FRAMERATE, K_CHOICE, W_NOW, "Frame rate",
-                "How many frames a second the game draws during offline fights: 60, 120 or 240. Its logic stays at 60, so it plays at "
-                "its normal speed (240 keeps Steve's NIL timing as at 60). Menus and online matches run at 60. The PC must keep up: a missed frame is a slowdown.");
+                "How many frames a second the game draws, any number from 60 to 360. Left and Right: one at a time (held: faster). Click the number, or press "
+                "A / Enter, to type one. Your monitor's own rate is the smoothest. The game's logic stays at 60. Online it goes to the nearest of 120, 240 and 360 below.");
         snprintf(r->value, sizeof r->value, "%d", display_frame_rate());
         note_env(r, "SSBU_FRAME_RATE");
         r = add(R_MOTION, K_CHOICE, W_NOW, "Motion between frames",
                 "With 120 or 240 frames a second: the pictures between two game frames show the characters and the camera moving "
                 "instead of standing still. The game and its timing are the same. Interpolate: smooth, as delayed as 60 frames a "
-                "second at most. Extrapolate: no delay, may overshoot a little when something turns at once. Off: as the game draws it.");
-        { int mo = display_motion(); snprintf(r->value, sizeof r->value, "%s", mo == 2 ? "extrapolate" : mo == 1 ? "interpolate" : "off"); }
+                "second at most. Extrapolate: no delay, may overshoot a little when something turns at once. Real: at 120, 240 and 360 in offline fights, "
+                "the game itself poses every picture, as at training's slow speeds, and decides on whole frames as always (Frame "
+                "preview and run-ahead rest meanwhile). In online matches, rollback or not, the same poses are drawn from the game's whole frames: "
+                "the match itself is untouched. Elsewhere as Extrapolate. Off: as the game draws it.");
+        { int mo = display_motion(); snprintf(r->value, sizeof r->value, "%s", mo == 3 ? "real" : mo == 2 ? "extrapolate" : mo == 1 ? "interpolate" : "off"); }
         note_env(r, "SSBU_MOTION");
+        r = add(R_MOTION_LEAD, K_CHOICE, W_NOW, "Real: input delay",
+                "With Motion between frames on real. Low: the fighters are drawn ahead along their own movement, no later than Extrapolate. "
+                "Lowest: 12.5 ms sooner than that. Off: the game's own poses untouched, the smoothest, up to 12.5 ms later at 240.");
+        { int le = display_motion_lead(); snprintf(r->value, sizeof r->value, "%s", le == 2 ? "lowest" : le ? "low" : "off"); }
+        note_env(r, "SSBU_MOTION_LEAD");
+        r = add(R_MOTION_FIGHTERS, K_CHOICE, W_NOW, "Characters' motion between frames",
+                "With Motion between frames on: the characters' own animation (their bones) blended too. Off: the camera, the stage "
+                "and the effects move at your frame rate and the characters animate at the game's 60 - less of the processor's work.");
+        snprintf(r->value, sizeof r->value, "%s", display_motion_fighters() ? "on" : "off");
+        note_env(r, "SSBU_MOTION_FIGHTERS");
+#ifdef _WIN32   /* (the Vulkan renderer's: gpu_vk.c) */
+        r = add(R_MOTION_REPLAY, K_CHOICE, W_NOW, "Motion replay",
+                "Vulkan, offline fights, with Motion between frames on and a frame rate above 60: the game prepares 60 pictures a "
+                "second and the pictures between are its last one drawn again on the graphics card with the moving parts blended - "
+                "about a quarter of the processor's work at 240, so busy stages hold the rate. Effects the game itself animates "
+                "between frames (particles) move at 60. The game's logic and timing are the same. Never online.");
+        snprintf(r->value, sizeof r->value, "%s", display_motion_replay() ? "on" : "off");
+        note_env(r, "SSBU_MOTION_REPLAY");
+#endif
+#ifdef _WIN32   /* (rollback netplay is Windows' only: hle_rb_core.c) */
+        r = add(R_ONLINE_HIGH_FPS, K_CHOICE, W_NOW, "High frame rate online",
+                "Online matches at your frame rate instead of 60, with rollback on or off and whatever the other players have set. "
+                "If your PC can't hold the rate for 5 seconds in a fight, it steps down (240 to 120) for the rest of that fight "
+                "(Experimental > Hold frame rate online keeps it). The game's logic stays at 60 for all.");
+        snprintf(r->value, sizeof r->value, "%s", display_online_high_fps() ? "on" : "off");
+        note_env(r, "SSBU_RB_HIGH_FPS");
+#endif
 #endif
         r = add(R_LATENCY, K_CHOICE, W_NOW, "Frames queued ahead", "How many frames the graphics card may work ahead: 1 is the most responsive, 3 the smoothest on a busy PC. "
                 "Vulkan keeps 2 at least (with 1 the processor and the card wait for each other every frame).");
@@ -1234,12 +1411,24 @@ static void build(void)
 #endif
         r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide mouse cursor", "Hides the cursor over the game after 2 seconds without moving it.");
         snprintf(r->value, sizeof r->value, "%s", ds.hide_cursor ? "When idle" : "Never");
+        r = add(R_MOUSE_CURSOR, K_CHOICE, W_NOW, "Mouse on the character select",
+                "The mouse moves player 1's hand on the character select: left click is A, right click B, the "
+                "wheel over a fighter the next skin. The other menus have the mouse too, scroll bars included.");
+        snprintf(r->value, sizeof r->value, "%s", on_off(display_mouse_cursor()));
+        note_env(r, "SSBU_MOUSE_CURSOR");
+        r = add(R_MOUSE_LOCK, K_CHOICE, W_NOW, "Keep the mouse in the window",
+                "In full screen the pointer stays in the game's window while the game has the focus. The Windows key or "
+                "Alt+Tab lets it out; it is kept in again when the game is back in front.");
+        snprintf(r->value, sizeof r->value, "%s", on_off(display_mouse_lock()));
         r = add(R_OVERLAY, K_CHOICE, W_NOW, "Show FPS", "The frame rate and a graph of frame times (F1 shows or hides it while playing; F2 adds details).");
         {   /* (overlay = 0, 1, 2 in display.ini: off, the frame rate, with its details) */
             int level = overlay_on ? (*overlay_on ? (overlay_details && *overlay_details ? 2 : 1) : 0) : ds.overlay;
             snprintf(r->value, sizeof r->value, "%s", ui_text(level == 2 ? "Details" : level ? "FPS" : "Off"));
         }
         note_env(r, "SSBU_OVERLAY");
+#ifndef __APPLE__
+        add(R_HUD_OPEN, K_ACTION, W_NONE, "Looks, place and size", "How it looks: only the number or everything, its graph, its place and its size, changed over the game with the mouse.");
+#endif
 #ifdef __APPLE__
         r = add(R_SIZE, K_CHOICE, W_RESTART, "Window size", "The size of the game's window when it is not full screen, in points (on a Retina display, a point is 2 x 2 pixels).");
         snprintf(r->value, sizeof r->value, "%d x %d", ds.width, ds.height);
@@ -1268,7 +1457,7 @@ static void build(void)
         r = add(R_ASPECT, K_CHOICE, W_NOW, "Aspect ratio",
                 "16:9 (original) is the game as it was made. A wider aspect ratio shows more of the stage at the sides without stretching "
                 "anything, and fights play exactly as they do at 16:9. The damage meters stay in the middle; menus and panels move to the sides. 21:9 and 32:9 match your monitor "
-                "when it is close to that shape, and Auto always matches your monitor. Online matches are played at 16:9. "
+                "when it is close to that shape, and Auto always matches your monitor. Window follows the game window: drag it to any size, wider than 32:9 too (menus stop at 32:9). Online matches are played at 16:9. "
                 "Not on macOS yet.");
         snprintf(r->value, sizeof r->value, "%s", !_stricmp(display_aspect_setting(), "auto") ? "Auto (match monitor)" : display_aspect_setting());
         if (locked && !original) snprintf(r->note, sizeof r->note, "not on macOS yet");
@@ -1345,6 +1534,7 @@ static void build(void)
             snprintf(r->value, sizeof r->value, "%s", ui_text(MOVES[pad_keyboard_movement()]));
         }
         note_env(r, "SSBU_KEYBOARD_MOVEMENT");
+        add(R_NONAME, K_ACTION, W_NOW, "No Name's buttons...", "What each button does for a player who plays without a name, as every newly connected controller does: the game's own button settings. A name's own: the gear beside it on the character select.");
         add(R_KEYS, K_ACTION, W_NONE, "Keyboard keys...", "Which key is each of the game's buttons and stick directions ([keyboard] in controllers.ini; [leverless] for the Leverless controls).");
         r = add(R_BACKGROUND, K_CHOICE, W_NOW, "Controllers in background", "On: controllers work while another window is in front. Off: only while the game's window is.");
         snprintf(r->value, sizeof r->value, "%s", on_off(pad_background()));
@@ -1672,7 +1862,7 @@ static void build(void)
                 "Private rooms and LAN only. On: players connect to each other directly (less lag), and a room on this network is announced. Off: everything goes through the host's game. The official lobbies never use direct connections.");
         snprintf(r->value, sizeof r->value, "%s", on_off(net.direct));
         r = add(R_NET_DELAY, K_CHOICE, W_NOW, "Input delay",
-                "The frames the game's own netcode waits before your inputs count online (Auto: its own choice, from the connection). Fewer frames answer sooner but stutter on a slow connection. Counts from the next match.");
+                "The frames online matches wait before your inputs count (Auto: chosen from the connection). With Rollback netcode: the match's delay when you host it, and asked of the host when you join (a host on Auto plays at it); at most 8. Fewer frames answer sooner but roll back more on a slow connection. Counts from the next match.");
         {
             int d = online_delay_setting(), a = online_delay_last_auto();
             if (d >= 0)
@@ -1707,15 +1897,107 @@ static void build(void)
             else if (!settings_online())
                 snprintf(rows[i].note, sizeof rows[i].note, ui_text("for Play SSBU"));
         }
+        r = add(R_ONLINE_ONLY_TWO, K_CHOICE, W_NOW, "1-on-1 only",
+                "On: your preferred rules are 1-on-1 whenever you go into Quickplay, and stay so. If you still land in a room of 3 or 4 players, the game "
+                "goes back to the character select by itself, and you can search again. The others see a player who left. Battle Arenas and Local Wireless "
+                "rooms are left alone. Rollback plays 1-on-1 alone.");
+        snprintf(r->value, sizeof r->value, "%s", ui_text(display_online_only_two() ? "on" : "off"));
+        r = add(R_ONLINE_STAGES, K_CHOICE, W_NOW, "Quickplay stages",
+                "The stages your game picks from in Quickplay. tournament legal: the eight tournaments play on, hazards off. all stages: as your preferred rules "
+                "say. your own list: made on the stage select, with Arrange stages > Online stages. When the other player's game picks, the stage is theirs. "
+                "Offline you have every stage.");
+        snprintf(r->value, sizeof r->value, "%s", ui_text(ONLINE_STAGES[sel_online_mode()]));
+        r = add(R_ONLINE_OMEGA_FD, K_CHOICE, W_NOW, "Omega stages",
+                "Final Destination: when an online match is on an Omega stage and your game picks it, it is always Final Destination. "
+                "When the other player's game picks, the stage is theirs. Matches on other kinds of stages stay as they are. "
+                "Set Omega form in the game's own online preferences, and Quickplay stages here to all stages, to get Omega matches. Counts from the next match.");
+        snprintf(r->value, sizeof r->value, "%s", ui_text(display_online_omega_fd() ? "Final Destination" : "all"));
         add_protocol_row(); /* (read with any lobby: no launcher's note) */
         if (restart_pending)
             add(R_RESTART, K_ACTION, W_NONE, "Restart now", "Starts the game again, with the changes. A match in progress is lost.");
+#ifdef _WIN32
+        else
+        {
+            /* (2026-12-11) The way out of an Online room the game keeps the player in - a Quickplay opponent who never connects
+             * leaves it at "Get Ready" with the pause menu shut: the game started again, at its title screen (the same as
+             * Restart the game; hle_rb_core.c online_room_now says when) */
+            int online_room_now(void);
+            if (online_room_now())
+                add(R_ONLINE_LEAVE, K_ACTION, W_NONE, "Leave online play",
+                    "Ends the game's connection to the online server, as a dropped connection would: the game shows its own error and "
+                    "goes back to its Online menu (choose Online again to play on). The way out of an online room that won't let you "
+                    "leave - an opponent who never connects keeps Quickplay at Get Ready, the pause menu shut. Holding - (Select) for 2 seconds "
+                    "does the same, and the game's connection error that follows is answered for you. A match in progress is lost.");
+        }
+#endif
         break;
     }
     case P_MODS:
         mods_rows(!same);
         break;
+    case P_AUDIO: /* (the game's own Options > Sound: hle_game_audio.c) */
+        r = add(R_SND_MUSIC, K_CHOICE, W_NOW, "Music", "How loud the music is. The same setting as the game's own Options > Sound, heard at once. Click on the bar, or on the number to type one.");
+        snprintf(r->value, sizeof r->value, "%d", game_audio_get(GAME_AUDIO_MUSIC));
+        r = add(R_SND_EFFECTS, K_CHOICE, W_NOW, "SFX", "How loud the sound effects are. The same setting as the game's own Options > Sound, heard at once. Click on the bar, or on the number to type one.");
+        snprintf(r->value, sizeof r->value, "%d", game_audio_get(GAME_AUDIO_EFFECTS));
+        r = add(R_SND_VOICES, K_CHOICE, W_NOW, "Voices", "How loud the voices are. The same setting as the game's own Options > Sound, heard at once. Click on the bar, or on the number to type one.");
+        snprintf(r->value, sizeof r->value, "%d", game_audio_get(GAME_AUDIO_VOICES));
+        r = add(R_SND_EQ, K_CHOICE, W_NOW, "Equalization", "More of the low sounds, or more of the high ones. The same setting as the game's own Options > Sound.");
+        snprintf(r->value, sizeof r->value, "%s", EQ_NAMES[game_audio_get(GAME_AUDIO_EQ)]);
+        r = add(R_VOLUME, K_CHOICE, W_NOW, "Overall volume", "The game's whole sound, over the four above; 0 is silent.");
+        snprintf(r->value, sizeof r->value, "%d", audio_master_volume());
+        note_env(r, "SSBU_VOLUME");
+        break;
+    case P_THEME: /* (this menu's own looks: each is seen at once) */
+        look_load();
+        r = add(R_LOOK, K_CHOICE, W_NOW, "Style", "How this menu looks. light: as the game's own Options. dark: the same on a dark screen. "
+                                                  "color: the whole screen in the accent color. classic: the menu as it was before.");
+        snprintf(r->value, sizeof r->value, "%s", ui_text(LOOK_NAMES[look.look]));
+        r = add(R_LOOK_COLOR, look.look == LOOK_CLASSIC ? K_INFO : K_CHOICE, W_NOW, "Accent color", "The color of the band at the top, the chosen row and the pictures.");
+        snprintf(r->value, sizeof r->value, "%s", ui_text(COLORS[look.color].name));
+        r = add(R_LOOK_BACK, look.look == LOOK_CLASSIC ? K_INFO : K_CHOICE, W_NOW, "Background",
+                "smash 4: the game's fighters going by, the accent color at the top and the bottom and a pale middle, as on that game's menu. "
+                "fighters: only the fighters. plain: neither.");
+        snprintf(r->value, sizeof r->value, "%s", ui_text(look.back == BACK_SMASH4 ? "smash 4" : BACK_NAMES[look.back]));
+        r = add(R_LOOK_OPACITY, K_CHOICE, W_NOW, "Background opacity",
+                "How much of the game shows through behind this menu. 100%: none of it, only the menu. 0%: only the rows are drawn over the game.");
+        snprintf(r->value, sizeof r->value, "%d%%", look.opacity);
+        r = add(R_MENU_BG, K_CHOICE, W_NOW, "Menu background speed",
+                "How fast the moving art behind the game's menus goes. 100%: the console's own speed, at any frame rate. The menus themselves keep their "
+                "speed, and fights are not touched.");
+        snprintf(r->value, sizeof r->value, "%d%%", menu_bg_speed());
+        r = add(R_MENU_TEXT, K_CHOICE, W_NOW, "Main menu's help text",
+                "The black bar with the help text on the game's main menu. low: a thin bar at the bottom edge, clear of the Spirits and Online buttons. "
+                "original: as the game has it.");
+        snprintf(r->value, sizeof r->value, "%s", ui_text(look.low_bar ? "low" : "original"));
+        add(R_CSS_OPEN, K_ACTION, W_NONE, "Character select's icons", "Their size, order, colors and how far across a wide screen they go. On the character select itself its Arrange icons button opens this over the screen, to see each change there.");
+        add(R_SSS_OPEN, K_ACTION, W_NONE, "Stage select's icons", "Their size, order, colors and how far across a wide screen they go. On the stage select itself its Arrange stages button opens this beside them, to see each change there.");
+        break;
+    case P_CSS:
+        css_rows();
+        break;
+    case P_HUD:
+        hud_rows();
+        break;
+    case P_NONAME: /* (drawn and gone round by gpu_menu_tags.h) */
+        r = add(R_NONAME_BOX, K_INFO, W_NONE, "No Name's buttons", "");
+        break;
     case P_EXP: /* (features still being tried: each is saved, and takes effect at the next start; docs/adr/0001) */
+#ifdef _WIN32   /* (frame preview runs on run-ahead's savestates: Windows' only, hle_rb_core.c) */
+        {   int kernel_rb_switch(void);   /* (frame preview's savestates are set up when the game starts: from none, a restart) */
+            r = add(R_FRAME_PREVIEW, K_CHOICE, kernel_rb_switch() || display_frame_preview() ? W_NOW : W_RESTART, "Frame preview",
+                    "Offline fights, with the game started offline: the pictures between game frames drawn by the game itself, run "
+                    "ahead on a copy and thrown away - every pose the game's own, its timing untouched. Much more of the processor's "
+                    "work. Never in online matches.");
+            snprintf(r->value, sizeof r->value, "%s", display_frame_preview() ? "on" : "off");
+            note_env(r, "SSBU_FRAME_PREVIEW");
+        }
+        r = add(R_ONLINE_HOLD_RATE, K_CHOICE, W_NOW, "Hold frame rate online",
+                "Only turn this on if your computer is strong enough for it. With High frame rate online, a fight that can't "
+                "hold your frame rate for 5 seconds normally steps down (240 to 120); on, it never does: your frame rate setting is "
+                "kept even when your PC can't keep up with it.");
+        snprintf(r->value, sizeof r->value, "%s", display_online_hold_rate() ? "on" : "off");
+#endif
         r = add(R_UW_ONLINE, display_shape_locked() ? K_INFO : K_CHOICE, W_RESTART, "Ultrawide online",
                 "Experimental. Keeps your aspect ratio in online matches instead of 16:9. A mistake in this feature changes "
                 "the fight for you and your opponent, and can make the match go out of sync. Takes effect when the game starts again.");
@@ -1754,9 +2036,10 @@ static void build(void)
             snprintf(lang, sizeof lang, "auto");
         snprintf(r->value, sizeof r->value, "%s", _stricmp(lang, "auto") ? language_name(language_pick(lang)) : "System language");
         note_env(r, "SSBU_LANGUAGE");
-        r = add(R_VOLUME, K_CHOICE, W_NOW, "Volume", "The game's whole sound, over the game's own sound settings; 0% is silent.");
-        snprintf(r->value, sizeof r->value, "%d%%", audio_master_volume());
-        note_env(r, "SSBU_VOLUME");
+        r = add(R_NEWS_TAB, K_CHOICE, W_NOW, "News tab",
+                "The NEWS tab at the top left of the main menu. always: it stays there. once: it comes for news you have not seen, goes after a few seconds, and stays away "
+                "until there is something new. off: never. The launcher's NEWS page has every post.");
+        snprintf(r->value, sizeof r->value, "%s", ui_text(news_tab_mode() == 0 ? "always" : news_tab_mode() == 1 ? "once" : "off"));
     }
         add(R_RESTART, K_ACTION, W_NONE, "Restart the game", "Starts the game again (for the settings with an amber square). A match in progress is lost.");
         add(R_QUIT, K_ACTION, W_NONE, "Quit the game", "Closes the game. A match in progress is lost.");
@@ -1787,9 +2070,11 @@ static void build(void)
             {H, "Window"}, {R_WINDOW, 0}, {R_SIZE, 0},
             {H, "Picture"}, {R_SCALE, 0}, {R_ASPECT, 0}, {R_VIEW, 0}, {R_RENDERER, 0}, /* (#429: the renderer in sight, not behind the switch -
                                                                           * Direct3D 11 is the way out when Vulkan draws wrong on a card) */
-            {H, "Smoothness"}, {R_PACING, 0}, {R_FRAMERATE, 0}, {R_MOTION, 0},
+            {H, "Smoothness"}, {R_PACING, 0}, {R_FRAMERATE, 0}, {R_MOTION, 0}, {R_MOTION_LEAD, 0}, {R_MOTION_FIGHTERS, 0}, {R_MOTION_REPLAY, 0}, {R_ONLINE_HIGH_FPS, 0},
+            {H, "Frame rate display"}, {R_OVERLAY, 0}, {R_HUD_OPEN, 0},
+            {H, "Mouse"}, {R_MOUSE_CURSOR, 0}, {R_MOUSE_LOCK, 0},
             {H, "Advanced"}, {R_ADVANCED, 0}, /* (the switch, and under it the rows it shows) */
-            {R_CURSOR, 0}, {R_TIMER, 0}, {R_LATENCY, 0}, {R_RUNAHEAD, 0}, {R_OVERLAY, 0}, {R_GPU, 0}};
+            {R_CURSOR, 0}, {R_TIMER, 0}, {R_LATENCY, 0}, {R_RUNAHEAD, 0}, {R_GPU, 0}};
         static unsigned char used[MENU_ROWS];
         static int adv_loaded;
         if (!adv_loaded)
@@ -1808,7 +2093,7 @@ static void build(void)
                 continue;
             }
             int rare = ORDER[k].id == R_CURSOR || ORDER[k].id == R_TIMER || ORDER[k].id == R_LATENCY || ORDER[k].id == R_RUNAHEAD ||
-                       ORDER[k].id == R_OVERLAY || ORDER[k].id == R_GPU; /* (the rows few people touch: behind the switch) */
+                       ORDER[k].id == R_GPU; /* (the rows few people touch: behind the switch) */
             if (ORDER[k].id == R_ADVANCED && n < MENU_ROWS - 3)
             { /* the switch */
                 if (pending >= 0)
@@ -1826,7 +2111,7 @@ static void build(void)
                 a->kind = K_CHOICE;
                 a->when = W_NONE;
                 snprintf(a->label, sizeof a->label, "%s", ui_text("Show advanced settings"));
-                a->help = ui_text("On: shows more rows under this one (Hide mouse cursor, Timer position, Frames queued ahead, Show FPS and Graphics card). Off: only the everyday ones.");
+                a->help = ui_text("On: shows more rows under this one (Hide mouse cursor, Timer position, Frames queued ahead and Graphics card). Off: only the everyday ones.");
                 snprintf(a->value, sizeof a->value, "%s", on_off(show_advanced));
                 continue;
             }
@@ -1851,7 +2136,7 @@ static void build(void)
             if (!used[i])
             {
                 int rare = rows[i].id == R_CURSOR || rows[i].id == R_TIMER || rows[i].id == R_LATENCY || rows[i].id == R_RUNAHEAD ||
-                           rows[i].id == R_OVERLAY || rows[i].id == R_GPU;
+                           rows[i].id == R_GPU;
                 if (show_advanced || !rare)
                     packed[n++] = rows[i];
             }
@@ -1901,13 +2186,28 @@ static void start_edit(int id)
 {
     editing = id;
     grid_r = grid_c = 0;
+    if (typed(id))
+    {
+        snprintf(edit_buf, sizeof edit_buf, "%d", typed_get(id));
+        edit_all = 1;
+        return;
+    }
     const char *v = id == R_NET_CODE ? (net.mode == NET_HOST ? net.host_room : net.code) : id == R_NET_SERVER ? net.custom
+                       : id == R_PROF_NAME                    ? sel_prof_name(sel_prof_now())
                                                                      : net.name;
     snprintf(edit_buf, sizeof edit_buf, "%s", v);
 }
 
 static void finish_edit(void)
 {
+    if (typed(editing))
+    { /* (nothing typed: as it was) */
+        int id = editing;
+        editing = 0;
+        if (edit_buf[0])
+            typed_set(id, atoi(edit_buf));
+        return;
+    }
     if (editing == R_OSK)
     { /* the game's text box: as typed */
         if ((int)utf8_chars(edit_buf) < osk_min)
@@ -1929,7 +2229,12 @@ static void finish_edit(void)
     size_t n = strlen(s);
     while (n && s[n - 1] == ' ')
         s[--n] = 0;
-    if (editing == R_NET_NAME)
+    if (editing == R_PROF_NAME)
+    {
+        if (*s)
+            prof_named(s);
+    }
+    else if (editing == R_NET_NAME)
     {
         if (*s)
         {
@@ -1954,6 +2259,46 @@ static void finish_edit(void)
     editing = 0;
 }
 
+/* One step of a number, faster while it is held: the steps come 80 ms apart then. */
+static int typed_step(int id, int dir)
+{
+    static ULONGLONG last;
+    static int run, was, was_dir;
+    ULONGLONG t = GetTickCount64();
+    run = t - last < 160 && was == id && was_dir == dir ? run + 1 : 0;
+    last = t;
+    was = id;
+    was_dir = dir;
+    int by = run > 24 ? 10 : run > 8 ? 5 : 1, v = typed_get(id);
+    v = by == 1 ? v + dir : dir > 0 ? (v / by + 1) * by : ((v + by - 1) / by - 1) * by;
+    return v < typed_least(id) ? typed_least(id) : v > typed_most(id) ? typed_most(id) : v;
+}
+static int typed_get(int id)
+{
+    return id == R_FRAMERATE ? display_frame_rate() : id == R_VOLUME ? audio_master_volume() : game_audio_get(GAME_AUDIO_MUSIC + id - R_SND_MUSIC);
+}
+static void typed_set(int id, int v)
+{
+    char t[16];
+    v = v < typed_least(id) ? typed_least(id) : v > typed_most(id) ? typed_most(id) : v;
+    if (v == typed_get(id))
+        return;
+    snprintf(t, sizeof t, "%d", v);
+    if (id == R_FRAMERATE)
+    { /* (at once: the vsync thread takes it at its next refresh) */
+        display_set_frame_rate(v);
+        set_display("frame_rate", t);
+    }
+    else if (id == R_VOLUME)
+    {
+        audio_set_master_volume(v);
+        set_display("volume", t);
+    }
+    else
+        game_audio_set(GAME_AUDIO_MUSIC + id - R_SND_MUSIC, v);
+    changed(W_NOW);
+}
+
 static void change(const Row *row, int dir)
 {
     if (row->id == R_PICK_CYCLE && picks_ncycle > 0)
@@ -1974,6 +2319,27 @@ static void change(const Row *row, int dir)
             return;
         }
         picks_on[k] = !picks_on[k];
+        return;
+    }
+    if (typed(row->id))
+    {
+        typed_set(row->id, typed_step(row->id, dir));
+        return;
+    }
+    if (row->id == R_SND_EQ)
+    { /* (it stops at the ends, as the game's) */
+        int q = game_audio_get(GAME_AUDIO_EQ) + dir;
+        game_audio_set(GAME_AUDIO_EQ, q < 0 ? 0 : q > 2 ? 2 : q);
+        return;
+    }
+    if (row->id >= R_HUD_SHOW && row->id <= R_NEWS_TAB)
+    {
+        hud_change(row->id, dir);
+        return;
+    }
+    if (row->id >= R_CSS_MODE && row->id <= R_CSS_CANCEL)
+    {
+        css_change(row->id, dir);
         return;
     }
     if (row->id == R_MOD_CODE || (row->id >= R_MOD_FIRST && row->id < R_MOD_FIRST + nmenu_mods))
@@ -2004,19 +2370,62 @@ static void change(const Row *row, int dir)
                                                                             : "clock");
         break;
     }
-    case R_FRAMERATE:
-    { /* 60, 120, 240: at once (the vsync thread takes it at its next refresh) */
-        static const int RATES[3] = {60, 120, 240};
-        int f = display_frame_rate(), i = cycle(f >= 240 ? 2 : f >= 120 ? 1 : 0, 3, dir);
-        display_set_frame_rate(RATES[i]);
-        snprintf(v, sizeof v, "%d", RATES[i]);
-        set_display("frame_rate", v);
+    case R_MOTION_REPLAY:
+    {   int on = cycle(display_motion_replay(), 2, dir);   /* (at once: ipc_vi.c's vsync thread takes it at its next refresh) */
+        display_set_motion_replay(on);
+        set_display("motion_replay", on ? "on" : "off");
+        break;
+    }
+    case R_FRAME_PREVIEW:
+    {   int on = cycle(display_frame_preview(), 2, dir);
+        display_set_frame_preview(on);
+        set_display("frame_preview", on ? "on" : "off");
+        break;
+    }
+    case R_MOTION_LEAD:
+    {   static const char *const LEADS[3] = {"off", "on", "more"};   /* (at once: gpu_motion.c asks at every buffer) */
+        int v = cycle(display_motion_lead(), 3, dir);
+        display_set_motion_lead(v);
+        set_display("motion_lead", LEADS[v]);
+        break;
+    }
+    case R_MOTION_FIGHTERS:
+    {   int on = cycle(display_motion_fighters(), 2, dir);   /* (at once: gpu_motion.c asks at every buffer) */
+        display_set_motion_fighters(on);
+        set_display("motion_fighters", on ? "on" : "off");
+        break;
+    }
+    case R_ONLINE_HOLD_RATE:
+    {   int on = cycle(display_online_hold_rate(), 2, dir);   /* (at once: hle_frame_rate.c asks at each step-down) */
+        display_set_online_hold_rate(on);
+        set_display("online_hold_rate", on ? "on" : "off");
+        break;
+    }
+    case R_ONLINE_ONLY_TWO:
+    {   int on = cycle(display_online_only_two(), 2, dir);   /* (at once: hle_online_delay.c asks as a match starts) */
+        display_set_online_only_two(on);
+        set_display("online_1v1_only", on ? "on" : "off");
+        break;
+    }
+    case R_ONLINE_STAGES:   /* (at once: hle_online_stages.c asks at each draw) */
+        sel_online_keep(cycle(sel_online_mode(), SEL_ONLINE_MODES, dir));
+        break;
+    case R_ONLINE_OMEGA_FD:
+    {   int on = cycle(display_online_omega_fd(), 2, dir);   /* (at once: hle_online_stages.c asks at each draw) */
+        display_set_online_omega_fd(on);
+        set_display("online_omega_fd", on ? "on" : "off");
+        break;
+    }
+    case R_ONLINE_HIGH_FPS:
+    {   int on = cycle(display_online_high_fps(), 2, dir);
+        display_set_online_high_fps(on);
+        set_display("online_high_fps", on ? "on" : "off");
         break;
     }
     case R_MOTION:
-    { /* off, interpolate, extrapolate: at once (gpu_motion.c takes it at the next picture) */
-        static const char *const MODES[3] = {"off", "interpolate", "extrapolate"};
-        int mo = cycle(display_motion(), 3, dir);
+    { /* off, interpolate, extrapolate, real: at once (gpu_motion.c takes it at the next picture) */
+        static const char *const MODES[4] = {"off", "interpolate", "extrapolate", "real"};
+        int mo = cycle(display_motion(), 4, dir);
         display_set_motion(mo);
         set_display("motion", MODES[mo]);
         break;
@@ -2031,15 +2440,6 @@ static void change(const Row *row, int dir)
         display_set_runahead(atoi(v));
         set_display("runahead", v);
         break;
-    case R_VOLUME:
-    { /* 0 to 100 in steps of 10 */
-        int vol = (audio_master_volume() + 5) / 10;
-        vol = cycle(vol, 11, dir) * 10;
-        audio_set_master_volume(vol);
-        snprintf(v, sizeof v, "%d", vol);
-        set_display("volume", v);
-        break;
-    }
     case R_UI_LANGUAGE:
     {
         int i = ui_locale_match(ui_locale_preference, "auto") ? 0 : ui_locale_pick(ui_locale_preference) + 1;
@@ -2069,6 +2469,18 @@ static void change(const Row *row, int dir)
         display_set_hide_cursor(!ds.hide_cursor);
         set_display("hide_cursor", ds.hide_cursor ? "0" : "1");
         break;
+    case R_MOUSE_CURSOR: {
+        int on = !display_mouse_cursor();
+        display_set_mouse_cursor(on);
+        set_display("mouse_cursor", on ? "1" : "0");
+        break;
+    }
+    case R_MOUSE_LOCK: {
+        int on = !display_mouse_lock();
+        display_set_mouse_lock(on);
+        set_display("mouse_lock", on ? "1" : "0");
+        break;
+    }
     case R_OVERLAY:
     {   /* off, the frame rate, with its details: as the launcher's row has them */
         int level = overlay_on && *overlay_on ? (overlay_details && *overlay_details ? 2 : 1) : 0;
@@ -2144,7 +2556,7 @@ static void change(const Row *row, int dir)
     }
     case R_ASPECT:
     {
-        static const char *const SHAPES[] = {"16:9", "auto", "21:9", "32:9"};   /* (21:9 covers 43:18 and 64:27: display_aspect) */
+        static const char *const SHAPES[] = {"16:9", "auto", "21:9", "32:9", "window"};   /* (21:9 covers 43:18 and 64:27: display_aspect) */
         int n = sizeof SHAPES / sizeof *SHAPES, i = -1;
         for (int k = 0; k < n; k++)
             if (!_stricmp(SHAPES[k], display_aspect_setting()))
@@ -2161,6 +2573,39 @@ static void change(const Row *row, int dir)
         set_display("experimental_ultrawide_online", on ? "1" : "0");
         break;
     }
+    case R_LOOK:
+        look.look = cycle(look.look, LOOKS, dir);
+        set_display("menu_look", LOOK_NAMES[look.look]);
+        break;
+    case R_LOOK_COLOR:
+        look.color = cycle(look.color, NCOLORS, dir);
+        set_display("menu_color", COLORS[look.color].name);
+        break;
+    case R_LOOK_BACK:
+        look.back = cycle(look.back, BACKS, dir);
+        set_display("menu_backdrop", BACK_NAMES[look.back]);
+        break;
+    case R_LOOK_OPACITY:
+    { /* (in fives, stopping at the ends) */
+        char v[8];
+        int to = (dir > 0 ? look.opacity / 5 + 1 : (look.opacity + 4) / 5 - 1) * 5;
+        look.opacity = to < 0 ? 0 : to > 100 ? 100 : to;
+        snprintf(v, sizeof v, "%d", look.opacity);
+        set_display("menu_opacity", v);
+        break;
+    }
+    case R_MENU_BG:
+    { /* (in fives, stopping at the ends) */
+        char v[8];
+        menu_bg_speed_set((dir > 0 ? menu_bg_speed() / 5 + 1 : (menu_bg_speed() + 4) / 5 - 1) * 5);
+        snprintf(v, sizeof v, "%d", menu_bg_speed());
+        set_display("menu_background_speed", v);
+        break;
+    }
+    case R_MENU_TEXT:
+        look.low_bar = !look.low_bar;
+        set_display("main_menu_text", look.low_bar ? "low" : "game");
+        break;
     case R_TIMER:
     {
         static const char *const TIMERS[] = {"right", "center", "left", "hidden"};
@@ -2399,11 +2844,44 @@ static void action(const Row *row)
         close_menu();
         return;
     }
+    if (row->id == R_NONAME)
+    {
+        if (tagc_open_noname())
+            page = P_NONAME;
+        else
+            menu_toast(ui_text(net_match_now() ? "Not during an online match." : "The game has not loaded its names yet: try again in a moment."));
+        return;
+    }
+    if (row->id == R_CSS_OPEN || row->id == R_SSS_OPEN)
+    {
+        css_drop(); /* (the other's, left open: undone) */
+        sel_scr = row->id == R_SSS_OPEN;
+        css_open();
+        return;
+    }
+    if (row->id >= R_HUD_OPEN && row->id <= R_NEWS_TAB)
+    {
+        hud_change(row->id, 1);
+        return;
+    }
+    if (row->id >= R_PROF_FIRST && row->id <= R_PROF_BACK)
+    {
+        prof_action(row->id);
+        return;
+    }
+    if (row->id >= R_CSS_PROFS && row->id <= R_CSS_CANCEL)
+    {
+        css_change(row->id, 1);
+        return;
+    }
     PadInfo *pad = pad_slot >= 0 && pads[pad_slot].connected ? &pads[pad_slot] : NULL;
     switch (row->kind)
     {
     case K_CHOICE:
-        change(row, 1);
+        if (typed(row->id))
+            start_edit(row->id);
+        else
+            change(row, 1);
         return;
     case K_TEXT:
         start_edit(row->id);
@@ -2477,6 +2955,11 @@ static void action(const Row *row)
             match_said_open = 0;
         }
         break;
+#ifdef _WIN32
+    case R_ONLINE_LEAVE:
+        leave_online("the Online page");
+        break;
+#endif
     case R_MATCH_CANCEL:
         menu_toast(match.state == NET_MATCH_MATCHED ? "You left the match" : "Search stopped");
         net_match_cancel();
@@ -2683,6 +3166,22 @@ static void action(const Row *row)
     }
 }
 
+#ifdef _WIN32
+/* (2026-12-11) Leave online play: the game's server connection ended (hle_online.c online_drop_server), and the game's own
+ * "A connection error has occurred." that follows answered for the player (host.c leave_popup_tick: A pressed once while
+ * that popup shows, for 20 s). From the Online page's row, or - held 2 s in Online play. */
+static void leave_online(const char *from)
+{
+    int online_drop_server(void), online_session_state(void);
+    void leave_popup_arm(void);
+    int st = online_session_state();
+    int n = online_drop_server();
+    leave_popup_arm();
+    fprintf(stderr, "[menu] leave online play (%s): the online session's state %d, %d connection%s ended\n", from, st, n, n == 1 ? "" : "s");
+    menu_toast(n ? "Leaving online play: back to the Online menu" : "Leaving online play: answering the game's popup");
+}
+#endif
+
 /* ---- pads and keys -------------------------------------------------------------------- */
 static u64 nav_held;
 static int nav_wait_release; /* after a control was taken for a button: until everything is let go */
@@ -2690,6 +3189,7 @@ static ULONGLONG nav_next;
 static ULONGLONG combo_since;
 static int combo_armed = 1;
 static u32 guide_held;
+static int minus_alone; /* (pad_nav: - held without +, on any pad: held 2 s in Online play, Leave online play) */
 
 enum
 {
@@ -2718,6 +3218,7 @@ static u64 pad_nav(int *combo, u32 *guide)
     u64 nb = 0;
     *combo = 0;
     *guide = 0;
+    minus_alone = 0;
     for (u32 s = 0; s < PAD_SLOTS; s++)
     {
         PadState p;
@@ -2746,6 +3247,8 @@ static u64 pad_nav(int *combo, u32 *guide)
             nb |= NB_PLUS;
         if ((b & 1ull << 10) && (b & 1ull << 11))
             *combo = 1;
+        else if (b & 1ull << 11)
+            minus_alone = 1;
         int used = b || p.lx > 16384 || p.lx < -16384 || p.ly > 16384 || p.ly < -16384; /* (a button or the left stick pushed) */
         if (used && !(glyph_held >> s & 1))
             glyph_slot = (int)s; /* (the pad used last: the NEWS tab shows its Y) */
@@ -2802,8 +3305,59 @@ static const char *const GRID_KEYS[] = {"space", "delete", "done", "cancel"}; /*
 
 static int grid_cols(int r) { return r == GRID_ROWS - 1 ? 1 + 4 : GRID_COLS; }
 
+/* A number typed in its row: digits, Backspace, Enter; with a pad or the arrows, Up / Down by one and Left / Right by ten. */
+static void typed_event(int ev, unsigned ch)
+{
+    size_t n = strlen(edit_buf);
+    int by = ev == EV_UP ? 1 : ev == EV_DOWN ? -1 : ev == EV_RIGHT ? 10 : ev == EV_LEFT ? -10 : 0;
+    if (by)
+    {
+        int v = (edit_buf[0] ? atoi(edit_buf) : typed_get(editing)) + by;
+        v = v < typed_least(editing) ? typed_least(editing) : v > typed_most(editing) ? typed_most(editing) : v;
+        snprintf(edit_buf, sizeof edit_buf, "%d", v);
+        edit_all = 1;
+        return;
+    }
+    switch (ev)
+    {
+    case EV_CHAR:
+        if (ch < '0' || ch > '9')
+            return;
+        if (edit_all)
+            n = 0;
+        if (n < 3)
+        {
+            edit_buf[n] = (char)ch;
+            edit_buf[n + 1] = 0;
+        }
+        edit_all = 0;
+        break;
+    case EV_BKSP:
+    case EV_DEL:
+        edit_buf[edit_all || !n ? 0 : n - 1] = 0;
+        edit_all = 0;
+        break;
+    case EV_ENTER:
+    case EV_A:
+    case EV_DONE:
+        finish_edit();
+        break;
+    case EV_B:
+    case EV_ESC:
+    case EV_PREV:
+    case EV_NEXT:
+        editing = 0;
+        break;
+    }
+}
+
 static void edit_event(int ev, unsigned ch)
 {
+    if (typed(editing))
+    {
+        typed_event(ev, ch);
+        return;
+    }
     size_t n = strlen(edit_buf);
     size_t max = editing == R_NET_NAME ? 32 : editing == R_NET_SERVER ? 60
                                           : editing == R_OSK          ? (size_t)osk_max
@@ -2901,6 +3455,12 @@ static int at_foot(void) { return foot && foot_page == page; }
 
 static void move_cursor(int dir)
 {
+    if (page == P_CSS || page == P_HUD)
+    { /* (no Restart and Quit under it: round) */
+        if (nrows > 0)
+            sel[page] = cycle(sel[page], nrows, dir);
+        return;
+    }
     int first = -1, last = -1;
     for (int i = 0; i < nrows; i++)
         if (selectable(&rows[i]))
@@ -2931,10 +3491,10 @@ static void move_cursor(int dir)
 /* ---- the pointer ------------------------------------------------------------------------------ */
 /* What can be pointed at, as the last draw placed it (menu_draw notes it, so the layout has one home).
  * Same thread as the rest of the menu: menu_frame and menu_draw run at the present. */
-enum { HIT_PAGE = 1, HIT_ROW, HIT_GRID, HIT_YES, HIT_NO, HIT_RESTART, HIT_QUIT, HIT_PREV, HIT_NEXT, HIT_NEWS };
+enum { HIT_PAGE = 1, HIT_ROW, HIT_GRID, HIT_YES, HIT_NO, HIT_RESTART, HIT_QUIT, HIT_PREV, HIT_NEXT, HIT_NEWS, HIT_HUE, HIT_BAR, HIT_EQ };
 typedef struct Hit
 {
-    float x0, y0, x1, y1, value_x, value_mid;
+    float x0, y0, x1, y1, value_x, value_mid, num0, num1; /* (num0 to num1: a number that a click types over) */
     int kind, a, b;
     char label[144];
 } Hit;
@@ -2981,8 +3541,46 @@ static int hit_row(const Hit *t)
     return -1;
 }
 
+static void css_bar_at(void); /* (gpu_menu_css.h) */
+static int css_hover(void);
+static volatile LONG pointer_shape;
+int menu_shows_hud(void) { return open_ && page == P_HUD; }
+static void noname_hover(void);
+int menu_pointer(void) { return open_ && (page == P_CSS || page == P_HUD) ? (int)pointer_shape : 0; }
+/* (the Audio page) the held bar's value from the pointer's place */
+static void snd_bar_at(void)
+{
+    for (int i = 0; i < nhits; i++)
+        if (hits[i].kind == HIT_BAR && hits[i].a == snd_drag && mouse_at != -1)
+        {
+            float x = (float)((u32)mouse_at >> 16) / 65534.0f * draw_w, u = (x - hits[i].value_x) / (hits[i].value_mid - hits[i].value_x);
+            typed_set(snd_drag, (int)((u < 0 ? 0 : u > 1 ? 1 : u) * 100 + 0.5f));
+            return;
+        }
+}
 static void mouse_hover(void)
 {
+    if (snd_drag && page == P_AUDIO)
+    {
+        snd_bar_at();
+        return;
+    }
+    if (typed(editing)) /* (a number being typed: the pointer passing over the rows leaves it) */
+        return;
+    if (css_bar && page == P_CSS)
+    { /* (the colour bar, held) */
+        css_bar_at();
+        return;
+    }
+    if (page == P_CSS && css_hover())
+        return;
+    if (page == P_HUD && hud_hover())
+        return;
+    if (page == P_NONAME)
+    {
+        noname_hover();
+        return;
+    }
     const Hit *t = hit_at(NULL);
     if (!t)
         return;
@@ -2991,7 +3589,7 @@ static void mouse_hover(void)
         grid_r = t->a;
         grid_c = t->b;
     }
-    else if (t->kind == HIT_ROW)
+    else if (t->kind == HIT_ROW || t->kind == HIT_BAR || t->kind == HIT_EQ)
     {
         int i = hit_row(t);
         if (i >= 0)
@@ -3007,6 +3605,7 @@ static void mouse_hover(void)
     }
 }
 
+static void noname_event(int ev, unsigned ch); /* (gpu_menu_tags.h) */
 static void event(int ev, unsigned ch)
 {
     if (confirm)
@@ -3017,6 +3616,8 @@ static void event(int ev, unsigned ch)
             confirm = 0;
             if (what == R_RESTART)
                 settings_restart();
+            else if (what >= R_PROF_FIRST && what <= R_PROF_BACK)
+                prof_ask_yes(what);
             else if (what != R_QUIT)
                 do_reset(what);
             else
@@ -3056,6 +3657,11 @@ static void event(int ev, unsigned ch)
             capture_key = -1;
         return;
     }
+    if (page == P_NONAME)
+    {
+        noname_event(ev, ch);
+        return;
+    }
     if (ev == EV_CHAR && (ch == 'q' || ch == 'Q' || ch == 'e' || ch == 'E'))
         ev = ch == 'q' || ch == 'Q' ? EV_PREV : EV_NEXT; /* (Q / E: the pages, as L / R) */
     if (at_foot())
@@ -3086,6 +3692,11 @@ static void event(int ev, unsigned ch)
     case EV_RIGHT:
         if (row && row->kind == K_CHOICE)
             change(row, ev == EV_RIGHT ? 1 : -1);
+        else if (page == P_CSS && css_prof && sel_prof_count())
+        { /* (from the list to what is done with it, and back) */
+            int n = sel_prof_count();
+            sel[page] = sel[page] < n ? n : sel_prof_now() < 0 ? 0 : sel_prof_now();
+        }
         break;
     case EV_A:
     case EV_ENTER:
@@ -3110,6 +3721,15 @@ static void event(int ev, unsigned ch)
     case EV_BKSP:
         if (SUB_PAGE(page))
             page = PARENT_PAGE(page);
+        else if (page == P_CSS && css_prof)
+            prof_close();
+        else if (page == P_CSS && !css_docked())
+        {
+            css_drop();
+            page = P_THEME;
+        }
+        else if (page == P_HUD)
+            page = P_DISPLAY;
         else
             close_menu();
         break;
@@ -3118,14 +3738,14 @@ static void event(int ev, unsigned ch)
         break;
     case EV_NEXT:
     case EV_PREV:
-        if (page == P_PICKS)
-            break; /* (the game's page: no other page until it is answered) */
-        page = SUB_PAGE(page) ? P_PADS : cycle(page, PAGES, ev == EV_NEXT ? 1 : -1);
+        if (css_docked() || page == P_HUD || page == P_PICKS)   /* (P_PICKS: the game's page, no other until it is answered) */
+            break;
+        page = SUB_PAGE(page) ? P_PADS : page == P_CSS ? P_THEME : cycle(page, PAGES, ev == EV_NEXT ? 1 : -1);
         break;
     case EV_CHAR:
         if (page == P_PICKS && ch != ' ')
             break;
-        if (ch >= '1' && ch < '1' + PAGES)
+        if (ch >= '1' && ch < '1' + PAGES && !css_docked() && page != P_HUD)
             page = (int)(ch - '1');
         else if (ch == ' ' && row && selectable(row))
             action(row);
@@ -3133,15 +3753,26 @@ static void event(int ev, unsigned ch)
     }
 }
 
+static int css_mouse(int v, const Hit *t); /* (gpu_menu_css.h) */
+static void noname_mouse(int v);           /* (gpu_menu_tags.h) */
 /* A button or a wheel notch: the same events as the keys, so everything they guard stays guarded. */
 static void mouse_press(int v)
 {
     int capturing = capture_key >= 0 || capture_button >= 0;
+    if (page == P_NONAME)
+    {
+        noname_mouse(v);
+        return;
+    }
+    if (!confirm && !editing && !capturing && (css_mouse(v, hit_at(NULL)) || hud_mouse(v)))
+        return;
     if (v == MENU_WHEEL_UP || v == MENU_WHEEL_DOWN)
     {
         if (!confirm && !editing && !capturing && !cal_open)
         {
-            if (view_fit > 0 && nrows > view_fit && !at_foot())
+            if (page == P_CSS && css_prof && css_docked())
+                prof_wheel(v == MENU_WHEEL_UP ? -1 : 1);
+            else if (view_fit > 0 && nrows > view_fit && !at_foot())
                 wheel_scroll(v == MENU_WHEEL_UP ? -1 : 1);
             /* (a page that fits has no bar to move: the wheel does nothing) */
         }
@@ -3151,12 +3782,18 @@ static void mouse_press(int v)
     {
         if (capturing)
             event(EV_ESC, 0);
+        else if (typed(editing))
+            event(EV_ESC, 0);
         else if (!editing) /* (typing: its "delete" and "cancel" are on the grid) */
             event(EV_B, 0);
         return;
     }
+    if (v == MENU_MOUSE_LEFT_UP)
+        snd_drag = 0;
     if (v != MENU_MOUSE_LEFT)
         return;
+    if (typed(editing)) /* (a click beside the number takes it as typed; what is clicked then goes on) */
+        finish_edit();
     if (capturing) /* (a control is being waited for: a click must not open the Restart/Quit question) */
         return;
     float x = 0;
@@ -3192,6 +3829,23 @@ static void mouse_press(int v)
         grid_c = h.b;
         event(EV_A, 0);
         break;
+    case HIT_BAR:
+    case HIT_EQ:
+    {
+        int i = hit_row(&h);
+        if (i < 0)
+            break;
+        sel[page] = i;
+        foot = 0;
+        if (h.kind == HIT_EQ)
+            game_audio_set(GAME_AUDIO_EQ, h.b);
+        else
+        {
+            snd_drag = h.a;
+            typed_set(h.a, (int)(((x - h.value_x) / (h.value_mid - h.value_x) < 0 ? 0 : (x - h.value_x) / (h.value_mid - h.value_x) > 1 ? 1 : (x - h.value_x) / (h.value_mid - h.value_x)) * 100 + 0.5f));
+        }
+        break;
+    }
     case HIT_ROW:
     {
         int i = hit_row(&h);
@@ -3199,6 +3853,16 @@ static void mouse_press(int v)
             break;
         sel[page] = i;
         foot = 0;
+        if (typed(rows[i].id))
+        { /* the number: typed over; the arrows beside it: a step */
+            if (h.num1 > h.num0 && x >= h.value_x - 12 && x < h.num0)
+                event(EV_LEFT, 0);
+            else if (h.num1 > h.num0 && x >= h.num1 && x < h.num1 + (h.num0 - h.value_x) + 24)
+                event(EV_RIGHT, 0);
+            else
+                start_edit(rows[i].id);
+            break;
+        }
         event(rows[i].kind == K_CHOICE && x >= h.value_x && x < h.value_mid ? EV_LEFT : rows[i].kind == K_CHOICE ? EV_RIGHT : EV_A, 0);
         break;
     }
@@ -3476,10 +4140,11 @@ static void news_pointer(LONG v, int moved)
 }
 
 /* The NEWS tab on the game's main menu (with posts, nothing else over it): Y opens the news (news_frame), menu_draw draws it. */
+static int news_tab_away(const News *n); /* (gpu_menu_hud.h) */
 static int news_tab_up(void)
 {
     const News *n = news_now();
-    return !open_ && !news_open_ && !osk_state && n && n->n > 0 && news_on_main_menu();
+    return !open_ && !news_open_ && !osk_state && n && n->n > 0 && !news_tab_away(n) && news_on_main_menu();
 }
 int menu_tab_visible(void) { return news_tab_up() || corner_on; }
 
@@ -3625,6 +4290,28 @@ int menu_frame(int *overlay, int f3)
         combo_since = 0;
         combo_armed = 1;
     }
+#ifdef _WIN32
+    {   /* (2026-12-11) - held 2 s in Online play, the menu closed: Leave online play (an online room that won't let you leave) */
+        static ULONGLONG minus_since;
+        static int minus_armed = 1;
+        int online_room_now(void);
+        if (minus_alone && !open_ && minus_armed && (focused || pad_background()) && online_room_now())
+        {
+            if (!minus_since)
+                minus_since = now;
+            if (now - minus_since >= 2000)
+            {
+                minus_armed = 0;
+                leave_online("- held 2 s");
+            }
+        }
+        else if (!minus_alone)
+        {
+            minus_since = 0;
+            minus_armed = 1;
+        }
+    }
+#endif
     int shot = script_events() || (f3 && open_);
     if (osk_state == 1 && news_open_)
         news_close_now(); /* (the game's text box comes first) */
@@ -3703,6 +4390,13 @@ int menu_frame(int *overlay, int f3)
             event(EV_OF[v], 0);
         if (open_)
             build();
+    }
+    if (sel_take_open() && !open_ && !news_open_)
+    { /* (the character select's or the stage select's own button) */
+        open_menu();
+        css_open();
+        nav_held = nb;
+        build();
     }
     if (toggle && !open_)
         open_menu();
@@ -3871,7 +4565,307 @@ int menu_frame(int *overlay, int f3)
 }
 
 /* ---- drawing ------------------------------------------------------------------------- */
-static float text_w(const char *s, float size) { return (float)ui_text_columns(ui_text(s)) * size / 2; }
+static float text_w(const char *s, float size) { return ovl_text_w(size, ui_text(s)); }
+
+/* The settings menu's colours and shapes: the game's own menus' (2026-12-22, the way ARCropolis' screens and the game's Options
+ * look) - a light grey screen under a slanted blue band, square pale blue buttons with dark names, the chosen one striped with
+ * white black-edged letters in an orange to yellow frame, a black help bar - drawn here, so it opens over a match too. */
+#define AIR_(a) OVL_RGBA(look.air[0], look.air[1], look.air[2], (unsigned)(a))
+#define INK look.ink
+#define INK_SOFT look.ink_soft
+#define EDGE look.edge
+#define NIGHT OVL_RGBA(0, 0, 0, 255)
+#define SNOW OVL_RGBA(226, 226, 226, 255)
+#define FACE look.face
+#define FACE_SIDE look.face_side
+#define FACE_OVER look.face_over
+#define SEA look.sea
+#define SEA_LINE look.sea_line
+#define SEA_INK look.sea_ink
+#define SKY look.sky
+#define SUN OVL_RGBA(255, 230, 24, 255)
+/* a plate leaning right by lean, its colour from c0 to c1 */
+static void plate(float x, float y, float w, float h, float lean, unsigned c0, unsigned c1)
+{
+    const float p[8] = {x + lean, y, x + w + lean, y, x + w, y + h, x, y + h};
+    ovl_quad_grad(p, c0, c1);
+}
+/* letters with a black edge of e, heavier below, as the game's chosen buttons have */
+static void edged(float x, float y, float size, float e, unsigned color, const char *t)
+{
+    static const signed char at[10][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {1, 1}, {0, 2}, {1, 2}, {-1, 2}};
+    ovl_letter_shadow(0);
+    for (int i = 0; i < 10; i++)
+        ovl_text(x + e * (float)at[i][0], y + e * (float)at[i][1], size, NIGHT, t);
+    ovl_text(x, y, size, color, t);
+    ovl_letter_shadow(1);
+}
+/* seconds, for what moves by itself (GetTickCount64 steps 64 times a second: seen at 240 Hz) */
+static double menu_secs(void)
+{
+    static LARGE_INTEGER f, t0;
+    LARGE_INTEGER t;
+    if (!f.QuadPart)
+    {
+        QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&t0);
+    }
+    QueryPerformanceCounter(&t);
+    return (double)(t.QuadPart - t0.QuadPart) / (double)f.QuadPart;
+}
+static unsigned blend_rgb(const unsigned char a[3], const unsigned char b[3], float t, unsigned alpha)
+{
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return OVL_RGBA((unsigned)((float)a[0] + ((float)b[0] - (float)a[0]) * t), (unsigned)((float)a[1] + ((float)b[1] - (float)a[1]) * t),
+                    (unsigned)((float)a[2] + ((float)b[2] - (float)a[2]) * t), alpha);
+}
+/* The chosen button's frame, as the game's Options screen moves it (measured on a recording of it at 240 Hz): every 2/3 s a
+ * yellow wave comes in at the left with a sharp front, crosses in a quarter of a second, and dies away through a dark orange. */
+#define WAVE_S (2.0 / 3)
+#define WAVE_ACROSS 0.38f   /* (how much of a wave the frame's width shows) */
+static unsigned wave_color(float p)
+{
+    static const struct { float at; unsigned char c[3]; } K[] = {
+        {0.000f, {255, 226, 0}}, {0.030f, {255, 240, 0}}, {0.125f, {255, 238, 0}}, {0.165f, {254, 215, 0}}, {0.215f, {246, 187, 0}},
+        {0.265f, {219, 154, 0}}, {0.315f, {197, 122, 0}}, {0.365f, {180, 96, 0}}, {0.415f, {177, 80, 0}}, {0.490f, {187, 73, 0}},
+        {0.565f, {204, 80, 0}}, {0.690f, {226, 95, 0}}, {0.920f, {226, 96, 0}}, {0.950f, {200, 90, 0}}, {0.975f, {177, 100, 0}}, {1.000f, {255, 226, 0}}};
+    p -= floorf(p);
+    int k = 0;
+    while (k < (int)(sizeof K / sizeof *K) - 2 && p >= K[k + 1].at)
+        k++;
+    return blend_rgb(K[k].c, K[k + 1].c, (p - K[k].at) / (K[k + 1].at - K[k].at), 255);
+}
+static void wave_frame(float x, float y, float w, float h)
+{
+    enum { N = 40 };
+    float now = (float)fmod(menu_secs() / WAVE_S, 1.0);
+    unsigned c = wave_color(now);
+    for (int i = 0; i < N; i++)
+    {
+        float a = x + w * (float)i / N, b = x + w * (float)(i + 1) / N;
+        unsigned d = wave_color(now + 1 - WAVE_ACROSS * (float)(i + 1) / N);
+        const float q[8] = {a, y, b, y, b, y + h, a, y + h};
+        ovl_quad_grad(q, c, d);
+        c = d;
+    }
+}
+/* The band at the top, as the game's: shards that stay where they are, leaning far over, with light going through them from
+ * left to right, in each a little out of step with the next. low0, low1: its height at the picture's left and right. */
+static float band_light(double t, float x, float step)
+{
+    float a = (float)fmod(t / 1.6, 1.0), b = (float)fmod(t / 1.07, 1.0), c = (float)fmod(t / 6.4, 1.0), d = (float)fmod(t / 3.2, 1.0);
+    return 0.40f + 0.15f * sinf(6.2831853f * (x / 2300 - a + step)) + 0.15f * sinf(6.2831853f * (x / 1560 - b + step * 2.3f))
+           + 0.16f * sinf(6.2831853f * (x / 5200 - c + step * 1.6f)) + 0.17f * sinf(6.2831853f * (x / 4100 - d + step * 3.1f));
+}
+static void band_draw(float w, float up, float low0, float low1, float s, float in)
+{
+    const unsigned char *DARK = look.band_dark, *LIT = look.band_lit, *PEAK = look.band_peak;
+    double t = menu_secs();
+    unsigned al = (unsigned)(255 * in);
+    float lean = 330 * s;
+    const float back[8] = {0, up, w, up, w, up + low1, 0, up + low0};
+    ovl_quad(back, blend_rgb(DARK, LIT, 0.3f, al));
+    for (int layer = 0; layer < 2; layer++)
+    { /* (the shards side by side, then narrow bright ones over them) */
+        unsigned r = layer ? 77003u : 9176u;
+        for (float x = -lean - 40 * s; x < w;)
+        {
+            r = r * 1103515245u + 12345u;
+            float wide = (layer ? 26 + (float)(r >> 16 & 127) : 90 + (float)(r >> 16 & 255)) * s, skip = 0;
+            r = r * 1103515245u + 12345u;
+            float step = (float)(r >> 16 & 1023) / 1024;
+            if (layer)
+                skip = (120 + (float)(r >> 20 & 255) * 1.2f) * s;
+            enum { N = 4 };
+            for (int i = 0; i < N; i++)
+            {
+                float a = x + wide * (float)i / N, b = x + wide * (float)(i + 1) / N;
+                float ya = up + low0 + (low1 - low0) * a / w, yb = up + low0 + (low1 - low0) * b / w;
+                const float q[8] = {a + lean, up, b + lean, up, b, yb, a, ya};
+                float la = band_light(t, a / s, step), lb = band_light(t, b / s, step);
+                if (layer)
+                {
+                    la = (la - 0.45f) * 1.7f; lb = (lb - 0.45f) * 1.7f;
+                    ovl_quad_grad(q, blend_rgb(LIT, PEAK, 1, la <= 0 ? 0 : (unsigned)((la > 1 ? 1 : la) * (float)al)), blend_rgb(LIT, PEAK, 1, lb <= 0 ? 0 : (unsigned)((lb > 1 ? 1 : lb) * (float)al)));
+                }
+                else
+                    ovl_quad_grad(q, blend_rgb(DARK, LIT, la, al), blend_rgb(DARK, LIT, lb, al));
+            }
+            x += wide + skip;
+        }
+    }
+}
+/* The game's fighters behind it all, as on Smash 4's main menu (its motion measured on a recording): a crowd standing on a
+ * floor that mirrors them, each a shape of one solid colour turned to the picture, and a camera flying through it that turns
+ * slowly to one side and the other - so they grow, sweep past and are gone at the sides, the far ones pale. The crowd has no
+ * end: who stands on a square of the floor comes from the square's number, and from one drawn anew each time the menu opens.
+ * A fighter is about 1 high. */
+#define CROWD_CELL 2.1f
+#define CROWD_FAR 12.0f
+#define CROWD_SPEED 1.5
+#define CROWD_EYE 0.38f    /* (the camera's height) */
+#define CROWD_LENS 1.15f   /* (a height of 1 at a distance of 1, in picture heights) */
+typedef struct { float x, z; unsigned r; int who; } Stander;
+static int stander_cmp(const void *a, const void *b)
+{
+    float p = ((const Stander *)a)->z, q = ((const Stander *)b)->z;
+    return (p < q) - (p > q);
+}
+static unsigned crowd_seed;
+static unsigned short crowd_who[512]; /* (the fighters, shuffled) */
+static unsigned crowd_next(unsigned *r)
+{
+    *r ^= *r << 13;
+    *r ^= *r >> 17;
+    return *r ^= *r << 5;
+}
+static int crowd_row = 1; /* (how many fighters on the next row of squares starts) */
+static void crowd_shuffle(int n)
+{
+    unsigned r = crowd_seed;
+    int best = 0;
+    for (int row = 1; row < n; row++) /* (the one that keeps two of the same furthest apart) */
+    {
+        int closest = 1 << 30;
+        for (int z = 0; z <= 24; z++)
+            for (int x = -24; x <= 24; x++)
+                if ((z || x > 0) && (x + z * row) % n == 0 && x * x + z * z < closest)
+                    closest = x * x + z * z;
+        if (closest > best)
+        {
+            best = closest;
+            crowd_row = row;
+        }
+    }
+    for (int i = 0; i < n; i++)
+        crowd_who[i] = (unsigned short)i;
+    for (int i = n - 1; i > 0; i--)
+    {
+        int j = (int)(crowd_next(&r) % (unsigned)(i + 1));
+        unsigned short k = crowd_who[i];
+        crowd_who[i] = crowd_who[j];
+        crowd_who[j] = k;
+    }
+}
+static unsigned square_number(int x, int z)
+{
+    unsigned r = (unsigned)x * 0x9E3779B1u ^ (unsigned)z * 0x85EBCA77u ^ crowd_seed;
+    r = (r ^ r >> 15) * 0x2C1B3C6Du;
+    r = (r ^ r >> 12) * 0x297A2D39u;
+    return r ^ r >> 15;
+}
+static void parade_draw(float w, float h, float s, float in)
+{
+    static const unsigned char INKS[6][3] = {{235, 124, 130}, {118, 221, 143}, {148, 134, 226}, {98, 202, 212}, {236, 200, 104}, {196, 126, 218}};
+    const unsigned char *AIR = look.air;
+    static double cam_x, cam_z, last;
+    static int shuffled;
+    static Stander them[1024];
+    int sw = 0, sh = 0, n = ovl_shapes(-1, &sw, &sh), count = 0;
+    (void)s;
+    if (n < 1)
+        return;
+    if (n > (int)(sizeof crowd_who / sizeof *crowd_who))
+        n = (int)(sizeof crowd_who / sizeof *crowd_who);
+    double t = menu_secs(), dt = t - last;
+    last = t;
+    if (!crowd_seed || dt > 1)
+    { /* (opened: another crowd, from another place) */
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        unsigned r = (unsigned)now.QuadPart * 0x9E3779B1u ^ (unsigned)(now.QuadPart >> 32) ^ crowd_seed;
+        crowd_seed = r ? r : 1;
+        for (int i = 0; i < 4; i++)
+            crowd_next(&crowd_seed);
+        cam_x = (double)(crowd_seed & 1023) * CROWD_CELL;
+        cam_z = (double)(crowd_seed >> 10 & 1023) * CROWD_CELL;
+        shuffled = 0;
+    }
+    if (shuffled != n)
+        crowd_shuffle(shuffled = n);
+    double yaw = 0.62 * sin(t * 6.283185307 / 23) + 0.24 * sin(t * 6.283185307 / 9.7);
+    if (dt > 0 && dt < 0.25)
+    { /* (closed for a while: it goes on from where it was) */
+        cam_x += sin(yaw) * CROWD_SPEED * dt;
+        cam_z += cos(yaw) * CROWD_SPEED * dt;
+    }
+    float co = (float)cos(yaw), si = (float)sin(yaw), aside = w / h / 2 / CROWD_LENS;
+    int cx = (int)floor(cam_x / CROWD_CELL), cz = (int)floor(cam_z / CROWD_CELL), reach = (int)(CROWD_FAR * sqrtf(1 + aside * aside) / CROWD_CELL) + 2;
+    for (int gz = cz - reach; gz <= cz + reach; gz++)
+        for (int gx = cx - reach; gx <= cx + reach; gx++)
+        {
+            unsigned r = square_number(gx, gz);
+            if ((r & 7) < 2 || count == (int)(sizeof them / sizeof *them)) /* (a quarter of the squares are empty) */
+                continue;
+            float dx = (float)(((double)gx + 0.15 + 0.7 * (double)(r >> 8 & 255) / 255) * CROWD_CELL - cam_x);
+            float dz = (float)(((double)gz + 0.15 + 0.7 * (double)(r >> 16 & 255) / 255) * CROWD_CELL - cam_z);
+            float x = dx * co - dz * si, z = dx * si + dz * co;
+            if (z < 0.35f || z > CROWD_FAR || fabsf(x) > z * aside + 1.3f)
+                continue;
+            int who = (gx + gz * crowd_row) % n; /* (nobody twice near each other) */
+            them[count++] = (Stander){x, z, r, crowd_who[who < 0 ? who + n : who]};
+        }
+    qsort(them, (size_t)count, sizeof *them, stander_cmp); /* (the far ones first) */
+    for (int k = 0; k < count; k++)
+    {
+        const Stander *f = &them[k];
+        ovl_shapes(f->who, &sw, &sh);
+        float unit = CROWD_LENS * h / f->z, tall = sqrtf((float)sh / 260), dh = unit * tall, dw = dh * (float)sw / (float)sh;
+        float x = w / 2 + f->x * unit - dw / 2, feet = h * 0.46f + CROWD_EYE * unit;
+        if (x > w || x + dw < 0)
+            continue;
+        float pale = (f->z - 2.5f) / (CROWD_FAR - 2.5f), seen = (CROWD_FAR - f->z) / 2; /* (into the air with distance) */
+        float solid = (f->z - 0.42f) / 0.95f; /* (and into dots, fewer and fewer, when it comes up to the camera) */
+        solid = solid > 1 ? 1 : solid;
+        seen = (seen > 1 ? 1 : seen) * in;
+        const unsigned char *c = INKS[(f->r >> 24) % 6];
+        pale = pale < 0 ? 0 : pale * 0.8f;
+        unsigned ink = blend_rgb(c, AIR, pale, (unsigned)(255 * seen));
+        ovl_shape(f->who, x, feet + dh * 0.98f, dw, -dh * 0.98f, blend_rgb(c, AIR, pale, (unsigned)(105 * seen)), blend_rgb(c, AIR, pale, 0), solid);
+        ovl_shape(f->who, x, feet - dh, dw, dh, ink, ink, solid);
+    }
+}
+/* a square button's face; sel: the cursor is on it (a wave goes along its frame, as the game's), over: the pointer is */
+static void pill(float x, float y, float w, float h, float s, int sel, int over)
+{
+    if (!sel)
+    {
+        ovl_rect(x + 3 * s, y + 3 * s, w, h, OVL_RGBA(0, 0, 0, 34));
+        ovl_rect(x, y, w, h, EDGE);
+        ovl_rect(x + 3 * s, y + 3 * s, w - 6 * s, h - 6 * s, over ? FACE_OVER : FACE);
+        return;
+    }
+    float f = 5 * s, b = 4 * s;
+    wave_frame(x - f, y - f, w + 2 * f, h + 2 * f);
+    ovl_rect(x, y, w, h, NIGHT);
+    x += b; y += b; w -= 2 * b; h -= 2 * b;
+    ovl_rect(x, y, w, h, SEA);
+    for (float a = x; a + 6 * s + h * 0.5f < x + w; a += 13 * s)
+        plate(a, y, 6 * s, h, h * 0.5f, SEA_LINE, SEA_LINE);
+}
+/* a button's name in the middle of it */
+static void pill_text(float x, float y, float w, float h, float size, float s, int sel, const char *t)
+{
+    ovl_game_font(1);
+    float tx = x + (w - ovl_text_w(size, t)) / 2, ty = y + (h - size) / 2;
+    if (sel)
+        edged(tx, ty, size, 2 * s, SNOW, t);
+    else
+        ovl_text(tx, ty, size, INK, t);
+    ovl_game_font(2);
+}
+/* text wrapped to a width in pixels at a letter size */
+static void wrap_w(const char *text, float size, float width, char *out, size_t cap)
+{
+    int cols = (int)(width / (size * 0.36f));
+    for (;;)
+    {
+        ui_wrap(ui_text(text), cols, out, cap);
+        if (cols <= 20 || ovl_text_w(size, out) <= width)
+            return;
+        cols -= 2;
+    }
+}
 
 static void wrap(const char *s, int cols, char *out, size_t size) {
     ui_wrap(ui_text(s), cols, out, size);
@@ -3879,8 +4873,8 @@ static void wrap(const char *s, int cols, char *out, size_t size) {
 
 static void box(float x, float y, float w, float h, float s)
 {
-    ovl_rect(x, y, w, h, OVL_RGBA(14, 16, 24, 245));
-    ovl_rect(x, y, w, 3 * s, OVL_RGBA(225, 60, 60, 255));
+    ovl_rect(x - 4 * s, y - 4 * s, w + 8 * s, h + 8 * s, look.look == LOOK_DARK ? EDGE : AIR_(255));
+    ovl_rect(x, y, w, h, OVL_RGBA(14, 18, 21, 250));
 }
 
 /* The message showing now (its time starting at the first look), or 0. */
@@ -3901,8 +4895,8 @@ static void modal_box(float w, float h, float x, float y, float bw, float bh, fl
 {
     nhits = 0; /* (what is behind it can't be pointed at) */
     ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 120));
-    ovl_rect(x, y, bw, bh, OVL_RGBA(30, 34, 48, 255));
-    ovl_rect(x, y, bw, 3 * s, OVL_RGBA(225, 60, 60, 255));
+    box(x, y, bw, bh, s);
+    plate(x + 30 * s, y - 10 * s, 150 * s, 14 * s, 8 * s, SKY, SEA);
 }
 
 /* ---- the wait before the first picture: the shaders are prepared --------------------------------------
@@ -3930,6 +4924,7 @@ static void quit_now(void)
     fprintf(stderr, "[menu] quit\n");
     { void perf_session_clean_exit(void); perf_session_clean_exit(); }   /* (a clean end: debug_perf_session.c) */
     gfx_closing();
+    { void pad_power_off(void); pad_power_off(); }   /* (Switch 1 controllers on Bluetooth: asleep) */
     fflush(stderr);
     ExitProcess(0);
 }
@@ -4164,27 +5159,29 @@ static void draw_corner(float w, float s)
 static void mouse_button(float x, float y, float bw, float bh, float size, float s, int kind, unsigned color, const char *text)
 {
     const Hit *t = hit_add(x, y, bw, bh, kind, 0, 0);
-    ovl_rect(x, y, bw, bh, hit_at(NULL) == t ? OVL_RGBA(55, 62, 90, 255) : OVL_RGBA(40, 45, 62, 255));
-    ovl_text(x + 12 * s, y + (bh - size) / 2, size, color, ui_text(text));
+    (void)color;
+    pill(x, y, bw, bh, s, 0, hit_at(NULL) == t);
+    pill_text(x, y, bw, bh, size, s, 0, ui_text(text));
 }
 
 /* A pad button's picture (L, R beside the tabs: they switch the pages), and the pointer's too. */
 static void button_icon(float x, float y, float bw, float bh, float s, int kind, const char *text)
 {
     const Hit *t = hit_add(x, y, bw, bh, kind, 0, 0);
-    ovl_rect(x, y, bw, bh, hit_at(NULL) == t ? OVL_RGBA(100, 108, 140, 255) : OVL_RGBA(78, 84, 110, 255));
-    ovl_rect(x, y + bh - 4 * s, bw, 4 * s, OVL_RGBA(40, 44, 60, 255));
+    ovl_round(x, y, bw, bh, 10 * s, OVL_RGBA(31, 42, 47, 255), OVL_RGBA(31, 42, 47, 255));
+    if (hit_at(NULL) == t)
+        ovl_round(x + 3 * s, y + 3 * s, bw - 6 * s, bh - 6 * s, 8 * s, SEA, SEA);
     float size = 30 * s;
-    ovl_text(x + (bw - text_w(text, size)) / 2, y + (bh - 4 * s - size) / 2, size, OVL_RGBA(240, 240, 245, 255), text);
+    ovl_text(x + (bw - text_w(text, size)) / 2, y + (bh - size) / 2, size, OVL_RGBA(240, 240, 245, 255), text);
 }
 
 /* Restart game, Quit game: under every page's rows (on: the cursor is on it). */
 static void foot_button(float x, float y, float bw, float bh, float s, int kind, int on, const char *text)
 {
     const Hit *t = hit_add(x, y, bw, bh, kind, 0, 0);
-    ovl_rect(x, y, bw, bh, on ? OVL_RGBA(225, 60, 60, 255) : hit_at(NULL) == t ? OVL_RGBA(55, 62, 90, 255) : OVL_RGBA(40, 45, 62, 255));
+    pill(x, y, bw, bh, s, on, hit_at(NULL) == t);
     float size = 26 * s;
-    ovl_text(x + (bw - text_w(text, size)) / 2, y + (bh - size) / 2, size, OVL_RGBA(240, 240, 245, 255), text);
+    pill_text(x, y, bw, bh, size, s, on, ui_text(text));
 }
 
 /* `s` wrapped to cols columns, at most `lines` lines (the last one ending "..." when cut). Returns the lines. */
@@ -4880,6 +5877,13 @@ static void news_tab_draw(float w, float h, float s, float yoff)
     }
 }
 
+#include "gpu_menu_classic.h"   /* (Theme > Style "classic": the menu as it was before 2026-12-22) */
+
+static void settings_draw(float w, float h, float s);
+#include "gpu_menu_audio.h" /* (the Audio page) */
+#include "gpu_menu_css.h"   /* (the character select's page) */
+#include "gpu_menu_tags.h"  /* (a name's own controls) */
+#include "gpu_menu_hud.h"   /* (the frame rate display's page; the news tab's setting) */
 void menu_draw(float w, float h)
 {
     if (wait_on)
@@ -4911,6 +5915,7 @@ void menu_draw(float w, float h)
         if (u < 1)
             k = u * u * (3 - 2 * u);
     }
+    k *= news_tab_seen_step(on_menu, k);
     if (!open_)
     {
         if (news_tab_up() || (news_open_ && news_on_main_menu()))
@@ -4926,18 +5931,214 @@ void menu_draw(float w, float h)
         else if (news_tab_up() && k > 0)
             news_tab_draw(w, h, s, -(1 - k) * (48 * 1.35f * s + 4 * s));
         draw_corner(w, s);
-        draw_toast(w, h, s);
+        look_set();
+        if (!news_open_)
+            css_button(w, h, s);
+        tags_draw(w, h, s);
+        if (look.look == LOOK_CLASSIC)
+            classic_toast(w, h, s);
+        else
+            draw_toast(w, h, s);
         return;
     }
+    look_set();
+    if (look.look == LOOK_CLASSIC && !css_docked() && page != P_HUD && page != P_NONAME)
+    {
+        classic_draw(w, h, s);
+        return;
+    }
+    ovl_game_font(2);
+    if (css_docked())
+        css_draw(w, h, s);
+    else if (page == P_HUD)
+        hud_edit_draw(w, h, s);
+    else if (page == P_NONAME)
+        noname_draw(w, h, s);
+    else
+        settings_draw(w, h, s);
+    ovl_game_font(0);
+}
+
+/* on top of a page: a question, the text being typed, or a control being waited for */
+static void boxes_draw(float w, float h, float s)
+{
+    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(150, 155, 170, 255), DIM = OVL_RGBA(110, 115, 130, 255), AMBER = OVL_RGBA(245, 190, 90, 255);
+    if (confirm)
+    {
+        float bw = 820 * s;
+        const char *q = confirm == R_RESTART        ? "Start the game again?"
+                        : confirm == R_QUIT         ? "Quit the game?"
+                        : confirm == R_REMAP_RESET  ? "Reset buttons to defaults?"
+                        : confirm == R_STICKS_RESET ? "Reset sticks to defaults?"
+                        : confirm == R_RUMBLE_RESET ? "Reset rumble to defaults?"
+                        : confirm == R_KEYS_RESET   ? "Reset keyboard keys to defaults?"
+                        : confirm == R_PROF_DELETE  ? "Delete this profile?"
+                        : confirm >= R_PROF_FIRST && confirm < R_PROF_KEEP ? "Load this profile?"
+                                                    : "Reset controller to defaults?";
+        const char *q2 = confirm == R_RESTART || confirm == R_QUIT ? "A match in progress is lost."
+                         : confirm == R_REMAP_RESET  ? "Every button of this controller goes back to its default control."
+                         : confirm == R_STICKS_RESET ? "Dead zone, range, calibration and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
+                         : confirm == R_RUMBLE_RESET ? "Rumble goes back on, at this controller's default strength."
+                         : confirm == R_KEYS_RESET   ? "Every keyboard key goes back to its default."
+                         : confirm == R_PROF_DELETE  ? "The icons stay as they are now; only the saved profile goes."
+                         : confirm >= R_PROF_FIRST && confirm < R_PROF_KEEP ? "The icons as they are now are not saved in a profile: they are lost."
+                                                     : "This controller's face buttons, buttons, sticks, rumble, D-pad and triggers go back to the defaults.";
+        float want = text_w(q2, 26 * s) + 72 * s; /* (as wide as the line, or the picture, then wrapped) */
+        if (want > bw)
+            bw = want < w - 40 * s ? want : w - 40 * s;
+        char wrapped2[400];
+        wrap_w(q2, 26 * s, bw - 72 * s, wrapped2, sizeof wrapped2);
+        int lines2 = 1;
+        for (const char *c = wrapped2; *c; c++)
+            lines2 += *c == '\n';
+        float extra = (float)(lines2 - 1) * 30 * s, bh = 200 * s + extra, bx = (w - bw) / 2, by = (h - bh) / 2;
+        modal_box(w, h, bx, by, bw, bh, s);
+        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, ui_text(q));
+        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, wrapped2);
+        mouse_button(bx + 24 * s, by + 128 * s + extra, text_w("A / Enter: yes", 26 * s) + 44 * s, 50 * s, 26 * s, s, HIT_YES, AMBER, "A / Enter: yes");
+        mouse_button(bx + 300 * s, by + 128 * s + extra, text_w("B / Esc: no", 26 * s) + 44 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: no");
+    }
+    else if (cal_open)
+    { /* a stick's edge as 16 marks, lit where it has been pushed all the way, and the stick as it is now */
+        const PadInfo *pad = cal_pad();
+        int reach = pad && pad->cal_phase == PAD_CAL_REACH, done = pad ? cal_done(pad) : 0;
+        float bw = 900 * s, bh = 520 * s, bx = (w - bw) / 2, by = (h - bh) / 2;
+        modal_box(w, h, bx, by, bw, bh, s);
+        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, ui_text(reach ? "Roll both sticks around their edge" : "Let go of both sticks"));
+        for (int k = 0; k < 2 && pad; k++)
+        {
+            float cx = bx + bw * (k ? 0.72f : 0.28f), cy = by + 240 * s, r = 120 * s;
+            for (int i = 0; i < PAD_CAL_TURNS; i++)
+            {
+                float a = (float)i * 6.2831853f / PAD_CAL_TURNS, m = (reach && pad->cal_turn[k] >> i & 1 ? 22 : 14) * s;
+                ovl_rect(cx + cosf(a) * r - m / 2, cy + sinf(a) * r - m / 2, m, m, reach && pad->cal_turn[k] >> i & 1 ? OVL_RGBA(90, 210, 120, 255) : OVL_RGBA(78, 84, 110, 255));
+            }
+            float x = (float)(pad->axis[k * 2] - (reach ? pad->cal[k][0] : 0)) / 32767, y = (float)(pad->axis[k * 2 + 1] - (reach ? pad->cal[k][1] : 0)) / 32767, d = hypotf(x, y);
+            if (d > 1) { x /= d; y /= d; }
+            ovl_rect(cx + x * (r - 22 * s) - 11 * s, cy + y * (r - 22 * s) - 11 * s, 22 * s, 22 * s, done >> k & 1 ? OVL_RGBA(90, 210, 120, 255) : WHITE);
+        }
+        if (done)
+            mouse_button(bx + 24 * s, by + bh - 72 * s, text_w(ui_text("A / Enter: save"), 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_YES, AMBER, "A / Enter: save");
+        mouse_button(bx + 300 * s, by + bh - 72 * s, text_w(ui_text("B / Esc: cancel"), 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: cancel");
+    }
+    else if (editing && !typed(editing))
+    {
+        float bw = 900 * s, bh = 600 * s, bx = (w - bw) / 2, by = (h - bh) / 2, cs = 56 * s;
+        modal_box(w, h, bx, by, bw, bh, s);
+        ovl_text(bx + 36 * s, by + 28 * s, 30 * s, GREY, editing == R_OSK ? osk_title : ui_text(editing == R_NET_NAME ? "Your name"
+                                                                                    : editing == R_PROF_NAME  ? "The profile's name"
+                                                                                    : editing == R_NET_CODE   ? (net.mode == NET_HOST ? "Room name" : "Lobby code")
+                                                                                                              : "Server (host:port)"));
+        char t[80];
+        snprintf(t, sizeof t, "%s_", edit_buf);
+        ovl_rect(bx + 30 * s, by + 72 * s, bw - 60 * s, 56 * s, NIGHT);
+        ovl_text(bx + 44 * s, by + 82 * s, 34 * s, WHITE, t);
+        float gx = bx + (bw - GRID_COLS * cs) / 2, gy = by + 160 * s;
+        for (int r = 0; r < GRID_ROWS; r++)
+            for (int c = 0; c < grid_cols(r); c++)
+            {
+                char cell[16];
+                float cx = gx + c * cs, cw = cs - 6 * s;
+                if (r < GRID_ROWS - 1)
+                    snprintf(cell, sizeof cell, "%c", GRID[r][c]);
+                else if (c == 0)
+                    snprintf(cell, sizeof cell, ":");
+                else
+                {
+                    snprintf(cell, sizeof cell, "%s", ui_text(GRID_KEYS[c - 1]));
+                    cx = gx + cs + (c - 1) * 2.75f * cs;
+                    cw = 2.75f * cs - 6 * s;
+                }
+                int on = r == grid_r && c == grid_c;
+                hit_add(cx, gy + r * cs, cw + 6 * s, cs, HIT_GRID, r, c);
+                const Hit *o_ = hit_at(NULL);
+                pill(cx, gy + r * cs, cw, cs - 6 * s, s, on, o_ && o_->kind == HIT_GRID && o_->a == r && o_->b == c);
+                pill_text(cx, gy + r * cs, cw, cs - 6 * s, 28 * s, s, on, cell);
+            }
+        ovl_text(bx + 36 * s, by + bh - 52 * s, 22 * s, DIM, ui_text("Type, then Enter (Esc: cancel). Pad: A types, B deletes, + done, L cancels."));
+    }
+    else if (capture_key >= 0)
+    {
+        static const char *const KEYS = "a letter, digit, arrow, Enter, Space, Shift, Ctrl, Alt, Tab or the number pad";
+        float want = text_w(KEYS, 26 * s) + 72 * s, bw = want > 900 * s ? want : 900 * s, bh = 200 * s, bx = (w - bw) / 2, by = (h - bh) / 2; /* (as wide as its longest line) */
+        modal_box(w, h, bx, by, bw, bh, s);
+        char t[480];
+        snprintf(t, sizeof t, ui_text("Press the key for %s"), pad_key_label(capture_key));
+        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, t);
+        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, ui_text(KEYS));
+        ULONGLONG now = GetTickCount64();
+        snprintf(t, sizeof t, ui_text("Esc: cancel   (%d s)"), capture_until > now ? (int)((capture_until - now + 999) / 1000) : 0);
+        ovl_text(bx + 36 * s, by + 140 * s, 26 * s, AMBER, t);
+    }
+    else if (capture_button >= 0)
+    {
+        float bw = 900 * s, bh = 200 * s, bx = (w - bw) / 2, by = (h - bh) / 2;
+        modal_box(w, h, bx, by, bw, bh, s);
+        char t[480];
+        PadInfo *pad = pad_slot >= 0 ? &pads[pad_slot] : NULL;
+        snprintf(t, sizeof t, ui_text("Press the control for %s"), pad_button_name(capture_button));
+        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, t);
+        snprintf(t, sizeof t, "on %.60s", pad ? pad->name : "the controller");
+        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, t);
+        ULONGLONG now = GetTickCount64();
+        snprintf(t, sizeof t, ui_text("Esc: cancel   (%d s)"), capture_until > now ? (int)((capture_until - now + 999) / 1000) : 0);
+        ovl_text(bx + 36 * s, by + 140 * s, 26 * s, AMBER, t);
+    }
+}
+
+static void settings_draw(float w, float h, float s)
+{
     nhits = 0;
     draw_w = w;
     draw_h = h;
-    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(150, 155, 170, 255), DIM = OVL_RGBA(110, 115, 130, 255),
-                   AMBER = OVL_RGBA(245, 190, 90, 255), ACCENT = OVL_RGBA(225, 60, 60, 255);
-    ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 150));
-    float px = w * 0.06f, py = h * 0.06f, pw = w * 0.88f, ph = h * 0.88f;
-    box(px, py, pw, ph, s);
-    ovl_text(px + 32 * s, py + 22 * s, 44 * s, WHITE, page == P_PICKS ? picks_title : ui_text("Settings"));
+    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255);
+    /* it slides in over a sixth of a second when it opens (drawn after a while of not being) */
+    static ULONGLONG drawn_at, opened_at;
+    ULONGLONG tick = GetTickCount64();
+    if (tick - drawn_at > 250)
+        opened_at = tick;
+    drawn_at = tick;
+    float in = (float)(tick - opened_at) / 160;
+    in = in >= 1 ? 1 : 1 - (1 - in) * (1 - in) * (1 - in);
+    float slide = (1 - in) * 90 * s, bar_h = 96 * s; /* (the help bar) */
+    /* the screen: light grey, let through a little (a match goes on behind it), a wide disc at the right, the band and the bar */
+    float thick = look.opacity >= 100 ? 1 : (float)look.opacity / 100, shown = thick * 1.06f > 1 ? 1 : thick * 1.06f; /* (Background opacity: 100 hides the game) */
+    ovl_rect(0, 0, w, h, AIR_(255 * thick * in));
+    if (look.back == BACK_SMASH4)
+    { /* (Smash 4's main menu: the colour at the top, a pale middle, a floor in the colour) */
+        const Rgb *T = &look.top, *F = &look.floor_;
+        ovl_fade(0, 0, w, h * 0.36f, OVL_RGBA((*T)[0], (*T)[1], (*T)[2], (unsigned)(255 * shown * in)), OVL_RGBA((*T)[0], (*T)[1], (*T)[2], 0));
+        ovl_fade(0, h * 0.50f, w, h * 0.24f, OVL_RGBA((*F)[0], (*F)[1], (*F)[2], 0), OVL_RGBA((*F)[0], (*F)[1], (*F)[2], (unsigned)(235 * shown * in)));
+        ovl_rect(0, h * 0.74f, w, h * 0.26f, OVL_RGBA((*F)[0], (*F)[1], (*F)[2], (unsigned)(235 * shown * in)));
+    }
+    {
+        float R_ = h * 0.62f, cx = w - h * 0.36f, cy = h * 0.40f;
+        for (int k = 0; k < 64 && look.back != BACK_SMASH4; k++)
+        { /* (in strips: each a slice of it) */
+            float a0 = -1 + (float)k / 32, a1 = -1 + (float)(k + 1) / 32, x0 = R_ * sqrtf(1 - a0 * a0), x1 = R_ * sqrtf(a1 < 1 ? 1 - a1 * a1 : 0);
+            float r0 = cx + x0 < w ? cx + x0 : w, r1 = cx + x1 < w ? cx + x1 : w;
+            const float q[8] = {cx - x0, cy + R_ * a0, r0, cy + R_ * a0, r1, cy + R_ * a1, cx - x1, cy + R_ * a1};
+            ovl_quad(q, OVL_RGBA(0, 0, 0, (unsigned)(7 * thick * in)));
+        }
+        float up = -slide; /* (the band comes down, the bar up) */
+        const float shade[8] = {0, up, w, up, w, up + 48 * s, 0, up + 76 * s};
+        if (look.back != BACK_PLAIN)
+            parade_draw(w, h, s, in * shown);
+        ovl_quad(shade, OVL_RGBA(0, 0, 0, 40));
+        band_draw(w, up, 70 * s, 42 * s, s, 1);
+    }
+    float pw = w * 0.92f < h * 1.68f ? w * 0.92f : h * 1.68f; /* (a very wide picture: the rows stay in the middle, a value near its name) */
+    float px = floorf((w - pw) / 2 - slide);
+    ovl_rect(0, h - bar_h + slide, w, bar_h, NIGHT);
+    {
+        ovl_game_font(1);
+        const char *title = page == P_PICKS ? picks_title : ui_text("Settings");
+        float tw = ovl_text_w(46 * s, title), x0 = px - 6 * s;
+        const float q[8] = {x0 - 18 * s, 0, x0 + tw + 250 * s, 0, x0 + tw + 70 * s, 52 * s, x0, 98 * s};
+        ovl_quad(q, NIGHT);
+        edged(px + 34 * s, 14 * s, 46 * s, 2 * s, SKY, title);
+        ovl_game_font(2);
+    }
     char banner[600] = "";
     char status[512];
     net_status(status, sizeof status);
@@ -4953,52 +6154,59 @@ void menu_draw(float w, float h)
     char t[480];
     int have_toast = toast_now(t, sizeof t);
     if (have_toast)
-        ovl_text(px + 300 * s, py + 34 * s, 24 * s, WHITE, t); /* (a message, in the menu: here) */
+        ovl_text(px + 400 * s, 11 * s, 24 * s, WHITE, t); /* (a message, in the menu: here) */
     else if (banner[0])
-        ovl_text(px + 300 * s, py + 34 * s, 24 * s, strstr(status, "Room:") ? ACCENT : AMBER, banner);
+        ovl_text(px + 400 * s, 11 * s, 24 * s, strstr(status, "Room:") ? WHITE : OVL_RGBA(255, 236, 120, 255), banner);
     { /* a legend in the top right corner: what the amber square on a row means (left out when a message would run into it) */
         const char *key = ui_text("Takes effect on next start");
         float ls = 22 * s, lw = text_w(key, ls), sq = 14 * s, lx0 = px + pw - 32 * s - lw - sq - 10 * s;
         const char *msg = have_toast ? t : banner;
-        if (page != P_PICKS && (!msg[0] || px + 300 * s + text_w(msg, 24 * s) + 24 * s < lx0))
+        if (page != P_PICKS && (!msg[0] || px + 400 * s + text_w(msg, 24 * s) + 24 * s < lx0))
         {
-            ovl_rect(lx0, py + 40 * s, sq, sq, AMBER);
-            ovl_text(lx0 + sq + 10 * s, py + 36 * s, ls, GREY, key);
+            ovl_rect(lx0 - 2 * s, 13 * s, sq + 4 * s, sq + 4 * s, NIGHT);
+            ovl_rect(lx0, 15 * s, sq, sq, SUN);
+            ovl_text(lx0 + sq + 10 * s, 10 * s, ls, WHITE, key);
         }
     }
     /* the pages: tabs across the top, between the L and R buttons that switch them */
-    float tab_y = py + 92 * s, tab_h = 56 * s, icon = 56 * s;
+    float tab_y = 108 * s, tab_h = 60 * s, icon = 56 * s;
     float lx = px + 32 * s, rx_icon = px + pw - 32 * s - icon;
     float tabs_x = lx + icon + 16 * s, tab_w = (rx_icon - 16 * s - tabs_x) / PAGES;
     if (page != P_PICKS) /* (the game's page of switches: no tabs, it is answered or backed out of) */
-        button_icon(lx, tab_y + 4 * s, icon, tab_h - 8 * s, s, HIT_PREV, "L");
+        button_icon(lx, tab_y + 6 * s, icon, tab_h - 12 * s, s, HIT_PREV, "L");
     if (page != P_PICKS)
-        button_icon(rx_icon, tab_y + 4 * s, icon, tab_h - 8 * s, s, HIT_NEXT, "R");
+        button_icon(rx_icon, tab_y + 6 * s, icon, tab_h - 12 * s, s, HIT_NEXT, "R");
     for (int i = 0; i < PAGES && page != P_PICKS; i++)
     {
-        int on = page == i || (SUB_PAGE(page) && i == P_PADS);
+        int on = page == i || (SUB_PAGE(page) && i == P_PADS) || (page == P_CSS && i == P_THEME);
         float x = tabs_x + (float)i * tab_w;
         const Hit *t = hit_add(x, tab_y, tab_w, tab_h, HIT_PAGE, i, 0);
-        if (on)
+        static const int ICON[] = {OVL_ICON_DISPLAY, OVL_ICON_CONTROLLERS, OVL_ICON_ONLINE, OVL_ICON_GAME, OVL_ICON_AUDIO, OVL_ICON_LOBBY, OVL_ICON_MODS, OVL_ICON_EXPERIMENTAL, OVL_ICON_THEME};
+        float bx = x + 7 * s, bw = tab_w - 14 * s, side = 52 * s, edge = on ? 4 * s : 3 * s;
+        pill(bx, tab_y, bw, tab_h, s, on, hit_at(NULL) == t);
+        /* its picture, on a darker end with a slanted edge */
+        const float q[8] = {bx + edge, tab_y + edge, bx + side + 10 * s, tab_y + edge, bx + side - 4 * s, tab_y + tab_h - edge, bx + edge, tab_y + tab_h - edge};
+        ovl_quad(q, on ? NIGHT : FACE_SIDE);
+        if (!ovl_icon(ICON[i], bx + 9 * s, tab_y + 11 * s, side - 14 * s, tab_h - 22 * s, on ? SNOW : SEA_INK))
         {
-            ovl_rect(x + 2 * s, tab_y, tab_w - 4 * s, tab_h, OVL_RGBA(55, 62, 90, 255));
-            ovl_rect(x + 2 * s, tab_y + tab_h - 4 * s, tab_w - 4 * s, 4 * s, ACCENT);
+            char key[8];
+            snprintf(key, sizeof key, "%d", i + 1);
+            ovl_text(bx + 18 * s, tab_y + (tab_h - 30 * s) / 2, 30 * s, on ? SNOW : SEA_INK, key);
         }
-        else if (hit_at(NULL) == t)
-            ovl_rect(x + 2 * s, tab_y, tab_w - 4 * s, tab_h, OVL_RGBA(40, 45, 62, 255));
-        char name[32];
-        snprintf(name, sizeof name, "%d %s", i + 1, ui_text(PAGE_NAMES[i]));
-        ovl_text(x + (tab_w - text_w(name, 30 * s)) / 2, tab_y + 12 * s, 30 * s, on ? WHITE : GREY, name);
+        const char *name = ui_text(PAGE_NAMES[i]);
+        float ns = 27 * s, room_ = bw - side - 16 * s;
+        ovl_game_font(1);
+        while (ns > 13 * s && ovl_text_w(ns, name) > room_)
+            ns -= 0.5f * s;
+        pill_text(bx + side + 6 * s, tab_y, room_ + 4 * s, tab_h, ns, s, on, name);
     }
-    ovl_rect(px + 20 * s, tab_y + tab_h + 10 * s, pw - 40 * s, 2 * s, OVL_RGBA(60, 66, 90, 255));
     /* the rows */
-    float rx = px + 32 * s, ry = tab_y + tab_h + 34 * s, rw = pw - 64 * s, rh = 50 * s, size = 29 * s;
-    float help_y = py + ph - 150 * s;
+    float rx = px + 32 * s, ry = tab_y + tab_h + 26 * s, rw = pw - 64 * s, rh = (page == P_AUDIO ? 86 : 52) * s, size = (page == P_AUDIO ? 38 : 29) * s; /* (the Audio page: large, as the game's Sound screen) */
     /* under the rows: Restart game and Quit game, on every page (the cursor goes there past the last row) */
-    float fb_w = 220 * s, fb_h = 46 * s, fb_y = py + ph - 62 * s, quit_x = px + pw - 32 * s - fb_w, restart_x = quit_x - 16 * s - fb_w;
+    float fb_w = 220 * s, fb_h = 46 * s, fb_y = h - bar_h - 64 * s, quit_x = px + pw - 32 * s - fb_w, restart_x = quit_x - 16 * s - fb_w;
     foot_button(restart_x, fb_y, fb_w, fb_h, s, HIT_RESTART, at_foot() && foot == 1, "Restart game");
     foot_button(quit_x, fb_y, fb_w, fb_h, s, HIT_QUIT, at_foot() && foot == 2, "Quit game");
-    float avail = help_y - 16 * s - ry;
+    float avail = fb_y - 10 * s - ry;
     /* (how many rows fit from row a: a section's name is slimmer than a row) */
 #define FIT_FROM(a, out)                                                      do                                                                        {                                                                             float used_ = 0;                                                          (out) = 0;                                                                for (int q_ = (a); q_ < nrows; q_++)                                      {                                                                             used_ += rows[q_].id == R_HEADER ? (q_ == 0 ? rh * 1.1f : rh * 1.7f) : rh;                       if (used_ > avail + 0.01f)                                                    break;                                                                (out)++;                                                              }                                                                     } while (0)
     int fit;
@@ -5039,7 +6247,7 @@ void menu_draw(float w, float h)
         if (!free_view && !above && sel[page] < fit)
             *t0 = 0;
     }
-    float vx = rx + rw * 0.40f, ycur = ry;
+    float vx = rx + rw * 0.46f, ycur = ry;
     for (int i = *t0; i < nrows && i < *t0 + fit; i++)
     {
         const Row *r = &rows[i];
@@ -5050,24 +6258,63 @@ void menu_draw(float w, float h)
         float lx = rx + 16 * s;
         if (r->id == R_SPACER)
         { /* an empty row, a line across its middle: the rows that can be chosen meet those that cannot */
-            ovl_rect(rx, y - 6 * s + (rh - 4 * s) / 2 - s, rw, 2 * s, OVL_RGBA(95, 103, 138, 255));
+            ovl_rect(rx, y - 6 * s + (rh - 4 * s) / 2 - s, rw, 2 * s, look.rule);
             continue;
         }
         if (r->id == R_HEADER)
-        { /* a section's name: larger, with space above it (not at the top of the page) */
-            ovl_text(lx, y + (i == 0 ? 0 : 25 * s), 34 * s, OVL_RGBA(215, 220, 235, 255), r->label);
+        { /* a section's name: on a black plate, with space above it (not at the top of the page) */
+            float hy = y + (i == 0 ? -3 * s : 29 * s);
+            ovl_game_font(1);
+            float hw = ovl_text_w(26 * s, r->label) + 54 * s;
+            ovl_rect(rx, hy + 33 * s, rw, 3 * s, look.line);
+            plate(rx, hy, hw, 36 * s, 12 * s, NIGHT, NIGHT);
+            ovl_letter_shadow(0);
+            ovl_text(rx + 28 * s, hy + 5 * s, 26 * s, SKY, r->label);
+            ovl_letter_shadow(1);
+            ovl_game_font(2);
             continue;
         }
-        if (!on) /* a hairline under the row, in place of stripes: the eye follows a row from the label to its value */
-            ovl_rect(rx + 8 * s, floorf(y - 6 * s + rh - 3 * s), rw - 16 * s, s < 1 ? 1 : floorf(s), OVL_RGBA(40, 46, 66, 255));
-        if (on)
-        { /* the row under the cursor: a rectangle round it, the row itself left as it is */
-            /* whole pixels: a line on a fraction of a pixel is 2 pixels thick here and 3 there */
-            float bx = floorf(rx + 0.5f), by = floorf(y - 6 * s + 0.5f), bw = floorf(rx + rw + 0.5f) - bx, bh = floorf(y - 6 * s + rh - 4 * s + 0.5f) - by;
-            ovl_rect(bx, by, bw, bh, OVL_RGBA(225, 60, 60, 150)); /* the whole row filled with the menu's red (the bars' colour), translucent */
-            ovl_rect(bx, by, floorf(6 * s + 0.5f), bh, ACCENT);   /* and a solid bar at its left edge */
+        const Hit *over = hit_at(NULL);
+        if (page == P_AUDIO)
+        {
+            audio_row(r, rx, floorf(y - 2 * s), rw, rh - 14 * s, s, on, over && over->kind != HIT_PAGE && over->a == r->id);
+            continue;
         }
-        ovl_text(lx, y, size, !pick ? DIM : WHITE, r->label);
+        float ph_ = rh - 11 * s, py_ = floorf(y - 2 * s);
+        if (pick)
+        {
+            pill(rx, py_, rw, ph_, s, on, over && over->kind == HIT_ROW && over->a == (int)r->id);
+            float e_ = on ? 4 * s : 3 * s;
+            const float q[8] = {rx + e_, py_ + e_, vx - 28 * s, py_ + e_, vx - 40 * s, py_ + ph_ - e_, rx + e_, py_ + ph_ - e_};
+            if (!on)
+                ovl_quad(q, over && over->kind == HIT_ROW && over->a == (int)r->id ? FACE : FACE_SIDE);
+        }
+        else
+        {
+            ovl_rect(rx, py_, rw, ph_, OVL_RGBA(look.info[0], look.info[1], look.info[2], 226)); /* (the fighters going by show through only a little) */
+            if (on)
+                ovl_rect(rx, py_, 6 * s, ph_, SEA);
+        }
+        {
+            char label[480];
+            snprintf(label, sizeof label, "%s", r->label);
+            ovl_game_font(1);
+            while (label[0] && ovl_text_w(size, label) > vx - 44 * s - lx)
+            { /* (a long name: cut before the value) */
+                size_t n_ = strlen(label);
+                if (n_ > 3 && !strcmp(label + n_ - 3, "..."))
+                    label[n_ - 3] = 0;
+                label[ui_prefix_bytes(label, ui_text_columns(label) - 1)] = 0;
+                strcat(label, "...");
+                if (strlen(label) <= 3)
+                    break;
+            }
+            if (pick && on)
+                edged(lx, y + 4 * s, size, 1.8f * s, SNOW, label);
+            else
+                ovl_text(lx, y + 4 * s, size, pick ? INK : INK_SOFT, label);
+            ovl_game_font(2);
+        }
         char v[480];
         if (r->kind == K_CHOICE && on)
             snprintf(v, sizeof v, "< %s >", (r->kind == K_TEXT || r->id == R_NET_NAME || r->id == R_NET_STATUS || r->id == R_MOD_CODE ? r->value : ui_text(r->value)));
@@ -5077,24 +6324,40 @@ void menu_draw(float w, float h)
          * (the help line says so in words) */
         const char *tag = r->note[0] ? r->note : "";
         float tag_size = 22 * s, tag_w = tag[0] ? text_w(tag, tag_size) : r->when == W_RESTART ? 14 * s : 0;
-        int room = (int)((rx + rw - 24 * s - tag_w - vx) / (size / 2)) - 1;
-        if (room > 0 && ui_text_columns(v) > room)
+        float room = rx + rw - 32 * s - tag_w - vx;
+        ovl_game_font(1); /* (as the names: the Options screens' heavy face) */
+        for (int cols = ui_text_columns(v); ovl_text_w(size, v) > room && cols > 3; cols--)
         {
-            v[ui_prefix_bytes(v, room > 3 ? room - 3 : 0)] = 0;
-            strcat(v, "...");
+            v[ui_prefix_bytes(v, cols - 1)] = 0;
+            if (cols - 1 <= 3 || ovl_text_w(size, v) + ovl_text_w(size, "...") <= room)
+            {
+                strcat(v, "...");
+                break;
+            }
         }
         Hit *t = hit_add(rx, y - 6 * s, rw, rh, HIT_ROW, r->id, 0);
         snprintf(t->label, sizeof t->label, "%s", r->label);
         t->value_x = vx;
-        t->value_mid = vx + text_w(v, size) / 2; /* (a choice: its left half steps back, the rest forward) */
-        ovl_text(vx, y, size, r->warn ? ACCENT : r->kind == K_INFO ? GREY
-                                             : on                  ? WHITE
-                                                                   : OVL_RGBA(200, 205, 220, 255),
-                 v);
+        t->value_mid = vx + ovl_text_w(size, v) / 2; /* (a choice: its left half steps back, the rest forward) */
+        if (typed(r->id))
+        {
+            t->num0 = vx + (on ? ovl_text_w(size, "< ") : 0);
+            t->num1 = t->num0 + ovl_text_w(size, r->value);
+        }
+        if (editing == r->id && typed(r->id))
+            typed_text(vx + ovl_text_w(size, "< "), y + 4 * s, size, s);
+        else if (pick && on)
+            edged(vx, y + 4 * s, size, 1.8f * s, r->warn ? OVL_RGBA(255, 150, 140, 255) : OVL_RGBA(255, 232, 60, 255), v);
+        else
+            ovl_text(vx, y + 4 * s, size, r->warn ? (look.look == LOOK_DARK ? OVL_RGBA(255, 128, 128, 255) : OVL_RGBA(196, 0, 24, 255)) : INK, v);
+        ovl_game_font(2);
         if (tag[0])
-            ovl_text(rx + rw - 16 * s - tag_w, y + 5 * s, tag_size, on ? OVL_RGBA(255, 225, 225, 255) : DIM, tag);
+            ovl_text(rx + rw - 18 * s - tag_w, y + 8 * s, tag_size, on && pick ? SNOW : INK_SOFT, tag);
         else if (r->when == W_RESTART)
-            ovl_rect(rx + rw - 16 * s - tag_w, y + 8 * s, 14 * s, 14 * s, on ? OVL_RGBA(255, 225, 225, 255) : AMBER);
+        {
+            ovl_rect(rx + rw - 24 * s - tag_w, py_ + (ph_ - 18 * s) / 2, 18 * s, 18 * s, NIGHT);
+            ovl_rect(rx + rw - 22 * s - tag_w, py_ + (ph_ - 14 * s) / 2, 14 * s, 14 * s, SUN);
+        }
     }
     if (nrows > fit)
     { /* a scroll bar at the right, outside the rows: the track the height of the visible rows, the thumb how much of the page shows and where */
@@ -5103,11 +6366,10 @@ void menu_draw(float w, float h)
         if (thumb < 30 * s)
             thumb = 30 * s;
         float at = ty + (th - thumb) * (float)*t0 / (float)(nrows - fit);
-        ovl_rect(tx, ty, tw, th, OVL_RGBA(27, 31, 45, 255));
-        ovl_rect(tx, at, tw, thumb, OVL_RGBA(110, 118, 150, 255));
+        ovl_rect(tx, ty, tw, th, look.look == LOOK_DARK ? OVL_RGBA(255, 255, 255, 40) : OVL_RGBA(0, 0, 0, 50));
+        ovl_rect(tx, at, tw, thumb, SEA);
     }
     /* the selected row's help, and the keys */
-    ovl_rect(px + 20 * s, help_y - 8 * s, pw - 40 * s, 2 * s, OVL_RGBA(60, 66, 90, 255));
     const char *help = at_foot() ? (foot == 1 ? "Starts the game again (for the settings with an amber square). A match in progress is lost."
                                                : "Closes the game. A match in progress is lost.")
                        : sel[page] < nrows ? rows[sel[page]].help : NULL;
@@ -5119,10 +6381,31 @@ void menu_draw(float w, float h)
             snprintf(full, sizeof full, "%s %s", help, ui_text("Takes effect when the game starts again."));
             help = full;
         }
-        wrap(help, (int)((pw - 80 * s) / (13 * s)), wrapped, sizeof wrapped);
-        ovl_text(px + 36 * s, help_y + 4 * s, 26 * s, OVL_RGBA(200, 210, 230, 255), wrapped);
+        ovl_game_font(3);
+        float hs = 29 * s, hy_; /* (at most three lines of it: smaller when it is longer) */
+        for (;; hs -= s)
+        {
+            int n_ = 1;
+            wrap_w(help, hs, pw - 64 * s, wrapped, sizeof wrapped);
+            for (const char *c = wrapped; *c; c++)
+                n_ += *c == '\n';
+            hy_ = h - bar_h / 2 + slide - (float)n_ * hs / 2;
+            if ((float)n_ * hs <= 84 * s || hs <= 15 * s)
+                break;
+        }
+        for (const char *c = wrapped; c; hy_ += hs)
+        { /* (each line in the middle, as the game's) */
+            const char *nl = strchr(c, '\n');
+            char line_[1800];
+            snprintf(line_, sizeof line_, "%.*s", nl ? (int)(nl - c) : (int)strlen(c), c);
+            ovl_text((w - ovl_text_w(hs, line_)) / 2, hy_, hs, SNOW, line_);
+            c = nl ? nl + 1 : NULL;
+        }
+        ovl_game_font(2);
     }
-    ovl_text(px + 36 * s, py + ph - 44 * s, 22 * s, DIM, ui_text(
+    const char *keys_ = ui_text(
+             typed(editing) ? "0-9: type   Up/Down: 1   Left/Right: 10   Enter/A: done   Esc/B: as it was"
+             : page == P_AUDIO ? "Up/Down: choose   Left/Right: change   A/Enter: type a number   L/R, Q/E or Tab: page   B/Esc: close" :
              page == P_REMAP    ? "Up/Down: choose   A/Enter: press a new control   Y/Delete: default   B/Backspace: back   Esc: close"
              : page == P_KEYS   ? "Up/Down: choose   A/Enter: press a new key   Y/Delete: default   B/Backspace: back   Esc: close"
              : page == P_INPUTS ? "The numbers update live   B/Backspace: back   Esc: close"
@@ -5130,123 +6413,16 @@ void menu_draw(float w, float h)
              : page == P_PICKS  ? "Up/Down: choose   Left/Right, A/Enter: switch   A on Play!: start   B/Esc: back"
              : page == P_ASSIGN ? "A on a controller: its player (not on Back)   B/Backspace or A on Back: done   Esc: close"
              : page == P_STICKS || page == P_RUMBLE || page == P_CUSTOM || page == P_CTRLS ? "Up/Down: choose   Left/Right: change   A/Enter: select   B/Backspace: back   Esc: close"
-                                : "Up/Down: choose   Left/Right: change   A/Enter: select   L/R, Q/E or Tab: page   B/Esc: close"));
-    /* on top: a question, the text being typed, or a control being waited for */
-    if (confirm)
-    {
-        float bw = 820 * s;
-        const char *q = confirm == R_RESTART        ? "Start the game again?"
-                        : confirm == R_QUIT         ? "Quit the game?"
-                        : confirm == R_REMAP_RESET  ? "Reset buttons to defaults?"
-                        : confirm == R_STICKS_RESET ? "Reset sticks to defaults?"
-                        : confirm == R_RUMBLE_RESET ? "Reset rumble to defaults?"
-                        : confirm == R_KEYS_RESET   ? "Reset keyboard keys to defaults?"
-                                                    : "Reset controller to defaults?";
-        const char *q2 = confirm == R_RESTART || confirm == R_QUIT ? "A match in progress is lost."
-                         : confirm == R_REMAP_RESET  ? "Every button of this controller goes back to its default control."
-                         : confirm == R_STICKS_RESET ? "Dead zone, range, calibration and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
-                         : confirm == R_RUMBLE_RESET ? "Rumble goes back on, at this controller's default strength."
-                         : confirm == R_KEYS_RESET   ? "Every keyboard key goes back to its default."
-                                                     : "This controller's face buttons, buttons, sticks, rumble, D-pad and triggers go back to the defaults.";
-        float want = text_w(q2, 26 * s) + 72 * s; /* (as wide as the line, or the picture, then wrapped) */
-        if (want > bw)
-            bw = want < w - 40 * s ? want : w - 40 * s;
-        char wrapped2[400];
-        wrap(q2, (int)((bw - 72 * s) / (13 * s)), wrapped2, sizeof wrapped2);
-        int lines2 = 1;
-        for (const char *c = wrapped2; *c; c++)
-            lines2 += *c == '\n';
-        float extra = (float)(lines2 - 1) * 30 * s, bh = 200 * s + extra, bx = (w - bw) / 2, by = (h - bh) / 2;
-        modal_box(w, h, bx, by, bw, bh, s);
-        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, ui_text(q));
-        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, wrapped2);
-        mouse_button(bx + 24 * s, by + 128 * s + extra, text_w("A / Enter: yes", 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_YES, AMBER, "A / Enter: yes");
-        mouse_button(bx + 300 * s, by + 128 * s + extra, text_w("B / Esc: no", 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: no");
+                                : "Up/Down: choose   Left/Right: change   A/Enter: select   L/R, Q/E or Tab: page   B/Esc: close");
+    float ks = 22 * s;
+    while (ks > 12 * s && ovl_text_w(ks, keys_) > restart_x - px - 56 * s)
+        ks -= 0.5f * s;
+    { /* (on a pale plate: the fighters go by behind it) */
+        float kw = ovl_text_w(ks, keys_) + 28 * s;
+        ovl_rect(px + 22 * s, fb_y + 5 * s, kw, fb_h - 10 * s, AIR_(look.back == BACK_PLAIN && look.opacity > 60 ? 0 : 215));
     }
-    else if (cal_open)
-    { /* a stick's edge as 16 marks, lit where it has been pushed all the way, and the stick as it is now */
-        const PadInfo *pad = cal_pad();
-        int reach = pad && pad->cal_phase == PAD_CAL_REACH, done = pad ? cal_done(pad) : 0;
-        float bw = 900 * s, bh = 520 * s, bx = (w - bw) / 2, by = (h - bh) / 2;
-        modal_box(w, h, bx, by, bw, bh, s);
-        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, ui_text(reach ? "Roll both sticks around their edge" : "Let go of both sticks"));
-        for (int k = 0; k < 2 && pad; k++)
-        {
-            float cx = bx + bw * (k ? 0.72f : 0.28f), cy = by + 240 * s, r = 120 * s;
-            for (int i = 0; i < PAD_CAL_TURNS; i++)
-            {
-                float a = (float)i * 6.2831853f / PAD_CAL_TURNS, m = (reach && pad->cal_turn[k] >> i & 1 ? 22 : 14) * s;
-                ovl_rect(cx + cosf(a) * r - m / 2, cy + sinf(a) * r - m / 2, m, m, reach && pad->cal_turn[k] >> i & 1 ? OVL_RGBA(90, 210, 120, 255) : OVL_RGBA(78, 84, 110, 255));
-            }
-            float x = (float)(pad->axis[k * 2] - (reach ? pad->cal[k][0] : 0)) / 32767, y = (float)(pad->axis[k * 2 + 1] - (reach ? pad->cal[k][1] : 0)) / 32767, d = hypotf(x, y);
-            if (d > 1) { x /= d; y /= d; }
-            ovl_rect(cx + x * (r - 22 * s) - 11 * s, cy + y * (r - 22 * s) - 11 * s, 22 * s, 22 * s, done >> k & 1 ? OVL_RGBA(90, 210, 120, 255) : WHITE);
-        }
-        if (done)
-            mouse_button(bx + 24 * s, by + bh - 72 * s, text_w(ui_text("A / Enter: save"), 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_YES, AMBER, "A / Enter: save");
-        mouse_button(bx + 300 * s, by + bh - 72 * s, text_w(ui_text("B / Esc: cancel"), 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: cancel");
-    }
-    else if (editing)
-    {
-        float bw = 900 * s, bh = 600 * s, bx = (w - bw) / 2, by = (h - bh) / 2, cs = 56 * s;
-        modal_box(w, h, bx, by, bw, bh, s);
-        ovl_text(bx + 36 * s, by + 28 * s, 30 * s, GREY, editing == R_OSK ? osk_title : ui_text(editing == R_NET_NAME ? "Your name"
-                                                                                    : editing == R_NET_CODE   ? (net.mode == NET_HOST ? "Room name" : "Lobby code")
-                                                                                                              : "Server (host:port)"));
-        char t[80];
-        snprintf(t, sizeof t, "%s_", edit_buf);
-        ovl_rect(bx + 30 * s, by + 72 * s, bw - 60 * s, 56 * s, OVL_RGBA(16, 18, 26, 255));
-        ovl_text(bx + 44 * s, by + 82 * s, 34 * s, WHITE, t);
-        float gx = bx + (bw - GRID_COLS * cs) / 2, gy = by + 160 * s;
-        for (int r = 0; r < GRID_ROWS; r++)
-            for (int c = 0; c < grid_cols(r); c++)
-            {
-                char cell[16];
-                float cx = gx + c * cs, cw = cs - 6 * s;
-                if (r < GRID_ROWS - 1)
-                    snprintf(cell, sizeof cell, "%c", GRID[r][c]);
-                else if (c == 0)
-                    snprintf(cell, sizeof cell, ":");
-                else
-                {
-                    snprintf(cell, sizeof cell, "%s", ui_text(GRID_KEYS[c - 1]));
-                    cx = gx + cs + (c - 1) * 2.75f * cs;
-                    cw = 2.75f * cs - 6 * s;
-                }
-                int on = r == grid_r && c == grid_c;
-                hit_add(cx, gy + r * cs, cw + 6 * s, cs, HIT_GRID, r, c);
-                ovl_rect(cx, gy + r * cs, cw, cs - 6 * s, on ? OVL_RGBA(225, 60, 60, 255) : OVL_RGBA(40, 45, 62, 255));
-                ovl_text(cx + (cw - text_w(cell, 30 * s)) / 2, gy + r * cs + 10 * s, 30 * s, WHITE, cell);
-            }
-        ovl_text(bx + 36 * s, by + bh - 52 * s, 22 * s, DIM, ui_text("Type, then Enter (Esc: cancel). Pad: A types, B deletes, + done, L cancels."));
-    }
-    else if (capture_key >= 0)
-    {
-        static const char *const KEYS = "a letter, digit, arrow, Enter, Space, Shift, Ctrl, Alt, Tab or the number pad";
-        float want = text_w(KEYS, 26 * s) + 72 * s, bw = want > 900 * s ? want : 900 * s, bh = 200 * s, bx = (w - bw) / 2, by = (h - bh) / 2; /* (as wide as its longest line) */
-        modal_box(w, h, bx, by, bw, bh, s);
-        char t[480];
-        snprintf(t, sizeof t, ui_text("Press the key for %s"), pad_key_label(capture_key));
-        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, t);
-        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, ui_text(KEYS));
-        ULONGLONG now = GetTickCount64();
-        snprintf(t, sizeof t, ui_text("Esc: cancel   (%d s)"), capture_until > now ? (int)((capture_until - now + 999) / 1000) : 0);
-        ovl_text(bx + 36 * s, by + 140 * s, 26 * s, AMBER, t);
-    }
-    else if (capture_button >= 0)
-    {
-        float bw = 900 * s, bh = 200 * s, bx = (w - bw) / 2, by = (h - bh) / 2;
-        modal_box(w, h, bx, by, bw, bh, s);
-        char t[480];
-        PadInfo *pad = pad_slot >= 0 ? &pads[pad_slot] : NULL;
-        snprintf(t, sizeof t, ui_text("Press the control for %s"), pad_button_name(capture_button));
-        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, t);
-        snprintf(t, sizeof t, "on %.60s", pad ? pad->name : "the controller");
-        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, t);
-        ULONGLONG now = GetTickCount64();
-        snprintf(t, sizeof t, ui_text("Esc: cancel   (%d s)"), capture_until > now ? (int)((capture_until - now + 999) / 1000) : 0);
-        ovl_text(bx + 36 * s, by + 140 * s, 26 * s, AMBER, t);
-    }
+    ovl_text(px + 36 * s, fb_y + (fb_h - ks) / 2, ks, INK_SOFT, keys_);
+    boxes_draw(w, h, s);
 }
 
 /* (hle_applet.c, on the game's thread) the game's software keyboard on the menu's text grid, the last frame

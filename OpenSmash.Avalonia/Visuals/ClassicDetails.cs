@@ -195,6 +195,7 @@ public sealed partial class ClassicSurface
             InvalidateVisual();return;
         }
         if(GameRunning) { Alert("Close the game","Close the game before changing its settings.");return; }
+        if(key==UltrawideKey){_openDropdownKey=null;UltrawideChosen(value);InvalidateVisual();return;}   // (UltrawideMenu.cs)
         if(AsksForRenderer(key,value))return;
         // (written at once and only on a choice here: closing after a game keeps the game's own language choice)
         if(key=="ui_language")
@@ -258,6 +259,7 @@ public sealed partial class ClassicSurface
         if(id=="setup_log"){Alert("Log",string.Join("\n",_setupLog.Split('\n',StringSplitOptions.RemoveEmptyEntries).TakeLast(12)));return true;}
         if(id=="modfind"){if(_padKey)OpenBoard("Search",_modFind,40,false,text=>{_modFind=text.Trim();ModsRefilter(true);},fresh:true);else _modFindOn=true;return true;}   // (PadBoard.cs)
         if(id=="modfind:clear"){ModsSearchOff();return true;}
+        if(id=="modsort"){ModSortNext();return true;}   // (ModSort.cs)
         if(id.StartsWith("modshow:")){_modShow=id[8..];ModsRefilter(false);return true;}
         if(id.StartsWith("modremove:")&&int.TryParse(id[10..],out int gone)&&gone>=0&&gone<_modLines.Count)
         {_sel=ModActionCount+gone;ActionRequested?.Invoke("act:remove");return true;}   // (the x on a mod's row: that row is picked, then removed as DEL removes it - it asks first)

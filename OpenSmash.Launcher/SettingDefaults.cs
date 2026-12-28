@@ -58,7 +58,7 @@ namespace OpenSmash.Launcher
             // (our regions only: Europe, North America East, South America. "auto" - the game's default, the closest - is shown as the region
             // it plays on and written only when the player picks one: OpenSmash.Core.OnlineSettings.RegionShown)
             ["region"] = OpenSmash.Core.ServerRegion.All.Select(r => r.Id).ToArray(),
-            ["aspect"] = new[] { "16:9", "auto", "21:9", "32:9" },   // (gpu_menu.c R_ASPECT's SHAPES)
+            ["aspect"] = new[] { "16:9", "auto", "21:9", "32:9", "window" },   // (gpu_menu.c R_ASPECT's SHAPES)
             // (runtime/language.h LANGUAGE_CODES, after "auto")
             ["language"] = new[] { "auto", "ja", "en-US", "en-GB", "fr", "fr-CA", "de", "it", "es", "es-419", "zh-Hans", "zh-Hant", "ko", "nl", "ru" },
             ["online_delay"] = new[] { "auto" }.Concat(Enumerable.Range(0, OnlineDelayMax + 1).Select(d => d.ToString())).ToArray(),

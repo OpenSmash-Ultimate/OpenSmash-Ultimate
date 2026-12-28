@@ -2,6 +2,7 @@
 """What the OpenSmash launcher asks the OpenSmash mod manager to do.
 
     os_mods.py status
+    os_mods.py playcheck [--mods]     one JSON object: what Play needs (status's build reasons, the mods waiting)
     os_mods.py enable|disable|remove <folder>   (":code_patches": ARCropolis' code patches, enable/disable only)
     os_mods.py switch <folder>|--all on|off   the game's settings menu: mods.json only, applied at the next start
     os_mods.py remove-id <gamebanana id>
@@ -28,6 +29,9 @@
     os_mods.py hdr-only on|off         the launcher's HDR mode: ARCropolis' HDR workspace (HDR's folders alone) made
                                        the active one, or the one before it again (tools/arc_workspace.py); the
                                        switches and plugins stay as they are (RESULT: changed: applied the first time)
+    os_mods.py ultrawide-menu game|dark|off   the main menu made for ultrawide from the player's own files (the game's own,
+                                       or the Dark Transparent Menu mod in mods/) and turned on (tools/ultrawide_menu.py;
+                                       RESULT: missing, that mod isn't there; menu, the one on now)
     os_mods.py export-list <file>      the installed mods, to share (mods.py export-list)
     os_mods.py export-code             the same list as one line of text to paste (RESULT: code, count, local)
     os_mods.py plan-list <file>        what import-list would do, nothing changed (RESULT: install, already, missing)
@@ -42,6 +46,7 @@ fixes tools/recomp.py builds into the game both ways) have theirs there as well,
 absent, they are on while a mod runs (dump/skyline/mods.txt lists one), so the game with no mod runs
 its own code. status lists them as a mod named ":code_patches", for the launcher's switch.
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -63,12 +68,33 @@ CODE_ABOUT = ("The game-code fixes ARCropolis makes for costume slots a mod adds
 
 
 def mods_running(tree):
-    """How many mods the game runs: dump/skyline/mods.txt's (the last apply's) lines."""
+    """How many mods the game runs: dump/skyline/mods_on.txt's lines (mods.write_on_list), else mods.txt's (the last
+    apply's: before every mod was shown to ARCropolis, the turned-on ones)."""
+    for name in ("mods_on.txt", "mods.txt"):
+        try:
+            with open(os.path.join(tree.root, "dump", "skyline", name), encoding="utf-8") as f:
+                return sum(1 for line in f if line.strip())
+        except OSError:
+            continue
+    return 0
+
+
+def quick_switch(tree, log):
+    """A switch changed (mods.json saved): ARCropolis' preset made from it at once, as ARCropolis' own menu does - no
+    apply, no build. What follows from it (the select screen's merged entries, the online mod set) is applied as the
+    game next starts (apply_pending). False: an apply is needed now (a mod not shown to ARCropolis yet)."""
+    import arc_workspace
+    state = tree.load()
     try:
-        with open(os.path.join(tree.root, "dump", "skyline", "mods.txt"), encoding="utf-8") as f:
-            return sum(1 for line in f if line.strip())
-    except OSError:
-        return 0
+        if not arc_workspace.write_play(tree, state, lambda t: None):
+            return False
+        skyline.write_list(tree.root, lambda t: None)   # (a turned-off mod's own named plugin: not run)
+        mods.write_on_list(tree, state)
+    except Exception as e:
+        log(f"ARCropolis' preset: not written ({e}): applying instead")
+        return False
+    apply_pending(tree)
+    return True
 
 
 def code_patches_on(tree, state=None):
@@ -258,6 +284,19 @@ def annotate_groups(data):
     return keys, picks, titles
 
 
+def picks_possible(tree, names):
+    """Whether turning these mods on can touch a pick group (a UI color pack) - from the launcher's last status
+    (build/work/modstatus.json, which marks each pack's parts "pick"). normalize_picks walks every mod's files (a few
+    seconds), so a mod known not to be a pack's part is turned on without it. Unknown (no status, a mod not in it):
+    possible."""
+    try:
+        with open(os.path.join(tree.root, "build", "work", "modstatus.json"), encoding="utf-8") as f:
+            known = {m.get("name"): m for m in json.load(f).get("mods", []) if isinstance(m, dict)}
+    except (OSError, ValueError, AttributeError):
+        return True
+    return any(n not in known or known[n].get("pick") for n in names)
+
+
 def normalize_picks(tree, prefer=None):
     """Only one part of a pick group (UI color pack) stays on. prefer: names just turned on."""
     describe = _describe()
@@ -293,6 +332,11 @@ def status(tree, fetch=True):
     try:   # (an HDR replace that was stopped half way put right first: tools/hdr.py JOURNAL)
         if os.path.isfile(hdr.journal_path(tree)) and not hdr._job_running(tree):
             hdr.recover(tree)
+    except Exception:
+        pass
+    try:   # (ARCropolis' own menu turned mods on or off: the launcher shows them so, and the game applies them as it starts)
+        if mods.read_back_switches(tree, lambda t: None):
+            apply_pending(tree)
     except Exception:
         pass
     data = mods.listing(tree)
@@ -347,6 +391,203 @@ def status(tree, fetch=True):
         data["hdr"] = {"installed": None, "on": False, "only": False}
     data["mods"].append({"name": CODE, "title": CODE_TITLE, "enabled": code_patches_shown(tree), "files": 0, "about": CODE_ABOUT,
                          "online": "same", "code": "", "new_slots": False})
+    print(json.dumps(data), flush=True)
+    return 0
+
+
+def play_set(tree, req):
+    """PLAY MODDED's switches, in one go (2026-12-22): the entry's set made mods.json's, its ARCropolis workspace the active
+    one, and whether an apply is due. req: {"preset": id or null (All my mods), "mods": [folder...] or null (as they are),
+    "code": true | false | "clear" | "keep", "base": [folder...] or null}. Answers "missing" (a preset's mods no longer
+    installed: nothing changed then), "before" and "code_before" (the set until now), "on", "needs_apply".
+    The launcher compared the preset with its own list on screen before, and that list could be the one from before
+    ARCropolis turned every mod on: nothing seemed to differ, and the preset started with every mod."""
+    import arc_workspace
+    try:
+        mods.read_back_switches(tree, log)
+    except Exception as e:
+        log(f"ARCropolis' menu's switches: not read: {e}")
+    state = tree.load()
+    hdr_own = set(mods.hdr_seen(tree))
+    installed = [n for n in state["order"] if n not in hdr_own]
+    before = [n for n in installed if state["mods"][n].get("enabled")]
+    code_before = state.get("code_patches")
+    want = req.get("mods")
+    pid = req.get("preset")
+    if want is not None:
+        missing = [n for n in want if n not in installed]
+        if missing and pid:
+            return result(True, missing=missing, before=before, code_before=code_before, on=before, needs_apply=False)
+        want = set(want)
+        for n in installed:
+            state["mods"][n]["enabled"] = n in want
+    code = req.get("code", "keep")
+    if isinstance(code, bool):
+        state["code_patches"] = code
+    elif code == "clear":
+        state.pop("code_patches", None)
+    on = [n for n in installed if state["mods"][n].get("enabled")]
+    if on != before or state.get("code_patches") != code_before:
+        tree.save(state)
+    if on != before and picks_possible(tree, on):
+        normalize_picks(tree, prefer=on)
+        state = tree.load()
+        on = [n for n in installed if state["mods"][n].get("enabled")]
+    if mods.every_mod_shown(tree):
+        try:
+            arc_workspace.activate_preset(tree, pid, req.get("base"), log)
+        except Exception as e:
+            log(f"ARCropolis' workspaces: not switched: {e}")
+    ready = mods.reapply(tree, log)
+    try:
+        arc_workspace.remember_seen(tree.root)
+    except Exception as e:
+        log(f"ARCropolis' mod cache: not written: {e}")
+    mods.note_launch(tree, "mods", mods.on_mods(state))
+    log("the last apply is still good for these mods" if ready else "an apply is due for these mods")
+    return result(True, missing=[], before=before, code_before=code_before, on=on, needs_apply=not ready)
+
+
+def start_apply(tree):
+    """What a start with mods needs (the launcher has switched mods.json already): ARCropolis' own workspace the active one,
+    then only what a Vanilla or an HDR start replaced put back where the last apply is still good for these mods
+    (mods.reapply: a moment), else an apply. Whether one was needed."""
+    import arc_workspace
+    try:
+        mods.read_back_switches(tree, log)
+        if mods.every_mod_shown(tree):
+            arc_workspace.activate_preset(tree, None, None, log)
+    except Exception as e:
+        log(f"ARCropolis' workspaces: not switched: {e}")
+    if picks_possible(tree, mods.on_mods(tree.load())):
+        normalize_picks(tree)
+    ready = mods.reapply(tree, log)
+    if ready:
+        log("the last apply is still good for these mods")
+    else:
+        mods.apply(tree, log)
+    try:
+        arc_workspace.remember_seen(tree.root)
+    except Exception as e:
+        log(f"ARCropolis' mod cache: not written: {e}")
+    mods.note_launch(tree, "mods", mods.on_mods(tree.load()))
+    return not ready
+
+
+CHECK_CACHE = 1
+
+
+def _check_key(tree, with_mods, plugins):
+    """What playcheck's answer depends on: the program, its sources' newest file, the plugins and the lists they go by.
+    plugins: the turned-on mods' plugin files, as the last full check found them."""
+    root = tree.root
+
+    def when(path):
+        try:
+            st = os.stat(path)
+            return [st.st_size, st.st_mtime_ns]
+        except OSError:
+            return None
+
+    def folder(path):
+        try:
+            with os.scandir(path) as it:
+                return sorted([e.name, e.stat().st_size, e.stat().st_mtime_ns] for e in it if e.is_file())
+        except OSError:
+            return None
+    newest, count = 0, 0
+    stack = [os.path.join(root, "runtime"), os.path.join(root, "tools")]
+    while stack:
+        with os.scandir(stack.pop()) as it:
+            for e in it:
+                if e.is_dir(follow_symlinks=False):
+                    if not e.name.startswith((".", "__pycache__")):
+                        stack.append(e.path)
+                elif not e.name.endswith(".pyc"):
+                    count += 1
+                    newest = max(newest, e.stat().st_mtime_ns)
+    sky = os.path.join(root, "dump", "skyline")
+    lists = []
+    for n in ("patches.txt", "hooks.txt", "plugin_dlls.txt", "plugins.txt", "plugins.json", "skip.txt"):
+        try:
+            with open(os.path.join(sky, n), "rb") as f:
+                lists.append(hashlib.sha1(f.read()).hexdigest())
+        except OSError:
+            lists.append(None)
+    state = tree.load()
+    on = mods.on_mods(state)
+    return hashlib.sha1(json.dumps([
+        CHECK_CACHE, bool(with_mods), when(skyline.program(root) or ""), newest, count, lists,
+        when(os.path.join(sky, "patches.txt")), folder(os.path.join(root, "skyline", "plugins")),
+        folder(os.path.join(root, "build", "plugins")), when(os.path.join(root, "build", "rt", "nro_table.c")),
+        [[n, when(os.path.join(tree.mods, n))] for n in on], [[p, when(os.path.join(tree.mods, p))] for p in plugins],
+    ]).encode()).hexdigest()
+
+
+def _check_path(tree, with_mods):
+    return os.path.join(tree.root, "build", "work", "playcheck_mods.json" if with_mods else "playcheck.json")
+
+
+def playcheck_kept(tree, with_mods):
+    """The last check's answer when nothing it looked at changed (kept only when nothing was due), or None."""
+    try:
+        with open(_check_path(tree, with_mods), encoding="utf-8") as f:
+            kept = json.load(f)
+        return kept["answer"] if kept["key"] == _check_key(tree, with_mods, kept["plugins"]) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def playcheck_keep(tree, with_mods, answer):
+    path = _check_path(tree, with_mods)
+    try:
+        if any(answer.values()):   # (something is due: asked again at the next start)
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        plugins = sorted(f"{n}/{rel}".replace(os.sep, "/") for n in mods.on_mods(tree.load()) for rel in mods.plugins(os.path.join(tree.mods, n)))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"key": _check_key(tree, with_mods, plugins), "plugins": plugins, "answer": answer}, f)
+    except OSError:
+        pass
+
+
+def playcheck(tree, with_mods):
+    """What Play needs to know before the game starts, and nothing more (2026-12-07): whether the game program must
+    be linked again (needs_build, needs_build_vanilla), whether a moveset plugin must be refreshed (needs_refresh), and
+    with --mods the turned-on mods whose code plugin is not built in yet (waiting: their titles). status gives all of
+    it too, but reads every mod's folder for the launcher's list - descriptions, online safety, pictures: ~5 s of a
+    75-mod install at every Play, the owner's timing."""
+    try:   # (ARCropolis' own menu turned mods on or off, as status takes them)
+        if mods.read_back_switches(tree, lambda t: None):
+            apply_pending(tree)
+    except Exception:
+        pass
+    kept = playcheck_kept(tree, with_mods)
+    if kept is not None:
+        print(json.dumps(kept), flush=True)
+        return 0
+    data = {}
+    with skyline.cached_inlining_only():
+        data["needs_build"] = skyline.game_link_reason(tree.root) or ""
+    data["needs_build_vanilla"] = data["needs_build"] and (skyline.game_link_reason(tree.root, mods=False) or "")
+    data["needs_refresh"] = skyline.plugin_refresh_reason(tree.root) or ""
+    waiting = []
+    if with_mods:
+        state = tree.load()
+        for name in state["order"]:
+            m = state["mods"].get(name) or {}
+            if not m.get("enabled"):
+                continue
+            rels = mods.plugins(os.path.join(tree.mods, name))
+            try:
+                if rels and any(not p.get("built") for p in skyline.plugin_state(tree.root, name, rels)):
+                    waiting.append(m.get("title") or name)
+            except Exception:
+                pass
+    data["waiting"] = waiting
+    playcheck_keep(tree, with_mods, data)
     print(json.dumps(data), flush=True)
     return 0
 
@@ -407,13 +648,18 @@ def main(argv):
     try:
         if cmd == "status":
             return status(tree, fetch="--no-fetch" not in argv[2:])
+        if cmd == "playcheck":   # (--mods: the turned-on mods' plugins too)
+            return playcheck(tree, "--mods" in argv)
         if cmd in ("enable", "disable"):
             if len(argv) < 3:
                 raise mods.Error("name the mod's folder")
             changed = set_switches(tree, argv[2:], cmd == "enable")
-            if cmd == "enable":
+            if cmd == "enable" and picks_possible(tree, [n for n in argv[2:] if n != CODE]):
                 changed = normalize_picks(tree, prefer=[n for n in argv[2:] if n != CODE]) or changed
-            if changed or CODE not in argv[2:]:
+            if changed and quick_switch(tree, log):   # (ARCropolis' preset, at once: mods.every_mod_shown)
+                log(f"{', '.join(n for n in argv[2:] if n != CODE)}: {'on' if cmd == 'enable' else 'off'} "
+                    "(ARCropolis' switch: no rebuild; the select screen follows as the game starts)")
+            elif changed or CODE not in argv[2:]:
                 mods.apply(tree, log)
             else:
                 log(f"{CODE_TITLE}: {'on' if cmd == 'enable' else 'off'} (counts when the game starts)")
@@ -422,14 +668,40 @@ def main(argv):
             if len(argv) < 4 or argv[-1] not in ("on", "off"):
                 raise mods.Error("switch <folder>... on|off")
             changed = set_switches(tree, argv[2:-1], argv[-1] == "on")
-            if argv[-1] == "on":
+            if argv[-1] == "on" and picks_possible(tree, [n for n in argv[2:-1] if n != CODE]):
                 changed = normalize_picks(tree, prefer=[n for n in argv[2:-1] if n != CODE]) or changed
-            if changed:
+            if changed and not quick_switch(tree, log):
                 apply_pending(tree)
             log(f"{', '.join(CODE_TITLE if n == CODE else n for n in argv[2:-1])}: {argv[-1]} (counts when the game starts)")
             return result(True)
+        if cmd == "play-set":   # (the launcher's PLAY MODDED: a JSON file, play_set)
+            if len(argv) < 3:
+                raise mods.Error("play-set <request.json>")
+            with open(argv[2], encoding="utf-8-sig") as f:
+                return play_set(tree, json.load(f))
+        if cmd == "ultrawide-menu":   # (the launcher's Settings > Graphics > Ultrawide main menu)
+            import ultrawide_menu
+            if len(argv) < 3 or argv[2] not in ("game", "dark", "off"):
+                raise mods.Error("ultrawide-menu game|dark|off")
+            try:
+                changed = ultrawide_menu.choose(tree, argv[2], log)
+            except ultrawide_menu.Error as e:
+                if str(e) == "NO_DARK_MENU":
+                    return result(True, missing=True, menu=ultrawide_menu.chosen(tree))
+                raise mods.Error(str(e))
+            if changed and not quick_switch(tree, log):   # (a folder new to ARCropolis)
+                mods.apply(tree, log)
+            return result(True, missing=False, menu=ultrawide_menu.chosen(tree))
+        if cmd == "presets-sync":   # (the launcher's presets changed: ARCropolis' workspaces follow)
+            import arc_workspace
+            mods.read_back_switches(tree, log)
+            names = arc_workspace.sync_presets(tree, log) if mods.every_mod_shown(tree) else {}
+            return result(True, workspaces=len(names))
+        if cmd == "apply" and "--start" in argv:   # (the launcher's Play Modded: the last apply's work, if it is still good)
+            return result(True, needed=start_apply(tree))
         if cmd == "apply":
-            normalize_picks(tree)
+            if "--play" not in argv or picks_possible(tree, mods.on_mods(tree.load())):   # (--play: play-set checked them)
+                normalize_picks(tree)
             mods.apply(tree, log)
             return result(True)
         if cmd == "vanilla":
@@ -626,14 +898,14 @@ def main(argv):
             return result(True, **got)
         raise mods.Error(f"unknown command {cmd}")
     except (mods.Error, hdr.Error) as e:
-        if cmd == "status":
+        if cmd in ("status", "playcheck"):
             print(json.dumps({"error": str(e)}), flush=True)
             return 1
         return result(False, error=str(e))
     except SystemExit as e:
         return result(False, error=str(e))
     except (OSError, Exception) as e:
-        if cmd == "status":
+        if cmd in ("status", "playcheck"):
             print(json.dumps({"error": str(e)}), flush=True)
             return 1
         return result(False, error=str(e))

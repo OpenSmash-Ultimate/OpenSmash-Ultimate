@@ -258,6 +258,7 @@ size_t rbn_hello_build(uint8_t *b, size_t cap, const RbnHello *h) {
     b[7] = (uint8_t)(h->delay_how == 1 || h->delay_how == 2 ? h->delay_how : 0);
     put64(b + 8, h->seed); put64(b + 16, h->t); put64(b + 24, h->echo); put32(b + 32, h->hold);
     b[36] = (uint8_t)(h->cost >= 1 && h->cost <= 3 ? h->cost : 0);   /* (0.6.0: the Auto delay v5 cost + 1) */
+    b[37] = (uint8_t)((h->high_fps != 0) | (h->want_delay >= 1 && h->want_delay <= 9 ? h->want_delay : 0) << 1);   /* (bit 0 High frame rate online; bits 1-4 at most 8 + 1: a joiner's set delay + 1) */
     b[38] = (uint8_t)h->runs; b[39] = (uint8_t)(h->runs >> 8);   /* (0.6.4: what this game runs on, for the other's log) */
     return RBN_HELLO_BYTES;
 }
@@ -321,6 +322,8 @@ int rbn_hello_parse(const uint8_t *b, size_t len, RbnHello *h) {
         h->delay_how = b[7] == 1 || b[7] == 2 ? b[7] : 0;
         h->t = get64(b + 16); h->echo = get64(b + 24); h->hold = get32(b + 32);
         h->cost = b[36] >= 1 && b[36] <= 3 ? b[36] : 0;
+        h->high_fps = b[37] & 1;
+        h->want_delay = (b[37] >> 1 & 15) <= 9 ? b[37] >> 1 & 15 : 0;   /* (RBN_DELAY_MAX + 1) */
         h->runs = b[38] | b[39] << 8;
     }
     return 1;

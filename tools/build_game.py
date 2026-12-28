@@ -44,7 +44,8 @@ the game files made is cleared first (reset_game_files); the save and the settin
   7. dlc       dump/modules/aoc.cfg from the game folder's dlc folder (DLC .nsp files, or
                installed content), or from the DLC installed next to the game (an emulator's)
   8. fighters  the fighter modules in data.arc into dump/nro (tools/arc.py nro, which skips the
-               ones there already)
+               ones there already); and the settings menu's letters and icons from the game's own menus
+               into dump/menu_skin.bin (tools/menu_skin.py)
   9. build     build/ssbu.exe (tools/recomp.py all), unless it is newer than everything it is
                made from and compiled for today's instruction set (tools/isa.py: avx2, or
                x86-64-v2 on a processor without AVX2; step 1 says which); --jobs defaults to what
@@ -2152,6 +2153,9 @@ def build(a):
     still = nro_repair.fix(ROOT, log=log)
     if still:
         raise Failed(nro_repair.message(still))
+    # (the settings menu's letters and icons, out of the player's own data.arc: dump/menu_skin.bin)
+    import menu_skin
+    menu_skin.ensure(log=log)
     write_version()
     if data_check:
         data_check.start()   # (after the fighters are out: both read the disk; it gives the plain copy back itself)

@@ -145,6 +145,7 @@ void InitializeSettings() {
         bool SettingVisible(string key)=>key is "code" or "server" or "direct" or "region" or "name" or "net_ping" or "online_delay" || key.StartsWith("room_")
             ? OpenSmash.Core.OnlineSettings.Listed(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), OwnOfficial())
             : key=="aspect" ? RowsOf!=DesktopPlatform.MacOS   // (the wider shapes are not on macOS yet: gpu_display.c display_shape_locked)
+            : key=="ultrawide_menu" ? RowsOf!=DesktopPlatform.MacOS   // (there is no wider shape there)
             : key=="renderer" ? RowsOf!=DesktopPlatform.MacOS   // (macOS always draws through Metal)
             : key=="telemetry" ? RowsOf==DesktopPlatform.Windows   // (sent from Windows only, as ever: MainWindow.Account.cs)
             : key=="gpu" ? RowsOf==DesktopPlatform.Windows   // (picked there only; the game's own menu leaves the card out too)
@@ -168,7 +169,7 @@ void InitializeSettings() {
             if (s.Key == "unlock_fighters") return _iniValues.GetValueOrDefault("complete_save", "on") == "off";   // (Complete save unlocks them: CompleteSave.cs CompleteIn)
             if (s.Key == "preload_shaders") return Project?.IsBuilt == true;
             if (s.Key == "window_size") return _iniValues.GetValueOrDefault("window", SettingDefaults.Of("window")) == "windowed";   // (as the game's own menu: gpu_menu.c R_SIZE)
-            if (s.Key == "game_files") return Project?.IsBuilt == true && !Busy;
+            if (s.Key is "game_files" or "ultrawide_menu") return Project?.IsBuilt == true && !Busy;
             if (s.Key == "setup_reports") return _iniValues.GetValueOrDefault("reports", "on") != "off";   // (that one stops both: SetupReport.cs Enabled)
             string lobby = _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official);
             // (the Online rows: OpenSmash.Core.OnlineSettings, the same in every launcher. The official servers are relay
@@ -351,6 +352,7 @@ void InitializeSettings() {
             _iniValues["keyboard_player"] = SettingsAsGame.Used("keyboard_player", IniValue(pads, "general", "keyboard_player") ?? SettingDefaults.Of("keyboard_player"));
             // (controllers in the background: no row here; what the game's menu or an earlier launcher saved stays as it is)
             _iniValues["menu_sounds"] = SoundsOn ? "on" : "off";   // (MenuSounds.cs)
+            _iniValues["ultrawide_menu"] = UltrawideMenuNow();   // (UltrawideMenu.cs)
             // online_server.txt is the truth (the game's settings menu writes it too); launcher.ini only remembers the
             // code and the server typed here, for when that choice is picked again.
             string serverFile = Project.ConfigFile("online_server.txt");

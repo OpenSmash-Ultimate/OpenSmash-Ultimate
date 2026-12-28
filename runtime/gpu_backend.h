@@ -38,6 +38,15 @@ typedef struct GfxBackend {
     void (*report_compiles)(void (*line)(const char *text));
     void *(*display_output)(void);
     int (*surface_pixels)(u64 guest, u32 *width, u32 *height, u8 **pixels);   /* (NULL: none) */
+    /* Motion replay (2026-12-22; NULL: none - Vulkan's, gpu_vk.c). The game draws one picture a 60 Hz frame and the
+     * renderer runs each picture's work again for the refreshes between, its moving parts blended (gpu_motion.c).
+     * replay_end (the GPU thread: a picture's submissions have all run): its work submitted, and its n pictures between
+     * made ready to run; the pictures between it has (0: none). replay_show (the vsync thread): picture k of the one with
+     * `mark` (0: the game's own) run if it has not, and the name of its copy in *token (NULL: only run it) to present: 1,
+     * or 0 if there is none. replay_stop (the vsync thread): replay off, everything back as without it. */
+    int (*replay_end)(u64 mark, u64 guest, int n);
+    int (*replay_show)(u64 mark, int k, u64 *token);
+    void (*replay_stop)(void);
 } GfxBackend;
 extern GfxBackend gfx_backend;   /* (gpu_backend.c) the back end drawing */
 
@@ -59,6 +68,10 @@ static inline int gfx_draw_logging(void) { return gfx_backend.draw_logging(); }
 static inline int gfx_surface_pixels(u64 guest, u32 *width, u32 *height, u8 **pixels) {
     return gfx_backend.surface_pixels ? gfx_backend.surface_pixels(guest, width, height, pixels) : 0;
 }
+static inline int gfx_replay_supported(void) { return gfx_backend.replay_end != NULL; }
+static inline int gfx_replay_end(u64 mark, u64 guest, int n) { return gfx_backend.replay_end ? gfx_backend.replay_end(mark, guest, n) : 0; }
+static inline int gfx_replay_show(u64 mark, int k, u64 *token) { return gfx_backend.replay_show ? gfx_backend.replay_show(mark, k, token) : 0; }
+static inline void gfx_replay_stop(void) { if (gfx_backend.replay_stop) gfx_backend.replay_stop(); }
 #else
 /* The entry points, as every back end implements them (macOS' by these names; Direct3D 11's as
  * d3d11_*, gpu_d3d11.h). */
@@ -94,6 +107,11 @@ void gfx_stream_end(void);   /* (after each submission) */
 void gfx_gpu_unmapped(u64 va, u64 size);
 void gfx_guest_unmapped(u64 addr, u64 size);
 int gfx_draw_logging(void);   /* a frame's draws are being logged (debugging) */
+/* (motion replay: Vulkan's only - none here) */
+static inline int gfx_replay_supported(void) { return 0; }
+static inline int gfx_replay_end(u64 mark, u64 guest, int n) { (void)mark; (void)guest; (void)n; return 0; }
+static inline int gfx_replay_show(u64 mark, int k, u64 *token) { (void)mark; (void)k; (void)token; return 0; }
+static inline void gfx_replay_stop(void) {}
 #endif
 void *gfx_window_handle(void);   /* the game's window (an HWND), to own dialogs */
 void gfx_status_lines(void);   /* (host.c's [status]) the back end's own lines, if any */

@@ -35,8 +35,8 @@ from test_net_client_v3 import FAKE_COOKIE, FAKE_IP, HAVE_CLANG, SIM, FakeLobby,
 
 D3D11_STAND_IN = ('typedef struct ID3D11Device ID3D11Device;\ntypedef struct ID3D11DeviceContext ID3D11DeviceContext;\n'
                   'typedef struct ID3D11RenderTargetView ID3D11RenderTargetView;\n')
-LOBBY_PAGE = 4   # (the Lobby page's number in the menu, less one)
-PAGES = 7        # (Display, Controllers, Online, Game, Lobby, Mods, Experimental)
+LOBBY_PAGE = 5   # (the Lobby page's number in the menu, less one)
+PAGES = 9        # (Display, Controllers, Online, Game, Audio, Lobby, Mods, Experimental, Theme)
 NO_ANSWER = 'no answer from the lobby (A: ask again)'
 
 
@@ -201,7 +201,7 @@ class Menu:
 
     def open_lobby(self):
         self.key('ESC')
-        self.type('5')
+        self.type('6')
 
     def go_to(self, label):
         """Moves the cursor to that row (down)."""
@@ -444,22 +444,26 @@ class Pages(MenuTest):
         m = self.menu()   # (offline)
         m.key('ESC')
         self.assertEqual(m.page()[:2], (1, 0))
-        m.type('5')
+        m.type('6')
         self.assertEqual(m.page()[1], LOBBY_PAGE)
         m.key('TAB')
         self.assertEqual(m.page()[1], LOBBY_PAGE + 1)   # (after the Lobby: Mods)
         m.key('TAB')
         self.assertEqual(m.page()[1], LOBBY_PAGE + 2)   # (then Experimental)
         m.key('TAB')
+        self.assertEqual(m.page()[1], LOBBY_PAGE + 3)   # (then Theme)
+        m.key('TAB')
         self.assertEqual(m.page()[1], 0)   # (then Display again)
-        m.key('SHTAB', 3)
+        m.key('SHTAB', 4)
         self.assertEqual(m.page()[1], LOBBY_PAGE)
         m.type('4')
         self.assertEqual(m.page()[1], 3)
         m.key('TAB')
+        self.assertEqual(m.page()[1], LOBBY_PAGE - 1)   # (Audio)
+        m.key('TAB')
         self.assertEqual(m.page()[1], LOBBY_PAGE)
         drawn = m.draw()
-        for i, name in enumerate(('Display', 'Controllers', 'Online', 'Game', 'Lobby', 'Mods', 'Experimental')):
+        for i, name in enumerate(('Display', 'Controllers', 'Online', 'Game', 'Audio', 'Lobby', 'Mods', 'Experimental', 'Theme')):
             self.assertIn(f'{i + 1} {name}', drawn)
         self.assertIn('Up/Down: choose   Left/Right: change   A/Enter: select   L/R, Q/E or Tab: page   B/Esc: close', drawn)
         for icon in ('L', 'R', 'Restart game', 'Quit game'):   # (the tab bar's buttons, and under the rows)
@@ -468,11 +472,11 @@ class Pages(MenuTest):
         self.assertEqual(m.page()[1], LOBBY_PAGE + 1)
         m.key('PGUP')
         m.key('PGUP')
-        self.assertEqual(m.page()[1], 3)
+        self.assertEqual(m.page()[1], LOBBY_PAGE - 1)
         m.type('e')
         self.assertEqual(m.page()[1], LOBBY_PAGE)
         m.type('Q')
-        self.assertEqual(m.page()[1], 3)
+        self.assertEqual(m.page()[1], LOBBY_PAGE - 1)
         m.key('ESC')
         self.assertEqual(m.page()[0], 0)
 
@@ -480,21 +484,23 @@ class Pages(MenuTest):
         m = self.menu()
         m.key('ESC')
         renderer = ['Renderer'] if sys.platform != 'darwin' else []   # (#429: in sight, under Picture)
-        rate = ['Frame rate', 'Motion between frames'] if os.name == 'nt' else []   # (120 and 240 fps: Windows only)
-        display = ['Window mode', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', *rate,
-                   'Show advanced settings']
+        rate = ['Frame rate', 'Motion between frames', 'Real: input delay', "Characters' motion between frames", 'High frame rate online'] if os.name == 'nt' else []   # (120 and 240 fps: Windows only)
+        fps = ['Show FPS'] + (['Looks, place and size'] if sys.platform != 'darwin' else [])
+        display = ['Window mode', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', *rate, *fps,
+                   'Mouse on the character select', 'Keep the mouse in the window', 'Show advanced settings']
         self.assertEqual(m.labels(), display)   # (the everyday rows; the rest are behind the switch)
         m.key('DOWN', sum(1 for r in m.rows()[:m.labels().index('Frame pacing')] if r['kind'] != 0))   # (read-only rows are passed over)
         self.assertEqual(m.at()['label'], 'Frame pacing')   # (Viewtype is passed over at 16:9)
-        m.key('DOWN', 1 + len(rate))
+        m.key('DOWN', 3 + len(rate) + len(fps))   # (the frame rate's rows, the two Mouse rows)
         self.assertEqual(m.at()['label'], 'Show advanced settings')
         m.key('RIGHT')
-        display = ['Window mode', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', *rate,
-                   'Show advanced settings', 'Hide mouse cursor', 'Timer position', 'Frames queued ahead', 'Show FPS'] + (['Graphics card'] if os.name == 'nt' else [])   # (the advanced rows under the switch)
+        display = ['Window mode', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', *rate, *fps,
+                   'Mouse on the character select', 'Keep the mouse in the window', 'Show advanced settings', 'Hide mouse cursor',
+                   'Timer position', 'Frames queued ahead'] + (['Graphics card'] if os.name == 'nt' else [])   # (the advanced rows under the switch)
         self.assertEqual(m.labels(), display)   # (in sections: Window, Picture, Smoothness, Graphics)
         self.assertIn('show_advanced = 1', (m.dir / 'display.ini').read_text())
         m.type('2')
-        self.assertEqual(m.labels(), ['Controllers', 'Keyboard player', 'Keyboard controls', 'Keyboard keys...', 'Controllers in background',
+        self.assertEqual(m.labels(), ['Controllers', 'Keyboard player', 'Keyboard controls', "No Name's buttons...", 'Keyboard keys...', 'Controllers in background',
                                       'Open controllers.ini'])
         for _ in range(6):   # (the keyboard's page: Back, a row a binding, the defaults; Backspace back)
             if m.labels()[m.page()[2]] == 'Keyboard keys...':
@@ -504,18 +510,19 @@ class Pages(MenuTest):
         labels = m.labels()
         self.assertEqual((labels[0], len(labels), labels[-1]), ('< Back', 28, 'Reset keys to defaults'))   # (24 bindings, MODX and MODY)
         m.key('BKSP')
-        self.assertEqual(m.labels()[3], 'Keyboard keys...')
+        self.assertEqual(m.labels()[4], 'Keyboard keys...')
         m.type('3')
         self.assertEqual(m.labels(), ['Now', 'Online mode', 'Your name', 'Direct connections', 'Input delay'] + ['Rollback netcode']
-                         + ['Netplay version'])   # (offline: no code)
-        m.type('6')
-        self.assertEqual(m.labels(), ['Mods', 'ARCropolis code patches', 'No mod installed'])   # (the harness has no mods)
+                         + ['1-on-1 only', 'Quickplay stages', 'Omega stages', 'Netplay version'])   # (offline: no code)
         m.type('7')
-        self.assertEqual(m.labels(), ['Ultrawide online'] + (['Open log folder'] if os.name == 'nt' else []))   # (Explorer: Windows only)
+        self.assertEqual(m.labels(), ['Mods', 'ARCropolis code patches', 'No mod installed'])   # (the harness has no mods)
+        m.type('8')
+        self.assertEqual(m.labels(), (['Frame preview', 'Hold frame rate online'] if os.name == 'nt' else []) + ['Ultrawide online']
+                         + (['Open log folder'] if os.name == 'nt' else []))   # (frame preview's savestates, Explorer: Windows only)
         m.type('4')
         keys = (['F1, Cmd+1', 'F2, Cmd+2', 'F3, Cmd+3', 'Option+Return'] if sys.platform == 'darwin'
                 else ['F1', 'F2', 'F3', 'F11, Alt+Enter'])
-        self.assertEqual(m.labels(), ['Interface language', 'Game language', 'Volume', 'Restart the game', 'Quit the game', 'Esc / Home button', *keys, 'Game version', 'OpenSmash (recomp)', 'Launcher'])
+        self.assertEqual(m.labels(), ['Interface language', 'Game language', 'News tab', 'Restart the game', 'Quit the game', 'Esc / Home button', *keys, 'Game version', 'OpenSmash (recomp)', 'Launcher'])
 
     def test_show_fps_has_three_steps(self):
         """Display > Show FPS: Off, FPS, Details, saved as overlay = 0, 1, 2 (the launcher's row has the same three)."""
@@ -574,19 +581,27 @@ class Pages(MenuTest):
 class Mouse(MenuTest):
     """The pointer on the menu. Places are menu_draw's at 1920 x 1080, where its scale is 1."""
     GAME_PAGE = 3
+    LOOK = 'classic'   # (the one it comes with; the class below: the others' places)
+    TABS, TAB_Y, ROWS, ROW, CHOICE_BACK = (218.5, 1482), 185, 262, 50, 805
+    BUTTONS_Y, RESTART_X, QUIT_X, PREV_X, NEXT_X = 978, 1426, 1662, 175, 1745
+
+    def menu(self, relay=None, **kw):
+        files = dict(kw.pop('files', None) or {})
+        files.setdefault('display.ini', f'menu_look = {self.LOOK}\n')
+        return super().menu(relay, files=files, **kw)
 
     def click(self, m, x, y, button='L', width=1920, height=1080):
         m.ok(f'mouse {x} {y} {width} {height}')
+        time.sleep(0.2)   # (the menu slides in as it is first drawn: its controls where they stay)
+        m.ok(f'mouse {x} {y} {width} {height}')
         m.ok(f'click {button}')
 
-    @staticmethod
-    def tab(i):
-        return round(218.5 + 1482 / PAGES * (i + 0.5)), 185   # (the tabs across the top, sharing the bar between L and R)
+    def tab(self, i):
+        return round(self.TABS[0] + self.TABS[1] / PAGES * (i + 0.5)), self.TAB_Y   # (the tabs across the top, sharing the bar between L and R)
 
-    @staticmethod
-    def row_y(j):
+    def row_y(self, j):
         assert j < 14   # (the rows that fit: the first ones, with nothing scrolled)
-        return int(262 + 50 * j)
+        return int(self.ROWS + self.ROW * j)
 
     def index(self, m, label):
         rows = m.rows()   # (its place on the screen: the empty rows above it count)
@@ -615,7 +630,7 @@ class Mouse(MenuTest):
         y = self.row_y(self.index(m, 'Frame pacing'))
         self.click(m, 1500, y)   # (right of the value: forward)
         forward = re.search(r'pacing\s*=\s*(\w+)', m.file('display.ini')).group(1)
-        self.click(m, 805, y)    # (the value's left half: back)
+        self.click(m, self.CHOICE_BACK, y)    # (the value's left half: back)
         back = re.search(r'pacing\s*=\s*(\w+)', m.file('display.ini')).group(1)
         self.assertNotEqual(forward, back)
 
@@ -657,12 +672,12 @@ class Mouse(MenuTest):
     def test_restart_and_quit_buttons_on_every_page(self):
         m = self.menu()
         m.key('ESC')
-        for page in (1, 5):
+        for page in (1, 5, 6):
             m.type(str(page))
-            self.click(m, 1426, 978)   # (restart: under the rows, right; y 955 to 1001)
+            self.click(m, self.RESTART_X, self.BUTTONS_Y)   # (restart: under the rows, right)
             self.assertIn('Start the game again?', m.draw())
             self.click(m, 900, 590)   # (no)
-            self.click(m, 1662, 978)   # (quit: right of it)
+            self.click(m, self.QUIT_X, self.BUTTONS_Y)   # (quit: right of it)
             self.assertIn('Quit the game?', m.draw())
             self.click(m, 900, 590)   # (no)
             self.assertEqual(m.page()[:2], (1, page - 1))
@@ -670,9 +685,9 @@ class Mouse(MenuTest):
     def test_l_and_r_buttons(self):
         m = self.menu()
         m.key('ESC')
-        self.click(m, 175, 185)   # (R's twin at the left: L)
+        self.click(m, self.PREV_X, self.TAB_Y)   # (R's twin at the left: L)
         self.assertEqual(m.page()[1], PAGES - 1)
-        self.click(m, 1745, 185)   # (R)
+        self.click(m, self.NEXT_X, self.TAB_Y)   # (R)
         self.assertEqual(m.page()[1], 0)
 
     def test_text_grid(self):
@@ -710,7 +725,7 @@ class Mouse(MenuTest):
     def test_wheel(self):
         m = self.menu()
         m.key('ESC')
-        m.type('7')   # (Experimental: a page that fits; the wheel never moves the cursor, here it does nothing at all)
+        m.type('8')   # (Experimental: a page that fits; the wheel never moves the cursor, here it does nothing at all)
         before = m.at()['label']
         m.ok('wheel D')
         self.assertEqual(m.at()['label'], before)
@@ -724,6 +739,59 @@ class Mouse(MenuTest):
         self.assertEqual(m.at()['label'], before)
 
 
+class MouseNewLook(Mouse):
+    """The same with the menu's other look (Settings > Theme)."""
+    LOOK = 'light'
+    TABS, TAB_Y, ROWS, ROW, CHOICE_BACK = (180, 1558), 138, 213, 52, 900
+    BUTTONS_Y, RESTART_X, QUIT_X, PREV_X, NEXT_X = 943, 1464, 1700, 136, 1782
+
+
+class Typed(MenuTest):
+    """A number of its own (the frame rate, the volumes): a step at a time, or typed over."""
+    def rate(self, m):
+        return m.row('Frame rate')['value']
+
+    @unittest.skipUnless(os.name == "nt", "the rates above 60 are Windows' only")
+    def test_frame_rate_one_by_one_and_typed(self):
+        m = self.menu()
+        m.key('ESC')
+        while m.at()['label'] != 'Frame rate':
+            m.key('DOWN')
+        self.assertEqual(self.rate(m), '60')
+        m.key('RIGHT')
+        self.assertEqual(self.rate(m), '61')
+        for typed, kept in (('144', '144'), ('90', '90'), ('9', '60'), ('999', '360')):   # (60 to 360)
+            m.key('ENTER')
+            m.type(typed)   # (the first digit takes the whole number's place)
+            m.key('ENTER')
+            self.assertEqual(self.rate(m), kept)
+        m.key('ENTER')
+        m.type('140')
+        m.key('ESC')   # (as it was; the menu stays)
+        self.assertEqual((self.rate(m), m.page()[0]), ('360', 1))
+        m.key('ENTER')
+        m.key('BKSP')   # (nothing typed: as it was)
+        m.key('ENTER')
+        self.assertEqual(self.rate(m), '360')
+
+    def test_audio(self):
+        m = self.menu()
+        m.key('ESC')
+        m.type('5')
+        self.assertEqual([(r['label'], r['value']) for r in m.rows()],
+                         [('Music', '70'), ('SFX', '70'), ('Voices', '70'), ('Equalization', 'Normal'), ('Overall volume', '80')])
+        m.key('LEFT')
+        self.assertEqual(m.row('Music')['value'], '69')
+        m.key('DOWN')
+        m.key('ENTER')
+        m.type('0')
+        m.key('ENTER')
+        self.assertEqual((m.row('Music')['value'], m.row('SFX')['value'], m.row('Voices')['value']), ('69', '0', '70'))
+        m.key('DOWN', 2)
+        m.key('RIGHT')
+        self.assertEqual(m.row('Equalization')['value'], 'More Treble')
+
+
 class Pad(MenuTest):
     """The menu with a pad alone: L / R switch the pages, and every row of every page, Restart game and
     Quit game included, is reached with the d-pad."""
@@ -734,12 +802,12 @@ class Pad(MenuTest):
         self.assertEqual(m.page()[1], 1)
         m.pad('R', 4)
         self.assertEqual(m.page()[1], 5)
-        m.pad('R', 2)
-        self.assertEqual(m.page()[1], 0)   # (round, past Experimental)
+        m.pad('R', 4)
+        self.assertEqual(m.page()[1], 0)   # (round, past Mods, Experimental and Theme)
         m.pad('L')
         self.assertEqual(m.page()[1], PAGES - 1)
-        m.pad('L', 3)
-        self.assertEqual(m.page()[1], 3)
+        m.pad('L', 4)
+        self.assertEqual(m.page()[1], 4)
 
     def test_every_row_reachable(self):
         m = self.menu()
@@ -800,7 +868,7 @@ class Pad(MenuTest):
         self.assertIn(labels[-1], drawn)
         self.assertNotIn(labels[0], drawn)   # (scrolled past)
         m.pad('B')
-        self.assertEqual(m.labels()[3], 'Keyboard keys...')
+        self.assertEqual(m.labels()[4], 'Keyboard keys...')
 
     def test_keyboard_controls(self):
         """Controllers > Keyboard controls: [keyboard] movement in controllers.ini, and Leverless's keys page (a row more:
@@ -1096,7 +1164,7 @@ class Keyboard(MenuTest):
 class Picks(MenuTest):
     """The game's page of switches (HDR's custom game modes, hle_applet.c): a Play row, the overhaul row and a row a
     switch, at most so many on, Play answering with what was picked and B or Esc backing out; the game waits for it."""
-    PAGE = 15   # (P_PICKS)
+    PAGE = 17   # (P_PICKS)
 
     def test_pick_and_play(self):
         m = self.menu()
@@ -1401,7 +1469,7 @@ class Rooms(MenuTest):
         self.assertEqual(m.value_until('Rooms', lambda v: v != 'asking the lobby...'), '1, 1 you can join')
         self.assertEqual(m.row('Bravo')['value'], '2/4 players, open - A: join')
         m.type('1')
-        m.type('5')   # (shown again: asked again)
+        m.type('6')   # (shown again: asked again)
         third = lobby.next(R.ROOMS)[8:12]
         m.key('ESC')
         m.key('ESC')   # (the menu opened again on the page, the last question unanswered: not asked again)

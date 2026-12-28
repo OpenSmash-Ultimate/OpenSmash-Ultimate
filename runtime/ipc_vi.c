@@ -18,6 +18,7 @@
 #include "present.h"
 #include "display.h"
 #include "gpu.h"   /* (gpu_queue_mark / gpu_queue_wait) */
+#include "gpu_backend.h"   /* (motion replay: gfx_replay_*) */
 #include "input_seq.h"
 #include "frame_hooks.h"   /* (SSBU_LAT_TRACE: the game's frame ends) */
 
@@ -205,20 +206,29 @@ static int vi_slot_drawn(int slot) {
  * and everywhere with SSBU_VI_READY=2. */
 extern int rb_on;   /* (hle_rb_core.c) */
 static volatile int ready_grace;   /* (refreshes left after a vi_rb_load) */
+extern volatile LONG rt_refresh_hz;
 static LONG64 vi_ready_waited;   /* (the last refresh's wait for the card to finish drawing the oldest slot) */
 static int vi_ready_active(void) {
     int rb_online_match_now(void), rb_net_fight_now(void), game_fight_on(void);   /* (hle_rb_core.c, hle_latency.c) */
     /* (offline: in a fight only - the flashbacks were there; menus, movies and loads queue a picture and may submit
-     * nothing after it for a while, and the wait would then show nothing new for up to 50 ms a refresh) */
+     * nothing after it for a while, and the wait would then show nothing new for up to 50 ms a refresh)
+     * (2026-12-24, the select screens' flicker at 240: the menus too, 2, with a wait of their own below. A picture there
+     * was taken while the GPU thread was drawing it: just after its clear it was all black, for a refresh - 10 in 10 s in a
+     * recording of the character select, whose 3,300 draws take most of a refresh) */
     if ((!rb_net_fight_now() && game_fight_on()) || rb_online_match_now() > 0 || ready_on == 2) return 1;
     if (ready_grace > 0) { ready_grace--; return 1; }
-    return 0;
+    return 2;
 }
 static int vi_ready_skip(void) {
     vi_ready_waited = 0;
     ready_init();
     if (!ready_on) return 0;
-    if (!vi_ready_active()) return 0;
+    int menus = vi_ready_active() == 2;
+    u64 period = 1000000000ull / (u64)(rt_refresh_hz > 0 ? rt_refresh_hz : 60);
+    /* (the menus: its work submitted, it is waited for - for part of a refresh, and the picture before stays for as many as
+     * it takes, 1 s at most: that work ends. Not submitted, only for two refreshes: a load may submit nothing) */
+    u64 longest = menus ? 1000000000ull : 50000000ull;
+    double poll_ms = menus && period * 0.6e-6 < ready_poll_ms ? period * 0.6e-6 : ready_poll_ms;
     queue_lock();
     int oldest = -1;
     for (int i = 0; i < SLOTS; i++)
@@ -234,13 +244,13 @@ static int vi_ready_skip(void) {
             vi_ready_waited = q.QuadPart - q0.QuadPart;
             return 0;
         }
-        if (rt_now_ns() - at > 50000000ull) {
+        if (rt_now_ns() - at > (menus && !ready_mark[oldest] ? 2 * period : longest)) {
             QueryPerformanceCounter(&q);
             vi_ready_waited = q.QuadPart - q0.QuadPart;
             return 0;   /* (never hold a picture back for long) */
         }
         QueryPerformanceCounter(&q);
-        if ((double)(q.QuadPart - q0.QuadPart) * 1000.0 / (double)f.QuadPart >= ready_poll_ms) {
+        if ((double)(q.QuadPart - q0.QuadPart) * 1000.0 / (double)f.QuadPart >= poll_ms) {
             vi_ready_waited = q.QuadPart - q0.QuadPart;
             return 1;
         }
@@ -264,6 +274,7 @@ static int vi_reacq = -1;   /* (rollback: the slot on screen when a catch-up's l
  * next buffer is the one after the last handed out: if it is not free yet (still shown or queued) the answer is "would
  * block" until it is - in a rollback's catch-up the lowest free one, which rb_dequeue_pick then sets to the first
  * pass's. The turn is part of the queue's savestate (vi_rb_save). */
+extern volatile int rt_frame_preview;   /* (hle_rb_core.c, SSBU_FRAME_PREVIEW) */
 static int vi_last_dq = -1;   /* (the slot handed out last; -1: none yet, or the buffers registered again) */
 static long long vi_order_waits, vi_order_moved, vi_order_loads, vi_order_fallbacks;
 static int vi_order_on(void) {
@@ -294,7 +305,10 @@ static int vi_turn_pick(u64 freemask, int lowest) {
             fprintf(stderr, "[display] buffer %d handed out in its turn, not %d, the lowest free (%lld times so far)\n", nx, lowest, vi_order_moved);
         return nx;
     }
-    if (rb_fast > 0) return lowest;
+    /* (frame preview: a picture kept queued through run-ahead's load has the turn's buffer, and the game's memory has it
+     * free - the turn would wait for it every frame (800000 waits, a picture every 22 ms). The lowest free one then: with
+     * none free the game still waits for the display) */
+    if (rb_fast > 0 || rt_frame_preview) return lowest;
     int st = queue.slots[nx].state, behind = 0;
     for (int i = 0; i < SLOTS; i++) behind |= queue.slots[i].state == QUEUED;
     if (st == QUEUED || (st == ACQUIRED && (behind || (ll_held >> nx & 1)))) {   /* (its turn's buffer still queued, shown, or held by low_latency: the game waits for it, as on the console) */
@@ -432,7 +446,7 @@ static int ll_next, ll_count, ll_draw_next, ll_draw_count, ll_backoff, ll_delaye
 static volatile LONG64 ll_late_frames, ll_delayed_frames, ll_delay_sum, ll_undrawn_frames;   /* (undrawn: of the late ones, a picture not drawn yet) */
 /* (kernel.c) the refreshes the game sees in a 60 Hz frame: display_tick_mult as the vsync thread last paced it, for
  * hle_frame_rate.c, rollback's fixed clock and its pads' sampling numbers */
-extern volatile LONG rt_refresh_mult;
+extern volatile LONG rt_refresh_mult, rt_refresh_hz;
 
 static LONG64 qpc_now(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
 
@@ -576,7 +590,7 @@ static LONG64 ll_delay(void) {   /* ticks to hold the signal past the refresh */
         for (int i = 0; i < 16; i++) if (ll_rb_at[i] && now - ll_rb_at[i] < keep && ll_rb_spans[i] > most) most = ll_rb_spans[i];
         queue_unlock();
     }
-    LONG64 d = ll_freq / (60 * (LONG64)rt_refresh_mult) - most - ll_margin;   /* (a refresh's period: frame_rate's) */
+    LONG64 d = ll_freq / (LONG64)rt_refresh_hz - most - ll_margin;   /* (a refresh's period: frame_rate's) */
     return d > ll_freq / 2000 ? d : 0;   /* (under half a millisecond: not worth it) */
 }
 
@@ -674,6 +688,115 @@ static void ll_wait_until(LONG64 at) {
     }
 }
 
+/* ---- motion replay (2026-12-22; display.ini's motion_replay, gpu_vk.c) -------------------------------------------------
+ * The game is given one refresh in frame_rate's m a 60 Hz frame - 60 passes a second, a logic frame each at its own step
+ * (hle_frame_rate.c) - and the refreshes between show its last picture run again on the card, its moving parts blended k / m
+ * of a game pass on (gpu_vk.c's copies of it, 1 to m - 1). The 60 Hz frames are every m-th refresh (rp_phase 0): the
+ * game's refresh signal, and its next picture shown - or, late, at the first refresh of that 60 Hz frame it is there; one
+ * a 60 Hz frame at most. The refreshes after it show its pictures between, each run a refresh before its showing
+ * (gfx_replay_show); a refresh with nothing new keeps the picture before.
+ * The game's pace is its buffers: it starts a pass when one comes free (2026-12-22, the first build: the next picture shown
+ * whenever two were queued - a buffer free nearly every refresh, 140 passes a second, the fight at 2.3 times its speed).
+ * Here the buffer a picture replaces is held, and the one held since the picture before freed: the game draws one
+ * picture ahead, no more (with all three of its buffers it would queue two, each waiting a 60 Hz frame). And the order
+ * of low_latency's hold (fe_wait_past, above): the buffer freed, the game's frame end past, then the refresh signal - a
+ * frame end that read the count after the signal would report a refresh missed and run a logic frame more. */
+volatile int gpu_replay_on;   /* (gpu_queue.c, gpu_vk.c, hle_frame_rate.c) motion replay now */
+static int vi_replay_now(void) {
+    int display_motion_replay(void), display_motion(void), display_frame_preview(void), game_fight_on(void), net_match_now(void),
+        frame_rate_fighters_on(void), gpu_threaded(void);
+    LONG m = rt_refresh_mult;
+    if (!display_motion_replay() || m <= 1 || m > 8 || rt_refresh_hz != 60 * m || !display_motion() || display_motion() == 3 || display_frame_preview() || rt_frame_preview || speed_mode || rb_fast > 0)
+        return 0;
+    if (!gfx_replay_supported() || gpu_threaded() != 1) return 0;
+    return (game_fight_on() || frame_rate_fighters_on()) && !net_match_now();   /* (offline fights, a stage's intro too) */
+}
+static int rp_phase, rp_cur_n, rp_next_k, rp_cur_has, rp_game_shown;
+static u64 rp_cur_mark;
+static long long rps_game, rps_raw, rps_between, rps_repeat, rps_dropped, rps_late, rps_freed, rps_none;
+static u64 rps_said;
+/* (the game's buffers in `mask` held - shown before, kept from the game - free again: its next pass may start) */
+static void rp_free_held(u64 mask) {
+    queue_lock();
+    int any = 0;
+    for (int i = 0; i < SLOTS; i++)
+        if ((mask >> i & 1) && (ll_held >> i & 1)) {
+            ll_held &= ~(1ull << i);
+            if (queue.slots[i].state == ACQUIRED) { queue.slots[i].state = FREE; any = 1; }
+        }
+    if (any) WakeAllConditionVariable(&queue.freed);
+    queue_unlock();
+    if (any) { kernel_signal_event(queue.buffer_event); rps_freed++; }
+}
+static void vi_replay_refresh(void) {
+    LONG m = rt_refresh_mult;
+    int tick = rp_phase == 0;   /* (a 60 Hz frame begins: the game's refresh) */
+    rp_phase = m > 0 ? (rp_phase + 1) % (int)m : 0;
+    if (tick) rp_game_shown = 0;
+    u64 gen = tick ? fe_gen_now() : 0;   /* (read before anything is freed: the frame end it lets finish counts after) */
+    queue_lock();
+    int oldest = -1, nq = 0;
+    for (int i = 0; i < SLOTS; i++)
+        if (queue.slots[i].state == QUEUED) { nq++; if (oldest < 0 || queue.slots[i].queued_at < queue.slots[oldest].queued_at) oldest = i; }
+    u64 omark = oldest >= 0 ? queue.slots[oldest].gpu_mark : 0;
+    queue_unlock();
+    int gpu_replay_ended(u64 mark);   /* (gpu_queue.c: its work handed to the renderer, pictures between and all) */
+    int left = rp_cur_has && rp_next_k <= rp_cur_n;
+    int ready = !rp_game_shown && oldest >= 0 && gpu_replay_ended(omark);
+    int shown_game = 0;
+    if (ready) {   /* the game's next picture (one a 60 Hz frame) */
+        queue_lock();
+        u64 older = ll_held;            /* (held since the picture before) */
+        int got = take_oldest_held(1);  /* (the one it replaces held now) */
+        if (got >= 0) older &= ~(1ull << got);
+        queue_unlock();
+        if (got >= 0) {
+            if (left) rps_dropped += rp_cur_n - rp_next_k + 1;
+            if (!tick) rps_late++;
+            u64 tok = 0;
+            int has = gfx_replay_show(shown_mark, 0, &tok);
+            gpu_queue_wait(shown_mark);
+            if (has) present_copy(tok);
+            else { present_frame(shown, shown_size); rps_raw++; }   /* (no pictures between for it: the buffer itself) */
+            test_fight_presented();
+            { void perf_frame_shown(void); perf_frame_shown(); }
+            rp_free_held(older);   /* (the game's next pass: the buffer held since the picture before) */
+            rp_cur_mark = shown_mark; rp_cur_has = has; rp_cur_n = has ? (int)m - 1 : 0; rp_next_k = 1;
+            if (rp_cur_n >= 1) gfx_replay_show(rp_cur_mark, 1, NULL);   /* (its first picture between run now: there at the next refresh) */
+            rp_game_shown = 1; shown_game = 1;
+            rps_game++;
+        }
+    }
+    if (!shown_game) {
+        if (left) {   /* the next picture between */
+            u64 tok = 0;
+            if (gfx_replay_show(rp_cur_mark, rp_next_k, &tok)) {
+                present_copy(tok);
+                { void perf_frame_shown(void); perf_frame_shown(); }
+                rps_between++;
+            }
+            rp_next_k++;
+            if (rp_next_k <= rp_cur_n) gfx_replay_show(rp_cur_mark, rp_next_k, NULL);
+        } else rps_repeat++;   /* (nothing new: the picture shown stays a refresh longer) */
+        /* (a 60 Hz frame with nothing queued - a load, a picture late - and buffers held: free, the game may be waiting for one) */
+        if (tick && !nq && ll_held) { rp_free_held(ll_held); rps_none++; }
+    }
+    if (tick) {   /* the game's refresh: after the frame end a freed buffer let finish (low_latency's order) */
+        fe_wait_past(gen);
+        kernel_signal_event(queue.vsync_event);
+    }
+    u64 now = GetTickCount64();
+    if (!rps_said) rps_said = now;
+    if (now - rps_said >= 10000) {
+        fprintf(stderr, "[replay] shown, the last 10 s: %lld of the game's pictures (%lld of them with no pictures between, %lld after their 60 Hz "
+                        "refresh), %lld pictures between, %lld refreshes with nothing new (the picture before stayed), %lld pictures between "
+                        "left out (the next picture there); the game given a buffer %lld times (%lld with nothing queued)\n",
+                rps_game, rps_raw, rps_late, rps_between, rps_repeat, rps_dropped, rps_freed, rps_none);
+        rps_game = rps_raw = rps_late = rps_between = rps_repeat = rps_dropped = rps_freed = rps_none = 0;
+        rps_said = now;
+    }
+}
+
 static DWORD WINAPI vsync_thread(LPVOID unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"vsync");
@@ -690,10 +813,21 @@ static DWORD WINAPI vsync_thread(LPVOID unused) {
             refresh_at = qpc_now();
             gft_refreshed(refresh_at);
             if (lat_tf) lat_tick_ms = lat_ms();
-            LONG m = display_tick_mult();
-            if (m != rt_refresh_mult) { InterlockedExchange(&rt_refresh_mult, m); queue_lock(); ll_count = ll_next = ll_draw_count = ll_draw_next = 0; queue_unlock(); }   /* (low_latency measures again) */
+            LONG hz = display_tick_hz();
+            if (hz != rt_refresh_hz) { InterlockedExchange(&rt_refresh_hz, hz); InterlockedExchange(&rt_refresh_mult, (hz + 59) / 60); queue_lock(); ll_count = ll_next = ll_draw_count = ll_draw_next = 0; queue_unlock(); }   /* (low_latency measures again) */
         }
         if (!fast && rb_vsync_skip > 0) { InterlockedDecrement(&rb_vsync_skip); InterlockedIncrement64(&rb_vsync_skipped); ll_prev_release = 0; continue; }
+        {   /* (motion replay: above) */
+            int rpn = !fast && vi_replay_now();
+            if (rpn != gpu_replay_on) {
+                gpu_replay_on = rpn;
+                rp_phase = 0; rp_cur_mark = 0; rp_cur_n = 0; rp_next_k = 1; rp_cur_has = 0; rp_game_shown = 0;
+                if (!rpn) { gfx_replay_stop(); ll_release_held(0); }   /* (off: the buffers it held the game's again) */
+                fprintf(stderr, "[replay] %s\n", rpn ? "the game given one refresh a 60 Hz frame; the pictures between are its last one run again"
+                                                    : "the game given every refresh again");
+            }
+            if (rpn) { vi_replay_refresh(); continue; }
+        }
         int not_drawn = !fast && vi_ready_skip();   /* (SSBU_VI_READY=1: the oldest picture is not drawn yet: show nothing new) */
         LONG64 d = fast ? 0 : ll_delay();
         int hold = d > 0 && ll_hold_on();
@@ -780,12 +914,16 @@ static void start(void) {
  * forgot stay dequeued (two loads left none free: DEQUEUE_BUFFER said "would block" for good) and
  * stale queued ones are shown between new frames. The registered buffers themselves don't change. */
 typedef struct ViSlot { int state; u64 queued_at, gpu_mark; } ViSlot;
+static u64 vi_save_deq;   /* (the slots DEQUEUED at the last save) */
+static long long vi_preview_kept, vi_preview_lost;
 void *vi_rb_save(void) {
     ViSlot *s = malloc(sizeof *s * (SLOTS + 1));   /* (+1: the turn, vi_last_dq) */
     if (!s) { fprintf(stderr, "[display] a savestate of the buffer queue: out of memory, a load will leave the queue as it is\n"); return NULL; }
     queue_lock();
     for (int i = 0; i < SLOTS; i++) { s[i].state = queue.slots[i].state; s[i].queued_at = queue.slots[i].queued_at; s[i].gpu_mark = queue.slots[i].gpu_mark; }
     s[SLOTS].state = vi_last_dq; s[SLOTS].queued_at = s[SLOTS].gpu_mark = 0;
+    vi_save_deq = 0;   /* (frame preview: the buffers the game holds at this save - the next load gives them back to it) */
+    for (int i = 0; i < SLOTS; i++) if (s[i].state == DEQUEUED) vi_save_deq |= 1ull << i;
     /* (low_latency's hold: a slot shown before and held until the release is free for the game - its memory has it
      * neither dequeued nor queued - so a load must not bring it back as on screen) */
     for (int i = 0; i < SLOTS; i++) if ((ll_held >> i & 1) && s[i].state == ACQUIRED) s[i].state = FREE;
@@ -805,7 +943,9 @@ int vi_ra_before_load(int wait_ms, double *waited_ms) {
     queue_lock();
     for (;;) {
         queued = 0;
-        for (int i = 0; i < SLOTS; i++) if (queue.slots[i].state == QUEUED) queued = 1;
+        /* (frame preview: only a picture in a buffer the save holds for the game must be taken before the load; the
+         * pictures after it stay queued through it, vi_rb_load, and are shown at their refreshes meanwhile) */
+        for (int i = 0; i < SLOTS; i++) if (queue.slots[i].state == QUEUED && (!rt_frame_preview || (vi_save_deq >> i & 1))) queued = 1;
         DWORD left = (DWORD)wait_ms - (DWORD)((qpc_now() - t0) * 1000 / f.QuadPart);
         if (!queued || wait_ms <= 0 || (LONG)left <= 0) break;
         queue_holder = 0;   /* (asleep, not holding it) */
@@ -841,6 +981,27 @@ void vi_rb_load(const void *p) {
     ll_held = 0;   /* (low_latency's hold: what it held is let go with the load's states; the release finds nothing to free) */
     if (rb_vi_catchup()) ll_rb_from = ll_release ? ll_release : qpc_now();   /* (low_latency: the catch-up timed from the release before it, ll_rb_kept) */
     vi_reacq = reacq_on && rb_vi_catchup() ? on_screen : -1;
+    if (rt_frame_preview && !rb_vi_catchup()) {
+        /* (SSBU_FRAME_PREVIEW, 2026-12-04: run-ahead's load after the in-between pictures. As the save had it, the
+         * pictures queued since would be dropped, so the load had to wait for every one to be shown: the cycle - the
+         * real frame, its save, the pictures, the load - then missed refreshes (a picture every 13 ms at 120). Now the
+         * buffers the save held for the game go back to it; every other buffer keeps its state now - a picture still
+         * queued is shown at its refresh, one on screen stays - and only what the game took since the save (its
+         * dequeued buffers) is free again. The game's memory has those buffers free: the queue does not hand one out
+         * while it is queued or shown (DEQUEUE_BUFFER).) */
+        for (int i = 0; i < SLOTS; i++) {
+            int now = queue.slots[i].state;
+            if (s[i].state == DEQUEUED) {
+                if (now == QUEUED) vi_preview_lost++;
+                queue.slots[i].state = DEQUEUED; queue.slots[i].queued_at = s[i].queued_at; queue.slots[i].gpu_mark = s[i].gpu_mark;
+            } else if (now == QUEUED || now == ACQUIRED) {
+                if (now == QUEUED) vi_preview_kept++;
+            } else queue.slots[i].state = FREE;
+            queue.slots[i].keep = 0;
+        }
+        if (vi_preview_kept && (vi_preview_kept == 1 || vi_preview_kept % 3600 == 0))
+            fprintf(stderr, "[display] frame preview: %lld pictures kept queued through a load, %lld lost\n", vi_preview_kept, vi_preview_lost);
+    } else
     for (int i = 0; i < SLOTS; i++) { queue.slots[i].state = s[i].state; queue.slots[i].queued_at = s[i].queued_at; queue.slots[i].gpu_mark = s[i].gpu_mark; queue.slots[i].keep = 0; }
     keep_pending = 0;
     if (ready_on > 0) { for (int i = 0; i < SLOTS; i++) ready_mark[i] = 1; ready_last_q = -1; }
@@ -985,7 +1146,13 @@ static void transact(u32 code, In *in, Out *out, Cpu *c) {
                 /* (SSBU_INTERP_PROBE, gpu_interp_probe.c: the picture's submissions, and the logic frames its pass ran) */
                 if (interp_probe_on() == 1) interp_probe_frame(queue.slots[slot].gpu_mark, *P(u32, 0x710523d000ull));
                 void motion_frame(u64 mark);   /* (gpu_motion.c: the same, for display.ini's motion) */
-                motion_frame(queue.slots[slot].gpu_mark); }
+                motion_frame(queue.slots[slot].gpu_mark);
+                if (gpu_replay_on && rb_fast <= 0) {   /* (motion replay: the picture ended by the renderer once its work has run) */
+                    void gpu_replay_frame(u64 mark, u64 guest, int n);
+                    u64 rg = 0;
+                    if (!present_buffer_guest(queue.slots[slot].buffer, queue.slots[slot].buffer_size, &rg)) rg = 0;
+                    gpu_replay_frame(queue.slots[slot].gpu_mark, rg, (int)rt_refresh_mult - 1);
+                } }
             vi_ready_queued((int)slot);
             /* (rollback build, M4: a frame of a catch-up is not shown. Freed here and the game told at
              * once - buffer free, a refresh - rather than through the vsync thread: the game's frame end

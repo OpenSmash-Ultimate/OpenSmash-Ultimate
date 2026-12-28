@@ -83,7 +83,7 @@ The words used here (picture shape, wide / zoomed / hybrid view, stage range, ..
 
 | Setting | What it does |
 | :--- | :--- |
-| `display.ini` `aspect = 16:9 \| auto \| W:H` (`SSBU_ASPECT` over it) | The picture shape, at most 32:9. 16:9 (the default): nothing changes. auto: the primary monitor's. Also in the settings menu ("Aspect ratio"): taken at the next frame, in fights too. 16:9 while an online match is set up or under way (taken before its GO!, never inside an online fight), and for the whole session on macOS (Metal not ported yet). On Linux, auto and the 21:9 / 32:9 snapping read the window's monitor through SDL. |
+| `display.ini` `aspect = 16:9 \| auto \| W:H` (`SSBU_ASPECT` over it) | The picture shape, at most 32:9. 16:9 (the default): nothing changes. auto: the primary monitor's. Also in the settings menu ("Aspect ratio"): taken at the next frame, in fights too. `window`: the window's own shape, whatever it is dragged to, wider than 32:9 too (up to 29:1; past 14.8:1 the picture is drawn at a smaller scale, no target being wider than 16384 pixels), taken a fifth of a second after the drag ends; a fight's camera and HUD reach its edges, the menus stop at 32:9 in its middle. 16:9 while an online match is set up or under way (taken before its GO!, never inside an online fight), and for the whole session on macOS (Metal not ported yet). On Linux, auto and the 21:9 / 32:9 snapping read the window's monitor through SDL. |
 | `display.ini` `view = wide \| zoomed \| hybrid` (`SSBU_VIEW` over it) | The view, with a picture wider than 16:9. Default hybrid. Also in the settings menu ("Viewtype"), at once, mid-fight too. |
 | `SSBU_DEBUG_REFERENCE_VIEW=1` | The reference view: tells the game itself the picture shape. Changes fights: offline comparison only (`build\aspect_test\liked.bat`). |
 | `SSBU_DEBUG_CAMERA_HUNT`, `SSBU_DEBUG_CAM_TRACE=<n>` (`SSBU_DEBUG_CAM_TRACE_OBJ`), `SSBU_DEBUG_FRAMING_DUMP=<n>`, `SSBU_DEBUG_PANES=<text>`, `SSBU_DEBUG_PANES_MOVED=1`, F9 | Research and measurement: who writes the camera's matrices, both cameras every n fight frames, the framing camera object, the HUD's panes by name, each pane the HUD's side, arrow and TIME! rules move, which 2D draw is which. |
@@ -303,6 +303,13 @@ F4 draw log of a fight (`SSBU_GFX_LOG_CB=all`), **measured**:
 - Shapes, `vs_1669b7d183575986` and 7 others: bank 3 is the screen's mapping (no position) and, at +0x40,
   the element's transform (x row `(scale, 0, 0, x in layout pixels from the middle)`); the vertex buffer
   is a unit square.
+- Not every draw without a depth test is 2D: the engine's own primitives (lines and shapes in the world; depth state entry 0
+  of `main+0x359e220` is test off) are drawn so. Their vertex bank 3 is the camera's drawing block (`cam+0x1d0`): +0 the view,
+  +0xc0 the projection, both for row vectors, and bank 4 the world matrix and its inverse (**measured**: the programs built
+  into `main` at +0x5245e40, +0x52563f0 and +0x525e0a0, their arithmetic run on a known camera). The stage editor draws the
+  line under the arrow this way, and squeezed as 2D it was off towards the middle; `gpu_aspect.c` `editor_3d` leaves such a
+  draw its full width while the editor is up. Elsewhere they are squeezed as before. The editor's own world-to-screen,
+  `main+0x3192600`, is given 16:9's projection like the 12 below (its handles are 2D).
 - The P1/CPU tags and the magnifying glasses use the same programs as the rest of the HUD: no program
   tells them apart. Their positions come from the render camera's projection through the HUD's
   world-to-screen code. Narrowing each element around its own anchor (instead of squeezing all to the

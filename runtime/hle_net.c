@@ -1013,6 +1013,24 @@ static void heard_note(u32 ip) {
     heard[k].ip = ip; heard[k].at = t;
     ReleaseSRWLockExclusive(&heard_lock);
 }
+/* A match this game leaves by itself (hle_online_delay.c only_two): what its own netcode still sends to the others goes nowhere
+ * for a while. They then find a player gone, as when a line drops, and play on; the game's "the match is cut short" would reach
+ * them too. What they send still arrives here. */
+static u32 quiet_ip[8];
+static volatile u64 quiet_until;
+void net_quiet_to(const u32 *ips, int n, u32 ms) {
+    quiet_until = 0;
+    MemoryBarrier();
+    for (int i = 0; i < 8; i++) quiet_ip[i] = i < n ? ips[i] : 0;
+    MemoryBarrier();
+    quiet_until = now_ms_() + ms;
+}
+static int quiet_to(u32 ip) {
+    u64 until = quiet_until;
+    if (!until || !ip || now_ms_() >= until) return 0;
+    for (int i = 0; i < 8; i++) if (quiet_ip[i] == ip) return 1;
+    return 0;
+}
 double net_heard_ago(u32 ip) {
     u64 at = 0;
     AcquireSRWLockShared(&heard_lock);
@@ -1147,6 +1165,7 @@ static void do_sendto(Cpu *c, i32 fd, u64 buf, u64 len, i32 flags, u64 addr, u32
     const void *data = P(void, buf);
     if (dst == LOOPBACK) vsock_deliver(LOOPBACK, sport, LOOPBACK, dport, data, (u32)len);
     else {
+        if (!broadcast && dst != me && quiet_to(dst)) { c->x[0] = len; return; }
         if (dst == me || broadcast) vsock_deliver(me, sport, dst, dport, data, (u32)len);   /* (a broadcast reaches this player's sockets too) */
         if (!net_backend && dst != me && !broadcast) net_note_peer(dst);   /* (native Online rollback's match players: the lobby's network) */
         if (dst != me && (broadcast || !online_nex_datagram(me, sport, dst, dport, data, (u32)len)))   /* (the game server in the game's) */

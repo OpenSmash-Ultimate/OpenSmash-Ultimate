@@ -8,7 +8,7 @@ public sealed partial class ClassicSurface
             var lines = new List<ModLine>();
             var seen = new HashSet<string>();
             _modsAt++;
-            foreach (var m in _mods)
+            foreach (var m in ModsInOrder())   // (ModSort.cs)
             {
                 if (string.IsNullOrEmpty(m.Group))
                 {

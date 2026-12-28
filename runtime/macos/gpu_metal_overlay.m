@@ -148,6 +148,25 @@ void ovl_quad(const float p[8], unsigned color) {
 }
 void ovl_quad_soft(const float p[8], unsigned color) { ovl_quad(p, color); }
 float ovl_text(float x, float y, float size, unsigned color, const char *s) { return text_sized(x, y, size, color, s); }
+/* (the settings menu's look, gpu_overlay.c: here with this atlas's letters, square corners and one colour a shape) */
+void ovl_game_font(int on) { (void)on; }
+void ovl_letter_shadow(int on) { (void)on; }
+void ovl_fade(float x, float y, float w, float h, unsigned top, unsigned bottom) { (void)top; ovl_rect(x, y, w, h, bottom); }
+int ovl_shapes(int i, int *w, int *h) { (void)i; (void)w; (void)h; return 0; }
+void ovl_shape(int i, float x, float y, float w, float h, unsigned top, unsigned bottom, float solid) { (void)solid; (void)i; (void)x; (void)y; (void)w; (void)h; (void)top; (void)bottom; }
+int ovl_icon(int icon, float x, float y, float w, float h, unsigned color) { (void)icon; (void)x; (void)y; (void)w; (void)h; (void)color; return 0; }
+float ovl_text_w(float size, const char *s) { return (float)ui_text_columns(s) * size / 2; }
+void ovl_quad_grad(const float p[8], unsigned c0, unsigned c1) { (void)c1; ovl_quad(p, c0); }
+void ovl_round(float x, float y, float w, float h, float r, unsigned c0, unsigned c1) { (void)r; (void)c1; rect(x, y, w, h, c0); }
+void ovl_dot(float cx, float cy, float r, unsigned color) { rect(cx - r * 0.85f, cy - r * 0.85f, r * 1.7f, r * 1.7f, color); }
+/* (the frame rate display's own looks, place and size are gpu_overlay.c's: no row of the menu opens their page here) */
+HudCfg hud_cfg;
+void hud_load(void) {}
+void hud_save(void) {}
+void hud_reset(void) {}
+int hud_boxes(HudBox *whole, HudBox *graph) { *whole = *graph = (HudBox){0, 0, 0, 0}; return 0; }
+void hud_put(float x, float y) { (void)x; (void)y; }
+void hud_size(float *w, float *h) { *w = *h = 0; }
 /* (the news post's card: not drawn on this renderer yet, the post's words are: gpu_menu.c news_draw) */
 void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh, float x, float y,
                float dw, float dh) {

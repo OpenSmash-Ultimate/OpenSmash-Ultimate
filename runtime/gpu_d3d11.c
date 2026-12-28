@@ -306,7 +306,7 @@ static float scale_wanted(void) {
         }
     }
     if (scale < 0.5f || scale > 4) scale = 1;
-    return scale;
+    return display_scale_for(scale);
 }
 
 /* The host size of a w x h render target. It depends on the game's size only (never the format
@@ -4933,6 +4933,7 @@ static ID3D11Texture2D *unpack_texture(ID3D11Texture2D *bc, const TextureDesc *d
 
 static int rt565_swapped_now;   /* get_texture's last: a B5G6R5 target read through a B5G6R5 header (gpu_texture.h) */
 static int draw_reads_wide;   /* (SSBU_ASPECT: the draw being bound samples a widened target) */
+static AspectDecision draw_extra;   /* (the draw being made: gpu_aspect.c's second piece, drawn after it) */
 static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, float *scale) {
     TextureDesc d;
     *scale = 1.0f;
@@ -5665,7 +5666,7 @@ void interp_probe_cb(int kind, u64 program, const char *name, u32 bank, u64 va, 
 void interp_probe_draw(u64 vs, u64 ps, u64 data, u32 count, u64 target);
 void interp_probe_dispatch(u64 program);
 static int interp_probing = -1;
-void motion_draw(u64 vs, u64 ps, u64 data, u32 count, u64 target);   /* (gpu_motion.c: display.ini's motion) */
+void motion_draw(u64 vs, u64 ps, u64 data, u32 count, u64 target, u64 vcb3, void (*read)(u64 va, u32 size, void *dst));   /* (gpu_motion.c: display.ini's motion) */
 void motion_dispatch(u64 program);
 int motion_active(void);
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *));
@@ -6301,7 +6302,7 @@ void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
         u64 ib = ((u64)regs[M_INDEX_BUFFER] << 32 | regs[M_INDEX_BUFFER + 1]) + regs[M_INDEX_BUFFER + 5];
         u64 vb = ((u64)regs[M_VERTEX_STREAM(0) + 1] << 32 | regs[M_VERTEX_STREAM(0) + 2]) + regs[M_VERTEX_ARRAY_START];
         motion_draw(vs->hash, ps ? ps->hash : 0, indexed ? ib : vb, indexed ? regs[M_DRAW_INDEX_COUNT] : regs[M_VERTEX_ARRAY_COUNT],
-                    (u64)(uintptr_t)rts[0]);
+                    (u64)(uintptr_t)rts[0], cb[STAGE_VERTEX][3].address, read_gpu);
     }
     if (interp_probing == 1) {   /* (the draw, known by what it draws: its programs, its index or vertex data and count, its target) */
         u64 ib = ((u64)regs[M_INDEX_BUFFER] << 32 | regs[M_INDEX_BUFFER + 1]) + regs[M_INDEX_BUFFER + 5];
@@ -6336,6 +6337,7 @@ void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
         AspectDecision ao;
         aspect_draw(&ad, &ao);
         params.fix[0] *= ao.fix0;
+        draw_extra = ao;
         D3D11_RECT sr = cur.scissor;
         if (ao.clip) { sr.left = ao.clip_l; sr.right = ao.clip_r; }
         if (ao.shift) {
@@ -6515,6 +6517,28 @@ void d3d11_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
         /* Only DXVK's settle reads these states; on another driver the table would grow on every
          * draw for nothing. */
         if (on_dxvk() && prewarm_settling) pipeline_note(pipe_ms);
+    }
+    if (draw_extra.extra && params_buffer) {   /* (gpu_aspect.c: a menu tile's outer part, drawn again out to the picture's edge) */
+        DrawParams p2 = params;
+        p2.fix[0] *= draw_extra.extra_k;
+        D3D11_MAPPED_SUBRESOURCE m2;
+        if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)params_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m2))) {
+            memcpy(m2.pData, &p2, sizeof p2);
+            ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)params_buffer, 0);
+            params_known = 0;   /* (the next draw writes its own again) */
+            D3D11_VIEWPORT bv = cur.vp;
+            bv.TopLeftX += draw_extra.extra_t * bv.Width / 2;
+            ID3D11DeviceContext_RSSetViewports(ctx, 1, &bv);
+            D3D11_RECT sr2 = cur.scissor;
+            sr2.left = draw_extra.extra_l;
+            sr2.right = draw_extra.extra_r;
+            ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &sr2);
+            if (indexed) ID3D11DeviceContext_DrawIndexed(ctx, regs[M_DRAW_INDEX_COUNT], index_first, (INT)regs[M_GLOBAL_BASE_VERTEX]);
+            else ID3D11DeviceContext_Draw(ctx, regs[M_VERTEX_ARRAY_COUNT], regs[M_VERTEX_ARRAY_START]);
+            ID3D11DeviceContext_RSSetViewports(ctx, 1, &cur.vp);
+            ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &cur.scissor);
+        }
+        draw_extra.extra = 0;
     }
     standins_back(rts, standin);
     if (first) {

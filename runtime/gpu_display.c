@@ -20,7 +20,7 @@
  * game's frame scheduler for it, as Smash Ultimate's 120/240 FPS exefs mods do on the console). The
  * clock then ticks 120/240 times a second; `display` pacing follows a monitor whose rate is that
  * many refreshes or a multiple of it, else the clock; the renderers never block on the monitor
- * (FIFO / sync interval 1) then. Menus, online matches, SSBU_SPEED and run-ahead stay at 60 (display_refresh_mult).
+ * (FIFO / sync interval 1) then. Online matches, SSBU_SPEED and run-ahead stay at 60 (display_refresh_mult).
  * SSBU_WINDOW, SSBU_WINDOW_SIZE (WxH) and SSBU_PACING override the file (test runs).
  *
  * Linux: the window is SDL's, made and run by linux/window.c with this file's settings
@@ -44,8 +44,8 @@
 
 #include "config_folder.h"
 #include "display.h"
-#include "gpu_menu.h"
 #include "host.h"
+#include "settings.h"
 #include "testrun.h"
 #include <wchar.h>
 #ifndef __APPLE__
@@ -71,10 +71,19 @@ static struct {
     int uw_online;        /* experimental_ultrawide_online: the picture shape kept in online matches (read at the start) */
     int timer;            /* TIMER_* (display.h): where a fight's timer is drawn */
 } cfg = {MODE_WINDOWED, 1280, 720, 3, 1, 1, 1, PACING_CLOCK, 0, "auto", 1.0f, 1.0, RENDERER_DEFAULT, "16:9", VIEW_HYBRID, 0, TIMER_RIGHT};
+static int cfg_mouse_cursor = 1, cfg_mouse_lock = 1;   /* (display.ini mouse_cursor, mouse_lock: on unless 0) */
 
 static int cfg_runahead;   /* display.ini's runahead (display_runahead) */
-static int cfg_frame_rate = 60;   /* display.ini's frame_rate: 60, 120 or 240 (display_frame_rate) */
+static int cfg_frame_rate = 60;   /* display.ini's frame_rate: 60 to 360, any whole number (display_frame_rate) */
 static int cfg_motion;             /* display.ini's motion: 0 off, 1 interpolate, 2 extrapolate (display_motion) */
+static int cfg_frame_preview;      /* display.ini's frame_preview: 0 off, 1 on (display_frame_preview) */
+static int cfg_motion_replay;      /* display.ini's motion_replay: 0 off, 1 on (display_motion_replay) */
+static int cfg_online_high_fps = 1;   /* display.ini's online_high_fps: 0 off, 1 on - the default (display_online_high_fps) */
+static int cfg_online_hold_rate;      /* display.ini's online_hold_rate: 1 never steps down online (display_online_hold_rate) */
+static int cfg_online_only_two = 1;       /* display.ini's online_1v1_only (display_online_only_two) */
+static int cfg_online_omega_fd;       /* display.ini's online_omega_fd: 1 Final Destination alone (display_online_omega_fd) */
+static int cfg_motion_lead = 1;        /* display.ini's motion_lead: with motion = real, the fighters drawn ahead (display_motion_lead) */
+static int cfg_motion_fighters = 1;   /* display.ini's motion_fighters: the characters' own animation blended too (display_motion_fighters) */
 
 static const char DEFAULT_INI[] =
     "; display.ini: the game's window and the pacing of its frames. Read when the game starts; the\n"
@@ -133,16 +142,43 @@ static const char DEFAULT_INI[] =
     ";   display: as clock (Linux has no wait for the monitor's refresh here).\n"
 #endif
     "pacing = clock\n"
-    "; frame_rate = 60 | 120 | 240: how many frames a second the game draws during offline fights.\n"
+    "; frame_rate = 60 to 360, any whole number (90, 144, 165, 240...): how many frames a second the game draws and reads the controllers.\n"
     ";   Its logic stays at 60 frames a second (the game's own frame scheduler, set as Smash Ultimate's\n"
-    ";   120/240 FPS mods set it), so it plays at its normal speed. Menus and online matches run at 60.\n"
+    ";   120/240 FPS mods set it), so it plays at its normal speed. Online matches always run at 60.\n"
     ";   The PC has to keep up: a frame it misses is a slowdown. Smoothest on a 120/240 Hz or VRR monitor.\n"
     "frame_rate = 60\n"
-    "; motion = off | interpolate | extrapolate: with frame_rate 120 or 240, the pictures between two logic frames show\n"
+    "; motion = off | interpolate | extrapolate | real: with frame_rate 120 or 240, the pictures between two logic frames show\n"
     ";   the characters and the camera moving between them instead of standing still (the logic, and every timing in it,\n"
     ";   is the same). interpolate: smooth, each logic frame fully shown when a 60 frames a second picture would show it.\n"
     ";   extrapolate: no later than the game's own picture, guessing ahead (a slight overshoot when something turns at once).\n"
+    ";   real: at 120, 240 and 360 in offline fights the game itself poses every picture; in online matches the same poses are\n"
+    ";   drawn from its whole frames, the game untouched. Elsewhere as extrapolate.\n"
     "motion = off\n"
+    "; motion_lead = on | off | more: with motion = real, the fighters are drawn ahead by the time their steps take: no later than\n"
+    ";   extrapolate (on), or 12.5 ms sooner still (more). off: the game's own poses, up to 3/4 of a 60 Hz frame later.\n"
+    "motion_lead = on\n"
+    "; motion_fighters = on | off: with motion on, the characters' own animation (their bones) blended too, joint by joint.\n"
+    ";   off: the camera, the stage and the effects move at frame_rate and the characters animate at the game's 60.\n"
+    "motion_fighters = on\n"
+    "; motion_replay = off | on (Vulkan): with motion on and frame_rate above 60, in offline fights the game prepares 60\n"
+    ";   pictures a second and the renderer draws the ones between by running each picture's work again with the moving\n"
+    ";   parts blended: about a quarter of the game's per-picture work. Logic and timing are the same. Off online.\n"
+    "motion_replay = off\n"
+    "; frame_preview = off | on (experimental, offline fights, a game started offline): the pictures between logic frames\n"
+    ";   drawn by the game itself, run ahead on a copy (SSBU_FRAME_PREVIEW=1 was its switch).\n"
+    "; online_high_fps = on | off: frame_rate kept in online matches, rollback on or off, whatever the others have set; a PC\n"
+    ";   that cannot hold its rate for 5 s in a fight steps down (240 to 120) for the rest of it. Off: online at 60.\n"
+    "frame_preview = off\n"
+    "online_high_fps = on\n"
+    "; online_hold_rate = off | on (experimental): with High frame rate online, never step down in a fight that can't hold\n"
+    ";   the rate (the 5 s rule): only for a PC strong enough to hold frame_rate.\n"
+    "online_hold_rate = off\n"
+    "; online_omega_fd = off | on: online, when the match is on an Omega stage and this game draws it, Final Destination\n"
+    ";   itself is drawn. The other player's draw, and stages of the other forms, stay as they are.\n"
+    "online_omega_fd = off\n"
+    "; online_1v1_only = on | off: in Quickplay the preferred rules are 1-on-1, and a room of three or four players is\n"
+    ";   left by itself (rollback plays two)\n"
+    "online_1v1_only = on\n"
     "; latency = 1-3: how many frames the graphics card may work ahead. Lower is more responsive.\n"
     ";   (the Vulkan renderer keeps 2 at least: with 1 the processor and the card wait for each other every frame)\n"
     "latency = 3\n"
@@ -159,7 +195,7 @@ static const char DEFAULT_INI[] =
     "; ui_language: auto follows the system UI language; en and zh-CN are supplied (locales/ adds more).\n"
     ";   Shared by the launcher and external menu; independent of the game's language. SSBU_UI_LANGUAGE overrides it.\n"
     "ui_language = auto\n"
-    "; overlay_scale = 0.25-2: the overlay's size (0.5: half as big, out of the way of the game).\n"
+    "; overlay_...: how the frame rate display looks, where it is and how big (Settings > Display > Frame rate display changes these with the mouse).\n"
     "overlay_scale = 1\n"
     "; net_ping = 1: in an online rollback fight, each other player's ping and the input delay in use, by the HUD\n"
     ";   (0: hidden; SSBU_NET_PING=0/1 wins over it).\n"
@@ -178,10 +214,11 @@ static const char DEFAULT_INI[] =
 #endif
     "render_scale = 1\n"
     "\n"
-    "; aspect = 16:9 | auto | 21:9 | 32:9 (or any width:height up to 32:9)\n"
+    "; aspect = 16:9 | auto | 21:9 | 32:9 (or any width:height up to 32:9) | window\n"
     ";   The picture's shape. 16:9 is the game as it was made. A wider shape shows more at the sides\n"
     ";   without stretching anything, and fights play exactly as at 16:9. 21:9 and 32:9 match the\n"
     ";   monitor when it is close to that shape; auto is the monitor's. Online matches are at 16:9.\n"
+    ";   window: whatever shape the window has - drag it to any size, wider than 32:9 too.\n"
     "aspect = 16:9\n"
     "; view = wide | zoomed | hybrid (with a picture wider than 16:9)\n"
     ";   wide:   the 16:9 view with the sides added at the same zoom (it can show past the stage).\n"
@@ -234,16 +271,19 @@ static int parse_motion(const char *v, const char *where) {
     if (!_stricmp(v, "off") || !strcmp(v, "0")) return 0;
     if (!_stricmp(v, "interpolate") || !strcmp(v, "1")) return 1;
     if (!_stricmp(v, "extrapolate") || !strcmp(v, "2")) return 2;
-    fprintf(stderr, "[display] %s: motion is off, interpolate or extrapolate, not '%s': off it is\n", where, v);
+    if (!_stricmp(v, "real") || !strcmp(v, "3")) return 3;   /* (hle_frame_rate.c native_frame; blended as extrapolate where it can't be) */
+    fprintf(stderr, "[display] %s: motion is off, interpolate, extrapolate or real, not '%s': off it is\n", where, v);
     return 0;
 }
 
-/* frame_rate = 60 | 120 | 240 */
+/* frame_rate = 60 to 360 */
 static int parse_frame_rate(const char *v, const char *where) {
-    int fps = atoi(v);
-    if (fps == 60 || fps == 120 || fps == 240) return fps;
-    fprintf(stderr, "[display] %s: frame_rate is 60, 120 or 240, not '%s': 60 it is\n", where, v);
-    return 60;
+    char *end;
+    long n = strtol(v, &end, 10);
+    while (*end == ' ' || *end == '\t') end++;
+    if (end != v && !*end && n >= 60 && n <= 360) return (int)n;
+    fprintf(stderr, "[display] %s: frame_rate is a whole number from 60 to 360, not '%s': %d it is\n", where, v, end != v && n > 360 ? 360 : 60);
+    return end != v && n > 360 ? 360 : 60;
 }
 
 static void parse_pacing(const char *v) {
@@ -295,8 +335,8 @@ static int net_ping = 1;          /* net_ping = 0/1: the ping overlay (net_ping.
 static void parse_overlay_scale(const char *v) {
     char *end;
     double x = strtod(v, &end);
-    if (end != v && x >= 0.25 && x <= 2) overlay_scale = (float)x;
-    else fprintf(stderr, "[display] overlay_scale is a number from 0.25 to 2, not '%s': 1 it is\n", v);
+    if (end != v && x >= 0.25 && x <= 6) overlay_scale = (float)x;
+    else fprintf(stderr, "[display] overlay_scale is a number from 0.25 to 6, not '%s': 1 it is\n", v);
 }
 
 static char *trim(char *s) {
@@ -335,23 +375,35 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         else if (!_stricmp(key, "pacing")) parse_pacing(value);
         else if (!_stricmp(key, "frame_rate")) cfg_frame_rate = parse_frame_rate(value, path);
         else if (!_stricmp(key, "motion")) cfg_motion = parse_motion(value, path);
+        else if (!_stricmp(key, "frame_preview")) cfg_frame_preview = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
+        else if (!_stricmp(key, "motion_replay")) cfg_motion_replay = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
+        else if (!_stricmp(key, "online_high_fps")) cfg_online_high_fps = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
+        else if (!_stricmp(key, "online_hold_rate")) cfg_online_hold_rate = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
+        else if (!_stricmp(key, "motion_lead")) cfg_motion_lead = !_stricmp(value, "more") || !strcmp(value, "2") ? 2 : !(!_stricmp(value, "off") || !strcmp(value, "0"));
+        else if (!_stricmp(key, "motion_fighters")) cfg_motion_fighters = !(!_stricmp(value, "off") || !_stricmp(value, "0") || !_stricmp(value, "false"));
         else if (!_stricmp(key, "latency")) cfg.latency = atoi(value);
         else if (!_stricmp(key, "low_latency")) cfg.low_latency = atoi(value) != 0;
         else if (!_stricmp(key, "runahead")) (void)value;   /* (ignored: run-ahead is off for everyone, issue #250; SSBU_RUNAHEAD only) */
         else if (!_stricmp(key, "hide_cursor")) cfg.hide_cursor = atoi(value) != 0;
+        else if (!_stricmp(key, "mouse_cursor")) cfg_mouse_cursor = atoi(value) != 0;
+        else if (!_stricmp(key, "mouse_lock")) cfg_mouse_lock = atoi(value) != 0;
         else if (!_stricmp(key, "overlay")) cfg.overlay = atoi(value) == 2 ? 2 : atoi(value) != 0;
         else if (!_stricmp(key, "overlay_scale")) parse_overlay_scale(value);
+        else if (!_strnicmp(key, "overlay_", 8) || !_strnicmp(key, "news_tab", 8) || !_stricmp(key, "show_advanced")) {}   /* (gpu_overlay.c's hud_load; gpu_menu.c) */
         else if (!_stricmp(key, "net_ping")) net_ping = atoi(value) != 0;
         else if (!_stricmp(key, "gpu")) snprintf(cfg.gpu, sizeof cfg.gpu, "%s", value);
         else if (!_stricmp(key, "render_scale")) parse_render_scale(value);
         else if (!_stricmp(key, "renderer")) { parse_renderer(value, path); snprintf(renderer_line, sizeof renderer_line, "%s", value); }
         else if (!_stricmp(key, "renderer_menu")) snprintf(renderer_menu, sizeof renderer_menu, "%s", value);
+        else if (!_strnicmp(key, "menu_", 5) || !_stricmp(key, "music_volume") || !_stricmp(key, "effects_volume") || !_stricmp(key, "voice_volume") || !_stricmp(key, "equalization") || !_stricmp(key, "main_menu_text")) {}   /* (Settings > Theme: gpu_menu.c's look_load, hle_menu_bg.c) */
         else if (!_stricmp(key, "ui_language")) {}   /* (ui_locale.h reads it for the external menu) */
         else if (!_stricmp(key, "aspect")) snprintf(cfg.aspect, sizeof cfg.aspect, "%s", value);
         else if (!_stricmp(key, "view")) parse_view(value, path);
         else if (!_stricmp(key, "timer")) parse_timer(value, path);
         else if (!_stricmp(key, "volume")) {}   /* (the master volume: ipc_audio.c's audio_master_volume reads it) */
         else if (!_stricmp(key, "language")) {}   /* (the game's language: hle_env.c reads it) */
+        else if (!_stricmp(key, "online_1v1_only")) cfg_online_only_two = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
+        else if (!_stricmp(key, "online_omega_fd")) cfg_online_omega_fd = !_stricmp(value, "on") || !strcmp(value, "1") || !_stricmp(value, "true");
         else if (!_stricmp(key, "experimental_ultrawide_online")) cfg.uw_online = atoi(value) != 0;
         else fprintf(stderr, "[display] %s: unknown setting '%s'\n", path, key);
     }
@@ -373,6 +425,11 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     if ((env = getenv("SSBU_PACING")) && *env) parse_pacing(env);
     if ((env = getenv("SSBU_FRAME_RATE")) && *env) cfg_frame_rate = parse_frame_rate(env, "SSBU_FRAME_RATE");
     if ((env = getenv("SSBU_MOTION")) && *env) cfg_motion = parse_motion(env, "SSBU_MOTION");
+    if ((env = getenv("SSBU_MOTION_REPLAY")) && *env) cfg_motion_replay = *env == '1';
+    if ((env = getenv("SSBU_FRAME_PREVIEW")) && *env) cfg_frame_preview = *env == '1';   /* (the old test switches: over the settings when set) */
+    if ((env = getenv("SSBU_RB_HIGH_FPS")) && *env) cfg_online_high_fps = *env == '1';
+    if ((env = getenv("SSBU_MOTION_LEAD")) && *env) cfg_motion_lead = !_stricmp(env, "more") || *env == '2' ? 2 : !(!_stricmp(env, "off") || *env == '0');
+    if ((env = getenv("SSBU_MOTION_FIGHTERS")) && *env) cfg_motion_fighters = !(!_stricmp(env, "off") || *env == '0');
     if ((env = getenv("SSBU_LOW_LATENCY")) && *env) cfg.low_latency = atoi(env) != 0;
     if ((env = getenv("SSBU_WINDOW_SIZE")) && *env) sscanf(env, "%dx%d", &cfg.width, &cfg.height);
     if ((env = getenv("SSBU_RENDER_SCALE")) && *env) parse_render_scale(env);
@@ -410,8 +467,31 @@ static volatile LONG saved_frame_rate = -1;
 int display_frame_rate(void) { load(); return saved_frame_rate > 0 ? (int)saved_frame_rate : cfg_frame_rate; }
 static volatile LONG saved_motion = -1;
 int display_motion(void) { load(); return saved_motion >= 0 ? (int)saved_motion : cfg_motion; }
-void display_set_motion(int mode) { InterlockedExchange(&saved_motion, mode < 0 ? 0 : mode > 2 ? 2 : mode); }
-void display_set_frame_rate(int fps) { InterlockedExchange(&saved_frame_rate, fps >= 240 ? 240 : fps >= 120 ? 120 : 60); }
+static volatile LONG saved_motion_lead = -1;
+int display_motion_lead(void) { load(); return saved_motion_lead >= 0 ? (int)saved_motion_lead : cfg_motion_lead; }   /* 0 off, 1 as extrapolate, 2 a picture more */
+void display_set_motion_lead(int v) { InterlockedExchange(&saved_motion_lead, v < 0 ? 0 : v > 2 ? 2 : v); }
+static volatile LONG saved_motion_fighters = -1;
+int display_motion_fighters(void) { load(); return saved_motion_fighters >= 0 ? (int)saved_motion_fighters : cfg_motion_fighters; }
+void display_set_motion_fighters(int on) { InterlockedExchange(&saved_motion_fighters, on ? 1 : 0); }
+static volatile LONG saved_frame_preview = -1, saved_online_high_fps = -1;
+int display_frame_preview(void) { load(); return saved_frame_preview >= 0 ? (int)saved_frame_preview : cfg_frame_preview; }
+void display_set_frame_preview(int on) { InterlockedExchange(&saved_frame_preview, on ? 1 : 0); }
+static volatile LONG saved_motion_replay = -1;
+int display_motion_replay(void) { load(); return saved_motion_replay >= 0 ? (int)saved_motion_replay : cfg_motion_replay; }
+void display_set_motion_replay(int on) { InterlockedExchange(&saved_motion_replay, on ? 1 : 0); }
+int display_online_high_fps(void) { load(); return saved_online_high_fps >= 0 ? (int)saved_online_high_fps : cfg_online_high_fps; }
+void display_set_online_high_fps(int on) { InterlockedExchange(&saved_online_high_fps, on ? 1 : 0); }
+static volatile LONG saved_online_hold_rate = -1;
+int display_online_hold_rate(void) { load(); return saved_online_hold_rate >= 0 ? (int)saved_online_hold_rate : cfg_online_hold_rate; }
+void display_set_online_hold_rate(int on) { InterlockedExchange(&saved_online_hold_rate, on ? 1 : 0); }
+static volatile LONG saved_online_only_two = -1;
+int display_online_only_two(void) { load(); return saved_online_only_two >= 0 ? (int)saved_online_only_two : cfg_online_only_two; }
+void display_set_online_only_two(int on) { InterlockedExchange(&saved_online_only_two, on ? 1 : 0); }
+static volatile LONG saved_online_omega_fd = -1;
+int display_online_omega_fd(void) { load(); return saved_online_omega_fd >= 0 ? (int)saved_online_omega_fd : cfg_online_omega_fd; }
+void display_set_online_omega_fd(int on) { InterlockedExchange(&saved_online_omega_fd, on ? 1 : 0); }
+void display_set_motion(int mode) { InterlockedExchange(&saved_motion, mode < 0 ? 0 : mode > 3 ? 3 : mode); }
+void display_set_frame_rate(int fps) { InterlockedExchange(&saved_frame_rate, fps > 360 ? 360 : fps < 60 ? 60 : fps); }
 int net_match_now(void);     /* (host.c: a networked match set up or under way) */
 /* The refreshes the game sees in a 60 Hz frame now: frame_rate / 60, but 1 while a networked match is set up or under way
  * (both games count one main-loop pass a logic frame: rollback's safe points, its fixed clock, the delay netcode's
@@ -440,21 +520,54 @@ int display_movie_playing(void) {
     }
     return playing;
 }
-int display_refresh_mult(void) {
+/* (2026-12-23: any rate, 90, 144, 165...) frame_rate as set, 60 to 360, in every offline
+ * scene. Online the rate goes down to the nearest of 120, 240 and 360 under it: rollback counts whole passes a logic frame. */
+static int refresh_wanted(void);
+int display_refresh_hz(void) {
+    int hz = refresh_wanted();
+    return hz < 60 ? 60 : hz;
+}
+/* the refreshes a 60 Hz frame, a part of one counted whole (144: 3): what only asks whether it is above 60, or needs room */
+int display_refresh_mult(void) { return (display_refresh_hz() + 59) / 60; }
+static int refresh_wanted(void) {
     load();
-    int fps = display_frame_rate(), m = fps >= 240 ? 4 : fps >= 120 ? 2 : 1;
-    if (m == 1 || display_frame_rate_refused) return 1;
+    int fps = display_frame_rate();
+    if (fps <= 60 || display_frame_rate_refused) return 60;
 #ifndef _WIN32
-    return 1;   /* (120/240 are Windows-only for now: net_match_now() does not see every networked match elsewhere) */
+    return 60;   /* (120/240 are Windows-only for now: net_match_now() does not see every networked match elsewhere) */
 #endif
     static int runahead = -1;
     if (runahead < 0) { const char *e = getenv("SSBU_RUNAHEAD"); runahead = e && *e ? atoi(e) > 0 : 0; }
-    if (cfg.speed != 1 || runahead) return 1;
+    if (cfg.speed != 1 || (runahead && !display_frame_preview())) return 60;   /* (frame preview: run-ahead 1's schedule at frame_rate's pictures, hle_rb_core.c) */
     static volatile int net_fight;   /* (a networked match seen: 60 until its fight is over, even if the match flag drops mid-fight) */
-    if (net_match_now()) { net_fight = 1; return 1; }
-    if (net_fight) { if (game_fight_on()) return 1; net_fight = 0; }
-    if (display_movie_playing()) return 1;   /* (a movie: at the game's own 60, display_movie_job) */
-    return game_fight_on() && !menu_is_open() ? m : 1;   /* (#695: menus at 60, the higher rate in offline fights) */
+    /* SSBU_RB_HIGH_FPS=1 (experimental, both PCs): frame_rate 120/240 kept in rollback net matches. The rollback keys
+     * pads, saves, hashes and the fight clock by logic frame then (hle_rb_core.c rb_high_fps_net), so a game at 120 and
+     * one at 60 run the same logic frames. Without it, a net match runs at 60 as before. */
+    /* (2026-12-06: the settings' online_high_fps only when every game of the match has it on - the handshake's flag,
+     * hle_rb_core.c rb_high_fps_agreed - and kept through a fight there) */
+    int rb_high_fps_net_on(void);
+    int rb_high = rb_high_fps_net_on();
+    /* (2026-12-11) High frame rate online on: this game keeps its frame rate in every online match - rollback's or the
+     * game's own netcode, whatever the other games have set. The logic stays at 60 either way (the frame scheduler's
+     * steps, rollback's pads keyed by logic frame), and a match with one game at 240 and the other at 60 stayed in step
+     * (the owner's matches, both netcodes). Until then a match fell to 60 when the other game had it off, its flag had
+     * not arrived as the fight started, or rollback was off. SSBU_ONLINE_HIGH_FPS_STRICT=1: as before (only when every
+     * game has it on, and rollback only). */
+    static int strict = -1;
+    if (strict < 0) { const char *e = getenv("SSBU_ONLINE_HIGH_FPS_STRICT"); strict = e && *e == '1'; }
+    if (!strict && display_online_high_fps()) rb_high = 1;
+    if (rb_high && (net_match_now() || net_fight)) {
+        net_fight = 0;
+        if (display_movie_playing()) return 60;
+        extern volatile LONG rt_online_cap;   /* (hle_frame_rate.c: a fight that could not hold the rate stepped down) */
+        LONG cap = rt_online_cap;
+        int on = fps >= 360 ? 360 : fps >= 240 ? 240 : fps >= 120 ? 120 : 60;
+        return cap > 0 && 60 * cap < on ? 60 * (int)cap : on;
+    }
+    if (net_match_now()) { net_fight = 1; return 60; }
+    if (net_fight) { if (game_fight_on()) return 60; net_fight = 0; }
+    if (display_movie_playing()) return 60;   /* (a movie: at the game's own 60, display_movie_job) */
+    return fps;
 }
 Pacing display_pacing(void) { load(); return cfg.pacing; }
 const char *display_gpu(void) { load(); return cfg.gpu; }
@@ -497,8 +610,32 @@ static float shape_for(const char *e, float monitor) {
     if (a > 32.0f / 9) a = 32.0f / 9;
     return a > 16.0f / 9 + 1e-3f ? a : 16.0f / 9;
 }
+/* aspect = window (2026-12-23): the picture has the shape of the window's inside, whatever the player
+ * drags it to, wider than 32:9 too. The fight's camera and HUD follow it; the menus stop at 32:9 (host.c, menu_widening).
+ * Taken once the size has been the same for a fifth of a second and nobody is dragging: every full-size target is made
+ * again for it. Not narrower than 16:9 (bars above and below then). */
+static volatile float window_shape;       /* (width over height of the window's inside, 0 not known yet) */
+static volatile u64 window_shape_at;
+int display_shape_free(void) { load(); return !_stricmp(cfg.aspect, "window") && !display_shape_locked(); }
+static void note_inside(unsigned w, unsigned h) {
+    if (!w || !h) return;
+    float a = (float)w / (float)h;
+    if (a != window_shape) { window_shape = a; window_shape_at = rt_now_ns(); }
+}
+static float free_shape(float a) {
+    /* (past what a 16384-pixel target holds at this scale, the picture is drawn smaller - display_scale_for - down to
+     * half the game's size: up to 29:1) */
+    float most = 16000 / (1080 * 0.5f);
+    if (a > most) a = most;
+    return a > 16.0f / 9 + 0.004f ? a : 16.0f / 9;
+}
 static float shape_of(const char *e) {
     float monitor = 0;
+    if (!_stricmp(e, "window")) {
+        if (window_shape > 0) return free_shape(window_shape);
+        if (cfg.mode == MODE_WINDOWED && cfg.height > 0) return free_shape((float)cfg.width / (float)cfg.height);
+        e = "auto";   /* (full screen, before the window is up: the monitor's) */
+    }
 #ifdef _WIN32
     int mw = GetSystemMetrics(SM_CXSCREEN), mh = GetSystemMetrics(SM_CYSCREEN);   /* ponytail: the primary monitor's; the window's own if that matters */
     if (mw > 0 && mh > 0) monitor = (float)mw / (float)mh;
@@ -522,6 +659,11 @@ float display_aspect(void) {
     }
     return shape_now;
 }
+/* the render scale to draw a picture of this shape at: no 1920x1080 target more than 16000 pixels wide */
+float display_scale_for(float scale) {
+    float most = 16000 / (1080 * display_aspect());
+    return scale > most ? most : scale;
+}
 int display_aspect_take(void) {
     display_aspect();
     /* SSBU_TEST_ASPECT_CYCLE=<s> (test): 16:9, 21:9 and 32:9 asked for in turn, every s seconds */
@@ -540,13 +682,17 @@ int display_aspect_take(void) {
                          cfg.view == VIEW_WIDE ? "wide" : cfg.view == VIEW_ZOOMED ? "zoomed" : "hybrid",
                          cfg.uw_online ? " (experimental: ultrawide online)" : " (held at 16:9)");
     }
+    if (cycle <= 0 && display_shape_free() && !window_sizing && window_shape > 0 && rt_now_ns() - window_shape_at > 200000000ull) {
+        float a = free_shape(window_shape);
+        if (fabsf(a - shape_want) > 0.002f) shape_want = a;
+    }
     float want = online ? 16.0f / 9 : shape_want;   /* (online matches: 16:9, owner 2026-11-11; unless the experimental unlock) */
     if (want == shape_now || ((net || for_online) && game_fight_on())) return 0;   /* (an online fight: never a hitch in it) */
     fprintf(stderr, "[display] picture shape now %.4g (was %.4g)%s%s\n", want, shape_now, online ? ", for an online match" : "",
             game_fight_on() ? ", in a fight" : "");
     shape_now = want;
     for_online = net;
-    window_follow_shape();
+    if (!display_shape_free()) window_follow_shape();   /* (free: the picture follows the window, not the window the picture) */
     return 1;
 }
 int display_view(void) { load(); return cfg.view; }
@@ -654,7 +800,7 @@ static RECT windowed_rect(HWND h) {
     MONITORINFO mi = {sizeof mi};
     GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
     /* (the height is the setting; the width the picture's shape, so a wider shape gets no bars) */
-    int ch = MulDiv(cfg.height, (int)dpi, 96), cw = (int)((float)ch * display_aspect() + 0.5f);
+    int ch = MulDiv(cfg.height, (int)dpi, 96), cw = display_shape_free() ? MulDiv(cfg.width, (int)dpi, 96) : (int)((float)ch * display_aspect() + 0.5f);
     RECT f = frame_of(WINDOWED_STYLE, dpi);
     RECT wa = mi.rcWork;
     int aw = wa.right - wa.left - (f.right - f.left), ah = wa.bottom - wa.top - (f.bottom - f.top);
@@ -817,6 +963,22 @@ int display_message(HWND h, UINT msg, WPARAM w, LPARAM l, LRESULT *result) {
     case WM_ENTERSIZEMOVE:  /* (a drag of the window or its edge: the render scale's auto waits for its end) */
     case WM_EXITSIZEMOVE:
         InterlockedExchange(&window_sizing, msg == WM_ENTERSIZEMOVE);
+        if (msg == WM_EXITSIZEMOVE && display_shape_free() && current_mode == MODE_WINDOWED && !win_headless() && !IsZoomed(h)) {
+            RECT in;   /* (the size dragged to: the next start's too) */
+            UINT dpi = GetDpiForWindow(h);
+            if (GetClientRect(h, &in) && in.right > 0 && in.bottom > 0) {
+                int cw = MulDiv(in.right, 96, (int)(dpi ? dpi : 96)), ch = MulDiv(in.bottom, 96, (int)(dpi ? dpi : 96));
+                if (cw != cfg.width || ch != cfg.height) {
+                    char v[16];
+                    cfg.width = cw;
+                    cfg.height = ch;
+                    snprintf(v, sizeof v, "%d", cw);
+                    settings_ini_set(display_ini_path(), NULL, "width", v);
+                    snprintf(v, sizeof v, "%d", ch);
+                    settings_ini_set(display_ini_path(), NULL, "height", v);
+                }
+            }
+        }
         return 0;
     case WM_DISPLAY_SIZE:   /* (window_follow_shape) */
         have_place = 0;     /* (back to windowed later: the new size, not the old placement) */
@@ -855,7 +1017,7 @@ int display_message(HWND h, UINT msg, WPARAM w, LPARAM l, LRESULT *result) {
         if (current_mode != MODE_WINDOWED && (w & 0xFFF0) == SC_KEYMENU && l == 0) { *result = 0; return 1; }
         return 0;
     case WM_SIZING: {     /* a windowed frame keeps the picture's shape */
-        if (current_mode != MODE_WINDOWED) return 0;
+        if (current_mode != MODE_WINDOWED || display_shape_free()) return 0;   /* (aspect = window: any shape) */
         RECT *r = (RECT *)l, f = frame_of((DWORD)GetWindowLongPtrW(h, GWL_STYLE), GetDpiForWindow(h));
         int fw = f.right - f.left, fh = f.bottom - f.top;
         int cw = r->right - r->left - fw, ch = r->bottom - r->top - fh;
@@ -874,6 +1036,7 @@ int display_message(HWND h, UINT msg, WPARAM w, LPARAM l, LRESULT *result) {
         RECT f = frame_of(WINDOWED_STYLE, dpi ? dpi : 96);
         mm->ptMinTrackSize.x = MulDiv(640, (int)(dpi ? dpi : 96), 96) + f.right - f.left;
         mm->ptMinTrackSize.y = MulDiv(360, (int)(dpi ? dpi : 96), 96) + f.bottom - f.top;
+        if (display_shape_free()) mm->ptMaxTrackSize = (POINT){16384, 16384};   /* (past the screens' edges too) */
         *result = 0;
         return 1;
     }
@@ -885,7 +1048,10 @@ int display_message(HWND h, UINT msg, WPARAM w, LPARAM l, LRESULT *result) {
         return 1;
     }
     case WM_SIZE:
-        if (w != SIZE_MINIMIZED && LOWORD(l) && HIWORD(l)) InterlockedExchange(&pending_size, (LONG)((u32)LOWORD(l) << 16 | HIWORD(l)));
+        if (w != SIZE_MINIMIZED && LOWORD(l) && HIWORD(l)) {
+            InterlockedExchange(&pending_size, (LONG)((u32)LOWORD(l) << 16 | HIWORD(l)));
+            note_inside(LOWORD(l), HIWORD(l));
+        }
         return 0;
     case WM_MOVE:
     case WM_DISPLAYCHANGE:
@@ -948,7 +1114,7 @@ void display_set_mode(int mode) {   /* (the window's loop takes it: display_take
 void display_window_size(int *width, int *height) { load(); *width = cfg.width; *height = cfg.height; }
 int display_hide_cursor(void) { load(); return cfg.hide_cursor; }
 void display_note_size(unsigned w, unsigned h) {
-    if (w && h && w < 0x8000 && h < 0x10000) InterlockedExchange(&pending_size, (LONG)(w << 16 | h));
+    if (w && h && w < 0x8000 && h < 0x10000) { InterlockedExchange(&pending_size, (LONG)(w << 16 | h)); note_inside(w, h); }
 }
 void display_note_refresh(int hz) { InterlockedExchange(&refresh_hz, hz); }
 /* The windowed size (display.ini height; the width follows the picture's shape): SDL's window takes it on the
@@ -970,6 +1136,21 @@ int display_take_window_size(int *w, int *h) {
 }
 int display_window_height_fits(int height) { return height <= 1080; }   /* ponytail: the monitor's own size if Linux players ask */
 #endif
+/* (display.ini mouse_cursor, mouse_lock; the Display page's Mouse rows) The mouse moves player 1's hand on the character
+ * select (hle_cursor_mouse.c); full screen, the pointer is kept in the window while the game has the focus (gpu_window.c) */
+int display_mouse_cursor(void) { load(); return cfg_mouse_cursor; }
+void display_set_mouse_cursor(int on) { load(); cfg_mouse_cursor = on != 0; }
+int display_mouse_lock(void) { load(); return cfg_mouse_lock; }
+void display_set_mouse_lock(int on) { load(); cfg_mouse_lock = on != 0; }
+/* (gpu_window.c, the mouse lock) the window is full screen now (borderless or exclusive) */
+int display_fullscreen_now(void) {
+#ifdef _WIN32
+    return current_mode != MODE_WINDOWED;
+#else
+    load();
+    return cfg.mode != MODE_WINDOWED;
+#endif
+}
 
 static volatile LONG vblank_extra, vblank_hz;   /* (display_tick_stretch: monitor refreshes to add to the next ticks; the monitor's rate, 0: not paced by it) */
 
@@ -1069,14 +1250,21 @@ static int rate_on(void) {
 }
 static int rate_hz(void) { return rate_on() ? (int)rate.hz : monitor_hz_asked(); }
 
-/* `display` pacing: the next vblank the game should see, or 0 to use the clock this time. mult: the game's refreshes in a
- * 60 Hz frame (frame_rate / 60, display_refresh_mult): a tick every per60 / mult of the monitor's, when that is whole. */
-static int vblank_tick(int mult) {
+/* The monitor's refreshes for one of the game's at `want` a second; 0: not a whole number of them. (59.94, 143.85, 164.9:
+ * a monitor's rate reads a little under or over its name.) */
+static int vblanks_each(int monitor, int want) {
+    int k = want > 0 ? (monitor + want / 2) / want : 0, off = monitor - k * want;
+    if (k < 1) return 0;
+    return want % 60 ? (off >= -1 && off <= 1 ? k : 0) : (off >= -2 && off <= 1 ? k : 0);
+}
+/* `display` pacing: the next vblank the game should see, or 0 to use the clock this time. want: the game's refreshes a
+ * second (display_refresh_hz): a tick every one, two... of the monitor's, when that is whole. */
+static int vblank_tick(int want) {
     static IDXGIOutput *output;
-    static int per60, failed, hz_now, mult_was = 1, told;
+    static int per60, failed, hz_now, want_was = 60, told;
     static LONGLONG last;   /* (the refresh the last tick returned at, performance counter; 0 none) */
     if (failed) { InterlockedExchange(&vblank_hz, 0); return 0; }
-    if (mult != mult_was) { mult_was = mult; last = 0; told = 0; }
+    if (want != want_was) { want_was = want; last = 0; told = 0; }
     static LONG answer;   /* (the rate's thread: a new answer says the monitor changed, not the message, which comes before it) */
     int changed = (int)InterlockedExchange(&monitor_changed, 0);
     if (rate_on()) {
@@ -1092,7 +1280,7 @@ static int vblank_tick(int mult) {
         hz_now = hz;
         last = 0;
         told = 0;
-        per60 = hz >= 58 && hz <= 61 ? 1 : hz >= 118 && hz <= 121 ? 2 : hz >= 238 && hz <= 241 ? 4 : 0;
+        per60 = hz >= 58 && hz <= 61 ? 1 : hz >= 118 && hz <= 121 ? 2 : hz >= 238 && hz <= 241 ? 4 : hz >= 358 && hz <= 361 ? 6 : 0;
         int divisor = per60;
         static int logged_hz = -1;
         if (hz != logged_hz && output) {
@@ -1107,15 +1295,15 @@ static int vblank_tick(int mult) {
     }
     /* (frame_rate 120/240: the monitor's refreshes per tick of the game's; none whole - 240 frames on a 120 Hz monitor -
      * and the clock paces them, the newest shown at each refresh) */
-    int divisor = per60 && per60 % mult == 0 ? per60 / mult : 0;
-    if (mult > 1 && !told && output) {
+    int divisor = output ? vblanks_each(hz_now, want) : 0;
+    if (want > 60 && !told && output) {
         told = 1;
         fprintf(stderr, divisor ? "[display] %d frames a second on a %d Hz monitor: display pacing, a frame every %d refresh%s\n"
                                 : "[display] %d frames a second on a %d Hz monitor: clock pacing (display pacing needs a monitor of that rate or a multiple)\n",
-                60 * mult, hz_now, divisor, divisor == 1 ? "" : "es");
+                want, hz_now, divisor, divisor == 1 ? "" : "es");
     }
     /* (again at each monitor change: a window moved to a 60 Hz one. Kept for the log: it no longer changes the present mode.) */
-    InterlockedExchange(&vblank_odd_rate, !per60 && hz_now > 61 ? 1 : 0);
+    InterlockedExchange(&vblank_odd_rate, !per60 && !divisor && hz_now > 61 ? 1 : 0);
     InterlockedExchange(&vblank_hz, output && divisor ? hz_now : 0);
     if (!output || !divisor) { last = 0; return 0; }
     int extra = vblank_extra > 0 && InterlockedDecrement(&vblank_extra) >= 0;   /* (one refresh more this tick, at most: a 120 Hz monitor's 8 ms) */
@@ -1166,11 +1354,11 @@ static int rate_hz(void) { return monitor_hz(); }
 /* `display` pacing: the next refresh the game should see - every 1st/2nd/4th of a 60/120/240 Hz
  * display's (a display link's) - or 0 to use the clock this time: at other rates, and for a
  * second after the display stopped refreshing (asleep). */
-static int vblank_tick(int mult) {
+static int vblank_tick(int want) {
     static int logged_hz = -1, quiet;
     static ULONGLONG retry_at;
-    int hz = monitor_hz(), divisor = hz >= 58 && hz <= 61 ? 1 : hz >= 118 && hz <= 121 ? 2 : hz >= 238 && hz <= 241 ? 4 : 0;
-    divisor = divisor && divisor % mult == 0 ? divisor / mult : 0;   /* (frame_rate 120/240: per tick of the game's) */
+    int hz = monitor_hz(), divisor = hz >= 58 && hz <= 61 ? 1 : hz >= 118 && hz <= 121 ? 2 : hz >= 238 && hz <= 241 ? 4 : hz >= 358 && hz <= 361 ? 6 : 0;
+    divisor = divisor && 60 * divisor % want == 0 ? 60 * divisor / want : 0;   /* (frame_rate 120/240: per tick of the game's) */
     if (hz != logged_hz) {
         logged_hz = hz;
         fprintf(stderr, "[display] %d Hz display: %s\n", hz, divisor ? "display pacing" : "clock pacing (display pacing needs 60, 120 or 240 Hz)");
@@ -1185,9 +1373,9 @@ static int vblank_tick(int mult) {
 static int monitor_hz(void) { return (int)refresh_hz; }
 static int rate_hz(void) { return monitor_hz(); }
 
-static int vblank_tick(int mult) {
+static int vblank_tick(int want) {
     static int logged;
-    (void)mult;
+    (void)want;
     if (!logged++) fprintf(stderr, "[display] display pacing: no wait for the monitor's refresh on Linux, clock pacing instead\n");
     return 0;
 }
@@ -1220,29 +1408,29 @@ void display_tick_stretch_reset(void) {   /* (a fight starts: nothing owed from 
     InterlockedExchange(&vblank_extra, 0);
 }
 
-static volatile LONG tick_mult = 1;   /* (the refreshes per 60 Hz frame the last wait was for: display_tick_mult) */
-int display_tick_mult(void) { return (int)tick_mult; }
+static volatile LONG tick_hz = 60;   /* (the refreshes a second the last wait was for: display_tick_hz) */
+int display_tick_hz(void) { return (int)tick_hz; }
 
 void display_wait_tick(void) {
     static LARGE_INTEGER freq, base;
     static long long ticks;
     static HANDLE timer;
-    static int logged, mult_was = 1;
+    static int logged, hz_was = 60;
     load();
-    /* frame_rate: 60, 120 or 240 refreshes a second (1, 2 or 4 a 60 Hz frame); a change starts the clock again from now */
-    int mult = display_refresh_mult();
-    long long rate = 60LL * mult;
-    if (mult != mult_was) {
+    /* frame_rate's refreshes a second; a change starts the clock again from now */
+    int now_hz = display_refresh_hz();
+    long long rate = now_hz;
+    if (now_hz != hz_was) {
         fprintf(stderr, "[display] the game now runs %lld frames a second%s\n", rate,
-                mult > 1 ? " (its logic at 60)" : display_frame_rate() > 60 ? " (menus, online matches, SSBU_SPEED and run-ahead run at 60)" : "");
-        mult_was = mult;
+                now_hz > 60 ? " (its logic at 60)" : display_frame_rate() > 60 ? " (frame_rate is for offline play: online, SSBU_SPEED and run-ahead run at 60)" : "");
+        hz_was = now_hz;
         if (freq.QuadPart) { QueryPerformanceCounter(&base); ticks = 0; }
     }
-    InterlockedExchange(&tick_mult, mult);
+    InterlockedExchange(&tick_hz, now_hz);
     {   static int look;   /* (the monitor's rate for display_fifo_tearfree: about once a second. On Windows the last answer of its thread) */
         if (--look <= 0 && gfx_window_handle()) {
             int hz = rate_hz();
-            look = hz < 0 ? 1 : 60 * mult;   /* (-1: no answer yet) */
+            look = hz < 0 ? 1 : now_hz;   /* (-1: no answer yet) */
             InterlockedExchange(&tf_hz, hz > 0 ? hz : 0);
         } }
     if (!freq.QuadPart) {
@@ -1260,7 +1448,7 @@ void display_wait_tick(void) {
     }
     /* (`display` at a rate 60 does not divide - 165 Hz: vblank_tick notes it and returns 0 until the monitor changes, and
      * this is the clock's own path, as clock pacing is, with the renderer presenting in sync instead of this wait) */
-    if (cfg.pacing == PACING_DISPLAY && vblank_tick(mult)) {   /* the clock restarts from here if it is needed later */
+    if (cfg.pacing == PACING_DISPLAY && vblank_tick(now_hz)) {   /* the clock restarts from here if it is needed later */
         QueryPerformanceCounter(&base);
         ticks = 0;
         return;

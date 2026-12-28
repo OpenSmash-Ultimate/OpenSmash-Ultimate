@@ -21,6 +21,7 @@
 
 #include "hle_paramconfig.h"
 #include "host.h"
+#include "jump_tables.h"
 
 u64 rt_wrap_symbol(const char *name, GuestFn *fn);   /* (host.c) */
 void fs_mount_sd(void);                              /* (hle_fs.c) */
@@ -221,6 +222,20 @@ static int inline_point_built(u64 at) {
 HLE(A64InlineHook) {
     char a[96], b[96], s[96];
     u64 at = c->x[0], site = cave_site(at);
+    /* (2026-12-12) A plugin's hook where the game stores an Online match's input delay (main+0x16ccab8, 13.0.5: the
+     * delay chooser's last store, x19 -> the byte it chose; Latency Slider DE's set_online_latency, which HDR carries
+     * with its arena delay text) is not installed: with it the delay was the plugin's in every match - 4 whatever either
+     * player set, the owner found - over the game's own choice and Settings > Online's input delay
+     * (hle_online_delay.c). The plugin's text in the arena may stay; its delay does nothing. SSBU_PLUGIN_DELAY_HOOK=1:
+     * installed as before. */
+    if (at == MAIN_BASE + 0x16ccab8ull) {
+        const char *e = getenv("SSBU_PLUGIN_DELAY_HOOK");
+        if (!(e && *e == '1')) {
+            LOG("A64InlineHook at %s -> %s: not installed - a plugin's Online input delay (SSBU_PLUGIN_DELAY_HOOK=1 installs it)",
+                rt_describe(at, a, sizeof a), rt_describe(c->x[1], b, sizeof b));
+            return;
+        }
+    }
     LOG("A64InlineHook at %s -> %s%s%s", rt_describe(at, a, sizeof a), rt_describe(c->x[1], b, sizeof b),
         site ? ": a code cave, so at the call that branches to it, " : "", site ? rt_describe(site, s, sizeof s) : "");
     if (!inline_point_built(site ? site : at)) {
@@ -477,10 +492,38 @@ static void note_code_patch(u64 dest, u64 src, u64 n, u64 caller) {
         if (!seen && (f = fopen(path, "a"))) { fputs(line, f); fclose(f); }
     }
 }
+/* (jump_tables.h) 1: the write changes an entry of one of the game's jump tables to a place that table never had */
+static int breaks_jump_table(u64 to, u64 src, u64 n) {
+    static JumpTable *tables; static u32 count; static int looked;
+    u64 text = rt_module_main.base + rt_module_main.text_size, end = rt_module_main.base + rt_module_main.image_size;
+    if (to < text || to >= end || !n || n > 4096) return 0;   /* (the tables are in the read-only data, after the code) */
+    if (!looked) {   /* (once, at the first such write: a few dozen ms) */
+        looked = 1;
+        tables = jump_tables_find(G2H(rt_module_main.base), (u32)(rt_module_main.text_size / 4), rt_module_main.base, &count);
+        LOG("%u jump tables of the game's looked after", count);
+    }
+    for (u64 w = to & ~3ull; w < to + n; w += 4) {
+        const JumpTable *t = jump_table_of(tables, count, w);
+        if (!t) continue;
+        u32 now = *P(u32, w);
+        for (int b = 0; b < 4; b++)
+            if (w + b >= to && w + b < to + n) now = (now & ~(0xFFu << 8 * b)) | (u32)*P(u8, src + (w + b - to)) << 8 * b;
+        if (!jump_table_takes(G2H(t->at), t->n, (i32)now)) return 1;
+    }
+    return 0;
+}
 HLE(sky_memcpy) {
     char a[96];
     u64 to = c->x[0];
     LOG("sky_memcpy %#llx bytes to %s", (unsigned long long)c->x[2], rt_describe(to, a, sizeof a));
+    if (breaks_jump_table(to, c->x[1], c->x[2])) {
+        u64 off;
+        const char *by = rt_code_offset(c->x[30], &off);
+        fprintf(stderr, "[skyline] left out: %s writes %#llx bytes to %s, one of the game's jump tables in this version (a mod made for another version of the game)\n",
+                by ? by : "a plugin", (unsigned long long)c->x[2], a);
+        c->x[0] = 0;
+        return;
+    }
     note_code_patch(to, c->x[1], c->x[2], c->x[30]);
     memcpy(G2H(to), G2H(c->x[1]), c->x[2]);
     c->x[0] = 0;

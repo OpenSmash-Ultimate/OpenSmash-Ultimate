@@ -17,7 +17,9 @@
 
 #include "gpu_overlay.h"
 #include "gpu_menu.h"
+#include <stddef.h>
 #include "display.h"
+#include "settings.h"
 #include "net.h"
 #include "net_ping.h"
 
@@ -30,6 +32,8 @@
 #define COLS UI_FONT_COLS
 #define ATLAS_W (CELL_W * COLS)
 #define ATLAS_H (CELL_H * UI_FONT_ROWS)      /* ' '..'~', then the solid cell (127) */
+#define GAME_ROWS 7600             /* under the cells: the game's letters, icons and fighters' shapes, and the round shapes (make_game_font) */
+#define TEX_H (ATLAS_H + GAME_ROWS)
 #define MAX_QUADS 8192
 #define HISTORY 240
 
@@ -50,13 +54,19 @@ static Vertex verts[MAX_QUADS * 6];
 static unsigned nverts;
 static const void *verts_out(void) { return verts; }
 
+/* (a shape that breaks up into dots, ovl_shape: twice its level, 1 to 64, is added to u, which is under 1 without it) */
 static const char HLSL[] =
     "cbuffer C : register(b0) { float2 inv_size; };\n"
     "struct I { float2 p : POSITION; float2 uv : TEXCOORD; float4 c : COLOR; };\n"
     "struct O { float4 p : SV_Position; float2 uv : TEXCOORD; float4 c : COLOR; };\n"
     "O vs(I i) { O o; o.p = float4(i.p * inv_size * float2(2, -2) + float2(-1, 1), 0, 1); o.uv = i.uv; o.c = i.c; return o; }\n"
     "Texture2D t : register(t0); SamplerState s : register(s0);\n"
-    "float4 ps(O i) : SV_Target { return float4(i.c.rgb, i.c.a * t.Sample(s, i.uv).r); }\n"
+    "float dots2(float2 a) { a = floor(a); return frac(a.x * 0.5f + a.y * a.y * 0.75f); }\n"
+    "float dots(float2 p, float level) { float2 a = floor(p * 0.5f);\n"   /* (dots of 2 x 2 pixels; ordered, 8 x 8) */
+    "  float o = (dots2(a * 0.25f) * 0.25f + dots2(a * 0.5f)) * 0.25f + dots2(a);\n"
+    "  return level < 0.5f ? 1.0f : step(o + 0.0078125f, level / 64.0f); }\n"
+    "float4 ps(O i) : SV_Target { float level = floor(i.uv.x * 0.5f);\n"
+    "  return float4(i.c.rgb, i.c.a * t.Sample(s, float2(i.uv.x - 2.0f * level, i.uv.y)).r * dots(i.p.xy, level)); }\n"
     "float4 ips(O i) : SV_Target { return t.Sample(s, i.uv) * i.c; }\n";
 
 static ID3DBlob *compile(const char *entry, const char *target) {
@@ -73,7 +83,8 @@ static ID3DBlob *compile(const char *entry, const char *target) {
 #ifndef _WIN32
 #include "overlay_font.h"
 #endif
-static unsigned char coverage[ATLAS_W * ATLAS_H];
+static unsigned char coverage[ATLAS_W * TEX_H];
+static void make_game_font(void);
 static int make_coverage(void) {
     static int made;   /* 0 not yet, 1 made, -1 failed */
     if (made) return made > 0;
@@ -116,7 +127,7 @@ static int make_coverage(void) {
     const unsigned *px = bits;
     for (int i = 0; i < ATLAS_W * ATLAS_H; i++) coverage[i] = (unsigned char)(px[i] >> 16);   /* red */
 #else
-    memcpy(coverage, overlay_font, sizeof coverage);
+    memcpy(coverage, overlay_font, sizeof overlay_font < ATLAS_W * ATLAS_H ? sizeof overlay_font : ATLAS_W * ATLAS_H);
 #endif
     int solid = 127 - 32;   /* (filled away from its edges: scaled-down text samples next to its cell, and 'o' is above) */
     for (int y = 4; y < CELL_H - 4; y++) memset(coverage + (solid / COLS * CELL_H + y) * ATLAS_W + solid % COLS * CELL_W + 4, 255, CELL_W - 8);
@@ -130,12 +141,13 @@ static int make_coverage(void) {
     DeleteObject(bmp);
     DeleteDC(dc);
 #endif
+    make_game_font();
     made = 1;
     return 1;
 }
 static int make_atlas(ID3D11Device *dev) {
     if (!make_coverage()) return 0;
-    D3D11_TEXTURE2D_DESC td = {ATLAS_W, ATLAS_H, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    D3D11_TEXTURE2D_DESC td = {ATLAS_W, TEX_H, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
     D3D11_SUBRESOURCE_DATA sd = {coverage, ATLAS_W, 0};
     ID3D11Texture2D *tex;
     if (FAILED(ID3D11Device_CreateTexture2D(dev, &td, &sd, &tex))) return 0;
@@ -178,13 +190,181 @@ static int init(ID3D11Device *dev) {
     return vs && ps && layout && vbuf && cbuf && sampler && blend && raster && make_atlas(dev);
 }
 
+/* ---- the game's look, for the settings menu (2026-12-22) ------------------------------------------------------------
+ * The letters and the icons are the game's own, out of the player's own files (dump/menu_skin.bin, which tools/menu_skin.py
+ * makes at the end of the game's setup; nothing of them is in this project): Rodin NTLG Pro UB for names and titles, EB for
+ * values, and the firmware's rounded face for the help line, as the game's menus have them. Drawn into the atlas under the
+ * monospaced cells, each letter with its own width. Without that file: the firmware's NewRodin (dump/fonts), then the
+ * monospaced letters, and no icons. The shapes: discs of three sizes, whose quarters round a corner at any size. One
+ * channel, so both renderers draw them as they draw everything here. */
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#endif
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
+#define STBTT_assert(x) ((void)(x))   /* (a font it does not follow: a letter missing, not the game stopped) */
+#include <assert.h>
+#include "../third_party/stb/stb_truetype.h"
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+#define GAME_EM 44            /* the letters' size in the atlas */
+#define GAME_FIRST 32
+#define GAME_CHARS (0x180 - GAME_FIRST)   /* (Latin with its accents; anything else: the cell's glyph, two columns for CJK) */
+typedef struct { short x, y, w, h, ox, oy; float adv; } GameGlyph;
+static GameGlyph game_glyph[3][GAME_CHARS];   /* (UB, EB, the help line's) */
+static int game_face_ready[3], game_font_on, game_shadow = 1;
+static struct { int x, y, r; } discs[3] = {{0, 0, 8}, {0, 0, 18}, {0, 0, 40}};
+static const char *const ICON_NAMES[OVL_ICONS] = {"display", "controllers", "online", "game", "lobby", "mods", "experimental", "theme", "loud",
+                                                    "music", "effects", "voices", "eq", "quiet", "loud", "gear", "pad_pro", "pad_gc", "pad_joy"};
+static struct { int x, y, w, h; } icons[OVL_ICONS], shapes[128];
+static int nshapes;
+
+static unsigned char *read_whole(const char *path, long *size) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    unsigned char *b = n > 64 && n < 128 << 20 ? malloc((size_t)n) : NULL;
+    if (b && fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); b = NULL; }
+    fclose(f);
+    *size = n;
+    return b;
+}
+static unsigned char *firmware_font(const char *path) {
+    long n = 0;
+    unsigned char *b = read_whole(path, &n);
+    if (!b) return NULL;
+    static const unsigned char head[4] = {0x7F, 0x9A, 0x02, 0x18};   /* (what the first word decodes to: the key from it) */
+    unsigned char key[4];
+    for (int i = 0; i < 4; i++) key[i] = b[i] ^ head[i];
+    for (long i = 8; i < n; i++) b[i - 8] = b[i] ^ key[i & 3];
+    if (b[0] || b[1] != 1 || b[2] || b[3]) { free(b); return NULL; }
+    return b;
+}
+static int pack_x, pack_y, pack_row;   /* (the atlas's free place, filled a row at a time) */
+static int pack(int w, int h, int *x, int *y) {
+    if (w + 4 > ATLAS_W) return 0;
+    if (pack_x + w + 2 > ATLAS_W) { pack_x = 2; pack_y += pack_row + 2; pack_row = 0; }
+    if (pack_y + h + 2 > TEX_H) return 0;
+    *x = pack_x; *y = pack_y;
+    pack_x += w + 2;
+    if (h > pack_row) pack_row = h;
+    return 1;
+}
+/* A fighter's shape into the atlas, its edge made soft over a few pixels: one close by is drawn many times its size, and a
+ * hard edge would show its steps. */
+#define SOFT 3
+static void soft_shape(const unsigned char *src, int w, int h, unsigned char *dst) {
+    static const int K[2 * SOFT + 1] = {0, 4, 16, 24, 16, 4, 0};   /* (of 64) */
+    int ow = w + 2 * SOFT, oh = h + 2 * SOFT;
+    unsigned char *row = malloc((size_t)ow * (size_t)h);
+    if (!row) return;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < ow; x++) {
+            int sum = 32;
+            for (int k = 0; k <= 2 * SOFT; k++) { int at = x - k; if (at >= 0 && at < w) sum += K[k] * src[y * w + at]; }
+            row[y * ow + x] = (unsigned char)(sum >> 6);
+        }
+    for (int y = 0; y < oh; y++)
+        for (int x = 0; x < ow; x++) {
+            int sum = 32;
+            for (int k = 0; k <= 2 * SOFT; k++) { int at = y - k; if (at >= 0 && at < h) sum += K[k] * row[at * ow + x]; }
+            dst[y * ATLAS_W + x] = (unsigned char)(sum >> 6);
+        }
+    free(row);
+}
+static void make_face(int face, const unsigned char *data) {
+    stbtt_fontinfo font;
+    int at = data ? stbtt_GetFontOffsetForIndex(data, 0) : -1;
+    if (at < 0 || !stbtt_InitFont(&font, data, at)) return;
+    float scale = stbtt_ScaleForMappingEmToPixels(&font, GAME_EM);
+    int found = 0;
+    for (int k = 0; k < GAME_CHARS; k++) {
+        GameGlyph *g = &game_glyph[face][k];
+        int id = stbtt_FindGlyphIndex(&font, GAME_FIRST + k), adv, lsb, x0, y0, x1, y1, x, y;
+        if (!id) continue;   /* (adv 0: the cell's glyph instead) */
+        stbtt_GetGlyphHMetrics(&font, id, &adv, &lsb);
+        stbtt_GetGlyphBitmapBox(&font, id, scale, scale, &x0, &y0, &x1, &y1);
+        int w = x1 - x0, h = y1 - y0;
+        if (w > 0 && h > 0) {
+            if (w > 4 * GAME_EM || h > 4 * GAME_EM || !pack(w, h, &x, &y)) continue;
+            stbtt_MakeGlyphBitmap(&font, coverage + y * ATLAS_W + x, w, h, ATLAS_W, scale, scale, id);
+            g->x = (short)x; g->y = (short)y; g->w = (short)w; g->h = (short)h; g->ox = (short)x0; g->oy = (short)y0;
+            found++;
+        }
+        g->adv = (float)adv * scale;
+    }
+    game_face_ready[face] = found > 50;
+}
+
+static void make_game_font(void) {
+    int x = 2, y = ATLAS_H + 2, row = 0;
+    for (int k = 0; k < 3; k++) {
+        int r = discs[k].r, d = 2 * r;
+        if (x + d + 2 > ATLAS_W) { x = 2; y += row + 2; row = 0; }
+        discs[k].x = x; discs[k].y = y;
+        for (int j = 0; j < d; j++)
+            for (int i = 0; i < d; i++) {
+                float dx = (float)i + 0.5f - (float)r, dy = (float)j + 0.5f - (float)r, a = (float)r - sqrtf(dx * dx + dy * dy) + 0.5f;
+                coverage[(y + j) * ATLAS_W + x + i] = (unsigned char)(a <= 0 ? 0 : a >= 1 ? 255 : a * 255);
+            }
+        x += d + 2;
+        if (d > row) row = d;
+    }
+    pack_x = 2; pack_y = y + row + 2; pack_row = 0;
+    long size = 0;
+    int nicons = 0;
+    unsigned char *skin = read_whole("dump/menu_skin.bin", &size);
+    if (skin && !memcmp(skin, "OSSKIN1", 8)) {
+        unsigned n;
+        memcpy(&n, skin + 8, 4);
+        for (unsigned i = 0; i < n && i < 256 && 12 + 44 * (long)(i + 1) <= size; i++) {
+            const unsigned char *e = skin + 12 + 44 * i;
+            unsigned v[5];   /* (kind, width, height, at, size) */
+            memcpy(v, e + 24, sizeof v);
+            if (e[23] || (unsigned long long)v[3] + v[4] > (unsigned long long)size) continue;
+            const char *name = (const char *)e;
+            if (v[0] == 0 && v[4] > 1024) make_face(!strcmp(name, "ub") ? 0 : 1, skin + v[3]);
+            int px, py;
+            if (v[0] == 1)
+                for (int k = 0; k < OVL_ICONS; k++)
+                    if (!strcmp(name, ICON_NAMES[k]) && v[1] && v[1] < 512 && v[2] && v[2] < 512 && v[1] * v[2] == v[4] && pack((int)v[1], (int)v[2], &px, &py)) {
+                        for (unsigned r = 0; r < v[2]; r++) memcpy(coverage + (py + (int)r) * ATLAS_W + px, skin + v[3] + r * v[1], v[1]);
+                        icons[k].x = px; icons[k].y = py; icons[k].w = (int)v[1]; icons[k].h = (int)v[2];
+                        nicons++;
+                    }
+            if (v[0] == 2 && nshapes < (int)(sizeof shapes / sizeof *shapes) && v[1] && v[1] < 1024 && v[2] && v[2] < 1024 && v[1] * v[2] == v[4]
+                && pack((int)v[1] + 2 * SOFT, (int)v[2] + 2 * SOFT, &px, &py)) {
+                soft_shape(skin + v[3], (int)v[1], (int)v[2], coverage + py * ATLAS_W + px);
+                shapes[nshapes].x = px; shapes[nshapes].y = py; shapes[nshapes].w = (int)v[1] + 2 * SOFT; shapes[nshapes++].h = (int)v[2] + 2 * SOFT;
+            }
+        }
+    }
+    free(skin);
+    const char *from = game_face_ready[0] && game_face_ready[1] ? "the game's own (dump/menu_skin.bin)" : "the firmware's";
+    if (!game_face_ready[0] || !game_face_ready[1]) {
+        unsigned char *f = firmware_font("dump/fonts/nintendoP_NewRodin-EB_003.bfttf");
+        for (int k = 0; k < 2; k++)
+            if (!game_face_ready[k]) make_face(k, f);
+        free(f);
+    }
+    unsigned char *f = firmware_font("dump/fonts/nintendo_udsg-r_std_003.bfttf");
+    make_face(2, f);
+    free(f);
+    fprintf(stderr, "[overlay] the menu's letters: %s, %d icons, %d fighters' shapes (atlas used to row %d of %d)\n",
+            game_face_ready[0] ? from : "the monospaced ones (no dump/menu_skin.bin, no firmware fonts)", nicons, nshapes, pack_y + pack_row, TEX_H);
+}
+
 /* ---- drawing ------------------------------------------------------------------------- */
 static void quad(float x, float y, float w, float h, int cell, unsigned color) {
     if (nverts + 6 > MAX_QUADS * 6) return;
-    float u0 = (float)(cell % COLS * CELL_W) / ATLAS_W, v0 = (float)(cell / COLS * CELL_H) / ATLAS_H;
-    float u1 = u0 + (float)(CELL_W * ui_font_span(cell)) / ATLAS_W, v1 = v0 + (float)CELL_H / ATLAS_H;
-    if (cell == 127 - 32) { u0 = u1 = u0 + 0.5f * CELL_W / ATLAS_W; v0 = v1 = v0 + 0.5f * CELL_H / ATLAS_H; }   /* solid: its middle */
-    else { u0 += 0.5f / ATLAS_W; u1 -= 0.5f / ATLAS_W; v0 += 0.5f / ATLAS_H; v1 -= 0.5f / ATLAS_H; }   /* a letter: half a texel in, so the linear filter never reads the next cell (a 'g' above a 'w', ...) */
+    float u0 = (float)(cell % COLS * CELL_W) / ATLAS_W, v0 = (float)(cell / COLS * CELL_H) / TEX_H;
+    float u1 = u0 + (float)(CELL_W * ui_font_span(cell)) / ATLAS_W, v1 = v0 + (float)CELL_H / TEX_H;
+    if (cell == 127 - 32) { u0 = u1 = u0 + 0.5f * CELL_W / ATLAS_W; v0 = v1 = v0 + 0.5f * CELL_H / TEX_H; }   /* solid: its middle */
+    else { u0 += 0.5f / ATLAS_W; u1 -= 0.5f / ATLAS_W; v0 += 0.5f / TEX_H; v1 -= 0.5f / TEX_H; }   /* a letter: half a texel in, so the linear filter never reads the next cell (a 'g' above a 'w', ...) */
     Vertex a = {x, y, u0, v0, color}, b = {x + w, y, u1, v0, color}, c = {x, y + h, u0, v1, color}, d = {x + w, y + h, u1, v1, color};
     Vertex *o = &verts[nverts];
     o[0] = a; o[1] = b; o[2] = c; o[3] = c; o[4] = b; o[5] = d;
@@ -242,12 +422,126 @@ static float text_sized(float x, float y, float size, unsigned color, const char
     return y + size;
 }
 
+/* the part (x, y, w x h) of the atlas, in texels, over (dx, dy, dw x dh): its colour from c0 at the left to c1 at the right */
+static void part(float dx, float dy, float dw, float dh, float x, float y, float w, float h, unsigned c0, unsigned c1) {
+    if (nverts + 6 > MAX_QUADS * 6 || dw <= 0 || dh <= 0) return;
+    float u0 = x / ATLAS_W, v0 = y / TEX_H, u1 = (x + w) / ATLAS_W, v1 = (y + h) / TEX_H;
+    Vertex a = {dx, dy, u0, v0, c0}, b = {dx + dw, dy, u1, v0, c1}, c = {dx, dy + dh, u0, v1, c0}, d = {dx + dw, dy + dh, u1, v1, c1};
+    Vertex *o = &verts[nverts];
+    o[0] = a; o[1] = b; o[2] = c; o[3] = c; o[4] = b; o[5] = d;
+    nverts += 6;
+}
+static unsigned mix(unsigned a, unsigned b, float t) {
+    unsigned r = 0;
+    for (int k = 0; k < 32; k += 8) {
+        float p = (float)(a >> k & 255), q = (float)(b >> k & 255);
+        r |= (unsigned)(p + (q - p) * t + 0.5f) << k;
+    }
+    return r;
+}
+
+/* A line in the game's letters: size is the line's height, as text_sized's; the letters 0.8 of it. draw 0: its width only. */
+#define GAME_SCALE(size) ((size) * 0.80f / GAME_EM)
+/* the face asked for (ovl_game_font: 1 UB, 2 EB, 3 the help line's), another when that one is not there; -1: none is */
+static int game_font_ready_(void) {
+    int f = game_font_on - 1;
+    if (f < 0) return -1;
+    if (f < 3 && game_face_ready[f]) return f;
+    return game_face_ready[1] ? 1 : game_face_ready[0] ? 0 : -1;
+}
+static float game_line(float x, float y, float size, unsigned color, const char *s, float *bottom, int draw) {
+    float cx = x, k = GAME_SCALE(size), widest = 0, off = size >= 32 ? 2.0f : 1.0f;
+    unsigned luma = (color & 255) * 3 + (color >> 8 & 255) * 6 + (color >> 16 & 255);
+    const GameGlyph *face = game_glyph[game_font_ready_()];
+    int shadow = game_shadow && luma > 1500;   /* (light letters only: dark ones stand on light panels) */
+    unsigned black = RGBA(0, 0, 0, (color >> 24) * 150 / 255);
+    while (*s) {
+        unsigned c = ui_utf8_next(&s);
+        if (c == '\n') { if (cx - x > widest) widest = cx - x; cx = x; y += size; continue; }
+        const GameGlyph *g = c >= GAME_FIRST && c < GAME_FIRST + GAME_CHARS ? &face[c - GAME_FIRST] : NULL;
+        if (g && g->adv > 0) {
+            if (draw && g->w) {
+                float gx = cx + (float)g->ox * k, gy = y + size * 0.80f + (float)g->oy * k, gw = (float)g->w * k, gh = (float)g->h * k;
+                if (shadow) part(gx + off, gy + off, gw, gh, g->x, g->y, g->w, g->h, black, black);
+                part(gx, gy, gw, gh, g->x, g->y, g->w, g->h, color, color);
+            }
+            cx += g->adv * k;
+            continue;
+        }
+        int columns = ui_columns(c);
+        if (draw && c > 32 && columns) quad(cx, y, size / 2 * (float)columns, size, ui_font_cell(c), color);
+        cx += size / 2 * (float)columns;
+    }
+    if (bottom) *bottom = y + size;
+    return cx - x > widest ? cx - x : widest;
+}
+void ovl_game_font(int on) { game_font_on = on; }
+void ovl_letter_shadow(int on) { game_shadow = on; }
+int ovl_icon(int icon, float x, float y, float w, float h, unsigned color) {
+    if (icon < 0 || icon >= OVL_ICONS || !icons[icon].w) return 0;
+    float iw = (float)icons[icon].w, ih = (float)icons[icon].h, k = w / iw < h / ih ? w / iw : h / ih;
+    part(x + (w - iw * k) / 2, y + (h - ih * k) / 2, iw * k, ih * k, (float)icons[icon].x, (float)icons[icon].y, iw, ih, color, color);
+    return 1;
+}
+int ovl_shapes(int i, int *w, int *h) {
+    if (i >= 0 && i < nshapes) { *w = shapes[i].w; *h = shapes[i].h; }
+    return nshapes;
+}
+void ovl_shape(int i, float x, float y, float w, float h, unsigned top, unsigned bottom, float solid) {
+    int level = (int)(solid * 64 + 0.5f);
+    if (i < 0 || i >= nshapes || level < 1) return;
+    float sy = (float)shapes[i].y, sh = (float)shapes[i].h;
+    unsigned first = nverts;
+    part(x, h < 0 ? y + h : y, w, h < 0 ? -h : h, (float)shapes[i].x, h < 0 ? sy + sh : sy, (float)shapes[i].w, h < 0 ? -sh : sh, top, top);
+    if (nverts == first) return;
+    verts[first + 2].color = verts[first + 3].color = verts[first + 5].color = bottom;
+    for (unsigned k = first; level < 64 && k < nverts; k++) verts[k].u += 2 * (float)level;
+}
+float ovl_text_w(float size, const char *s) {
+    if (game_font_ready_() >= 0) return game_line(0, 0, size, 0, s, NULL, 0);
+    return (float)ui_text_columns(s) * size / 2;
+}
+void ovl_quad_grad(const float p[8], unsigned c0, unsigned c1) {
+    unsigned first = nverts;
+    ovl_quad(p, c0);
+    if (nverts == first) return;
+    verts[first + 1].color = verts[first + 4].color = verts[first + 5].color = c1;   /* (its right corners) */
+}
+void ovl_fade(float x, float y, float w, float h, unsigned top, unsigned bottom) {
+    const float p[8] = {x, y, x + w, y, x + w, y + h, x, y + h};
+    unsigned first = nverts;
+    ovl_quad(p, top);
+    if (nverts != first) verts[first + 2].color = verts[first + 3].color = verts[first + 5].color = bottom;   /* (its lower corners) */
+}
+static int disc_for(float r) { return r <= 9 ? 0 : r <= 22 ? 1 : 2; }
+void ovl_dot(float cx, float cy, float r, unsigned color) {
+    int k = disc_for(r);
+    float d = 2 * (float)discs[k].r;
+    part(cx - r, cy - r, 2 * r, 2 * r, (float)discs[k].x, (float)discs[k].y, d, d, color, color);
+}
+void ovl_round(float x, float y, float w, float h, float r, unsigned c0, unsigned c1) {
+    if (w <= 0 || h <= 0) return;
+    if (r > h / 2) r = h / 2;
+    if (r > w / 2) r = w / 2;
+    int k = disc_for(r);
+    float dr = (float)discs[k].r, dx = (float)discs[k].x, dy = (float)discs[k].y;
+    unsigned a = mix(c0, c1, r / w), b = mix(c0, c1, 1 - r / w);
+    part(x, y, r, r, dx, dy, dr, dr, c0, a);
+    part(x, y + h - r, r, r, dx, dy + dr, dr, dr, c0, a);
+    part(x + w - r, y, r, r, dx + dr, dy, dr, dr, b, c1);
+    part(x + w - r, y + h - r, r, r, dx + dr, dy + dr, dr, dr, b, c1);
+    const float l[8] = {x, y + r, x + r, y + r, x + r, y + h - r, x, y + h - r}, m[8] = {x + r, y, x + w - r, y, x + w - r, y + h, x + r, y + h},
+                q[8] = {x + w - r, y + r, x + w, y + r, x + w, y + h - r, x + w - r, y + h - r};
+    if (h > 2 * r) { ovl_quad_grad(l, c0, a); ovl_quad_grad(q, b, c1); }
+    if (w > 2 * r) ovl_quad_grad(m, a, b);
+}
+
 static float text(float x, float y, unsigned color, const char *s) { return text_sized(x, y, TEXT_H, color, s); }
 
 void ovl_rect(float x, float y, float w, float h, unsigned color) { rect(x, y, w, h, color); }
 void ovl_quad(const float p[8], unsigned color) {
     if (nverts + 6 > MAX_QUADS * 6) return;
-    float u = (float)((127 - 32) % COLS * CELL_W + CELL_W / 2) / ATLAS_W, v = (float)((127 - 32) / COLS * CELL_H + CELL_H / 2) / ATLAS_H;
+    float u = (float)((127 - 32) % COLS * CELL_W + CELL_W / 2) / ATLAS_W, v = (float)((127 - 32) / COLS * CELL_H + CELL_H / 2) / TEX_H;
     Vertex a = {p[0], p[1], u, v, color}, b = {p[2], p[3], u, v, color}, c = {p[4], p[5], u, v, color}, d = {p[6], p[7], u, v, color};
     Vertex *o = &verts[nverts];
     o[0] = a; o[1] = b; o[2] = d; o[3] = d; o[4] = b; o[5] = c;
@@ -256,7 +550,7 @@ void ovl_quad(const float p[8], unsigned color) {
 /* ovl_quad plus a one-pixel feather outside every slanted edge (colour fading to alpha 0): smooth slants. p: TL, TR, BR, BL. */
 void ovl_quad_soft(const float p[8], unsigned color) {
     ovl_quad(p, color);
-    float u = (float)((127 - 32) % COLS * CELL_W + CELL_W / 2) / ATLAS_W, v = (float)((127 - 32) / COLS * CELL_H + CELL_H / 2) / ATLAS_H;
+    float u = (float)((127 - 32) % COLS * CELL_W + CELL_W / 2) / ATLAS_W, v = (float)((127 - 32) / COLS * CELL_H + CELL_H / 2) / TEX_H;
     unsigned clear = color & 0x00FFFFFFu;
     for (int i = 0; i < 4; i++) {
         float x0 = p[i * 2], y0 = p[i * 2 + 1], x1 = p[(i + 1) % 4 * 2], y1 = p[(i + 1) % 4 * 2 + 1];
@@ -270,7 +564,14 @@ void ovl_quad_soft(const float p[8], unsigned color) {
         nverts += 6;
     }
 }
-float ovl_text(float x, float y, float size, unsigned color, const char *s) { return text_sized(x, y, size, color, s); }
+float ovl_text(float x, float y, float size, unsigned color, const char *s) {
+    if (game_font_ready_() >= 0) {
+        float bottom = y + size;
+        game_line(x, y, size, color, s, &bottom, 1);
+        return bottom;
+    }
+    return text_sized(x, y, size, color, s);
+}
 
 static int lines_of(const char *s, int *widest) {
     int n = 1, w = 0, cur = 0;
@@ -309,7 +610,7 @@ static void message_draw(float w, float h) {
 }
 
 /* ---- the frame ---------------------------------------------------------------------- */
-static void hud(const char *detail);
+static void hud(const char *detail, float w, float h);
 int game_fight_on(void);   /* (hle_fight_test.c) */
 
 /* The other players' ping in a room, top right, outside fights (on the character select, the stage vote, the
@@ -466,7 +767,7 @@ void overlay_present(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11RenderTa
     if (state < 0) return;
     nverts = 0;
     img.n = img.under = 0;
-    if (show && !menu_blocks_input()) hud(detail);   /* (an open menu instead of the overlay) */
+    if (menu_shows_hud() || (show && !menu_blocks_input())) hud(detail, (float)w, (float)h);   /* (an open menu instead of the overlay) */
     if (ping) badge((float)w);
     if (fping) fight_ping((float)w, (float)h);
     if (menu || tab) menu_draw((float)w, (float)h);
@@ -494,7 +795,7 @@ unsigned overlay_quads(unsigned w, unsigned h, int show, const char *detail, con
     img.n = img.under = 0;   /* (before the early return: the card is drawn without quads, so a closed one must not linger) */
     if (!show && !menu && !tab && !ping && !fping && !msg) return 0;
     nverts = 0;
-    if (show && !menu_blocks_input()) hud(detail);
+    if (menu_shows_hud() || (show && !menu_blocks_input())) hud(detail, (float)w, (float)h);
     if (ping) badge((float)w);
     if (fping) fight_ping((float)w, (float)h);
     if (menu || tab) menu_draw((float)w, (float)h);
@@ -505,12 +806,16 @@ unsigned overlay_quads(unsigned w, unsigned h, int show, const char *detail, con
 /* The glyph atlas's coverage (one byte a texel, w x h), or NULL if it cannot be made. */
 const unsigned char *overlay_coverage(unsigned *w, unsigned *h) {
     *w = ATLAS_W;
-    *h = ATLAS_H;
+    *h = TEX_H;
     return make_coverage() ? coverage : NULL;
 }
 
-/* The overlay: the last second's frame rate and a graph of the last 240 frames' times. */
-static void hud(const char *detail) {
+#include "gpu_overlay_hud.h"   /* (its settings and layout) */
+
+static void hud(const char *detail, float sw, float sh) {
+    hud_load();
+    const HudCfg *c = &hud_cfg;
+    const float S = c->scale, size = TEXT_H * S;
     /* the last second: frames, slowest and fastest */
     double total = 0, worst = 0, best = 1e9;
     unsigned frames = 0;
@@ -521,31 +826,39 @@ static void hud(const char *detail) {
         if (ms < best) best = ms;
     }
     double fps = total > 0 ? frames * 1000.0 / total : 0, last_ms = filled ? history[(head + HISTORY - 1) % HISTORY] : 0;
-    char line[256];
-    float x = 16, y = 16, gw = 2.0f * HISTORY, gh = 100;   /* graph: 2 px a frame; 100 px = 50 ms */
-    int detail_w = 0, detail_lines = detail ? lines_of(detail, &detail_w) : 0;
-    float panel_w = gw + 16, panel_h = 2 * TEXT_H + 8 + gh + 12 + detail_lines * TEXT_H;
-    if (detail_w * TEXT_W + 16 > panel_w) panel_w = (float)(detail_w * TEXT_W + 16);
-    rect(x - 8, y - 6, panel_w, panel_h, RGBA(0, 0, 0, 150));
+    hud_lay(detail, sw, sh);
+    const HudBox g = hud_graph_;
+    const float x = hud_box_.x, y = hud_box_.y, pw = hud_box_.w, ph = hud_box_.h;
+    if (c->back) rect(x, y, pw, ph, RGBA(0, 0, 0, 150));
     unsigned fps_color = fps >= 57 ? RGBA(120, 255, 120, 255) : fps >= 45 ? RGBA(255, 230, 90, 255) : RGBA(255, 100, 90, 255);
-    snprintf(line, sizeof line, "%5.1f FPS  %5.1f ms", fps, last_ms);
-    y = text(x, y, fps_color, line);
-    snprintf(line, sizeof line, "last second: %.1f-%.1f ms", frames ? best : 0, worst);
-    y = text(x, y, RGBA(230, 230, 230, 255), line);
-    y += 6;
-    /* the graph: a bar per frame, its height its time; lines at 60 and 30 frames a second */
-    float scale = gh / 50.0f;
-    rect(x, y, gw, gh, RGBA(20, 20, 20, 160));
-    for (unsigned i = 0; i < filled; i++) {
-        double ms = history[(head + HISTORY - filled + i) % HISTORY];
-        float bh = (float)(ms > 50 ? 50 : ms) * scale;
-        unsigned c = ms <= 17.5 ? RGBA(90, 220, 90, 230) : ms <= 34 ? RGBA(240, 210, 60, 230) : RGBA(240, 70, 60, 240);
-        rect(x + gw - 2.0f * (filled - i), y + gh - bh, 2, bh, c);
+    char line[96];
+    float tx = x + 8 * S, ty = y + 6 * S;
+    if (c->minimal) snprintf(line, sizeof line, "%3.0f FPS", fps);
+    else {
+        int n = snprintf(line, sizeof line, "%5.1f FPS", fps);
+        if (c->ms) snprintf(line + n, sizeof line - (size_t)n, "  %5.1f ms", last_ms);
     }
-    rect(x, y + gh - 16.67f * scale, gw, 1, RGBA(255, 255, 255, 140));
-    rect(x, y + gh - 33.33f * scale, gw, 1, RGBA(255, 255, 255, 70));
-    y += gh + 6;
-    if (detail) text(x, y, RGBA(210, 225, 255, 255), detail);
+    text_sized(tx, ty, size, fps_color, line);
+    ty += size;
+    if (!c->minimal && c->range) {
+        snprintf(line, sizeof line, "last second: %.1f-%.1f ms", frames ? best : 0, worst);
+        text_sized(tx, ty, size, RGBA(230, 230, 230, 255), line);
+        ty += size;
+    }
+    if (g.w > 0) {   /* the graph: a bar per frame, its height its time, 50 ms at most; lines at 60 and 30 frames a second */
+        float gx = hud_graph_.x, gy = hud_graph_.y, bw = g.w / HISTORY, scale = g.h / 50.0f, thin = S > 1 ? S : 1;
+        rect(gx, gy, g.w, g.h, RGBA(20, 20, 20, 160));
+        for (unsigned i = 0; i < filled; i++) {
+            double ms = history[(head + HISTORY - filled + i) % HISTORY];
+            float bh = (float)(ms > 50 ? 50 : ms) * scale;
+            unsigned col = ms <= 17.5 ? RGBA(90, 220, 90, 230) : ms <= 34 ? RGBA(240, 210, 60, 230) : RGBA(240, 70, 60, 240);
+            rect(gx + g.w - bw * (float)(filled - i), gy + g.h - bh, bw, bh, col);
+        }
+        rect(gx, gy + g.h - 16.67f * scale, g.w, thin, RGBA(255, 255, 255, 140));
+        rect(gx, gy + g.h - 33.33f * scale, g.w, thin, RGBA(255, 255, 255, 70));
+        ty = gy + g.h + 6 * S;
+    }
+    if (hud_under[0]) text_sized(tx, ty, size, RGBA(210, 225, 255, 255), hud_under);
 }
 
 /* ovl_image's texture: made again when the picture's version changes; 0 when there is none. */

@@ -274,11 +274,25 @@ static void npad_state(u64 out, u32 id, u32 style) {
         }
         if (ph == NPAD_NO1 && !bench_on()) buttons |= scripted_buttons(&lx, &ly);
         if ((int)ph == keyboard_slot() && (!bench_on() || bench_pads())) buttons |= keyboard_buttons(&lx, &ly, &rx, &ry);
+        if (ph == NPAD_NO1 && !bench_on()) { u64 cursor_mouse_buttons(void); buttons |= cursor_mouse_buttons(); }
+        if (ph == NPAD_NO1 && !bench_on()) { u64 menu_mouse_buttons(void); buttons |= menu_mouse_buttons(); }   /* (hle_cursor_mouse.c: the mouse in the other menus: the d-pad to the button under it, A, B) */   /* (hle_cursor_mouse.c: the mouse's A and B, on the character select) */
+        { u64 sel_buttons(u32 player, u64 buttons); buttons = sel_buttons(ph, buttons); }   /* (hle_select_screens.c: A on the character select's own button) */
+        { u64 tagc_buttons(u32 id, u64 buttons, int *, int *, int *, int *, int *, int *);
+          if (!menu_blocks_input()) buttons = tagc_buttons(id, buttons, &lx, &ly, &rx, &ry, &lt, &rt); }   /* (hle_tag_controls.c: the player whose name's controls are open) */
         if (menu_blocks_input() || (input_gate && !bench_on() && !input_seq_on() && !getenv("SSBU_INPUT"))) {
             buttons = 0; lx = ly = rx = ry = 0;   /* (the menu, or the shader preparation, has them; still connected) */
         }
         web_modes_pad(id, &buttons);
+#ifdef _WIN32
+        u64 leave_popup_buttons(u32 id);   /* (host.c: Leave online play's answer to the game's connection error popup) */
+        void leave_popup_after(u32 id, u64 buttons);
+        u64 leave_a = leave_popup_buttons(id);   /* (every connected controller: the one answering may be any) */
+        buttons |= leave_a;
+#endif
         rb_pad(id, &buttons, &lx, &ly, &rx, &ry, &lt, &rt);
+#ifdef _WIN32
+        if (leave_a) leave_popup_after(id, buttons);
+#endif
         if (id == NPAD_NO1) { void vi_lat_poll(u64 b); vi_lat_poll(buttons); }   /* (SSBU_LAT_TRACE: ipc_vi.c) */
         {
             /* the stick directions also exist as buttons */

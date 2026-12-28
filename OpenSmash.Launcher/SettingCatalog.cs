@@ -56,7 +56,8 @@ namespace OpenSmash.Launcher
             new() { Key = "language", Tab = "Game", Section = "General", Label = "Game language", GameLabel = "Game language",
                     Values = SettingDefaults.Choices["language"], Labels = SettingDefaults.LanguageLabels,
                     Help = "Applies the next time you press Play." },
-            new() { Key = "volume", Tab = "Game", Section = "General", Label = "Volume", GameLabel = "Volume", Kind = SettingKind.Slider,
+            new() { Key = "volume", Tab = "Game", Section = "General", Label = "Volume",   // (the game menu's Audio page calls it Overall volume, beside its own volumes)
+                     Kind = SettingKind.Slider,
                     Help = "Applies the next time you press Play." },
             new() { Key = "menu_sounds", Tab = "Game", Section = "General", Label = "Menu sounds", In = SettingLaunchers.Avalonia,   // (the launcher's own: Visuals/MenuSounds.cs)
                     Values = OnOff, Labels = OnOffLabels },
@@ -76,7 +77,7 @@ namespace OpenSmash.Launcher
                     Labels = SettingDefaults.Choices["window_size"].Select(v => v.Replace("x", " × ")).ToArray() },   // ("1280 × 720": a capital X read oddly)
             // (display.ini aspect, as the in-game menu's Aspect ratio row: gpu_menu.c R_ASPECT; not on macOS yet)
             new() { Key = "aspect", Tab = "Display & Graphics", Section = "Window", Label = "Aspect ratio", GameLabel = "Aspect ratio",
-                    Values = SettingDefaults.Choices["aspect"], Labels = new[] { "16:9", "Auto (match monitor)", "21:9", "32:9" } },
+                    Values = SettingDefaults.Choices["aspect"], Labels = new[] { "16:9", "Auto (match monitor)", "21:9", "32:9", "Window (its own shape)" } },
             new() { Key = "render_scale", Tab = "Display & Graphics", Section = "Graphics", Label = "Render scale", GameLabel = "Render scale",
                     Values = SettingDefaults.Choices["render_scale"], Labels = new[] { "1× (1080p)", "Auto (match window)", "1.5× (1620p)", "2× (4K)", "3× (6K)" } },
             new() { Key = "pacing", Tab = "Display & Graphics", Section = "Graphics", Label = "Frame pacing", GameLabel = "Frame pacing",
@@ -92,6 +93,9 @@ namespace OpenSmash.Launcher
                     Help = "F1 toggles it while playing." },
             new() { Key = "hide_cursor", Tab = "Display & Graphics", Section = "Interface", Label = "Hide mouse cursor", GameLabel = "Hide mouse cursor",
                     Values = new[] { "1", "0" }, Labels = new[] { "When idle", "Never" } },
+            // (tools/ultrawide_menu.py makes it from the player's own files, as a mod: Visuals/UltrawideMenu.cs)
+            new() { Key = "ultrawide_menu", Tab = "Display & Graphics", Section = "Interface", Label = "Ultrawide main menu", In = SettingLaunchers.Avalonia,
+                    Values = new[] { "off", "game", "dark" }, Labels = new[] { "Off", "The game's own", "Dark Transparent Menu" } },
             // (last: the launcher's own colors, not the game's;: one list of ThemePresets.BuiltIns(), filled by LauncherForm.Theme.cs; the Avalonia launcher has one look only)
             new() { Key = "theme_preset", Tab = "Display & Graphics", Section = "Interface", Label = "Theme", In = SettingLaunchers.WinForms,
                     Values = new[] { "builtin:OpenSmash" }, Labels = new[] { "OpenSmash" } },

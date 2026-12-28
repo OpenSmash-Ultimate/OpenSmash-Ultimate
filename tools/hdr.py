@@ -189,6 +189,9 @@ def quickplay(tree, log=print):
         return False
 
 
+
+
+
 def status(tree):
     if os.path.isfile(journal_path(tree)) and not _job_running(tree):
         recover(tree)
@@ -812,6 +815,8 @@ def set_only(tree, on, log=print):
             else:
                 log("ARCropolis has no HDR workspace yet (no settings of its own until the game first starts with it): "
                     "start the game once in Play mode, then pick HDR")
+        arc_workspace.remember_seen(tree.root)
+        mods.note_launch(tree, "hdr")
         log("HDR mode: ARCropolis' HDR workspace - HewDraw Remix alone; every other mod stays switched as it was")
     else:
         if isinstance(state.get("hdr_only"), dict):
@@ -828,6 +833,7 @@ def set_only(tree, on, log=print):
             need = True
         need = _plugin_list(tree, log) or need
         arc_workspace.activate(tree.root, False, log)
+        arc_workspace.remember_seen(tree.root)   # (HDR's start left ARCropolis' cache with HDR's folders alone)
         log("HDR mode: off - ARCropolis' workspace from before it")
     if not need:
         on_now = [n for n in state["order"] if state["mods"].get(n, {}).get("enabled")]
