@@ -599,6 +599,15 @@ static void plugin_shims(void) {
     rtld_plugin_shims();
 }
 
+/* pthread_cond_init for the plugins. Rust's pthread_cond_t is 8 bytes on this system, the last ones of the 96-byte
+ * block each thread's handle is; the SDK's own function clears 32, so the first 24 bytes of the next block became
+ * zeros (a menu's list of animations, once: a crash at main+0x3f070). The SDK uses only these 8, in every call:
+ * a state byte (1: made) and the key at +4. Modules loaded from here on get this one; the game and the SDK do not. */
+static void plugin_cond_init(Cpu *c) {
+    *PW(u64, c->x[0]) = 1;
+    c->x[0] = 0;
+}
+
 /* get_plugin_addresses(addr, *start, *end): the plugin's module around an address */
 HLE(get_plugin_addresses) {
     char a[96];
@@ -1979,6 +1988,7 @@ void skyline_load_plugins(Cpu *c) {
     memcpy(saved, c->x, sizeof saved);
     /* (plugins find Smashline with nn::ro::LookupSymbol: the native one, from now on) */
     rt_wrap_symbol("_ZN2nn2ro12LookupSymbolEPmPKc", lookup_symbol);
+    rt_wrap_symbol("pthread_cond_init", plugin_cond_init);
     fs_mount_sd();
     {   /* (a damaged setting would stop ARCropolis, and so the game, at every start: arc_settings.h) */
         char config[1200];
