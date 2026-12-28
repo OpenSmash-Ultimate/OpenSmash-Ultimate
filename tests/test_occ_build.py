@@ -39,7 +39,7 @@ class Chosen(unittest.TestCase):
 
     def tearDown(self):
         occ_build.UNTESTED, occ_build.sys = self.was, sys
-        occ_build._compiler_listed.cache_clear()
+        occ_build._listed.cache_clear()
         occ_build._sets.cache_clear()
 
     def test_other_systems(self):
@@ -93,7 +93,7 @@ class Chosen(unittest.TestCase):
 
     def untested(self, compiler, lines):
         occ_build.UNTESTED = self.write(f"untested{len(os.listdir(self.dir))}.txt", f"# compiler {compiler}\n{lines}")   # (the lists read are kept by name)
-        occ_build._compiler_listed.cache_clear()
+        occ_build._listed.cache_clear()
         occ_build._sets.cache_clear()
 
     def chosen(self, name="main"):
@@ -123,7 +123,7 @@ class Chosen(unittest.TestCase):
     def test_shipped_lists(self):
         hot, untested = coldcode._load(occ_build.HOT), coldcode._load(self.was)
         occ_build.UNTESTED = self.was
-        occ_build._compiler_listed.cache_clear()
+        occ_build._listed.cache_clear()
         occ_build._sets.cache_clear()
         self.assertTrue(occ_build._compiler_listed(), "tools/occ_opt.c changed: sweep it, then tools/dev/occuntested.py")
         self.assertEqual({n: e[0] for n, e in hot.items()}, {n: e[0] for n, e in untested.items()})
@@ -134,7 +134,7 @@ class Chosen(unittest.TestCase):
         """Linux reads its own list; one that is only the Windows functions (PROVISIONAL) is not for a build that takes our compiler by itself."""
         occ_build.sys.platform = "linux"
         self.assertEqual(occ_build.untested_list(), occ_build.UNTESTED_LINUX)
-        occ_build._compiler_listed.cache_clear()
+        occ_build._listed.cache_clear()
         occ_build._sets.cache_clear()
         self.assertTrue(occ_build._compiler_listed(), "tools/occ_opt.c changed: sweep it with --sysv 1, then tools/dev/occuntested.py --sysv 1")
         hot, untested = coldcode._load(occ_build.HOT), coldcode._load(occ_build.UNTESTED_LINUX)

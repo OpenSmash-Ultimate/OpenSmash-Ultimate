@@ -64,7 +64,7 @@ def mode(env=None):
     if text == "0" or not linux() and sys.platform != "win32":
         return ""
     if text not in ("all", "cold"):
-        return "hot" if set_tested() else ""
+        return "hot" if set_tested() and _compiler_listed() else ""   # (else all of it is clang's: the time and the room said go by this)
     return text
 
 
@@ -93,6 +93,8 @@ def first_build(env=None):
         return "from a few minutes to an hour"
     if (env or os.environ).get("SSBU_OCC", "").strip() != "0" and not set_tested():
         return "one to a few hours, because this processor has no AVX2: OpenSmash's own fast compiler is not tested for it yet, so clang makes the whole game"
+    if (env or os.environ).get("SSBU_OCC", "").strip() != "0" and not _compiler_listed():
+        return f"one to a few hours, because {os.path.basename(untested_list())} was made with another tools/occ_opt.c: clang makes the whole game"
     return "one to a few hours, with clang alone"
 
 
@@ -226,14 +228,18 @@ def _entry(name, env=None):
 
 
 @functools.lru_cache(maxsize=None)
-def _compiler_listed():
+def _listed(path):
     """Whether the list of untested functions was made with this tools/occ_opt.c."""
     import occ_opt
     try:
-        with open(untested_list(), encoding="ascii", errors="replace") as f:
+        with open(path, encoding="ascii", errors="replace") as f:
             return any(line.split() == ["#", "compiler", occ_opt.digest()] for line in f if line.startswith("#"))
     except OSError:
         return False
+
+
+def _compiler_listed():
+    return _listed(untested_list())
 
 
 def _untested(name):
