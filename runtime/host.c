@@ -3023,6 +3023,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[boot] the game cannot start: %s\n", why);
         return 4;
     }
+    rt_marks_on = 1;
 #endif
     rt_build_commit_boot();   /* (the commit this build is, and the sources': SSBU_BUILD_COMMIT_CHECK) */
     if (!game_version_ok()) return 4;
