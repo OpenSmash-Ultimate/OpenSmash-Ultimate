@@ -113,7 +113,7 @@ static class MemoryChecks
         }
         if (large && OperatingSystem.IsLinux()) (window.Width, window.Height) = (2560, 1540);   // (without a window manager nothing maximizes it)
         try { window.Show(); Go(); Dispatcher.UIThread.MainLoop(stop.Token); }
-        finally { MenuSounds.Heard = null; window.Close(); try { Directory.Delete(root, true); } catch (IOException) { } }
+        finally { MenuSounds.Heard = _ => { }; window.Close(); try { Directory.Delete(root, true); } catch (IOException) { } }
     }
     // the pictures a page keeps, by their names (PlayScenes.cs), and whether the card has them now
     static List<(string Name, long Size, bool On, long Ago)> Kept(ClassicSurface s)

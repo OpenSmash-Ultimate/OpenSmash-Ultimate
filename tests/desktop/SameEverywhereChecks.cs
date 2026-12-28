@@ -220,6 +220,6 @@ static class SameEverywhereChecks
                 Set("_remapFocus", "keys:set:B"); window.KeyPressQwerty(PhysicalKey.Space, 0); window.KeyReleaseQwerty(PhysicalKey.Space, 0); window.KeyPressQwerty(PhysicalKey.Enter, 0); window.KeyReleaseQwerty(PhysicalKey.Enter, 0); Step(); Check(map.Capturing == null && map.Shown("B") == "Enter", $"and Enter can be chosen after it ({map.Shown("B")})");
             }
         }
-        finally { UiLocale.Select(language); MenuSounds.Heard = null; s.PadSourceFactory = null; window.Close(); }
+        finally { UiLocale.Select(language); MenuSounds.Heard = _ => { }; s.PadSourceFactory = null; window.Close(); }
     }
 }

@@ -59,6 +59,6 @@ static class SetupWeight
             finally { stop.Cancel(); }
         }
         try { Dispatcher.UIThread.Post(Go); Dispatcher.UIThread.MainLoop(stop.Token); }
-        finally { MenuSounds.Heard = null; first.Close(); setup.Surface.EndInstall(1); setup.Close(); try { Directory.Delete(root, true); } catch (IOException) { } }
+        finally { MenuSounds.Heard = _ => { }; first.Close(); setup.Surface.EndInstall(1); setup.Close(); try { Directory.Delete(root, true); } catch (IOException) { } }
     }
 }

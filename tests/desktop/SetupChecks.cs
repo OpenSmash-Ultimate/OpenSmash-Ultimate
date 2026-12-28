@@ -464,7 +464,7 @@ static class SetupChecks
             heard.Clear(); p.S.FrozenTime += 1; p.Key(PhysicalKey.PageDown); Check(heard.SequenceEqual([MenuSound.Page]), "setup: another tab is heard (" + string.Join(" ", heard) + ")");
             heard.Clear(); p.S.FrozenTime += 1; p.S.EndInstall(0); p.Step(); Check(heard.SequenceEqual([MenuSound.Land]), "setup: the end of the build is heard (" + string.Join(" ", heard) + ")");
         }
-        finally { MenuSounds.Heard = null; p.S.WipeWhenFrozen = false; }
+        finally { MenuSounds.Heard = _ => { }; p.S.WipeWhenFrozen = false; }
         p.S.Navigate("setup"); p.Step(); p.Clear("rebuild"); p.Reach("rebuild", w => p.Key(Arrow(w)));
         p.Press("east"); Check(!p.S.IsInstaller && p.S.CurrentView == "play", "setup: back leaves the rebuild page for Play");
     }

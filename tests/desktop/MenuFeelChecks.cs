@@ -146,6 +146,6 @@ static class MenuFeelChecks
             Settle(); Check((string)Get("_playOpen")! == "" && black == 0, "Play pressed in one of its menus flies back out, without a black frame");
             Check(Steps(() => s.Activate("nav:play"), 20).Max() < 6, "Play pressed on Play leaves the panels where they are");
         }
-        finally { MenuSounds.Heard = null; window.Close(); }
+        finally { MenuSounds.Heard = _ => { }; window.Close(); }
     }
 }

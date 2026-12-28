@@ -240,7 +240,7 @@ static class StickChecks
                 Check(surface.Sticks!.Deadzone[0] == 0 && heard.SequenceEqual([MenuSound.Edge]), "sticks: at its end there is the nudge");
                 for (int i = 0; i <= before; i++) Key(Avalonia.Input.PhysicalKey.ArrowRight);
             }
-            finally { (MenuSounds.Heard, surface.WipeWhenFrozen) = (null, false); }
+            finally { (MenuSounds.Heard, surface.WipeWhenFrozen) = (_ => { }, false); }
             Key(Avalonia.Input.PhysicalKey.Enter);
             // (dragged: shown at once, written when it is let go)
             string written = File.ReadAllText(ini);

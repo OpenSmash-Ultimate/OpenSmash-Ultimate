@@ -154,6 +154,6 @@ static class PageChangeChecks
             finally { stop.Cancel(); }
         }
         try { window.Show(); Go(); Dispatcher.UIThread.MainLoop(stop.Token); }
-        finally { FrameLog.Note = null; MenuSounds.Heard = null; window.Close(); try { Directory.Delete(root, true); } catch (IOException) { } }
+        finally { FrameLog.Note = null; MenuSounds.Heard = _ => { }; window.Close(); try { Directory.Delete(root, true); } catch (IOException) { } }
     }
 }

@@ -30,7 +30,7 @@ static class CantUseChecks
             foreach (var part in new Action<string>[] { Buttons, Tiles, Pad, Rows, Finger, Words, Reader, Volume, Keys })
                 try { part(temporary); } catch (Exception e) { Check(false, part.Method.Name + " ended early", (e.InnerException ?? e).ToString()); }
         }
-        finally { MenuSounds.Heard = null; UiLocale.Select("en"); }
+        finally { MenuSounds.Heard = _ => { }; UiLocale.Select("en"); }
         if (Failed.Count > 0) throw new Exception($"FAIL {Failed.Count} of the things that cannot be used now:\n" + string.Join("\n", Failed));
     }
 

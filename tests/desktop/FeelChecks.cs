@@ -156,7 +156,7 @@ static class FeelChecks
                 s.Activate("share_prompt:cancel"); Frame();
             }
         }
-        finally { MenuSounds.Heard = null; window.Close(); }
+        finally { MenuSounds.Heard = _ => { }; window.Close(); }
 
         // (a system without any Japanese font has none to show)
         if (SkiaSharp.SKFontManager.Default.MatchCharacter('\u3055') != null)

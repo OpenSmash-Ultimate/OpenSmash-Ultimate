@@ -53,7 +53,7 @@ static class FrameRateChecks
         foreach (string d in new[] { "tools", "runtime", "build" }) Directory.CreateDirectory(Path.Combine(root, d));
         File.WriteAllText(Path.Combine(root, "tools", "os_mods.py"), ""); File.WriteAllText(Path.Combine(root, "display.ini"), "volume = 4\n");
         string game = new Project(root, Project.CurrentPlatform).GameExecutable; Directory.CreateDirectory(Path.GetDirectoryName(game)!); File.WriteAllText(game, "stand-in");
-        int heard = 0; if (!sounds) MenuSounds.Heard = _ => heard++;
+        int heard = 0; MenuSounds.Heard = sounds ? null : _ => heard++;
         var app = OpenSmash.Program.Builder();
         if (Environment.GetEnvironmentVariable("OPENSMASH_RENDERER") == "gpu") app = app.With(new X11PlatformOptions { GlxRendererBlacklist = [] });   // (Mesa's software card stands for one, as in MemoryChecks.cs)
         app.SetupWithoutStarting();
@@ -159,6 +159,6 @@ static class FrameRateChecks
             finally { stop.Cancel(); }
         }
         try { window.Show(); if (!rest) window.RequestAnimationFrame(Frame); Go(); Dispatcher.UIThread.MainLoop(stop.Token); }
-        finally { MenuSounds.Heard = null; window.Close(); try { Directory.Delete(root, true); } catch (IOException) { } }
+        finally { MenuSounds.Heard = _ => { }; window.Close(); try { Directory.Delete(root, true); } catch (IOException) { } }
     }
 }

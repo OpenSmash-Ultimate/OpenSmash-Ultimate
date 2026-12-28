@@ -111,7 +111,7 @@ static class HandoverChecks
         // ("watch": as --frame-rate counts its frames, which asks for every frame of the screen itself and posts something after each)
         void Watch(TimeSpan _) { Dispatcher.UIThread.Post(() => { }, DispatcherPriority.Loaded); window.RequestAnimationFrame(Watch); }
         try { window.Show(); if (args.Contains("watch")) window.RequestAnimationFrame(Watch); Go(); Dispatcher.UIThread.MainLoop(stop.Token); }
-        finally { FrameLog.Note = null; MenuSounds.Heard = null; window.Close(); try { Directory.Delete(root, true); } catch (IOException) { } }
+        finally { FrameLog.Note = null; MenuSounds.Heard = _ => { }; window.Close(); try { Directory.Delete(root, true); } catch (IOException) { } }
     }
 
     static void Report(bool turns, List<double> refreshes, int inactive, int[] cleared, int cycles)

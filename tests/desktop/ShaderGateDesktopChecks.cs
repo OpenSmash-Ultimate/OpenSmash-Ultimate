@@ -175,7 +175,7 @@ static class ShaderGateDesktopChecks
                 File.Delete(fail);Built();Until(()=>Gate().Now==ShaderGate.Phase.Ready&&!surface.SetupWaits,"and with every shader there it is ready at once");
                 surface.ShaderGate=()=>null;surface.BeginInstall();surface.EndInstall(0);Is(!surface.SetupWaits&&surface.Progress==1,"prepared by hand: ready with the build, as before");
             }
-            finally{MenuSounds.Heard=null;surface.WipeWhenFrozen=false;surface.ShaderGate=gateOf;surface.Activate("act:continue");}
+            finally{MenuSounds.Heard=_=>{};surface.WipeWhenFrozen=false;surface.ShaderGate=gateOf;surface.Activate("act:continue");}
             void Quiet2(){var end=DateTime.UtcNow.AddSeconds(1);Until(()=>DateTime.UtcNow>end,"a moment passes");}
             Chooses(drawsWith=="direct3d11"?"auto":drawsWith);if(displayWas!=null)File.WriteAllText(display,displayWas);
             if(File.Exists(file))File.Delete(file);File.WriteAllText(tool,Tool);

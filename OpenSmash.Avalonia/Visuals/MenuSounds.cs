@@ -140,6 +140,9 @@ static class MenuSounds
         }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException) { _broken = true; }
     }
+    // (a sound's own length and this much more: starting the sound system can take a second or two. The longest of the game's lasts 3.3 s)
+    static readonly TimeSpan Spare = TimeSpan.FromSeconds(3);
+    static SoundPlayers? _players; static readonly Dictionary<string, TimeSpan> Lasts = [];
     static string? _folder, _player;
     // (gone again when the launcher closes: each run that made a sound left one behind)
     static string SoundFolder()
@@ -148,15 +151,17 @@ static class MenuSounds
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Directory.Delete(folder, true); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { } };
         return folder;
     }
+    // (macOS and Linux; only the thread of the menu sounds calls this)
     static void PlayFile(MenuSound sound, double loud)
     {
+        _players ??= new(4);   // (before the folder: at the end the players go first)
         _folder ??= SoundFolder();
         _player ??= (OperatingSystem.IsMacOS() ? ["/usr/bin/afplay"] : new[] { "/usr/bin/pw-play", "/usr/bin/paplay", "/usr/bin/aplay" }).FirstOrDefault(File.Exists) ?? "";
         if (_player == "") { _broken = true; return; }
         int level = (int)Math.Ceiling(loud * 25); string file = Path.Combine(_folder, $"{sound}-{level}{(FromGame(sound) == null ? "" : "-game")}.wav");
-        if (!File.Exists(file)) File.WriteAllBytes(file, Wave(sound, level / 25.0));
+        if (!File.Exists(file)) { byte[] wave = Wave(sound, level / 25.0); File.WriteAllBytes(file, wave); Lasts[file] = TimeSpan.FromSeconds((wave.Length - 44) / (double)BitConverter.ToInt32(wave, 28)); }
         var how = new System.Diagnostics.ProcessStartInfo(_player) { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true }; how.ArgumentList.Add(file);
-        using var run = System.Diagnostics.Process.Start(how);
+        _players.Start(how, Lasts[file] + Spare);
     }
 }
 
