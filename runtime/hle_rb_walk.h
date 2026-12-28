@@ -17,6 +17,9 @@
  * to the units, the oldest record's first; the unit's thread puts them back and then looks at its pages, which must know them (Chunk.got).
  * Records of pages outside the alias area stay with this thread.
  *
+ * SSBU_RB_WALK_EARLY: the units are shown to the copy threads while the list is still being made (a load's records' first, whole: a unit
+ * must have all of its entries when it is taken). SSBU_RB_WALK_EARLY=0: all at once at the end.
+ *
  * SSBU_RB_MARK_WALK=0: as before (the records too). SSBU_RB_LOAD_PUTS=0: only the records as before. */
 #pragma once
 #define WK_NONE 0xFFFFFFFFu
@@ -49,12 +52,21 @@ static int wk_puts_on(void) {
     }
     return v;
 }
-static u32 wk_add(Chunk *c, u32 w) {
-    if (wk_n == wk_cap) {
-        wk_cap = wk_cap ? wk_cap * 2 : 2048;
+static int wk_early(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("SSBU_RB_WALK_EARLY"); v = !(e && *e == '0'); }
+    return v;
+}
+/* Room for `more` units (the lists may move: only while no unit is shown). */
+static void wk_room(u32 more) {
+    if (wk_n + more > wk_cap) {
+        while (wk_cap < wk_n + more) wk_cap = wk_cap ? wk_cap * 2 : 2048;
         wk = realloc(wk, sizeof *wk * wk_cap); wk_spill = realloc(wk_spill, sizeof *wk_spill * wk_cap); wk_gpu = realloc(wk_gpu, sizeof *wk_gpu * wk_cap * 65);
         if (!wk || !wk_spill || !wk_gpu) rt_fatal("rollback: out of memory (the marked pages' list)");
     }
+}
+static u32 wk_add(Chunk *c, u32 w) {
+    wk_room(1);
     wk[wk_n] = (WkUnit){c, w, WK_NONE, WK_NONE};
     wk_at[(sm_ap(c->base) >> 6) + w] = ++wk_n;
     return wk_n - 1;
@@ -83,13 +95,19 @@ static void wk_puts_list(int age) {
 static void wk_begin(int to_shadow) {
     wk_n = wk_nputs = 0; wk_nspill = wk_ngpu = 0; wk_save = to_shadow;
     memset((void *)wk_sum, 0, sizeof wk_sum);
+    if (wk_puts_on() && !to_shadow && ld_marks) { once_seen = 0; wk_puts_list(ld_marks); }
+    wk_room(nchunks * (CH_PAGES / 64));   /* (from here on the lists stay where they are: units may be taken) */
+    u32 shown = 0;
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
         if (c->kind != K_ALIAS) continue;
         u64 b = sm_ap(c->base) >> 6;
-        for (u32 w = 0; w < CH_PAGES / 64; w++) if (cmp_word(b + w) & c->present[w]) wk_add(c, w);
+        for (u32 w = 0; w < CH_PAGES / 64; w++) {
+            if (wk_at[b + w]) continue;   /* (listed for its records; looked at first, as its thread may be changing the rest) */
+            if (cmp_word(b + w) & c->present[w]) wk_add(c, w);
+        }
+        if (wk_n - shown >= 32 && wk_early()) { shown = wk_n; __atomic_store_n(&wk_pub, (LONG)wk_n, __ATOMIC_RELEASE); }
     }
-    if (wk_puts_on() && !to_shadow && ld_marks) { once_seen = 0; wk_puts_list(ld_marks); }
     __atomic_store_n(&wk_pub, (LONG)wk_n, __ATOMIC_RELEASE);
 }
 /* An entry of an older state's record, to memory and to the shadow (as undo_put_one lists it). */
@@ -162,8 +180,11 @@ static void wk_unit(const WkUnit *q, WkSum *s) {
 }
 /* (jobs_work) A unit, if one is left. */
 static int wk_one(WkSum *s) {
-    LONG lim = __atomic_load_n(&wk_pub, __ATOMIC_ACQUIRE), i;
-    if (__atomic_load_n(&wk_next, __ATOMIC_RELAXED) >= lim || (i = InterlockedIncrement(&wk_next) - 1) >= lim) return 0;
+    LONG lim = __atomic_load_n(&wk_pub, __ATOMIC_ACQUIRE), i = __atomic_load_n(&wk_next, __ATOMIC_RELAXED);
+    for (LONG was;; i = was) {   /* (never past what is shown: more may come) */
+        if (i >= lim) return 0;
+        if ((was = InterlockedCompareExchange(&wk_next, i + 1, i)) == i) break;
+    }
     wk_unit(&wk[i], s);
     return 1;
 }
