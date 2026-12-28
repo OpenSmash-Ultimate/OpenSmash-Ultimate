@@ -549,14 +549,14 @@ static void plain(J *j, Ins *x) {                                               
     vdid(j, x->def);
 }
 /* Store marks (In.marks: SSBU_STORE_MARKS=1): table at RT_MEMBASE + (guest >> 8).
- * MB (x17) already holds RT_MEMBASE. Uses strb (with SSBU_RB_LOOK=0 first; stlrb next).
+ * MB (x17) already holds RT_MEMBASE. Uses stlrb (release semantics for Arm ordering with SSBU_RB_LOOK=1).
  * Never touches NZCV flags. The value written must be 1 (hle_rb_marks.h, hle_rb_look.h).
  * Idea, 256-byte block and 128-byte reach: AlephZeroChill (osu-dragoon, GPL-3.0; Dragoon, MIT). */
 static void emit_mark(J *j, int a, int t) {
     if (!j->in->marks || FAULT(42)) return;
     e(j, 0x8B402000 | (u32)a << 16 | (u32)MB << 5 | (u32)a);                           /* add xa, MB, xa, lsr #8 */
     e(j, 0x52800020 | (u32)t);                                                         /* mov wt, #1 */
-    e(j, 0x39000000 | (u32)a << 5 | (u32)t);                                           /* strb wt, [xa] */
+    e(j, 0x089FFC00 | (u32)a << 5 | (u32)t);                                           /* stlrb wt, [xa] */
 }
 static void memop(J *j, Ins *x) {
     u32 w = x->w; int g = x->rn;
