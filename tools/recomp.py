@@ -1887,7 +1887,9 @@ def link(dirs, exe, rt_dir=None, steps=None):
         if reason:
             why[reason] += 1
             jobs.setdefault(None if flags is None else tuple(flags), []).append((src, obj, opt))
-    rt_flags = [*cc.CFLAGS, "/D" + game_dll.DEFINE] if GAME_DLL else None   # (its runtime loads the library: runtime/host.c)
+    # (the runtime has the marks' table, tools/marks.py, when the game's stores set them; with GAME_DLL it loads the library: runtime/host.c)
+    more = [*cc.STORE_MARKS, *(["/D" + game_dll.DEFINE] if GAME_DLL else [])]
+    rt_flags = [*cc.CFLAGS, *more] if more else None
     sources = [n for n in os.listdir(cc.RUNTIME) if re.fullmatch(r"(host|kernel|gpu\w*|hle\w*|ipc\w*|debug\w*|net\w*)\.c", n)]
     for n in sources:
         want(os.path.join(cc.RUNTIME, n), os.path.join(rt_dir, n[:-2] + ".obj"), "/O2", rt_flags)

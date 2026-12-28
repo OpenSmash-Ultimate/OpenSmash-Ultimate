@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import marks  # noqa: E402
 
 ASK = ("import sys; sys.path.insert(0, 'tools'); import cc, game_dll, lift, occ_build; "
-       "on = '/DSSBU_STORE_MARKS'; print(int(lift.store_marks()), int(on in cc.CFLAGS), int(on in cc.GAME_CFLAGS), int(on in cc.BASE_CFLAGS), "
+       "on = '/DSSBU_STORE_MARKS'; print(int(lift.store_marks()), int(cc.STORE_MARKS == [on]), int(on in cc.GAME_CFLAGS), int(on in cc.CFLAGS), int(on in cc.BASE_CFLAGS), "
        "int(on in cc.CHECK_CFLAGS), int(' marks ' in occ_build.fingerprint_tag('main', dict(__import__('os').environ, SSBU_OCC='all'))), "
        "int('int ssbu_store_marks = 1;' in game_dll.tables_text('runtime')))")
 
@@ -40,12 +40,18 @@ class StoreMarks(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == 'win32', 'the marks are for Windows')
     def test_all_of_the_build_has_the_same_answer(self):
-        for value, want in ((None, '1 1 1 0 0 1 1'), ('0', '0 0 0 0 0 0 0')):
+        for value, want in ((None, '1 1 1 0 0 0 1 1'), ('0', '0 0 0 0 0 0 0 0')):
             env = {k: v for k, v in os.environ.items() if k not in ('SSBU_STORE_MARKS', 'SSBU_OCC')}
             if value is not None:
                 env['SSBU_STORE_MARKS'] = value
             r = subprocess.run([sys.executable, '-B', '-c', ASK], cwd=ROOT, env=env, capture_output=True, text=True)
             self.assertEqual(r.stdout.strip(), want, r.stderr)
+
+    def test_our_compiler_takes_its_functions(self):
+        """tools/coverage's lists name the tools/occ_opt.c they were made with: with another one clang compiles the whole game (many times slower)."""
+        import occ_opt
+        for name in ('13.0.5_untested.txt', '13.0.5_untested_linux.txt'):
+            self.assertTrue('# compiler ' + occ_opt.digest() in (ROOT / 'tools' / 'coverage' / name).read_text(encoding='ascii').splitlines(), name)
 
     def test_a_library_and_a_program_from_before_refuse_each_other(self):
         self.assertIn('#define RT_GAME_ABI 2', (ROOT / 'runtime' / 'game_dll.h').read_text(encoding='utf-8'))
