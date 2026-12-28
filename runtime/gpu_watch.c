@@ -84,6 +84,25 @@ static void watch_take_locked(u64 lo, u64 hi) {
 }
 
 #ifdef __linux__
+/* (a test: the store marks' check, hle_rb_state.c mk_verify) watch_restamp counts pages as written that nobody wrote, and the check wants
+ * the writes: by page, its last such stamp and the one it had before. NULL: nobody asks, nothing is kept. */
+static u64 *re_stamp, *re_before;
+void watch_restamps_keep(void) {
+    AcquireSRWLockExclusive(&watch_lock);
+    if (!re_before) re_before = calloc(ALIAS_SIZE >> 12, sizeof *re_before);
+    if (re_before && !re_stamp) re_stamp = calloc(ALIAS_SIZE >> 12, sizeof *re_stamp);
+    ReleaseSRWLockExclusive(&watch_lock);
+}
+/* The stamp of page g's last write, watch_restamp's left out. */
+u64 watch_wrote(u64 g) {
+    AcquireSRWLockExclusive(&watch_lock);
+    u64 p = (g - ALIAS_BASE) >> 12;
+    const WatchChunk *c = watch_chunks[p / WATCH_CHUNK];
+    u64 stamp = c ? c->page[p % WATCH_CHUNK] : 0;
+    if (re_stamp && stamp && stamp == re_stamp[p]) stamp = re_before[p];
+    ReleaseSRWLockExclusive(&watch_lock);
+    return stamp;
+}
 /* (linux/gpu_apart.inc) These pages written, for everyone who asks from now on: what was read of them meanwhile was not memory's. */
 void watch_restamp(const u64 *pages, u32 n) {
     AcquireSRWLockExclusive(&watch_lock);
@@ -92,7 +111,13 @@ void watch_restamp(const u64 *pages, u32 n) {
         if (pages[i] < ALIAS_BASE || pages[i] >= ALIAS_BASE + ALIAS_SIZE) continue;
         u64 p = (pages[i] - ALIAS_BASE) >> 12;
         WatchChunk **c = &watch_chunks[p / WATCH_CHUNK];
-        if (*c || (*c = calloc(1, sizeof **c))) (*c)->page[p % WATCH_CHUNK] = (*c)->newest = stamp;
+        if (!*c && !(*c = calloc(1, sizeof **c))) continue;
+        if (re_stamp) {
+            u64 was = (*c)->page[p % WATCH_CHUNK];
+            if (!was || was != re_stamp[p]) re_before[p] = was;   /* (else a restamp's too: the write before it stands) */
+            re_stamp[p] = stamp;
+        }
+        (*c)->page[p % WATCH_CHUNK] = (*c)->newest = stamp;
     }
     ReleaseSRWLockExclusive(&watch_lock);
 }

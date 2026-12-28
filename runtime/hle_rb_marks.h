@@ -21,7 +21,7 @@ extern long rt_fiber_no_stack;                 /* (hle_fiber.c) */
 static int mk_check;                           /* SSBU_RB_MARKS_CHECK=1 */
 static u64 mk_seen;                            /* (the check) the write watch's clock at the last save or load */
 static long long mk_saves, mk_pages, mk_blocks, mk_changed;   /* (pages looked at, their blocks, the changed ones) */
-static long long mk_chk_saves, mk_chk_written, mk_chk_unmarked, mk_chk_stack, mk_chk_bad;
+static long long mk_chk_saves, mk_chk_written, mk_chk_unmarked, mk_chk_stack, mk_chk_bad, mk_chk_told;
 
 static int mk_stack_there(void) {   /* (any thread) */
     if (__atomic_load_n(&mk_stack, __ATOMIC_ACQUIRE)) return 1;
@@ -47,6 +47,9 @@ static int mk_use(void) {   /* (sync's start) */
             mk_diff = VirtualAlloc(NULL, SM_PAGES * sizeof *mk_diff, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
             mk_check = k && *k == '1';
             if (mk_check) mk_had = VirtualAlloc(NULL, SM_PAGES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#ifdef __linux__
+            if (mk_check) watch_restamps_keep();
+#endif
             if (!mk_diff || (mk_check && !mk_had)) want = 0;
         }
         fprintf(stderr, "[rb] store marks: %s%s%s\n", want && rt_marks_refused ? "not used: " : want ? "on" : rt_marks_on ? "off (SSBU_RB_MARKS=0)" : "none in this game library", want && rt_marks_refused ? rt_marks_refused : "", mk_check ? ", checked at every save" : "");

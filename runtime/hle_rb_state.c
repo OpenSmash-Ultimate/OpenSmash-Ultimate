@@ -513,6 +513,10 @@ extern volatile LONG64 rb_mem_ovf[], rb_mem_ovf_chunks[];
 extern volatile LONG rb_mem_wide;
 u64 watch_rb_take(u64 lo, u64 hi);
 u64 watch_rb_next(u64 p, u64 hi, u64 seen);
+#ifdef __linux__
+void watch_restamps_keep(void);   /* (the store marks' check: the stamps of real writes apart from watch_restamp's) */
+u64 watch_wrote(u64 g);
+#endif
 u64 watch_rb_begin(void);
 void watch_rb_end(void);
 void watch_rb_dirty(u64 lo, u64 hi, u64 *bits);
@@ -2578,6 +2582,9 @@ static void mk_verify(void) {
 #else
             if (mk_had[a] == mk_gen || mk_marked(a)) continue;
 #endif
+#ifdef __linux__
+            if (watch_wrote(p) <= mk_seen) { mk_chk_told++; continue; }   /* (only counted as written, for the renderer: linux/gpu_apart.inc's end) */
+#endif
             mk_chk_unmarked++;
             if (told++ < 60) fprintf(stderr, "[rb] marks check: page %#llx written without a mark%s\n", p, sm_gpu && sm_bit(sm_gpu, a) ? " (the GPU's memory)" : "");
         }
@@ -2619,12 +2626,15 @@ static void mk_say(void) {   /* (since the fight's start; every 500 saves, 100 w
     if (rt_fiber_no_stack) fprintf(stderr, "[rb] store marks: %ld fibers' stacks not found: their pages go by the marks, which stores to a stack do not set\n", rt_fiber_no_stack);
     if (mk_chk_saves) fprintf(stderr, "[rb] marks check: %lld saves, %lld written pages seen by the write watch (%lld of them fiber stacks), %lld without a mark; %lld pages not the shadow's\n",
                               mk_chk_saves, mk_chk_written, mk_chk_stack, mk_chk_unmarked, mk_chk_bad);
+#ifdef __linux__
+    if (mk_chk_told) fprintf(stderr, "[rb] marks check: %lld of those pages had no mark and no write either: counted as written when a frame drawn apart ended\n", mk_chk_told);
+#endif
     lk_say();
     wk_say();
 }
 static void mk_report(void) {
     mk_say();
-    mk_saves = mk_pages = mk_blocks = mk_changed = mk_chk_saves = mk_chk_written = mk_chk_stack = mk_chk_unmarked = mk_chk_bad = 0;
+    mk_saves = mk_pages = mk_blocks = mk_changed = mk_chk_saves = mk_chk_written = mk_chk_stack = mk_chk_unmarked = mk_chk_bad = mk_chk_told = 0;
     mk_seen = 0;
 }
 #endif
