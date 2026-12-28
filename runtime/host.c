@@ -1379,8 +1379,16 @@ static LONG WINAPI marks_fault(EXCEPTION_POINTERS *e) {
     if (at - RT_MARK_TABLE >= RT_MARK_TABLE_BYTES || !marks_there) return EXCEPTION_CONTINUE_SEARCH;
     return VirtualAlloc((void *)(uintptr_t)(at & ~0xFFFFull), 0x10000, MEM_COMMIT, PAGE_READWRITE) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 }
+static int marks_second;   /* (this start is the second one: marks_again) */
 static void marks_reserve(void) {
-    marks_there = VirtualAlloc((void *)(uintptr_t)RT_MARK_TABLE, RT_MARK_TABLE_BYTES, MEM_RESERVE, PAGE_READWRITE) == (void *)(uintptr_t)RT_MARK_TABLE;
+    void *at = (void *)(uintptr_t)RT_MARK_TABLE;
+    char v[8];
+    MEMORY_BASIC_INFORMATION m;
+    marks_second = GetEnvironmentVariableA("SSBU_MARKS_SECOND", v, sizeof v) > 0;
+    if (marks_second) SetEnvironmentVariableA("SSBU_MARKS_SECOND", NULL);   /* (this start's only, not of what it starts) */
+    if (marks_second && VirtualQuery(at, &m, sizeof m) && m.State == MEM_RESERVE && m.Type == MEM_PRIVATE && m.AllocationBase == at &&
+        m.RegionSize == RT_MARK_TABLE_BYTES) marks_there = 1;   /* (kept free by the first start) */
+    else marks_there = VirtualAlloc(at, RT_MARK_TABLE_BYTES, MEM_RESERVE, PAGE_READWRITE) == at;
     if (marks_there) AddVectoredExceptionHandler(1, marks_fault);
 }
 static void marks_taken(char *out, size_t n) {   /* (why not: what lies there now, for the log) */
@@ -1397,6 +1405,52 @@ static void marks_taken(char *out, size_t n) {   /* (why not: what lies there no
         a = (u64)(uintptr_t)m.BaseAddress + m.RegionSize;
     }
     snprintf(out, n, "its stores set marks, and the system gave no memory for them (%llu MB of addresses)", (unsigned long long)RT_MARK_TABLE_BYTES >> 20);
+}
+/* The marks' place is taken: the program starts itself once more, the place reserved in the new process before anything is loaded there.
+ * Once only: the new one is told (SSBU_MARKS_SECOND) and never does it again; when it has no place either, the message of the caller.
+ * It says and does what settings_restart does (hle_settings.c), and the launcher follows it the same way: the two lines, this process's exit code 0,
+ * the new one waiting for this one's end. `check` (--game-library): waits for it, and gives its exit code. SSBU_MARKS_AGAIN=0: off.
+ * Returns only when there is no second start. */
+static void marks_again(int check, const char *why) {
+    const char *e = getenv("SSBU_MARKS_AGAIN");
+    if (marks_second || (e && *e == '0')) return;
+    wchar_t exe[MAX_PATH], *cmd = _wcsdup(GetCommandLineW());
+    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (!cmd || !n || n >= MAX_PATH) { free(cmd); return; }
+    STARTUPINFOW si = {sizeof si};
+    PROCESS_INFORMATION pi;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    HANDLE std[3] = {si.hStdInput = GetStdHandle(STD_INPUT_HANDLE), si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE), si.hStdError = GetStdHandle(STD_ERROR_HANDLE)};
+    for (int i = 0; i < 3; i++)
+        if (std[i] && std[i] != INVALID_HANDLE_VALUE) SetHandleInformation(std[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    char me[16];
+    snprintf(me, sizeof me, "%lu", GetCurrentProcessId());
+    SetEnvironmentVariableA("SSBU_MARKS_SECOND", "1");
+    if (!check) SetEnvironmentVariableA("SSBU_RESTART_FROM", me);
+    BOOL made = CreateProcessW(exe, cmd, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &si, &pi);
+    DWORD err = made ? 0 : GetLastError();
+    SetEnvironmentVariableA("SSBU_MARKS_SECOND", NULL);
+    if (!check) SetEnvironmentVariableA("SSBU_RESTART_FROM", NULL);
+    free(cmd);
+    if (made && !VirtualAllocEx(pi.hProcess, (void *)(uintptr_t)RT_MARK_TABLE, RT_MARK_TABLE_BYTES, MEM_RESERVE, PAGE_READWRITE)) {
+        err = GetLastError();
+        TerminateProcess(pi.hProcess, 4);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        made = FALSE;
+    }
+    if (!made) { fprintf(stderr, "[boot] the marks' place in memory is taken, and no second start (error %lu)\n", err); return; }
+    fprintf(stderr, "[boot] a second start, with the marks' place kept free: %s\n", why);
+    DWORD code = 0;
+    if (!check) {
+        fprintf(stderr, "[settings] starting the game again\n[settings] started again as process %lu\n", pi.dwProcessId);
+        AllowSetForegroundWindow(pi.dwProcessId);   /* (the launcher gave it to this process) */
+    }
+    fflush(stderr);
+    fflush(stdout);
+    ResumeThread(pi.hThread);
+    if (check) { WaitForSingleObject(pi.hProcess, INFINITE); GetExitCodeProcess(pi.hProcess, &code); }
+    ExitProcess(code);
 }
 #endif
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
@@ -2738,6 +2792,9 @@ static int game_open(int quiet) {
 #ifdef SSBU_STORE_MARKS
     if (marked && *marked && !marks_there) {
         marks_taken(detail, sizeof detail);
+#ifdef _WIN32
+        marks_again(quiet, detail);
+#endif
         return game_refused(quiet, path, detail);
     }
     rt_marks_on = marked && *marked;
@@ -2934,6 +2991,9 @@ int main(int argc, char **argv) {
     if (!marks_there) {   /* (the game is in this program, its stores set marks) */
         char why[512];
         marks_taken(why, sizeof why);
+#ifdef _WIN32
+        marks_again(0, why);
+#endif
         fprintf(stderr, "[boot] the game cannot start: %s\n", why);
         return 4;
     }
