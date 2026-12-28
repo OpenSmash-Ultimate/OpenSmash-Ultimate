@@ -164,7 +164,7 @@ int main(void) {
         try:
             c, exe = os.path.join(d, "t.c"), os.path.join(d, "t.exe")
             Path(c).write_text(src)
-            r = subprocess.run([self.cc.CLANG, "/O2", *self.cc.GAME_CFLAGS, c, "/Fe" + exe, "/Fo" + os.path.join(d, "t.obj")],
+            r = subprocess.run([self.cc.CLANG, "/O2", *(f for f in self.cc.GAME_CFLAGS if f not in self.cc.STORE_MARKS), c, "/Fe" + exe, "/Fo" + os.path.join(d, "t.obj")],
                                capture_output=True, text=True, cwd=d)
             if r.returncode:
                 self.skipTest("could not link a test program: " + (r.stdout + r.stderr)[-300:])
