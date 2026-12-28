@@ -20,6 +20,9 @@
  * SSBU_RB_WALK_EARLY: the units are shown to the copy threads while the list is still being made (a load's records' first, whole: a unit
  * must have all of its entries when it is taken). SSBU_RB_WALK_EARLY=0: all at once at the end.
  *
+ * SSBU_RB_LOAD_HOST (hle_rb_state.c host_load): one more unit, the first, is what a load puts back besides guest memory and the threads'
+ * stacks: the kernel's state, the host's fibers and so on, none of which reads or writes guest memory.
+ *
  * SSBU_RB_MARK_WALK=0: as before (the records too). SSBU_RB_LOAD_PUTS=0: only the records as before. */
 #pragma once
 #define WK_NONE 0xFFFFFFFFu
@@ -97,8 +100,9 @@ static void wk_begin(int to_shadow) {
     wk_n = wk_nputs = 0; wk_nspill = wk_ngpu = 0; wk_save = to_shadow;
     memset((void *)wk_sum, 0, sizeof wk_sum);
     if (wk_puts_on() && !to_shadow && ld_marks) { once_seen = 0; wk_puts_list(ld_marks); }
-    wk_room(nchunks * (CH_PAGES / 64));   /* (from here on the lists stay where they are: units may be taken) */
+    wk_room(nchunks * (CH_PAGES / 64) + 1);   /* (from here on the lists stay where they are: units may be taken) */
     u32 shown = 0;
+    if (!to_shadow && ld_host == 1) { ld_host = 2; wk[wk_n++] = (WkUnit){NULL, 0, WK_NONE, WK_NONE}; }
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
         if (c->kind != K_ALIAS) continue;
@@ -140,6 +144,7 @@ static void wk_put(Chunk *c, const WkPut *e, WkSum *s) {
 }
 static void wk_unit(const WkUnit *q, WkSum *s) {
     Chunk *c = q->c;
+    if (!c) { host_load(ld_host_of); return; }
     u32 w = q->w, last = 0, nch = 0;
     u64 b = sm_ap(c->base), was = ~0ull;
     struct { u32 k, d, part; u8 *to; } ch[64];
@@ -229,7 +234,7 @@ static u64 wk_end(void) {
         u8 *cur = G2V(ALIAS_BASE + (a << 12));
         djob_add(cur, shadow_page(chunk_of(cur, 0), cur), &sm_same[a]); djobs[ndjobs - 1].mk = wk_gpu[i].look;
     }
-    for (u32 i = 0; i < wk_n; i++) wk_at[(sm_ap(wk[i].c->base) >> 6) + wk[i].w] = 0;
+    for (u32 i = 0; i < wk_n; i++) if (wk[i].c) wk_at[(sm_ap(wk[i].c->base) >> 6) + wk[i].w] = 0;
     wk_pub = 0; wk_next = 0;
     wk_walks[!to_shadow]++; wk_units += wk_n;
     mstat.steady += (u64)wk_sum[WK_OPEN]; uskip_pages += wk_sum[WK_SKIP];

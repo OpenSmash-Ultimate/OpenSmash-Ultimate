@@ -2716,6 +2716,14 @@ static void mem_changes_clear(void) {
 }
 
 static u64 undo_entries(int age);
+/* What a load puts back besides guest memory and the threads' stacks. With store marks a copy thread can do it beside the memory
+ * (SSBU_RB_LOAD_HOST; 0: after it, as before). The idea is AlephZeroChill's, from osu-dragoon (runtime/hle_rb_state.c HostLoad, GPL-3.0).
+ * Only when no page came or went since the state (what gives pages back asks the kernel's map of now) and when the GPU's queue is done:
+ * its thread signals the kernel's events, and what it signals for the frame before must not reach the state put back. */
+typedef struct HostLoad { const struct Slot *s; const u64 *live; u32 nlive, skipped; double t[3]; } HostLoad;   /* t: the kernel, files and map, fibers (ms) */
+static void host_load(HostLoad *h);
+static HostLoad *ld_host_of;
+static int ld_host;   /* (this load's) 1: a copy thread may do it; 2: one does */
 #ifdef SSBU_STORE_MARKS
 #include "hle_rb_walk.h"
 #endif
@@ -3703,6 +3711,11 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
     put_flags(1);
     /* (merged: only with the pages the records open each opened alone, here - none by a copy thread's fault while the list is made) */
     ld_marks = beside && merge_now && once_now && sm_on && sm_near && undo_content_only(age) ? age : 0;
+#ifdef SSBU_STORE_MARKS
+    static int host_on = -1;
+    if (host_on < 0) { const char *e = getenv("SSBU_RB_LOAD_HOST"); host_on = !(e && *e == '0'); }
+    ld_host = host_on && beside && !ld_defer && (!age || ld_marks);
+#endif
     if (load_uskip < 0) { const char *e = getenv("SSBU_RB_LOAD_UNDO_SKIP"); load_uskip = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     if (load_uskip > 0 && age > 0 && sm_on && sm_cmp > 0 && !sm_uskip) sm_uskip = VirtualAlloc(NULL, SM_PAGES / 8, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     uskip_now = load_uskip > 0 && age > 0 && sm_on && sm_cmp > 0 && sm_uskip;
@@ -3794,7 +3807,7 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
         ld_undo_ms += now_ms() - tu;
     }
     mstat.ms = now_ms() - t0 - ld_gpu_wait_ms - ld_undo_ms;
-    if (check_after) {
+    if (check_after && ld_host != 2) {   /* (2: the kernel's map is the state's already; rb_load_age checks) */
         u64 first, lay, bad = shadow_mismatches(&first, &lay);
         fprintf(stderr, "[rb] check after the load%s: %llu pages differ from the shadow (first %#llx), %llu pages' presence differs\n",
                 beside ? " (beside the GPU's queue)" : "", bad, first, lay);
@@ -4513,6 +4526,30 @@ static const char *check(Cpu *c, u64 frame, u32 n, const Slot *s) {
 /* (M7) loads refused because a thread was on another fiber, and how many a retry saved; hle_rb_core.c reports them */
 long long rb_fiber_refused, rb_fiber_retried_ok;
 
+static void host_load(HostLoad *h) {   /* (this order: the signals of what comes after the kernel wait for the load's end, kernel_rb_load) */
+    const Slot *s = h->s;
+    step("kernel");
+    double t0 = now_ms();
+    kernel_rb_load(s->kernel);
+    double t1 = now_ms();
+    nv_rb_closed_load(s->nv_files);
+    rb_movie_load(&s->movie);
+    fs_rb_load(s->fs, s->fs_mark);   /* (the RomFS handles as at the save: SSBU_RB_FS_ROM) */
+    kmap_refresh();
+    double t2 = now_ms();
+    step("fibers");
+    fiber_rb_load(s->fibers, h->live, h->nlive, &h->skipped);
+    h->t[0] = t1 - t0; h->t[1] = t2 - t1; h->t[2] = now_ms() - t2;
+    step("setjmp records");
+    setjmp_rb_load(s->setjmps);
+    step("display buffer queue");
+    vi_rb_load(s->vi);
+    audio_rb_load(s->audio);
+    net_rb_load(s->net);
+    ipc_rb_load(s->ipc);
+    rb_map_load(s->map);
+}
+
 /* Back to the state saved `age` saves ago (0: the newest). Returns only if refused; otherwise the
  * game goes on from that save's rb_save call. */
 void rb_load_age(Cpu *c, u64 frame, int age) {
@@ -4581,8 +4618,9 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     for (LONG i = 0, nr = rec_count(); i < nr; i++)
         if (!rec_gone[i] && parked(recs[i]) && recs[i]->kthread != c->thread && !(recs[i]->ld && recs[i]->ld->in_save)) recs[i]->abort = 1;
     park_reset(load_ev);
-    static u64 live[KERNEL_THREADS + 1]; u32 skipped;
-    u32 nlive = live_stacks(c->thread, live);
+    static u64 live[KERNEL_THREADS + 1];
+    HostLoad host = {.s = s, .live = live, .nlive = live_stacks(c->thread, live)};
+    ld_host_of = &host; ld_host = 0;
     double lt_scratch = now_ms();
     /* (the GPU's queue may read memory a load writes, and write memory it restores: drained first. With the GPU's
      * memory left out of the states, SSBU_RB_SKIP_GPU, a load writes none of what the GPU reads or writes: the
@@ -4620,31 +4658,14 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
     for (int a = 0; a < age; a++) slot_free(slot_at(a));   /* (the newer states) */
     ring_head = (int)(s - ring); ring_count -= age;
     undo_empty(&s->undo);
-    step("kernel");
     double lt_k0 = now_ms();
-    kernel_rb_load(s->kernel);
-    double lt_k1 = now_ms();
-    nv_rb_closed_load(s->nv_files);
-    rb_movie_load(&s->movie);
-    fs_rb_load(s->fs, s->fs_mark);   /* (the RomFS handles as at the save: SSBU_RB_FS_ROM) */
-    kmap_refresh();
-    double lt_fs = now_ms();
+    if (ld_host != 2) host_load(&host);
+    else host.t[0] = host.t[1] = host.t[2] = 0;   /* (beside the memory: in its time) */
     if (check_after) {   /* (memory and the shadow, after the undo records: contents and presence; after the kernel's map is that state's: the check in
                             * memory_load is before that, and calls pages it committed again present in one of them only) */
         u64 first, lay, bad = shadow_mismatches(&first, &lay);
         fprintf(stderr, "[rb] check after the undo records: %llu pages differ from the shadow (first %#llx), %llu pages' presence differs\n", bad, first, lay);
     }
-    step("fibers");
-    fiber_rb_load(s->fibers, live, nlive, &skipped);
-    double lt_fb = now_ms();
-    step("setjmp records");
-    setjmp_rb_load(s->setjmps);
-    step("display buffer queue");
-    vi_rb_load(s->vi);
-    audio_rb_load(s->audio);
-    net_rb_load(s->net);
-    ipc_rb_load(s->ipc);
-    rb_map_load(s->map);
     step("threads' stacks, then this thread's");
     double lt_host = now_ms();
     rb_load_parts[0] += lt_hold - load_t0; rb_load_parts[1] += lt_scratch - lt_hold; rb_load_parts[2] += lt_drain - lt_scratch;
@@ -4655,8 +4676,8 @@ void rb_load_age(Cpu *c, u64 frame, int age) {
         pl_t[PL_HOLD] = lt_hold - load_t0; pl_t[PL_CHECK] = lt_check - lt_hold; pl_t[PL_SCRATCH] = lt_scratch - lt_check; pl_t[PL_DRAIN] = lt_drain - lt_scratch;
         double in = 0; for (int i = PL_PRE; i < PL_MEMREST; i++) in += pl_t[i];
         pl_t[PL_MEMREST] = lt_mem - lt_drain - in;
-        pl_t[PL_UNDO] = lt_f0 - lt_mem; pl_t[PL_FREE] = lt_k0 - lt_f0; pl_t[PL_KERNEL] = lt_k1 - lt_k0; pl_t[PL_FS] = lt_fs - lt_k1;
-        pl_t[PL_FIBERS] = lt_fb - lt_fs; pl_t[PL_HOSTO] = load_last[4] - lt_fb;
+        pl_t[PL_UNDO] = lt_f0 - lt_mem; pl_t[PL_FREE] = lt_k0 - lt_f0; pl_t[PL_KERNEL] = host.t[0]; pl_t[PL_FS] = host.t[1];
+        pl_t[PL_FIBERS] = host.t[2]; pl_t[PL_HOSTO] = load_last[4] - lt_k0 - host.t[0] - host.t[1] - host.t[2];
         pld.cnt[PC_HOT] += prof_untouched ? 0 : mstat.steady; pld.cnt[PC_COPIED] += prof_untouched ? 0 : mstat.pages; pld.cnt[PC_UNDO] += mstat.undo_pages;
         pld.untouched += prof_untouched;
         pld.cnt[PC_UOPEN] += (u64)(undo_opened - prof_uopen); prof_uopen = undo_opened;
