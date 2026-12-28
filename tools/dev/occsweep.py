@@ -46,6 +46,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 HERE = os.path.dirname(os.path.abspath(__file__))
 XFER = ("SSBU_REGCACHE", "SSBU_DYNAMIC_JUMPS", "SSBU_FLAGS_XFER")
 import cc
+import marks
 import occ
 import occ_opt
 from occtest import as_built
@@ -602,8 +603,14 @@ def main():
     if SYSV:
         abi_header(os.path.join(os.path.abspath(work), "abi"))
     for flags in (cc.CFLAGS, cc.GAME_CFLAGS):
-        flags[1:1] = ["/I", HERE, *(["/DOCC_SYSV"] if SYSV else [])]
+        flags[1:1] = ["/I", HERE, *(["/DOCC_SYSV"] if SYSV else []), *cc.STORE_MARKS]
     cc.compile_one(os.path.join(HERE, "occsweep.c"), lib["harness"])
+    with open(lib["harness"], "rb") as f:
+        judged = b"no mark for the write at" in f.read()
+    if judged != marks.on():   # (code with marks and nobody who looks at them would pass as good)
+        raise SystemExit("the code under test sets marks, and occsweep.c was compiled without its check of them" if marks.on() else
+                         "occsweep.c checks marks that the code under test does not set")
+    print("the marks of the stores: " + ("judged" if judged else "none set, none judged (SSBU_STORE_MARKS=0)"), flush=True)
     seen, unfinished, bad, holes, t0, sums = set(), [], 0, 0, time.time(), np.zeros(8, "i8")
     for p in paths:
         name, base = os.path.basename(p).removesuffix(".nro"), 0

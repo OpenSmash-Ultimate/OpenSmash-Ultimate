@@ -23,14 +23,23 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import lift  # noqa: E402
+import marks  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location('difftest', ROOT / 'tools' / 'dev' / 'difftest.py')
 difftest = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(difftest)
+
+
+def setUpModule():
+    """The programs built here have no table for the marks of the game's stores (tools/marks.py)."""
+    off = mock.patch.object(marks, 'on', lambda env=None: False)
+    off.start()
+    unittest.addModuleCleanup(off.stop)
 
 RET, CLREX = 0xD65F03C0, 0xD503305F
 
