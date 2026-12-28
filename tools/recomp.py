@@ -688,14 +688,16 @@ CODE_PATCHES = {
 # not needed here.
 GAME_FIXES = {
     "21450C647B8C5940ED5B68218EA128FD3C5D597D": {   # main, 13.0.5
-        # main+0x3af040 takes an object (a fighter, a weapon, an item) out of the battle objects' list and clears the
-        # entry's own links (previous +0x28, next +0x30). The job main+0x3ab590 walks that list every frame and holds
-        # the list's mutex only to read each next link, not while it is at an entry. As a match loads, a background
-        # thread (the loading job, main+0x135dd50) takes objects out while that job already runs: at an entry just
-        # taken out it read a null next link and locked a mutex in it (access violation reading 0x41). The entry now
-        # keeps its next link, which leads back into the list; inserting it again (main+0x3aeef0) sets both links.
-        0x3AF090: ([0xB4000109], "cbz x9, 0x3af0b0: an entry already out (no previous one) leaves the list as it is, as before"),
-        0x3AF0AC: ([0xF90016BF], "str xzr, [x21, #0x28]: only the previous link cleared"),
+        # The job main+0x3ab590 walks the list of battle objects (fighters, weapons, items) every frame. It holds the
+        # list's mutex only to read each next link, not while it is at an entry. As a match loads, a background thread
+        # (the loading job, main+0x135dd50) takes objects out of the list while that job already runs; taking one out
+        # (main+0x3af040) clears its links. Was the job at that entry, it read a null next link and locked a mutex in it
+        # (access violation reading 0x41). A null link now ends the walk for this frame, as the list's end does. The
+        # links themselves stay cleared: another walk (main+0x3accf0) knows a removed object by them.
+        0x3AB5E4: ([0xFA401A84], "ccmp x20, #0, #4, ne: the list's end, or no entry"),
+        0x3AB5E8: ([0x540001E0], "b.eq 0x3ab624: past the loop, as before"),
+        0x3AB5EC: ([0x91010280], "add x0, x20, #0x40: the entry's mutex, without x21, to make room"),
+        0x3AB5F8: ([0x91010280], "add x0, x20, #0x40: the same for the unlock"),
     },
 }
 
