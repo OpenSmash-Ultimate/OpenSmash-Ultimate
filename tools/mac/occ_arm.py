@@ -18,6 +18,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path[:0] = [p for p in (HERE, TOOLS) if p not in sys.path]
+import marks  # noqa: E402
 from a64 import Unsupported  # noqa: E402
 
 SOURCES = ("occ_arm.c", "occ_macho.h", "occ_arm.py", "gen_mac.py")
@@ -218,7 +219,8 @@ class Module:
         s.img, s.img_len, s.base, s.entry = shared.img.at, shared.img.len, self.L.base, ctypes.addressof(shared.entry)
         s.nfn, s.npad, s.ntab, s.nbad = len(self.funcs), self.npad, self.ntab, getattr(self, "nbad", 0)
         s.path, s.prefix, s.xfer = os.fsencode(path), prefix, int(self.L.xfer)
-        _mk = os.environ.get("SSBU_STORE_MARKS", "1").strip() != "0"
+        _mk = marks.on()
+        # SSBU_MARK_STORE=strb is NOT safe with SSBU_RB_LOOK=1 (Arm ordering); default stlrb is required for LOOK=1.
         s.marks = 0 if not _mk else (1 if os.environ.get("SSBU_MARK_STORE", "").strip() == "strb" else 2)
         return s
 

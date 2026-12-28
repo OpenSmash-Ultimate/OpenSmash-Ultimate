@@ -47,7 +47,7 @@ typedef struct {
                                           * the general registers, the vector registers, the flags */
     u64 stops;                           /* OCC_TEST: each block counts down the word before the context, and at 0 stops (occ_stopped) */
     u64 xfer;                            /* a Skyline plugin: the flags pass through the context (flagsout, flagsin) */
-    u64 marks;                           /* SSBU_STORE_MARKS=1: 1=strb (LOOK=0), 2=stlrb (LOOK=1) */
+    u64 marks;                           /* SSBU_STORE_MARKS: 1=strb (NOT safe with SSBU_RB_LOOK=1), 2=stlrb (safe with LOOK=1, default) */
 } In;
 #ifdef OCC_TEST
 #define FAULT(n) (j->in->fault == (n))
@@ -552,8 +552,8 @@ static void plain(J *j, Ins *x) {                                               
     vdid(j, x->def);
 }
 /* Store marks (In.marks: SSBU_STORE_MARKS=1): table at RT_MEMBASE + (guest >> 8).
- * MB (x17) already holds RT_MEMBASE. In.marks == 1 emits strb (SSBU_RB_LOOK=0);
- * In.marks == 2 emits stlrb (release semantics for Arm ordering with SSBU_RB_LOOK=1).
+ * MB (x17) already holds RT_MEMBASE. In.marks == 1 emits strb (NOT safe with SSBU_RB_LOOK=1);
+ * In.marks == 2 emits stlrb (release semantics for Arm ordering with SSBU_RB_LOOK=1, default).
  * Never touches NZCV flags. The value written must be 1 (hle_rb_marks.h, hle_rb_look.h).
  * Idea, 256-byte block and 128-byte reach: AlephZeroChill (osu-dragoon, GPL-3.0; Dragoon, MIT). */
 static void emit_mark_from(J *j, int src, int dst, int t) {

@@ -54,6 +54,7 @@ import build_commit  # noqa: E402
 import game_dll  # noqa: E402
 import icon  # noqa: E402
 import localization  # noqa: E402
+import marks  # noqa: E402
 import disk_room  # noqa: E402
 import ladder  # noqa: E402
 import landing_tables  # noqa: E402
@@ -82,7 +83,7 @@ BUNDLE_ID = "io.github.sno2207.windowsmash"
 
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "macos", "include"), "-I", os.path.join(RUNTIME, "linux", "include"),
                     "-I", RUNTIME, "-I", GEN, "-F", SDL3_DIR, "-I", os.path.join(REPO, "third_party", "libvpx")]
-STORE_MARKS = os.environ.get("SSBU_STORE_MARKS", "1").strip() != "0"
+STORE_MARKS = marks.on()
 STORE_MARKS_FLAGS = ["-DSSBU_STORE_MARKS"] if STORE_MARKS else []
 CONST_KEPT = ["-Wno-everything", "-Werror=incompatible-pointer-types-discards-qualifiers"]
 RUNTIME_DEFINES = ["-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL3", *STORE_MARKS_FLAGS]
