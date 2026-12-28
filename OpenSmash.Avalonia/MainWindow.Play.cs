@@ -56,7 +56,7 @@ public sealed partial class MainWindow
             var pass = AccountPassForGame(p.Root);
             // (0.6.4: a plugin put in by hand needs no mod: Vanilla takes it off the game's list, the next start with mods puts it back - tools/skyline.py write_list)
             bool hasMods = Directory.Exists(p.PathIn("mods")) && File.Exists(p.PathIn("mods", "mods.json"));
-            if (!Surface.HdrLaunch && (hasMods || File.Exists(p.PathIn("dump", "skyline", Surface.LaunchMode == "vanilla" ? "plugins_all.txt" : "plugins_vanilla.txt")))) await ModCommand(Surface.LaunchMode == "vanilla" ? "vanilla" : "apply", refresh: false);
+            if (!Surface.HdrLaunch && (hasMods || File.Exists(p.PathIn("dump", "skyline", Surface.LaunchMode == "vanilla" ? "plugins_all.txt" : "plugins_vanilla.txt")))) await (Surface.LaunchMode == "vanilla" ? ModCommand("vanilla", refresh: false) : ModCommand("apply", ["--start"], refresh: false));   // (--start: at once where the last apply is still good for these mods)
             stop.Token.ThrowIfCancellationRequested();
             Directory.CreateDirectory(p.PathIn("build"));
             await Task.WhenAny(ticketThere ? _onlineFiles : Task.WhenAll(_onlineFiles, pass), Task.Delay(NetworkPatience, stop.Token));

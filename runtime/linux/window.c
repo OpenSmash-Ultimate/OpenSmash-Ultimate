@@ -269,6 +269,14 @@ void rt_window_loop(int every, void (*status)(void)) {
                     menu_key(e.button.button == SDL_BUTTON_LEFT ? MENU_MOUSE_LEFT : MENU_MOUSE_RIGHT);
                 }
                 break;
+            case SDL_MOUSEBUTTONUP:
+                if (menu_is_open() && e.button.button == SDL_BUTTON_LEFT) {
+                    int w, h;
+                    SDL_GetWindowSize(window, &w, &h);
+                    menu_mouse_move(e.button.x, e.button.y, w, h);
+                    menu_key(MENU_MOUSE_LEFT_UP);
+                }
+                break;
             case SDL_MOUSEWHEEL:
                 if (menu_is_open()) {
                     int y = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;

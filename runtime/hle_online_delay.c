@@ -17,6 +17,8 @@
 #include "config_folder.h"
 #include "settings.h"
 #include "net_backend.h"
+#include "display.h"
+#include "net.h"
 #include "net_results.h"   /* (the lobby's count of matches played) */
 
 #define DELAY_MAX 25
@@ -320,6 +322,7 @@ static int penalty_session_state(void) {   /* (the online session's state; 2 whi
     u64 g = ld64(PENALTY_MGR), x = g ? ld64(g + 8) : 0, ss = x ? ld64(x + 0x88) : 0;
     return ss ? (int)ld32(ss + 0x74) : -2;
 }
+int online_session_state(void) { return penalty_session_state(); }   /* (gpu_menu.c's Leave online play: what it left) */
 static u64 penalty_match_k6;   /* (the time of the kind 6 record this online session added: penalty_settle replaces only it) */
 void online_penalty_watch(const char *where) {
     int on = penalty_log_on();
@@ -499,6 +502,168 @@ static void penalty_eval_log(const char *where) {
             ld32(o + 0x38), ld32(o + 0x3c), ld8(o + 0xc));
 }
 
+/* ---- 1-on-1 only (display.ini online_1v1_only, the settings menu's Online > 1-on-1 only) ----
+ * Quickplay puts a player in matches of three and four, which rollback does not play, whatever was
+ * asked for (the lobby's server takes the nearest open gathering when none fits the rules).
+ *
+ * Left from the lobby (2026-12-28). Quickplay's rounds are a machine of the game's own, IngameCallSequenceScene: the state at
+ * +0x178, its stack at +0x128 (the top's place at +0x174), the frame at +0x17c, the child scenes at +0x188 (the last one's result
+ * at +0x40). Its state 3 (main+0x2310570) runs the practice room a player waits in, and goes by how that ended: 3, the players
+ * are found: state 4, the match; 4, the player went back: the machine ends with 2 (+0x190), and the sequence above it
+ * (main+0x236a578) leaves the gathering and opens the character select. So with more than one other player found the result is
+ * made the player's own going back, before anything of the match is set up. State 4 (main+0x23108b0) is looked at too, on its
+ * first frame: a round that comes to it without the practice room, after a match. The others see a player who left the room.
+ *
+ * And from the match, when neither saw it (only_two, below): such a match is cut short as it starts.
+ * The way the game has for it: main+0x16ce7c0 (step, 2), the match cut short, which the step calls itself when the stations'
+ * games disagree (+0x5f, main+0x16d6ae8). Then 30 frames on its session ends (main+0x16cced0: with +0x5f set the error -0x3de is
+ * queued, the game's own message), the scene ends and the game leaves the gathering. Asked at the step's match state (4) alone:
+ * before it the call sends the others the end. At 4 the step puts the end into what it sends each frame, so what goes to the
+ * others is stopped first (net_quiet_to): they find a player gone and play on. The game's message is answered as after Leave
+ * online play. A match still on 10 s later: the connection to the server ended too, as that does. */
+void leave_popup_arm(void);   /* (host.c) */
+void menu_toast(const char *text);
+#define ROUND_WAIT 0x7102310570ull    /* (the machine's state 3, the practice room) */
+#define ROUND_MATCH 0x71023108b0ull   /* (its state 4, the match) */
+#define ONLINE_KIND 0x71053050f0ull   /* (which online play: 0x07010101 Quickplay, ..102 two at one console, 0x07010200 an arena) */
+static GuestFn *round_wait, *round_match;
+/* The players of the room now: this game and the others whose own traffic came in the last 2 s. The game's session is asked as
+ * well: the stations connected (+0xa000), and those whose player it has (+0xa798 on, a place each 0x1350: main+0x230c3d8). */
+static int room_players(const char *where) {
+    u32 ips[8];
+    int n = net_recent_peers(ips, 8, 5000), heard = 0, joined = 0, known = 0;
+    for (int i = 0; i < n; i++) heard += net_heard_ago(ips[i]) <= 2000;
+    u64 g = ld64(PENALTY_MGR), x = g ? ld64(g + 8) : 0, ss = x ? ld64(x + 0x88) : 0;
+    if (ss) {
+        u32 on = ld32(ss + 0xa000) & 0xffff;
+        for (int i = 0; i < 16; i++) {
+            u64 p = ss + 0xa798 + 0x1350ull * (u64)i;
+            u8 id = ld8(p);
+            joined += on >> i & 1;
+            known += id < 16 && ld8(p + 2) && on >> id & 1;
+        }
+    }
+    int players = heard > 1 ? heard + 1 : joined > 2 && known > 2 && n > 1 ? known : 2;
+    fprintf(stderr, "[net] 1-on-1 only: %s: %d other games sent to, %d heard in the last 2 s; the game's session: %d stations, %d players: %s\n",
+            where, n, heard, joined, known, players > 2 ? "back to the character select" : "a 1-on-1, played");
+    return players;
+}
+static int only_two_asked(void) { return display_online_only_two() && ld32(ONLINE_KIND) == 0x07010101u; }
+/* ---- the preferred rules in Quickplay (2026-12-28) ------------------------------------------------
+ * The game keeps them at main+0x5306970, ten bytes: +0 used at all, +1 the format (1 everyone, 2 teams, 3 1-on-1), +2 time, stock
+ * or stamina, +3..+5 their numbers, +6 the stages (1 all, 2 hazards off, 3 Battlefield form, 4 Omega, 5 Small Battlefield), +8 the
+ * items and the Final Smash Meter. Read out of the save as Quickplay opens (main+0x236b384), changed by its own screen
+ * (main+0x1c9c2d8), written back as it closes (main+0x2371c60). What goes by them: the room this game opens (main+0x168ae00: with
+ * 1-on-1 for 2 players, else 4), the search's rules (main+0x16963d0) and the match's when this game's are taken (main+0x1791c60).
+ * The search itself asks for no size of room, so an open room of 4 may still be joined: 1-on-1 only leaves it, as above.
+ * Here, at each picture while Quickplay is on: the format is 1-on-1 with Online > 1-on-1 only, and the stages are "hazards off"
+ * with a list of stages for Quickplay (hle_online_stages.c), which the other forms would go past. The rest is the player's. */
+#define RULES 0x7105306970ull
+int online_stages_listed(void);   /* (hle_online_stages.c) */
+int quickplay_now(void) { u32 k = ld32(ONLINE_KIND); return k == 0x07010100u || k == 0x07010101u || k == 0x07010600u; }
+void quickplay_rules(void) {   /* (host.c, each picture's end) */
+    static int in;
+    static u8 saved[10];   /* (as they came out of the save) */
+    if (!quickplay_now()) { in = 0; return; }
+    int two = display_online_only_two(), list = online_stages_listed();
+    u8 now[10], to[10];
+    for (int i = 0; i < 10; i++) to[i] = now[i] = ld8(RULES + (u64)i);
+    if (!in) memcpy(saved, now, sizeof saved);
+    if (two) {
+        if (!to[1]) { static const u8 NEW[10] = {1, 3, 1, 2, 2, 2, 1, 0, 0x1e, 0x02}; memcpy(to, NEW, sizeof to); }   /* (never set: the game's own first ones, main+0x1ca3cd4) */
+        to[0] = 1; to[1] = 3;
+    }
+    if (list && to[0]) to[6] = 2;
+    if (memcmp(to, now, sizeof to)) {
+        for (int i = 0; i < 10; i++) if (to[i] != now[i]) st8(RULES + (u64)i, to[i]);
+        static long said;
+        if (said++ < 40) fprintf(stderr, "[net] Quickplay's preferred rules: used %d, format %d, stages %d -> %d, %d, %d%s\n", now[0], now[1], now[6], to[0], to[1], to[6],
+                                 list ? " (a list of stages is on)" : "");
+        if (in && memcmp(now, saved, sizeof now))   /* (changed on the game's screen, not read again out of the save) */
+            menu_toast(two && (now[0] != 1 || now[1] != 3) ? "Quickplay stays 1-on-1 (Esc > Online > 1-on-1 only)" : "Quickplay stays on your list of stages (Esc > Online > Quickplay stages)");
+    }
+    in = 1;
+}
+static void only_two_said(int players) {
+    char t[96];
+    snprintf(t, sizeof t, "%d players in this room: back to the character select", players);
+    menu_toast(t);
+}
+static void round_wait_hook(Cpu *c) {
+    u64 at = c->x[0], scenes = at ? ld64(at + 0x188) : 0;
+    if (scenes && ld32(at + 0x17c) && ld32(scenes + 0x40) == 3 && only_two_asked()) {
+        u64 a = ld64(scenes + 0x28), b = ld64(scenes + 0x20);   /* (the practice room is over: as the state itself asks) */
+        if (a && b && !ld64(a + 0x60) && ld64(a + 0x30) == ld64(a + 0x38) && !ld64(b + 0x10)) {
+            int players = room_players("the players are found");
+            if (players > 2) { st32(scenes + 0x40, 4); only_two_said(players); }
+        }
+    }
+    round_wait(c);
+}
+static void round_match_hook(Cpu *c) {
+    u64 at = c->x[0];
+    u32 top = at ? ld32(at + 0x174) : 99;
+    if (top < 19 && !ld32(at + 0x17c) && ld32(at + 0x178) == 4 && ld32(at + 0x128 + 4ull * top) == 4 && only_two_asked()) {
+        int players = room_players("a match is about to be set up");
+        if (players > 2) {   /* (as state 3 does for a player who goes back) */
+            if (ld8(at + 0x198)) { st8(at + 0x199, 1); st32(at + 0x128 + 4ull * top, 8); }
+            else { st32(at + 0x190, 2); st32(at + 0x128 + 4ull * top, 1); }
+            only_two_said(players);
+            return;
+        }
+    }
+    round_match(c);
+}
+void only_two_install(void) {   /* (host.c, before the game starts) */
+    u64 a = rt_hook_function(ROUND_WAIT, rt_native(round_wait_hook, "Quickplay's room (1-on-1 only)"));
+    if (a) round_wait = rt_lookup(a);
+    u64 b = rt_hook_function(ROUND_MATCH, rt_native(round_match_hook, "Quickplay's match (1-on-1 only)"));
+    if (b) round_match = rt_lookup(b);
+    fprintf(stderr, "[net] 1-on-1 only: %s (Online > 1-on-1 only); the room %s, the match %s\n", display_online_only_two() ? "on" : "off",
+            a ? "watched" : "NOT watched", b ? "watched" : "NOT watched");
+}
+static void only_two(Cpu *c, u64 self) {
+    int online_quickplay_people(void);   /* (hle_rb_core.c) */
+    int rb_online_match_now(void), online_drop_server(void);
+    static u64 left_self, left_at;
+    static int looked, late;
+    u8 state = ld8(self + 0x62);
+    if (state != 4) looked = 0;
+    if (left_at && (self != left_self || state >= 6 || state < 4)) {
+        fprintf(stderr, "[net] 1-on-1 only: the match is left (state %u, %.1f s after)\n", state, (double)(rt_now_ns() - left_at) / 1e9);
+        left_at = 0;
+    }
+    if (left_at && !late && rt_now_ns() - left_at > 10000000000ull) {
+        late = 1;
+        fprintf(stderr, "[net] 1-on-1 only: the match is still on (state %u, end %u/%u): the connection to the server ended too\n", state, ld8(self + 0x63), ld16(self + 0x64));
+        online_drop_server();
+        leave_popup_arm();
+    }
+    if (state != 4 || looked) return;
+    looked = 1;   /* (once a match, as it starts: turned on during one, it counts from the next) */
+    if (!display_online_only_two()) return;
+    u32 ips[8];
+    int people = online_quickplay_people(), others = net_recent_peers(ips, 8, 30000);
+    if (people <= 2 || others < 2 || rb_online_match_now() > 0 || ld8(self + 0x63)) {
+        if (people || others > 1) fprintf(stderr, "[net] 1-on-1 only: not left: melee mode %u, %d people by the game's table, %d other games\n",
+                                          ld8(0x71052C51B0ull), people, others);
+        return;
+    }
+    net_quiet_to(ips, others, 20000);
+    st8(self + 0x5F, 1);
+    static Cpu keep;
+    keep = *c;
+    c->x[0] = self; c->x[1] = 2;
+    rt_call(c, SCENE_END);
+    *c = keep;
+    left_self = self; left_at = rt_now_ns(); late = 0;
+    leave_popup_arm();
+    char t[96];
+    snprintf(t, sizeof t, "%d players in this match: leaving it (1-on-1 only is on)", people);
+    menu_toast(t);
+    fprintf(stderr, "[net] 1-on-1 only: a Quickplay match of %d: left as it starts (end %u/%u in %u frames)\n", people, ld8(self + 0x63), ld16(self + 0x64), ld16(self + 0x66));
+}
+
 /* FUN 0x71016d7730: the per-frame step of the same object (a state machine at this+0x62, 0..5;
  * it calls 0x71016cc940 itself in one state) that reads the delay at this+0x41 to decide how far
  * the local inputs run ahead of the remote ones. With our servers the setter was never seen to
@@ -524,6 +689,7 @@ HLE_WRAP(71016d7730) {
     }
     online_pads_local(self, 0);
     online_penalty_watch("online step");
+    only_two(c, self);
     {   /* (#686: which netcode plays this match - gn_match_end, below) */
         int rb_online_match_now(void);
         if (state < 4) gn_rb_played = 0;
@@ -694,18 +860,33 @@ HLE_WRAP(71016d7730) {
          * "over" is asked in the results, above), and put back then. SSBU_RB_QUIET_CHECK=1: left on.) */
         int rb_online_match_now(void);
         static int keep = -1, marked;
-        static u64 marked_self;
+        static u64 marked_self, marked_heard, marked_ns;
         static u8 was;
         if (keep < 0) { const char *e = getenv("SSBU_RB_QUIET_CHECK"); keep = e && *e == '1'; }
         int now = rb_online_match_now() > 0;
         if (marked && (state > 4 || self != marked_self || (state < 4 && !now))) {   /* (kept through the results: "over" is asked there, below the fight) */
-            if (self == marked_self) st8(self + 0x3F, was);
+            /* (2026-12-11) Its clock renewed as it comes back. +0x98, when the other station was last heard (ns since boot,
+             * main+0x16cf7c4: now - +0x98 >= 31 s), was never renewed while the step was left out, so the check put back
+             * at the results found the whole fight's quiet and queued -989 at once (main+0x16cfc44: "A connection error
+             * has occurred.", 0.04 s after every rollback fight's end in the owner's logs; the popup never closed, and the
+             * other game, as it got the same, went silent). It is moved on by the time the check was off: the 31 s count
+             * from now, as if heard as the check came back. SSBU_RB_QUIET_RENEW=0: left as it was. */
+            static int renew = -1;
+            if (renew < 0) { const char *e = getenv("SSBU_RB_QUIET_RENEW"); renew = !(e && *e == '0'); }
+            if (self == marked_self) {
+                u64 heard = ld64(self + 0x98), moved = marked_heard + (rt_now_ns() - marked_ns);
+                if (renew && marked_heard && heard < moved) {
+                    st64(self + 0x98, moved);
+                    fprintf(stderr, "[net] online step: the quiet check's last heard renewed (%.1f s on, the time it was off)\n", (double)(moved - heard) / 1e9);
+                }
+                st8(self + 0x3F, was);
+            }
             marked = 0;
             fprintf(stderr, "[net] online step: the game's quiet check back (state %u)\n", state);
         }
         if (!keep && now && !ld8(self) && ld8(self + 0x63) == 0 && (state == 4 || (marked && state < 4))) {
             if (!marked) {
-                was = ld8(self + 0x3F); marked = 1; marked_self = self;
+                was = ld8(self + 0x3F); marked = 1; marked_self = self; marked_heard = ld64(self + 0x98); marked_ns = rt_now_ns();
                 fprintf(stderr, "[net] rollback's Online match: the game's 31 s quiet check off (armed %u, relay role %u)\n", ld8(self + 0x3E), ld8(self));
             }
             if (!ld8(self + 0x3F)) st8(self + 0x3F, 1);

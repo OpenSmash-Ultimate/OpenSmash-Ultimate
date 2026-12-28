@@ -27,15 +27,23 @@ int display_hide_cursor(void);
 void display_note_size(unsigned w, unsigned h);   /* the window's inside changed (pixels) */
 void display_note_refresh(int hz);                /* the window's monitor refreshes hz times a second */
 #endif
+int display_mouse_cursor(void);         /* display.ini mouse_cursor: the mouse moves player 1's hand on the character select */
+void display_set_mouse_cursor(int on);
+int display_mouse_lock(void);           /* display.ini mouse_lock: full screen, the pointer kept in the window while it has the focus */
+void display_set_mouse_lock(int on);
+int display_fullscreen_now(void);       /* the window is full screen now (borderless or exclusive) */
 /* The renderer, at a present: the window's client size, when it changed since the last call. */
 int display_take_size(unsigned *w, unsigned *h);
 /* The picture's shape, width over height, as drawn now: 16:9 unless display.ini's aspect (SSBU_ASPECT)
- * says otherwise, at most 32:9; 16:9 for online matches (gpu_display.c, display_aspect_take). */
+ * says otherwise, at most 32:9 (aspect = window: the window's own, wider too); 16:9 for online matches (gpu_display.c, display_aspect_take). */
 float display_aspect(void);
 /* 1: always 16:9 this session (macOS: Metal not ported yet). */
 int display_shape_locked(void);
 /* (the renderer, between two frames) 1 when a new shape is taken now (never in an online fight). */
 int display_aspect_take(void);
+/* aspect = window: the picture takes the window's own shape, wider than 32:9 too. */
+int display_shape_free(void);
+float display_scale_for(float scale);   /* (a very wide picture: no target past 16384 pixels) */
 /* The view (docs/ULTRAWIDE-CONTEXT.md): display.ini view, SSBU_VIEW over it. */
 enum { VIEW_WIDE, VIEW_ZOOMED, VIEW_HYBRID };
 int display_view(void);
@@ -99,14 +107,31 @@ void display_wait_tick(void);
 int display_frame_rate(void);
 void display_set_frame_rate(int fps);
 /* The game's refreshes in a 60 Hz frame now: frame_rate / 60, but 1 while a networked match is set up or under way, with
- * SSBU_SPEED and with run-ahead (each counts one main-loop pass a logic frame). display_tick_mult: the one the vsync
+ * SSBU_SPEED and with run-ahead (each counts one main-loop pass a logic frame). display_tick_hz: the rate the vsync
  * thread's last display_wait_tick paced (what the game is shown now). */
 int display_refresh_mult(void);
-int display_tick_mult(void);
+int display_tick_hz(void);
+int display_refresh_hz(void);   /* the refreshes a second themselves: 60 to 360, any whole number */
 /* motion = off | interpolate | extrapolate (display.ini, SSBU_MOTION; the settings menu changes it at once): with
  * frame_rate above 60, the pictures between two logic frames drawn with the motion blended (gpu_motion.c). 0, 1, 2. */
 int display_motion(void);
+int display_motion_fighters(void);   /* (display.ini's motion_fighters: the characters' bones blended too) */
+void display_set_motion_fighters(int on);   /* (the settings menu: at once) */
 void display_set_motion(int mode);
+int display_frame_preview(void);          /* (display.ini's frame_preview, SSBU_FRAME_PREVIEW over it; the menu's at once) */
+void display_set_frame_preview(int on);
+int display_motion_lead(void);             /* (display.ini's motion_lead: 0 off, 1 on, 2 more; the menu's at once) */
+void display_set_motion_lead(int v);
+int display_motion_replay(void);           /* (display.ini's motion_replay, SSBU_MOTION_REPLAY over it; the menu's at once) */
+void display_set_motion_replay(int on);
+int display_online_high_fps(void);        /* (display.ini's online_high_fps, SSBU_RB_HIGH_FPS over it; from the next match) */
+void display_set_online_high_fps(int on);
+int display_online_hold_rate(void);       /* (display.ini's online_hold_rate: High frame rate online never steps down; at once) */
+void display_set_online_hold_rate(int on);
+int display_online_omega_fd(void);        /* (display.ini's online_omega_fd: online, this game's random Omega stage is Final Destination; at once) */
+void display_set_online_omega_fd(int on);
+int display_online_only_two(void);        /* (display.ini's online_1v1_only: a Quickplay match of three or more is left as it starts; at once) */
+void display_set_online_only_two(int on);
 /* SSBU_SPEED (test runs): 1 = normal; else the vsync thread gives one refresh per frame shown,
  * n x 60 a second (display_speed_tick waits for the next one's time), 0 = uncapped. */
 double display_speed(void);

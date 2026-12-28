@@ -2045,6 +2045,7 @@ def link(dirs, exe, rt_dir=None, steps=None):
         objs.append(decode_obj)
     objs.append(nro_table[:-2] + ".obj")   # (last: a --game-dll build moves it into the library)
     game = library[2:]
+    whole = not GAME_DLL and not os.path.exists(game_lib)   # (the program there has all of the game in it: it starts without a library)
     if os.path.exists(game_lib) and not GAME_DLL:   # (a --game-dll build's: not wanted)
         os.remove(game_lib)
         library_stamp(game_lib, None)
@@ -2069,7 +2070,7 @@ def link(dirs, exe, rt_dir=None, steps=None):
         objs += game
         # a wrap no module has (a made-up game's modules, tools/mac/boottest): its original is a stub nothing calls
         # (one alias, straight to the stub: lld-link does not follow an alias to another alias)
-        cc.link(objs, exe, [f"/alternatename:f_{a:x}_orig=rt_wrap_missing" for a in sorted(hle_wraps())])
+        cc.link(objs, exe, [f"/alternatename:f_{a:x}_orig=rt_wrap_missing" for a in sorted(hle_wraps())], keep=whole)
         build_commit.record(exe)   # (the commit the program is built from, written into it: SSBU_BUILD_COMMIT_CHECK)
     beside()
     print(f"linked {len(objs)} objects into {exe} ({os.path.getsize(exe) / 1048576:,.0f} MB) in {time.time() - t0:,.0f}s")
@@ -2279,6 +2280,12 @@ def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out, clea
             sys.stdout.flush()
             print(e, file=sys.stderr, flush=True)
             raise SystemExit(cc.LINK_FAILED)
+        # (the settings menu's icons, made again where tools/menu_skin.py is newer: a step of tools/build_game.py too, which a
+        # build by this tool alone goes past - 2026-12-25, a new icon missing. In here: not part of the generator's fingerprint)
+        data = os.path.join(ROOT, "dump", "modules")
+        if ok and any(os.path.isfile(os.path.join(data, n)) for n in ("romfs_vanilla.cfg", "romfs.cfg")):
+            import menu_skin
+            menu_skin.ensure()   # (never a reason to fail: it says so itself)
         shown.end("link")
         return ok
     finally:

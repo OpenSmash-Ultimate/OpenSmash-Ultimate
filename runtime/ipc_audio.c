@@ -32,6 +32,7 @@
 
 #include "ipc.h"
 #include "audio.h"
+#include "ui_sound.h"
 #include "display.h"    /* (display_ini_path) */
 #include "settings.h"
 #include "gpu_menu.h"   /* (menu_toast_for) */
@@ -124,6 +125,7 @@ static void feed(u8 *out, u32 len) {
     }
     int any = release_due();
     LeaveCriticalSection(&audio.lock);
+    ui_sound_mix((short *)out, len / FRAME);   /* (hle_ui_sound.c: a menu's scroll bar held with the mouse) */
     if (any) SetEvent(played_event);
     if (dry && (dry <= 10 || dry % 100 == 0 || audio_log))
         fprintf(stderr, "[audio] the game's sound ran out at %.3f s (%llu times so far): waiting for %u ms of it\n",

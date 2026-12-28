@@ -175,6 +175,7 @@ int net_room_members(u32 *out, int max);
  * own addresses left out): in the game's Online mode, the players of its match (Pia talks to them
  * straight). Most recent first, those of the last `within_ms` only. */
 void net_note_peer(u32 ip);
+void net_quiet_to(const u32 *ips, int n, u32 ms);   /* (a match left: nothing of the game's own goes to these players for that long) */
 int net_recent_peers(u32 *out, int max, u32 within_ms);
 typedef struct NetRbCounts { long long out_data, out_lobby, in_direct, in_relayed, in_lobby; } NetRbCounts;
 void net_rb_counts(NetRbCounts *out);

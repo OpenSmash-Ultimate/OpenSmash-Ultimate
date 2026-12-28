@@ -141,6 +141,8 @@ static SeqStepsFn *steps_fn;
 static int steps_set;
 void input_seq_set_steps(SeqStepsFn *fn) { steps_fn = fn; steps_set++; }
 int rb_ra_predicting(void) { return 0; }   /* (hle_rb_core.c: run-ahead, off here) */
+void news_scene_name(char name[32]) { strcpy(name, "MeleeScene"); }   /* (gpu_news.c) */
+ULONGLONG GetTickCount64(void) { static unsigned long long ms = 1000; return ms += 16; }   /* (windows.h's own is a real clock) */
 int net_match_on(void) { return 0; }       /* (hle_rb_core.c: no networked match here) */
 int input_seq2_on(void) { return 0; }      /* (hle_hid.c: player 2's sequence, SSBU_SEQ2: off here) */
 int input_seq_on(void) { return 0; }       /* (hle_hid.c: SSBU_SEQ, off here) */

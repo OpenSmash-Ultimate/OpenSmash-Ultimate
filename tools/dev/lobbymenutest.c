@@ -49,6 +49,9 @@
 #ifdef __APPLE__   /* (macos/platform.c has a menu_blocks_input of its own: the Mac program has no menu yet) */
 #define menu_blocks_input lobbymenutest_menu_blocks_input
 #endif
+#ifndef MENU_PICTURE
+#define NEWS_TAB_SHOWN 700   /* (shorter than the game's: a test need not wait) */
+#endif
 #include "../../runtime/gpu_menu.c"
 
 #ifdef _WIN32
@@ -109,6 +112,10 @@ const char *display_ini_path(void) { return FILES[CONFIG_DISPLAY]; }
 void display_set_mode(int mode) { (void)mode; }
 void display_set_pacing(Pacing pacing) { (void)pacing; }
 void display_set_hide_cursor(int on) { (void)on; }
+int display_mouse_cursor(void) { return 1; }   /* (gpu_display.c: the Display page's Mouse rows) */
+void display_set_mouse_cursor(int on) { (void)on; }
+int display_mouse_lock(void) { return 1; }
+void display_set_mouse_lock(int on) { (void)on; }
 void display_set_latency(int frames) { (void)frames; }
 int display_runahead(void) { return 0; }                     /* (run-ahead: gpu_display.c, hle_rb_core.c) */
 int display_clipboard_copy(const char *text) { (void)text; return 0; }
@@ -118,6 +125,28 @@ int display_frame_rate(void) { return frame_rate_saved; }
 void display_set_frame_rate(int fps) { frame_rate_saved = fps; }
 int display_motion(void) { return motion_saved; }
 void display_set_motion(int mode) { motion_saved = mode; }
+static int motion_fighters_saved = 1, frame_preview_saved, online_high_fps_saved = 1;   /* (the Smoothness and Experimental pages' rows: gpu_display.c) */
+static int motion_lead_saved = 1;
+int display_motion_lead(void) { return motion_lead_saved; }
+void display_set_motion_lead(int v) { motion_lead_saved = v; }
+int display_motion_fighters(void) { return motion_fighters_saved; }
+void display_set_motion_fighters(int on) { motion_fighters_saved = on; }
+int display_frame_preview(void) { return frame_preview_saved; }
+void display_set_frame_preview(int on) { frame_preview_saved = on; }
+static int motion_replay_saved;
+int display_motion_replay(void) { return motion_replay_saved; }
+void display_set_motion_replay(int on) { motion_replay_saved = on; }
+int display_online_high_fps(void) { return online_high_fps_saved; }
+void display_set_online_high_fps(int on) { online_high_fps_saved = on; }
+static int online_only_two_saved;
+int display_online_only_two(void) { return online_only_two_saved; }
+void display_set_online_only_two(int on) { online_only_two_saved = on; }
+static int online_omega_fd_saved;
+int display_online_omega_fd(void) { return online_omega_fd_saved; }
+void display_set_online_omega_fd(int on) { online_omega_fd_saved = on; }
+static int online_hold_rate_saved;
+int display_online_hold_rate(void) { return online_hold_rate_saved; }
+void display_set_online_hold_rate(int on) { online_hold_rate_saved = on; }
 int kernel_rb_switch(void) { return 0; }
 int kernel_rb_auto_allowed(void) { return 1; }   /* (kernel.c: rollback netplay by the Online setting; the toggle row, as on Windows) */
 void display_set_render_scale(float scale) { (void)scale; }
@@ -135,10 +164,17 @@ int display_timer(void) { return TIMER_RIGHT; }
 void display_set_timer(int timer) { (void)timer; }
 int display_uw_online_saved(void) { return 0; }
 void display_set_uw_online(int on) { (void)on; }
+static int game_audio[4] = {1, 70, 70, 70};
+int game_audio_get(int what) { return game_audio[what]; }
+void game_audio_set(int what, int v) { game_audio[what] = v; }
+int game_audio_known(void) { return 1; }
+static int menu_bg = 100;
+int menu_bg_speed(void) { return menu_bg; }
+void menu_bg_speed_set(int p) { menu_bg = p < 5 ? 5 : p > 100 ? 100 : p; }
 int display_window_height_fits(int height) { (void)height; return 1; }
 void display_set_window_height(int height) { (void)height; }
 int gfx_renderer(void) { return RENDERER_D3D11; }
-int audio_master_volume(void) { return 100; }                 /* (ipc_audio.c: the master volume) */
+int audio_master_volume(void) { return 80; }                 /* (ipc_audio.c: the master volume) */
 void audio_set_master_volume(int percent) { (void)percent; }
 /* (hle_mod_switch.c: no mods here) */
 int mods_switch_list(ModSwitch *out, int max, int *code) { (void)out; (void)max; *code = -1; return 0; }
@@ -224,6 +260,7 @@ void ldn_list_end(u32 seq) { (void)seq; }
 /* The overlay: the text the menu draws, kept while "draw" asks for it. */
 static char drawn[64][700];
 static int ndrawn, drawing;
+#ifndef MENU_PICTURE   /* (tools/dev/menushot.sh: the real overlay, for a picture of the menu) */
 static FILE *shapes;
 void ovl_rect(float x, float y, float w, float h, unsigned color) { if (shapes) fprintf(shapes, "R %.1f %.1f %.1f %.1f %08x\n", x, y, w, h, color); }
 float ovl_text(float x, float y, float size, unsigned color, const char *s) {
@@ -236,6 +273,7 @@ float ovl_text(float x, float y, float size, unsigned color, const char *s) {
             s += n;
         }
     }
+    if (drawing && ndrawn && !strcmp(drawn[ndrawn - 1], s)) return y + size;   /* (a letter's black edge: the same words again) */
     if (drawing && ndrawn < (int)(sizeof drawn / sizeof *drawn)) snprintf(drawn[ndrawn++], sizeof drawn[0], "%s", s);
     return y + size;
 }
@@ -250,14 +288,39 @@ void ovl_image_tint(const unsigned char *rgba, unsigned w, unsigned h, unsigned 
     (void)rgba; (void)w; (void)h; (void)version; (void)sx; (void)sy; (void)sw; (void)sh; (void)x; (void)y; (void)dw; (void)dh;
     (void)color; (void)over;
 }
+void ovl_game_font(int on) { (void)on; }
+void ovl_letter_shadow(int on) { (void)on; }
+void ovl_fade(float x, float y, float w, float h, unsigned top, unsigned bottom) { (void)top; ovl_rect(x, y, w, h, bottom); }
+int ovl_shapes(int i, int *w, int *h) { (void)i; (void)w; (void)h; return 0; }
+void ovl_shape(int i, float x, float y, float w, float h, unsigned top, unsigned bottom, float solid) { (void)solid; (void)i; (void)x; (void)y; (void)w; (void)h; (void)top; (void)bottom; }
+int ovl_icon(int icon, float x, float y, float w, float h, unsigned color) { (void)icon; (void)x; (void)y; (void)w; (void)h; (void)color; return 0; }
+float ovl_text_w(float size, const char *s) { int ui_text_columns(const char *); return (float)ui_text_columns(s) * size / 2; }
+void ovl_quad_grad(const float p[8], unsigned c0, unsigned c1) { (void)p; (void)c0; (void)c1; }
+void ovl_round(float x, float y, float w, float h, float r, unsigned c0, unsigned c1) { (void)x; (void)y; (void)w; (void)h; (void)r; (void)c0; (void)c1; }
+void ovl_dot(float cx, float cy, float r, unsigned color) { (void)cx; (void)cy; (void)r; (void)color; }
+/* (the frame rate display's own settings and layout, not drawn) */
+#include <stddef.h>
+#define TEXT_W 12
+#define TEXT_H 24
+#define HISTORY 240
+static int lines_of(const char *s, int *widest) {
+    int n = 1, w = 0;
+    *widest = 0;
+    for (; *s; s++) { if (*s == '\n') { n++; w = 0; } else if (++w > *widest) *widest = w; }
+    return n;
+}
+#include "gpu_overlay_hud.h"
+#endif
 
-/* The game's news (gpu_news.c, not built here): no posts, no popup, never on the main menu. */
+/* The game's news (gpu_news.c, not built here): no popup; "news <on the main menu> <a post's id, or -> [read]" says the rest. */
+static News fake_news;
+static int fake_on_menu, fake_entries, fake_unread;
 void news_start(void) {}
 int news_take_start(void) { return -1; }
-const News *news_now(void) { return NULL; }
-int news_unread(void) { return 0; }
-int news_on_main_menu(void) { return 0; }
-int news_main_menu_entries(unsigned long long *since, int *back) { if (since) *since = 0; if (back) *back = 0; return 0; }
+const News *news_now(void) { return fake_news.n ? &fake_news : NULL; }
+int news_unread(void) { return fake_unread; }
+int news_on_main_menu(void) { return fake_on_menu; }
+int news_main_menu_entries(unsigned long long *since, int *back) { if (since) *since = GetTickCount64() - 60000; if (back) *back = 0; return fake_entries; }
 int news_first_unread(const News *n) { (void)n; return -1; }
 void news_ask_read(const char *id) { (void)id; }
 int news_open_url(const char *url) { (void)url; return 0; }
@@ -325,6 +388,56 @@ static void cmd_draw(void) {
         say("%s", t);
     }
 }
+
+#ifdef MENU_PICTURE   /* "shot <w> <h> <file.ppm>": the menu as the renderer would draw it, over a plain picture */
+int menu_visible(void);
+static void cmd_shot(int w, int h, const char *file) {
+    const OverlayVertex *v;
+    unsigned aw, ah, n = 0;
+    const unsigned char *cov = overlay_coverage(&aw, &ah);
+    for (int k = 0; k < 8; k++) { frame(); n = overlay_quads((unsigned)w, (unsigned)h, overlay_switch, "F2 details  Esc settings", &v); Sleep(40); }
+    float *px = malloc((size_t)w * h * 3 * sizeof *px);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        float *p = px + (y * w + x) * 3;
+        p[0] = 90 + 60.0f * x / w; p[1] = 130 + 50.0f * y / h; p[2] = 190 - 70.0f * y / h;
+    }
+    for (unsigned i = 0; i + 2 < n; i += 3) {
+        const OverlayVertex *a = v + i, *b = a + 1, *c = a + 2;
+        float d = (b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y);
+        if (d == 0) continue;
+        float x0 = fminf(a->x, fminf(b->x, c->x)), x1 = fmaxf(a->x, fmaxf(b->x, c->x)), y0 = fminf(a->y, fminf(b->y, c->y)), y1 = fmaxf(a->y, fmaxf(b->y, c->y));
+        for (int y = y0 < 0 ? 0 : (int)y0; y < h && y <= y1; y++) for (int x = x0 < 0 ? 0 : (int)x0; x < w && x <= x1; x++) {
+            float X = x + 0.5f, Y = y + 0.5f;
+            float q = ((X - a->x) * (c->y - a->y) - (c->x - a->x) * (Y - a->y)) / d, r = ((b->x - a->x) * (Y - a->y) - (X - a->x) * (b->y - a->y)) / d, o = 1 - q - r;
+            if (q < 0 || r < 0 || o < 0 || (q == 0 && i % 6 >= 3)) continue;
+            float u = o * a->u + q * b->u + r * c->u, level = floorf(u / 2);   /* (the programs' dots) */
+            if (level >= 0.5f) {
+                int gx = x / 2 & 7, gy = y / 2 & 7, rank = 0;
+                for (int k = 0; k < 3; k++) { int bx = gx >> k & 1, by = gy >> k & 1; rank |= ((bx ^ by) << 1 | by) << (4 - 2 * k); }
+                if ((rank + 0.5f) / 64 > level / 64) continue;
+            }
+            float U = (u - 2 * level) * aw - 0.5f, V = (o * a->v + q * b->v + r * c->v) * ah - 0.5f;
+            int iu = (int)floorf(U), iv = (int)floorf(V);
+            float fu = U - iu, fv = V - iv, s[2][2];
+            for (int j = 0; j < 2; j++) for (int k = 0; k < 2; k++) {
+                int cu = iu + k, cv = iv + j;
+                cu = cu < 0 ? 0 : cu >= (int)aw ? (int)aw - 1 : cu; cv = cv < 0 ? 0 : cv >= (int)ah ? (int)ah - 1 : cv;
+                s[j][k] = cov[cv * aw + cu];
+            }
+            float t = ((s[0][0] * (1 - fu) + s[0][1] * fu) * (1 - fv) + (s[1][0] * (1 - fu) + s[1][1] * fu) * fv) / 255, col[4];
+            for (int k = 0; k < 4; k++) col[k] = o * (a->color >> 8 * k & 255) + q * (b->color >> 8 * k & 255) + r * (c->color >> 8 * k & 255);
+            t *= col[3] / 255;
+            for (int k = 0; k < 3; k++) px[(y * w + x) * 3 + k] += (col[k] - px[(y * w + x) * 3 + k]) * t;
+        }
+    }
+    FILE *f = fopen(file, "wb");
+    fprintf(f, "P6 %d %d 255\n", w, h);
+    for (int i = 0; i < w * h * 3; i++) fputc((int)(px[i] + 0.5f), f);
+    fclose(f);
+    free(px);
+    say("shot %u quads", n / 6);
+}
+#endif
 
 static void cmd_toast(void) {
     char t[160];
@@ -469,12 +582,14 @@ int main(int argc, char **argv) {
             frame();
             say("wait %d %d", c, menu_blocks_input());
         }
+#ifndef MENU_PICTURE
         else if (!strcmp(what, "shapes") && sscanf(line, "shapes %399s", arg) == 1) {
             shapes = fopen(arg, "wb");
             if (shapes) { menu_draw(1920, 1080); fclose(shapes); }
             shapes = NULL;
             say("ok");
         }
+#endif
         else if (!strcmp(what, "fight")) { fight = atoi(line + 5); say("ok"); }
         else if (!strcmp(what, "refused")) say("refused %d", menu_lobby_refused());
         else if (!strcmp(what, "old")) say("old %d", menu_too_old());
@@ -489,7 +604,7 @@ int main(int argc, char **argv) {
             say("ok");
         }
         else if (!strcmp(what, "click") || !strcmp(what, "wheel")) {
-            int key = !strcmp(line, "click L") ? MENU_MOUSE_LEFT : !strcmp(line, "click R") ? MENU_MOUSE_RIGHT
+            int key = !strcmp(line, "click L") ? MENU_MOUSE_LEFT : !strcmp(line, "click U") ? MENU_MOUSE_LEFT_UP : !strcmp(line, "click R") ? MENU_MOUSE_RIGHT
                     : !strcmp(line, "wheel U") ? MENU_WHEEL_UP : !strcmp(line, "wheel D") ? MENU_WHEEL_DOWN : 0;
             if (!key) { say("error"); continue; }
             frame();
@@ -497,6 +612,30 @@ int main(int argc, char **argv) {
             menu_key(key);
             frame();
             say("ok");
+        }
+        else if (!strcmp(what, "news") && sscanf(line, "news %d %71s", &n, arg) == 2) {
+            fake_entries += n && !fake_on_menu;
+            fake_on_menu = n;
+            fake_news.n = strcmp(arg, "-") != 0;
+            snprintf(fake_news.post[0].id, sizeof fake_news.post[0].id, "%s", arg);
+            say("ok");
+        }
+        else if (!strcmp(what, "tab")) { menu_draw(1920, 1080); say("tab %d", news_tab_up()); }
+#ifndef MENU_PICTURE
+        else if (!strcmp(what, "under")) { char t[1500]; frame();
+            hud_lay(strcmp(line, "under room") ? "F2 details  Esc settings\nOnline: 9 players, 2 rooms - you are A, ping B, ping 40 ms\nRoom: Someone direct"
+                                               : "F2 details  Esc settings\nNetplay: room den, 2 players, A, B 10.13.4.5, ping 40 ms", 1920, 1080);
+            one_line(hud_under, t, sizeof t); say("%s", t); }
+#endif
+        else if (!strcmp(what, "hud")) {   /* the frame rate display: its place and its graph's, whole pixels */
+            HudBox w, g;
+            frame();
+#ifndef MENU_PICTURE
+            hud_lay("F2 details  Esc settings\nPing 40 ms", 1920, 1080);
+#endif
+            menu_draw(1920, 1080);
+            hud_boxes(&w, &g);
+            say("hud %.0f %.0f %.0f %.0f  %.0f %.0f %.0f %.0f", w.x, w.y, w.w, w.h, g.x, g.y, g.w, g.h);
         }
         else if (!strcmp(what, "net") && sscanf(line, "net %lf", &secs) == 1) {
             u64 end = GetTickCount64() + (u64)(secs * 1000);
@@ -506,6 +645,9 @@ int main(int argc, char **argv) {
             cal_phase = PAD_CAL_REACH; frame(); say("ok");
         } else if (!strcmp(what, "pad") && sscanf(line, "pad %399s %d", arg, &n) >= 1) cmd_pad(arg, n);
         else if (!strcmp(what, "osk")) cmd_osk(line);
+#ifdef MENU_PICTURE
+        else if (!strcmp(what, "shot") && sscanf(line, "shot %d %lf %399s", &n, &secs, arg) == 3) cmd_shot(n, (int)secs, arg);
+#endif
         else if (!strcmp(what, "oskstate")) {
             frame();
             say("oskstate %d %d %d|%s", editing == R_OSK, grid_r, grid_c, edit_buf);
@@ -551,3 +693,57 @@ int main(int argc, char **argv) {
 
 /* (debug_perf_session.c, not linked here: the session summary's clean end, kernel.c svcExitProcess, gpu_menu.c Quit, hle_settings.c restart) */
 void perf_session_clean_exit(void) {}
+int online_room_now(void) { return 0; }   /* (hle_rb_core.c: the Online page's Leave online play) */
+void pad_power_off(void) {}   /* (hle_pad.c: Quit's Switch 1 controllers asleep) */
+int online_drop_server(void) { return 0; }
+int online_session_state(void) { return 0; }
+void leave_popup_arm(void) {}
+
+int net_match_now(void) { return 0; }
+#ifndef MENU_PICTURE   /* (menushot.sh links the real ones, hle_select_screens.c, hle_tag_controls.c) */
+#include "tag_controls.h"
+int tagc_view(TagView *v) { v->open = 0; return 0; }
+int tagc_gears(TagGear *g, int max) { (void)g; (void)max; return 0; }
+void tagc_key(int k) { (void)k; }
+int tagc_point(float x, float y) { (void)x; (void)y; return -1; }
+int tagc_click(float x, float y) { (void)x; (void)y; return 0; }
+int tagc_open_noname(void) { return 0; }
+void tagc_close(void) {}
+int tagc_is_open(void) { return 0; }
+#include "select_screens.h"
+SelCfg sel_cfgs[2] = {{0, 0, 0, 138, 82, 5, 1, -1}, {0, 0, 0, 112, 86, 4, 1, -1}};
+int sel_scr;
+int sel_any_up(void) { return 0; }
+int sel_mode_now(void) { return SEL_GAME; }
+int sel_css_up(void) { return 0; }
+int sel_count(void) { return 0; }
+int sel_icon_box(int i, float box[4]) { (void)i; (void)box; return 0; }
+const char *sel_icon_name(int i) { (void)i; return ""; }
+int sel_icon_at(float x, float y) { (void)x; (void)y; return -1; }
+void sel_icon_size(int i, int *w, int *h) { (void)i; *w = sel_cfg.w; *h = sel_cfg.h; }
+void sel_icon_resize(int i, int w, int h) { if (i < 0) { sel_cfg.w = w; sel_cfg.h = h; } }
+void sel_icon_move(int i, int to) { (void)i; (void)to; }
+int sel_icon_place(int i) { (void)i; return 0; }
+void sel_edit_begin(void) {}
+void sel_edit_cancel(void) {}
+void sel_edit_save(void) {}
+void sel_edit_reset(void) {}
+int sel_edit_changed(void) { return 0; }
+int sel_online_mode(void) { return sel_cfgs[1].online; }
+int sel_online_keep(int m) { sel_cfgs[1].online = m; return 1; }
+void sel_online_next(int dir) { (void)dir; }
+int sel_online_stage(int i) { (void)i; return -1; }
+int sel_online_count(void) { return 0; }
+void sel_online_flip(int i) { (void)i; }
+int sel_prof_count(void) { return 0; }
+const char *sel_prof_name(int k) { (void)k; return ""; }
+int sel_prof_now(void) { return -1; }
+int sel_prof_kept(void) { return 0; }
+int sel_prof_new(void) { return 0; }
+int sel_prof_load(int k) { (void)k; return 0; }
+int sel_prof_rename(const char *n) { (void)n; return 0; }
+void sel_prof_delete(void) {}
+int sel_button_box(float box[4]) { (void)box; return 0; }
+int sel_button_hand(void) { return 0; }
+int sel_take_open(void) { return 0; }
+#endif

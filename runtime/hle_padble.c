@@ -1031,4 +1031,73 @@ void padble_vibrate(int port, const float motors[2][4]) {
     if (pads[port].used) s2_rumble_log_add(&pads[port].log, now, m);
     ReleaseSRWLockExclusive(&pads_lock);
 }
+
+/* ---- Switch 1 controllers' pairing (hle_padbt.c) ---------------------------------------------------------------
+ * (2026-12-13, the owner's log: bthprops' BluetoothAuthenticateDeviceEx asked about a Joy-Con (R) by numeric comparison
+ * with no input and no output - "just works" - and Windows refused the yes it was sent, 1167, then the pairing, 1244.)
+ * Windows' own Bluetooth settings pair through Windows.Devices.Enumeration's custom pairing, which this does:
+ * BluetoothDevice.FromBluetoothAddressAsync, its DeviceInformation's Pairing.Custom, a PairingRequested handler that
+ * accepts, and PairAsync(ConfirmOnly). The slots and IIDs are the Windows SDK's windows.devices.bluetooth.idl and
+ * windows.devices.enumeration.idl (10.0.16299). Returns the DevicePairingResultStatus (0 paired, 3 already paired), or
+ * -1 when a step before it failed (*step says which). */
+static const GUID IID_BtDeviceStatics = {0x0991df51, 0x57db, 0x4725, {0xbb, 0xd7, 0x84, 0xf6, 0x43, 0x27, 0xec, 0x2c}};
+static const GUID IID_BtDevice2 = {0x0133f954, 0xb156, 0x4dd0, {0xb1, 0xf5, 0xc1, 0x1b, 0xc3, 0x1a, 0x51, 0x63}};
+static const GUID IID_DevInfo2 = {0xf156a638, 0x7997, 0x48d9, {0xa1, 0x0c, 0x26, 0x9d, 0x46, 0x53, 0x3f, 0x48}};
+static const GUID IID_DevPairing2 = {0xf68612fd, 0x0aee, 0x4328, {0x85, 0xcc, 0x1c, 0x74, 0x2b, 0xb1, 0x79, 0x0d}};
+static const GUID IID_OnPairingRequested = {0xfa65231f, 0x4178, 0x5de1, {0xb2, 0xcc, 0x03, 0xe2, 0x2d, 0x77, 0x02, 0xb4}};
+enum {
+    BTDEVS_FROM_ADDRESS = 8,          /* IBluetoothDeviceStatics::FromBluetoothAddressAsync */
+    BTDEV2_DEVINFO = 6,               /* IBluetoothDevice2::get_DeviceInformation */
+    DEVINFO2_PAIRING = 7,             /* IDeviceInformation2::get_Pairing */
+    PAIRING2_CUSTOM = 7,              /* IDeviceInformationPairing2::get_Custom */
+    CUSTOM_PAIR = 6, CUSTOM_ADD_REQUESTED = 9, CUSTOM_REMOVE_REQUESTED = 10,   /* IDeviceInformationCustomPairing */
+    REQUESTED_KIND = 7, REQUESTED_ACCEPT = 9,   /* IDevicePairingRequestedEventArgs */
+    PAIRRESULT_STATUS = 6,            /* IDevicePairingResult */
+    PAIRING_CONFIRM_ONLY = 1,
+};
+static const wchar_t CLS_BTDEVICE[] = L"Windows.Devices.Bluetooth.BluetoothDevice";
+
+static void on_pairing_requested(Handler *h, void *sender, void *args) {
+    (void)h; (void)sender;
+    INT32 kind = -1;
+    if (args) S_GET(args, REQUESTED_KIND, &kind);
+    HRESULT hr = args ? S_NONE(args, REQUESTED_ACCEPT) : E_POINTER;
+    fprintf(stderr, "[input] Bluetooth pairing asked (kind %d): accepted (%#lx)\n", (int)kind, (unsigned long)hr);
+}
+
+int padble_pair_classic(uint64_t addr, const char **step) {
+    static int ro_ok = -1;
+    if (ro_ok < 0) ro_ok = load_ro();
+    *step = "WinRT";
+    if (!ro_ok || FAILED(ro.Initialize(RO_MULTITHREADED))) return -1;
+    void *st = NULL, *dev = NULL, *d2 = NULL, *info = NULL, *i2 = NULL, *pairing = NULL, *p2 = NULL, *custom = NULL, *op = NULL, *res = NULL;
+    int out = -1;
+    INT64 token = 0;
+    Handler *h = NULL;
+    *step = "the device";
+    if (FAILED(factory(CLS_BTDEVICE, &IID_BtDeviceStatics, &st)) || FAILED(S_U64_GET(st, BTDEVS_FROM_ADDRESS, addr, &op))) goto done;
+    dev = async_result(op, 10000), op = NULL;
+    if (!dev) goto done;
+    *step = "its device information";
+    if (FAILED(qi(dev, &IID_BtDevice2, &d2)) || FAILED(S_GET(d2, BTDEV2_DEVINFO, &info)) || !info) goto done;
+    *step = "its pairing";
+    if (FAILED(qi(info, &IID_DevInfo2, &i2)) || FAILED(S_GET(i2, DEVINFO2_PAIRING, &pairing)) || !pairing ||
+        FAILED(qi(pairing, &IID_DevPairing2, &p2)) || FAILED(S_GET(p2, PAIRING2_CUSTOM, &custom)) || !custom) goto done;
+    *step = "the pairing handler";
+    h = handler(&IID_OnPairingRequested, on_pairing_requested, 0, 0);
+    if (!h || FAILED(S_GET2(custom, CUSTOM_ADD_REQUESTED, h, &token))) goto done;
+    *step = "pairing";
+    if (FAILED(S_I32_GET(custom, CUSTOM_PAIR, PAIRING_CONFIRM_ONLY, &op))) goto done;
+    res = async_result(op, 30000), op = NULL;
+    if (!res) goto done;
+    INT32 status = -1;
+    if (SUCCEEDED(S_GET(res, PAIRRESULT_STATUS, &status))) out = status;
+done:
+    if (token) S_TOKEN(custom, CUSTOM_REMOVE_REQUESTED, token);
+    if (h) release(h);
+    release(res); release(op); release(custom); release(p2); release(pairing); release(i2); release(info); release(d2);
+    if (dev) close_obj(dev);
+    release(dev); release(st);
+    return out;
+}
 #endif

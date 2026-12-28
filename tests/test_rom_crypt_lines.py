@@ -49,6 +49,7 @@ const char *rt_data_dir; char rt_romfs_warning[400]; unsigned rt_romfs_blocks_op
 _Noreturn void rt_fatal(const char *fmt, ...) { va_list a; va_start(a, fmt); vprintf(fmt, a); printf("\n"); fflush(stdout); exit(3); }
 void rb_guest_writing(void *p, u64 n) { (void)p; (void)n; }
 %s
+void watch_stamp(const void *p, u64 n) { (void)p; (void)n; }   /* (gpu_watch.c's) */
 int main(int argc, char **argv) {
     unsigned long long at, n;
     rt_data_dir = argv[1];

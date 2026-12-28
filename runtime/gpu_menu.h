@@ -22,8 +22,10 @@ void menu_key(int key);
 void menu_char(unsigned ch);
 /* The pointer while the menu is open: where it is, in any units as long as the window's size w x h
  * is in the same ones, and its button presses and wheel notches through menu_key. */
-enum { MENU_MOUSE_LEFT = 32, MENU_MOUSE_RIGHT, MENU_WHEEL_UP, MENU_WHEEL_DOWN };
+int menu_shows_hud(void);   /* (its page about the frame rate display is up: that is drawn, live) */
+enum { MENU_MOUSE_LEFT = 32, MENU_MOUSE_RIGHT, MENU_WHEEL_UP, MENU_WHEEL_DOWN, MENU_MOUSE_LEFT_UP };
 void menu_mouse_move(int x, int y, int w, int h);
+int menu_pointer(void);   /* the pointer's shape: 0 the arrow, 1 a corner \\, 2 a corner / */
 
 /* The renderer, at each present before the overlay: the pads, the queued keys and what they
  * change. overlay is the frame-rate overlay's switch (F1). Returns MENU_SHOT when a screenshot

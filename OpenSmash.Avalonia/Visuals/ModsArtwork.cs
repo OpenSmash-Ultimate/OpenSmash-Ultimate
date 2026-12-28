@@ -58,7 +58,7 @@ public sealed partial class ClassicSurface
                 _modHover = hover;
                 int tile = Array.IndexOf(ModActionIds, hover), colon = hover.LastIndexOf(':');
                 if (tile >= 0) (_sel, _modBar, _modPart, _modFresh) = (tile, "", "", false);
-                else if (hover is "modfind" or "act:open" || hover.StartsWith("modshow:")) (_modBar, _modFresh) = (hover, false);
+                else if (hover is "modfind" or "act:open" or "modsort" || hover.StartsWith("modshow:")) (_modBar, _modFresh) = (hover, false);
                 else if (colon > 0 && int.TryParse(hover[(colon + 1)..], out int n))
                 {
                     string part = hover[..colon];
@@ -77,7 +77,7 @@ public sealed partial class ClassicSurface
         string[] ModParts(ModLine m) => [.. m.Header ? ["open"] : HasFolder(m) && !ByPad ? ["folder"] : Array.Empty<string>(), .. Busy || ByPad ? Array.Empty<string>() : ["remove"], .. m.Pick ? ["pick"] : Array.Empty<string>(), ""];
         // (nor are the search and the mods folder: a button searches, and the folder's window is nothing for a controller)
         string ModSearchBar => ByPad ? "modshow:" + _modShow : "modfind";
-        string[] ModBarIds() => _mods.Count == 0 ? ByPad ? [] : ["act:open"] : [.. ByPad ? Array.Empty<string>() : ["modfind"], .. ModShowKeys.Where((_, i) => i < 3 || _modCounts[3] > 0 || _modShow == "warn").Select(k => "modshow:" + k), .. ByPad ? Array.Empty<string>() : ["act:open"]];
+        string[] ModBarIds() => _mods.Count == 0 ? ByPad ? [] : ["act:open"] : [.. ByPad ? Array.Empty<string>() : ["modfind"], .. ModShowKeys.Where((_, i) => i < 3 || _modCounts[3] > 0 || _modShow == "warn").Select(k => "modshow:" + k), "modsort", .. ByPad ? Array.Empty<string>() : ["act:open"]];
 
         // The list goes to where it was scrolled to in a tenth of a second.
         float _modShown; double _modShownAt;
@@ -609,7 +609,7 @@ public sealed partial class ClassicSurface
                     // ALL / ON / OFF / WARNINGS with their counts, where INSTALLED (n) was. BuildModLines keeps the rows that fit.
                     float Others()   // (the box gets what the tabs and the link leave)
                     {
-                        float all = ArtworkTheme.TextWidth(g, "Open folder", hf) + 56 * s;
+                        float all = ArtworkTheme.TextWidth(g, "Open folder", hf) + ArtworkTheme.TextWidth(g, ModSortWords, hf) + 88 * s;
                         for (int i = 0; i < ModShowKeys.Length; i++)
                             if (i < 3 || _modCounts[3] > 0 || _modShow == "warn") all += ArtworkTheme.TextWidth(g, ModShowNames[i], tf) + ArtworkTheme.TextWidth(g, _modCounts[i].ToString(), hf) + 32 * s;
                         return all;
@@ -687,6 +687,18 @@ public sealed partial class ClassicSurface
                         PopDown(g, held, down, tabAt);
                         AddHit(id, hx - 8 * s, hy, w1 + w2 + 22 * s, hh);
                         hx += w1 + w2 + gap;
+                    }
+                    {   // (the list's order: each press the next one - ModSort.cs)
+                        float sortW = ArtworkTheme.TextWidth(g, ModSortWords, hf); bool there = _modBar == "modsort", down = Down("modsort");
+                        var sortAt = new RectangleF(hx - 9 * s, hy + 3 * s, sortW + 18 * s, hh - 6 * s); var held = PushDown(g, down, sortAt, s);
+                        if (there)
+                        {
+                            CloseIn(g, sortAt.X, sortAt.Y, sortAt.Width, sortAt.Height, since); SelectFrame(g, sortAt.X, sortAt.Y, sortAt.Width, sortAt.Height);
+                            using (var b = new SolidBrush(A(Color.White))) g.FillRectangle(b, sortAt.X, sortAt.Y, sortAt.Width, sortAt.Height);
+                            _help = UiLocaleText("Change the order of the list.");
+                        }
+                        ArtworkTheme.Label(g, ModSortWords, hf, A(there ? PillInk : faint), hx, hy, hh, sp);
+                        PopDown(g, held, down, sortAt); AddHit("modsort", hx - 8 * s, hy, sortW + 16 * s, hh);
                     }
                 }
                 else if (!ByPad && !_modsChecked) { bar = true; Poly(g, ModEdge, (x - 2 * s, hy - s), (x + cw + 2 * s, hy - s), (x + cw + 2 * s, hy + hh + s), (x - 2 * s, hy + hh + s)); }   // (the list is on its way: its bar stands already. Without any mod there is nothing to stand on it)

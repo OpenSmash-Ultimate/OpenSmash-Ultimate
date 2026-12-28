@@ -66,5 +66,52 @@ class LinkCommandTests(unittest.TestCase):
         self.assertNotIn('/winsysroot', flags)
 
 
+class WhatIsLinked(unittest.TestCase):
+    """2026-12-25: a new runtime file whose name the build does not take was left out, the link failed, and the linker
+    removed the program there was: the launcher then began its first-time setup."""
+
+    def test_every_runtime_file_is_compiled(self):
+        import re
+        text = (Path(__file__).resolve().parent.parent / 'tools' / 'recomp.py').read_text(encoding='utf-8')
+        rule = re.search(r"sources = \[n for n in os\.listdir\(cc\.RUNTIME\) if re\.fullmatch\(r\"(.+?)\", n\)\]", text).group(1)
+        runtime = Path(__file__).resolve().parent.parent / 'runtime'
+        left = {f.name for f in runtime.glob('*.c') if not re.fullmatch(rule, f.name)}
+        self.assertEqual(left, {'cpu_check.c', 'difftest.c', 'functest.c', 'smoke.c'})   # (compiled by themselves, or tools of their own)
+
+    def test_a_failed_link_keeps_the_program(self):
+        import os
+        import subprocess
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            exe = os.path.join(d, 'ssbu.exe')
+            works = [False]
+
+            def run(cmd, **kw):   # (a linker that fails leaves no program)
+                if works[0]:
+                    Path(exe).write_text('new')
+                elif os.path.exists(exe):
+                    os.remove(exe)
+                return subprocess.CompletedProcess(cmd, 0 if works[0] else 1, '', '' if works[0] else 'error: undefined symbol: ui_sound_mix')
+            with mock.patch.object(cc, 'BUILT_CODECS', []), mock.patch.object(cc, 'manifest_res', lambda p: p), \
+                    mock.patch.object(cc.subprocess, 'run', run), mock.patch('builtins.print'):
+                for before in (None, 'old'):
+                    if before:
+                        Path(exe).write_text(before)
+                        os.utime(exe, (1000, 1000))
+                    with self.assertRaisesRegex(RuntimeError, 'ui_sound_mix'):
+                        cc.link([], exe, keep=True)
+                    self.assertEqual(os.path.exists(exe), bool(before))
+                self.assertEqual((Path(exe).read_text(), os.path.getmtime(exe)), ('old', 1000))
+                works[0] = True
+                cc.link([], exe, keep=True)
+                self.assertEqual(Path(exe).read_text(), 'new')
+                self.assertFalse(os.path.exists(exe + '.before'))
+                works[0] = False
+                with self.assertRaises(RuntimeError):
+                    cc.link([], exe)
+                self.assertFalse(os.path.exists(exe))
+
+
 if __name__ == '__main__':
     unittest.main()

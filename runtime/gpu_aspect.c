@@ -12,7 +12,12 @@
 
 int aspect_native(void);   /* (host.c: the game draws the 3D wide itself) */
 int hud_wide_on(void);     /* (host.c: in a fight's scene the HUD reaches the picture's edges) */
+float hud_reach_most(void);   /* (host.c: the widest that is: a menu's 32:9) */
+int menu_two_find(u64 cb, float *l, float *r, float *l2, float *r2);   /* (host.c: a menu tile drawn in two pieces) */
+u64 gpu_va_to_guest(u64 va);
+void menu_two_miss(u64 cb);   /* (host.c: for the log) */
 int game_fight_on(void);   /* (hle_fight_test.c) */
+int stage_editor_on(void);   /* (hle_cursor_mouse.c) */
 extern u64 gfx_stat_presented;   /* (the back end's: frames shown) */
 
 float aspect_widening(u32 w, u32 h) {
@@ -35,8 +40,25 @@ void aspect_pick_next(void) {
     else fprintf(stderr, "[aspect] F9: not squeezed: %s %s\n", pick_vs_name[k], pick_ps_name[k] ? pick_ps_name[k] : "(no ps)");
 }
 
+/* The stage editor draws the line being drawn, its grid and marks as 3D without a depth test, so they were taken for flat 2D
+ * and squeezed towards the middle, away from the arrow and from where the piece was then put (2026-12-25). Told apart by vertex bank 3: the engine's 3D programs have the camera there (docs/ULTRAWIDE.md: +0 the view, a
+ * plain rotation and place, +0xc0 the projection, row vectors both), the game's 2D its flat screen mapping (scales of 2/1920).
+ * The projection must be as wide as this picture too - y scale over x scale is its aspect: one made for 16:9 is squeezed. */
+static int editor_3d(const AspectDraw *d) {
+    float m[64];
+    const float *p = m + 48;
+    if (!d->vcb3 || d->vcb3_size < sizeof m || !stage_editor_on()) return 0;
+    d->read(d->vcb3, sizeof m, m);
+    for (int i = 0; i < 3; i++) {
+        float l = m[4 * i] * m[4 * i] + m[4 * i + 1] * m[4 * i + 1] + m[4 * i + 2] * m[4 * i + 2];
+        if (!(l > 0.98f && l < 1.02f) || !(fabsf(m[4 * i + 3]) < 0.001f)) return 0;
+    }
+    if (!(fabsf(m[15] - 1) < 0.001f) || !(fabsf(fabsf(p[11]) - 1) < 0.001f) || !(fabsf(p[15]) < 0.001f) || !(fabsf(p[0]) > 0.001f)) return 0;
+    return fabsf(p[5] / p[0]) > 16.0f / 9 * (1 + (d->wide - 1) / 2);
+}
+
 void aspect_draw(const AspectDraw *d, AspectDecision *o) {
-    o->fix0 = 1.0f; o->clip = 0; o->shift = 0; o->shift_by = 0;
+    o->fix0 = 1.0f; o->clip = 0; o->shift = 0; o->shift_by = 0; o->extra = 0;
     if (d->wide <= 1.0f) return;
     /* On a widened target every draw is squeezed back to the game's 16:9 shape (x times 16:9 over the
      * aspect: 3D then keeps its proportions and shows more at the sides; the HUD sits in the middle 16:9,
@@ -49,6 +71,7 @@ void aspect_draw(const AspectDraw *d, AspectDecision *o) {
     int depth_tests = d->depth_on && !d->depth_always;
     /* (a wider picture: the game draws 3D wide itself; only 2D that is not a full-screen pass is squeezed) */
     int squeeze = aspect_native() ? !d->depth_on && !d->reads_wide : !(d->reads_wide && !depth_tests);
+    if (squeeze && !d->depth_on && aspect_native() && editor_3d(d)) return;
     if (squeeze && !d->depth_on && aspect_native()) {   /* (the F9 picker) */
         int k = 0;
         while (k < npick && !(pick_vs[k] == d->vs && pick_ps[k] == d->ps)) k++;
@@ -64,7 +87,7 @@ void aspect_draw(const AspectDraw *d, AspectDecision *o) {
      * squeezed towards the middle with it. In a fight the HUD's panels sit where their layouts anchor them,
      * out to the picture's edges (host.c, pane_place): there the 2D reaches the whole picture, ±960 x the
      * widening. */
-    float cx = (float)d->rt_w / 2, reach = hud_wide_on() ? cx * d->wide : cx;
+    float cx = (float)d->rt_w / 2, reach = hud_wide_on() ? cx * fminf(d->wide, hud_reach_most()) : cx;
     float l = cx - reach, r = cx + reach;
     if (d->scissor & 1) { l = (float)(d->scissor_lr & 0xFFFF); r = (float)(d->scissor_lr >> 16); }
     if (l <= 0 && r >= (float)d->rt_w) { l = cx - reach; r = cx + reach; }   /* (the game's whole screen: in a fight, the whole picture) */
@@ -77,6 +100,36 @@ void aspect_draw(const AspectDraw *d, AspectDecision *o) {
     o->clip = 1;
     o->clip_l = (int)floorf((cx + (l - cx) / d->wide) * d->rt_sx);
     o->clip_r = (int)ceilf((cx + (r - cx) / d->wide) * d->rt_sx);
+    /* A main-menu tile in two pieces (host.c, menu_two_find): its inner half as the game draws it - the curve by the
+     * middle picture exactly - and, drawn again, its outer half drawn out to the picture's edge, about the tile's middle
+     * C so the two meet on the same column of the image. The tile's draw is known by its constants (bank 3): where the
+     * game wrote them this frame for that picture. */
+    if (d->vcb3 && hud_wide_on()) {
+        float L2, R2, bl, br;
+        u64 g = gpu_va_to_guest(d->vcb3);
+        if (!menu_two_find(g, &bl, &br, &L2, &R2)) menu_two_miss(g);
+        else {
+            float C = (bl + br) / 2, k = 1;
+            int grow_left = L2 < bl - 1, grow_right = R2 > br + 1;
+            float host_c = (cx + C / d->wide) * d->rt_sx;
+            if (grow_left != grow_right) {
+                if (grow_left) {
+                    k = (C - L2) / (C - bl);
+                    if ((float)o->clip_l < host_c) o->clip_l = (int)floorf(host_c);
+                    o->extra_l = (int)floorf((cx + L2 / d->wide) * d->rt_sx);
+                    o->extra_r = (int)ceilf(host_c);
+                } else {
+                    k = (R2 - C) / (br - C);
+                    if ((float)o->clip_r > host_c) o->clip_r = (int)ceilf(host_c);
+                    o->extra_l = (int)floorf(host_c);
+                    o->extra_r = (int)ceilf((cx + R2 / d->wide) * d->rt_sx);
+                }
+                o->extra = k > 1.001f && k < 20;
+                o->extra_k = k;
+                o->extra_t = (1 - k) * C / (cx * d->wide);   /* (in the picture's -1..1 across) */
+            }
+        }
+    }
     /* A magnifying bubble at a side of the 16:9 view is moved out to the same side of the picture, as far
      * from its edge as it was from the 16:9 one (docs/ULTRAWIDE-CONTEXT.md). Known by its portrait - a
      * program of its own, the fighter's picture - and the two draws right after it at the same place (ring,

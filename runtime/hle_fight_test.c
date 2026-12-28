@@ -92,6 +92,34 @@ static volatile LONG fight_flag;
 /* (the frame line, below: a fight has ended since its fighters were listed - the next fighter seen starts the next fight) */
 static volatile LONG fight_ended;
 int game_fight_on(void) { return (int)fight_flag; }
+/* The Controls screen (Options > Controls) and the stage editor have a test fight of their own, and leaving them does not clear the flag (hle_rb_core.c
+ * net_leftover found it so): every menu after it read as a fight until the next one was loaded, the mouse gone from them
+ * (2026-12-25). So a flag that came on in such a screen ends with it: once another scene is up it is
+ * no fight, until the game clears it, as it loads one, and sets it anew. raw: the flag; now: ms; scene: the scene's name, ""
+ * between two. The name is looked at ten times a second, and only for a flag's first five seconds or while it is that screen's. */
+static int fight_of_a_scene(int raw, u64 now, void (*scene)(char name[32])) {
+    static int here, over;   /* (which of the two it is; that screen has been left) */
+    static const char *const of[2] = {"OptionButtonScene", "StageMakeEditScene"}, *const said_as[2] = {"Controls screen", "stage editor"};
+    static u64 since, at;
+    if (!raw) { since = 0; here = over = 0; return 0; }
+    if (!since) { since = now ? now : 1; at = 0; }
+    if (over) return 0;
+    if ((here || now - since < 5000) && (!at || now - at >= 100)) {
+        char name[32] = "";
+        at = now ? now : 1;
+        scene(name);
+        int k = !strcmp(name, of[0]) ? 1 : !strcmp(name, of[1]) ? 2 : 0;
+        if (k) here = k;
+        else if (here && name[0]) {
+            static int said;
+            over = 1;
+            if (said++ < 5) fprintf(stderr, "[fight] the %s's own fight is over: that screen was left for %s\n", said_as[here - 1], name);
+            return 0;
+        }
+    }
+    return 1;
+}
+void news_scene_name(char name[32]);   /* (gpu_news.c) */
 int rb_ra_predicting(void);   /* (hle_rb_core.c: a run-ahead frame, thrown away at the load) */
 /* The flag as a pre-release's test data takes it (debug_perf_session.c), and only that. The controls screen's test area
  * (stage 309, "settingstage" in the game's stage table) sets the ready-go flag too, and leaving the screen does not clear
@@ -164,7 +192,7 @@ static void data_flag(int on) {
 }
 static void fight_flag_hook(Cpu *c, const u64 args[8], void *unused) {
     (void)c; (void)args; (void)unused;
-    LONG on = ready_go(), was = InterlockedExchange(&fight_flag, on);
+    LONG on = fight_of_a_scene(ready_go(), GetTickCount64(), news_scene_name), was = InterlockedExchange(&fight_flag, on);
     stale_look((int)on);
     data_flag(on && !flag_stale);   /* (a pre-release's fight by fight, over too once its scene has been left; fight_flag, which the rest of the runtime reads, is the game's own) */
     /* (only a ready-go that stays cleared ends the fight: one cleared on a predicted frame, or by a "GAME!" a rollback

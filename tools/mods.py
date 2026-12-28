@@ -916,6 +916,93 @@ def close_image(image):
                 pass
 
 
+def _sha(data):
+    return hashlib.sha1(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def note_launch(tree, mode, on=None):
+    """dump/mods/last_launch.json: what the game was last started as ("mods" with its set, "vanilla", "hdr")."""
+    os.makedirs(tree.work, exist_ok=True)
+    with open(os.path.join(tree.work, "last_launch.json"), "w", encoding="utf-8") as f:
+        json.dump({"mode": mode, "on": on}, f)
+
+
+def _csk_sum(tree):
+    return _sha(sorted(json.dumps(e, sort_keys=True) for e in csk.load(tree.root)))
+
+
+def apply_key(tree, state):
+    """What an apply with ARCropolis is made from, bar the plugins' character entries (_csk_sum): the turned-on mods, the
+    folders there are and when each last changed, the plugins, HDR's version and the tools themselves."""
+    def when(*parts):
+        try:
+            st = os.stat(os.path.join(tree.root, *parts))
+            return [st.st_size if os.path.isfile(os.path.join(tree.root, *parts)) else 0, st.st_mtime_ns]
+        except OSError:
+            return None
+    plugins = os.path.join(tree.root, "skyline", "plugins")
+    return _sha({
+        "on": on_mods(state), "seen": seen(tree, state),
+        "mods": {n: when("mods", n) for n in state["mods"]},
+        "plugins": {n: when("skyline", "plugins", n) for n in sorted(os.listdir(plugins))} if os.path.isdir(plugins) else {},
+        "hdr": when("dump", "hdr", "installed.json"), "in_play": state.get("hdr_in_play"),
+        "skip": when("dump", "skyline", "skip.txt"), "game": when("dump", "modules", "romfs_vanilla.cfg"),
+        "tools": [when("tools", n) for n in ("mods.py", "skyline.py", "csk.py", "arc_workspace.py", "paramconfig.py")],
+    })
+
+
+def _stamp_path(tree):
+    return os.path.join(tree.work, "apply_stamp.json")
+
+
+def write_stamp(tree, state):
+    with open(_stamp_path(tree), "w", encoding="utf-8") as f:
+        json.dump({"key": apply_key(tree, state), "csk": _csk_sum(tree)}, f)
+
+
+def reapply(tree, log=print):
+    """The last apply's work still good for the mods on now: only what a Vanilla or an HDR start replaced is put back (which
+    folders the game mounts, its plugins, the applied list) - a few small files, where an apply is 5 to 8 s with 75
+    mods. False: an apply is due. The plugins' new characters count only when the last start was with these same mods: an
+    HDR or a Vanilla start writes csk.json without them."""
+    state = tree.load()
+    try:
+        with open(_stamp_path(tree), encoding="utf-8") as f:
+            stamp = json.load(f)
+        if stamp.get("key") != apply_key(tree, state):
+            return False
+    except (OSError, ValueError, AttributeError):
+        return False
+    on = on_mods(state)
+    try:
+        with open(os.path.join(tree.work, "last_launch.json"), encoding="utf-8") as f:
+            last = json.load(f)
+    except (OSError, ValueError):
+        last = {}
+    if last.get("mode") == "mods" and last.get("on") == on and stamp.get("csk") != _csk_sum(tree):
+        return False
+    if csk.load(tree.root) and stamp.get("csk") == _csk_sum(tree) and not os.path.isdir(os.path.join(tree.mods, CHARACTERS)):
+        return False
+    import arc_workspace
+    import skyline
+    if skyline.write_mods_list(tree.root, log) is None or skyline.write_list(tree.root, log) is None:
+        return False
+    arc_workspace.update(tree, arc_workspace.all_roots(tree.root), state, log)
+    shutil.copyfile(tree.vanilla_cfg, tree.cfg)
+    write_applied(tree, state, on)
+    write_on_list(tree, state)
+    drop_pending(tree)
+    return True
+
+
+def drop_pending(tree):
+    """The apply asked of the game's next start (os_mods.py apply_pending) is done."""
+    try:
+        os.remove(os.path.join(tree.work, "apply_pending"))
+    except OSError:
+        pass
+
+
 def play_vanilla(tree, log=print):
     """The game without mods, the list of mods staying as it is (Apply brings them back): romfs.cfg the
     game's own, and for the real ARCropolis no mod in sd:/ultimate/mods (dump/skyline/mods.txt), so it
@@ -940,6 +1027,7 @@ def play_vanilla(tree, log=print):
         os.remove(os.path.join(tree.work, "apply_pending"))
     except FileNotFoundError:
         pass
+    note_launch(tree, "vanilla")
     log("the game as it is (the mods stay on the list: Apply to game turns them back on)")
 
 
@@ -2373,6 +2461,10 @@ def apply(tree, log=print):
     global ONE_SLOT_PLUGIN
     ONE_SLOT_PLUGIN = os.path.exists(os.path.join(tree.root, "skyline", "plugins", "libone_slot_eff.nro"))
     lines = vanilla_cfg(tree)
+    try:   # (switches ARCropolis' own menu changed: kept, not undone by this apply)
+        read_back_switches(tree, log)
+    except Exception as e:
+        log(f"ARCropolis' menu's switches: not read: {e}")
     state = tree.load()
     on = [n for n in state["order"] if state["mods"].get(n, {}).get("enabled")]
     prcxml_redirects(tree, on, log)
@@ -2390,6 +2482,9 @@ def apply(tree, log=print):
         sync_plugins(tree, log)
         shutil.copyfile(tree.vanilla_cfg, tree.cfg)
         write_applied(tree, state, on)
+        write_on_list(tree, state)
+        drop_pending(tree)
+        write_stamp(tree, state)
         log(f"{len(on)} mod(s) on: ARCropolis loads them as the game runs (the game's own data stays as it is)"
             + (" - HDR mode: ARCropolis' HDR workspace, HewDraw Remix alone" if hdr_mode(state) else ""))
         return {"mods": on, "files": 0, "skipped": {}}
@@ -2479,10 +2574,53 @@ def players_mods(tree, state):
     return [n for n in state["order"] if not (ours and n in HDR_FOLDERS)]
 
 
+def every_mod_shown(tree):
+    """Every installed mod shown to ARCropolis, its switch kept in ARCropolis' preset (tools/arc_workspace.py), as
+    ARCropolis' own menu does: turning one on or off then needs no apply and no build, and the menu lists the ones
+    turned off too. With the real ARCropolis only, once it has settings to keep the switches in (it makes them at the
+    game's first start: until then, only the turned-on mods are shown, or it would turn every one on).
+    SSBU_EVERY_MOD_SHOWN=0: only the turned-on mods shown, each switch an apply, as before 2026-11-29."""
+    if os.environ.get("SSBU_EVERY_MOD_SHOWN") == "0":
+        return False
+    if not os.path.exists(os.path.join(tree.root, "skyline", "plugins", "libarcropolis.nro")):
+        return False
+    import arc_workspace
+    return bool(arc_workspace.config_dirs(tree.root))
+
+
 def seen(tree, state):
-    """The mods folders ARCropolis is shown (dump/skyline/mods.txt), in order: the turned-on ones and HDR's."""
+    """The mods folders ARCropolis is shown (dump/skyline/mods.txt), in order: every installed one (every_mod_shown:
+    ARCropolis' preset says which load), else the turned-on ones; and HDR's."""
+    if every_mod_shown(tree):
+        return [n for n in state["order"] if n in state["mods"]]
     always = set(hdr_seen(tree))
     return [n for n in state["order"] if n in always or state["mods"].get(n, {}).get("enabled")]
+
+
+def on_mods(state):
+    """The turned-on mods, in order."""
+    return [n for n in state["order"] if state["mods"].get(n, {}).get("enabled")]
+
+
+def write_on_list(tree, state):
+    """dump/skyline/mods_on.txt: the turned-on mods, one a line - what the game counts as the mods it runs (the code
+    patches' "on while a mod runs", runtime/hle_mod_switch.c), now that mods.txt lists the turned-off ones too."""
+    folder = os.path.join(tree.root, "dump", "skyline")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "mods_on.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(n + "\n" for n in (list(hdr_seen(tree)) if hdr_mode(state) else on_mods(state)))
+
+
+def read_back_switches(tree, log=print):
+    """ARCropolis' menu's switches since the last time they were written here, into mods.json: the names changed."""
+    if not every_mod_shown(tree):
+        return []
+    import arc_workspace
+    state = tree.load()
+    changed = arc_workspace.read_back(tree, state, log)
+    if changed:
+        tree.save(state)
+    return changed
 
 
 def hdr_mode(state):

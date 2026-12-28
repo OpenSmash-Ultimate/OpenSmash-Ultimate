@@ -153,8 +153,14 @@ void mods_start(const char *data_dir) {
         if (code == 0) remove(path);
         else fprintf(stderr, "[mods] the apply did not finish (code %d): the mods are as they were\n", code);
     }
-    snprintf(path, sizeof path, "%s/dump/skyline/mods.txt", root);
+    /* (the mods it runs: mods_on.txt, the turned-on ones - tools/mods.py write_on_list - since every installed mod is shown
+     * to ARCropolis in mods.txt, its preset saying which load; mods.txt before that) */
+    snprintf(path, sizeof path, "%s/dump/skyline/mods_on.txt", root);
     char *t = read_all(path, 1 << 20);
+    if (!t) {
+        snprintf(path, sizeof path, "%s/dump/skyline/mods.txt", root);
+        t = read_all(path, 1 << 20);
+    }
     running = 0;
     for (char *s = t; s && *s;) {
         char *e = s + strcspn(s, "\r\n");

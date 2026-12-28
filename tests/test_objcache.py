@@ -648,7 +648,7 @@ class WindowsBuildTests(Folder):
 
         def link():
             out = io.StringIO()
-            with mock.patch.object(cc, 'link', lambda objs, exe, options=(): linked.append(objs) or Path(exe).write_bytes(b'MZ')), \
+            with mock.patch.object(cc, 'link', lambda objs, exe, options=(), keep=False: linked.append(objs) or Path(exe).write_bytes(b'MZ')), \
                     mock.patch.object(cc, 'SDL3_DLL', None), mock.patch.object(cc, 'CHECK_CFLAGS', check_flags), \
                     contextlib.redirect_stdout(out):
                 ok = recomp.link([], str(exe), str(rt))
@@ -696,7 +696,7 @@ class WindowsBuildTests(Folder):
         self.assertEqual(objcache.included_files(str(self.runtime / 'host.c')), [])
 
         def link():
-            with mock.patch.object(cc, 'link', lambda objs, exe, options=(): Path(exe).write_bytes(b'MZ')), \
+            with mock.patch.object(cc, 'link', lambda objs, exe, options=(), keep=False: Path(exe).write_bytes(b'MZ')), \
                     mock.patch.object(cc, 'SDL3_DLL', None), contextlib.redirect_stdout(io.StringIO()):
                 ok = recomp.link([], str(exe), str(rt))
             return ok, self.cc.runs()
@@ -796,7 +796,7 @@ class MovedInstallTests(Folder):
         with mock.patch.multiple(cc, CLANG=self.cc.name, WINSYSROOT=str(i / 'deps' / 'msvc'), TOOLCHAIN=self.toolchain, ISA='avx2',
                                  GAME_CFLAGS=flags, CFLAGS=[*flags, '/I', str(i / 'deps' / 'SDL3')], CHECK_CFLAGS=flags, SDL3_DLL=None,
                                  RUNTIME=str(i / 'runtime'), base_cflags=lambda target: base, LINK_OPTIONS=['/winsysroot:' + base[-1]],
-                                 link=lambda objs, exe, options=(): Path(exe).write_bytes(b'MZ')), \
+                                 link=lambda objs, exe, options=(), keep=False: Path(exe).write_bytes(b'MZ')), \
                 mock.patch.object(objcache, 'ROOTS', (str(i),)), self.cc.patch(), contextlib.redirect_stdout(io.StringIO()):
             yield
 

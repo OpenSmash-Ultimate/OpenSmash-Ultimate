@@ -852,7 +852,7 @@ class WindowsLadderTests(made_up.Folder):
         exe, report = self.dir / 'build' / 'ssbu.exe', self.dir / 'build' / ladder.REPORT
 
         def link(**kw):
-            with mock.patch.object(cc, 'link', lambda objs, exe, options=(): Path(exe).write_bytes(b'MZ')), \
+            with mock.patch.object(cc, 'link', lambda objs, exe, options=(), keep=False: Path(exe).write_bytes(b'MZ')), \
                     mock.patch.object(cc, 'SDL3_DLL', None), mock.patch.object(cc, 'CHECK_CFLAGS', ['/nologo']), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertTrue(recomp.link([], str(exe), **kw))

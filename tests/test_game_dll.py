@@ -253,7 +253,7 @@ class WindowsLink(made_up.Folder):
     def link(self, dll):
         self.linked, self.libraries = [], []
 
-        def link(objs, exe, options=()):
+        def link(objs, exe, options=(), keep=False):
             self.linked.append((objs, list(options)))
             Path(exe).write_bytes(b'MZ')
 

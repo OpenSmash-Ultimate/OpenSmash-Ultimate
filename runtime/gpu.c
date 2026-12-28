@@ -29,6 +29,11 @@ typedef struct Channel { Engine *sub[8]; u32 fifo[0x40]; } Channel;
 
 static Channel channels[256];
 volatile int gpu_job_hidden;   /* (gpu_queue.c, run-ahead: a submission of a frame never shown: its draws and clears left out) */
+/* Counts every method that changes what a draw would draw: a register given another value, constants bound or written, a copy,
+ * a clear, a launch. Not the draw's own begin and end, nor its counts sent again. The driver draws n instances as n draws (its
+ * macros: begin with "next instance", the count, end, n times over), so a particle effect of 500 is 500 draws with nothing
+ * between them; the back end knows those by this number (gpu_vk.c, draw_instance) and need not look anything up again. */
+u64 gpu_regs_gen;
 u64 gpu_stat_lists, gpu_stat_batches, gpu_stat_draws, gpu_stat_methods, gpu_stat_dispatches;
 
 /* SSBU_LAT_TRACE (ipc_vi.c, tools/latency_trace.py): which of the game's logic frames drew each colour target last - the
@@ -435,6 +440,7 @@ static void macro_method(Channel *ch, Engine *e, u32 method, u32 arg, int last) 
 
 static void engine_method(Channel *ch, Engine *e, u32 method, u32 arg) {
     (void)ch;
+    if (e->cls != CLASS_3D || (e->regs[method] != arg && method != M_BEGIN && method != 0x585)) gpu_regs_gen++;
     e->regs[method] = arg;
     switch (e->cls) {
     case CLASS_3D:
@@ -455,16 +461,18 @@ static void engine_method(Channel *ch, Engine *e, u32 method, u32 arg) {
         case 0x6C3: {   /* SET_REPORT_SEMAPHORE_D: 0 release, 2 report (counter or timestamp) */
             u64 va = (u64)e->regs[0x6C0] << 32 | e->regs[0x6C1];
             u32 op = arg & 3;
+            gpu_regs_gen++;
             int one_word = (arg >> 28) & 1;
             if (op == 0) release(va, e->regs[0x6C2], !one_word);
             else if (op == 2) release(va, 0, !one_word);   /* counters read as zero until rendering exists */
             break;
         }
         case 0x0B2: if (arg & (1u << 16)) syncpoint_increment(arg & 0xFFFF); break;   /* SYNCPOINT_ACTION */
-        case 0x06C: e->i2m_pos = 0; break;                                            /* I2M launch */
-        case 0x06D: i2m_load(e, 0x60, arg); break;                                    /* I2M data */
+        case 0x06C: gpu_regs_gen++; e->i2m_pos = 0; break;                            /* I2M launch */
+        case 0x06D: gpu_regs_gen++; i2m_load(e, 0x60, arg); break;                                    /* I2M data */
         case M_CB_BIND(0): case M_CB_BIND(1): case M_CB_BIND(2): case M_CB_BIND(3): case M_CB_BIND(4): {
             CbBinding *b = &e->cb[(method - M_CB_BIND(0)) / 8][((arg >> 4) & 31) % 18];   /* bind a constant buffer */
+            gpu_regs_gen++;
             b->address = arg & 1 ? (u64)e->regs[M_CB_ADDRESS] << 32 | e->regs[M_CB_ADDRESS + 1] : 0;
             b->size = arg & 1 ? e->regs[M_CB_SIZE] : 0;
             break;
@@ -472,6 +480,7 @@ static void engine_method(Channel *ch, Engine *e, u32 method, u32 arg) {
         case 0x8E4: case 0x8E5: case 0x8E6: case 0x8E7: case 0x8E8: case 0x8E9: case 0x8EA: case 0x8EB:
         case 0x8EC: case 0x8ED: case 0x8EE: case 0x8EF: case 0x8F0: case 0x8F1: case 0x8F2: case 0x8F3: {
             u64 cb = (u64)e->regs[0x8E1] << 32 | e->regs[0x8E2];   /* constant buffer data */
+            gpu_regs_gen++;
             if (gpu_watch() && (gpu_watch() & ~3ull) == cb + e->regs[0x8E3])
                 fprintf(stderr, "[gpu] CB_LOAD to %#llx + %#x: %#x\n", cb, e->regs[0x8E3], arg);
             write32(cb + e->regs[0x8E3], arg);
@@ -482,7 +491,7 @@ static void engine_method(Channel *ch, Engine *e, u32 method, u32 arg) {
         case 0x585: gpu_stat_draws++; if (!gpu_job_hidden) gfx_draw(e->regs, e->cb, e->indexed); if (gpu_lat_on && !gpu_job_hidden) lat_note_draw(e->regs); break;
         case M_DRAW_INDEX_COUNT: e->indexed = 1; break;                                /* indexed draw follows */
         case M_VERTEX_ARRAY_COUNT: e->indexed = 0; break;
-        case 0x674: if (!gpu_job_hidden) gfx_clear(e->regs, arg); if (gpu_lat_on && !gpu_job_hidden) lat_note_clear(e->regs, arg); break;             /* clear surface */
+        case 0x674: gpu_regs_gen++; if (!gpu_job_hidden) gfx_clear(e->regs, arg); if (gpu_lat_on && !gpu_job_hidden) lat_note_clear(e->regs, arg); break;             /* clear surface */
         }
         break;
     case CLASS_COMPUTE:
@@ -554,6 +563,7 @@ static int try_cb_batch(Engine *e, u32 mode, u32 m, const u32 *args, u32 avail) 
     if (!g) return 0;
     for (u64 off = 0x1000 - (cb & 0xFFF); off < bytes; off += 0x1000)
         if (gpu_va_to_guest(cb + off) != g + off) return 0;
+    gpu_regs_gen++;
     memcpy(P(void, g), args, (size_t)bytes);
     gpu_rb_wrote(g, bytes);
     gfx_stream_wrote(cb, bytes);

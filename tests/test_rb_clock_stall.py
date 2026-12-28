@@ -56,7 +56,7 @@ class ClockStallSync(unittest.TestCase):
         self.assertIn('static int clock_stall_sync = 1;', K)
 
     def test_cap(self):
-        self.assertIn('return (LONG64)(320000 / (m > 1 ? (u64)m : 1)) * 7 / 8;', body('static LONG64 rb_stall_cap(void)'))
+        self.assertIn('return (LONG64)(19200000 / (hz > 60 ? hz : 60)) * 7 / 8;', body('static LONG64 rb_stall_cap(void)'))
 
     def test_ticks(self):
         t = body('u64 rt_ticks(void) {')
