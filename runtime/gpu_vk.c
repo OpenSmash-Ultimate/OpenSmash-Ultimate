@@ -2615,7 +2615,7 @@ static void write_gpu(u64 va, const u8 *src, u64 n) {
         u64 k = 0x1000 - ((va + done) & 0xFFF);
         if (k > n - done) k = n - done;
         u64 g = gpu_va_to_guest(va + done);
-        if (g && !GPU_PUT(g, src + done, k)) { memcpy(P(void, g), src + done, k); gpu_rb_wrote(g, k); }
+        if (g && !GPU_PUT(g, src + done, k)) { memcpy(G2W(g, k), src + done, k); gpu_rb_wrote(g, k); }
         done += k;
     }
 }
@@ -6748,6 +6748,7 @@ static void jump_table_old_files(void) {
 }
 
 /* (load_all, the last thread out) Listed = ready + those named here, one line each: what a match may still lack. */
+static volatile LONG load_all_done;   /* (told: the listed ones are loaded, clean_idle_tick) */
 static void load_all_told(void) {
     u32 ready = 0, n[4] = {0}, said = 0, not_here = 0;
     const char *const why[4] = {"its program has no file", "the driver refused it", "the driver stops at it", pass_failed ? "the preparation failed" : load_safe ? "left out this time" : "no room for it"};
@@ -6878,7 +6879,7 @@ again:
                 warm_stopped ? ": the memory budget, SSBU_SHADER_PREWARM_MB" : "", rt_now_ns() / 1e9);
         fprintf(stderr, "[vulkan] warm start: %ld pipelines kept in memory, %ld in the driver's cache alone; %ld shader modules given back\n",
                 (long)warm_kept, (long)warm_given, (long)mod_given);
-        if (load_all()) load_all_told();
+        if (load_all()) { load_all_told(); InterlockedExchange(&load_all_done, 1); }
         if (driver_keeps() && !vk_warm_only()) warm_note_made();
         else InterlockedExchange(&made_due, !vk_warm_only());   /* (the game: with the next save; the pass: vk_warm_only_run) */
         fprintf(stderr, "[vulkan] warm start, the records left out: %ld whose programs had no SPIR-V file (%ld programs; translated at their first use "
@@ -9760,9 +9761,15 @@ static void save_job(Job *j) {
     InterlockedExchange(&saving, 0);
 }
 static void pipeline_cache_drop_tick(void);
+#ifdef __linux__
+static void clean_idle_tick(void);   /* (below) */
+#endif
 static void pipeline_cache_tick(void) {
     static u64 saved, last;
     pipeline_cache_drop_tick();
+#ifdef __linux__
+    clean_idle_tick();
+#endif
     if (pc_state) return;   /* (SSBU_VK_CACHE_DROP: dropped, or on its way back) */
     static Job job = {NULL, save_job};
     u64 made = vk_stat_pipelines + (u64)vk_stat_warm_pipelines, now = rt_now_ns();   /* (the warm threads' too: a lost cache file made again) */
@@ -9814,6 +9821,7 @@ static int pc_all_saved(u64 *made) {
             size / 1048576.0, pc_covered / 1048576.0);
     return 0;
 }
+static int clean_stops(void);   /* (below) */
 static void pc_drop(u64 made) {   /* (pc_state 1, set by the caller; made: pc_all_saved's) */
     u64 t0 = rt_clock_ns(), p0 = private_bytes();
     VkPipelineCacheCreateInfo pcci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, 0, NULL};
@@ -9821,13 +9829,13 @@ static void pc_drop(u64 made) {   /* (pc_state 1, set by the caller; made: pc_al
     if (vkCreatePipelineCache(device, &pcci, NULL, &fresh) != VK_SUCCESS) { InterlockedExchange(&pc_state, 0); return; }
     /* (Tried, not waited for: a waiting exclusive lock holds up every maker after it until the one compiling now is done.) */
     int locked;
-    while (!(locked = TryAcquireSRWLockExclusive(&pc_lock)) && !game_fight_on_vk() && (made == ~0ull || pc_made_now() == made)) Sleep(1);
+    while (!(locked = TryAcquireSRWLockExclusive(&pc_lock)) && !clean_stops() && (made == ~0ull || pc_made_now() == made)) Sleep(1);
     u64 tl = rt_clock_ns();
     if (!locked || (made != ~0ull && pc_made_now() != made)) {   /* (the fight is on, or one was made since: it is not in the file) */
         if (locked) ReleaseSRWLockExclusive(&pc_lock);
         vkDestroyPipelineCache(device, fresh, NULL);
         InterlockedExchange(&pc_state, 0);
-        fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a pipeline was being made as it began\n");
+        fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a pipeline was being made as it began%s\n", clean_stops() ? ", or a match" : "");
         return;
     }
     VkPipelineCache old = pipeline_cache;
@@ -10027,6 +10035,8 @@ static void pipeline_cache_drop_tick(void) {
  *    made at their first draw, from the cache: that one stays.
  *  - Not for a networked match: this PC's loading must not get longer for the other players (SSBU_VK_CLEAN_NET=1: there too). */
 static volatile LONG memory_cleaning;
+static volatile LONG clean_idle;   /* (Linux, clean_idle_tick: this clean-up runs outside a match, and one that is set up meanwhile ends it) */
+static int clean_stops(void) { return game_fight_on_vk() || (clean_idle && match_under_way()); }
 /* (Linux, glibc; memory_cleanup's thread, its last step) What was freed goes back to the system. NVIDIA's driver takes the pipeline
  * cache's memory in small pieces from malloc, which keeps them once freed, and each way back runs on a new thread, so in another of malloc's
  * arenas: the drop gave back nothing, and every match left ~350 MB more (GTX 1050 Ti: 5.2 GB at the seventh fight, 3.1 with
@@ -10046,6 +10056,7 @@ static void heap_give_back(int dropped) {   /* (dropped: the cache was let go ju
     for (;; Sleep(10)) {
         u64 since = (rt_clock_ns() - clean_began) / 1000000;
         if (game_fight_on_vk()) why = "the fight is on";
+        else if (clean_idle) { if (match_under_way()) why = "a match is being set up"; break; }
         else if (net_match_now() && !getenv("SSBU_VK_CLEAN_NET")) why = "a networked match";
         else if (since > HEAP_TRIM_WITHIN_MS) why = "the fight may start soon";
         if (why || !evict_pending || since > HEAP_TRIM_WITHIN_MS - 500) break;   /* (some pipelines still going: without them) */
@@ -10065,10 +10076,10 @@ static DWORD WINAPI memory_cleanup(LPVOID unused) {
     for (int k = 0; k < 300 && warm_busy; k++) Sleep(10);   /* (the warm threads park: each finishes the one it is at) */
     LONG drops = pc_drops;
     if (pc_state == 1) {
-        if (game_fight_on_vk()) InterlockedExchange(&pc_state, 0);   /* (this thread came to run only in the fight: the next match's loading) */
+        if (clean_stops()) InterlockedExchange(&pc_state, 0);   /* (this thread came to run only in the fight: the next match's loading) */
         else {
             u64 made;
-            if (pc_all_saved(&made) && !game_fight_on_vk()) pc_drop(made); else InterlockedExchange(&pc_state, 0);
+            if (pc_all_saved(&made) && !clean_stops()) pc_drop(made); else InterlockedExchange(&pc_state, 0);
         }
     }
     heap_give_back(pc_drops != drops);
@@ -10089,6 +10100,7 @@ static void memory_cleanup_start(void) {   /* (the game's thread, as the match s
     if (!pipeline_cache_kept && !(unsaved && *unsaved == '1')) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the pipeline cache has no file yet\n"); return; }
     if (!warm_background() && warm_running) { fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, the warm start still makes pipelines\n"); return; }
     if (InterlockedCompareExchange(&memory_cleaning, 1, 0)) return;   /* (the last match's still runs) */
+    clean_idle = 0;
     clean_began = rt_clock_ns();
     if (saving) fprintf(stderr, "[vulkan] memory clean-up before the fight: left out, a save of the pipeline cache is just ending\n");
     if (pc_drop_mode && !pc_lost && !saving && !warm_left_budget && pipeline_cache) InterlockedCompareExchange(&pc_state, 1, 0);
@@ -10096,6 +10108,49 @@ static void memory_cleanup_start(void) {   /* (the game's thread, as the match s
     if (t) CloseHandle(t);
     else { InterlockedCompareExchange(&pc_state, 0, 1); InterlockedExchange(&memory_cleaning, 0); }
 }
+
+#ifdef __linux__
+/* (Linux, 0.6.4) The same clean-up where nobody waits for this PC: once every listed pipeline is loaded, before the menus, and once a match
+ * is over (match_tick: ten seconds after its fight, or a second after its scene is left). A networked match's own is left out (above: its
+ * loading must not get longer for the others), so online the cache and what malloc keeps stayed all evening: 0.3 GB, and 5.09 GB at the
+ * second match's loading (GTX 1050 Ti). Never in a match: from its set-up on none begins, and one under way stops before its next step.
+ *  - Only with everything loaded (load_all): else the menus' pipelines are still made from the cache.
+ *  - A cache its file has not all of stays (pc_all_saved), as one read back after a fight that made some: tried again once it is
+ *    saved, CLEAN_TRIES times in all until the next match.
+ *  - A pipeline made in the menus while the cache is dropped brings it back, as after a fight (pc_fought).
+ * SSBU_VK_CLEAN_IDLE=0: not done, as before. */
+#define CLEAN_QUIET 30   /* (frames) */
+#define CLEAN_TRIES 4
+static int clean_idle_due(int busy) {   /* (1: now; busy: something still loads, saves or cleans) */
+    static int tries, matched;
+    static u32 quiet;
+    static LONG saves, backs;
+    if (match_under_way() || fight_now()) { matched = 1; quiet = 0; return 0; }
+    if (matched) matched = tries = 0;
+    if (tries >= CLEAN_TRIES || (tries && (pc_state || (pc_saves == saves && pc_backs == backs)))) return 0;
+    if (busy) { quiet = 0; return 0; }
+    if (++quiet < CLEAN_QUIET) return 0;
+    quiet = 0;
+    tries++;
+    saves = pc_saves; backs = pc_backs;
+    return 1;
+}
+static void clean_idle_tick(void) {   /* (each frame, the drawing thread) */
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_VK_CLEAN_IDLE"); on = !(e && *e == '0'); }
+    pc_mode_read();
+    if (!on || !pc_drop_mode || pc_ending || !load_all_done || !load_all() || load_safe || warm_left_budget || !pipeline_cache_kept) return;
+    if (!clean_idle_due(warm_running || warm_busy || saving || memory_cleaning || pc_state == 1 || pc_state == 3)) return;
+    if (InterlockedCompareExchange(&memory_cleaning, 1, 0)) return;
+    clean_idle = 1;
+    fprintf(stderr, "[vulkan] memory clean-up outside a match, at %.1f s\n", rt_now_ns() / 1e9);
+    if (!pc_lost && pipeline_cache) InterlockedCompareExchange(&pc_state, 1, 0);
+    pc_fought = 1;
+    HANDLE t = CreateThread(NULL, 0, memory_cleanup, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+    else { InterlockedCompareExchange(&pc_state, 0, 1); InterlockedExchange(&memory_cleaning, 0); }
+}
+#endif
 
 /* What the drops of this session came to, in one line at the close: a tester's long log is sent without its middle, its end is always
  * there. (A cache that could not be read back or merged says so at once as well.) */

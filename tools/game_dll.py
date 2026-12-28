@@ -121,6 +121,8 @@ def tables_text(runtime):
         out.append("/* The commit this library was linked from: tools/build_commit.py writes it over the 40 '?' right after the\n"
                    " * link (SSBU_BUILD_COMMIT_CHECK); the program says it at start (runtime/hle_build_commit.c). */\n"
                    'RT_GAME_EXPORT volatile const char rt_game_build_commit[] = "SSBU-BUILD-COMMIT:' + "?" * 40 + '";\n\n')
+    if os.environ.get("SSBU_STORE_MARKS", "").strip() == "1":
+        out.append("/* The game's stores mark what they write (recomp.h rt_mark): the runtime asks for this name. */\nRT_GAME_EXPORT const int ssbu_store_marks = 1;\n\n")
     out.append("extern const RtModule rt_module_main, rt_module_subsdk0, rt_module_sdk;\n"
                "static const RtModule *const boot[] = {&rt_module_main, &rt_module_subsdk0, &rt_module_sdk};\n\n"
                f"RT_GAME_EXPORT const RtGameTables *{ENTRY}(void) {{\n"

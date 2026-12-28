@@ -183,7 +183,7 @@ static u32 domain_add(Session *s, IpcObject *o) {
 
 u32 ipc_request(Cpu *c, void *session, u64 message, u64 size) {
     Session *s = session;
-    u32 *m = P(u32, message);
+    const u32 *m = P(u32, message);
     (void)size;
     Ipc *ipc = calloc(1, sizeof *ipc);
     ipc->cpu = c;
@@ -214,13 +214,13 @@ u32 ipc_request(Cpu *c, void *session, u64 message, u64 size) {
     if (c_flags >= 2) {
         u32 count = c_flags - 2 ? c_flags - 2 : 1;
         for (u32 i = 0; i < count && i < 8; i++) {
-            u32 *d = &m[raw_start + raw_words + 2 * i];
+            const u32 *d = &m[raw_start + raw_words + 2 * i];
             ipc->c[i].addr = d[0] | ((u64)(d[1] & 0xFFFF) << 32);
             ipc->c[i].size = d[1] >> 16;
         }
         ipc->nc = count < 8 ? count : 8;
     }
-    u8 *raw = P(u8, (message + raw_start * 4 + 15) & ~15ull);
+    const u8 *raw = P(u8, (message + raw_start * 4 + 15) & ~15ull);
     int control = type == 5 || type == 7, domain_msg = s->domain && !control;
     IpcObject *target = s->object;
     u32 token = 0;
@@ -284,7 +284,7 @@ u32 ipc_request(Cpu *c, void *session, u64 message, u64 size) {
             ipc->move_out[ipc->nmove_out++] = kernel_new_session(listed(n));
         }
     }
-    u32 w = 0, *r = m;
+    u32 w = 0, *r = G2W(message, size);
     r[w++] = ipc->nx_out << 16;
     r[w++] = 0;
     if (ipc->ncopy_out || ipc->nmove_out) {
@@ -299,7 +299,7 @@ u32 ipc_request(Cpu *c, void *session, u64 message, u64 size) {
         r[w++] = (u32)a;
     }
     u32 raw_at = w;
-    u8 *out = P(u8, (message + w * 4 + 15) & ~15ull), *o = out;
+    u8 *out = G2V((message + w * 4 + 15) & ~15ull), *o = out;
     if (domain_msg) {   /* domain response header: number of objects returned */
         memset(o, 0, 16);
         *(u32 *)o = nids;

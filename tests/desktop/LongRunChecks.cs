@@ -493,7 +493,10 @@ while True:
             Refuse(commit); Seen(Start(), "OpenSmash updated", 1, "GitHub refuses the commit: the build goes on");
             Refuse(commit, release); Seen(Start(), "OpenSmash updated", 1, "GitHub refuses everything: the build goes on");
             Seen(Start(stopped: false), "", 0, "and with nothing left to build nothing begins");
-            File.WriteAllText(In("fails"), ""); first = Start(); Check(first.Shown.StartsWith("Update did not finish") && first.Builds == 1, "stopped: GitHub refuses, and the build fails: it is said (" + first.Shown + "; " + first.Builds + ")"); Seen(Start(), "question", 0, "and is not begun again and again"); File.Delete(In("fails")); File.Delete(tries);
+            File.WriteAllText(In("fails"), ""); first = Start(); Check(first.Shown.StartsWith("Update did not finish") && first.Builds == 1, "stopped: GitHub refuses, and the build fails: it is said (" + first.Shown + "; " + first.Builds + ")");
+            net.Codes.Clear(); File.Delete(In("fails")); Seen(Start(stopped: false), "OpenSmash updated", 1, "GitHub refused, and the build failed: the next opening, with GitHub's answer, goes on by itself");
+            Refuse(commit, release); File.WriteAllText(In("fails"), ""); for (int n = 1; n <= 3; n++) { first = Start(); Check(first.Shown.StartsWith("Update did not finish") && first.Builds == 1 && File.ReadAllText(tries).Trim() == Mine + " " + n, "stopped: GitHub refuses, and the build fails, time " + n + " (" + first.Shown + "; " + first.Builds + ")"); }
+            Seen(Start(), "question", 0, "after the third it is asked"); File.Delete(In("fails")); net.Codes.Clear(); Seen(Start(), "question", 0, "and with GitHub's answer too"); Refuse(commit, release);
             UpdateState.Mark(marker, Mine); window = Opened(root); Do(window, "CheckUpdates"); Check(Field<string>(window.Surface, "_updateState") == "available", "stopped: GitHub refuses, and Check for updates is pressed: the build is offered (" + Field<string>(window.Surface, "_updateState") + ")");
             File.Delete(In("built")); Do(window, "ApplyUpdate"); Check(File.Exists(In("built")) && !File.Exists(marker), "stopped: and Update builds it"); window.Close();
             // Play, pressed while GitHub is asked: the update comes first, and no old game starts

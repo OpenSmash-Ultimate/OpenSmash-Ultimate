@@ -52,15 +52,16 @@ typedef struct {
     const char *tag;                                          /* the module's, in its helpers' names */
     const char *path;                                         /* the object to write */
     u8 *result;                                               /* for each function: 0 compiled, 1 left to the C path */
-    u64 stats[8];                                             /* instructions, code bytes, helper calls, traps, functions the check left out, the last one's reason and place */
+    u64 stats[8];                                             /* instructions, code bytes, helper calls, traps, functions the check left out, the last one's reason and place, write marks */
     u32 *missing; u64 cmissing, nmissing;                     /* called or jumped to, and no function the module defines */
     u64 isa;                                                  /* what the objects may use: 0 SSE2, 1 up to SSE4.2, 2 AVX2 and FMA too */
-    u64 count;                                                /* measuring: each function counts its entries and instructions (.occcnt) */
+    u64 count;                                                /* measuring: each function counts its entries, instructions and write marks (.occcnt) */
     u64 xfer;                                                 /* a Skyline plugin: the flags cross calls (below, "plugins") */
     u64 open;                                                 /* a test's (tools/dev/occsweep.py): the functions are g_<address>, every call to an f_<address> of the test's */
     const u32 *enter; u64 nenter;                             /* and its (sorted): instructions the test can start a function at, chosen by the context's `thread` */
     u8 *reach;                                                /* and, a byte a word, the ones it can get to */
     u64 sysv, elf;                                            /* the System V calling convention; an ELF object (above) */
+    u64 marks;                                                /* each store marks the 256 bytes of guest memory it is to ("write marks", below) */
 } In;
 
 /* ------------------------------------------------------------------ x86-64 */
@@ -127,8 +128,10 @@ typedef struct { u32 at, sym; u16 type; } Rel;
 typedef struct { u32 begin, end, unwind; } PData;
 typedef struct { u32 begin, end, lp; u8 any; u32 land; } Scope;   /* (land, ELF: the stub an exception comes to) */
 typedef struct { u32 at, first, n; } TabOut;
+typedef struct { u32 at; u8 rn; i32 d; } Mark;                /* after the instruction at: the address rn + d is marked */
 typedef struct { u32 at, end; } Exit;                        /* a way out: where the frame starts to go, the end of its jump */
 
+typedef struct { i8 b, x, s; i32 d; } Mem;                    /* base, index or -1, scale's log2, displacement */
 typedef struct {
     In *in;
     /* the object */
@@ -138,7 +141,7 @@ typedef struct {
     u8 *u; u32 un, ucap;                                      /* .xdata */
     Rel *rel, *urel; u32 nrel, crel, nurel, curel;
     PData *pd; u32 npd, cpd;
-    u64 *cnt; u32 ncnt, ccnt;                                 /* .occcnt: guest address, entries, instructions run, 0 */
+    u64 *cnt; u32 ncnt, ccnt;                                 /* .occcnt: guest address, entries, instructions run, write marks set */
     char *names; u32 nnames, cnames; struct { u32 name, value, size; i32 sect; } *sym; u32 nsym, csym;
     u32 *hash, chash;
     u32 plain_unwind[8][3];                                   /* offset + 1 of the handler-less UNWIND_INFOs */
@@ -154,6 +157,7 @@ typedef struct {
     u32 fb; Exit *ex; u32 nex, cex;                           /* fb: where the frame's own data starts, above the callees' home space */
     St s; u32 hm[16]; u32 lock; u32 i; u64 lb, lnow; u32 cur;
     St **arena; u32 narena, carena, arena_used;
+    Mark *mk; u32 nmk, cmk, mk_next; Mem at_;                 /* the write marks; the address of the access just written */
 } J;
 
 #define GROW(p, n, c, more) do { if ((n) + (more) > (c)) { (c) = ((n) + (more)) * 2 + 64; (p) = realloc((p), (size_t)(c) * sizeof *(p)); if (!(p)) abort(); } } while (0)
@@ -244,7 +248,6 @@ static int room(J *j) { if (j->n + 16 <= j->cap) return 1; WRONG(W_ROOM); return
 static void b1(J *j, u32 v) { if (room(j)) j->t[j->n++] = (u8)v; }
 static void b4(J *j, u32 v) { if (room(j)) { memcpy(j->t + j->n, &v, 4); j->n += 4; } }
 static void b8(J *j, u64 v) { if (room(j)) { memcpy(j->t + j->n, &v, 8); j->n += 8; } }
-typedef struct { i8 b, x, s; i32 d; } Mem;                    /* base, index or -1, scale's log2, displacement */
 static Mem M(int b, i64 d) { Mem m = {(i8)b, -1, 0, (i32)d}; return m; }
 
 static void opbytes(J *j, u32 op) {                           /* 0x0F.. two-byte and 0x0F38.. three-byte opcodes as written */
@@ -1554,6 +1557,7 @@ static int insn(J *j, Ins *n, u32 pc) {
     case I_ST: {
         Mem m = addr(j, n);
         if (n->mode == 1) m.d = 0;
+        j->at_ = m;
         st_val(j, rd, m, n->sz); writeback(j, n); break;
     }
     case I_LDP: {
@@ -1581,6 +1585,7 @@ static int insn(J *j, Ins *n, u32 pc) {
     case I_VLD: case I_VST: case I_VLDP: case I_VSTP: {
         Mem m; int pair = n->op == I_VLDP || n->op == I_VSTP, ld = n->op == I_VLD || n->op == I_VLDP;
         if (pair) { int b = use(j, n->rn); m = M(b, n->mode == 1 ? 0 : n->imm); } else m = addr(j, n);
+        j->at_ = m;
         for (int q = 0; q <= pair; q++) {
             int v = q ? n->ra : rd; Mem a = m; if (q) a.d += 1 << n->sz;
             if (ld) {
@@ -1961,6 +1966,129 @@ frame:
     return 1;
 }
 
+/* ------------------------------------------------------------------ write marks (In.marks: SSBU_STORE_MARKS) */
+/* Rollback saves only what was written since the last save, and the game's code says itself where that is: a byte is set
+   for each 256-byte block of guest memory, at ((address >> 8) + MARK_AT), after the stores (runtime/recomp.h rt_mark: the
+   same in the C path). A mark at an address stands for the bytes from there to 128 further on, over the end of its block
+   too, so one at the lowest address does for all stores of a basic block within that reach of each other: from the same
+   base register, with no call between them. None for a store to the stack pointer plus a constant: rollback compares the
+   stacks' pages in use whole. (After Dragoon's marks, github.com/AlephZeroChill/Dragoon docs/x64.md, copyright 2026 AlephZeroChill, MIT license: the idea,
+   not its code.) */
+#define MARK_AT (-0x50000000)
+#define MARK_LOW 0x6000000000ull                              /* what the table covers: from here to 0x8000000000 */
+#define MARK_REACH 128
+/* A store the plan handles by its base and a constant: its base, first byte and size */
+static int plain_store(const Ins *n, i64 *d, int *size) {
+    if (n->op == I_ST || n->op == I_VST) { if (n->reg_off || n->mode == 9) return 0; *size = 1 << n->sz; }
+    else if (n->op == I_STP || n->op == I_VSTP) *size = 2 << n->sz;
+    else if (n->op == I_STLR || n->op == I_SXR) { *d = 0; *size = 1 << n->sz; return 1; }
+    else return 0;
+    *d = n->mode == 1 ? 0 : n->imm;
+    return 1;
+}
+/* The registers that hold the stack pointer plus a constant after n, of those that did before it (bit 31: always). A call's
+   def: what its callee may change (analyse), in a plugin all of them. */
+static u32 on_stack(const Ins *n, u32 m) {
+    if (n->op == I_ADDI && n->sf && n->rn < 32 && m >> n->rn & 1) return m | (n->rd < 31 ? 1u << n->rd : 0);
+    if (n->mode && n->mode != 9 && (n->op == I_ST || n->op == I_VST || n->op == I_STP || n->op == I_VSTP || n->op == I_LD || n->op == I_VLD || n->op == I_LDP || n->op == I_VLDP)) {
+        u32 d = (u32)n->def & ~(1u << n->rn);                  /* (the base written back is still base + constant) */
+        if ((n->op == I_LD && n->rd == n->rn) || (n->op == I_LDP && (n->rd == n->rn || n->ra == n->rn))) d |= 1u << n->rn;
+        return (m & ~d) | 1u << 31;
+    }
+    return (m & ~(u32)n->def) | 1u << 31;
+}
+static int by_place(const void *a, const void *b) { const Mark *p = a, *q = b; return p->at < q->at ? -1 : p->at > q->at; }
+static int plan_marks(J *j) {
+    typedef struct { u32 rn, age, last; i64 lo, hi, cum; } Group;
+    u32 *in_ = malloc(j->nb * 4); if (!in_) abort();
+    j->nmk = j->mk_next = 0;
+    for (u32 b = 0; b < j->nb; b++) in_[b] = j->b[b].fixed == 2 || !b ? 1u << 31 : ~0u;
+    for (int again = 1; again;) {
+        again = 0;
+#define MEET(x) do { u32 t_ = (x), v_ = in_[t_] & m; if (v_ != in_[t_]) { in_[t_] = v_; again = 1; } } while (0)
+        for (u32 b = 0; b < j->nb; b++) if (j->b[b].reach) {
+            u32 m = in_[b]; Ins *l = &j->ins[j->b[b].end - 1];
+            for (u32 i = j->b[b].first; i < j->b[b].end; i++) m = on_stack(&j->ins[i], m);
+            if (is_branch(l->op) && where(j, l->imm) == 0) MEET(BLOCK((u32)l->imm));
+            if (l->op == I_BR && l->mode) { const Tab *t = tab_at(j->in, j->start + 4 * (j->b[b].end - 1)); for (u32 k = 0; k < t->n; k++) MEET(BLOCK(j->in->targets[t->first + k])); }
+            if (l->op != I_B && l->op != I_BR && l->op != I_RET && l->op != I_TRAP && b + 1 < j->nb) MEET(b + 1);
+        }
+#undef MEET
+    }
+    int ok = 1;
+    for (u32 b = 0; b < j->nb; b++) if (j->b[b].reach) {
+        Group g[16]; int ng = 0; u32 m = in_[b], age[32] = {0}, from = j->nmk; i64 cum[32] = {0};   /* cum: what was added to the register since age[] last went up */
+        for (u32 i = j->b[b].first; i < j->b[b].end; i++) {
+            Ins *n = &j->ins[i]; i64 d; int size, k = -1;
+            if (plain_store(n, &d, &size) && n->rn < 32 && !(m >> n->rn & 1)) {
+                i64 lo = cum[n->rn] + d, hi = lo + size;
+                for (int q = 0; q < ng && k < 0; q++) if (g[q].rn == n->rn && g[q].age == age[n->rn]) {
+                    i64 a = g[q].lo < lo ? g[q].lo : lo, z = g[q].hi > hi ? g[q].hi : hi;
+                    if (z - a <= MARK_REACH) k = q, g[q].lo = a, g[q].hi = z;
+                }
+                if (k < 0) {
+                    if (ng == 16) {                            /* (the oldest is done) */
+                        GROW(j->mk, j->nmk, j->cmk, 1); Mark w = {g[0].last, (u8)g[0].rn, (i32)(g[0].lo - g[0].cum)}; j->mk[j->nmk++] = w;
+                        memmove(g, g + 1, sizeof g - sizeof *g); ng = 15;
+                    }
+                    k = ng++; g[k].rn = n->rn; g[k].age = age[n->rn]; g[k].lo = lo; g[k].hi = hi;
+                }
+                if (n->op == I_SXR && n->rm == n->rn) ok = 0;  /* (the address is gone after it) */
+            }
+            m = on_stack(n, m);
+            int back = n->mode && n->mode != 9 && (n->op == I_ST || n->op == I_VST || n->op == I_STP || n->op == I_VSTP || ((n->op == I_LD || n->op == I_VLD || n->op == I_LDP || n->op == I_VLDP) && !(n->op == I_LD && n->rd == n->rn) && !(n->op == I_LDP && (n->rd == n->rn || n->ra == n->rn))));
+            if (is_call(n->op)) { for (int r = 0; r < 32; r++) age[r]++, cum[r] = 0; }
+            else for (u32 w = (u32)n->def; w; w &= w - 1) {
+                int r = __builtin_ctz(w);
+                if (r == n->rn && back) cum[r] += n->imm;
+                else if (n->op == I_ADDI && n->sf && n->rn == r) cum[r] += n->sub ? -n->imm : n->imm;
+                else age[r]++, cum[r] = 0;
+            }
+            if (k >= 0) g[k].last = i, g[k].cum = cum[g[k].rn];
+        }
+        for (int q = 0; q < ng; q++) { GROW(j->mk, j->nmk, j->cmk, 1); Mark w = {g[q].last, (u8)g[q].rn, (i32)(g[q].lo - g[q].cum)}; j->mk[j->nmk++] = w; }
+        qsort(j->mk + from, j->nmk - from, sizeof(Mark), by_place);
+    }
+    free(in_);
+    return ok;
+}
+static void mark(J *j, Mem m) {
+    j->in->stats[7]++;
+    if (!EFLAGS_FREE(j) && !(j->lnow & FLAGS)) j->s.fl = FL_SLOT;
+    int t = alloc(j, 0);
+    lea(j, t, m, 1);
+    if (!EFLAGS_FREE(j) && j->in->isa >= 2) {                  /* the flags are needed: a shift that leaves them, shrx t, t, c */
+        int c = alloc(j, 0); mov_ri(j, c, 8);
+        b1(j, 0xC4); b1(j, (t >> 3 ? 0 : 0x80) | 0x40 | (t >> 3 ? 0 : 0x20) | 2); b1(j, 0x80 | (~c & 15) << 3 | 3); b1(j, 0xF7); b1(j, 0xC0 | (t & 7) << 3 | (t & 7)); loses(j, t);
+    } else { clob(j); sh_ri(j, SHR, t, 8, 1); }
+    store_imm(j, M(t, MARK_AT), 1, 0);
+}
+static void mark_known(J *j, u64 a) {                          /* an address known now: mov byte [disp32], 1 */
+    if (a - MARK_LOW >= 0x2000000000ull) return;              /* (nothing the guest can write to) */
+    j->in->stats[7]++;
+    b1(j, 0xC6); b1(j, 4); b1(j, 0x25); b4(j, (u32)((a >> 8) + (u64)(i64)MARK_AT)); b1(j, 1);
+}
+static u32 marks_in(const J *j, const Blk *b) {               /* (measuring: how many the block's code sets) */
+    u32 n = 0;
+    for (u32 k = 0; k < j->nmk; k++) n += j->mk[k].at >= b->first && j->mk[k].at < b->end;
+    for (u32 i = b->first; i < b->end; i++) { const Ins *q = &j->ins[i]; n += (q->op == I_ST || q->op == I_VST) && (q->reg_off || q->mode == 9); }
+    return n;
+}
+/* After the instruction i: the marks of the groups that end with it, or of a store the plan leaves alone. */
+static void marks_after(J *j, u32 i) {
+    const Ins *n = &j->ins[i]; u64 k;
+    if ((n->op == I_ST || n->op == I_VST) && (n->reg_off || n->mode == 9)) {
+        if (n->mode == 9) { mark_known(j, (u64)n->imm); return; }
+        j->lock = 1u << j->at_.b | (j->at_.x >= 0 ? 1u << j->at_.x : 0); mark(j, j->at_); return;
+    }
+    while (j->mk_next < j->nmk && j->mk[j->mk_next].at < i) j->mk_next++;
+    for (; j->mk_next < j->nmk && j->mk[j->mk_next].at == i; j->mk_next++) {
+        const Mark *q = &j->mk[j->mk_next]; j->lock = 0;
+        if (isk(j, q->rn, &k)) mark_known(j, k + (u64)(i64)q->d);
+        else mark(j, M(use(j, q->rn), q->d));
+    }
+}
+
 static u32 unwind_info(J *j) {
     const u8 *order = CSO[SYSV];
     int fr = j->frame ? j->frame & 8 ? 2 : 1 : 0;
@@ -2030,7 +2158,7 @@ static void frame_info(J *j, u32 begin, u32 end, u32 lsda) {
 static int function(J *j, Fn f) {
     In *in = j->in; j->start = f.start; j->size = f.size;
     j->nfix = j->nstub = j->nsc = j->nto = j->ntl = j->nex = 0; j->arena_used = 0; j->fcmp = -1; j->vlock = 0; j->bad = 0;
-    if (!analyse(j)) return 0;
+    if (!analyse(j) || (in->marks && !plan_marks(j))) return 0;
     reserve(j, 256);
     while (j->n & 15) b1(j, 0xCC);
     u32 begin = j->n; const u8 *order = CSO[SYSV];
@@ -2093,6 +2221,8 @@ static int function(J *j, Fn f) {
             for (int k = !b ? 1 : 2; k < 3; k++) {             /* add qword [rip + counter], n */
                 u32 more = at + 8 * (u32)k; b1(j, 0x48); b1(j, 0x81); b1(j, 5); sym_ref(j, sym, 8); memcpy(j->t + j->n - 4, &more, 4); b4(j, k == 1 ? 1 : q->end - q->first);
             }
+            u32 marks = in->marks ? marks_in(j, q) : 0;
+            if (marks) { u32 more = at + 24; b1(j, 0x48); b1(j, 0x81); b1(j, 5); sym_ref(j, sym, 8); memcpy(j->t + j->n - 4, &more, 4); b4(j, marks); }
         }
         for (u32 i = q->first; i < q->end; i++) {
             Ins *n = &j->ins[i]; u32 pc = j->start + 4 * i;
@@ -2197,6 +2327,7 @@ static int function(J *j, Fn f) {
                 mov_ri(j, A1, in->base + pc); mov_rr(j, A0, j->creg, 1); rip_sym(j, 0x8D, A2, j->str_at[5] - 1, 0); call_sym(j, symbol(j, "rt_trap")); b1(j, 0xCC); falls = 0; break; }
             falls = insn(j, n, pc);
             if (!falls) break;
+            if (in->marks) marks_after(j, i);
             if (n->def & FLAGS && n->op != I_BL && n->op != I_BLR) j->s.fs = n->op == I_HELP ? (u8)(j->s.fs | n->def >> 32 & 15) : j->s.fl == FL_SLOT && j->fcmp < 0 ? (u8)(j->la[i] >> 32 & 15) : 0;
             if (in->xfer && (n->op == I_BL || n->op == I_BLR)) j->s.fs = 0;
             if (in->xfer && n->def & FLAGS) j->s.fctx = n->op == I_BL || n->op == I_BLR;

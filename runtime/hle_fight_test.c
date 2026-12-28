@@ -360,7 +360,7 @@ static void frame_line_hook(Cpu *c, const u64 args[8], void *unused) {
 static void frame_end_hook(Cpu *c, const u64 args[8], void *unused) {
     (void)c; (void)unused;
     u64 result = args[0], count = args[2];
-    fight_frame_end(&drops, count ? P(u8, count) : NULL, result ? P(u8, result) : NULL, det_off & DET_OFF_DROPS);
+    fight_frame_end(&drops, count ? G2W(count, 8) : NULL, result ? G2W(result, 4) : NULL, det_off & DET_OFF_DROPS);
 }
 
 /* SSBU_SEQ's ticks at each of player 1's polls: the fight frames of the first fighter since the
@@ -400,7 +400,7 @@ int test_fixed_clock(u64 lr) {
 int test_fixed_random(u64 buffer, u64 size, const char *who, u64 caller) {
     if (!fixed_on) return 0;
     AcquireSRWLockExclusive(&fixed_lock);
-    fixed_fill(&fixed_state, P(u8, buffer), size);
+    fixed_fill(&fixed_state, G2W(buffer, size), size);
     long n = ++fixed_calls;
     ReleaseSRWLockExclusive(&fixed_lock);
     if (n <= 16) fprintf(stderr, "[fight] fixed seed: %s call %ld, %llu bytes, caller %llx\n", who, n, (unsigned long long)size,
@@ -462,7 +462,7 @@ static void record_before(Cpu *c, const u64 args[8], void *ctx) {
         fprintf(stderr, "[fight] debug match: tag%d ignored in a networked match (its tags come from the handshake)\n", idx + 1);
         m.tag[idx] = -1;
     }
-    type_was = dm_player(&m, idx, P(u8, st), type_was, match_p2_ok ? match_p2 : NULL);
+    type_was = dm_player(&m, idx, G2W(st, DM_STATE), type_was, match_p2_ok ? match_p2 : NULL);
     if (idx >= 0 && idx < 4 && m.tag[idx] >= 0)   /* (#152: the name tag the screens left, and the one played: + 0x214 its slot + 1) */
         fprintf(stderr, "[fight] debug match: player %d: name tag %u from the screens, %u played (human panel %u)\n", idx, tag_was,
                 ld32(st + 0x214), (unsigned)ld8(st + 0x450));
@@ -470,7 +470,7 @@ static void record_before(Cpu *c, const u64 args[8], void *ctx) {
         u64 sel = stage_choice(), block = GAME_ADDR(MATCH_BLOCK);
         fprintf(stderr, "[fight] debug match: the screens' stage choice: ui_stage %llx form %u, hazards %u; rule: stock %u, item appear %u\n",
                 (unsigned long long)ld64(sel), ld32(sel + 8), ld8(GAME_ADDR(STAGE_HAZARDS)), ld8(block + 0x4c), ld32(block + 0x54));
-        dm_stage(&match, P(u8, sel), P(u8, GAME_ADDR(STAGE_HAZARDS)), P(u8, block + 0x54));
+        dm_stage(&match, G2W(sel, 12), PW(u8, GAME_ADDR(STAGE_HAZARDS)), G2W(block + 0x54, 4));
         if (match.time > 0) st32(block + 0x48, (u32)match.time * 3600);   /* (the time limit, in frames: 25200 is 7 minutes) */
     }
     /* A human player 2 plays on controller slot 2 when something drives it: SSBU_SEQ2's sequence, else a pad

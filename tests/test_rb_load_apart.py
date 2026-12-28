@@ -102,7 +102,7 @@ def main():
         r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wno-psabi", "-I", os.path.join(ROOT, "runtime"), d + "/t.c", "-o", d + "/t", "-lpthread"])
         if r.returncode: return 1
         bad = 0
-        for env in ({"SSBU_RB_LOAD_APART": "1"}, {"SSBU_RB_LOAD_APART": "2"}, {"OFF": "1"}):
+        for env in ({}, {"SSBU_RB_LOAD_APART": "2"}, {"SSBU_RB_LOAD_APART": "0", "OFF": "1"}):
             print("==", env); e = {k: v for k, v in os.environ.items() if not k.startswith("SSBU_")}
             bad |= subprocess.run([d + "/t"], env={**e, **env}, timeout=20).returncode
     print("FAILED" if bad else "all passed"); return bad

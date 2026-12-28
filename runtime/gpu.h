@@ -61,6 +61,7 @@ u64 gpu_rb_bytes_cut(void);   /* (a save: the count; the writes after it go in n
 int gpu_rb_bytes_at(u64 i, u64 *guest, u64 *bytes);       /* entry i; 0: overwritten since (GPU thread, or it idle) */
 int gpu_queue_after(u64 mark, void (*fn)(void));          /* fn on the GPU thread once `mark` submissions ran; 0: ran already */
 void gpu_queue_after_wait(void);                          /* until that fn has returned */
+int gpu_queue_after_done(void);                           /* whether it has */
 #ifdef __linux__
 #include "linux/include/gpu_apart.h"   /* (a rollback's load beside the frame just drawn) */
 #else

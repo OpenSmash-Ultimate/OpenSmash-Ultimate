@@ -99,6 +99,10 @@ A developer can link their own libopus or libvpx builds instead of the included 
 
 `kb_leverless` in [`runtime/hle_pad.c`](runtime/hle_pad.c) is ported from [JonnyHaystack/HayBox](https://github.com/JonnyHaystack/HayBox)'s Ultimate mode (`src/modes/Ultimate.cpp`, "Ultimate profile by Taker") and its second-input-priority SOCD (`src/core/socd.cpp`), commit 58c1488, under GPL-3.0.
 
+### Store marks for rollback, from osu-dragoon
+
+The store marks ([`runtime/rt_marks.h`](runtime/rt_marks.h), `hle_rb_marks.h`, `hle_rb_look.h`, and the calls that mark what the runtime writes) take their idea, the names `PW`, `G2W`, `G2V`, `rt_wrote` and `rt_writing`, and most of the places in the runtime that use them from [osu-dragoon](https://github.com/AlephZeroChill/osu-dragoon) by AlephZeroChill, a fork of OpenSmash-Ultimate, under GPL-3.0. The marks that the compiled game sets (`tools/lift.py`, `tools/occ_opt.c`) follow the idea of its compiler [Dragoon](https://github.com/AlephZeroChill/Dragoon) (MIT License, Copyright 2026 AlephZeroChill); none of Dragoon's code is copied here.
+
 ### Ideas from OpenSmash Mod Manager
 
 `tools/mods.py`'s conflict review (`conflicts`), shareable mod lists (`export-list`, `import-list`) and GameBanana update check (`updates`) follow features of [OpenSmash Mod Manager](https://github.com/TRLLZR/OpenSmash-Mod-Manager) by TRLLZR (MIT License, Copyright (c) 2026 OpenSmash-Mod-Manager Installer contributors). The code here is written anew in Python; no file of that project is copied. Thanks to TRLLZR for the design.

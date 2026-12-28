@@ -76,7 +76,7 @@ public sealed partial class MainWindow
         var p=RequireProject();string marker=UpdateState.GameMarker(p);if(!File.Exists(marker))return;
         Surface.SetWorkStep("Rebuilding the game");
         // (an error of the build's own: no opening begins it again by itself, UpdateState. Stopped by the player, or ended from outside: it goes on)
-        try{await Build();}catch(UpdateStepStopped error) when(!error.FromOutside){if(!(_updateHere&&_updateUnknown))UpdateState.BuildFailed(p,await LocalSourceCommit());throw;}   // (without a connection it may have lacked a download only: the next opening tries again, a few times)
+        try{await Build();}catch(UpdateStepStopped error) when(!error.FromOutside){if(!_updateHere)UpdateState.BuildFailed(p,await LocalSourceCommit());throw;}   // (without a connection, or with a GitHub that refuses, it may have lacked a download only: the next opening tries again, a few times)
         UpdateState.Built(p);
         async Task Build()
         {

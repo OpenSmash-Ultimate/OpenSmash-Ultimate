@@ -223,7 +223,7 @@ static void ring_each_written(const KernelRange *k, RingPage *fn, RingFrame *f) 
     for (u64 at = k->lo; at < k->hi;) {
         ULONG_PTR n = RING_ASK;
         ULONG granularity;
-        if (kernel_write_watch(WATCH_RING, WRITE_WATCH_FLAG_RESET, G2H(at), k->hi - at, ring_found, &n, &granularity) != 0 || !n) return;
+        if (kernel_write_watch(WATCH_RING, WRITE_WATCH_FLAG_RESET, G2V(at), k->hi - at, ring_found, &n, &granularity) != 0 || !n) return;
         ring_st.written += n;
         for (ULONG_PTR i = 0; i < n; i++) fn(f, (u32)(H2G(ring_found[i]) / RING_PAGE));
         if (n < RING_ASK) return;
@@ -358,7 +358,7 @@ int rollback_ring_restore(u64 frame) {
         }
         Ref *slot = ring_slot(page);
         if (!ring_differs(page, *slot)) continue;
-        u8 *live = G2H((u64)page * RING_PAGE);
+        u8 *live = G2W((u64)page * RING_PAGE, RING_PAGE);
         if (*slot) memcpy(live, ring_copy(*slot), RING_PAGE);
         else memset(live, 0, RING_PAGE);
         ring_st.put_back++;

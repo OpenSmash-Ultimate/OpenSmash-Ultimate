@@ -147,7 +147,7 @@ HLE(A64HookFunction) {
     }
     LOG("A64HookFunction %s -> %s%s", rt_describe(target, a, sizeof a), rt_describe(replace, b, sizeof b),
         original ? "" : ": NOT a function entry, left alone");
-    if (result) *P(u64, result) = original ? original : target;
+    if (result) *PW(u64, result) = original ? original : target;
 }
 
 /* A64InlineHook(address, callback): callback(InlineCtx *) runs before the instruction at address,
@@ -419,9 +419,9 @@ void rt_inline_hook(Cpu *c, u64 at) {
         }
         Cpu saved = *c;
         u64 ctx = (c->sp - 0x400) & ~15ull;
-        for (int r = 0; r < 31; r++) *P(u64, ctx + 8ull * r) = c->x[r];
-        *P(u64, ctx + 0xF8) = c->sp;
-        memcpy(P(void, ctx + 0x100), c->v, 0x200);
+        for (int r = 0; r < 31; r++) *PW(u64, ctx + 8ull * r) = c->x[r];
+        *PW(u64, ctx + 0xF8) = c->sp;
+        memcpy(G2W(ctx + 0x100, 0x200), c->v, 0x200);
         c->sp = ctx - 0x100;
         c->x[0] = ctx;
         rt_call(c, inline_hooks[i].callback);
@@ -482,7 +482,7 @@ HLE(sky_memcpy) {
     u64 to = c->x[0];
     LOG("sky_memcpy %#llx bytes to %s", (unsigned long long)c->x[2], rt_describe(to, a, sizeof a));
     note_code_patch(to, c->x[1], c->x[2], c->x[30]);
-    memcpy(G2H(to), G2H(c->x[1]), c->x[2]);
+    memcpy(G2W(to, c->x[2]), G2H(c->x[1]), c->x[2]);
     c->x[0] = 0;
 }
 
@@ -513,8 +513,8 @@ HLE(get_program_id) { c->x[0] = PROGRAM_ID; }
  * The game doesn't ask; plugins check it (ARCropolis). The SDK's own asks a system service that
  * isn't here, so its dispatch entry gets this (skyline_load_plugins). */
 static void display_version(Cpu *c) {
-    memset(G2H(c->x[0]), 0, 16);
-    memcpy(G2H(c->x[0]), "13.0.5", 6);
+    memset(G2W(c->x[0], 16), 0, 16);
+    memcpy(G2W(c->x[0], 6), "13.0.5", 6);
 }
 
 /* nn::oe::GetPseudoDeviceId(nn::util::Uuid *): an application-local identifier used by
@@ -522,7 +522,7 @@ static void display_version(Cpu *c) {
  * device service here: use a fixed synthetic UUID, never a host device identifier. */
 static void pseudo_device_id(Cpu *c) {
     static const u8 id[16] = {'O', 'p', 'e', 'n', 'S', 'm', 'a', 's', 'h', 0, 0, 0, 0, 0, 0, 1};
-    if (c->x[0]) memcpy(G2H(c->x[0]), id, sizeof id);
+    if (c->x[0]) memcpy(G2W(c->x[0], sizeof id), id, sizeof id);
     c->x[0] = 0;
 }
 
@@ -576,7 +576,7 @@ static void sha256(const u8 *data, u64 n, u8 out[32]) {
 static void sha256_hash(Cpu *c) {   /* (out, out size, data, size) */
     u8 digest[32];
     sha256(P(u8, c->x[2]), c->x[3], digest);
-    memcpy(G2H(c->x[0]), digest, c->x[1] < 32 ? c->x[1] : 32);
+    memcpy(G2W(c->x[0], c->x[1] < 32 ? c->x[1] : 32), digest, c->x[1] < 32 ? c->x[1] : 32);
 }
 static void unavailable(Cpu *c) { c->x[0] = RESULT(123, 1); }   /* (nn::ssl: no SSL here - update checks give up) */
 static void plugin_shims(void) {
@@ -602,8 +602,8 @@ static void plugin_shims(void) {
 HLE(get_plugin_addresses) {
     char a[96];
     LOG("get_plugin_addresses(%s): not known here", rt_describe(c->x[0], a, sizeof a));
-    if (c->x[1]) *P(u64, c->x[1]) = 0;
-    if (c->x[2]) *P(u64, c->x[2]) = 0;
+    if (c->x[1]) *PW(u64, c->x[1]) = 0;
+    if (c->x[2]) *PW(u64, c->x[2]) = 0;
 }
 
 /* nn::ro::LookupSymbol(*address, name) */
@@ -613,7 +613,7 @@ static void lookup_symbol(Cpu *c) {
     u64 addr = smashline_adapt(name, rt_resolve_weak(name));
     LOG("LookupSymbol %s: %#llx", name, (unsigned long long)addr);
     if (!addr) { c->x[0] = R_NOT_FOUND; return; }
-    *P(u64, c->x[0]) = addr;
+    *PW(u64, c->x[0]) = addr;
     c->x[0] = 0;
 }
 
@@ -1187,7 +1187,7 @@ static void static_data(Cpu *c) {
     if (!extra && !counts_change) return;
     u64 table = rt_callsym(c, "malloc", 1, (count + extra) * 32 + 16 + 88);
     if (!table) { c->x[0] = data; return; }
-    memcpy(P(void, table), P(void, descs), count * 32);
+    memcpy(G2W(table, count * 32), P(void, descs), count * 32);
     u64 n = count;
     for (u32 i = 0; i < new_article_n; i++) {
         if (new_articles[i].owner != kind) continue;
@@ -1196,16 +1196,16 @@ static void static_data(Cpu *c) {
         u64 src = c->x[0], sinfo = src ? *P(u64, src + 8) : 0;
         u64 sd = sinfo ? *P(u64, sinfo) : 0, sc = sinfo ? *P(u64, sinfo + 8) : 0;
         for (u64 k = 0; k < sc; k++)
-            if (*P(i32, sd + 32 * k) == new_articles[i].weapon) { memcpy(P(void, table + 32 * n), P(void, sd + 32 * k), 32); n++; break; }
+            if (*P(i32, sd + 32 * k) == new_articles[i].weapon) { memcpy(G2W(table + 32 * n, 32), P(void, sd + 32 * k), 32); n++; break; }
     }
     for (u64 k = 0; k < n; k++)
         for (u32 j = 0; j < weapon_count_n; j++)
-            if (weapon_counts[j].weapon == *P(i32, table + 32 * k)) *P(i32, table + 32 * k + 4) = weapon_counts[j].count;
+            if (weapon_counts[j].weapon == *P(i32, table + 32 * k)) *PW(i32, table + 32 * k + 4) = weapon_counts[j].count;
     u64 new_info = table + 32 * (count + extra), new_data = new_info + 16;
-    *P(u64, new_info) = table;
-    *P(u64, new_info + 8) = n;
-    memcpy(P(void, new_data), P(void, data), 88);
-    *P(u64, new_data + 8) = new_info;
+    *PW(u64, new_info) = table;
+    *PW(u64, new_info + 8) = n;
+    memcpy(G2W(new_data, 88), P(void, data), 88);
+    *PW(u64, new_data + 8) = new_info;
     static_cache[kind] = new_data;
     LOG("fighter %d: %llu articles, %llu of them added by plugins", kind, (unsigned long long)n, (unsigned long long)(n - count));
     c->x[0] = new_data;
@@ -1265,8 +1265,8 @@ static void set_status_scripts(Cpu *c) {
         u64 entry = rt_callsym(c, "_ZNK3lib8L2CValueixEi", 2, agent + 0xC8, 0xCull);
         if (entry && (*P(u32, entry) == 2 || *P(u32, entry) == 0) && *P(i64, entry + 8) < most + 1) {
             LOG("%s: status count %lld -> %d (new status kinds)", a.name, (long long)*P(i64, entry + 8), most + 1);
-            *P(u32, entry) = 2;
-            *P(i64, entry + 8) = most + 1;
+            *PW(u32, entry) = 2;
+            *PW(i64, entry + 8) = most + 1;
         }
     }
     c->sp = sp;
@@ -1290,7 +1290,7 @@ static void status_created(Cpu *c, int which) {
         vtables[vtable_n++].copy = copy;
     }
     ReleaseSRWLockExclusive(&vtable_lock);
-    if (copy) *P(u64, agent) = copy;
+    if (copy) *PW(u64, agent) = copy;
     c->x[0] = agent;
 }
 static void status_created_fighter(Cpu *c) { status_created(c, 0); }
@@ -1397,14 +1397,14 @@ static int arc_file(u64 hash, u8 **data, size_t *size) {
 HLE(arcrop_get_decompressed_size) {   /* (hash, *size) -> bool */
     u8 *d; size_t n;
     int ok = arc_file(c->x[0], &d, &n);
-    if (ok && c->x[1]) *P(u64, c->x[1]) = n;
+    if (ok && c->x[1]) *PW(u64, c->x[1]) = n;
     c->x[0] = (u64)ok;
 }
 HLE(arcrop_load_file) {   /* (hash, buffer, length, *out size) -> bool */
     u8 *d; size_t n;
     int ok = arc_file(c->x[0], &d, &n) && n <= c->x[2];
-    if (ok) memcpy(G2H(c->x[1]), d, n);
-    if (ok && c->x[3]) *P(u64, c->x[3]) = n;
+    if (ok) memcpy(G2W(c->x[1], n), d, n);
+    if (ok && c->x[3]) *PW(u64, c->x[3]) = n;
     c->x[0] = (u64)ok;
 }
 static void run_file_callbacks(Cpu *c) {
@@ -1419,8 +1419,8 @@ static void run_file_callbacks(Cpu *c) {
         size_t room = file_callbacks[i].size > n ? file_callbacks[i].size : n;
         u64 buf = rt_callsym(c, "malloc", 1, (u64)room), out = rt_callsym(c, "malloc", 1, (u64)8);
         if (!buf || !out) continue;
-        memcpy(G2H(buf), d, n);
-        *P(u64, out) = n;
+        memcpy(G2W(buf, n), d, n);
+        *PW(u64, out) = n;
         c->x[0] = h; c->x[1] = buf; c->x[2] = room; c->x[3] = out;
         rt_call(c, file_callbacks[i].fn);
         int ok = (c->x[0] & 1) && *P(u64, out) <= room;
@@ -1917,7 +1917,7 @@ static void fighter_setup(Cpu *c) {
             snprintf(to, sizeof to, "ui_chara_%s", n);
             u64 hf = hash40(from, strlen(from)), ht = hash40(to, strlen(to));
             for (u64 o = 0; o + 8 <= 0x200; o += 8)
-                if ((*P(u64, rec + o) & 0xFFFFFFFFFFull) == hf) *P(u64, rec + o) = (*P(u64, rec + o) & ~0xFFFFFFFFFFull) | ht;
+                if ((*P(u64, rec + o) & 0xFFFFFFFFFFull) == hf) *PW(u64, rec + o) = (*P(u64, rec + o) & ~0xFFFFFFFFFFull) | ht;
         }
         int k = *P(u8, rec + 0x19);
         char fk[64], ui[64];
@@ -1942,7 +1942,7 @@ static void fighter_setup(Cpu *c) {
     if (r && *P(u8, rec + 0x19) < r->start) {
         LOG("redirect: entry %d (%#llx): costume c%02u -> c%02u", entry, (unsigned long long)r->ui_chara,
             *P(u8, rec + 0x19), *P(u8, rec + 0x19) + r->start);
-        *P(u8, rec + 0x19) += (u8)r->start;
+        *PW(u8, rec + 0x19) += (u8)r->start;
     } else if (getenv("SSBU_REDIRECT_PROBE")) {
         LOG("fighter set-up: entry %d kind %d costume %u: no redirect", entry, *P(i8, rec + 8), *P(u8, rec + 0x19));
     }

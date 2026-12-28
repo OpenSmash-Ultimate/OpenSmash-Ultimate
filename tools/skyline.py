@@ -1534,6 +1534,9 @@ GuestFn *rt_lookup_cached(u64 addr, RtCache *cache) {{ return plugin_lookup_cach
 void rt_trap(Cpu *c, u64 pc, const char *why) {{ plugin_trap(c, pc, why); }}
 /* A plugin whose code makes a system call (an svc: Raichu's svcQueryMemory) calls this. */
 void rt_svc(Cpu *c, u32 number) {{ plugin_svc(c, number); }}
+#ifdef SSBU_STORE_MARKS   /* (its stores set the game's marks, runtime/recomp.h rt_mark: host.c asks) */
+__declspec(dllexport) const int ssbu_store_marks = 1;
+#endif
 __declspec(dllexport) const RtModule *ssbu_plugin_module(void) {{ return &rt_module_{name}; }}
 __declspec(dllexport) void ssbu_plugin_bind(GuestFn *(*lookup)(u64), GuestFn *(*lookup_cached)(u64, RtCache *),
                                             void (*trap)(Cpu *, u64, const char *), void (*svc)(Cpu *, u32)) {{

@@ -34,7 +34,7 @@ HLE(_ZN2nn8settingseqERKNS0_8LanguageERKNS0_12LanguageCodeE) { c->x[0] = ld64(c-
 int test_fixed_random(u64 buffer, u64 size, const char *who, u64 caller);   /* (hle_fight_test.c) SSBU_FIXED_SEED */
 HLE(_ZN2nn6crypto36GenerateCryptographicallyRandomBytesEPvm) {
     if (test_fixed_random(c->x[0], c->x[1], "nn::crypto::GenerateCryptographicallyRandomBytes", c->x[30] - 4)) return;
-    u8 *p = P(u8, c->x[0]);
+    u8 *p = G2W(c->x[0], c->x[1]);
     for (u64 i = 0; i < c->x[1]; i++) {
         unsigned int r;
         rand_s(&r);
@@ -93,7 +93,7 @@ HLE(_ZN2nn7friends14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistra
  * nowhere here). Pia needs one for every local player before it sets up a room; its contents
  * are the console's own business, so this one just names the user. */
 HLE(_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb) {
-    u8 *key = P(u8, c->x[0]);
+    u8 *key = G2W(c->x[0], 0x40);
     memset(key, 0, 0x40);
     key[0] = 1;                          /* type */
     key[3] = (u8)(c->x[2] & 1);          /* local play */

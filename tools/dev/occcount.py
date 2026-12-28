@@ -4,7 +4,8 @@ running game.
     python tools/dev/occcount.py <out.tsv> [--pid <pid>] [--from <seconds>] [--seconds <seconds>]
 
 Waits --from seconds (default 0), then counts over --seconds (default 20). One line per function that ran in that time:
-guest address, entries, guest instructions; the whole time's totals since the start in two more columns. The counters are
+guest address, entries, guest instructions; the whole time's totals since the start in two more columns; last the write
+marks set in that time (SSBU_STORE_MARKS=1). The counters are
 not atomic: threads running the same function at once lose some."""
 import ctypes
 import struct
@@ -53,9 +54,9 @@ def counters(h):
 
 def snapshot(h, where):
     out, raw = {}, read(h, *where)
-    for a, n, i, _z in struct.iter_unpack("<QQQQ", raw[:len(raw) // 32 * 32]):
+    for a, n, i, m in struct.iter_unpack("<QQQQ", raw[:len(raw) // 32 * 32]):
         if a:
-            out[a] = (n, i)
+            out[a] = (n, i, m)
     return out
 
 
@@ -75,11 +76,11 @@ def main():
     b = snapshot(h, where)
     ran = 0
     with open(sys.argv[1], "w", newline="\n") as f:
-        for g, (n, i) in sorted(b.items()):
+        for g, (n, i, m) in sorted(b.items()):
             if i:
-                n0, i0 = a.get(g, (0, 0))
+                n0, i0, m0 = a.get(g, (0, 0, 0))
                 ran += i > i0
-                f.write(f"{g:x}\t{n - n0}\t{i - i0}\t{n}\t{i}\n")
+                f.write(f"{g:x}\t{n - n0}\t{i - i0}\t{n}\t{i}\t{m - m0}\n")
     print(f"{len(b):,} counted functions; {sum(v[1] > 0 for v in b.values()):,} ran since the start, {ran:,} in the time measured")
 
 

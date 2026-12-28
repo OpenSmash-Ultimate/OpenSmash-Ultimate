@@ -186,11 +186,63 @@ static u64 address_made(const CONTEXT *x) {
     if (mod == 1) d = (i8)*p; else if (mod == 2) memcpy(&d, p, 4);
     return a + (u64)(i64)d;
 }
+#ifdef SSBU_STORE_MARKS
+/* The write marks (recomp.h rt_mark), judged: every byte that a run of the code under test wrote must have its mark, but
+ * those next to where the stack pointer started (the stack's pages are compared whole). The table's pages come on their
+ * first touch. A mark of an address outside the guest's memory (a stray value) is passed over, like the runtime's. */
+#define TABLE_LOW 0x10000000ull
+#define TABLE_END 0x30000000ull
+static u64 mark_pages[4096], unmarked; static int nmark_pages, judge;
+static int mark_fault(EXCEPTION_POINTERS *e, u64 a) {
+    CONTEXT *x = e->ContextRecord; const u8 *p = (const u8 *)x->Rip; i32 d;
+    if (e->ExceptionRecord->ExceptionInformation[0] == 8) return 0;
+    if (a >= TABLE_LOW && a < TABLE_END) {
+        u64 q = a & ~(PAGE - 1);
+        if (nmark_pages == 4096 || !VirtualAlloc((void *)q, PAGE, MEM_COMMIT, PAGE_READWRITE)) return 0;
+        mark_pages[nmark_pages++] = q; return 1;
+    }
+    if ((*p & 0xF0) == 0x40) p++;
+    if (*p++ != 0xC6 || (*p & 0xF8) != 0x80) return 0;
+    p += (*p & 7) == 4 ? 2 : 1; memcpy(&d, p, 4);
+    if (d != -0x50000000 || p[4] != 1) return 0;
+    x->Rip = (u64)(p + 5); return 1;
+}
+static int is_marked(u64 q) { MEMORY_BASIC_INFORMATION m; for (int k = 0; k < nmark_pages; k++) if (mark_pages[k] == (q & ~(PAGE - 1))) return *(u8 *)q; (void)m; return 0; }
+static u64 own_stack(void) {                                   /* how far from there the function's frame can reach, either way */
+    u64 z = 0x200; int more = 0;
+    for (u32 i = 0; i < cur.size / 4; i++) {
+        u32 w = code[(cur.start >> 2) + i];
+        if ((w & 0xFF8003FF) == 0xD10003FF) z += (u64)(w >> 10 & 0xFFF) << (w >> 22 & 1 ? 12 : 0);                    /* sub sp, sp, n */
+        else if ((w & 0x3B8003E0) == 0x298003E0) z += 0x200;                                                          /* a pair, sp moved */
+        else if (((w & 0xFFE0001F) == 0xCB20001F) || (w & 0xFF80001F) == 0x9200001F || (w & 0xFF80001F) == 0x9100001F) more = 1;   /* sub sp, x, x; and sp, x, n; add sp, x, n */
+    }
+    return more ? z + 0x4000 : z;
+}
+static u64 near_sp;
+static void judged(u64 a, u64 now_, u64 was_) {                /* the 8 bytes at a */
+    if (!judge || unmarked || a - (HEAP + HEAP_SIZE / 2 - near_sp) < 2 * near_sp || a < RT_MARK_LOW || a >= RT_MARK_LOW + RT_MARK_BYTES) return;
+    for (u64 i = a; i < a + 8; i++, now_ >>= 8, was_ >>= 8) if ((now_ ^ was_) & 255) {
+        u64 q = (u64)RT_MARK_OF(i);
+        if (!is_marked(q) && !((i & 255) < RT_MARK_REACH && is_marked(q - 1))) { unmarked = i; return; }
+    }
+}
+static void marks_away(void) {
+    int keep = nmark_pages <= 32;
+    for (int k = 0; k < nmark_pages; k++) if (keep) memset((void *)mark_pages[k], 0, PAGE); else VirtualFree((void *)mark_pages[k], PAGE, MEM_DECOMMIT);
+    if (!keep) nmark_pages = 0;
+}
+#else
+#define judged(a, now_, was_) ((void)0)
+#define marks_away() ((void)0)
+#endif
 static LONG CALLBACK on_page(EXCEPTION_POINTERS *e) {
     EXCEPTION_RECORD *r = e->ExceptionRecord;
     if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
     u64 a = r->ExceptionInformation[1], p = a & ~(PAGE - 1), g = a & ~0xFFFFull;
     if (!a && r->ExceptionInformation[0] != 8) { u64 m = address_made(e->ContextRecord); if ((u64)((i64)(m << 16) >> 16) != m) a = ~0ull; }
+#ifdef SSBU_STORE_MARKS
+    if (mark_fault(e, a)) return EXCEPTION_CONTINUE_EXECUTION;
+#endif
     fault_at = a;
     if (r->ExceptionInformation[0] == 8 || a < 0x10000 || a >= 0x7FFFFFFE0000ull) return EXCEPTION_CONTINUE_SEARCH;
     if (a >= base && a < base + image_size) {
@@ -212,15 +264,16 @@ static void settle(u64 *written, u64 *writes) {                /* what the run w
     u64 n = 0, h = 0;
     for (u64 p = 0; p < HEAP_SIZE; p += PAGE) if (memcmp((void *)(HEAP + p), shadow + p, PAGE)) for (u64 i = p; i < p + PAGE; i += 8) {
         u64 *a = (u64 *)(HEAP + i), was_ = *(u64 *)(shadow + i);
-        if (*a != was_) { n++; h += mix(mix(HEAP + i) ^ *a); *a = was_; }
+        if (*a != was_) { n++; h += mix(mix(HEAP + i) ^ *a); judged(HEAP + i, *a, was_); *a = was_; }
     }
-    for (int k = 0; k < nextra; k++) for (u64 a = extra[k]; a < extra[k] + PAGE; a += 8) { u64 v = *(u64 *)a; if (v != pattern(a)) { n++; h += mix(mix(a) ^ v); } }
+    for (int k = 0; k < nextra; k++) for (u64 a = extra[k]; a < extra[k] + PAGE; a += 8) { u64 v = *(u64 *)a; if (v != pattern(a)) { n++; h += mix(mix(a) ^ v); judged(a, v, pattern(a)); } }
     for (int k = 0; k < nregions; k++) VirtualFree((void *)regions[k], 0, MEM_RELEASE);
     for (int k = 0; k < npages; k++) {
         DWORD old; u64 stop = pages[k] + PAGE < base + image_size ? pages[k] + PAGE : base + image_size;
-        for (u64 a = pages[k]; a + 8 <= stop; a += 8) { u64 was_ = *(u64 *)(pristine_image + (a - base)); if (*(u64 *)a != was_) { n++; h += mix(mix(a) ^ *(u64 *)a); *(u64 *)a = was_; } }
+        for (u64 a = pages[k]; a + 8 <= stop; a += 8) { u64 was_ = *(u64 *)(pristine_image + (a - base)); if (*(u64 *)a != was_) { n++; h += mix(mix(a) ^ *(u64 *)a); judged(a, *(u64 *)a, was_); *(u64 *)a = was_; } }
         VirtualProtect((void *)pages[k], PAGE, PAGE_READONLY, &old);
     }
+    marks_away();
     nregions = nextra = npages = 0; *written = n; *writes = h;
 }
 
@@ -266,6 +319,9 @@ static void one(GuestFn *fn, u64 seed, u32 way, struct End *e) {   /* (way: 0 fr
     if ((noted & ~63u) != csr) { printf("the code changed MXCSR: %x\n", noted); fflush(stdout); exit(2); }
     e->at = e->fault == EXCEPTION_ACCESS_VIOLATION ? fault_at : 0;
     e->calls = calls; e->trace = trace;
+#ifdef SSBU_STORE_MARKS
+    judge = fn != interpret && (!e->fault || e->fault == EH_CODE); unmarked = 0; if (judge) near_sp = own_stack();
+#endif
     settle(&e->written, &e->writes);
 }
 static int same_end(const struct End *a, const struct End *b) {
@@ -317,6 +373,9 @@ int main(int argc, char **argv) {
         shadow = malloc(HEAP_SIZE);
         for (u64 i = 0; i < HEAP_SIZE; i += 8) *(u64 *)(HEAP + i) = *(u64 *)(shadow + i) = pattern(HEAP + i);
     }
+#ifdef SSBU_STORE_MARKS
+    if (VirtualAlloc((void *)TABLE_LOW, TABLE_END - TABLE_LOW, MEM_RESERVE, PAGE_READWRITE) != (void *)TABLE_LOW) { fprintf(stderr, "no room for the marks\n"); return 2; }
+#endif
     AddVectoredExceptionHandler(1, on_page);
     patience = getenv("OCCSWEEP_FIRST") ? 300 : 2000;         /* (set: for code known to be wrong; one difference a function is enough) */
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &runner, 0, FALSE, DUPLICATE_SAME_ACCESS);
@@ -341,6 +400,13 @@ int main(int argc, char **argv) {
             u32 pc = here;
             one(sweep_code[k], seed, way, &o);
             int v = verdict(&r, &o, pc);
+#ifdef SSBU_STORE_MARKS
+            if (v < 2 && unmarked) {
+                printf("DIFF %u %u %llx from %llx at 0 no mark for the write at %llx (from the stack pointer %llx) |\n", k, s, base + cur.start, base + from, unmarked, unmarked - (HEAP + HEAP_SIZE / 2)); fflush(stdout);
+                v = 3; if (getenv("OCCSWEEP_FIRST")) { kinds[3]++; break; }
+                kinds[3]++; goto next;
+            }
+#endif
             if (v == 3) {                                      /* (a stray pointer into this process: only what differs again counts) */
                 one(interpret, seed, way, &x); int again = same_way(&r, &x) && r.fault == x.fault && same_end(&r, &x);
                 one(sweep_code[k], seed, way, &x);
