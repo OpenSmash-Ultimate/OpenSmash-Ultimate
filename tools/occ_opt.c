@@ -1972,7 +1972,8 @@ frame:
    same in the C path). A mark at an address stands for the bytes from there to 128 further on, over the end of its block
    too, so one at the lowest address does for all stores of a basic block within that reach of each other: from the same
    base register, with no call between them. None for a store to the stack pointer plus a constant: rollback compares the
-   stacks' pages in use whole. (After Dragoon's marks, github.com/AlephZeroChill/Dragoon docs/x64.md: the idea, not its code.) */
+   stacks' pages in use whole. (After Dragoon's marks, github.com/AlephZeroChill/Dragoon docs/x64.md, copyright 2026 AlephZeroChill, MIT license: the idea,
+   not its code.) */
 #define MARK_AT (-0x50000000)
 #define MARK_LOW 0x6000000000ull                              /* what the table covers: from here to 0x8000000000 */
 #define MARK_REACH 128
