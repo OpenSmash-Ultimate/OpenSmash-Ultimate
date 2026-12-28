@@ -1,5 +1,5 @@
 """Whether the game's stores mark what they write (tools/marks.py): one answer for the recompiler, both compilers, the library
-and the runtime, on by default on Windows alone."""
+and the runtime, on by default on Windows, Linux and macOS."""
 import os
 import subprocess
 import sys
@@ -23,22 +23,23 @@ class StoreMarks(unittest.TestCase):
             return marks.on(env)
 
     def test_the_default(self):
-        for system in ('win32', 'linux'):
+        for system in ('win32', 'linux', 'darwin'):
             self.assertTrue(self.on(system))
             self.assertTrue(self.on(system, SSBU_STORE_MARKS=''))
             self.assertTrue(self.on(system, SSBU_STORE_MARKS='1'))
             self.assertFalse(self.on(system, SSBU_STORE_MARKS='0'))
-        self.assertFalse(self.on('darwin'))
-        self.assertFalse(self.on('darwin', SSBU_STORE_MARKS='0'))
+        # (a system whose runtime has no place for the table)
+        self.assertFalse(self.on('freebsd'))
+        self.assertFalse(self.on('freebsd', SSBU_STORE_MARKS='0'))
         with self.assertRaises(SystemExit):
-            self.on('darwin', SSBU_STORE_MARKS='1')
+            self.on('freebsd', SSBU_STORE_MARKS='1')
 
     def test_nothing_else_reads_the_setting(self):
         for path in (ROOT / 'tools').rglob('*.py'):
             if path.name != 'marks.py':
                 self.assertNotIn('get("SSBU_STORE_MARKS"', path.read_text(encoding='utf-8', errors='replace'), str(path))
 
-    @unittest.skipUnless(sys.platform in marks.SYSTEMS, 'the marks are for Windows and Linux')
+    @unittest.skipUnless(sys.platform in marks.SYSTEMS, 'the marks are for Windows, Linux and macOS')
     def test_all_of_the_build_has_the_same_answer(self):
         for value, want in ((None, '1 1 1 0 0 0 1 1'), ('0', '0 0 0 0 0 0 0 0')):
             env = {k: v for k, v in os.environ.items() if k not in ('SSBU_STORE_MARKS', 'SSBU_OCC')}

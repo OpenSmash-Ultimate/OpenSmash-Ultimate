@@ -158,6 +158,18 @@ def wants(words):
 
 def build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=False, exact=None):
     """The program that compares, and what it is about: {"exe", "done": [(offset, size)], "left": {offset: why}, ...}."""
+    was_marks = os.environ.pop("SSBU_STORE_MARKS", None)   # (occarm.c does not map the mark table)
+    os.environ["SSBU_STORE_MARKS"] = "0"
+    try:
+        return _build(sample, work, fault, level, today, per, stops, exact)
+    finally:
+        if was_marks is None:
+            os.environ.pop("SSBU_STORE_MARKS", None)
+        else:
+            os.environ["SSBU_STORE_MARKS"] = was_marks
+
+
+def _build(sample, work, fault=0, level="-O0", today=False, per=20000, stops=False, exact=None):
     os.makedirs(work, exist_ok=True)
     img, L, BASE = sample.img, sample.lifter(), sample.base
     with open(os.path.join(work, "image.bin"), "wb") as f:

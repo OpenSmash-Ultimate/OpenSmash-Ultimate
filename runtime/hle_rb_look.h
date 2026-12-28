@@ -33,9 +33,9 @@ static long long lk_looks, lk_not, lk_kept, lk_gone;   /* (looks; left out for a
 
 /* No thread is in a look after this, and none goes in before the next lk_start. (Any thread.) */
 void rb_look_end(void) {
-    if (!lk_gate) return;
+    if (!__atomic_load_n(&lk_gate, __ATOMIC_ACQUIRE)) return;
     InterlockedAnd(&lk_gate, ~LK_OPEN);
-    for (u32 n = 1; lk_gate; n++) { YieldProcessor(); if (n % 2048 == 0) SwitchToThread(); }
+    for (u32 n = 1; __atomic_load_n(&lk_gate, __ATOMIC_ACQUIRE); n++) { YieldProcessor(); if (n % 2048 == 0) SwitchToThread(); }
 }
 static int lk_differ(const u8 *p, const u8 *q, u32 n) {
     __m128i x = _mm_setzero_si128();

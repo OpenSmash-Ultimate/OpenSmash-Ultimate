@@ -18,6 +18,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path[:0] = [p for p in (HERE, TOOLS) if p not in sys.path]
+import marks  # noqa: E402
 from a64 import Unsupported  # noqa: E402
 
 SOURCES = ("occ_arm.c", "occ_macho.h", "occ_arm.py", "gen_mac.py")
@@ -31,7 +32,7 @@ class In(ctypes.Structure):
     _fields_ = [("img", ptr), ("img_len", u64), ("base", u64), ("fn", ptr), ("nfn", u64), ("entry", ptr), ("pad", ptr),
                 ("npad", u64), ("tab", ptr), ("ntab", u64), ("targets", ptr), ("bad", ptr), ("nbad", u64),
                 ("path", ctypes.c_char_p), ("prefix", ctypes.c_char_p), ("result", ptr), ("stats", u64 * 8),
-                ("missing", ptr), ("cmissing", u64), ("nmissing", u64), ("fault", u64), ("way", ptr), ("cway", u64), ("nway", u64), ("stops", u64), ("xfer", u64)]
+                ("missing", ptr), ("cmissing", u64), ("nmissing", u64), ("fault", u64), ("way", ptr), ("cway", u64), ("nway", u64), ("stops", u64), ("xfer", u64), ("marks", u64)]
 
 
 STATS = ("insns", "host", "functions", "slots", "frames", "context", "traps", "again")
@@ -218,6 +219,9 @@ class Module:
         s.img, s.img_len, s.base, s.entry = shared.img.at, shared.img.len, self.L.base, ctypes.addressof(shared.entry)
         s.nfn, s.npad, s.ntab, s.nbad = len(self.funcs), self.npad, self.ntab, getattr(self, "nbad", 0)
         s.path, s.prefix, s.xfer = os.fsencode(path), prefix, int(self.L.xfer)
+        _mk = marks.on()
+        # SSBU_MARK_STORE=strb is NOT safe with SSBU_RB_LOOK=1 (Arm ordering); default stlrb is required for LOOK=1.
+        s.marks = 0 if not _mk else (1 if os.environ.get("SSBU_MARK_STORE", "").strip() == "strb" else 2)
         return s
 
     def compile(self, path, prefix="f_", fault=0, stops=False):

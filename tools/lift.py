@@ -118,7 +118,7 @@ _RE_TRAP = re.compile(r"(rt_trap\(c, [^;]*;)")
 
 
 def store_marks():
-    """Whether the game's stores mark the guest memory they are to (tools/marks.py: on Windows and Linux, unless SSBU_STORE_MARKS=0)."""
+    """Whether the game's stores mark the guest memory they are to (tools/marks.py: on by default, unless SSBU_STORE_MARKS=0)."""
     return marks.on()
 
 

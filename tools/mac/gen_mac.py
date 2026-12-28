@@ -33,6 +33,7 @@ TOOLS = os.path.dirname(HERE)
 sys.path[:0] = [p for p in (HERE, TOOLS) if p not in sys.path]
 import occ_arm  # noqa: E402
 import lift  # noqa: E402
+import marks  # noqa: E402
 import nan_ops  # noqa: E402
 import occ_build  # noqa: E402
 
@@ -124,7 +125,9 @@ def chosen(name, path, funcs, log=print, env=None):
 def tools_digest():
     """What our code depends on: the compiler, its list, and the runtime headers whose layout it writes into code."""
     import objcache
-    h = hashlib.sha256(occ_arm.digest().encode() + b"\nsplit" * split())
+    mk_on = marks.on()
+    mk_kind = os.environ.get("SSBU_MARK_STORE", "").strip().encode() if mk_on else b""
+    h = hashlib.sha256(occ_arm.digest().encode() + b"\nsplit" * split() + b"\nmarks" * mk_on + (b"\nmk=" + mk_kind if mk_kind else b""))
     if os.path.exists(UNTESTED):
         with open(UNTESTED, "rb") as f:
             h.update(f.read().replace(b"\r\n", b"\n"))

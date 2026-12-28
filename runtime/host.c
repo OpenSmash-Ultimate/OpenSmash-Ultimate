@@ -1457,7 +1457,7 @@ static void marks_again(int check, const char *why) {
 #endif
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
-#ifdef SSBU_STORE_MARKS
+#if defined(SSBU_STORE_MARKS) && defined(_WIN32)
     if (marks_fault(e) == EXCEPTION_CONTINUE_EXECUTION) return EXCEPTION_CONTINUE_EXECUTION;   /* (asked before marks_fault itself) */
 #endif
     if (rt_probing) return EXCEPTION_CONTINUE_SEARCH;
@@ -1840,6 +1840,18 @@ static void install_signals(void) {
     rt_thread_signal_stack();
     void *warm[4];
     backtrace(warm, 4);   /* (its first call loads the unwinder: not inside a signal handler) */
+}
+#endif
+
+#if defined(SSBU_STORE_MARKS) && defined(__APPLE__)
+int rt_marks_map(u64 at, u64 size);   /* (runtime/macos/memory.c) */
+static void marks_reserve(void) {
+    marks_there = rt_marks_map(RT_MARK_TABLE, RT_MARK_TABLE_BYTES);
+    if (!marks_there) fprintf(stderr, "[boot] store marks: could not open table [%#llx, %#llx)\n",
+                              (unsigned long long)RT_MARK_TABLE, (unsigned long long)(RT_MARK_TABLE + RT_MARK_TABLE_BYTES));
+}
+static void marks_taken(char *out, size_t n) {
+    snprintf(out, n, "its stores set marks, and the system gave no memory for them (%llu MB of addresses)", (unsigned long long)RT_MARK_TABLE_BYTES >> 20);
 }
 #endif
 
@@ -2942,7 +2954,7 @@ static DWORD WINAPI crash_test(void *seconds) {
 
 int main(int argc, char **argv) {
     const char *dir = argc >= 2 ? argv[1] : NULL;
-#ifdef SSBU_STORE_MARKS
+#if defined(SSBU_STORE_MARKS) && !defined(__APPLE__)   /* (macOS: once mac_start has opened the window it is in) */
     marks_reserve();
 #endif
     int options = 2;   /* (where the options after it start) */
@@ -2956,6 +2968,9 @@ int main(int argc, char **argv) {
 #endif
 #ifdef __APPLE__
     mac_start(&dir, &options);
+#ifdef SSBU_STORE_MARKS
+    marks_reserve();
+#endif
 #endif
 #ifdef SSBU_GAME_DLL
     if (argc == 2 && !strcmp(argv[1], "--game-library")) return game_open(1) ? 0 : 4;

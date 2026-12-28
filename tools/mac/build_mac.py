@@ -54,6 +54,7 @@ import build_commit  # noqa: E402
 import game_dll  # noqa: E402
 import icon  # noqa: E402
 import localization  # noqa: E402
+import marks  # noqa: E402
 import disk_room  # noqa: E402
 import ladder  # noqa: E402
 import landing_tables  # noqa: E402
@@ -82,7 +83,10 @@ BUNDLE_ID = "io.github.sno2207.windowsmash"
 
 RUNTIME_INCLUDES = ["-I", os.path.join(RUNTIME, "macos", "include"), "-I", os.path.join(RUNTIME, "linux", "include"),
                     "-I", RUNTIME, "-I", GEN, "-F", SDL3_DIR, "-I", os.path.join(REPO, "third_party", "libvpx")]
-RUNTIME_DEFINES = ["-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL3"]
+STORE_MARKS = marks.on()
+STORE_MARKS_FLAGS = ["-DSSBU_STORE_MARKS"] if STORE_MARKS else []
+CONST_KEPT = ["-Wno-everything", "-Werror=incompatible-pointer-types-discards-qualifiers"]
+RUNTIME_DEFINES = ["-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL3", *STORE_MARKS_FLAGS]
 # runtime/*.c as on Linux, but for Direct3D 11 and its overlay: the Metal renderer (runtime/macos) instead
 # (its overlay draws the settings menu, gpu_menu.c, too)
 RUNTIME_PATTERN = r"(host|kernel|gpu\w*|hle\w*|ipc\w*|net\w*|debug_watchdog|debug_perf_session)\.c"
@@ -228,7 +232,7 @@ def game_command():
     flags = list(CFLAGS)
     if "-isysroot" in flags[:-1]:
         flags[flags.index("-isysroot") + 1] = "<sdk>"
-    return subprocess.list2cmdline([CLANG, *flags, *CXXFLAGS, "-I", RUNTIME])
+    return subprocess.list2cmdline([CLANG, *flags, *CXXFLAGS, *STORE_MARKS_FLAGS, "-I", RUNTIME])
 
 
 def source_id(path):
@@ -358,9 +362,9 @@ def game_jobs():
                 if not os.path.exists(wrapper) or read(wrapper) != text:
                     with open(wrapper, "w") as f:
                         f.write(text)
-                jobs.append((wrapper, obj, opt, ["-I", RUNTIME] + (GAME_DLL_CXX if GAME_DLL else [])))
+                jobs.append((wrapper, obj, opt, ["-I", RUNTIME, *STORE_MARKS_FLAGS] + (GAME_DLL_CXX if GAME_DLL else [])))
             else:
-                jobs.append((src, obj, opt, ["-I", RUNTIME]))
+                jobs.append((src, obj, opt, ["-I", RUNTIME, *STORE_MARKS_FLAGS]))
     os.makedirs(OBJ, exist_ok=True)
     with open(GAME_SOURCES, "w", encoding="utf-8", newline="\n") as f:   # (what is up to date; record_compiled adds the rest)
         f.write("# " + game_command() + "\n" + "".join(kept))
@@ -535,7 +539,7 @@ def library_sources():
     for name, text in ((game_dll.TABLES[:-2], game_dll.tables_text(RUNTIME)), ("nro_table", nro_table_text(nro_names()))):
         src = os.path.join(GEN, name + ".c")
         write_if_changed(src, text)
-        out.append((src, os.path.join(OBJ, "game", name + ".o"), ["-I", RUNTIME]))
+        out.append((src, os.path.join(OBJ, "game", name + ".o"), ["-I", RUNTIME, *STORE_MARKS_FLAGS]))
     return out
 
 
@@ -562,7 +566,7 @@ def runtime_jobs(ahead=False):
     jobs = []
     for src, obj in runtime_sources():
         if every or needs(obj, src, *headers):
-            jobs.append((src, obj, "-O2", RUNTIME_INCLUDES + RUNTIME_DEFINES
+            jobs.append((src, obj, "-O2", RUNTIME_INCLUDES + RUNTIME_DEFINES + CONST_KEPT
                          + (GAME_DLL_CXX if GAME_DLL and src.endswith(".cpp") else [])))
     for src, obj, flags in ([] if ahead else generated_sources() + (library_sources() if GAME_DLL else [])) + [landing_source()]:
         if every or needs(obj, src, *headers):
@@ -847,8 +851,11 @@ def link_library(objs):
         f.write("".join(o + "\n" for o in objs))
     partial = os.path.join(OUT, "ssbu_game.partial")
     t0 = time.time()
+    exports = ["-Wl,-exported_symbol,_" + game_dll.ENTRY]
+    if STORE_MARKS:
+        exports.append("-Wl,-exported_symbol,_ssbu_store_marks")
     code, out = run([CLANG, *TARGET, "-dynamiclib", "-Xlinker", "-filelist", "-Xlinker", filelist, "-o", partial, "-lc++",
-                     "-Wl,-no_deduplicate", "-Wl,-exported_symbol,_" + game_dll.ENTRY, "-install_name", "@rpath/" + game_dll.DYLIB])
+                     "-Wl,-no_deduplicate", *exports, "-install_name", "@rpath/" + game_dll.DYLIB])
     if code:
         print("the game library's link failed\n" + "\n".join(link_errors(out))[:6000])
         return failed(out)

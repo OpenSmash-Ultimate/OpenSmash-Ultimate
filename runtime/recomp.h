@@ -201,7 +201,13 @@ static inline void stv128(Cpu *c, int n, u64 a) { memcpy(RT_HOST(a), &c->v[n], 1
 #define RT_MARK_BYTES 0x2000000000ull
 #define RT_MARK_SHIFT 8
 #define RT_MARK_REACH 128
+#ifdef __APPLE__
+/* macOS: inside rt_guest_window() at guest offset [0x60000000, 0x80000000) (512 MB, unused by the game).
+ * Uses RT_MEMBASE (already in x17 in occ_arm.c), so no extra register is reserved. */
+#define RT_MARK_OF(a) ((u8 *)(uintptr_t)(RT_MEMBASE + ((u64)(a) >> RT_MARK_SHIFT)))
+#else
 #define RT_MARK_OF(a) ((u8 *)(uintptr_t)(((u64)(a) >> RT_MARK_SHIFT) - 0x50000000ull))
+#endif
 static inline void rt_mark(u64 a) { __atomic_store_n(RT_MARK_OF(a), 1, __ATOMIC_RELEASE); }
 #define RT_MARKED(T, N) \
     static inline void nst##N(u64 a, T v) { st##N(a, v); } \
