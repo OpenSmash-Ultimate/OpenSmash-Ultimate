@@ -1547,10 +1547,12 @@ static void jobs_finish(int helpers) {
     /* (one with jobs in hand may have lost its processor, to this very thread too: after a moment it is given way) */
     for (int n = 0; jobs_gate_on ? jobs_gate != 0 : jobs_done < helpers; n++)
         if (jobs_gate_on && n >= 2000) SwitchToThread(); else YieldProcessor();
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
     t = now_ms() - t;
     jobs_waits[all]++; jobs_wait_sum[all] += t; if (t > 2) jobs_waits_long[all]++; if (t > jobs_wait_max[all]) jobs_wait_max[all] = t;
 #else
     while (jobs_done < helpers) YieldProcessor();
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
 #endif
 }
 static void jobs_together(int helpers) { jobs_call(helpers); jobs_finish(helpers); }

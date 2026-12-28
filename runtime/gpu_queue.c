@@ -128,13 +128,13 @@ int gpu_queue_after(u64 mark, void (*fn)(void)) {
     if (enabled != 1) return 0;
     AcquireSRWLockExclusive(&lock);
     int later = (i64)(mark - done) > 0;
-    if (later) { after_fn = fn; after_mark = mark; after_busy = 1; }
+    if (later) { after_fn = fn; after_mark = mark; __atomic_store_n(&after_busy, 1, __ATOMIC_RELEASE); }
     ReleaseSRWLockExclusive(&lock);
     return later;   /* 0: they have run already (the caller does it itself) */
 }
-int gpu_queue_after_done(void) { return !after_busy; }
+int gpu_queue_after_done(void) { return !__atomic_load_n(&after_busy, __ATOMIC_ACQUIRE); }
 void gpu_queue_after_wait(void) {
-    if (!after_busy) return;
+    if (!__atomic_load_n(&after_busy, __ATOMIC_ACQUIRE)) return;
     AcquireSRWLockExclusive(&lock);
     while (after_busy) SleepConditionVariableSRW(&progress, &lock, INFINITE, 0);
     ReleaseSRWLockExclusive(&lock);
@@ -191,7 +191,7 @@ static DWORD WINAPI gpu_thread(LPVOID unused) {
             ReleaseSRWLockExclusive(&lock);
             fn();
             AcquireSRWLockExclusive(&lock);
-            after_busy = 0;
+            __atomic_store_n(&after_busy, 0, __ATOMIC_RELEASE);
         }
         LARGE_INTEGER done_at; QueryPerformanceCounter(&done_at);
         done_qpc[done % JOBS] = (i64)done_at.QuadPart;
