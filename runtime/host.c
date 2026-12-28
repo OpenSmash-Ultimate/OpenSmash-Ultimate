@@ -1383,6 +1383,21 @@ static void marks_reserve(void) {
     marks_there = VirtualAlloc((void *)(uintptr_t)RT_MARK_TABLE, RT_MARK_TABLE_BYTES, MEM_RESERVE, PAGE_READWRITE) == (void *)(uintptr_t)RT_MARK_TABLE;
     if (marks_there) AddVectoredExceptionHandler(1, marks_fault);
 }
+static void marks_taken(char *out, size_t n) {   /* (why not: what lies there now, for the log) */
+    for (u64 a = RT_MARK_TABLE; a < RT_MARK_TABLE + RT_MARK_TABLE_BYTES;) {
+        MEMORY_BASIC_INFORMATION m;
+        if (!VirtualQuery((void *)(uintptr_t)a, &m, sizeof m) || !m.RegionSize) break;
+        if (m.State != MEM_FREE) {
+            char file[MAX_PATH] = "";
+            if (m.Type == MEM_IMAGE) GetModuleFileNameA((HMODULE)m.AllocationBase, file, sizeof file);
+            snprintf(out, n, "its stores set marks, and the marks' place in memory is taken: %#llx, %llu KB, %s %s", (unsigned long long)a,
+                     (unsigned long long)m.RegionSize >> 10, m.Type == MEM_IMAGE ? "a program's file" : m.Type == MEM_MAPPED ? "a mapped file" : "memory", file);
+            return;
+        }
+        a = (u64)(uintptr_t)m.BaseAddress + m.RegionSize;
+    }
+    snprintf(out, n, "its stores set marks, and the system gave no memory for them (%llu MB of addresses)", (unsigned long long)RT_MARK_TABLE_BYTES >> 20);
+}
 #endif
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
@@ -2714,10 +2729,20 @@ static int game_open(int quiet) {
     RtGameEntry *entry = (RtGameEntry *)dlsym(lib, RT_GAME_ENTRY);
 #endif
     if (!entry) return game_refused(quiet, path, "it has no " RT_GAME_ENTRY ": not a game library");
-#if defined(SSBU_STORE_MARKS) && defined(_WIN32)
+    /* (a library whose stores set marks writes to their table: without one its first store would end the game, saying nothing) */
+#ifdef _WIN32
     const int *marked = (const int *)(void *)GetProcAddress(lib, "ssbu_store_marks");
-    if (marked && *marked && !marks_there) return game_refused(quiet, path, "its stores set marks, and the marks' place in memory is taken");
+#else
+    const int *marked = (const int *)dlsym(lib, "ssbu_store_marks");
+#endif
+#ifdef SSBU_STORE_MARKS
+    if (marked && *marked && !marks_there) {
+        marks_taken(detail, sizeof detail);
+        return game_refused(quiet, path, detail);
+    }
     rt_marks_on = marked && *marked;
+#else
+    if (marked && *marked) return game_refused(quiet, path, "its stores set marks (SSBU_STORE_MARKS=1 when it was built), and this program was built without them");
 #endif
     const RtGameTables *t = entry();
     if (!t || t->abi != RT_GAME_ABI) {
@@ -2905,6 +2930,13 @@ int main(int argc, char **argv) {
 #endif
 #ifdef SSBU_GAME_DLL
     if (!game_open(0)) return 4;
+#elif defined(SSBU_STORE_MARKS)
+    if (!marks_there) {   /* (the game is in this program, its stores set marks) */
+        char why[512];
+        marks_taken(why, sizeof why);
+        fprintf(stderr, "[boot] the game cannot start: %s\n", why);
+        return 4;
+    }
 #endif
     rt_build_commit_boot();   /* (the commit this build is, and the sources': SSBU_BUILD_COMMIT_CHECK) */
     if (!game_version_ok()) return 4;

@@ -7,6 +7,7 @@ import bisect
 import os
 import re
 import struct
+import sys
 from collections import Counter
 
 import regcache
@@ -117,7 +118,10 @@ _RE_TRAP = re.compile(r"(rt_trap\(c, [^;]*;)")
 
 def store_marks():
     """SSBU_STORE_MARKS=1 (default off): the game's stores mark the guest memory they are to (runtime/recomp.h rt_mark)."""
-    return os.environ.get("SSBU_STORE_MARKS", "").strip() == "1"
+    on = os.environ.get("SSBU_STORE_MARKS", "").strip() == "1"
+    if on and sys.platform != "win32":   # (only runtime/host.c's Windows part makes the marks' table: the game's first store would end it)
+        raise SystemExit("SSBU_STORE_MARKS=1 is for Windows only: this system's runtime has no place for the marks. Remove the setting.")
+    return on
 
 
 MARK_REACH = 128   # (runtime/recomp.h RT_MARK_REACH)

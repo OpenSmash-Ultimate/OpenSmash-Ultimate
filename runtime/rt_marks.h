@@ -13,6 +13,9 @@
 #include "recomp.h"
 
 #ifdef SSBU_STORE_MARKS   /* (recomp.h has the table's place and what a mark covers) */
+#ifndef _WIN32
+#error "SSBU_STORE_MARKS is for Windows only: nothing here makes the marks' table (host.c marks_reserve)"
+#endif
 #define RT_MARK_BLOCK       (1u << RT_MARK_SHIFT)
 #define RT_MARK_TABLE       (uintptr_t)RT_MARK_OF(RT_MARK_LOW)
 #define RT_MARK_TABLE_BYTES (RT_MARK_BYTES >> RT_MARK_SHIFT)
