@@ -846,7 +846,7 @@ static u64 sm_open_locked(u64 i, u64 e) {
     if (n) {
         for (u64 j = lo; j < hi; j++)
             if (sm_bit(sm_cold, j)) { sm_cold[j >> 6] &= ~(1ull << (j & 63)); sm_hot[j >> 6] |= 1ull << (j & 63); }
-        sm_protect(G2H(ALIAS_BASE + (lo << 12)), (hi - lo) << 12, PAGE_READWRITE);
+        sm_protect(G2V(ALIAS_BASE + (lo << 12)), (hi - lo) << 12, PAGE_READWRITE);
     }
     return n;
 #endif
@@ -877,7 +877,7 @@ static int sm_cold_fault(void *a) {
             sm_near[i >> 6] &= ~(1ull << (i & 63));
         }
         al_cpu_wrote(H2G(a), 1); sm_opened += sm_open_locked(g, g + grp); sm_faults++;
-    } else sm_protect(G2H(ALIAS_BASE + (h << 12)), SM_HP << 12, PAGE_READWRITE);   /* (opened by another thread meanwhile, or no page of it cold) */
+    } else sm_protect(G2V(ALIAS_BASE + (h << 12)), SM_HP << 12, PAGE_READWRITE);   /* (opened by another thread meanwhile, or no page of it cold) */
     ReleaseSRWLockExclusive(&sm_lock);
     QueryPerformanceCounter(&f1);
     InterlockedAdd64(&sm_fault_ticks, f1.QuadPart - f0.QuadPart);
@@ -2562,7 +2562,20 @@ static void mk_verify(void) {
             if (!(cmp_word(a >> 6) >> (a & 63) & 1) || !c || !is_present(c, (u32)((p >> 12) & (CH_PAGES - 1)))) continue;
             mk_chk_written++;
             if (sm_bit(mk_stack, a)) { mk_chk_stack++; continue; }
+#ifdef __APPLE__
+            /* macOS reports 16 KiB host pages as four 4 KiB subpages: only an entire 16 KiB group with
+             * no mark is flagged here; a single unmarked write sharing a 16 KiB page with a marked one
+             * is still caught by the byte-for-byte shadow comparison below. */
+            {
+                u64 g0 = a & ~3ull;
+                int any = 0;
+                for (u64 s = 0; s < 4; s++)
+                    if (g0 + s < SM_PAGES && (mk_had[g0 + s] == mk_gen || mk_marked(g0 + s) || sm_bit(mk_stack, g0 + s))) any = 1;
+                if (any) continue;
+            }
+#else
             if (mk_had[a] == mk_gen || mk_marked(a)) continue;
+#endif
             mk_chk_unmarked++;
             if (told++ < 60) fprintf(stderr, "[rb] marks check: page %#llx written without a mark%s\n", p, sm_gpu && sm_bit(sm_gpu, a) ? " (the GPU's memory)" : "");
         }

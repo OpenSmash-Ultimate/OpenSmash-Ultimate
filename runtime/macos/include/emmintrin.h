@@ -17,6 +17,14 @@ static inline __m128i _mm_setzero_si128(void) { return vdupq_n_u8(0); }
 static inline __m128i _mm_loadu_si128(const __m128i *p) { return vld1q_u8((const uint8_t *)p); }
 static inline void _mm_storeu_si128(__m128i *p, __m128i v) { vst1q_u8((uint8_t *)p, v); }
 static inline __m128i _mm_xor_si128(__m128i a, __m128i b) { return veorq_u8(a, b); }
+static inline __m128i _mm_or_si128(__m128i a, __m128i b) { return vorrq_u8(a, b); }
+static inline __m128i _mm_and_si128(__m128i a, __m128i b) { return vandq_u8(a, b); }
+static inline __m128i _mm_cmpeq_epi8(__m128i a, __m128i b) { return vceqq_u8(a, b); }
+static inline int _mm_movemask_epi8(__m128i a) {
+    static const uint8_t shift[16] = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+    uint8x16_t b = vandq_u8(vcltq_s8(vreinterpretq_s8_u8(a), vdupq_n_s8(0)), vld1q_u8(shift));
+    return (int)vaddv_u8(vget_low_u8(b)) | ((int)vaddv_u8(vget_high_u8(b)) << 8);
+}
 static inline __m128i _mm_add_epi64(__m128i a, __m128i b) { return RT_OF64(vaddq_u64(RT_U64(a), RT_U64(b))); }
 static inline __m128i _mm_add_epi32(__m128i a, __m128i b) { return RT_OF32(vaddq_u32(RT_U32(a), RT_U32(b))); }
 /* (each 64-bit lane's low 32 bits multiplied, to 64) */

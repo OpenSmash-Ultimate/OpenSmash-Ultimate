@@ -122,6 +122,13 @@ int rt_guest_window(void) {
     return 1;
 }
 
+/* Open the store marks' table inside the guest window (host.c marks_reserve): demand-zero RW
+ * pages over [at, at + size), unused by the game and not added to reservations[]. */
+int rt_marks_map(u64 at, u64 size) {
+    if (!inside_window(at, at + size)) return 0;
+    return mprotect((void *)(uintptr_t)at, size, PROT_READ | PROT_WRITE) == 0;
+}
+
 /* ---- the write watch's state -------------------------------------------------------------- */
 /* Watched areas, read by the fault handler without the reservations' lock: an entry is filled
  * before nareas counts it, and only ever emptied (size 0), under ww_busy. Bits: committed and
