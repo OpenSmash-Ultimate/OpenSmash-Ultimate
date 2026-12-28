@@ -851,8 +851,11 @@ def link_library(objs):
         f.write("".join(o + "\n" for o in objs))
     partial = os.path.join(OUT, "ssbu_game.partial")
     t0 = time.time()
+    exports = ["-Wl,-exported_symbol,_" + game_dll.ENTRY]
+    if STORE_MARKS:
+        exports.append("-Wl,-exported_symbol,_ssbu_store_marks")
     code, out = run([CLANG, *TARGET, "-dynamiclib", "-Xlinker", "-filelist", "-Xlinker", filelist, "-o", partial, "-lc++",
-                     "-Wl,-no_deduplicate", "-Wl,-exported_symbol,_" + game_dll.ENTRY, "-install_name", "@rpath/" + game_dll.DYLIB])
+                     "-Wl,-no_deduplicate", *exports, "-install_name", "@rpath/" + game_dll.DYLIB])
     if code:
         print("the game library's link failed\n" + "\n".join(link_errors(out))[:6000])
         return failed(out)
