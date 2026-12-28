@@ -159,7 +159,7 @@ static void i2m_load(Engine *e, u32 base, u32 arg) {   /* the I2M register block
         u64 g = guest(dst + (u64)y * pitch + x);
         if (g) {
             u32 n = line - x < 4 ? line - x : 4;
-            if (!GPU_PUT(g, &arg, n)) { memcpy(P(void, g), &arg, n); gpu_rb_wrote(g, n); }
+            if (!GPU_PUT(g, &arg, n)) { memcpy(G2W(g, n), &arg, n); gpu_rb_wrote(g, n); }
             gfx_stream_wrote(dst + (u64)y * pitch + x, n);
         }
     }
@@ -246,7 +246,7 @@ static void surface_to_guest(const DmaSurface *src) {
     for (u32 y = 0; y < h; y++)
         for (u32 x = 0; x < w; x++) {
             u64 d = guest(dma_address(&s, x * 4, y));
-            if (d && !GPU_PUT(d, px + ((u64)y * w + x) * 4, 4)) { memcpy(P(void, d), px + ((u64)y * w + x) * 4, 4); gpu_rb_wrote(d, 4); }
+            if (d && !GPU_PUT(d, px + ((u64)y * w + x) * 4, 4)) { memcpy(G2W(d, 4), px + ((u64)y * w + x) * 4, 4); gpu_rb_wrote(d, 4); }
         }
     free(px);
 #ifndef __APPLE__
@@ -288,7 +288,7 @@ static void dma_launch(Engine *e, u32 arg) {
                 u64 sv = src.base + (u64)y * src.pitch, dv = dst.base + (u64)y * dst.pitch;
                 if (gfx_copy_resident(dv, sv, (u64)line * src_bpe)) continue;
                 u64 s = guest(sv), d = guest(dv);
-                if (s && d && !GPU_PUT(d, GPU_SEEN(P(void, s), (u64)line * src_bpe), (u64)line * src_bpe)) { memmove(P(void, d), P(void, s), (size_t)line * src_bpe); gpu_rb_wrote(d, (u64)line * src_bpe); }
+                if (s && d && !GPU_PUT(d, GPU_SEEN(P(void, s), (u64)line * src_bpe), (u64)line * src_bpe)) { memmove(G2W(d, (u64)line * src_bpe), P(void, s), (size_t)line * src_bpe); gpu_rb_wrote(d, (u64)line * src_bpe); }
                 gfx_resident_written(dv, (u64)line * src_bpe);
             }
         } else if (identity) {
@@ -301,7 +301,7 @@ static void dma_launch(Engine *e, u32 arg) {
                     if (!dst.pitch_linear && 16 - ((x + dst.ox) % 16) < n) n = 16 - ((x + dst.ox) % 16);
                     if (n > bytes - x) n = bytes - x;
                     u64 s = guest(dma_address(&src, x, y)), d = guest(dma_address(&dst, x, y));
-                    if (s && d && !GPU_PUT(d, GPU_SEEN(P(void, s), n), n)) { memcpy(P(void, d), P(void, s), n); gpu_rb_wrote(d, n); }
+                    if (s && d && !GPU_PUT(d, GPU_SEEN(P(void, s), n), n)) { memcpy(G2W(d, n), P(void, s), n); gpu_rb_wrote(d, n); }
                     x += n;
                 }
         } else {   /* remapped components, constants included: element by element */
@@ -322,7 +322,7 @@ static void dma_launch(Engine *e, u32 arg) {
                         else if (sel == 5) memcpy(out + k * csize, &e->regs[0x1C1], csize);
                     }
                     if (GPU_PUT(d, out, dst_bpe)) continue;
-                    memcpy(P(void, d), out, dst_bpe);
+                    memcpy(G2W(d, dst_bpe), out, dst_bpe);
                     gpu_rb_wrote(d, dst_bpe);
                 }
         }
@@ -558,7 +558,7 @@ static int try_cb_batch(Engine *e, u32 mode, u32 m, const u32 *args, u32 avail) 
     if (!g) return 0;
     for (u64 off = 0x1000 - (cb & 0xFFF); off < bytes; off += 0x1000)
         if (gpu_va_to_guest(cb + off) != g + off) return 0;
-    if (!GPU_PUT(g, args, bytes)) { memcpy(P(void, g), args, (size_t)bytes); gpu_rb_wrote(g, bytes); }
+    if (!GPU_PUT(g, args, bytes)) { memcpy(G2W(g, bytes), args, (size_t)bytes); gpu_rb_wrote(g, bytes); }
     gfx_stream_wrote(cb, bytes);
     e->regs[0x8E3] += (u32)bytes;
     if (mode <= 1) memcpy(&e->regs[m], args, (size_t)bytes);

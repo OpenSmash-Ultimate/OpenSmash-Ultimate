@@ -72,6 +72,7 @@ static u32 rbb_len[RBB];
  * way, rbb_cut raised by the save, rbb_in by the GPU thread while it logs. */
 static volatile LONG rbb_cut, rbb_in;
 void gpu_rb_wrote(u64 g, u64 n) {
+    if (g) rt_wrote(g, n);   /* (after the write: a save does not wait for this thread) */
     if (!rb_on) return;   /* (no savestates: nothing logged, nothing paid) */
     if (!rbw_mine || !g || !n) return;
     {
@@ -131,6 +132,7 @@ int gpu_queue_after(u64 mark, void (*fn)(void)) {
     ReleaseSRWLockExclusive(&lock);
     return later;   /* 0: they have run already (the caller does it itself) */
 }
+int gpu_queue_after_done(void) { return !after_busy; }
 void gpu_queue_after_wait(void) {
     if (!after_busy) return;
     AcquireSRWLockExclusive(&lock);

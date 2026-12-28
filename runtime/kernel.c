@@ -621,13 +621,13 @@ static void watch_drain(KWatch *a, u64 lo, u64 hi) {
     for (u64 at = lo; at < hi;) {
         ULONG_PTR n = 65536;
         ULONG granularity;
-        if (GetWriteWatch(0, G2H(at), hi - at, watch_asked, &n, &granularity) != 0 || !n) return;
+        if (GetWriteWatch(0, G2V(at), hi - at, watch_asked, &n, &granularity) != 0 || !n) return;
         for (ULONG_PTR k = 0; k < n;) {
             u64 from = H2G(watch_asked[k]), to = from + WATCH_PAGE;
             for (k++; k < n && H2G(watch_asked[k]) <= to + WATCH_BRIDGE; k++) to = H2G(watch_asked[k]) + WATCH_PAGE;
             for (u64 t = from; t < to;) {
                 ULONG_PTR m = 65536;
-                if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, G2H(t), to - t, watch_taken, &m, &granularity) != 0 || !m) break;
+                if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, G2V(t), to - t, watch_taken, &m, &granularity) != 0 || !m) break;
                 for (ULONG_PTR j = 0; j < m; j++) watch_mark(a, H2G(watch_taken[j]));
                 if (m < 65536) break;
                 t = H2G(watch_taken[m - 1]) + WATCH_PAGE;
@@ -654,7 +654,7 @@ UINT kernel_watch_query(int who, DWORD flags, PVOID base, SIZE_T size, PVOID *ad
         if (!w) { i = (i | 63) + 1; continue; }
         i += (u64)__builtin_ctzll(w);
         if (i >= end) break;
-        addresses[n++] = G2H(a->base + i * WATCH_PAGE);
+        addresses[n++] = G2V(a->base + i * WATCH_PAGE);
         if (flags & WRITE_WATCH_FLAG_RESET) bits[i >> 6] &= ~(1ull << (i & 63));
         i++;
     }
@@ -801,7 +801,7 @@ static void guard_source(u32 i) {
     u64 lo = (maps[i].src + HOST_PAGE - 1) & ~(HOST_PAGE - 1), hi = (maps[i].src + maps[i].size) & ~(HOST_PAGE - 1);
     DWORD old;
     if (lo >= hi || !read_write(maps[i].src, maps[i].size) || (maps[i].src < ALIAS_BASE + ALIAS_SIZE && ALIAS_BASE < maps[i].src + maps[i].size) ||
-        !VirtualProtect(G2H(lo), hi - lo, PAGE_NOACCESS, &old))
+        !VirtualProtect(G2V(lo), hi - lo, PAGE_NOACCESS, &old))
         return;
     guarded[i].lo = lo; guarded[i].hi = hi;
     maps_guarded++;
@@ -816,7 +816,7 @@ static int map_guarded(u64 addr, u64 size) {
 
 static void unguard_source(u32 i) {
     DWORD old;
-    if (guarded[i].hi && !VirtualProtect(G2H(guarded[i].lo), guarded[i].hi - guarded[i].lo, PAGE_READWRITE, &old))
+    if (guarded[i].hi && !VirtualProtect(G2V(guarded[i].lo), guarded[i].hi - guarded[i].lo, PAGE_READWRITE, &old))
         rt_fatal("kernel: cannot make the source of the mapping at %#llx accessible again (error %lu)", maps[i].dst, (unsigned long)GetLastError());
     guarded[i].lo = guarded[i].hi = 0;
 }
@@ -872,6 +872,9 @@ void rb_mem_note(u64 at, u64 size) {   /* (host.c too: modules loaded) */
     LONG i = InterlockedIncrement(&rb_mem_nchanged) - 1;
     if (i < RB_CHANGES) { rb_mem_changed[i][0] = at; rb_mem_changed[i][1] = size; }
     else rb_mem_ovf_mark(at, size);
+#ifdef SSBU_STORE_MARKS
+    rb_look_end();   /* (after the count: hle_rb_look.h's threads read guest memory, and this may go away now) */
+#endif
 }
 /* ---- the memory map's recent changes, for a crash report (kernel_fault_report) ----
  * Every commit and decommit of guest memory the kernel makes (and a rollback load's, hle_rb_state.c), the last 1024,
@@ -941,7 +944,7 @@ int kernel_fault_report(void (*line)(const char *), u64 g) {
 static void *commit(u64 at, u64 size, const char *what) {
     kernel_mem_event('C', at, size);
     rb_mem_note(at, size);
-    void *p = VirtualAlloc(G2H(at), size, MEM_COMMIT, PAGE_READWRITE);
+    void *p = VirtualAlloc(G2V(at), size, MEM_COMMIT, PAGE_READWRITE);
     if (!p) rt_fatal("kernel: cannot commit %llu KiB at %#llx for %s (error %lu)", size >> 10, at, what, (unsigned long)GetLastError());
     return p;
 }
@@ -1063,7 +1066,7 @@ static int dcd_mapped(uint64_t i, void *ctx) {
     while (lo < hi) { u32 m = (lo + hi) / 2; if (regions[m].base <= a) lo = m + 1; else hi = m; }
     return lo && a < regions[lo - 1].base + regions[lo - 1].size;
 }
-static void dcd_clear(uint64_t i, uint64_t j, void *ctx) { (void)ctx; memset(G2H(ALIAS_BASE + (i << 12)), 0, (size_t)((j - i) << 12)); }
+static void dcd_clear(uint64_t i, uint64_t j, void *ctx) { (void)ctx; memset(G2W(ALIAS_BASE + (i << 12), (size_t)((j - i) << 12)), 0, (size_t)((j - i) << 12)); }
 /* (svc MapPhysicalMemory, after the commit and before the region is added; klock held) The pages given back in
  * this fight that it maps anew are cleared: zeros, as a fresh commit. A plain write, which the write watch and
  * the state map see as any other (the commit's rb_mem_note has the ring take the range whole anyway). */
@@ -1095,7 +1098,7 @@ static void dcd_release(uint64_t i, uint64_t j, void *ctx) {   /* (the fight's e
     watch_decommitting(at, size);
     rb_mem_note(at, size);
     kernel_mem_event('D', at, size);
-    VirtualFree(G2H(at), size, MEM_DECOMMIT);
+    VirtualFree(G2V(at), size, MEM_DECOMMIT);
 }
 /* (hle_rb_state.c rb_save, a save while not held: a fight's or its set-up's first; hle_rb_core.c, a fight's end) on: the
  * pages SSBU_DCDEFER_ALL kept outside a fight that the game has not taken again are decommitted for real now, as
@@ -1282,7 +1285,7 @@ static KThread *new_thread(u64 entry, u64 arg, u64 stack_top, i32 priority, i32 
     if (recycle) reap();
     if (nspare_tlrs) {
         t->tlr = spare_tlrs[--nspare_tlrs];
-        memset(G2H(t->tlr), 0, 0x1000);   /* (a new thread's starts zeroed) */
+        memset(G2W(t->tlr, 0x1000), 0, 0x1000);   /* (a new thread's starts zeroed) */
     } else {
         if (tlr_next == KERNEL_BASE + TLR_AREA) rt_fatal("kernel: out of thread-local regions");
         t->tlr = tlr_next;
@@ -1787,7 +1790,7 @@ static void system_call(Cpu *c, u32 n) {
         if (i == 1024) rt_fatal("kernel: too many memory mappings");
         commit(x[0], x[2], "a memory mapping");
         u64 t0 = now_ns();
-        memcpy(G2H(x[0]), G2H(x[1]), x[2]);
+        memcpy(G2W(x[0], x[2]), G2H(x[1]), x[2]);
         map_copy_ns += now_ns() - t0;
         maps[i].dst = x[0]; maps[i].src = x[1]; maps[i].size = x[2];
         if (map_guard) guard_source(i);
@@ -1803,13 +1806,13 @@ static void system_call(Cpu *c, u32 n) {
             if (maps[i].size && maps[i].dst == x[0]) {
                 unguard_source(i);
                 u64 t0 = now_ns();
-                memcpy(G2H(maps[i].src), G2H(maps[i].dst), maps[i].size);
+                memcpy(G2W(maps[i].src, maps[i].size), G2H(maps[i].dst), maps[i].size);
                 map_copy_ns += now_ns() - t0;
                 gpu_memory_unmapping(maps[i].dst, maps[i].size);   /* (queued GPU work and the renderer may read it) */
                 watch_decommitting(maps[i].dst, maps[i].size);
                 rb_mem_note(maps[i].dst, maps[i].size);
                 kernel_mem_event('U', maps[i].dst, maps[i].size);
-                VirtualFree(G2H(maps[i].dst), maps[i].size, MEM_DECOMMIT);
+                VirtualFree(G2V(maps[i].dst), maps[i].size, MEM_DECOMMIT);
                 unmap_range(maps[i].dst, maps[i].size);
                 maps[i].size = 0;
                 maps_live--;
@@ -1946,7 +1949,7 @@ static void system_call(Cpu *c, u32 n) {
         watch_decommitting(x[0], x[1]);
         rb_mem_note(x[0], x[1]);
         kernel_mem_event(kept ? 'K' : 'D', x[0], x[1]);
-        if (!kept) { dcd_forget(x[0], x[1]); VirtualFree(G2H(x[0]), x[1], MEM_DECOMMIT); }
+        if (!kept) { dcd_forget(x[0], x[1]); VirtualFree(G2V(x[0]), x[1], MEM_DECOMMIT); }
         unmap_range(x[0], x[1]);
         x[0] = R_OK;
         break;
@@ -2491,7 +2494,7 @@ void kernel_init(void) {
         fprintf(stderr, "[kernel] SSBU_ROLLBACK_RING left off: SSBU_RB's savestates use the write watch\n");
     for (u32 i = 0; i < sizeof areas / sizeof *areas; i++) {
         DWORD watch = areas[i].renderer || ring || rb_switch ? MEM_WRITE_WATCH : 0;
-        if (VirtualAlloc(G2H(areas[i].base), areas[i].size, MEM_RESERVE | watch, PAGE_READWRITE) != G2H(areas[i].base))
+        if (VirtualAlloc(G2V(areas[i].base), areas[i].size, MEM_RESERVE | watch, PAGE_READWRITE) != G2H(areas[i].base))
             rt_fatal("kernel: cannot reserve the %s area at %#llx (Windows error %lu)", areas[i].what, areas[i].base, GetLastError());
         if (ring) watch_add(areas[i].base, areas[i].size, (areas[i].renderer ? 1u << WATCH_RENDERER : 0) | 1u << WATCH_RING);
     }

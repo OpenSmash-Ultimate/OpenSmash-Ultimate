@@ -140,6 +140,7 @@ void native_mods_module_loaded(void) {
 }
 
 static int load_one(const char *path) {
+    rt_marks_refuse("a mod's own library, which writes the game's memory unseen", path);   /* (rt_marks.h; before any code of it runs) */
     HMODULE m = LoadLibraryA(path);
     if (!m) { fprintf(stderr, "[mod] %s did not load (error %lu)\n", path, GetLastError()); return 0; }
     void (*init)(const HookApi *) = (void (*)(const HookApi *))(void *)GetProcAddress(m, "mod_init");

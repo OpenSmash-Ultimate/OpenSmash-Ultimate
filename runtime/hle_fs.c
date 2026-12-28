@@ -1960,6 +1960,7 @@ static u64 read_at(Handle *h, i64 offset, void *buf, u64 size) {
         return size;
     }
     int ok = h->host ? pread_all(h->host, (u64)offset, buf, size) : rom_read(h->offset + (u64)offset, buf, size);
+    rt_wrote(H2G(buf), size);   /* (after it: a save may come while this reads) */
     if (ok && h->system_save) system_save_language(total, offset, buf, size);
     /* Costume inference reads headers, not pixels: only a full load needs a snapshot. */
     if (ok && offset == 0 && size == total && h->texture_path[0]) mod_refresh_file_opened(h->texture_path);
@@ -1975,7 +1976,7 @@ HLE(_ZN2nn2fs8ReadFileENS0_10FileHandleElPvm) {   /* (handle, offset, buffer, si
         c->x[0] = r ? r : n == c->x[3] ? 0 : R_OUT_OF_RANGE;
         return;
     }
-    u64 n = read_at(h, (i64)c->x[1], P(void, c->x[2]), c->x[3]);
+    u64 n = read_at(h, (i64)c->x[1], G2W(c->x[2], c->x[3]), c->x[3]);
     c->x[0] = n == c->x[3] ? 0 : R_OUT_OF_RANGE;
 }
 HLE(_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm) {  /* (read*, handle, offset, buffer, size) */
@@ -1985,7 +1986,7 @@ HLE(_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm) {  /* (read*, handle, offset, bu
         c->x[0] = (i64)c->x[2] < 0 ? R_OUT_OF_RANGE : arc_call(c, h->accessor, FUSE_READ, c->x[0], c->x[2], c->x[3], c->x[4], NULL);
         return;
     }
-    u64 n = read_at(h, (i64)c->x[2], P(void, c->x[3]), c->x[4]);
+    u64 n = read_at(h, (i64)c->x[2], G2W(c->x[3], c->x[4]), c->x[4]);
     if (n == ~0ull) { c->x[0] = R_OUT_OF_RANGE; return; }
     st64(c->x[0], n);
     c->x[0] = 0;
@@ -2237,8 +2238,8 @@ HLE(_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandleEl) { 
     i64 n = 0;
     for (; n < (i64)c->x[3] && h->next < h->count; n++, h->next++) {   /* DirectoryEntry: 0x310 bytes */
         u64 e = c->x[1] + 0x310ull * (u64)n;
-        memset(P(void, e), 0, 0x310);
-        strncpy(P(char, e), h->names[h->next], 0x300);
+        memset(G2W(e, 0x310), 0, 0x310);
+        strncpy(G2W(e, 0x300), h->names[h->next], 0x300);
         st8(e + 0x304, h->types[h->next]);
         st64(e + 0x308, h->sizes[h->next]);
     }
@@ -2289,7 +2290,7 @@ static void rename_entry(Cpu *c) {   /* (from, to): a file or a directory */
     c->x[0] = MoveFileExA(from, to, 0) ? 0 : R_PATH_NOT_FOUND;
 }
 static void file_time_stamp(Cpu *c) {   /* (FileTimeStamp *, path) */
-    memset(G2H(c->x[0]), 0, 32);
+    memset(G2W(c->x[0], 32), 0, 32);
     c->x[0] = 0;
 }
 static void fsa_register(Cpu *c) {   /* (name, unique_ptr<IFileSystem>&&) */

@@ -7,6 +7,7 @@ import bisect
 import os
 import re
 import struct
+import sys
 from collections import Counter
 
 import regcache
@@ -113,6 +114,133 @@ _RE_SVC = re.compile(r"(rt_svc\(c, 0x[0-9a-f]+\);)")
 _RE_PAD = re.compile(r"if \(lp_\) (goto L_[0-9a-f]+;)")
 _RE_TAIL = re.compile(r"TAIL\((f_[0-9a-f]+|RT_HOOK\(rt_hook_[0-9a-f]+\))\)")
 _RE_TRAP = re.compile(r"(rt_trap\(c, [^;]*;)")
+
+
+def store_marks():
+    """SSBU_STORE_MARKS=1 (default off): the game's stores mark the guest memory they are to (runtime/recomp.h rt_mark)."""
+    on = os.environ.get("SSBU_STORE_MARKS", "").strip() == "1"
+    if on and sys.platform != "win32":   # (only runtime/host.c's Windows part makes the marks' table: the game's first store would end it)
+        raise SystemExit("SSBU_STORE_MARKS=1 is for Windows only: this system's runtime has no place for the marks. Remove the setting.")
+    return on
+
+
+MARK_REACH = 128   # (runtime/recomp.h RT_MARK_REACH)
+_RE_STORE, _RE_DEF, _RE_TO = re.compile(r"\bst(v?\d+)\("), re.compile(r"\bX\((\d+)\) = (?!=)"), re.compile(r"\bgoto L_([0-9a-f]+)\b")
+
+
+def based_access(w):
+    """(base, first byte from it, bytes, what is added to the base after it or None, whether it is a store) of an integer or
+    vector load or store at a base register and a constant, else None."""
+    group, vec, size, rn = (w >> 27) & 7, (w >> 26) & 1, w >> 30, (w >> 5) & 31
+    if group == 5:
+        mode, step = (w >> 23) & 3, (2 + size if vec else 3 if size == 2 else 2)
+        imm = sx((w >> 15) & 0x7F, 7) << step
+        return rn, 0 if mode == 1 else imm, 2 << step, imm if mode in (1, 3) else None, not (w >> 22) & 1
+    if group != 7:
+        return None
+    opc = (w >> 22) & 3
+    step, store = (4 if opc >= 2 else size, not opc & 1) if vec else (size, opc == 0)
+    if (w >> 24) & 1:
+        return rn, ((w >> 10) & 0xFFF) << step, 1 << step, None, store
+    if (w >> 21) & 1:
+        return None
+    mode, imm = (w >> 10) & 3, sx((w >> 12) & 0x1FF, 9)
+    return rn, 0 if mode == 1 else imm, 1 << step, imm if mode in (1, 3) else None, store
+
+
+def plan_marks(words, body, leaders, pads, start, exact=()):
+    """The function's statements with their write marks as few as tools/occ_opt.c plan_marks makes them (see there): one for
+    the stores of a basic block that lie within MARK_REACH bytes of each other from the same base, after the last of them,
+    with no call between; none for a store at the stack pointer plus a constant (exact: the offsets of calls whose callee may
+    change every register). The other stores (an index register,
+    atomics, structures) mark for themselves (recomp.h)."""
+    n = len(words)
+    firsts = [0] + [i for i in range(1, n) if start + 4 * i in leaders or "goto L_" in body[i - 1][1] or not body[i - 1][2]]
+    firsts = sorted(set(firsts))
+    block_at = {start + 4 * f: b for b, f in enumerate(firsts)}
+    ends = firsts[1:] + [n]
+    facts = []
+    for i, w in enumerate(words):
+        text = body[i][1]
+        call = w >> 26 == 0x25 or w & 0xFFFFFC1F == 0xD63F0000 or w & 0xFFE0001F == 0xD4000001
+        defs = {int(r) for r in _RE_DEF.findall(text)}
+        if call:
+            defs |= {*range(31)} if start + 4 * i in exact else {*range(19), 30}
+        access = based_access(w)
+        if access and not (_RE_STORE.search(text) if access[4] else True):
+            access = None   # (not lifted as that)
+        moved = (access[0], access[3]) if access and access[3] is not None and (access[4] or text.count(f"X({access[0]}) = ") == 1) else None
+        add = None
+        if w & 0x9F000000 == 0x91000000:   # (add, sub of 64 bits with a constant)
+            imm = ((w >> 10) & 0xFFF) << (12 if (w >> 22) & 1 else 0)
+            rd = w & 31
+            add = (rd if rd < 31 else None, (w >> 5) & 31, -imm if (w >> 30) & 1 else imm)
+        facts.append((call, defs, access, moved, add))
+
+    def on_stack(i, m):
+        _call, defs, _access, moved, add = facts[i]
+        keep = {moved[0]} if moved else set()
+        out = m - (defs - keep)
+        if add and add[1] in m and add[0] is not None:
+            out = out | {add[0]}
+        return out
+
+    every, sp = frozenset(range(32)), frozenset([31])
+    ins = [sp if not b or start + 4 * f in pads else every for b, f in enumerate(firsts)]
+    again = True
+    while again:
+        again = False
+        for b, (f, e) in enumerate(zip(firsts, ends)):
+            m = ins[b]
+            for i in range(f, e):
+                m = on_stack(i, m)
+            text, falls = body[e - 1][1], body[e - 1][2]
+            to = [block_at[int(x, 16)] for x in _RE_TO.findall(text) if int(x, 16) in block_at]
+            if falls and b + 1 < len(firsts):
+                to.append(b + 1)
+            for t in to:
+                v = ins[t] & m
+                if v != ins[t]:
+                    ins[t], again = frozenset(v), True
+    marks, plain = {}, set()
+    for b, (f, e) in enumerate(zip(firsts, ends)):
+        m, age, cum, groups = ins[b], [0] * 32, [0] * 32, []
+        for i in range(f, e):
+            call, defs, access, moved, add = facts[i]
+            hit = None
+            if access and access[4]:
+                rn, off, size = access[:3]
+                plain.add(i)
+                if rn not in m:
+                    lo = cum[rn] + off
+                    hi = lo + size
+                    for g in groups:
+                        if g[0] == rn and g[1] == age[rn] and max(g[3], hi) - min(g[2], lo) <= MARK_REACH:
+                            g[2], g[3], hit = min(g[2], lo), max(g[3], hi), g
+                            break
+                    else:
+                        hit = [rn, age[rn], lo, hi, i, 0]
+                        groups.append(hit)
+            m = on_stack(i, m)
+            if call:
+                age, cum = [a + 1 for a in age], [0] * 32
+            else:
+                for r in defs:
+                    if moved and moved[0] == r:
+                        cum[r] += moved[1]
+                    elif add and add[0] == r == add[1]:
+                        cum[r] += add[2]
+                    else:
+                        age[r], cum[r] = age[r] + 1, 0
+            if hit:
+                hit[4], hit[5] = i, cum[hit[0]]
+        for rn, _age, lo, _hi, at, moved_by in groups:
+            marks.setdefault(at, []).append(f"rt_mark({reg(rn, 1, sp=True)} + {const(lo - moved_by)});")
+    out = list(body)
+    for i in plain:
+        pc, text, falls = body[i]
+        out[i] = (pc, " ".join([_RE_STORE.sub(r"nst\1(", text), *marks.get(i, [])]), falls)
+    return out
 
 
 def mark_syncs(s, exact=False):
@@ -278,6 +406,9 @@ class Lifter(SimdMixin):
             body.append((None, (f"{{ {FLAGS_OUT} TAIL({self.callee(self.fend)}) }}" if self.xfer else f"TAIL({self.callee(self.fend)})"), False))
         elif falls:
             body.append((None, f'rt_trap(c, {const(self.base + self.fend)}, "fell off the end of a function");', False))
+        if store_marks() and not here and not switch and not any(start <= o < self.fend for o in self.inline):   # (else each store for itself)
+            body = plan_marks(self.words, body, self.leaders, {lp & ~ANY_SP for _s, _e, lp in self.sites}, start,
+                              range(start, self.fend) if self.xfer or start in self.exact_callers else self.exact_sites)
         decl = []
         if REGCACHE and len(self.words) <= REGCACHE_MAX and not any(start <= o < self.fend for o in self.inline) and not switch:
             # (not where a code patch switches: the register cache reads one instruction a statement)

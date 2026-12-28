@@ -638,7 +638,7 @@ static void audio_out(IpcObject *self, Ipc *ipc) {
     case 4: ipc_copy_handle(ipc, audio.event); return;            /* RegisterBufferEvent */
     case 5: case 8: {                                              /* GetReleasedAudioOutBuffers(Auto) */
         b = ipc_out_buffer(ipc, 0, &size);
-        if (b) memset(P(void, b), 0, size);   /* the client reads the first entry whatever the count */
+        if (b) memset(G2W(b, size), 0, size);   /* the client reads the first entry whatever the count */
         EnterCriticalSection(&audio.lock);
         u32 n = 0;
         while (n < audio.nreleased && (n + 1) * 8 <= size) { st64(b + 8ull * n, audio.released[n]); n++; }
@@ -673,13 +673,13 @@ static void manager(IpcObject *self, Ipc *ipc) {
     switch (ipc->command) {
     case 0: case 2:   /* ListAudioOuts(Auto): one device */
         b = ipc_out_buffer(ipc, 0, &size);
-        if (b && size >= 0x100) { memset(P(void, b), 0, 0x100); memcpy(P(void, b), "DeviceOut", 10); ipc_wrote(ipc, 0, 0x100); }
+        if (b && size >= 0x100) { memset(G2W(b, 0x100), 0, 0x100); memcpy(G2W(b, 10), "DeviceOut", 10); ipc_wrote(ipc, 0, 0x100); }
         IPC_PUSH(ipc, (u32)1);
         return;
     case 1: case 3: { /* OpenAudioOut(Auto)(parameter, applet) -> rate, channels, format, state; IAudioOut */
         open_device();
         b = ipc_out_buffer(ipc, 0, &size);
-        if (b && size >= 0x100) { memset(P(void, b), 0, 0x100); memcpy(P(void, b), "DeviceOut", 10); ipc_wrote(ipc, 0, 0x100); }
+        if (b && size >= 0x100) { memset(G2W(b, 0x100), 0, 0x100); memcpy(G2W(b, 10), "DeviceOut", 10); ipc_wrote(ipc, 0, 0x100); }
         u32 out[4] = {RATE, CHANNELS, 2 /* PCM int16 */, 1 /* stopped */};
         ipc_push(ipc, out, sizeof out);
         ipc_object(ipc, ipc_new_object("audout:IAudioOut", audio_out, NULL));
@@ -695,8 +695,8 @@ static void manager(IpcObject *self, Ipc *ipc) {
 static void put_name(Ipc *ipc, u32 index) {
     u64 size, b = ipc_out_buffer(ipc, index, &size);
     if (b && size >= 0x100) {
-        memset(P(void, b), 0, 0x100);
-        memcpy(P(void, b), DEVICE, sizeof DEVICE);
+        memset(G2W(b, 0x100), 0, 0x100);
+        memcpy(G2W(b, sizeof DEVICE), DEVICE, sizeof DEVICE);
         ipc_wrote(ipc, index, 0x100);
     }
 }

@@ -108,6 +108,8 @@ static void zn_report(int64_t k) {
 static size_t zn_native(u64 dctx, u64 dst, u64 cap, u64 src, u64 n, u64 frame) {
     return ZSTD_decompressBlock_internal((ZSTD_DCtx *)RT_HOST(dctx), dst ? RT_HOST(dst) : NULL, (size_t)cap, RT_HOST(src), (size_t)n, (int)frame);
 }
+/* (store marks, rt_marks.h: what the native decoder may have written, after it) */
+static void zn_wrote(u64 dctx, u64 dst, u64 bytes) { rt_wrote(dctx, ZN_DCTX_SIZE); if (dst) rt_wrote(dst, bytes); }
 static void zn_count(size_t r, int64_t t0) {
     ZN_ADD(g_zn_ns, zn_now() - t0);
     if (ZSTD_isError(r)) ZN_ADD(g_zn_err, 1); else ZN_ADD(g_zn_out, r);
@@ -152,6 +154,7 @@ static void zn_check(Cpu *c, u64 dctx, u64 dst, u64 cap, u64 src, u64 n, u64 fra
         memcpy(pd, sl, (size_t)ZN_DCTX_SIZE); if (win) memcpy(pw, sl + ZN_DCTX_SIZE, (size_t)win);      /* keep the lifted result */
         rn = (size_t)rl;
     }
+    zn_wrote(dctx, dst, win > reach ? win : reach);
     free(s0);
     c->x[0] = rn;
     zn_count(rn, t0);
@@ -161,6 +164,7 @@ static void zn_hook(Cpu *c) {
     if (g_zn_check) { zn_check(c, dctx, dst, cap, src, n, frame); return; }
     int64_t t0 = zn_now();
     size_t r = zn_native(dctx, dst, cap, src, n, frame);
+    zn_wrote(dctx, dst, cap < ZN_DST_REACH ? cap : ZN_DST_REACH);
     c->x[0] = r;
     zn_count(r, t0);
 }

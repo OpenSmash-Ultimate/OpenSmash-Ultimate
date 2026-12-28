@@ -371,7 +371,7 @@ static void scene_now(char name[32], u32 *hash) {
 static int camera_search(u64 out[CAMERA_MAX]) {
     int n_out = 0;
     static u8 buf[1 << 20];
-    u8 *base = P(u8, 0);
+    u8 *base = G2V(0);
     MEMORY_BASIC_INFORMATION mi;
     for (u8 *a = base + 0x6000000000ull; a < base + 0x7000000000ull; a = (u8 *)mi.BaseAddress + mi.RegionSize) {
         if (!VirtualQuery(a, &mi, sizeof mi)) break;
