@@ -45,6 +45,7 @@ ROOT = os.path.dirname(HERE)
 
 import bigdir  # noqa: E402
 import copied  # noqa: E402
+import marks  # noqa: E402
 import progress  # noqa: E402  (a neighbour: after HERE is on sys.path, for python -P)
 
 # Game functions runtime/hle_skyline.c hooks itself that the game also calls directly (the CSK
@@ -302,7 +303,9 @@ def c_stale(table):
     """Whether a plugin's C (its g_module.c) is missing or older than the recompiler: a fix made in it
     since reaches the plugin only when its C is made again. (SSBU_GEN_FINGERPRINT, on unless 0) Older than its
     files but made by a recompiler that does the same (tools/modcache.py meaning: an update that changed only
-    recomp.py's link step, a comment or a message) is current: generator.txt beside it says which one made it.
+    recomp.py's link step, a comment or a message) is current: generator.txt beside it says which one made it. When that
+    one does something else the C is stale whatever the dates: the files of an update can be older than a plugin the version
+    before made, whose stores then would not mark what they write (tools/marks.py).
     The game's build leaves a g_module.c that came out the same alone, with its old date, so the module's stamp
     (module.txt, written once its C and objects are current) counts as its date too: without that, an update whose
     recompiler changed wrote the C of the standard plugins twice and linked the game twice.
@@ -314,26 +317,21 @@ def c_stale(table):
     if not modcache.by_meaning():
         return os.path.getmtime(table) < made_by
     mark = os.path.join(os.path.dirname(table), "generator.txt")
-    now = modcache.fingerprint("plugin C", legacy=False)
-    stamp = os.path.join(os.path.dirname(table), "module.txt")
-    made = max(os.path.getmtime(x) for x in (table, stamp) if os.path.exists(x))
-    if made >= made_by:   # (made by these very files: say so, for a later recompiler that does the same)
-        try:
-            with open(mark, encoding="utf-8") as f:
-                if f.read().strip() == now:
-                    return False
-        except OSError:
-            pass
-        try:
-            modcache.replace_file(mark, now + "\n")
-        except OSError:
-            pass
-        return False
+    now = modcache.fingerprint("plugin C" + "\nstore marks" * marks.on(), legacy=False)
     try:
         with open(mark, encoding="utf-8") as f:
             return f.read().strip() != now
-    except OSError:
+    except OSError:   # (just written: modcache.clear_stamp takes the one of the C before away)
+        pass
+    stamp = os.path.join(os.path.dirname(table), "module.txt")
+    made = max(os.path.getmtime(x) for x in (table, stamp) if os.path.exists(x))
+    if made < made_by:
         return True
+    try:   # (made by these very files: say so, for a later recompiler that does the same)
+        modcache.replace_file(mark, now + "\n")
+    except OSError:
+        pass
+    return False
 
 
 def build_jobs():

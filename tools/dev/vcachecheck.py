@@ -170,7 +170,7 @@ def by_clang(some, folder, n):
         path = os.path.join(folder, f"f{n:04d}_{k}")
         with open(path + ".c", "w", encoding="utf-8") as f:
             f.write('#include "recomp.h"\n' + vcache.PRELUDE + "".join(f"GuestFn {c};\n" for c in names) + "\n".join(s[k] for s in some))
-        r = subprocess.run([cc.CLANG, "/c", "/O2", *cc.CFLAGS, "/FA", "/Fa" + path + ".asm", path + ".c", "/Fo" + path + ".obj"], capture_output=True, text=True)
+        r = subprocess.run([cc.CLANG, "/c", "/O2", *cc.CFLAGS, *cc.STORE_MARKS, "/FA", "/Fa" + path + ".asm", path + ".c", "/Fo" + path + ".obj"], capture_output=True, text=True)
         if r.returncode:
             raise SystemExit(r.stdout + r.stderr)
         text = open(path + ".asm", encoding="utf-8", errors="replace").read()

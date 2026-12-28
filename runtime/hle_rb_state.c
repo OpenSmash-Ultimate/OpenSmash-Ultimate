@@ -3689,7 +3689,7 @@ static void rb_apart_keep(u64 glog) {
     u64 to = gpu_rb_written_count(), lo, hi;
     for (u64 i = glog; i < to; i++)
         if (gpu_rb_written_at(i, &lo, &hi))
-            for (u64 g = lo; g < hi; g += 0x1000) if (rb_apart_in_state(g)) rb_apart_keep_page(G2H(g));
+            for (u64 g = lo; g < hi; g += 0x1000) if (rb_apart_in_state(g)) rb_apart_keep_page(G2V(g));
     jobs_run();
 }
 #endif

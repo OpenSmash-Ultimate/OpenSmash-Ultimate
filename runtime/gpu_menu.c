@@ -1672,7 +1672,7 @@ static void build(void)
                 "Private rooms and LAN only. On: players connect to each other directly (less lag), and a room on this network is announced. Off: everything goes through the host's game. The official lobbies never use direct connections.");
         snprintf(r->value, sizeof r->value, "%s", on_off(net.direct));
         r = add(R_NET_DELAY, K_CHOICE, W_NOW, "Input delay",
-                "The frames the game's own netcode waits before your inputs count online (Auto: its own choice, from the connection). Fewer frames answer sooner but stutter on a slow connection. Counts from the next match.");
+                "Only for matches without rollback: with rollback on, the delay is always automatic. The frames the game's own netcode waits before your inputs count (Auto: its own choice). Fewer answer sooner but can stutter. Counts from the next match.");
         {
             int d = online_delay_setting(), a = online_delay_last_auto();
             if (d >= 0)

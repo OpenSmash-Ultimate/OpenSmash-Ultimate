@@ -669,6 +669,18 @@ def warm_pass(cache, rewarm):
     return code
 
 
+def warm_count(line):
+    """(drawn and kept, of how many) from a line of ssbu --warm-shaders, or None."""
+    m = re.match(r"\[warm\] (?:\d+/(\d+) drawn|all (\d+) drawn; waiting for the last batch) \((\d+) finished", line)
+    if m:
+        return int(m[3]), int(m[1] or m[2])
+    m = re.match(r"\[warm\] (\d+) shaders to draw on .*\((\d+) already done\)", line)
+    if m:
+        return int(m[2]), int(m[1]) + int(m[2])
+    m = re.match(r"\[warm\] all (\d+) (?:drawn; writing|shaders were drawn)", line)
+    return (int(m[1]), int(m[1])) if m else None
+
+
 def warm_shaders(cache, rewarm):
     """Linux: draw every shader of the cache once through DXVK (ssbu --warm-shaders). DXVK and the
     Vulkan driver then have each program's pipeline and GPU code before the game first uses it.
@@ -684,7 +696,10 @@ def warm_shaders(cache, rewarm):
     while True:
         if game_running(cache):
             print("warm: paused: the game is running; the warm pass goes on when it closes", flush=True)
+            since = time.time()
             while game_running(cache):
+                if RUN:
+                    RUN.waiting("Waiting until the game is closed", since)
                 time.sleep(PAUSE_POLL * 2)
             print("warm: the game has closed: the warm pass goes on", flush=True)
         cmd = [exe, "--warm-shaders", cache] + (["rewarm"] if rewarm else [])
@@ -696,10 +711,16 @@ def warm_shaders(cache, rewarm):
         except OSError as e:
             print(f"warm: not warmed: cannot start {os.path.relpath(exe, ROOT)}: {e}", flush=True)
             return False
-        tail = []
+        tail, before = [], None
+        if RUN:   # (the launcher's bar: this part can take longer than the files, and nothing was said of it, #869)
+            RUN.say("The graphics driver's part")
         try:
             for line in proc.stdout:
                 line = line.rstrip()
+                count = RUN and warm_count(line)
+                if count:
+                    before = count[0] if before is None else before
+                    RUN.progress("warm", *count, new=count[0] - before)
                 if line:
                     tail.append(line)
                     if len(tail) > 20:
@@ -2210,6 +2231,8 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
                 RUN.say("Direct3D 11's shaders")
                 if not RUN.steps["direct3d11"][1]:
                     RUN.expect("direct3d11", len(keys), len(keys) - len(todo))
+                if LINUX:   # (warm_pass draws each of them after this: the bar's whole length)
+                    RUN.expect("warm", len(keys))
                 show = said_to_run(show, "direct3d11")
             totals.update(serve(exe, pack, cache, todo, jobs, times, show, save=save, paused=game_running))
         except KeyboardInterrupt:
@@ -3272,7 +3295,39 @@ def build_ended():
     after_link.finish(ROOT, lambda line: print(line, flush=True))
 
 
+class Said:
+    """Linux: what this run prints goes to the launcher that began it. One that is ended by force leaves this run at work and nobody
+    who reads: the first line then ended the thread that counts the pipelines, and the launcher opened next showed the same percent
+    until the run was given up as stuck. From there on the lines go nowhere; the count goes on in prepared.json."""
+
+    def __init__(self, out):
+        self.out = out
+
+    def __getattr__(self, name):
+        return getattr(self.out, name)
+
+    def nobody(self):
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, self.out.fileno())
+        os.close(nowhere)
+
+    def write(self, text):
+        try:
+            return self.out.write(text)
+        except BrokenPipeError:
+            self.nobody()
+            return len(text)
+
+    def flush(self):
+        try:
+            self.out.flush()
+        except BrokenPipeError:
+            self.nobody()
+
+
 if __name__ == "__main__":
+    if HOST_LINUX:
+        sys.stdout, sys.stderr = Said(sys.stdout), Said(sys.stderr)
     try:
         code = main()
     finally:   # (stopped or failed: that work goes on, and is waited for)

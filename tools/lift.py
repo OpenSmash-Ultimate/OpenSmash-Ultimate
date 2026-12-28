@@ -10,6 +10,7 @@ import struct
 import sys
 from collections import Counter
 
+import marks
 import regcache
 import vcache
 from a64 import BASE, CONDS, M64, Unsupported, const, gpr_defs, reg, sx, ty, wr  # noqa: F401 (re-exported)
@@ -117,13 +118,8 @@ _RE_TRAP = re.compile(r"(rt_trap\(c, [^;]*;)")
 
 
 def store_marks():
-    """SSBU_STORE_MARKS (default on on macOS, off on Windows): the game's stores mark the guest memory they are to (runtime/recomp.h rt_mark)."""
-    default = "1" if sys.platform == "darwin" else "0"
-    val = os.environ.get("SSBU_STORE_MARKS", default).strip()
-    on = val != "0" if sys.platform == "darwin" else val == "1"
-    if on and sys.platform not in ("win32", "darwin"):   # (only Windows and macOS make the marks' table: host.c marks_reserve)
-        raise SystemExit("SSBU_STORE_MARKS=1 is for Windows and macOS only: this system's runtime has no place for the marks. Remove the setting.")
-    return on
+    """Whether the game's stores mark the guest memory they are to (tools/marks.py: on Windows and macOS, unless SSBU_STORE_MARKS=0)."""
+    return marks.on()
 
 
 MARK_REACH = 128   # (runtime/recomp.h RT_MARK_REACH)
