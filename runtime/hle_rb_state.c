@@ -1622,6 +1622,8 @@ static void scan_run(void) {
 /* part 0: every entry; 1: only the content of pages not the GPU's (a load beside the GPU's queue, before it is done:
  * memory_load); 2: every entry but those */
 static int is_gpu_page(const void *p);
+static int settle_runs(void);
+static void give_back(u8 *lo, u8 *hi);
 static void undo_apply(const Undo *u, int part) {
     for (u32 i = 0; i < u->n; i++) {
         u8 *p = u->cur[i];
@@ -1630,6 +1632,15 @@ static void undo_apply(const Undo *u, int part) {
         if (!c) continue;
         u32 k = (u32)((p - c->base) >> 12);
         if (u->how[i] == U_ABSENT) {
+            /* (its neighbours too, when they are the entries after it: they came together, and the record has them in that order) */
+            u32 n = 1;
+            while (settle_runs() && i + n < u->n && u->how[i + n] == U_ABSENT && u->cur[i + n] == p + ((u64)n << 12)) n++;
+            if (n > 1) {
+                give_back(p, p + ((u64)n << 12));
+                for (u32 q = 0; q < n; q++) { u8 *g = p + ((u64)q << 12); set_present(chunk_of(g, 1), (u32)(H2G(g) >> 12) & (CH_PAGES - 1), 0); }
+                i += n - 1;
+                continue;
+            }
             gpu_memory_unmapping(H2G(p), 0x1000);
             if (kernel_rb_keep_page(p)) ld_ev_note(2, p);   /* (SSBU_RB_DCDEFER: kept committed, its protection as it is) */
             else { ld_ev_note(0, p); VirtualFree(p, 0x1000, MEM_DECOMMIT); sm_gone(p); }
@@ -1772,14 +1783,15 @@ static void settle_page(u8 *p, int now, int to_shadow) {
     mstat.whole_pages++;
 }
 
-/* (SSBU_RB_SETTLE_RUNS, on unless 0 on Linux, off unless 1 elsewhere) A load commits again and gives back pages in
+/* (SSBU_RB_SETTLE_RUNS, on unless 0 on Windows and Linux, off unless 1 on macOS) A load commits again and gives back pages in
  * whole runs: the renderer asked once for a run (gpu_memory_unmapping looks through every GPU allocation: some 10 us, for each
- * page before), one decommit for it. 2,112 pages - a stage or a fighter's move that takes some MB - cost a load 26 ms. */
+ * page before), one decommit for it. 2,112 pages - a stage or a fighter's move that takes some MB - cost a load 26 ms. The pages that
+ * the older states' records give back too (undo_apply). */
 static int settle_runs(void) {
     static int on = -1;
     if (on < 0) {
         const char *e = getenv("SSBU_RB_SETTLE_RUNS");
-#ifdef __linux__
+#ifndef __APPLE__
         on = !(e && *e == '0');
 #else
         on = e && *e == '1';
@@ -1787,18 +1799,17 @@ static int settle_runs(void) {
     }
     return on;
 }
-static void settle_give_back(u8 *lo, u8 *hi) {   /* (settle_page's last case, for each page of [lo, hi): there now, not in the shadow) */
+static void give_back(u8 *lo, u8 *hi) {   /* (settle_page's last case, for each page of [lo, hi): there now, not in the shadow) */
     gpu_memory_unmapping(H2G(lo), (u64)(hi - lo));
     for (u8 *p = lo; p < hi;) {
         if (kernel_rb_keep_page(p)) { ld_ev_note(2, p); p += 0x1000; continue; }
         u8 *q = p + 0x1000;
         while (q < hi && !kernel_rb_keep_page(q)) q += 0x1000;
         ld_ev_note(0, p); ld_ev_note(0, q - 0x1000);
-        VirtualFree(p, (SIZE_T)(q - p), MEM_DECOMMIT);
+        if (!VirtualFree(p, (SIZE_T)(q - p), MEM_DECOMMIT)) for (u8 *g = p; g < q; g += 0x1000) VirtualFree(g, 0x1000, MEM_DECOMMIT);   /* (over two reservations) */
         for (; p < q; p += 0x1000) sm_gone(p);
         if (q < hi) { ld_ev_note(2, q); p = q + 0x1000; }   /* (that one is kept, and said so) */
     }
-    mstat.whole_pages += (u64)(hi - lo) >> 12;
 }
 
 /* Pages in [lo, hi) as they are now, against the shadow (Windows asked about that range only). */
@@ -1817,7 +1828,7 @@ static void settle_range(u8 *lo, u8 *hi, int to_shadow) {
                     if (is_present(c, c ? (u32)((q - c->base) >> 12) : 0)) break;
                     sm_present(q);
                 }
-                if (q > p) settle_give_back(p, q);
+                if (q > p) { give_back(p, q); mstat.whole_pages += (u64)(q - p) >> 12; }
                 if (q < end) { sm_present(q); settle_page(q, 1, 0); q += 0x1000; }
                 p = q;
             }
