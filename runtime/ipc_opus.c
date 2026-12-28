@@ -66,15 +66,15 @@ static void decode(Decoder *d, Ipc *ipc, int with_perf, int reset) {
             int n = -1;
 #ifdef SSBU_HAVE_OPUS
             if (out && room) {
-                if (d->multi) n = opus_multistream_decode(d->multi, p + 8, (int)size, P(short, out), (int)room, 0);
-                else if (d->one) n = opus_decode(d->one, p + 8, (int)size, P(short, out), (int)room, 0);
+                if (d->multi) n = opus_multistream_decode(d->multi, p + 8, (int)size, G2W(out, out_size), (int)room, 0);
+                else if (d->one) n = opus_decode(d->one, p + 8, (int)size, G2W(out, out_size), (int)room, 0);
             }
 #endif
             if (n >= 0) samples = (u32)n;
             else {   /* no decoder, or a packet it would not take: its length in silence */
                 samples = packet_samples(p + 8, size, d->rate);
                 if (samples > room) samples = room;
-                if (out) memset(P(void, out), 0, (u64)samples * d->channels * 2);
+                if (out) memset(G2W(out, (u64)samples * d->channels * 2), 0, (u64)samples * d->channels * 2);
             }
             if (out) ipc_wrote(ipc, 0, (u64)samples * d->channels * 2);
         }

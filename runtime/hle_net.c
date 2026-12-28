@@ -662,13 +662,13 @@ static void scan(Cpu *c, u64 out, u64 count_p, i32 room, u64 filter) {
         if ((flags & 2) && memcmp(n + NI_SESSION, P(void, filter + 0x10), 16)) continue;
         if ((flags & 0x10) && (n[NI_SSID_LEN] != ld8(filter + 0x2A) || memcmp(n + NI_SSID, P(void, filter + 0x2B), n[NI_SSID_LEN]))) continue;
         if ((flags & 0x20) && memcmp(n + NI_SCENE, P(void, filter + 0xA), 2)) continue;
-        memcpy(P(void, out + (u64)NI_SIZE * found), n, NI_SIZE);
+        memcpy(G2W(out + (u64)NI_SIZE * found, NI_SIZE), n, NI_SIZE);
         found++;
     }
     ReleaseSRWLockShared(&L.lock);
     test_rooms_load();
     if (test_clone && found > 0 && !test_room) { memcpy(test_room_info, P(u8, out), NI_SIZE); test_room = test_room_info; }
-    for (int i = 0; test_room && i < test_rooms && found < room; i++) test_room_make(P(u8, out + (u64)NI_SIZE * found++), i);
+    for (int i = 0; test_room && i < test_rooms && found < room; i++) { test_room_make(G2W(out + (u64)NI_SIZE * found, NI_SIZE), i); found++; }
     st32(count_p, (u32)found);
     if (found) input_seq_mark("ldn:scan-found");
     if (net_log() > 1 || (net_log() && found)) fprintf(stderr, "[net] ldn: scan found %d network%s\n", found, found == 1 ? "" : "s");
@@ -752,7 +752,7 @@ int ldn_in_network(u32 ip) {
 HLE(_ZN2nn3ldn14GetNetworkInfoEPNS0_11NetworkInfoE) { LDN_TRACE;
     AcquireSRWLockShared(&L.lock);
     int ok = has_network();
-    if (ok) memcpy(P(void, c->x[0]), L.net, NI_SIZE);
+    if (ok) memcpy(G2W(c->x[0], NI_SIZE), L.net, NI_SIZE);
     ReleaseSRWLockShared(&L.lock);
     c->x[0] = ok ? 0 : R_LDN_STATE;
 }
@@ -760,7 +760,7 @@ HLE(_ZN2nn3ldn16GetNetworkConfigEPNS0_13NetworkConfigE) { LDN_TRACE;   /* intent
     AcquireSRWLockShared(&L.lock);
     int ok = has_network();
     if (ok) {
-        u8 *o = P(u8, c->x[0]);
+        u8 *o = G2W(c->x[0], 0x20);
         memset(o, 0, 0x20);
         memcpy(o, L.net + NI_LCID, 8);
         memcpy(o + 0xA, L.net + NI_SCENE, 2);
@@ -780,7 +780,7 @@ HLE(_ZN2nn3ldn14GetIpv4AddressEPNS0_11Ipv4AddressEPNS0_10SubnetMaskE) { LDN_TRAC
 HLE(_ZN2nn3ldn20GetSecurityParameterEPNS0_17SecurityParameterE) { LDN_TRACE;   /* data[16], session id[16] */
     AcquireSRWLockShared(&L.lock);
     int ok = has_network();
-    if (ok) { memcpy(P(void, c->x[0]), L.net + NI_SECPARAM, 16); memcpy(P(void, c->x[0] + 16), L.net + NI_SESSION, 16); }
+    if (ok) { memcpy(G2W(c->x[0], 16), L.net + NI_SECPARAM, 16); memcpy(G2W(c->x[0] + 16, 16), L.net + NI_SESSION, 16); }
     ReleaseSRWLockShared(&L.lock);
     c->x[0] = ok ? 0 : R_LDN_STATE;
 }
@@ -883,7 +883,7 @@ static void write_addr(u64 a, u64 alen_p, u32 ip, u16 port) {
     memcpy(b + 2, &p, 2);
     memcpy(b + 4, &i, 4);
     u32 cap = alen_p ? ld32(alen_p) : 16;
-    memcpy(P(void, a), b, cap < 16 ? cap : 16);
+    memcpy(G2W(a, cap < 16 ? cap : 16), b, cap < 16 ? cap : 16);
     if (alen_p) st32(alen_p, 16);
 }
 
@@ -1182,7 +1182,7 @@ static int wait_activity(Cpu *c, u64 deadline) {
 
 void rb_guest_writing(void *p, u64 n);   /* (hle_rb_state.c) */
 static void do_recvfrom(Cpu *c, i32 fd, u64 buf, u64 len, i32 flags, u64 addr, u64 alen_p) {
-    rb_guest_writing(P(void, buf), len);
+    rb_guest_writing(G2V(buf), len);
     if (is_stream(fd)) {
         AcquireSRWLockShared(&lock);
         VSock *ss = sock_of(fd);
@@ -1190,8 +1190,9 @@ static void do_recvfrom(Cpu *c, i32 fd, u64 buf, u64 len, i32 flags, u64 addr, u
         u32 ip = ss ? ss->peer_ip : 0;
         u16 port = ss ? ss->peer_port : 0;
         ReleaseSRWLockShared(&lock);
-        i64 r = online_stream_recv(fd, P(void, buf), len, (flags & MSG_PEEK_) != 0, nonblock);
+        i64 r = online_stream_recv(fd, G2V(buf), len, (flags & MSG_PEEK_) != 0, nonblock);
         if (r < 0) { fail(c, (int)-r); return; }
+        rt_wrote(buf, (u64)r);   /* (after it: a save may come while this waits) */
         write_addr(addr, alen_p, ip, port);
         c->x[0] = (u64)r;
         return;
@@ -1212,7 +1213,7 @@ static void do_recvfrom(Cpu *c, i32 fd, u64 buf, u64 len, i32 flags, u64 addr, u
     if (err) { ReleaseSRWLockExclusive(&lock); fail(c, err); return; }
     Datagram *d = s->head;
     u32 n = d->len < len ? d->len : (u32)len;
-    memcpy(P(void, buf), d->data, n);
+    memcpy(G2W(buf, n), d->data, n);
     u32 ip = d->src_ip;
     u16 port = d->src_port;
     if (!(flags & MSG_PEEK_)) {

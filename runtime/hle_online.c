@@ -115,7 +115,7 @@ HLE_WRAP(7100249190) {
         u64 str = facade + 576;   /* nn::nex::String { vtable; char local[16]; char *data; u64 capacity } */
         u64 data = ld64(str + 24), capacity = ld64(str + 32);
         if (data && capacity > strlen(host)) {
-            memcpy(P(char, data), host, strlen(host) + 1);
+            memcpy(G2W(data, strlen(host) + 1), host, strlen(host) + 1);
             st16(facade + 616, port);
             if (net_log()) fprintf(stderr, "[online] NEX login to %s:%u\n", host, port);
         } else if (net_log()) {
@@ -154,7 +154,7 @@ HLE_WRAP(71000ba850) {
     if (net_log() && ours) fprintf(stderr, "[online] Pia resolves \"%s\"%s\n", name, ip ? " -> the online server" : "");
     if (ip) {
         if (c->x[4]) {
-            memset(P(u8, c->x[4] + 8), 0, 16);
+            memset(G2W(c->x[4] + 8, 16), 0, 16);
             st32(c->x[4] + 8, ip);
         }
         c->x[0] = 1;
@@ -203,7 +203,7 @@ static void sha1(u8 out[20], const u8 *data, u64 len) {
 HLE(_ZN2nn6crypto16GenerateSha1HashEPvmPKvm) {   /* (void *hash, u64 hash size, const void *data, u64 size) */
     u8 h[20];
     sha1(h, P(u8, c->x[2]), c->x[3]);
-    memcpy(P(void, c->x[0]), h, c->x[1] < 20 ? (size_t)c->x[1] : 20);
+    memcpy(G2W(c->x[0], c->x[1] < 20 ? (size_t)c->x[1] : 20), h, c->x[1] < 20 ? (size_t)c->x[1] : 20);
 }
 
 /* ---- NEX's stream sockets ---------------------------------------------------------

@@ -168,7 +168,7 @@ static void get(Ipc *ipc, u32 element_size) {
     u32 n = 0, mine = source & SOURCE_DATABASE ? database_count : 0;
     for (u32 i = 0; i < count(source) && b && (n + 1) * element_size <= size; i++, n++) {
         CharInfo m = i < mine ? database_miis[i] : build_default(i - mine);
-        memcpy(P(void, b + (u64)n * element_size), &m, sizeof m);
+        memcpy(G2W(b + (u64)n * element_size, sizeof m), &m, sizeof m);
         if (element_size > sizeof m) st32(b + (u64)n * element_size + sizeof m, i < mine ? ELEMENT_DATABASE : ELEMENT_DEFAULT);
     }
     if (b) ipc_wrote(ipc, 0, (u64)n * element_size);

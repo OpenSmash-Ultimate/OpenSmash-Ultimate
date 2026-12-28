@@ -455,7 +455,7 @@ HLE(_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE) {
             int n = WideCharToMultiByte(CP_UTF8, 0, k.text, -1, buf, sizeof buf, NULL, NULL);
             if (n <= 0) { buf[0] = 0; n = 1; }
             if ((u64)n > size) { n = (int)size; buf[n - 1] = 0; }
-            memcpy(P(void, ptr), buf, (size_t)n);
+            memcpy(G2W(ptr, (size_t)n), buf, (size_t)n);
         } else {
             size_t n = wcslen(k.text), room = (size_t)(size / 2) - 1;
             if (n > room) n = room;
@@ -664,7 +664,7 @@ HLE(_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE) {
             char buf[4096];
             size_t m = utf8_of(answer, n, buf, sizeof buf) + 1;
             if (m > size) { m = (size_t)size; buf[m - 1] = 0; }
-            memcpy(P(void, ptr), buf, m);
+            memcpy(G2W(ptr, m), buf, m);
         } else {
             size_t room = (size_t)(size / 2) - 1, k = n < room ? n : room;
             for (size_t i = 0; i < k; i++) st16(ptr + 2 * i, answer[i]);

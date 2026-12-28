@@ -247,7 +247,7 @@ static void characteristics(u64 gc) {
         0x120, 0xB, 0xA1, 1,             /* arch (GM200), implementation (GM20B), revision, GPCs */
         0x40000, 0, 0,                   /* L2 cache size (u64 split), on-board memory (u64 low) */
     };
-    memset(P(void, gc), 0, 0xA0);
+    memset(G2W(gc, 0xA0), 0, 0xA0);
     st32(gc + 0x00, 0x120); st32(gc + 0x04, 0xB); st32(gc + 0x08, 0xA1); st32(gc + 0x0C, 1);
     st64(gc + 0x10, 0x40000); st64(gc + 0x18, 0);
     st32(gc + 0x20, 2);        /* TPCs per GPC */
@@ -277,7 +277,7 @@ static void characteristics(u64 gc) {
     st32(gc + 0x84, 1);        /* max GPCs */
     st32(gc + 0x88, 0x21D70);  /* ROP/L2 enable mask */
     st32(gc + 0x8C, 0);
-    memcpy(P(void, gc + 0x90), "gm20b", 6);
+    memcpy(G2W(gc + 0x90, 6), "gm20b", 6);
     (void)words;
 }
 
@@ -286,15 +286,15 @@ static u32 ctrl_gpu(u32 nr, u64 a, u32 request, u64 out, u64 out_size) {
     case 0x01: st32(a, 1); return NV_OK;                                  /* ZcullGetCtxSize */
     case 0x02: {                                                          /* ZcullGetInfo */
         static const u32 info[10] = {0x20, 0x20, 0x400, 0x800, 0x20, 0x20, 0xC0, 0x20, 0x40, 0x10};
-        memcpy(P(void, a), info, sizeof info);
+        memcpy(G2W(a, sizeof info), info, sizeof info);
         return NV_OK;
     }
     case 0x03: case 0x04: case 0x07: return NV_OK;                        /* ZBC set / query, flush L2 */
     case 0x05:                                                            /* GetCharacteristics */
         st64(a, 0xA0);
         characteristics(a + 0x10);
-        if (ld64(a + 8)) memcpy(P(void, ld64(a + 8)), P(void, a + 0x10), 0xA0);
-        if (out && out_size >= 0xA0) memcpy(P(void, out), P(void, a + 0x10), 0xA0);
+        if (ld64(a + 8)) memcpy(G2W(ld64(a + 8), 0xA0), P(void, a + 0x10), 0xA0);
+        if (out && out_size >= 0xA0) memcpy(G2W(out, 0xA0), P(void, a + 0x10), 0xA0);
         return NV_OK;
     case 0x06:                                                            /* GetTpcMasks */
         if (ld32(a) && ld64(a + 0x10)) st32(ld64(a + 0x10), 3);
