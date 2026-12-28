@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.join(REPO, "tools"))   # (isa.py)
 sys.path.append(HERE)   # (kit.py, also when this file is loaded by its path, as the tests do)
 import isa  # noqa: E402
 import kit  # noqa: E402  (beside this file)
+import marks  # noqa: E402
 
 RUNTIME = os.path.join(REPO, "runtime")
 HOST_LINUX = sys.platform.startswith("linux")   # building on Linux itself, not cross-compiling on Windows
@@ -167,6 +168,8 @@ CFLAGS = cflags(ISA)
 # runtime/cpu_check.c's (a job's "baseline"): for any x86-64 processor, as it checks the processor
 # before anything else runs
 CHECK_CFLAGS = cflags(isa.ANY)
+# (the game's stores mark what they write: runtime/recomp.h rt_mark; tools/marks.py decides. For the game's and the runtime's files; vkd3d and the codecs write their own memory)
+MARKS = ["-DSSBU_STORE_MARKS"] if marks.on() else []
 
 
 # (below normal priority: a build here should not get in the way of anything else on the machine)
@@ -193,6 +196,8 @@ def compile_command(src, obj, opt, flags=(), extra=(), header=None):
     header: the compile ladder's optnone header, given before the file (-include), when it has one."""
     lang = ["-x", "c++", "-std=gnu++20", "-fexceptions"] if src.endswith((".cpp", ".cc")) or "c++" in flags else []
     base = CHECK_CFLAGS if "baseline" in flags else CFLAGS
+    if "-Wno-everything" in flags:   # (build_linux.py's CONST_KEPT: with -w clang says nothing even of a warning made an error)
+        base = [f for f in base if f != "-w"]
     return [CLANG, "-c", opt, *base, *lang, *extra, *[f for f in flags if f not in ("c++", "baseline")],
             *(["-include", header] if header else []), src, "-o", obj]
 

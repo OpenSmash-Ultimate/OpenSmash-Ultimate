@@ -23,22 +23,22 @@ class StoreMarks(unittest.TestCase):
             return marks.on(env)
 
     def test_the_default(self):
-        self.assertTrue(self.on('win32'))
-        self.assertTrue(self.on('win32', SSBU_STORE_MARKS=''))
-        self.assertTrue(self.on('win32', SSBU_STORE_MARKS='1'))
-        self.assertFalse(self.on('win32', SSBU_STORE_MARKS='0'))
-        for system in ('linux', 'darwin'):
-            self.assertFalse(self.on(system))
+        for system in ('win32', 'linux'):
+            self.assertTrue(self.on(system))
+            self.assertTrue(self.on(system, SSBU_STORE_MARKS=''))
+            self.assertTrue(self.on(system, SSBU_STORE_MARKS='1'))
             self.assertFalse(self.on(system, SSBU_STORE_MARKS='0'))
-            with self.assertRaises(SystemExit):
-                self.on(system, SSBU_STORE_MARKS='1')
+        self.assertFalse(self.on('darwin'))
+        self.assertFalse(self.on('darwin', SSBU_STORE_MARKS='0'))
+        with self.assertRaises(SystemExit):
+            self.on('darwin', SSBU_STORE_MARKS='1')
 
     def test_nothing_else_reads_the_setting(self):
         for path in (ROOT / 'tools').rglob('*.py'):
             if path.name != 'marks.py':
                 self.assertNotIn('get("SSBU_STORE_MARKS"', path.read_text(encoding='utf-8', errors='replace'), str(path))
 
-    @unittest.skipUnless(sys.platform == 'win32', 'the marks are for Windows')
+    @unittest.skipUnless(sys.platform in marks.SYSTEMS, 'the marks are for Windows and Linux')
     def test_all_of_the_build_has_the_same_answer(self):
         for value, want in ((None, '1 1 1 0 0 0 1 1'), ('0', '0 0 0 0 0 0 0 0')):
             env = {k: v for k, v in os.environ.items() if k not in ('SSBU_STORE_MARKS', 'SSBU_OCC')}

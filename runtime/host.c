@@ -1135,6 +1135,19 @@ static void hook_hud_projection(void) {
 int net_match_now(void) { return 0; }   /* (macOS: held at 16:9) */
 #endif   /* (ultrawide) */
 
+#ifdef SSBU_STORE_MARKS
+/* The table of the store marks (rt_marks.h): reserved first thing, whatever the library; its memory comes with the first access
+ * (Windows: 64 KB at a time, the marks of 16 MB). */
+int rt_marks_on;
+u8 rt_held[1u << 16];
+volatile int rt_held_any;
+static int marks_there;
+const char *volatile rt_marks_refused;
+void rt_marks_refuse(const char *why, const char *what) {   /* (any thread) */
+    if (InterlockedCompareExchangePointer((void *volatile *)&rt_marks_refused, (void *)why, NULL) || !rt_marks_on) return;
+    fprintf(stderr, "[rb] store marks: not used from here on, a save compares every open page whole: %s (%s)\n", why, what);
+}
+#endif
 #ifdef _WIN32
 static LONG CALLBACK hunt_fault(EXCEPTION_POINTERS *e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
@@ -1361,17 +1374,6 @@ static void crash_reporter_start(void) {
 }
 
 #ifdef SSBU_STORE_MARKS
-/* The table of the store marks (rt_marks.h): reserved first thing, whatever the library; its memory comes 64 KB at a time (the marks
- * of 16 MB) with the first access. */
-int rt_marks_on;
-u8 rt_held[1u << 16];
-volatile int rt_held_any;
-static int marks_there;
-const char *volatile rt_marks_refused;
-void rt_marks_refuse(const char *why, const char *what) {   /* (any thread) */
-    if (InterlockedCompareExchangePointer((void *volatile *)&rt_marks_refused, (void *)why, NULL) || !rt_marks_on) return;
-    fprintf(stderr, "[rb] store marks: not used from here on, a save compares every open page whole: %s (%s)\n", why, what);
-}
 static LONG WINAPI marks_fault(EXCEPTION_POINTERS *e) {
     EXCEPTION_RECORD *r = e->ExceptionRecord;
     if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
@@ -1586,6 +1588,35 @@ static LONG WINAPI last_chance_unhandled(EXCEPTION_POINTERS *e) {   /* (nothing 
 #include <ucontext.h>
 #endif
 
+#if defined(SSBU_STORE_MARKS) && defined(__linux__)
+/* (Linux) The place is free by the link: tools/linux/build_linux.py puts the program, a gigabyte at a fixed address, over the table's end.
+ * MAP_FIXED_NOREPLACE: never over what is there. A kernel before 4.17 does not know it and takes the address for a wish. */
+#include <sys/mman.h>
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+static void marks_reserve(void) {
+    void *at = (void *)RT_MARK_TABLE;
+    void *p = mmap(at, RT_MARK_TABLE_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+    if (p == at) { marks_there = 1; madvise(p, RT_MARK_TABLE_BYTES, MADV_NOHUGEPAGE); }   /* (else one mark could cost 2 MB) */
+    else if (p != MAP_FAILED) munmap(p, RT_MARK_TABLE_BYTES);
+}
+static void marks_taken(char *out, size_t n) {   /* (why not: what lies there now, for the log) */
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[600];
+    while (f && fgets(line, sizeof line, f)) {
+        unsigned long long lo, hi;
+        int file = 0;
+        if (sscanf(line, "%llx-%llx %*s %*s %*s %*s %n", &lo, &hi, &file) < 2 || lo >= RT_MARK_TABLE + RT_MARK_TABLE_BYTES || hi <= RT_MARK_TABLE) continue;
+        line[strcspn(line, "\n")] = 0;
+        snprintf(out, n, "its stores set marks, and the marks' place in memory is taken: %#llx, %llu KB, %s", lo, (hi - lo) >> 10, file && line[file] ? line + file : "memory");
+        fclose(f);
+        return;
+    }
+    if (f) fclose(f);
+    snprintf(out, n, "its stores set marks, and the system gave no memory for them (%llu MB of addresses)", (unsigned long long)RT_MARK_TABLE_BYTES >> 20);
+}
+#endif
 int rt_ww_fault(void *address);        /* (linux/win32.c; macos/memory.c) a write the protecting write watch takes */
 #ifdef __linux__
 int rt_veh_fault(void *address, u64 pc, u64 sp);   /* (linux/win32.c) a write a registered exception handler takes */
@@ -2911,7 +2942,7 @@ static DWORD WINAPI crash_test(void *seconds) {
 
 int main(int argc, char **argv) {
     const char *dir = argc >= 2 ? argv[1] : NULL;
-#if defined(SSBU_STORE_MARKS) && defined(_WIN32)
+#ifdef SSBU_STORE_MARKS
     marks_reserve();
 #endif
     int options = 2;   /* (where the options after it start) */
@@ -2997,6 +3028,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[boot] the game cannot start: %s\n", why);
         return 4;
     }
+    rt_marks_on = 1;
 #endif
     rt_build_commit_boot();   /* (the commit this build is, and the sources': SSBU_BUILD_COMMIT_CHECK) */
     if (!game_version_ok()) return 4;
