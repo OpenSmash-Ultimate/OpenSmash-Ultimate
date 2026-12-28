@@ -35,6 +35,7 @@ void rb_fiber_stack(u64 lo, u64 hi) {
     for (u64 a = (lo - ALIAS_BASE) >> 12, e = (hi - 1 - ALIAS_BASE) >> 12; a <= e; a++)
         if (!sm_bit(mk_stack, a)) __atomic_fetch_or(&mk_stack[a >> 6], 1ull << (a & 63), __ATOMIC_RELAXED);
 }
+static void ph_forget_all(void);
 static int mk_use(void) {   /* (sync's start) */
     static int want = -1;
     if (want < 0) {
@@ -46,7 +47,12 @@ static int mk_use(void) {   /* (sync's start) */
             if (mk_check) mk_had = VirtualAlloc(NULL, SM_PAGES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
             if (!mk_diff || (mk_check && !mk_had)) want = 0;
         }
-        fprintf(stderr, "[rb] store marks: %s%s\n", want ? "on" : rt_marks_on ? "off (SSBU_RB_MARKS=0)" : "none in this game library", mk_check ? ", checked at every save" : "");
+        fprintf(stderr, "[rb] store marks: %s%s%s\n", want && rt_marks_refused ? "not used: " : want ? "on" : rt_marks_on ? "off (SSBU_RB_MARKS=0)" : "none in this game library", want && rt_marks_refused ? rt_marks_refused : "", mk_check ? ", checked at every save" : "");
+    }
+    if (want && rt_marks_refused) {   /* (rt_marks.h: memory may be written without a mark, now or since the last sync. An open page is compared
+                                       * whole again, a cold one still opens by its fault: nothing is missed. The hashes were not kept meanwhile) */
+        want = 0;
+        ph_forget_all(); sm_hash_forget_all();
     }
     return want && sm_on;
 }

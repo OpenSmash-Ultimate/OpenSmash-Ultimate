@@ -17,6 +17,11 @@
 #define RT_MARK_TABLE       (uintptr_t)RT_MARK_OF(RT_MARK_LOW)
 #define RT_MARK_TABLE_BYTES (RT_MARK_BYTES >> RT_MARK_SHIFT)
 extern int rt_marks_on;                    /* the table is there, and the game's library marks its stores (host.c) */
+/* (host.c) From here on, and until the game is closed, rollback does not go by the marks: something is about to write guest memory
+ * that sets none, such as a mod's own library with plain pointers. Said before its first write; at any time, in a fight too: the next
+ * save or load compares every open page whole, as without marks. why: a string that stays. */
+extern const char *volatile rt_marks_refused;   /* why, or NULL */
+void rt_marks_refuse(const char *why, const char *what);
 /* Guest memory [addr, addr + bytes) was written: after the write. For a thread that a save does not wait for (the GPU's, the
  * sound's) and for a system call a save may come in between. Others may say it before (rt_writing). */
 static inline void rt_wrote(u64 addr, u64 bytes) {
@@ -41,6 +46,7 @@ void rb_look_end(void);
 #else
 static inline void rt_wrote(u64 addr, u64 bytes) { (void)addr; (void)bytes; }
 static inline void rt_holding(u64 addr, u64 bytes) { (void)addr; (void)bytes; }
+static inline void rt_marks_refuse(const char *why, const char *what) { (void)why; (void)what; }
 #endif
 /* Guest memory that the caller writes now, before it waits for anything or calls guest code. */
 static inline void *rt_writing(u64 addr, u64 bytes) { rt_holding(addr, bytes); rt_wrote(addr, bytes); return RT_HOST(addr); }

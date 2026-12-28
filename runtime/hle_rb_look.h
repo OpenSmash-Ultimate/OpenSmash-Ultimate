@@ -125,7 +125,7 @@ static DWORD WINAPI lk_thread(void *go) {
 }
 /* (hle_rb_core.c, the main thread) The game begins to wait for the display. */
 void rb_look_start(void) {
-    if (!lk_threads || !mk_on || !sm_on || !shadow_ok || !ring_count || held) return;
+    if (!lk_threads || !mk_on || rt_marks_refused || !sm_on || !shadow_ok || !ring_count || held) return;
     if (lk_threads < 0) {
         const char *e = getenv("SSBU_RB_LOOK"), *n = getenv("SSBU_RB_LOOK_THREADS");
         lk_threads = e && *e == '0' ? 0 : n && atoi(n) > 0 ? atoi(n) : rt_cpu_count() <= 4 ? 1 : 2;
@@ -156,7 +156,7 @@ void rb_look_start(void) {
 /* (a save, every thread held) Whether what the looks put into the record `u` of the state before stays. */
 static int lk_take(Undo *u) {
     rb_look_end();
-    int mine = u && lk_undo == u, stays = mine && !rb_mem_nchanged;
+    int mine = u && lk_undo == u, stays = mine && !rb_mem_nchanged && !rt_marks_refused;
     lk_undo = NULL;
     lk_kept += stays; lk_gone += mine && !stays;
     return stays;

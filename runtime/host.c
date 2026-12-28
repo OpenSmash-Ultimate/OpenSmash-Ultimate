@@ -1367,6 +1367,11 @@ int rt_marks_on;
 u8 rt_held[1u << 16];
 volatile int rt_held_any;
 static int marks_there;
+const char *volatile rt_marks_refused;
+void rt_marks_refuse(const char *why, const char *what) {   /* (any thread) */
+    if (InterlockedCompareExchangePointer((void *volatile *)&rt_marks_refused, (void *)why, NULL) || !rt_marks_on) return;
+    fprintf(stderr, "[rb] store marks: not used from here on, a save compares every open page whole: %s (%s)\n", why, what);
+}
 static LONG WINAPI marks_fault(EXCEPTION_POINTERS *e) {
     EXCEPTION_RECORD *r = e->ExceptionRecord;
     if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
@@ -2227,6 +2232,18 @@ static void load_plugin_dlls(void) {
             FreeLibrary(lib);
             continue;
         }
+        const int *marked = (const int *)(void *)GetProcAddress(lib, "ssbu_store_marks");   /* (as the game library's: game_open) */
+#ifdef SSBU_STORE_MARKS
+        int table = marks_there;
+#else
+        int table = 0;
+#endif
+        if (marked && *marked && !table) {   /* (its first store would end the game) */
+            fprintf(stderr, "[plugins] %s is left out: its stores set marks, and this program has no place for them. Build the mods again\n", full);
+            FreeLibrary(lib);
+            continue;
+        }
+        if (!marked || !*marked) rt_marks_refuse("a plugin built without them", full);
         bind(rt_lookup, rt_lookup_cached, rt_trap, rt_svc);   /* (a DLL built before rt_svc ignores the 4th) */
         const RtModule *mod = modfn();
         if (!mod || nro_linked(mod)) {

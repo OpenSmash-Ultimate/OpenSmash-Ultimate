@@ -2907,6 +2907,11 @@ static void sync(int to_shadow) {
 #endif
                     if (undo_cmp) { if (!sm_same[b + k]) { job_add(NULL, sh, sh, cur, undo_reserve(c, k, cur, U_CONTENT)); n++; if (sm_gpu && sm_bit(sm_gpu, b + k)) mstat.g_copied++; if (ph_gpu_ok(b + k)) ph_job(b + k, 1); } continue; }
                     n++;
+                    if (got) {   /* (marks no longer used, with records of blocks: the others alone, for the records' own are written beside this) */
+                        if (ld_defer && sm_gpu && sm_bit(sm_gpu, b + k)) { djob_add(cur, sh, NULL); job_rest(&djobs[ndjobs - 1], got); }
+                        else { job_add(NULL, NULL, cur, sh, NO_SLOT); job_rest(&jobs[njobs - 1], got); }
+                        continue;
+                    }
                     if (!to_shadow && ld_defer && sm_gpu && sm_bit(sm_gpu, b + k)) {
                         djob_add(cur, sh, &sm_same[b + k]);
                         if (ph_on == 2) { job_add(NULL, NULL, NULL, NULL, NO_SLOT); ph_job(b + k, 0); djobs[ndjobs - 1].hx = jobs[njobs - 1].hx; djobs[ndjobs - 1].hdir = 0; njobs--; }
