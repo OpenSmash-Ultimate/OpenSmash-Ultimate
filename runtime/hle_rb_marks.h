@@ -31,7 +31,9 @@ static int mk_stack_there(void) {   /* (any thread) */
 }
 /* (hle_fiber.c: a new guest fiber) Its stack [lo, hi), before it runs. */
 void rb_fiber_stack(u64 lo, u64 hi) {
-    if (!rt_marks_on || !mk_stack_there() || lo < ALIAS_BASE || hi > ALIAS_BASE + ALIAS_SIZE || lo >= hi || hi - lo > 16u << 20) return;
+    if (!rt_marks_on) return;
+    if (!mk_stack_there()) { rt_marks_refuse("no memory for the list of the fibers' stacks", "hle_rb_marks.h"); return; }
+    if (lo < ALIAS_BASE || hi > ALIAS_BASE + ALIAS_SIZE || lo >= hi || hi - lo > 16u << 20) return;
     for (u64 a = (lo - ALIAS_BASE) >> 12, e = (hi - 1 - ALIAS_BASE) >> 12; a <= e; a++)
         if (!sm_bit(mk_stack, a)) __atomic_fetch_or(&mk_stack[a >> 6], 1ull << (a & 63), __ATOMIC_RELAXED);
 }

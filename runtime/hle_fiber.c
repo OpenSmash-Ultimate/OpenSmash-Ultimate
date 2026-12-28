@@ -594,11 +594,12 @@ HLE(_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_) {
         n->sp = target + FRAME;
         next->guest = load - CONTEXT;
 #ifdef SSBU_STORE_MARKS
-        /* (its stores to its stack set no marks: the savestates take those pages whole. FiberType holds the stack's start and size) */
+        /* (its stores to its stack set no marks: the savestates take those pages whole. FiberType holds the stack's start and size.
+         * Not found: nothing tells which pages, so no save goes by the marks from here on) */
         for (u32 o = 0; o + 16 <= CONTEXT; o += 8) {
             u64 at = ld64(next->guest + o), size = ld64(next->guest + o + 8);
             if (size >= 0x400 && size <= 16u << 20 && at < target && at + size >= n->sp && at + size - n->sp < 0x100) { rb_fiber_stack(at, at + size); break; }
-            if (o + 24 > CONTEXT) rt_fiber_no_stack++;
+            if (o + 24 > CONTEXT) { rt_fiber_no_stack++; rt_marks_refuse("a fiber whose stack is not where the others' are", "hle_fiber.c"); }
         }
 #endif
         LPVOID fiber = CreateFiberEx(64 << 10, 64 << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, next);
