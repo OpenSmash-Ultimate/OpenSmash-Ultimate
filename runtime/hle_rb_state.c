@@ -2639,34 +2639,40 @@ static int sync_page(Chunk *c, u8 *cur, int to_shadow) {
     if (gp) mstat.g_copied++;
     return 1;
 }
+/* The written pages of a chunk outside the alias area, by its write watch (pages: room for CH_PAGES): how many. */
+static u32 watched_pages(Chunk *c, int to_shadow, void **pages) {
+    ULONG_PTR n = 0;
+    /* (by the runs of present pages: a call may not span two reservations; split where it fails) */
+    for (u32 k = 0; k < CH_PAGES;) {
+        if (!is_present(c, k)) { k++; continue; }
+        u32 e = k;
+        while (e < CH_PAGES && is_present(c, e)) e++;
+        u8 *lo = c->base + ((u64)k << 12), *hi = c->base + ((u64)e << 12);
+        while (lo < hi) {
+            u8 *part = hi;
+            ULONG_PTR count = CH_PAGES - n; ULONG gran;
+            DWORD wf = to_shadow || !sm_on ? WRITE_WATCH_FLAG_RESET : 0;   /* (the state map on: a load only asks, as for the alias area) */
+            if (GetWriteWatch(wf, lo, (SIZE_T)(hi - lo), pages + n, &count, &gran) != 0) {
+                MEMORY_BASIC_INFORMATION m;
+                if (!VirtualQuery(lo, &m, sizeof m)) break;
+                part = (u8 *)m.BaseAddress + m.RegionSize;
+                if (part > hi) part = hi;
+                count = CH_PAGES - n;
+                if (GetWriteWatch(wf, lo, (SIZE_T)(part - lo), pages + n, &count, &gran) != 0) count = 0;
+            }
+            n += count;
+            lo = part;
+        }
+        k = e;
+    }
+    return (u32)n;
+}
 /* A chunk outside the alias area: its written pages by its write watch, or by comparing it. The pages listed. */
 static u64 sync_other(Chunk *c, int to_shadow) {
     static void *pages[CH_PAGES];
     u64 n = 0;
     if (c->kind == K_WATCHED) {
-        /* (by the runs of present pages: a call may not span two reservations; split where it fails) */
-        for (u32 k = 0; k < CH_PAGES;) {
-            if (!is_present(c, k)) { k++; continue; }
-            u32 e = k;
-            while (e < CH_PAGES && is_present(c, e)) e++;
-            u8 *lo = c->base + ((u64)k << 12), *hi = c->base + ((u64)e << 12);
-            while (lo < hi) {
-                u8 *part = hi;
-                ULONG_PTR count = CH_PAGES; ULONG gran;
-                DWORD wf = to_shadow || !sm_on ? WRITE_WATCH_FLAG_RESET : 0;   /* (the state map on: a load only asks, as for the alias area) */
-                if (GetWriteWatch(wf, lo, (SIZE_T)(hi - lo), pages, &count, &gran) != 0) {
-                    MEMORY_BASIC_INFORMATION m;
-                    if (!VirtualQuery(lo, &m, sizeof m)) break;
-                    part = (u8 *)m.BaseAddress + m.RegionSize;
-                    if (part > hi) part = hi;
-                    count = CH_PAGES;
-                    if (GetWriteWatch(wf, lo, (SIZE_T)(part - lo), pages, &count, &gran) != 0) count = 0;
-                }
-                for (ULONG_PTR q = 0; q < count; q++) { if (is_skip_page(pages[q])) continue; n += sync_page(c, pages[q], to_shadow); }
-                lo = part;
-            }
-            k = e;
-        }
+        for (u32 q = 0, e = watched_pages(c, to_shadow, pages); q < e; q++) { if (is_skip_page(pages[q])) continue; n += sync_page(c, pages[q], to_shadow); }
     } else
         for (u32 k = 0; k < CH_PAGES; k++)
             if (is_present(c, k) && memcmp(c->base + ((u64)k << 12), c->copy + ((u64)k << 12), 0x1000)) n += sync_page(c, c->base + ((u64)k << 12), to_shadow);
@@ -2726,6 +2732,8 @@ static HostLoad *ld_host_of;
 static int ld_host;   /* (this load's) 1: a copy thread may do it; 2: one does */
 #ifdef SSBU_STORE_MARKS
 #include "hle_rb_walk.h"
+#else
+enum { wk_shared = 0 };   /* (no units without the marks) */
 #endif
 /* Brings memory and the shadow together: to_shadow (a save) copies memory into the shadow, else (a
  * load) the shadow into memory. The write watches then start again from here. */
@@ -2884,7 +2892,7 @@ static void sync(int to_shadow) {
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
         u8 *end = c->base + (1ull << CH_SHIFT);
-        if (walk && c->kind == K_ALIAS) continue;
+        if (walk && (c->kind == K_ALIAS || (wk_shared && c->kind == K_WATCHED && !to_shadow))) continue;
         t = now_ms();
         if (c->kind == K_ALIAS && sm_on) {
             u64 b = sm_ap(c->base);

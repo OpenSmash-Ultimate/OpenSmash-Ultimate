@@ -20,6 +20,9 @@
  * SSBU_RB_WALK_EARLY: the units are shown to the copy threads while the list is still being made (a load's records' first, whole: a unit
  * must have all of its entries when it is taken). SSBU_RB_WALK_EARLY=0: all at once at the end.
  *
+ * SSBU_RB_WATCH_SHARED: the chunks outside the alias area whose written pages the system is asked for (some 70, 0.3 ms) are units of a load
+ * too, when the GPU's queue is done (0: this thread asks alone, as before, and always in a save).
+ *
  * SSBU_RB_LOAD_HOST (hle_rb_state.c host_load): one more unit, the first, is what a load puts back besides guest memory and the threads'
  * stacks: the kernel's state, the host's fibers and so on, none of which reads or writes guest memory.
  *
@@ -69,6 +72,12 @@ static void wk_room(u32 more) {
         if (!wk || !wk_spill || !wk_gpu) rt_fatal("rollback: out of memory (the marked pages' list)");
     }
 }
+static int wk_shared;   /* (this load's) the watched chunks are units: word WK_NONE */
+static int wk_watch_shared(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("SSBU_RB_WATCH_SHARED"); v = !(e && *e == '0'); }
+    return v;
+}
 static u32 wk_add(Chunk *c, u32 w) {
     wk_room(1);
     wk[wk_n] = (WkUnit){c, w, WK_NONE, WK_NONE};
@@ -100,9 +109,12 @@ static void wk_begin(int to_shadow) {
     wk_n = wk_nputs = 0; wk_nspill = wk_ngpu = 0; wk_save = to_shadow;
     memset((void *)wk_sum, 0, sizeof wk_sum);
     if (wk_puts_on() && !to_shadow && ld_marks) { once_seen = 0; wk_puts_list(ld_marks); }
-    wk_room(nchunks * (CH_PAGES / 64) + 1);   /* (from here on the lists stay where they are: units may be taken) */
+    wk_room(nchunks * (CH_PAGES / 64 + 1) + 1);   /* (from here on the lists stay where they are: units may be taken) */
     u32 shown = 0;
     if (!to_shadow && ld_host == 1) { ld_host = 2; wk[wk_n++] = (WkUnit){NULL, 0, WK_NONE, WK_NONE}; }
+    wk_shared = !to_shadow && !ld_defer && sm_on && wk_watch_shared();
+    for (u32 i = 0; wk_shared && i < nchunks; i++) { Chunk *c = chunk_map[chunk_ids[i]]; if (c->kind == K_WATCHED) wk[wk_n++] = (WkUnit){c, WK_NONE, WK_NONE, WK_NONE}; }
+    if (wk_early()) { shown = wk_n; __atomic_store_n(&wk_pub, (LONG)wk_n, __ATOMIC_RELEASE); }
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
         if (c->kind != K_ALIAS) continue;
@@ -142,9 +154,22 @@ static void wk_put(Chunk *c, const WkPut *e, WkSum *s) {
     else if (put) { page_put(p, data); page_put(sh, data); }
     else { page_copy(p, data); page_copy(sh, data); }
 }
+/* (a load) A watched chunk's written pages back from the shadow, but for what the records write. */
+static void wk_watched(Chunk *c, WkSum *s) {
+    void *pages[CH_PAGES];
+    u32 n = watched_pages(c, 0, pages);
+    for (u32 i = 0; i < n; i++) {
+        u8 *cur = pages[i];
+        u32 k = (u32)((cur - c->base) >> 12), got = ld_marks ? put_got(c, k) : 0;
+        if (is_skip_page(cur) || !is_present(c, k) || got == UNDO_ALL) continue;
+        if (got) mk_copy(cur, c->copy + ((u64)k << 12), ~got & UNDO_ALL); else page_copy(cur, c->copy + ((u64)k << 12));
+        s->pages++;
+    }
+}
 static void wk_unit(const WkUnit *q, WkSum *s) {
     Chunk *c = q->c;
     if (!c) { host_load(ld_host_of); return; }
+    if (q->w == WK_NONE) { wk_watched(c, s); return; }
     u32 w = q->w, last = 0, nch = 0;
     u64 b = sm_ap(c->base), was = ~0ull;
     struct { u32 k, d, part; u8 *to; } ch[64];
@@ -234,7 +259,7 @@ static u64 wk_end(void) {
         u8 *cur = G2V(ALIAS_BASE + (a << 12));
         djob_add(cur, shadow_page(chunk_of(cur, 0), cur), &sm_same[a]); djobs[ndjobs - 1].mk = wk_gpu[i].look;
     }
-    for (u32 i = 0; i < wk_n; i++) if (wk[i].c) wk_at[(sm_ap(wk[i].c->base) >> 6) + wk[i].w] = 0;
+    for (u32 i = 0; i < wk_n; i++) if (wk[i].c && wk[i].w != WK_NONE) wk_at[(sm_ap(wk[i].c->base) >> 6) + wk[i].w] = 0;
     wk_pub = 0; wk_next = 0;
     wk_walks[!to_shadow]++; wk_units += wk_n;
     mstat.steady += (u64)wk_sum[WK_OPEN]; uskip_pages += wk_sum[WK_SKIP];
