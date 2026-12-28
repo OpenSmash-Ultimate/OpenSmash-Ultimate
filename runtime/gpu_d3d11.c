@@ -4198,7 +4198,7 @@ static int read_guarded(void *dst, u64 g, u32 n) {
 }
 #else   /* (Linux: process_vm_readv fails with EFAULT where a read would fault) */
 static int read_guarded(void *dst, u64 g, u32 n) {
-    struct iovec to = {dst, n}, from = {P(void, g), n};
+    struct iovec to = {dst, n}, from = {G2V(g), n};
     ssize_t got = process_vm_readv(getpid(), &to, 1, &from, 1, 0);
     if (got == (ssize_t)n) return 1;
     if (got >= 0 || errno == EFAULT) return 0;

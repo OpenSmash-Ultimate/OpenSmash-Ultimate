@@ -3676,7 +3676,7 @@ static void rb_apart_keep(u64 glog) {
     u64 to = gpu_rb_written_count(), lo, hi;
     for (u64 i = glog; i < to; i++)
         if (gpu_rb_written_at(i, &lo, &hi))
-            for (u64 g = lo; g < hi; g += 0x1000) if (rb_apart_in_state(g)) rb_apart_keep_page(G2H(g));
+            for (u64 g = lo; g < hi; g += 0x1000) if (rb_apart_in_state(g)) rb_apart_keep_page(G2V(g));
     jobs_run();
 }
 #endif
@@ -3740,6 +3740,7 @@ static void memory_load(int beside, u64 gmark, u64 glog, int age) {
                 job_add(NULL, NULL, NULL, NULL, NO_SLOT);
                 jobs[njobs - 1] = djobs[i];
                 jobs[njobs - 1].cmp_only = 1;
+                if (djobs[i].mk) jobs[njobs - 1].hpage = sm_ap(djobs[i].d2);   /* (hle_rb_marks.h: where the blocks that differ are noted) */
             }
             jobs_run();
             u32 k = 0;

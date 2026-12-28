@@ -119,8 +119,8 @@ _RE_TRAP = re.compile(r"(rt_trap\(c, [^;]*;)")
 def store_marks():
     """SSBU_STORE_MARKS=1 (default off): the game's stores mark the guest memory they are to (runtime/recomp.h rt_mark)."""
     on = os.environ.get("SSBU_STORE_MARKS", "").strip() == "1"
-    if on and sys.platform != "win32":   # (only runtime/host.c's Windows part makes the marks' table: the game's first store would end it)
-        raise SystemExit("SSBU_STORE_MARKS=1 is for Windows only: this system's runtime has no place for the marks. Remove the setting.")
+    if on and sys.platform not in ("win32", "linux"):   # (runtime/host.c makes the marks' table there: elsewhere the game's first store would end it)
+        raise SystemExit("SSBU_STORE_MARKS=1 is for Windows and Linux only: this system's runtime has no place for the marks. Remove the setting.")
     return on
 
 

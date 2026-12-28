@@ -198,7 +198,7 @@ int gpu_apart_write(u64 g, const void *src, u64 n) {
             if (own) ap_st.own++; else { ap_st.lost++; a = e; continue; }   /* (no room: left out - the state stays right) */
         }
         if (own) { memmove(own + (a - pg), s, (size_t)(e - a)); ap_st.writes++; }
-        else { memmove(G2H(a), s, (size_t)(e - a)); gpu_rb_wrote(a, e - a); }
+        else { memmove(G2W(a, e - a), s, (size_t)(e - a)); gpu_rb_wrote(a, e - a); }
         a = e;
     }
     return 1;

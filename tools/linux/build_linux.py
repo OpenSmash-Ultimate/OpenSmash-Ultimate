@@ -37,7 +37,7 @@ from collections import Counter
 
 from toolchain import (CFLAGS, CLANG, DXVK_INCLUDE, DXVK_LIBS, HOST_LINUX, KIT, ISA, ISA_TOLD, ISA_WHY, LLVM, LLVM_AR, LLVM_NM, REPO,
                        RUNTIME, SYSROOT, TARGET, TOOLCHAIN, VKD3D_BUILD, VKD3D_SRC, compile_command, default_port,
-                       moved_tree, read_port_stamp, run, same_path, wrapped, write_port_stamp)
+                       MARKS, moved_tree, read_port_stamp, run, same_path, wrapped, write_port_stamp)
 
 sys.path.insert(0, os.path.join(REPO, "tools"))
 import game_dll  # noqa: E402
@@ -71,10 +71,12 @@ if KIT:   # (libvpx's headers with it: codec_lib)
 RUNTIME_LENIENT = ["-Wno-error=incompatible-pointer-types", "-Wno-error=int-conversion",
                    "-Wno-error=implicit-function-declaration", "-Wno-error=incompatible-function-pointer-types",
                    "-Wno-error=implicit-int", "-Wno-unknown-warning-option"]
+# The runtime's own, as tools/cc.py's: P and G2H (runtime/rt_marks.h) give pointers to const, and one handed to what writes is an error.
+CONST_KEPT = ["-Wno-everything", "-Werror=incompatible-pointer-types-discards-qualifiers"]
 RUNTIME_DEFINES = ["-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL2",
                    # the Vulkan back end (gpu_vk.c), with OpenSmash's own shader translator (tools/glslang_shim.c) and
                    # vkd3d-shader behind it; it draws unless it can't, then DXVK's Direct3D 11 does
-                   "-DSSBU_HAVE_VULKAN", "-DSSBU_HAVE_VKD3D", "-DSSBU_OWN_SPIRV", "-DSSBU_NO_GLSLANG"] + RUNTIME_LENIENT
+                   "-DSSBU_HAVE_VULKAN", "-DSSBU_HAVE_VKD3D", "-DSSBU_OWN_SPIRV", "-DSSBU_NO_GLSLANG"] + RUNTIME_LENIENT + CONST_KEPT + MARKS
 SPIRV_SHIM = os.path.join(REPO, "tools", "glslang_shim.c")
 SPIRV_SHIM_HEADERS = [os.path.join(REPO, "tools", n) for n in ("hlsl_spirv.h", "spirv_simplify.h")]
 # --game-dll (tools/game_dll.py): the game's modules in LIBRARY, which the program's runtime, compiled to
@@ -90,6 +92,9 @@ LIBRARY = os.path.join(OUT, game_dll.SO)
 LIBRARY_OBJ = os.path.join(OUT, "game")
 if GAME_DLL:
     RUNTIME_DEFINES = RUNTIME_DEFINES + ["-D" + game_dll.DEFINE]
+# With the store marks: their table is at 0x10000000 to 0x30000000 (runtime/recomp.h RT_MARK_OF), where the program, over a gigabyte
+# from 0x200000 on, would lie. Its place then is after the table; it must end below 2 GB (the code's addresses are 32 bits).
+MARKS_PLACE = ["-Wl,--image-base=0x30000000"] if MARKS else []
 # Each job's estimated compile in seconds, by its source, for the progress bar (tools/progress.py).
 # A game file's grows with its size and with the square of its biggest function, as on Windows
 # (progress.clang_cost, measured with this build), or is what it took last time (compile_times.json:
@@ -217,8 +222,8 @@ def game_jobs():
             if fname.endswith("_cold.c") and occ_build.mode() == "hot":   # (never ran in a counted fight: occ_build.unplayed)
                 opt = "-O0"
                 job = (job[0], obj, opt)
-            if GAME_DLL:
-                job = (*job, GAME_DLL_FLAGS)
+            if GAME_DLL or MARKS:
+                job = (*job, (GAME_DLL_FLAGS if GAME_DLL else []) + MARKS)
             model = progress.TABLE if fname == "g_module.c" else progress.clang_cost(insns, left, opt, cxx)
             rel = os.path.relpath(obj, OUT)[:-2].replace(os.sep, "/") + ".c"
             measured = TIMES.measured(rel, digest, opt)
@@ -358,7 +363,7 @@ def runtime_jobs(ahead=False):
     write_if_changed(nro_table, '#include "module.h"\n\n' + "".join(f"extern const RtModule rt_module_{n};\n" for n in nros)
                      + "const RtModule *const rt_nro_modules[] = {" + "".join(f"&rt_module_{n}, " for n in nros) + "0};\n"
                      + f"const u32 rt_nro_count = {len(nros)};\n")
-    want((nro_table, os.path.join(rt_out, "nro_table.o"), "-O1", ["-I", RUNTIME]))
+    want((nro_table, os.path.join(rt_out, "nro_table.o"), "-O1", ["-I", RUNTIME] + MARKS))
     record.save()
     if objcache.summary(why):
         print(f"runtime: {objcache.summary(why)}")
@@ -379,7 +384,7 @@ def library_jobs(headers):
     for name, text in ((game_dll.TABLES, game_dll.tables_text(RUNTIME)), ("nro_table.c", nro_table_text())):
         src = os.path.join(GEN, name)
         write_if_changed(src, text)
-        job = (src, os.path.join(LIBRARY_OBJ, name[:-2] + ".o"), "-O1", GAME_DLL_FLAGS)
+        job = (src, os.path.join(LIBRARY_OBJ, name[:-2] + ".o"), "-O1", GAME_DLL_FLAGS + MARKS)
         if stale(record, job, [src], headers, why):
             jobs.append(job)
     record.save()
@@ -509,7 +514,7 @@ def link():
                      "-L" + DXVK_LIBS, "-l:libdxvk_d3d11.so.0", "-l:libdxvk_dxgi.so.0", "-l:libSDL2-2.0.so.0",
                      "-lstdc++", "-lm", "-lpthread", "-ldl", "-lrt",
                      "-Wl,-rpath,$ORIGIN/lib", "-Wl,--allow-shlib-undefined", "-Wl,-z,noexecstack", "-Wl,--build-id",
-                     *link_map(exe)])
+                     *MARKS_PLACE, *link_map(exe)])
     if code:
         errors = [l for l in out.splitlines() if "error" in l.lower()] or out.splitlines()
         print("link failed\n" + "\n".join(errors)[:6000])
