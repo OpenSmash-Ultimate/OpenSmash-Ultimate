@@ -2258,13 +2258,13 @@ static void load_plugin_dlls(void) {
             FreeLibrary(lib);
             continue;
         }
-        if (!marked || !*marked) rt_marks_refuse("a plugin built without them", full);
         bind(rt_lookup, rt_lookup_cached, rt_trap, rt_svc);   /* (a DLL built before rt_svc ignores the 4th) */
         const RtModule *mod = modfn();
         if (!mod || nro_linked(mod)) {
             FreeLibrary(lib);
             continue;
         }
+        if (!marked || !*marked) rt_marks_refuse("a plugin built without them", full);
         extra_nros[extra_nro_count++] = mod;
         fprintf(stderr, "[plugins] %s will load from %s\n", mod->name, full);
     }
