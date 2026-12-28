@@ -1,5 +1,5 @@
 """Whether the game's stores mark what they write (tools/marks.py): one answer for the recompiler, both compilers, the library
-and the runtime, on by default on Windows alone."""
+and the runtime, on by default on Windows and macOS."""
 import os
 import subprocess
 import sys
@@ -23,15 +23,15 @@ class StoreMarks(unittest.TestCase):
             return marks.on(env)
 
     def test_the_default(self):
-        self.assertTrue(self.on('win32'))
-        self.assertTrue(self.on('win32', SSBU_STORE_MARKS=''))
-        self.assertTrue(self.on('win32', SSBU_STORE_MARKS='1'))
-        self.assertFalse(self.on('win32', SSBU_STORE_MARKS='0'))
-        for system in ('linux', 'darwin'):
-            self.assertFalse(self.on(system))
+        for system in ('win32', 'darwin'):
+            self.assertTrue(self.on(system))
+            self.assertTrue(self.on(system, SSBU_STORE_MARKS=''))
+            self.assertTrue(self.on(system, SSBU_STORE_MARKS='1'))
             self.assertFalse(self.on(system, SSBU_STORE_MARKS='0'))
-            with self.assertRaises(SystemExit):
-                self.on(system, SSBU_STORE_MARKS='1')
+        self.assertFalse(self.on('linux'))
+        self.assertFalse(self.on('linux', SSBU_STORE_MARKS='0'))
+        with self.assertRaises(SystemExit):
+            self.on('linux', SSBU_STORE_MARKS='1')
 
     def test_nothing_else_reads_the_setting(self):
         for path in (ROOT / 'tools').rglob('*.py'):
