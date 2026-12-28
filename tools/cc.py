@@ -12,6 +12,7 @@ import codec_libs   # (this folder, which every importer of cc puts on sys.path)
 import vkd3d_lib
 import isa
 import ladder
+import marks
 import progress
 from ladder import CRASH_SIGNS, RETRY, crash_cause, crash_report, crashed  # noqa: F401 (the crash retry's, here before)
 
@@ -129,8 +130,9 @@ def base_cflags(target):
 
 
 BASE_CFLAGS = base_cflags(ISA)
-if os.environ.get("SSBU_STORE_MARKS", "").strip() == "1":   # (the game's stores mark what they write: runtime/recomp.h rt_mark)
-    BASE_CFLAGS.append("/DSSBU_STORE_MARKS")
+# The game's stores mark what they write (tools/marks.py): in GAME_CFLAGS, and recomp.py's link adds it to CFLAGS for the runtime. Not in
+# CFLAGS itself: a small program of a few of the runtime's files (the tests') has no table for the marks.
+STORE_MARKS = ["/DSSBU_STORE_MARKS"] if marks.on() else []
 # Windows: no 32-byte moves in the game's and the runtime's code (runtime/upper_halves.h: a page fault can lose the upper
 # halves of the registers there). The second one: pairs and constants it joined into 32 bytes all the same. Not the codec
 # libraries', which write their own memory. SSBU_UPPER_HALVES=1: as before.
@@ -149,7 +151,7 @@ CHECK_CFLAGS = [*base_cflags(isa.ANY), "/I", RUNTIME]
 # functions has a 32-byte register (tools/upper_halves_check.py looks, before a release). It changes no result: nothing here
 # lets clang reorder floats, in a loop or out of one.
 GAME_NARROW = [*NARROW, "/clang:-fno-vectorize"] if NARROW else []
-GAME_CFLAGS = [*BASE_CFLAGS, *GAME_NARROW, "/I", RUNTIME]
+GAME_CFLAGS = [*BASE_CFLAGS, *STORE_MARKS, *GAME_NARROW, "/I", RUNTIME]
 # Linking through clang-cl: with lld-link when it is next to clang-cl (else Visual Studio's link.exe),
 # and LINK_OPTIONS after /link. With deps\msvc both are given the system root. clang-cl, given
 # /winsysroot, hands lld-link the root's library folders (-libpath:). lld-link, given /winsysroot:,

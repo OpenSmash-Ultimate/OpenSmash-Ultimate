@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.join(REPO, "tools"))   # (isa.py)
 sys.path.append(HERE)   # (kit.py, also when this file is loaded by its path, as the tests do)
 import isa  # noqa: E402
 import kit  # noqa: E402  (beside this file)
+import marks  # noqa: E402
 
 RUNTIME = os.path.join(REPO, "runtime")
 HOST_LINUX = sys.platform.startswith("linux")   # building on Linux itself, not cross-compiling on Windows
@@ -167,8 +168,8 @@ CFLAGS = cflags(ISA)
 # runtime/cpu_check.c's (a job's "baseline"): for any x86-64 processor, as it checks the processor
 # before anything else runs
 CHECK_CFLAGS = cflags(isa.ANY)
-# (the game's stores mark what they write: runtime/recomp.h rt_mark, as in tools/cc.py. For the game's and the runtime's files; vkd3d and the codecs write their own memory)
-MARKS = ["-DSSBU_STORE_MARKS"] if os.environ.get("SSBU_STORE_MARKS", "").strip() == "1" else []
+# (the game's stores mark what they write: runtime/recomp.h rt_mark; tools/marks.py decides. For the game's and the runtime's files; vkd3d and the codecs write their own memory)
+MARKS = ["-DSSBU_STORE_MARKS"] if marks.on() else []
 
 
 # (below normal priority: a build here should not get in the way of anything else on the machine)

@@ -920,6 +920,7 @@ def main_synthetic():
 
 
 def main():
+    os.environ["SSBU_STORE_MARKS"] = "0"   # (its program has no table for the marks of the game's stores: tools/marks.py)
     if "--synthetic" in sys.argv:
         return main_synthetic()
     return main_nso()

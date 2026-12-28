@@ -1691,10 +1691,10 @@ static void watch_take_locked(u64 lo, u64 hi) {
     ULONG granularity;
     /* (asking is cheap, resetting is not - it protects the host pages again, even where nothing
      * was written: so ask first) */
-    if (kernel_write_watch(WATCH_RENDERER, 0, G2H(lo), hi - lo, &first, &count, &granularity) != 0 || !count) return;
+    if (kernel_write_watch(WATCH_RENDERER, 0, G2V(lo), hi - lo, &first, &count, &granularity) != 0 || !count) return;
     for (u64 at = H2G(first); at < hi;) {
         count = 65536;
-        if (kernel_write_watch(WATCH_RENDERER, WRITE_WATCH_FLAG_RESET, G2H(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
+        if (kernel_write_watch(WATCH_RENDERER, WRITE_WATCH_FLAG_RESET, G2V(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
         u64 stamp = ++watch_clock;
         for (ULONG_PTR k = 0; k < count; k++) {
             u64 p = (H2G(pages[k]) - ALIAS_BASE) >> 12;
@@ -1741,7 +1741,7 @@ void watch_rb_dirty_scan(u64 lo, u64 hi, u64 *bits, void **pages) {
     for (u64 at = lo; at < hi;) {
         ULONG_PTR count = 65536;
         ULONG granularity;
-        if (kernel_write_watch(WATCH_RENDERER, 0, G2H(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
+        if (kernel_write_watch(WATCH_RENDERER, 0, G2V(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
         for (ULONG_PTR k = 0; k < count; k++) {
             u64 p = (H2G(pages[k]) - ALIAS_BASE) >> 12;
             __atomic_fetch_or(&bits[p >> 6], 1ull << (p & 63), __ATOMIC_RELAXED);
@@ -1766,10 +1766,10 @@ void watch_rb_scan(u64 lo, u64 hi, u64 stamp, void **pages) {
     void *first;
     ULONG_PTR count = 1;
     ULONG granularity;
-    if (kernel_write_watch(WATCH_RENDERER, 0, G2H(lo), hi - lo, &first, &count, &granularity) != 0 || !count) return;
+    if (kernel_write_watch(WATCH_RENDERER, 0, G2V(lo), hi - lo, &first, &count, &granularity) != 0 || !count) return;
     for (u64 at = H2G(first); at < hi;) {
         count = 65536;
-        if (kernel_write_watch(WATCH_RENDERER, WRITE_WATCH_FLAG_RESET, G2H(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
+        if (kernel_write_watch(WATCH_RENDERER, WRITE_WATCH_FLAG_RESET, G2V(at), hi - at, pages, &count, &granularity) != 0 || !count) return;
         for (ULONG_PTR k = 0; k < count; k++) {
             u64 p = (H2G(pages[k]) - ALIAS_BASE) >> 12;
             WatchChunk **c = &watch_chunks[p / WATCH_CHUNK];

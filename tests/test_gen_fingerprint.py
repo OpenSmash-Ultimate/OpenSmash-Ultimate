@@ -244,6 +244,12 @@ class PluginC(unittest.TestCase):
             os.utime(stamp, ns=(later - 10**9, later - 10**9))
             self.assertTrue(skyline.c_stale(str(table)))   # (the stamp of the build before)
             os.utime(stamp, ns=(later + 10**9, later + 10**9))
+            self.assertTrue(skyline.c_stale(str(table)))   # (newer than the recompiler's files, but another one made it: an update's files keep their old dates)
+            text, made = stamp.read_text(), stamp.stat().st_mtime_ns
+            modcache.clear_stamp(str(table.parent))        # (what recomp.py does before it writes a module's C)
+            self.assertFalse((table.parent / 'generator.txt').exists())
+            stamp.write_text(text)
+            os.utime(stamp, ns=(made, made))
             self.assertFalse(skyline.c_stale(str(table)))   # (the game's build made it again: the same text, its old date)
             stamp.unlink()
             self.assertFalse(skyline.c_stale(str(table)))   # (and marked)

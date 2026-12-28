@@ -10,6 +10,7 @@ import struct
 import sys
 from collections import Counter
 
+import marks
 import regcache
 import vcache
 from a64 import BASE, CONDS, M64, Unsupported, const, gpr_defs, reg, sx, ty, wr  # noqa: F401 (re-exported)
@@ -117,11 +118,8 @@ _RE_TRAP = re.compile(r"(rt_trap\(c, [^;]*;)")
 
 
 def store_marks():
-    """SSBU_STORE_MARKS=1 (default off): the game's stores mark the guest memory they are to (runtime/recomp.h rt_mark)."""
-    on = os.environ.get("SSBU_STORE_MARKS", "").strip() == "1"
-    if on and sys.platform not in ("win32", "linux"):   # (runtime/host.c makes the marks' table there: elsewhere the game's first store would end it)
-        raise SystemExit("SSBU_STORE_MARKS=1 is for Windows and Linux only: this system's runtime has no place for the marks. Remove the setting.")
-    return on
+    """Whether the game's stores mark the guest memory they are to (tools/marks.py: on Windows and Linux, unless SSBU_STORE_MARKS=0)."""
+    return marks.on()
 
 
 MARK_REACH = 128   # (runtime/recomp.h RT_MARK_REACH)

@@ -277,6 +277,7 @@ typedef uint64_t u64;
 typedef struct { u64 x[31]; } Cpu;
 static unsigned char memory[64];
 #define G2H(address) (memory + (address))
+#define G2W(address, bytes) G2H(address)
 """ + function + r"""
 int main(void) {
     Cpu c = {0};
