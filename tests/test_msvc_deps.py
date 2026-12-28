@@ -461,7 +461,8 @@ class ToolchainChoiceTests(unittest.TestCase):
         self.assertEqual('/winsysroot' in cc.BASE_CFLAGS, cc.WINSYSROOT is not None)
         self.assertEqual('/winsysroot' in cc.LINK_FLAGS, cc.WINSYSROOT is not None)   # (clang-cl's, for the link: test_link_command)
         self.assertEqual(cc.LINK_OPTIONS, ['/winsysroot:' + cc.WINSYSROOT] if cc.WINSYSROOT else [])
-        self.assertTrue(set(cc.BASE_CFLAGS) <= set(cc.CFLAGS))
+        self.assertEqual(set(cc.BASE_CFLAGS) - set(cc.CFLAGS), {'-w'})   # (the runtime has CONST_KEPT in its place)
+        self.assertTrue(set(cc.CONST_KEPT) <= set(cc.CFLAGS))
 
 
 if __name__ == '__main__':
