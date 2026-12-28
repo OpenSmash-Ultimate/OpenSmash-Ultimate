@@ -1808,6 +1808,13 @@ static void settle_range(u8 *lo, u8 *hi, int to_shadow) {
             for (; p < end; p += 0x1000) {
                 if (sm_is_cold(p)) continue;
                 if (SM_HP > 1) { sm_present(p); settle_page(p, 1, to_shadow); continue; }   /* (read-only for a neighbour's sake: there, and hot) */
+                /* (opened since the question above by a thread that is not held, the GPU's or the sound's, with its group: there, and hot.
+                 * Taken for gone, as it was, the states lost it. Asked under the lock: its mark goes before its protection) */
+                AcquireSRWLockExclusive(&sm_lock);
+                MEMORY_BASIC_INFORMATION o;
+                int there = VirtualQuery(p, &o, sizeof o) && rw_committed(&o);
+                ReleaseSRWLockExclusive(&sm_lock);
+                if (there) { sm_present(p); settle_page(p, 1, to_shadow); continue; }
                 Chunk *c = chunk_of(p, 0);
                 if (c && is_present(c, (u32)((p - c->base) >> 12))) settle_page(p, 0, to_shadow);
             }
