@@ -1417,6 +1417,16 @@ static void blocks_put(u8 *d, u8 *e, const u8 *s, u32 part, u32 mk) {
     }
 }
 static void page_copy(u8 *d, const u8 *s) { page_copy_as(d, s, jobs_nt); }
+#ifdef SSBU_STORE_MARKS
+/* (hle_rb_walk.h) What a thread counted: open pages, those with marks, their blocks, the blocks changed, the pages copied, the records' entries put back, pages left to the records. */
+typedef struct WkSum { long long open, pages, blocks, diff, copied, puts, skip; } WkSum;
+enum { WK_OPEN, WK_PAGES, WK_BLOCKS, WK_DIFF, WK_COPIED, WK_PUTS, WK_SKIP };
+static volatile LONG wk_pub, wk_next;   /* (the units that may be taken; the next one) */
+static int wk_one(WkSum *s);
+static void wk_leave(const WkSum *s);
+#else
+enum { wk_pub = 0 };
+#endif
 static void jobs_work(void) {
     if (nscan) {
         static __declspec(thread) void **buf;
@@ -1427,6 +1437,9 @@ static void jobs_work(void) {
         return;
     }
     long long hn[4] = {0, 0, 0, 0};
+#ifdef SSBU_STORE_MARKS
+    WkSum ws = {0};
+#endif
     for (;;) {
         LONG j, e;
         for (u32 looks = 0;;) {
@@ -1438,6 +1451,10 @@ static void jobs_work(void) {
                 if (InterlockedCompareExchange(&jobs_next, e, j) == j) break;
                 continue;
             }
+#ifdef SSBU_STORE_MARKS
+            if (wk_one(&ws)) { looks = 0; continue; }   /* (shown before the list is closed, as the jobs are) */
+            if (shut) wk_leave(&ws);
+#endif
             if (shut) { for (int k = 0; k < 4; k++) if (hn[k]) InterlockedAdd64(&ph_n[k], hn[k]); return; }
             if (++looks > 400) SwitchToThread(); else YieldProcessor();   /* (the listing thread may be the one without a processor) */
         }
@@ -1573,7 +1590,7 @@ static void jobs_run(void) {
     } else {
         jobs_workers();
         jobs_next = 0; jobs_done = 0; jobs_pub = (LONG)njobs; jobs_shut = 1;
-        jobs_together(njobs >= 256 ? nworkers : 0);
+        jobs_together(njobs >= 256 || wk_pub ? nworkers : 0);
     }
     njobs = 0;
     jobs_ms += now_ms() - t;
@@ -1648,44 +1665,48 @@ static void undo_marks_off(void) {
     for (u32 i = 0; i < nput_on; i++) { memset(put_on[i]->put, 0, sizeof put_on[i]->put); put_on[i]->put_on = 0; }
     nput_on = 0;
 }
+static void put_on_add(Chunk *c) {
+    if (c->put_on) return;
+    if (nput_on == put_on_cap) { put_on = realloc(put_on, sizeof *put_on * (put_on_cap = put_on_cap ? put_on_cap * 2 : 1024)); if (!put_on) rt_fatal("rollback: out of memory (a load's chunks)"); }
+    put_on[nput_on++] = c; c->put_on = 1;
+}
+/* Entry i of u listed, for its blocks no older record has: 1. */
+static int undo_put_one(const Undo *u, u32 i, int gpu) {
+    u8 *p = u->cur[i];
+    int gp = is_gpu_page(p) != 0;
+    if (gpu != 2 && gp != gpu) return 0;
+    Chunk *c = chunk_of(p, 1);
+    if (!c) return 0;
+    u32 k = (u32)((p - c->base) >> 12);
+    u32 part = u->part[i], got = put_got(c, k), m = part & ~got;
+    if (!m) return 0;
+    put_on_add(c);
+    c->put[k >> 6] |= 1ull << (k & 63); c->got[k] = (u16)(got | m);
+    int al = sm_alias(p) != 0; u64 ap = al ? sm_ap(p) : 0;
+    if (sm_near && sm_on && sm_is_cold(p)) {   /* (as in undo_apply) */
+        AcquireSRWLockExclusive(&sm_lock);
+        undo_opened += sm_open_locked(ap, ap + 1);
+        ReleaseSRWLockExclusive(&sm_lock);
+    }
+    u8 *data = undo_page(u, i);
+    job_add(p, data, shadow_page(c, p), data, NO_SLOT);
+    /* (a page whose copy in the shadow was given up is written whole, as before: the write is what brings the copy back) */
+    jobs[njobs - 1].put = !(al && ((sm_lazy && sm_bit(sm_lazy, ap)) || (sm_unc && sm_bit(sm_unc, ap))));
+    ph_forget(p);
+    if (m != UNDO_ALL) { CopyJob *q = &jobs[njobs - 1]; q->put = 1; q->part = (u16)part; q->mk = m; }   /* (some blocks: the shadow has its copy of the page, shadow_page) */
+    else if (jobs[njobs - 1].put && al && ph_gpu_ok(ap)) ph_job(ap, 0);
+    set_present(c, k, 1);
+    if (gpu == 2 && gp) {   /* (not yet: after the GPU's queue) */
+        if (nujobs == ujobs_cap) { ujobs = realloc(ujobs, sizeof *ujobs * (ujobs_cap = ujobs_cap ? ujobs_cap * 2 : 4096)); if (!ujobs) rt_fatal("rollback: out of memory (a load's pages)"); }
+        ujobs[nujobs++] = jobs[--njobs];
+    }
+    return 1;
+}
 static u64 undo_put_list(int age, int gpu) {
     u64 n = 0;
     for (int a = age; a >= 1; a--) {
         const Undo *u = undo_at(a);
-        for (u32 i = 0; i < u->n; i++) {
-            u8 *p = u->cur[i];
-            int gp = is_gpu_page(p) != 0;
-            if (gpu != 2 && gp != gpu) continue;
-            Chunk *c = chunk_of(p, 1);
-            if (!c) continue;
-            u32 k = (u32)((p - c->base) >> 12);
-            u32 part = u->part[i], got = put_got(c, k), m = part & ~got;
-            if (!m) continue;
-            if (!c->put_on) {
-                if (nput_on == put_on_cap) { put_on = realloc(put_on, sizeof *put_on * (put_on_cap = put_on_cap ? put_on_cap * 2 : 1024)); if (!put_on) rt_fatal("rollback: out of memory (a load's chunks)"); }
-                put_on[nput_on++] = c; c->put_on = 1;
-            }
-            c->put[k >> 6] |= 1ull << (k & 63); c->got[k] = (u16)(got | m);
-            int al = sm_alias(p) != 0; u64 ap = al ? sm_ap(p) : 0;
-            if (sm_near && sm_on && sm_is_cold(p)) {   /* (as in undo_apply) */
-                AcquireSRWLockExclusive(&sm_lock);
-                undo_opened += sm_open_locked(ap, ap + 1);
-                ReleaseSRWLockExclusive(&sm_lock);
-            }
-            u8 *data = undo_page(u, i);
-            job_add(p, data, shadow_page(c, p), data, NO_SLOT);
-            /* (a page whose copy in the shadow was given up is written whole, as before: the write is what brings the copy back) */
-            jobs[njobs - 1].put = !(al && ((sm_lazy && sm_bit(sm_lazy, ap)) || (sm_unc && sm_bit(sm_unc, ap))));
-            ph_forget(p);
-            if (m != UNDO_ALL) { CopyJob *q = &jobs[njobs - 1]; q->put = 1; q->part = (u16)part; q->mk = m; }   /* (some blocks: the shadow has its copy of the page, shadow_page) */
-            else if (jobs[njobs - 1].put && al && ph_gpu_ok(ap)) ph_job(ap, 0);
-            set_present(c, k, 1);
-            n++;
-            if (gpu == 2 && gp) {   /* (not yet: after the GPU's queue) */
-                if (nujobs == ujobs_cap) { ujobs = realloc(ujobs, sizeof *ujobs * (ujobs_cap = ujobs_cap ? ujobs_cap * 2 : 4096)); if (!ujobs) rt_fatal("rollback: out of memory (a load's pages)"); }
-                ujobs[nujobs++] = jobs[--njobs];
-            }
-        }
+        for (u32 i = 0; i < u->n; i++) n += (u64)undo_put_one(u, i, gpu);
     }
     if (gpu != 2) { undo_marks_off(); jobs_run(); }
     return n;
@@ -2564,7 +2585,7 @@ static void mk_after_load(void) {   /* (a load writes memory itself: the watch f
         if (chunk_map[chunk_ids[i]]->kind == K_ALIAS) { if (!lo) lo = (u64)chunk_ids[i] << CH_SHIFT; hi = ((u64)chunk_ids[i] + 1) << CH_SHIFT; }
     if (lo) mk_seen = watch_rb_take(lo, hi);
 }
-static void lk_say(void);
+static void lk_say(void), wk_say(void);
 static void mk_say(void) {   /* (since the fight's start; every 500 saves, 100 with the check, and at its end) */
     if (!mk_saves) return;
     double n = (double)mk_saves;
@@ -2573,6 +2594,7 @@ static void mk_say(void) {   /* (since the fight's start; every 500 saves, 100 w
     if (mk_chk_saves) fprintf(stderr, "[rb] marks check: %lld saves, %lld written pages seen by the write watch (%lld of them fiber stacks), %lld without a mark; %lld pages not the shadow's\n",
                               mk_chk_saves, mk_chk_written, mk_chk_stack, mk_chk_unmarked, mk_chk_bad);
     lk_say();
+    wk_say();
 }
 static void mk_report(void) {
     mk_say();
@@ -2682,6 +2704,10 @@ static void mem_changes_clear(void) {
     rb_mem_nchanged = 0;
 }
 
+static u64 undo_entries(int age);
+#ifdef SSBU_STORE_MARKS
+#include "hle_rb_walk.h"
+#endif
 /* Brings memory and the shadow together: to_shadow (a save) copies memory into the shadow, else (a
  * load) the shadow into memory. The write watches then start again from here. */
 static void sync(int to_shadow) {
@@ -2778,13 +2804,24 @@ static void sync(int to_shadow) {
      * changed get an undo entry: a steady page unchanged keeps the older states' content as it is) */
     int undo_cmp = sm_on && to_shadow && undo_to;
     int early = undo_cmp && early_now && sm_cmp > 0;   /* (SSBU_RB_COPY_EARLY; with SSBU_RB_SM_CMP=0, a test, written alias pages are listed after the first list: as before) */
+    int walk = 0;   /* (hle_rb_walk.h) the pages of the alias area by the copy threads */
+#ifdef SSBU_STORE_MARKS
+    walk = mk_on && (undo_cmp || !to_shadow) && wk_on();
+#endif
     t = now_ms();
+#ifdef SSBU_STORE_MARKS
+    if (walk && undo_cmp) { if (early) jobs_start(); wk_begin(1); }
+#endif
     if (early) {
         jobs_start();
         wpend_early = 1;
         for (u32 i = 0; i < nchunks; i++) { Chunk *c = chunk_map[chunk_ids[i]]; if (c->kind != K_ALIAS) n += sync_other(c, to_shadow); }
         wpend_early = 0;
     }
+#ifdef SSBU_STORE_MARKS
+    if (walk && undo_cmp) { jobs_run(); n += wk_end(); }
+    else
+#endif
     if (undo_cmp) {
         for (u32 i = 0; i < nchunks; i++) {
             Chunk *c = chunk_map[chunk_ids[i]];
@@ -2819,10 +2856,16 @@ static void sync(int to_shadow) {
     mstat.t[6] = now_ms() - t;
     /* the pages written since, where present then and now */
     if (early || (!to_shadow && early_now && sm_on)) jobs_start();
+#ifdef SSBU_STORE_MARKS
+    if (!to_shadow && ld_marks && !(walk && wk_puts_on())) once_seen = undo_put_list(ld_marks, 2);
+    if (walk && !to_shadow) wk_begin(0);
+#else
     if (!to_shadow && ld_marks) once_seen = undo_put_list(ld_marks, 2);   /* (SSBU_RB_LOAD_MERGE) */
+#endif
     for (u32 i = 0; i < nchunks; i++) {
         Chunk *c = chunk_map[chunk_ids[i]];
         u8 *end = c->base + (1ull << CH_SHIFT);
+        if (walk && c->kind == K_ALIAS) continue;
         t = now_ms();
         if (c->kind == K_ALIAS && sm_on) {
             u64 b = sm_ap(c->base);
@@ -2904,6 +2947,9 @@ static void sync(int to_shadow) {
     mstat.tx[2] = now_ms() - t;
     t = now_ms();
     jobs_run();   /* (the copies of the pages listed above) */
+#ifdef SSBU_STORE_MARKS
+    if (walk && !to_shadow) n += wk_end();
+#endif
     mstat.tx[1] = now_ms() - t;
     mstat.t[2] += mstat.tx[1];
     t = now_ms();

@@ -54,19 +54,25 @@ static int mk_use(void) {   /* (sync's start) */
  * bytes alone (the block before was marked, this one not). Pages in rising order: the block before the page's first is the page
  * before's last, whose mark is gone by now. */
 static u64 mk_last_page = ~0ull; static u32 mk_last_block;
-static inline u32 mk_take(u64 a) {
+static u32 mk_before(u64 a) { return a ? RT_MARK_OF(ALIAS_BASE + (a << 12))[-1] : 0; }
+/* (any thread; hle_rb_walk.h) `before`: whether the last block of the page before was marked; *last: whether this one's is. */
+static inline u32 mk_take_at(u64 a, u32 before, u32 *last) {
     u64 *m = (u64 *)RT_MARK_OF(ALIAS_BASE + (a << 12));
     u32 b = 0;
-    u32 before = mk_last_page == a - 1 ? mk_last_block : a ? ((const u8 *)m)[-1] : 0;
     for (int h = 0; h < 2; h++)
         if (__atomic_load_n(&m[h], __ATOMIC_RELAXED)) {
             u64 v = __atomic_exchange_n(&m[h], 0, __ATOMIC_SEQ_CST);
             b |= (u32)((v * 0x0102040810204080ull) >> 56) << (8 * h);   /* (each byte 0 or 1, the first one lowest) */
         }
-    mk_last_page = a; mk_last_block = b >> 15 & 1;
+    *last = b >> 15 & 1;
     if (sm_bit(mk_stack, a)) b = 0xFFFF;
     if (mk_check) { if (b || before) mk_had[a] = mk_gen; }
     return b | (((b << 1 | (before & 1)) & ~b & 0xFFFF) << 16);
+}
+static inline u32 mk_take(u64 a) {
+    u32 look = mk_take_at(a, mk_last_page == a - 1 ? mk_last_block : mk_before(a), &mk_last_block);
+    mk_last_page = a;
+    return look;
 }
 static int mk_marked(u64 a) { const u64 *m = (const u64 *)RT_MARK_OF(ALIAS_BASE + (a << 12)); return (m[0] | m[1]) != 0 || (a && ((const u8 *)m)[-1]); }
 /* The blocks of `look` (mk_take's) that differ between page d and page s. */
