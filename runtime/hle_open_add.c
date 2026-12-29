@@ -10,7 +10,7 @@
  *
  * How the game keeps its files (main 13.0.5, f_71037505f8 from 0x3752238 on; smash-arc's names in brackets):
  *   main+0x5332f20  the tables' keeper [FilesystemInfo]: +0 its mutex; +8, +0x18 a state per path and how many; +0x10, +0x1c per
- *                   info index; +0x40, +0x48 per folder; +0x78 -> {the table, the search section's own two};
+ *                   info index; +0x40, +0x48 per directory (and shared folder); +0x78 -> {the table, the search section's own two};
  *   the table [LoadedArc]: +0x40 the file table's header, then a pointer to each of its parts, all set from the header's counts.
  * (Not an HLE of anything: named hle_ so every build's runtime file pattern takes it.) */
 #define _CRT_SECURE_NO_WARNINGS
@@ -108,7 +108,7 @@ static u8 *new_table, *new_search;
 static u64 table_size, search_size;
 static struct { char name[200]; u8 *code; u64 size; } adds[NRO_MAX];   /* (code: the mod's plugin.nro, or NULL) */
 static int adds_n;
-static volatile LONG more_wait;   /* (the player is in a match, or between two screens) */
+static volatile LONG more_wait;   /* (1: the player is in a match, or between two screens; 2: the game has a fighter loaded that gets files) */
 
 static u64 call(Cpu *c, u64 fn, u64 a, u64 b) {
     Cpu was = *c;
@@ -445,12 +445,37 @@ static int add_reads(Cpu *c) {
     return 1;
 }
 
+/* The game's own directories that got files (a fighter's "cmn"): one that is loaded - its fighter picked, or still there from
+ * the last match - keeps the files it was loaded with, so the new ones wait until it is let go. */
+static u32 wait_for[256];
+static int wait_n;
+static int read_waits(void) {
+    char path[800];
+    snprintf(path, sizeof path, "%s/new_wait.txt", work);
+    FILE *f = fopen(path, "r");
+    wait_n = 0;
+    while (f && wait_n < 256 && fscanf(f, "%u", &wait_for[wait_n]) == 1) wait_n++;
+    int ok = f != NULL && wait_n < 256;
+    if (f) fclose(f);
+    return ok;
+}
+static int in_use(void) {   /* (a directory's state: a u32, then how many hold it) */
+    static u32 said;
+    u64 keeper = r64(KEEPER), states = r64(keeper + 0x40);
+    for (int i = 0; i < wait_n; i++)
+        if (wait_for[i] < r32(keeper + 0x48) && r32(states + 0x48ull * wait_for[i] + 4)) {
+            if (said != wait_for[i]) SAY("waits: the game has directory %u loaded", said = wait_for[i]);
+            return 1;
+        }
+    return 0;
+}
+
 /* One step a frame, so that the picture stands still for as short as can be. */
 static void frame_end(Cpu *c, const u64 args[8], void *unused) {
     (void)args; (void)unused;
     static int step;
     if (state == 1) {
-        more_wait = !ready() || !swap_may_go();
+        more_wait = !ready() || !swap_may_go() ? 1 : in_use() ? 2 : 0;
         if (more_wait) return;
         step = 0;
         InterlockedExchange(&state, 2);
@@ -461,7 +486,7 @@ static void frame_end(Cpu *c, const u64 args[8], void *unused) {
     int ok = 1, k = step++ - BEFORE;
     if (k < 0) return;
     if (k == 0) {
-        if (!swap_may_go()) { InterlockedExchange(&state, 1); return; }
+        if (!swap_may_go() || in_use()) { InterlockedExchange(&state, 1); return; }
         char path[800];
         snprintf(path, sizeof path, "%s/new_data.bin", work);
         ok = open_add_data(path) && put_in(c);
@@ -520,6 +545,7 @@ static int make(const char *names) {
     if (!(new_table = read_file(path, &table_size)) || table_size < 0x100) return 0;
     snprintf(path, sizeof path, "%s/new_search.bin", work);
     if (!(new_search = read_file(path, &search_size)) || search_size < 0x14) return 0;
+    if (!read_waits()) return 0;
     for (int i = 0; i < adds_n; i++) {
         snprintf(path, sizeof path, "%s/mods/%s/plugin.nro", mods_root(), adds[i].name);
         adds[i].code = read_file(path, &adds[i].size);
@@ -543,7 +569,8 @@ int open_add_try(const char *names, void (*progress)(float part, const char *det
     if (made) {
         InterlockedExchange(&state, 1);
         while (state == 1 || state == 2) {
-            progress(0.85f, more_wait ? "Almost there! It goes on once you are back in the menus." : "One moment...");
+            progress(0.85f, more_wait == 2 ? "Almost there! It goes on once you leave the fighter select screen."
+                          : more_wait ? "Almost there! It goes on once you are back in the menus." : "One moment...");
             Sleep(30);
         }
     }

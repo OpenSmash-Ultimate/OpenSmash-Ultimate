@@ -14,6 +14,8 @@ gives
 <work>/new_texts.bin  the .xmsbt files' texts by label
 <work>/new_reads.txt  the files the game has that the mods replace, for ARCropolis' callbacks:
                       "f <hash40> <size> <file>", music "m <hash40> <size> <sd:/ultimate/mods/...>"
+<work>/new_wait.txt   the game's directories that got files (their numbers): none of them may be loaded as the table changes
+                      (the game would not read the new files until it has let go of the directory)
 <work>/new_files.txt  what was added, and what was left out and why
 
 It ends with code 3, and says why, when a mod can't be added whole to a game that is open (one the game reads as it starts:
@@ -67,8 +69,10 @@ class MemoryArc(arc_mod.Arc):
 
 
 NO_DIR = 0xFFFFFF
+TOPS = {mods.hash40(t) for t in (*mods.TOP, "stream:", "stream:/sound", "stream:/sound/bgm")}   # (directories that only hold others)
 ALONE = 0xC00000    # a file info's flags for a file read by itself, not with its directory's folder
 COPIED = 0x1400000  # ... for a directory's entry of a file that is another's
+ELSEWHERE = 0x100000   # ... whose data are not in its directory's folder: read as one, that folder is only gone through for the others
 WHOLE_PAGES = 0x1000   # ... for a file the graphics chip reads where it is: it must start at a 4 KB page, or its pictures fail
 WHOLE_PAGE_KINDS = (".nutexb", ".eff", ".bntx", ".arc")   # (as the game's own table has them)
 
@@ -87,12 +91,22 @@ class LiveTable(mods.Table):
         super().__init__(arc)
         self.loose = []   # [(directory, path, bytes)]: files no directory lists
         self.owned_now = []   # [(path index, its info, path, bytes)]: own_file's
+        self.longer = []   # the game's directories that got files
 
     def costume_of(self, path):
-        """The new directory of the costume a path is of (fighter/cloud/model/thing/c80/x -> fighter/cloud/c80), or None."""
-        m = re.match(r"(fighter/[^/]+)/.*(/c\d{2,3})/", path)
-        d = self.dir_index(mods.hash40(m.group(1) + m.group(2))) if m else None
+        """The new directory of the costume a path is of (fighter/cloud/model/thing/c80/x -> fighter/cloud/c80; camera/fighter/cloud/c80/x
+        -> fighter/cloud/camera/c80), or None."""
+        m = re.match(r"(camera/)?(fighter/[^/]+)/(?:.*/)?(c\d{2,3})/", path)
+        d = self.dir_index(mods.hash40(f"{m.group(2)}/{m.group(1) or ''}{m.group(3)}")) if m else None
         return d if d in self.new_dirs else None
+
+    def add_file(self, path, raw):
+        """As a table's: why it can't be, or None; a new costume's file in a folder the game doesn't have goes with the costume."""
+        why, d = super().add_file(path, raw), self.costume_of(path)
+        if why and d is not None and "." in path.rsplit("/", 1)[-1]:
+            self.loose.append((d, path, raw))
+            why = None
+        return why
 
     def commit_files(self):
         folder = self.append("folder_offsets", "<QIIIII", 0, 0, 0, self.count("datas"), 0, mods.NO_CHILD)
@@ -110,6 +124,7 @@ class LiveTable(mods.Table):
             files[h] = (self.new_path(path, ii), ii, to_data, fflags)
             self.append("infos", "<4I", *files[h])
             self.added.setdefault(folder, []).append((data, stored, len(raw), 3))
+        unplaced = {f[1] for f in files.values()}
         self.commit_owned(folder)
         for nh, (np, th) in sorted(self.shares.items()):
             if nh in files or self.path_index_of(nh) is not None:
@@ -124,25 +139,39 @@ class LiveTable(mods.Table):
         # each directory's files: the ones config.json lists, then the mod's others in its folders
         plans = {d: [h for h, _p in sorted(set(self.listed[d]), key=lambda x: (x[1] or "", x[0]))] for d in self.listed}
         for d, path, _raw in news:
-            if d in self.new_dirs:   # (a directory the game has stays as it is: a portrait, a voice line, a route are read one by one)
-                plans.setdefault(d, []).append(mods.path_hash(path))
-        placed = set()
+            for to in {d, self.costume_of(path)}:
+                if to in self.new_dirs and to not in self.based:   # (one the game has gets listed ones only: a portrait, a voice line are read one by one)
+                    plans.setdefault(to, []).append(mods.path_hash(path))
         for d, plan in sorted(plans.items()):
             dir_path, name, parent, re1, re2, start, n, cstart, ccount, flags = self.entry("dirs", d, "<QQQ7I")
-            if d in self.based or d not in self.new_dirs:
-                self.notes.append(f"{self.dir_names_new.get(d) or hex(dir_path & mods.LOW40)}: its files are found by name only")
-                continue
+            old = range(start, start + n)
+            if d not in self.new_dirs and (dir_path & mods.LOW40 in TOPS or not plan):
+                continue   # (never read as one)
+            have = {self.entry("paths", self.entry("infos", i, "<4I")[0], "<Q")[0] & mods.LOW40 for i in old}
+            plan = [h for h in dict.fromkeys(plan) if h not in have]
             new_start = self.count("infos")
-            for h in dict.fromkeys(plan):
+            # (the game looks for all a directory lists in its folder's data, where a new file isn't: it stops loading anything then)
+            elsewhere = ELSEWHERE if self.entry("folder_offsets", dir_path >> 40, "<QIIIII")[2] else 0
+            if plan:
+                for i in old:   # (its files are in one run: that is made again, longer, at the end)
+                    info = self.entry("infos", i, "<4I")
+                    moved = self.append("infos", "<4I", *info)
+                    at = self.entry("info_indices", info[1], "<2I")
+                    if at[1] == i and d not in self.new_dirs:
+                        self.put("info_indices", info[1], "<2I", at[0], moved)
+                if d not in self.new_dirs:
+                    self.longer.append(d)
+            for h in plan:
                 f = files.get(h) or self.file_of(self.path_index_of(h))
                 if f is None:
                     self.notes.append(f"{hex(h)}: listed in a new directory, but the mod doesn't have it")
                     continue
-                info = self.append("infos", "<4I", f[0], f[1], f[2], f[3] if h in files else f[3] | COPIED)
-                if f[3] & ALONE == ALONE and f[1] not in placed:   # (the file's own entry is the one in its directory)
-                    placed.add(f[1])
+                info = self.append("infos", "<4I", f[0], f[1], f[2], (f[3] if h in files else f[3] | COPIED) | elsewhere)
+                if f[1] in unplaced:   # (a new file's own entry is the one in its directory)
+                    unplaced.remove(f[1])
                     self.put("info_indices", f[1], "<2I", NO_DIR, info)
-            self.put("dirs", d, "<QQQ7I", dir_path, name, parent, re1, re2, new_start, self.count("infos") - new_start, cstart, ccount, flags)
+            if self.count("infos") != new_start:
+                self.put("dirs", d, "<QQQ7I", dir_path, name, parent, re1, re2, new_start, self.count("infos") - new_start, cstart, ccount, flags)
         self.new_files, self.loose, self.listed, self.shares = {}, [], {}, {}
         self.slots = {}   # (a slot has the files config.json gives it, as with ARCropolis)
         super().commit_files()
@@ -456,9 +485,6 @@ def add(root, work, data_at, file_section, log=print):
         else:
             data = raw if raw is not None else read(src)
             why = table.add_file(path, data)
-            if why and table.costume_of(path) is not None and "." in path.rsplit("/", 1)[-1]:
-                table.loose.append((table.costume_of(path), path, data))
-                why = None
             if why:
                 left.append((path, why))
             else:
@@ -485,6 +511,8 @@ def add(root, work, data_at, file_section, log=print):
                        ("new_reads.txt", "".join(f"{k} {h:x} {size} {at}\n" for k, h, size, at in dict.fromkeys(reads)).encode("utf-8", "surrogateescape"))):
         with open(os.path.join(work, name), "wb") as f:
             f.write(data)
+    with open(os.path.join(work, "new_wait.txt"), "w") as f:
+        f.write("".join(f"{n}\n" for n in table.longer))
     with open(os.path.join(work, "new_files.txt"), "w", encoding="utf-8", errors="replace") as f:
         f.write("".join(f"+ {p}\n" for p in added) + "".join(f"= {at}\n" for _k, _h, _s, at in reads)
                 + "".join(f"- {p}: {why}\n" for p, why in left) + "".join(f"# {n}\n" for n in table.notes))

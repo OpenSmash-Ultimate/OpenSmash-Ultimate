@@ -27,6 +27,95 @@ class FileFlagTests(unittest.TestCase):
             self.assertEqual(live_table.own_flags(path), live_table.ALONE, path)
 
 
+def table_of(dirs, with_data=()):
+    """A file table in memory: {directory: [its files]}, each directory a folder, each file one of its own. with_data: the
+    directories whose folder has their files' data."""
+    files = [(d, f) for d in dirs for f in dirs[d]]
+    names = list(dirs)
+    header = [0, len(files), len(files), len(names), len(names), 0, len(files), len(files), len(files), 0, 0] + [0] * 11
+    paths = infos = to_datas = datas = b''
+    for i, (d, f) in enumerate(files):
+        h, ext, parent, name = mods.path_parts(f)
+        paths += struct.pack('<4Q', h | i << 40, ext | 0xFFFFFF << 40, parent, name)
+        infos += struct.pack('<4I', i, i, i, 0x10)
+        to_datas += struct.pack('<3I', names.index(d), i, mods.OWN_FILE)
+        datas += struct.pack('<4I', i * 4, 16, 16, 0)
+    start, dir_table = 0, b''
+    for i, d in enumerate(names):
+        up = hash40(d.rsplit('/', 1)[0]) if '/' in d else 0
+        dir_table += struct.pack('<QQQ7I', hash40(d) | i << 40, hash40(d.rsplit('/', 1)[-1]), up, 0, 0, start, len(dirs[d]), 0, 0, 0)
+        start += len(dirs[d])
+    return b''.join((struct.pack('<22I', *header), struct.pack('<4I', 0, 0, 0, 0), struct.pack('<2I', len(files), 1), struct.pack('<2I', 0, len(files)),
+                     b''.join(struct.pack('<Q', v) for v in sorted((mods.path_hash(f) | i << 40 for i, (_d, f) in enumerate(files)), key=lambda v: v & mods.LOW40)),
+                     paths, b''.join(struct.pack('<2I', names.index(d), i) for i, (d, _f) in enumerate(files)),
+                     b''.join(struct.pack('<Q', hash40(d) | i << 40) for i, d in enumerate(names)), dir_table,
+                     b''.join(struct.pack('<QIIIII', 0, *(0x40 if d in with_data else 0,) * 2, 0, 0, 0xFFFFFF) for d in names), infos, to_datas, datas))
+
+
+class DirectoryTests(unittest.TestCase):
+    """Which directories get a mod's files: the same as when ARCropolis puts them in as the game starts."""
+    GAME = {'fighter': [], 'effect': ['effect/x.bin'], 'fighter/a': [], 'fighter/a/cmn': ['fighter/a/param/vl.prc', 'fighter/a/param/two.prc'],
+            'fighter/a/c00': ['fighter/a/model/body/c00/m.numdlb'], 'fighter/a/c00/camera': ['camera/fighter/a/c00/win.nuanmb'], 'fighter/a/camera': [],
+            'fighter/a/camera/c00': [], 'fighter/luigi/c00': []}   # (Luigi's: what a new costume's directory is made like)
+
+    def add(self, config, files, with_data=()):
+        table = live_table.LiveTable(live_table.MemoryArc(table_of(self.GAME, with_data)))
+        table.use_config({'new-dir-infos': [], 'new-dir-infos-base': {}, 'share-to-vanilla': {}, 'share-to-added': {}, 'new-dir-files': {}, **config})
+        for f in files:
+            self.assertIsNone(table.add_file(f, b'data'), f)
+        table.commit_files()
+        return table
+
+    def run_of(self, table, d):
+        """[(a file's hash40, its flags, whether this entry is the file's own)] of a directory."""
+        i = table.dir_index(hash40(d))
+        start, n = table.entry('dirs', i, '<QQQ7I')[5:7]
+        out = []
+        for k in range(start, start + n):
+            p, ii, _to_data, flags = table.entry('infos', k, '<4I')
+            out.append((table.entry('paths', p, '<Q')[0] & mods.LOW40, flags, table.entry('info_indices', ii, '<2I')[1] == k))
+        return out
+
+    def test_a_directory_the_game_has_gets_the_listed_files(self):
+        """Without them the game had no data for an effect's picture, and stopped as the match loaded."""
+        new = 'fighter/a/param/new.prc'
+        table = self.add({'new-dir-files': {'fighter/a/cmn': [new, 'fighter/a/param/vl.prc'], 'effect': [new]}}, [new])
+        want = [(mods.path_hash(f), 0x10, True) for f in self.GAME['fighter/a/cmn']] + [(mods.path_hash(new), live_table.ALONE, True)]
+        self.assertEqual(self.run_of(table, 'fighter/a/cmn'), want)
+        self.assertEqual(table.longer, [3])   # (its number: not while the game has it loaded)
+        self.assertEqual(self.run_of(table, 'effect'), [(mods.path_hash('effect/x.bin'), 0x10, True)])   # (never read as one)
+
+    def test_a_directory_read_as_one_says_the_new_files_are_elsewhere(self):
+        """Else the game looked for them in the directory's data, and loaded nothing more: the match never started."""
+        new = 'fighter/a/param/new.prc'
+        table = self.add({'new-dir-files': {'fighter/a/cmn': [new, 'fighter/a/model/body/c00/m.numdlb']}}, [new], with_data=['fighter/a/cmn'])
+        run = {h: flags for h, flags, _own in self.run_of(table, 'fighter/a/cmn')}
+        self.assertEqual(run, {**{mods.path_hash(f): 0x10 for f in self.GAME['fighter/a/cmn']}, mods.path_hash(new): live_table.ALONE | live_table.ELSEWHERE,
+                               mods.path_hash('fighter/a/model/body/c00/m.numdlb'): 0x10 | live_table.COPIED | live_table.ELSEWHERE})
+
+    def test_a_directory_listed_with_nothing_new_stays(self):
+        table = self.add({'new-dir-files': {'fighter/a/cmn': ['fighter/a/param/vl.prc']}}, [])
+        self.assertEqual([h for h, _f, own in self.run_of(table, 'fighter/a/cmn') if own], [mods.path_hash(f) for f in self.GAME['fighter/a/cmn']])
+        self.assertEqual(table.longer, [])
+
+    def test_a_costumes_camera(self):
+        win = 'camera/fighter/a/c80/win.nuanmb'
+        table = self.add({'new-dir-infos': ['fighter/a/c80', 'fighter/a/camera/c80'], 'new-dir-infos-base': {'fighter/a/c80/camera': 'fighter/a/c00/camera'},
+                          'new-dir-files': {'fighter/a/c80/camera': [win]}}, [win])
+        old = (mods.path_hash('camera/fighter/a/c00/win.nuanmb'), 0x10, False)
+        got = self.run_of(table, 'fighter/a/c80/camera')
+        self.assertEqual((got[0], got[1][:2]), (old, (mods.path_hash(win), live_table.ALONE)))
+        self.assertEqual([h for h, _f, _own in self.run_of(table, 'fighter/a/camera/c80')], [mods.path_hash(win)])
+        self.assertEqual([own for _h, _f, own in self.run_of(table, 'fighter/a/c00/camera')], [True])   # (the game's own keeps its files)
+
+    def test_a_file_others_share_says_so(self):
+        first, second = 'fighter/a/model/body/c80/m.numdlb', 'fighter/a/model/body/c81/m.numdlb'
+        table = self.add({'new-dir-infos': ['fighter/a/c80', 'fighter/a/c81'], 'share-to-added': {first: [second]},
+                          'new-dir-files': {'fighter/a/c80': [first], 'fighter/a/c81': [second]}}, [first])
+        self.assertEqual(self.run_of(table, 'fighter/a/c80'), [(mods.path_hash(first), live_table.ALONE, True)])
+        self.assertEqual(self.run_of(table, 'fighter/a/c81'), [(mods.path_hash(second), live_table.ALONE, False)])
+
+
 class OpenGameTests(unittest.TestCase):
     """Which mods can join a game that is open, and which need one started with them."""
 
