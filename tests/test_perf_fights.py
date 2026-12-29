@@ -251,6 +251,7 @@ BUSY = r'''#include <windows.h>
 #include <stdio.h>
 void perf_frame_shown(void);
 void h264_ahead_closed(void) {}   /* (gpu_h264.c) */
+int swap_waiting(void) { return 0; }   /* (hle_swap.c) */
 static int written(void) { FILE *f = fopen("reports/perf_session.json", "r"); if (f) fclose(f); return f != NULL; }
 int main(void) {   /* 2 s of frames, more until the file is there (a PC busy with other things); the longest time one of them was held */
     LARGE_INTEGER f, a, b, t0;

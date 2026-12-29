@@ -525,6 +525,8 @@ static void main_menu_watch(void) {
         Sleep(100);
     }
 }
+#else
+void game_scene(char name[32]) { name[0] = 0; }   /* (not read elsewhere) */
 #endif
 
 static DWORD WINAPI start_thread(LPVOID arg) {

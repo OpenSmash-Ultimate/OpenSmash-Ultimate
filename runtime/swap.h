@@ -1,5 +1,6 @@
 /* The game changed for one with other mods while it runs (hle_swap.c). Windows; elsewhere nothing waits and none begins. */
 #pragma once
+#include <stddef.h>
 int swap_waiting(void);                    /* this game is the one getting ready behind another: no window, sound, pads, network or save yet */
 void swap_wait_turn(void);                 /* (a thread of such a game) returns once the other one is gone; at once in any other */
 void swap_child_start(void);               /* (host.c, first of all) */
