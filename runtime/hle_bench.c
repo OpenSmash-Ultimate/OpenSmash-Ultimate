@@ -144,13 +144,13 @@ static const struct { double at; int button; } MENUS[] = {
     {8, B_A}, {10, B_A}, {13, B_B}, {15, B_A}, {18, B_A}, {22, B_A}, {24.5, B_A}, {26, B_A}, {27.5, B_A}, {29, B_A}, {30.5, B_A},
 };
 /* One try at the select screen and the stage select, from its start: the stick up onto the
- * tiles (the first try only; far enough for a 91+ grid's smaller tiles too), pick, start, the stage. */
+ * tiles (each try: the select screen may have opened since; far enough for a 91+ grid's smaller tiles too), pick, start, the stage. */
 static const struct { double at, hold; int button, dir; } CSS[] = {
     {0, 0.55, -1, S_UP}, {1, 0.15, B_A, 0}, {2.5, 0.15, B_A, 0}, {4, 0.15, B_PLUS, 0}, {5.5, 0.15, B_PLUS, 0},
     {8, 0.15, B_A, 0}, {10, 0.15, B_A, 0}, {12, 0.15, B_A, 0},
 };
-#define CSS_FIRST 40.0
-#define CSS_EVERY 15.0
+#define CSS_FIRST 32.0
+#define CSS_EVERY 13.0
 /* In the match, over and over: (button, stick, hold) each 0.7 s. */
 static const struct { int button, dir; double hold; } MOVES[] = {
     {B_A, 0, 0.1}, {B_A, 0, 0.1}, {B_A, S_RIGHT, 0.1}, {B_B, 0, 0.1}, {B_B, S_LEFT, 0.1}, {B_B, S_DOWN, 0.1},
@@ -185,7 +185,7 @@ u64 bench_buttons(i32 *lx, i32 *ly) {
         for (u32 i = 0; i < sizeof CSS / sizeof *CSS; i++) {
             if (into < CSS[i].at || into >= CSS[i].at + CSS[i].hold) continue;
             if (CSS[i].button >= 0) buttons |= 1ull << CSS[i].button;
-            if (CSS[i].dir && attempt == 0) stick(CSS[i].dir, lx, ly);
+            if (CSS[i].dir) stick(CSS[i].dir, lx, ly);
         }
     }
     return buttons;

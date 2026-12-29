@@ -2246,7 +2246,9 @@ class Search:
 
     def __init__(self, read, at):
         offset, _decomp, comp, _ = struct.unpack("<4I", read(at, 16))
-        s = unzstd(read(at + offset, comp), "data.arc's search section")
+        self.parse(unzstd(read(at + offset, comp), "data.arc's search section"))
+
+    def parse(self, s):
         _size, nf, ni, npaths = struct.unpack_from("<QIII", s, 0)
         o = 0x14
         parts = []

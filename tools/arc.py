@@ -180,7 +180,11 @@ class Arc:
         t = self.t = unzstd(self.read(hdr[4] + data_start, comp), "data.arc's file table", decomp)
         if len(t) != decomp:
             raise SystemExit(DAMAGED.format("data.arc's file table did not decompress whole"))
+        self.parse()
 
+    def parse(self):
+        """The place of each of the tables in self.t."""
+        t = self.t
         (_size, paths, info_indices, folders, offsets_1, child_hashes, infos, info_to_datas, datas,
          offsets_2, datas_2) = struct.unpack_from("<11I", t, 0)
         # the extra folders, infos, info-to-datas and datas: entries a patch added after each table's

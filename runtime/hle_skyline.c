@@ -471,6 +471,10 @@ void skyline_mods_gate(const char *what) {
 }
 
 /* (generated code, at an inline point) skyline-rs' InlineCtx: x0-x30, sp, then q0-q31. */
+#ifdef _WIN32
+#define TABLE_READ 0x71037528E4ull   /* the game has read data.arc's file table (ARCropolis' initial_loading hook) */
+void open_add_table_read(Cpu *c);    /* (hle_open_add.c) */
+#endif
 void rt_inline_hook(Cpu *c, u64 at) {
     debug_at(c, at);
     u32 n = __atomic_load_n(&inline_n, __ATOMIC_ACQUIRE);
@@ -496,6 +500,9 @@ void rt_inline_hook(Cpu *c, u64 at) {
         for (int r = 0; r < 31; r++) c->x[r] = *P(u64, ctx + 8ull * r);
         memcpy(c->v, P(void, ctx + 0x100), 0x200);
     }
+#ifdef _WIN32
+    if (at == TABLE_READ) open_add_table_read(c);
+#endif
 }
 
 /* sky_memcpy(dest, src, n): plugins patch code and read-only data with it. Data changes work at
