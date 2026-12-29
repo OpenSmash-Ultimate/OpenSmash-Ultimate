@@ -185,9 +185,12 @@ class HookList(unittest.TestCase):
                     return recomp.tools_fingerprint()
             self.assertNotEqual(fingerprint('hookable 7100001000 name\n'), fingerprint('exact-callee 7100001000 name\n'))
 
-    def test_the_repositorys_list_has_none(self):
-        """(The game's C is generated as before: tests/test_hook_list.py checks the list parses.)"""
-        self.assertFalse([e for e in recomp.hook_list() if e[0] == 'hookable'])
+    def test_the_repositorys_list(self):
+        """(Each function host.c hooks for ultrawide that the game calls directly has a slot: Linux patches no entry.)"""
+        self.assertEqual({a for kind, a in recomp.hook_list() if kind == 'hookable'}, {
+            0x71000589a0, 0x7100058700,                                                 # the HUD's panes
+            0x71004fdc10, 0x71004fe4f0, 0x71004fec80, 0x7103555140, 0x7103747820,       # the views
+            0x7101341670, 0x710134c690, 0x71013a3f50, 0x71013a53d0, 0x71013a67c0})      # the HUD's world-to-screen
 
 
 class Resolve(unittest.TestCase):
