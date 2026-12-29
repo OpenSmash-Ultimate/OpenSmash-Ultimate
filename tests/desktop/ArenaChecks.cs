@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using System.Reflection;
 using Avalonia.Headless;
+using Avalonia.Threading;
 using OpenSmash;
 using OpenSmash.Core;
 using OpenSmash.Core.Arena;
@@ -55,6 +56,7 @@ static class ArenaChecks
             ["error-arena-menu"] = PlayError("{\"v\":2,\"ev\":\"error\",\"ok\":false,\"code\":53,\"error\":\"arena_menu\",\"msg\":\"The Arena menu files are missing\",\"action\":\"repair-files\"}"),
             ["error-opensmash-data"] = PlayError("{\"v\":2,\"ev\":\"error\",\"ok\":false,\"code\":15,\"error\":\"opensmash_data_damaged\",\"msg\":\"OpenSmash's data.arc is not the one of its game update (13.0.5)\",\"action\":\"opensmash_files\"}"),
             ["error-disk-space"] = ArenaCard.Apply(installing, Line("{\"v\":1,\"ev\":\"error\",\"ok\":false,\"code\":13,\"error\":\"disk_space\",\"msg\":\"Not enough free space on D:\",\"need_gb\":9,\"free_gb\":3.2,\"drive\":\"D:\\\\\"}")),
+            ["error-update"] = ArenaCard.Failed(ArenaCard.Begin(Installed(Release(true)), "update"), ArenaCodes.DownloadFailed, "SSBU Arena could not be downloaded: no connection. Try again later."),
             ["error-sign-in"] = signIn,
             ["blocked-by-windows"] = Blocked(),
         };
@@ -165,7 +167,8 @@ static class ArenaChecks
         Buttons("checking"); Buttons("playing");
         Buttons("not-installed", "arena:install"); Buttons("not-installed-full-disk", "arena:install", "arena:folder"); Buttons("incomplete", "arena:install");
         Buttons("installing", "arena:cancel"); Buttons("starting", "arena:cancel"); Buttons("starting-ticket", "arena:cancel");
-        Buttons("update-available", "arena:update", "arena:play"); Buttons("update-required", "arena:update");
+        Buttons("update-available", "arena:update", "arena:play"); Buttons("update-required", "arena:update", "arena:offline");
+        Buttons("error-update", "arena:retry", "arena:offline", "arena:logs", "arena:details");
         Buttons("ready", "arena:play", "arena:offline");
         Buttons("error-sign-in", "arena:signin", "arena:offline", "arena:logs", "arena:details");
         Buttons("error-disk-space", "arena:retry", "arena:details");
@@ -218,6 +221,31 @@ static class ArenaChecks
         surface.Activate("modal:no");
         Now("installing"); Now("ready");
         Check(surface.Arena.Note == "SSBU Arena is installed.", "the end of an install is said on the card");
+
+        // the forced update of the opening: begun once by itself; one that cannot be downloaded leaves the game to play offline
+        void Is(ArenaState s) => typeof(ArenaHandoff).GetField("state", Any)!.SetValue(arena, s);
+        void Opening() => typeof(MainWindow).GetField("_arenaOpened", Any)!.SetValue(window, false);
+        bool Ends(Task t) { for (var until = DateTime.UtcNow.AddSeconds(20); !t.IsCompleted && DateTime.UtcNow < until; Thread.Sleep(10)) Dispatcher.UIThread.RunJobs(); Dispatcher.UIThread.RunJobs(); return t.IsCompletedSuccessfully; }
+        string?[] set = ["OPENSMASH_UPDATE", "OPENSMASH_FORCED_UPDATE", "OPENSMASH_ARENA_RELEASE_DIR"], were = set.Select(n => Environment.GetEnvironmentVariable(n!)).ToArray();
+        try
+        {
+            Environment.SetEnvironmentVariable(set[0]!, null); Environment.SetEnvironmentVariable(set[1]!, null);
+            Environment.SetEnvironmentVariable(set[2]!, Path.Combine(root, "no_release"));   // (never GitHub)
+            foreach (var name in new[] { "ready", "not-installed", "incomplete" })
+            {
+                Opening(); Is(states[name]);
+                Check(Ends(window.ArenaForcedUpdate()) && arena.State == states[name], $"opening, {name}: nothing of SSBU Arena begins by itself");
+            }
+            Is(states["update-required"]); window.ArenaForcedUpdate().GetAwaiter().GetResult();
+            Check(arena.State == states["update-required"], "opening: only once for each");
+            Opening(); Environment.SetEnvironmentVariable(set[0]!, "off"); window.ArenaForcedUpdate().GetAwaiter().GetResult(); Environment.SetEnvironmentVariable(set[0]!, null);
+            Check(arena.State == states["update-required"], "opening: updates switched off, none of SSBU Arena's either");
+            Opening(); surface.OperationRunning = true; var waits = window.ArenaForcedUpdate(); Ends(Task.Delay(300));
+            Check(!waits.IsCompleted && arena.State == states["update-required"], "opening: SSBU Arena's update waits for OpenSmash's");
+            surface.OperationRunning = false;
+            Check(Ends(waits) && arena.State is { Kind: ArenaStateKind.Error, ErrorName: "download_failed", Operation: "update", PlaysOffline: true }, $"opening: it begins by itself, and without a connection the installed game stays ({arena.State})");
+        }
+        finally { for (int i = 0; i < set.Length; i++) Environment.SetEnvironmentVariable(set[i]!, were[i]); surface.OperationRunning = false; Is(states["ready"]); }
 
         // Settings > SSBU Arena: there only while it is installed or being set up
         var tabs = () => ((Array)typeof(ClassicSurface).GetField("_settingsTabs", Any)!.GetValue(surface)!).Cast<object>()

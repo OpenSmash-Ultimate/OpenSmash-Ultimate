@@ -112,6 +112,10 @@ namespace OpenSmash.Core.Arena
         public string[] Commands { get; internal set; } = Array.Empty<string>();
         /// <summary>the install has this protocol-2 command (play, settings-get, settings-set, action, page, uninstall)</summary>
         public bool Has(string command) => Protocol >= 2 && Commands.Contains(command);
+        /// <summary>the game that is installed can be started with no server (0.2.80, protocol 1, has no offline play)</summary>
+        public bool PlaysOffline => Installed && Ready && Protocol >= 2;
+        /// <summary>an update to begin by itself when the launcher opens: there is one, and nothing of SSBU Arena runs</summary>
+        public bool UpdateToBegin => Kind == ArenaStateKind.UpdateAvailable && Installed && !GameRunning && !LauncherOpen && !SetupRunning && !PlayRunning;
         // ---- protocol 2's --os-status (as it was at the last look)
         /// <summary>SSBU Arena's game of this install runs (PlayAsync online follows it: "adopted")</summary>
         public bool GameRunning { get; internal set; }
@@ -134,7 +138,7 @@ namespace OpenSmash.Core.Arena
         public bool UpdatePending { get; internal set; }
         /// <summary>SSBU Arena's launcher is the latest, its game is not: an update replaces the launcher first, and one that stopped after
         /// that (cancelled, no space, the game data refused) left the old game under the new version's number. The lobby refuses that game
-        /// (error 2618-0201). Update brings it along; nothing starts it but the player</summary>
+        /// (error 2618-0201). Update brings it along, and so does the launcher's next opening (UpdateToBegin)</summary>
         public bool GameBehind { get; internal set; }
         /// <summary>GitHub did not answer the last look (the card still works with what is installed)</summary>
         public string ReleaseError { get; internal set; }

@@ -20,6 +20,7 @@ public sealed partial class MainWindow
     bool _arenaLastOffline;   // (the last Play: Retry plays the same way)
     bool _arenaStarting;      // (Play was pressed, SSBU Arena's settings are read before its start)
     bool _arenaStop;          // (stopped before SSBU Arena was asked to start)
+    bool _arenaOpened;        // (SSBU Arena's update of this opening: begun, or there is none)
     string? _arenaSynced;     // (the revision of SSBU Arena's settings that has OpenSmash's values, null: not looked at)
 
     /// <summary>the hand-off of the project in root (made again when the project changes)</summary>
@@ -30,7 +31,27 @@ public sealed partial class MainWindow
         string? pathFile = Environment.GetEnvironmentVariable("OPENSMASH_ARENA_INSTALL_PATH_FILE");
         ArenaAttach(root, new ArenaHandoff(root, new ArenaOptions { InstallPathFile = string.IsNullOrWhiteSpace(pathFile) ? null : pathFile.Trim(),
             Python = OperatingSystem.IsWindows() ? null : new Project(root, Project.CurrentPlatform).Python }));
-        _ = ArenaLook(force: true);
+        _ = ArenaAtOpening();
+    }
+
+    async Task ArenaAtOpening()
+    {
+        await ArenaLook(force: true, release: true);
+        await ArenaForcedUpdate();
+    }
+
+    /// <summary>(0.6.4) the forced update at the launcher's opening is SSBU Arena's too: it begins by itself, once for each opening, after
+    /// OpenSmash's own (which restarts the launcher and could not go in during SSBU Arena's). The card shows it and Cancel stops it. When it
+    /// fails the installed game is still there and plays offline. OPENSMASH_UPDATE=off, OPENSMASH_FORCED_UPDATE=0: not by itself.</summary>
+    internal async Task ArenaForcedUpdate()
+    {
+        if (_arenaOpened || _arena == null) return;
+        _arenaOpened = true;
+        if (!ForcedUpdateAtBoot("available", true)) return;
+        while (!_closed && (_openingHolds || _updateFirst || _updateBegins || Surface.OperationRunning || Surface.GameRunning)) await Task.Delay(100);
+        if (_closed || _arena is not { Busy: false } arena || _arenaStarting || Surface.Arena.PlayBusy || !arena.State.UpdateToBegin) return;
+        if (_arenaRoot != null) Updater.Log(_arenaRoot, "SSBU Arena: its update begins by itself (" + arena.State + ")");
+        await ArenaUpdate();
     }
 
     internal void ArenaAttach(string root, ArenaHandoff arena)
@@ -48,13 +69,14 @@ public sealed partial class MainWindow
         ArenaShow(arena.State);
     }
 
-    /// <summary>the install looked at again (about a second: at most every 30 s unless forced)</summary>
-    async Task ArenaLook(bool force = false)
+    /// <summary>the install looked at again (about a second: at most every 30 s unless forced); release: GitHub is asked for the latest
+    /// one now, not only once an hour</summary>
+    async Task ArenaLook(bool force = false, bool release = false)
     {
         if (_arena == null || _arena.Busy) return;
         if (!force && SteadyClock.UtcNow - _arenaLookedAt < TimeSpan.FromSeconds(30)) return;
         _arenaLookedAt = SteadyClock.UtcNow;
-        await ArenaRun(() => _arena.RefreshAsync());
+        await ArenaRun(() => _arena.RefreshAsync(forceRelease: release));
     }
 
     void ArenaShow(ArenaState s)

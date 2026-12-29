@@ -104,7 +104,7 @@ static partial class Tests
         Check(Ids("not-installed").SequenceEqual(new[] { "arena:install" }), "not installed: INSTALL");
         Check(Ids("installing").SequenceEqual(new[] { "arena:cancel" }) && Ids("starting").SequenceEqual(new[] { "arena:cancel" }), "installing, starting: CANCEL");
         Check(Ids("update-available").SequenceEqual(new[] { "arena:update", "arena:play" }), "update available: UPDATE, PLAY");
-        Check(Ids("update-required").SequenceEqual(new[] { "arena:update" }), "update needed: UPDATE only");
+        Check(Ids("update-required").SequenceEqual(new[] { "arena:update", "arena:offline" }), "update needed: UPDATE, PLAY OFFLINE");
         Check(Ids("ready").SequenceEqual(new[] { "arena:play", "arena:offline" }), "ready: PLAY, PLAY OFFLINE");
         Check(!Ids("ready-0.2.80").Contains("arena:offline"), "0.2.80 (protocol 1, no offline play): no PLAY OFFLINE");
         Check(Ids("playing").Length == 0 && Ids("not-supported").Length == 0, "running, Windows only: no button");

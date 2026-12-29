@@ -527,8 +527,8 @@ nothing is written.
 | Not installed | no `install_path.txt` install, or `--os-status` exit 40 | "Ranked runs on SSBU Arena. Install it from your OpenSmash files: about 4 GB, 20-40 min of building in the background." Button **Install** (after a free-space hint: 9 GB on the drive of the OpenSmash folder) |
 | Installing | a running `--setup-from-opensmash` | phase title, a bar from `percent`, "about N min left" from `eta_s` (hide when `null`), the player may keep playing OpenSmash. Button **Cancel** = end the process (it resumes next time) |
 | Error | last line `ev:error` | `msg` and the offer of 5.2 / its `action`; **Retry** runs the same command again |
-| Update available | installed `version` < latest release `version` | **Update** = `--setup-from-opensmash` again; when `required` is true, Play waits for it |
-| Update needed (the game left behind) | the same `version` as the latest release, but `update_pending` is true or `commit` is not the release's: an update replaces the launcher first, and this one stopped after that | **Update**, the same; Play stays; never started by itself |
+| Update available | installed `version` < latest release `version` | **Update** = `--setup-from-opensmash` again; when `required` is true, only `--play --offline` stays. It begins by itself when the launcher opens, once each time, after OpenSmash's own update; when it fails, the installed game plays offline |
+| Update needed (the game left behind) | the same `version` as the latest release, but `update_pending` is true or `commit` is not the release's: an update replaces the launcher first, and this one stopped after that | **Update**, the same, by itself at the opening too; Play stays |
 | Ready | `--os-status` `ready:true` | version, **Play** = `--play --ticket-stdin` with a fresh ticket (protocol 2), `--play-ranked --ticket-stdin` (protocol 1) |
 | Playing | `play` lines `game_started` .. `game_exited` | "SSBU Arena running" |
 | Settings | protocol 2 | the rows of `--settings-get` (3.4); with protocol 1 only a button "Open SSBU Arena's settings" (`--page settings`, SSBU Arena's normal window) |
