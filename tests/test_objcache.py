@@ -108,7 +108,7 @@ def write(path, text, age=3600):
     """A file with this text, dated `age` seconds ago (older than objcache.RECENT_NS: its digest is kept)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, newline='\n')
+    path.write_bytes(text.encode())
     t = time.time() - age
     os.utime(path, (t, t))
     return path

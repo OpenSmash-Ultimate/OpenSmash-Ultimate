@@ -37,7 +37,7 @@ SCRIPTS = [ROOT / n for n in im.LAUNCHERS]
 def write(path, text, mode=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, newline='\n')
+    path.write_bytes(text.encode())
     if mode:
         path.chmod(mode)
     return path
