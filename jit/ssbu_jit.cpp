@@ -193,7 +193,8 @@ void store(const A64::Jit& j, JitCpu* c) {
 
 /* Whether a function of this entry's frames has a call just before `pad` under way: its return address is the native
  * call's own, or saved on the stack. For a pad that sets its own stack pointer (Smashline's interpreter, called back by the
- * handler it gave: tools/recomp.py adr_landing_pads), whose resumed one says nothing. */
+ * handler it gave: tools/recomp.py adr_landing_pads), whose resumed one says nothing where the runtime cannot tell the
+ * right one (runtime/hle_unwind.c pad_own_sp). */
 bool waits_before(std::uint64_t pad, std::uint64_t ret, std::uint64_t sp, std::uint64_t sp0) {
     constexpr std::uint64_t CLOSE_BY = 0x40;
     if (pad - ret <= CLOSE_BY) return true;
@@ -208,7 +209,8 @@ bool waits_before(std::uint64_t pad, std::uint64_t ret, std::uint64_t sp, std::u
 int lands_here(const EXCEPTION_RECORD* r, std::uint64_t ret, std::uint64_t sp, std::uint64_t sp0) {
     if (r->ExceptionCode != JIT_EH_CODE || r->NumberParameters < 2 || !range_of(r->ExceptionInformation[0])) return EXCEPTION_CONTINUE_SEARCH;
     const std::uint64_t pad = r->ExceptionInformation[0], at = r->ExceptionInformation[1];
-    return (at >= sp && at <= sp0) || waits_before(pad, ret, sp, sp0) ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
+    if (at > sp0) return EXCEPTION_CONTINUE_SEARCH;   // (an older frame than this entry's: what its stack still holds says nothing)
+    return at >= sp || waits_before(pad, ret, sp, sp0) ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
 }
 __declspec(noinline) std::uint64_t call_native(void (*f)(void*), JitCpu* c, std::uint64_t sp0) {
     const std::uint64_t sp = c->sp, ret = c->x[30];

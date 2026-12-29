@@ -28,13 +28,34 @@ int rt_eh_filter(const RtEhSignal *e, u64 sp, u64 lp) { return e->lp == lp && (e
 _Noreturn void rt_eh_raise(u64 lp, u64 sp);
 #endif
 
+#ifdef _WIN32
+/* The stack pointer of a pad that sets its own: `bl <what gives it>; mov sp, x0` (Smashline's interpreter, which resumes a
+ * plugin's script that is cut short). libunwind gives such a pad the stack pointer of whatever frame it was at, which can
+ * be below the frame of the code that called out, so nothing says whose pad it is. Its return address does not say it
+ * either: a script that never returns (a run's `loop { wait }`) need not save it. So the pad's own function is asked, as
+ * the pad will ask it again; it only reads. 0: no such pad. */
+static u64 pad_own_sp(Cpu *c, u64 pad) {
+    enum { MOV_SP_X0 = 0x9100001F };
+    u32 bl = ld32(pad);
+    if ((bl & 0xFC000000) != 0x94000000 || ld32(pad + 4) != MOV_SP_X0) return 0;
+    rt_call(c, pad + (u64)((i64)((u64)bl << 38) >> 36));
+    return c->x[0];
+}
+#endif
+
 /* libunwind's Registers_arm64: x0-x28, fp, lr at 0, sp at 0xF8, pc at 0x100, d0-d31 at 0x110. */
 void rt_unwind_jumpto(Cpu *c) {
     u64 r = c->x[0];
+#ifdef _WIN32
+    const u64 own_sp = pad_own_sp(c, ld64(r + 0x100));   /* (before the registers: it is a call) */
+#endif
     for (int i = 0; i <= 29; i++) c->x[i] = ld64(r + 8ull * i);
     u64 pc = ld64(r + 0x100);
     c->x[30] = pc;
     c->sp = ld64(r + 0xF8);
+#ifdef _WIN32
+    if (own_sp) c->sp = own_sp;
+#endif
     for (int i = 0; i < 32; i++) { c->v[i].d[0] = ld64(r + 0x110 + 8ull * i); c->v[i].d[1] = 0; }
 #ifdef _WIN32
     ULONG_PTR info[2] = {(ULONG_PTR)pc, (ULONG_PTR)c->sp};

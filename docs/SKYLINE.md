@@ -26,6 +26,7 @@ On Windows a plugin is no longer turned into C and built into the game. The game
 - `tools/skyline.py` writes `dump/skyline/live_plugins.txt` (name and file of each plugin); while it is there the game runs live. `SSBU_LIVE_MODS=0` when it is written keeps the way below, which Linux and macOS use as before.
 - A read near address 0 gives 0 and a write there is dropped, as on an emulator (`runtime/null_page.h`): some mods do that and play on there. `SSBU_LIVE_GAME=0` keeps the game's own functions out of it (tests).
 - Mods put in `mods/` are on at the next start, a `.zip`, `.7z` or `.rar` too (it is unpacked and kept in `mods/.added`). `mods/` may hold links to folders kept elsewhere: `python tools/os_mods.py link <folder>`, or the launcher's **Link folder**; a folder named `mods` is linked mod by mod.
+- A script cut short (a move interrupted) ends by a C++ exception that lands in Smashline's interpreter. The runtime asks that landing pad's own function for its stack pointer (`runtime/hle_unwind.c`), since a script that never returns, such as a run's `loop { wait }`, leaves its return address nowhere. `tests/test_live_unwind.py` runs the three cases.
 - Known: stage_config's lava part stays off while Dionysus hooks the same function.
 
 What follows is the way with a build.
