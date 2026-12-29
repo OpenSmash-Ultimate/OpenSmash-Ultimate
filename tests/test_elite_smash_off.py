@@ -36,6 +36,21 @@ class EliteSmashOff(unittest.TestCase):
             self.assertIn('if (elite_game()) { f_%x_orig(c); return; }' % address, w)
             self.assertIn('c->x[0] = 0;', w)
 
+    def test_what_names_it(self):
+        # the Records' two rows, the milestone of a console's save and a replay's label: off too, "game" gives them back
+        import recomp
+        wraps, text = recomp.hle_wraps(), src('hle_online_elite.c')
+        self.assertEqual(wraps.get(0x7102309fc0), (16, 'f5346fbd00dc9edf'))
+        self.assertEqual(wraps.get(0x71032793f0), (16, 'f94ade3d00249a65'))
+        rows = body(text, 'HLE_WRAP(7102309fc0) {')
+        self.assertIn('row[0] == 5 && (row[1] == 9 || row[1] == 10)', rows)
+        self.assertIn('if (elite && !elite_game()) c->x[0] = 0;', rows)
+        self.assertIn('f_7102309fc0_orig(c);', rows)
+        self.assertIn('if (elite_game()) return;', body(text, 'HLE_WRAP(71032793f0) {'))
+        self.assertIn('if (elite_game() ||', body(text, 'void elite_names_off(void) {'))
+        host = src('host.c')
+        self.assertLess(host.index('    load(dir);'), host.index('    elite_names_off();'))
+
     def test_off_unless_game(self):
         game = body(src('hle_online_elite.c'), 'static int elite_game(void) {')
         self.assertIn('getenv("SSBU_ELITE_SMASH")', game)
