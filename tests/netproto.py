@@ -17,9 +17,11 @@ SERVER_DIR = Path(os.environ.get('OPENSMASH_SERVER_DIR') or ROOT.parent / 'opens
 HAVE_LOBBY = (SERVER_DIR / 'tools' / 'ssbu_relay.py').is_file()
 NO_LOBBY = 'needs the lobby server (OPENSMASH_SERVER_DIR, tests/netproto.py)'
 if HAVE_LOBBY:
-    for _p in (SERVER_DIR / 'tests', SERVER_DIR / 'tools'):
+    # (behind this repository's own: a whole checkout of an older day has tests and tools of these names too, and its
+    # test_net_client_v3.py read that checkout's simulation version)
+    for _p in (ROOT / 'tests', ROOT / 'tools', SERVER_DIR / 'tests', SERVER_DIR / 'tools'):
         if str(_p) not in sys.path:
-            sys.path.insert(0, str(_p))
+            sys.path.append(str(_p))
 
 
 def need_lobby():
