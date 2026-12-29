@@ -13,6 +13,11 @@
 
 #include "host.h"
 
+#ifndef _WIN32   /* (no mod sharing there, so no way back to take) */
+int menu_walk_on(void) { return 0; }
+void menu_walk_pad(u64 *buttons, i32 *lx, i32 *ly) { (void)buttons; (void)lx; (void)ly; }
+#else
+
 enum { A = 1 << 0, B = 1 << 1, PLUS = 1 << 10, LEFT = 1 << 12, UP = 1 << 13, RIGHT = 1 << 14, DOWN = 1 << 15, CORNER = 1 << 16 };   /* (CORNER: the stick up and left) */
 typedef struct Press { u32 key; u16 wait, hold; } Press;   /* (wait, then hold: ms) */
 
@@ -134,3 +139,4 @@ void menu_walk_pad(u64 *buttons, i32 *lx, i32 *ly) {
     ReleaseSRWLockExclusive(&lock);
     if (t - began > 180000) end("it takes too long: the player's turn");
 }
+#endif

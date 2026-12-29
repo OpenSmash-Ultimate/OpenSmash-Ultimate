@@ -180,4 +180,6 @@ void live_report(void) {
     fprintf(stderr, "[live] %llu calls into plugins' code, %llu out of it, %llu system calls, %llu accesses near 0; %u threads\n",
             (unsigned long long)s.enters, (unsigned long long)s.calls_out, (unsigned long long)s.svcs, (unsigned long long)s.bad, s.threads);
 }
+#else
+int live_game(void) { return 0; }   /* (Linux, macOS: plugins are built, as before) */
 #endif
