@@ -350,11 +350,14 @@ int4 tld_(int4 v, uint k) { float s = tsc_(k); return int4(tc_(v.x, s), tc_(v.y,
 
     def test_what_it_does_not_know_goes_to_glslang(self):
         for stage, text in ((1, PIXEL.replace('floor(', 'tan(')), (0, VERTEX.replace('uint r1 = 0u;', 'uint r1 = 7u % 4u;')),
-                            (1, PIXEL.replace('r0 = asu_(t1.x);', 'r0 = asu_(t1.x) % 3u;')), (0, VERTEX.replace('p0 = cc_s;', 'p0 = cc_s ? p0 : cc_z; while (p0) p0 = false;'))):
+                            (1, PIXEL.replace('r0 = asu_(t1.x);', 'r0 = asu_(asi_(t1.x) % 3);')), (0, VERTEX.replace('p0 = cc_s;', 'p0 = cc_s ? p0 : cc_z; while (p0) p0 = false;'))):
             own, why = self.translate(OWN, stage, text)
             self.assertIsNone(own)
             self.assertIn('hlsl_spirv.h: ', why)
             self.assertIsNotNone(self.translate(0, stage, text)[0])
+
+    def test_a_remainder(self):   # (the compute programs' unsigned one; the signed one is glslang's, above)
+        self.same(1, PIXEL.replace('r0 = asu_(t1.x);', 'r0 = asu_(t1.x) % 3u;'))
 
     def test_broken_text(self):   # (cut anywhere: a "no", never a crash)
         for stage, text in ((0, VERTEX), (1, PIXEL)):

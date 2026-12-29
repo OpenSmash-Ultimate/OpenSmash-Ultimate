@@ -35,11 +35,20 @@ int main(int argc, char **argv) {
     MatchPlayed m = {0x00000000000000abull, 1, 14, 2, 95, 1};
     size_t n = results_match_data(&m, data, sizeof data);
     CHECK(n && !strcmp(data, "{\"id\":\"00000000000000ab\",\"mode\":\"quickplay\",\"players\":2,\"seconds\":95,\"ranked\":true,"
-                             "\"net\":\"rollback\",\"via\":\"lobby\",\"exact\":true}"), "a Quickplay match's data: %s", data);
+                             "\"net\":\"rollback\",\"via\":\"lobby\",\"exact\":true,\"path\":\"unknown\"}"), "a Quickplay match's data: %s", data);
+    static const char *const paths[] = {"unknown", "direct", "relay", "mixed", "unknown"};   /* (how its datagrams went: MatchPlayed.path) */
+    for (int i = 0; i < 5; i++) {
+        char want[40];
+        snprintf(want, sizeof want, ",\"path\":\"%s\"}", paths[i]);
+        m.path = i;
+        n = results_match_data(&m, data, sizeof data);
+        CHECK(n > strlen(want) && !strcmp(data + n - strlen(want), want), "path %d: %s", i, data);
+    }
+    m.path = 0;
     MatchPlayed r = {0xffffffffffffffffull, 0, 1, 1, -5, 0};
     results_match_data(&r, data, sizeof data);
     CHECK(!strcmp(data, "{\"id\":\"ffffffffffffffff\",\"mode\":\"room\",\"players\":2,\"seconds\":0,\"ranked\":false,"
-                        "\"net\":\"game\",\"via\":\"lobby\",\"exact\":false}"), "a room's, clamped: %s", data);
+                        "\"net\":\"game\",\"via\":\"lobby\",\"exact\":false,\"path\":\"unknown\"}"), "a room's, clamped: %s", data);
     m.mode = 20;
     results_match_data(&m, data, sizeof data);
     CHECK(strstr(data, "\"mode\":\"arena\"") && strstr(data, "\"ranked\":false"), "an arena's: %s", data);
@@ -79,7 +88,7 @@ int main(int argc, char **argv) {
     static char big[2048];
     n = results_match_data(&q, big, sizeof big);
     CHECK(n && !strcmp(big, "{\"id\":\"00000000000000ab\",\"mode\":\"quickplay\",\"players\":2,\"seconds\":95,\"ranked\":true,"
-                            "\"net\":\"rollback\",\"via\":\"lobby\",\"exact\":true,\"mastery\":{\"v\":1,\"me\":1,\"end\":\"normal\",\"left\":-1,"
+                            "\"net\":\"rollback\",\"via\":\"lobby\",\"exact\":true,\"path\":\"unknown\",\"mastery\":{\"v\":1,\"me\":1,\"end\":\"normal\",\"left\":-1,"
                             "\"stock_start\":3,\"players\":[{\"slot\":0,\"fighter\":\"mario\",\"stocks\":2,\"place\":1},"
                             "{\"slot\":1,\"fighter\":\"pzenigame\",\"stocks\":0,\"place\":2}]}}"), "with mastery: %s", big);
     q.mastery.have = 0;

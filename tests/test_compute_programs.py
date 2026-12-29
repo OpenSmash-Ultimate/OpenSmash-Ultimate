@@ -115,14 +115,26 @@ class MakeTests(unittest.TestCase):
                 self.assertIn("compute programs: 2 found (0 of the ", r.stdout)
                 self.assertIn(made, r.stdout)
             names = sorted(os.listdir(cache))
-            wanted = []
+            infos = [n for n in names if n.startswith("shader_infos")]   # (runtime/gpu_shader_info.h: one file, a record a program)
+            names = [n for n in names if n not in infos]
+            self.assertEqual(len(infos), 1)
+            with open(os.path.join(cache, infos[0]), "rb") as f:
+                records, described, at = f.read(), [], 0
+            while at < len(records):
+                key, _outputs, _sum, stage, size, magic = struct.unpack_from("<QIIHHI", records, at)
+                self.assertEqual(magic, 0x31495353)
+                described.append((stage, key))
+                at += 24 + (size + 7 & ~7)
+            wanted, keys = [], []
             for code, size in ((whole(PARTICLES), 32), (whole(SKINNING), 256)):
                 h = 1469598103934665603
                 for b in code[:-8]:   # (as far as its EXIT)
                     h = (h ^ b) * 1099511628211 % 2 ** 64
                 h = (h ^ (size | 1 << 16 | 1 << 32)) * 1099511628211 % 2 ** 64
+                keys.append((2, h))   # (SHADER_COMPUTE)
                 wanted.append(f"_cs_{h:016x}_00000000_0000000000000000.spv")
             self.assertEqual(sorted(n[n.index("_cs_"):] for n in names), sorted(wanted))
+            self.assertEqual(sorted(described), sorted(keys))   # (without one the game translates the program at its first use, in a match too)
 
 
 # gpu_shader.c's own text of the loads, for 5 storage buffers; then that text as C++, over buffers side by side, apart and empty
