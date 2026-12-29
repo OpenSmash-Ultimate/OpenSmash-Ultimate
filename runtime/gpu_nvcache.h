@@ -20,6 +20,10 @@ void nv_cache_check(int vulkan);
  * now). Returns the bytes left; *removed, *removed_bytes what went (any may be NULL). For the test. */
 uint64_t nv_cache_trim(const char *dir, uint64_t cap, uint64_t keep_ms, uint32_t *removed, uint64_t *removed_bytes);
 
+/* The sets of `from` that a program has open now, copied to the same places under `to`: the bytes copied, 0 when there is none or no
+ * room for them. (A game that gets ready behind another: nv_cache_vulkan_setup.) */
+uint64_t nv_cache_copy_used(const char *from, const char *to);
+
 /* "10 GB", "Unlimited", "Driver Default"... for the driver's setting value (DRS 0x00AC8497, megabytes);
  * found 0: the setting is not in the profile. For the test. */
 void nv_cache_setting_words(int found, uint32_t mb, char *out, size_t size);

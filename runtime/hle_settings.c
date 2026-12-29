@@ -20,9 +20,11 @@ const char *rt_exe_path(void);   /* (macos/platform.c: the program, from _NSGetE
 
 #include "host.h"
 #include "settings.h"
+#include "config_folder.h"
 
 static SRWLOCK lock = SRWLOCK_INIT;
 static int online_files, args_seen;
+static void net_choice_note(void);
 #ifdef __APPLE__
 #include <crt_externs.h>
 static char **start_argv;   /* (settings_restart: macOS has no /proc/self/cmdline) */
@@ -36,6 +38,7 @@ void settings_args(int argc, char **argv) {
     start_argv = calloc((size_t)argc + 1, sizeof *start_argv);
     for (int i = 0; start_argv && i < argc; i++) start_argv[i] = _strdup(argv[i]);
 #endif
+    net_choice_note();
 }
 
 int settings_online(void) {
@@ -328,13 +331,56 @@ int settings_line_write(const char *path, const char *line) {
 }
 
 /* ---- starting again --------------------------------------------------------------------- */
-static const char *const NET_VARS[] = {"SSBU_NET_RELAY", "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_PRIVATE_PLAY"};
+static const char *const NET_VARS[] = {"SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_NET_RELAY", "SSBU_NET_ROOM", "SSBU_PRIVATE_PLAY", "SSBU_NET_WAS"};
+static void var_drop(const char *name) {
+#ifdef _WIN32
+    SetEnvironmentVariableA(name, NULL);
+#else
+    unsetenv(name);
+#endif
+}
+static int var_get(const char *name, char *out, int size) {   /* (Windows: the variables the next game is given, not the C library's copy of them) */
+#ifdef _WIN32
+    DWORD n = GetEnvironmentVariableA(name, out, (DWORD)size);
+    return n && n < (DWORD)size;
+#else
+    const char *v = getenv(name);
+    if (!v || !*v) return 0;
+    snprintf(out, (size_t)size, "%s", v);
+    return 1;
+#endif
+}
+/* The launcher's Host / Join (SSBU_PRIVATE_PLAY) is kept through a new start for as long as online_server.txt says what
+ * it did when the player chose it: another line there since is a newer choice. */
+static void net_choice_note(void) {
+    char v[300], line[256];
+    if (!online_files || !var_get("SSBU_PRIVATE_PLAY", v, sizeof v) || var_get("SSBU_NET_WAS", v, sizeof v)) return;
+    settings_line_read(config_path(CONFIG_ONLINE_SERVER), line, sizeof line);
+    snprintf(v, sizeof v, "=%s", line);
+#ifdef _WIN32
+    SetEnvironmentVariableA("SSBU_NET_WAS", v);
+#else
+    setenv("SSBU_NET_WAS", v, 1);
+#endif
+}
+/* What the next game is told about the network. One that takes this one's place, or goes back to a room by itself
+ * (SSBU_SHARE_RETURN: hle_swap.c, hle_mod_share.c), plays on exactly where this one does: a host hosts again, with the
+ * same room code. A restart takes the online settings as they are now, and a host stays one unless the server was changed. */
+static void net_vars_for_next(void) {
+    char v[300], was[300], line[256];
+    u32 n = sizeof NET_VARS / sizeof *NET_VARS;
+    if (!online_files || var_get("SSBU_SHARE_RETURN", v, sizeof v)) return;
+    if (var_get("SSBU_PRIVATE_PLAY", v, sizeof v) && var_get("SSBU_NET_WAS", was, sizeof was)) {
+        settings_line_read(config_path(CONFIG_ONLINE_SERVER), line, sizeof line);
+        if (!strcmp(was + 1, line)) n = 2;   /* (the name and Direct connections alone) */
+    }
+    for (u32 i = 0; i < n; i++) var_drop(NET_VARS[i]);
+}
 
 #ifdef _WIN32
 /* The game once more, with this one's command line, log and environment as it is now. */
 int game_start_another(DWORD flags, PROCESS_INFORMATION *pi) {
-    if (online_files)
-        for (u32 i = 0; i < sizeof NET_VARS / sizeof *NET_VARS; i++) SetEnvironmentVariableA(NET_VARS[i], NULL);
+    net_vars_for_next();
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     STARTUPINFOW si = {sizeof si};
@@ -373,8 +419,7 @@ void settings_restart(void) {
  * for it), with the arguments it started with. The log stays stdout and stderr (without SSBU_LOG,
  * which would start it again empty); every other file and socket is closed. */
 void settings_restart(void) {
-    if (online_files)
-        for (u32 i = 0; i < sizeof NET_VARS / sizeof *NET_VARS; i++) unsetenv(NET_VARS[i]);
+    net_vars_for_next();
     const char *exe = rt_exe_path();
     if (!start_argv || !start_argv[0] || !exe[0]) { fprintf(stderr, "[settings] could not start the game again (no command line)\n"); return; }
     unsetenv("SSBU_LOG");
@@ -397,8 +442,7 @@ void settings_restart(void) {
 }
 #else
 void settings_restart(void) {
-    if (online_files)
-        for (u32 i = 0; i < sizeof NET_VARS / sizeof *NET_VARS; i++) unsetenv(NET_VARS[i]);
+    net_vars_for_next();
     static char buf[16384];
     char *argv[256];
     int argc = 0;

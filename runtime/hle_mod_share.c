@@ -405,7 +405,7 @@ static void follow_host(void) {
     if (was == 2 && !role && sent_at) {
         u64 since = sent_at > fight_at ? sent_at : fight_at;
         sent_at = 0;
-        if (t - since < 60000) {
+        if (t - since < 180000) {   /* (their next game takes a minute or more on a slow PC) */
             SAY("the room closed: its player starts the game again with the mod");
             menu_toast_for("The other player's game starts again with your mod. Back in their room in a moment...", 15000);
             menu_walk_start();

@@ -29,7 +29,8 @@ int settings_line_write(const char *path, const char *line);
 int settings_file_write(const char *path, const void *data, size_t size);
 
 /* Starts the game again, with the same command line and folder, and ends this one. With
- * --online, the SSBU_NET_* variables are dropped first, so the files' new values count. */
+ * --online, the SSBU_NET_* variables are dropped first, so the files' new values count; the launcher's Host / Join
+ * stays unless the server was changed since, and a game that goes back to its room keeps them all. */
 void settings_restart(void);
 #ifdef _WIN32
 #include <windows.h>

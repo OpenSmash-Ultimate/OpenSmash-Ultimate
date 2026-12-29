@@ -117,6 +117,32 @@ class NvCache(unittest.TestCase):
         self.assertTrue(out[0].startswith('setup D:\\mine|'))
         self.assertFalse(os.path.exists(os.path.join(d, 'nvidia')))
 
+    def test_a_game_behind_another_has_a_copy_of_its_set(self):
+        """hle_swap.c: the set in use goes to a folder of its own, the others stay; and back again at the next one."""
+        d = tempfile.mkdtemp(dir=self.folder)
+        first, second = os.path.join(d, 'nvidia'), os.path.join(d, 'nvidia-next')
+        sub = self.make_set(first, 'used', 3, 60)
+        self.make_set(first, 'idle', 2, 86400)
+        (sub / 'used.toc').write_bytes(b'the list')
+        out, err = self.run_test('setup', d, 'used', str(sub / 'used.bin'), 'behind', 'setup', d)
+        self.assertEqual(out[1], 'used 1')
+        self.assertEqual(out[2], f'setup {second}|{second}')
+        there = Path(second) / sub.relative_to(first)
+        self.assertEqual(sorted(p.name for p in there.iterdir()), ['used.bin', 'used.toc'])
+        self.assertEqual((there / 'used.toc').read_bytes(), b'the list')
+        self.assertIn('a copy of the set of the game being played (3 MB', err)
+        (there / 'used.toc').write_bytes(b'a newer list')
+        out, _ = self.run_test('used', str(there / 'used.bin'), 'behind', 'setup', d, __GL_SHADER_DISK_CACHE_PATH=second)
+        self.assertEqual(out[1], f'setup {first}|{first}')
+        self.assertEqual((sub / 'used.toc').read_bytes(), b'a newer list')
+        self.assertEqual(sorted(p.name for p in sub.iterdir()), ['idle.bin', 'idle.toc', 'used.bin', 'used.toc'])
+
+    def test_behind_another_the_players_own_path_is_kept(self):
+        d = tempfile.mkdtemp(dir=self.folder)
+        out, _ = self.run_test('behind', 'setup', d, __GL_SHADER_DISK_CACHE_PATH='D:\\mine')
+        self.assertTrue(out[0].startswith('setup D:\\mine|'))
+        self.assertEqual(os.listdir(d), [])
+
     def test_off(self):
         d = tempfile.mkdtemp(dir=self.folder)
         out, err = self.run_test('setup', d, SSBU_NV_CACHE='0')
