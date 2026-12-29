@@ -168,6 +168,14 @@ if(args.Contains("--long-run"))
     try{LongRunChecks.Run(only,args);}finally{Directory.Delete(only,true);}
     return;
 }
+if(args.Contains("--setup-reports"))
+{   // (only the setup error reports, written to a file and never sent, SetupReportChecks.cs)
+    string only=Directory.CreateTempSubdirectory("opensmash-setup-reports-").FullName;
+    Environment.SetEnvironmentVariable(SetupReport.TestVariable,Path.Combine(only,"setup_report_test.json"));
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{SetupReportChecks.Run(only);}finally{Directory.Delete(only,true);}
+    return;
+}
 if(args.Contains("--comfort"))
 {   // (only the small comforts of someone who comes back every evening, ComfortChecks.cs)
     string only=Directory.CreateTempSubdirectory("opensmash-comfort-").FullName;
