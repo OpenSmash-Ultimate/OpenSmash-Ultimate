@@ -1345,7 +1345,7 @@ static void peers_tick(u64 t) {
         if (!q->introduced) continue;
         if (q->state == P_DIRECT && t - q->last_ack >= USABLE_MS) {
             q->state = P_RELAYED;
-            q->t0 = t;   /* (and hellos every 400 ms for a while: it may come back) */
+            q->t0 = q->next_hello = t;   /* (and hellos every 400 ms for a while: it may come back) */
             InterlockedIncrement(&rb_path_losses);
             note(&ns, "direct path to %s went quiet; using the relay", q->tag);
         } else if (q->state == P_PUNCHING && t - q->t0 >= PUNCH_MS) {
@@ -1439,6 +1439,7 @@ static void direct_packet(const u8 *p, int n, const struct sockaddr_in *from) {
                     }
                     if (q->state == P_RELAYED) note(&ns, "%s: the direct path opened (mid-match): off the relay", q->tag);
                     q->state = P_DIRECT;
+                    q->next_hello = t;   /* (relayed, the next one can be 5 s away: without answers meanwhile it went quiet again) */
                     q->via = c;
                     q->why = WHY_NONE;
                     note(&ns, "%s: direct, via %s (%ld ms)", q->tag, kinds[k->kind], (long)q->rtt);
