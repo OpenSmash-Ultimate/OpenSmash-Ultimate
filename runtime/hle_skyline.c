@@ -1443,6 +1443,7 @@ int bench_on(void);                                      /* (hle_bench.c: the ch
 void bench_fighter_setup(u64 rec);
 void bench_fighter_frame(const char *name, int slot);
 void bench_note(const char *event);
+void bench_picture(u64 chara, u64 kind);
 static u64 line_status_original;
 
 static void line_status(Cpu *c) {
@@ -2015,6 +2016,7 @@ static void ui_path(Cpu *c) {
         mod_share_picture(h, kind, (unsigned)slot);
     }
     bench_note("portrait path asked");
+    bench_picture(h, c->x[2]);
     for (u32 i = 0; i < redirect_n; i++) {
         Redirect *r = &redirects[i];
         if (color < r->start || color >= r->start + 64) continue;

@@ -346,8 +346,10 @@ static void text_by_label(Cpu *c) {
     t = bsearch(&key, texts, text_n, sizeof *texts, by_label);
     u64 at = t ? t->at : 0;
     ReleaseSRWLockShared(&text_lock);
-    if (at) c->x[0] = at;
-    else rt_call(c, text_original);
+    if (at) { c->x[0] = at; return; }
+    u64 original;
+    while (!(original = __atomic_load_n(&text_original, __ATOMIC_ACQUIRE))) Sleep(0);   /* (another thread, as the hook is just made) */
+    rt_call(c, original);
 }
 static void add_texts(Cpu *c) {
     char path[700];
@@ -379,7 +381,7 @@ static void add_texts(Cpu *c) {
     free(texts);
     texts = all; text_n = n;
     ReleaseSRWLockExclusive(&text_lock);
-    if (!text_original) text_original = rt_hook_function(TEXT_BY_LABEL, rt_native(text_by_label, "the mods' texts by label"));
+    if (!text_original) __atomic_store_n(&text_original, rt_hook_function(TEXT_BY_LABEL, rt_native(text_by_label, "the mods' texts by label")), __ATOMIC_RELEASE);
     fprintf(stderr, "[add] %u texts%s\n", more, text_original ? "" : ": the game's own could not be hooked");
 }
 

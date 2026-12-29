@@ -149,11 +149,11 @@ static void stick(int dir, i32 *lx, i32 *ly) {
  * smaller tiles too), then pick, start; on the stages, A. */
 typedef struct { double at, hold; int button, dir; } Press;
 static const Press CSS[] = {
-    {3, 0.55, -1, S_UP}, {4, 0.15, B_A, 0}, {5.5, 0.15, B_A, 0}, {7, 0.15, B_PLUS, 0}, {8.5, 0.15, B_PLUS, 0},
+    {8, 0.55, -1, S_UP}, {9, 0.15, B_A, 0}, {10.5, 0.15, B_A, 0}, {12, 0.15, B_PLUS, 0}, {13.5, 0.15, B_PLUS, 0},   /* (its tiles come in first) */
 };
-#define CSS_EVERY 10.0
+#define CSS_EVERY 15.0
 #define MENU_FIRST 0.6
-#define MENU_EVERY 1.5
+#define MENU_EVERY 1.3
 void game_scene(char name[32]);
 /* In the match, over and over: (button, stick, hold) each 0.7 s. */
 static const struct { int button, dir; double hold; } MOVES[] = {
@@ -164,6 +164,45 @@ static const struct { int button, dir; double hold; } MOVES[] = {
 
 /* Whether the pads play now (hle_hid.c): in play mode, once the match runs. */
 int bench_pads(void) { return play && match_at >= 0; }
+
+/* SSBU_BENCH_TILE=<ui_chara hash>: that character's tile, wherever it is: the hand to the corner at the top right, then along the
+ * columns, one down, one up, until the game asks for its big picture (as the hand is over a tile), then pick. */
+static u64 tile;
+static volatile int over;
+void bench_picture(u64 chara, u64 kind) {   /* (asked for three times in a row; the one it left once, after) */
+    static u64 last;
+    if (!tile || kind != 1) return;
+    if (chara == last) over = chara == tile;
+    last = chara;
+}
+static int find_tile(double into, u64 *buttons, i32 *lx, i32 *ly) {
+    static int asked;
+    static double found;
+    if (!asked++ && getenv("SSBU_BENCH_TILE")) tile = strtoull(getenv("SSBU_BENCH_TILE"), NULL, 16);
+    if (!tile) return 0;
+    static double still, nudge;
+    static int way;
+    int row = into >= 9.5 ? (int)((into - 9.5) / 1.1) : 0;
+    if (over && !found && into > 9.5) { found = nudge = still = into; way = row & 1 ? S_DOWN : S_UP; LOG("the hand is over the tile"); }
+    if (found) {   /* (it slides on a little: back by small steps, until it stays) */
+        if (!over && into - still < 1) {   /* (picked at 1 s: it asks for other pictures then) */
+            still = into;
+            if (into - nudge > 0.3) nudge = into;
+            if (into - nudge < 0.04) stick(way, lx, ly);
+        }
+        double s = into - still;
+        if ((s > 1 && s < 1.15) || (s > 2.5 && s < 2.65)) *buttons |= 1ull << B_A;
+        if (s > 4 && s - (int)(s / 1.3) * 1.3 < 0.2) *buttons |= 1ull << B_PLUS;
+        return 1;
+    }
+    if (into >= 8 && into < 9.5) { stick(S_UP, lx, ly); stick(S_RIGHT, lx, ly); }
+    if (into >= 9.5) {
+        double s = into - 9.5 - row * 1.1;
+        if (s < 1.06) stick(row & 1 ? S_UP : S_DOWN, lx, ly);
+        else stick(S_LEFT, lx, ly);
+    }
+    return 1;
+}
 
 u64 bench_buttons(i32 *lx, i32 *ly) {
     double t = now_s();
@@ -191,11 +230,8 @@ u64 bench_buttons(i32 *lx, i32 *ly) {
     }
     double into = t - since;
     if (!strcmp(scene, "CharaSelectScene")) {
-        static double right = -1;   /* SSBU_BENCH_RIGHT=<s>: then the stick right, to a tile further along */
-        if (right < 0) right = getenv("SSBU_BENCH_RIGHT") ? atof(getenv("SSBU_BENCH_RIGHT")) : 0;
+        if (find_tile(into, &buttons, lx, ly)) return buttons;
         into -= (int)(into / CSS_EVERY) * CSS_EVERY;
-        if (into >= 3.6 && into < 3.6 + right) stick(S_RIGHT, lx, ly);
-        into -= into > 3.6 ? into < 3.6 + right ? into - 3.6 : right : 0;
         for (u32 i = 0; i < sizeof CSS / sizeof *CSS; i++) {
             if (into < CSS[i].at || into >= CSS[i].at + CSS[i].hold) continue;
             if (CSS[i].button >= 0) buttons |= 1ull << CSS[i].button;
