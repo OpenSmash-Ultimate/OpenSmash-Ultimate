@@ -38,7 +38,8 @@ namespace OpenSmash.Launcher
     {
         public static IPadSource ForProject(string repo)
         {
-            string game = OpenSmash.Core.Project.GameDirectory(repo);
+            // (before a folder is chosen there is no project: what is beside the launcher itself, on Linux else the system's)
+            string game = OpenSmash.Core.Project.IsProject(repo) ? OpenSmash.Core.Project.GameDirectory(repo) : repo;
             if (OperatingSystem.IsWindows()) return new SdlPadSource(OwnCopy(Path.Combine(game, "SDL3.dll")), repo);
             if (OperatingSystem.IsMacOS())
             {
