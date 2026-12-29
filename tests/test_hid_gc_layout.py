@@ -54,6 +54,7 @@ static u64 scripted_buttons(i32*x,i32*y) { (void)x;(void)y;return 0; }
 static int keyboard_slot(void) { return -1; }
 static u64 keyboard_buttons(i32*x,i32*y,i32*z,i32*w) { (void)x;(void)y;(void)z;(void)w;return 0; }
 static int menu_blocks_input(void) { return 0; }
+static int swap_holds(void) { return 0; }   /* (hle_swap.c) */
 static volatile int input_gate;
 static int input_seq_on(void) { return 0; }
 static int64_t InterlockedIncrement64(int64_t*p) { return ++*p; }
