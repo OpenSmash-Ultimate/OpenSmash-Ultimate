@@ -507,7 +507,7 @@ namespace OpenSmash.Core.Arena
 
         /// <summary>SSBU Arena's hidden game speaks twice a second while it prepares the shaders, also when its percent stands still
         /// (runtime/nvn_vk_m4.c, prep_only_progress). It is silent only between its work's end and its first picture, 148 s after its start
-        /// on the slowest PC measured (GTX 1050 Ti). One that said nothing for 5 minutes hangs, or was done and did not close: it is ended,
+        /// on the slowest PC measured (GTX 1050 Ti). One that said nothing for 5 minutes (10 on a Mac) hangs, or was done and did not close: it is ended,
         /// never waited for. SSBU Arena then tries again or goes on without them, as after any preparation that failed. Without a hidden
         /// game to end, SSBU Arena itself is.</summary>
         ShaderWatch WatchShaders(Process tool, Func<bool> stopped)
@@ -531,7 +531,8 @@ namespace OpenSmash.Core.Arena
         async Task WatchAsync(Process tool, ShaderWatch w, Func<bool> stopped)
         {
             // (begun again it goes on from where it was; after two silent ones the others, two at most, are not waited for)
-            TimeSpan first = opt.ShadersQuiet ?? TimeSpan.FromMinutes(5), again = opt.ShadersQuietAgain ?? TimeSpan.FromMinutes(3);
+            // (10 minutes on a Mac: while macOS compiles again the shaders it has lost, the hidden game says nothing: 152 s measured on one Mac)
+            TimeSpan first = opt.ShadersQuiet ?? TimeSpan.FromMinutes(OperatingSystem.IsMacOS() ? 10 : 5), again = opt.ShadersQuietAgain ?? TimeSpan.FromMinutes(3);
             for (int ended = 0; ;)
             {
                 TimeSpan limit = ended == 0 ? first : ended == 1 ? again : again / 18;
