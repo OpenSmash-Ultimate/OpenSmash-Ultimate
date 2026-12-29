@@ -216,7 +216,7 @@ namespace OpenSmash.Core.Arena
 
         async Task<ArenaState> PlayRunAsync(IArenaAccount account, ArenaPlayOptions o)
         {
-            if (!Windows) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
+            if (!Here) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
             var s = State;
             if (s.Exe == null || s.Kind == ArenaStateKind.Checking || s.Kind == ArenaStateKind.Error)
             {
@@ -435,7 +435,7 @@ namespace OpenSmash.Core.Arena
             {
                 Set(look);
                 return (Fail(exitCode > 0 ? exitCode : ArenaCodes.Internal, "SSBU Arena's play stopped without saying why (exit code " + exitCode + ")" +
-                             (look.InstallDir != null ? ": its log is " + Path.Combine(look.InstallDir, "build", "logs", "os_play.log") : "")), false);
+                             (look.InstallDir != null ? ": its log is " + LogPath(look.InstallDir, "os_play.log") : "")), false);
             }
             look.Operation = "play";
             Set(look);

@@ -40,6 +40,10 @@ namespace OpenSmash.Core.Arena
         public IDictionary<string, string> Environment;
         /// <summary>(tests) the platform; default: this PC's</summary>
         public bool? Windows;
+        /// <summary>(tests) whether SSBU Arena runs on it; default: ArenaEdition.Here</summary>
+        public bool? Here;
+        /// <summary>(macOS, Linux) OpenSmash's own Python, which runs SSBU Arena's program</summary>
+        public string Python;
         /// <summary>(tests) the client for GitHub</summary>
         public HttpClient Http;
         /// <summary>(tests) a new ticket this often instead of at half the life of the last one</summary>
@@ -79,12 +83,30 @@ namespace OpenSmash.Core.Arena
             statusFile = Path.Combine(cache, "setup_status.json");
             pidFile = Path.Combine(cache, "setup.pid");
             rememberFile = Path.Combine(cache, "install_dir.txt");
+            if (opt.Python != null)
+            {
+                opt.Environment = opt.Environment == null ? new Dictionary<string, string>() : opt.Environment;
+                opt.Environment[ArenaInstall.PythonVariable] = opt.Python;
+            }
         }
 
         public ArenaState State { get { lock (gate) return state; } }
         /// <summary>a setup, an action or a play runs (Install / Update / Play / Refresh do nothing new then)</summary>
         public bool Busy { get { lock (gate) return running != null || proc != null || playing != null; } }
         bool Windows => opt.Windows ?? OperatingSystem.IsWindows();
+        /// <summary>SSBU Arena runs on this system: SSBU-Arena.exe on Windows, tools/arena_cli elsewhere (docs/ARENA.md, 10)</summary>
+        bool Here => opt.Here ?? (Windows || ArenaEdition.Here);
+        /// <summary>whose download of a release: null = Windows'</summary>
+        string SystemName => Windows ? null : ArenaReleases.SystemName ?? "linux";      // (a test of the others on Windows)
+        string LogPath(string installDir, string name) => Windows ? Path.Combine(installDir, "build", "logs", name) : Path.Combine(installDir, "logs", name);
+
+        /// <summary>the folder SSBU Arena's logs are in; null without one</summary>
+        public static string LogsFolder(string installDir)
+        {
+            if (string.IsNullOrEmpty(installDir)) return null;
+            string dir = OperatingSystem.IsWindows() ? Path.Combine(installDir, "build", "logs") : Path.Combine(installDir, "logs");
+            return Directory.Exists(dir) ? dir : Directory.Exists(installDir) ? installDir : null;
+        }
 
         void Say(string s) { try { Log?.Invoke(s); } catch { } }
 
@@ -110,7 +132,7 @@ namespace OpenSmash.Core.Arena
         public async Task<ArenaState> RefreshAsync(bool checkRelease = true, bool forceRelease = false, CancellationToken cancel = default)
         {
             if (disposed) return State;
-            if (!Windows) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
+            if (!Here) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
             if (Busy || TakeOver()) return State;
             var s = await LookAsync(checkRelease, forceRelease, cancel);
             if (!Busy) Set(s);
@@ -124,14 +146,14 @@ namespace OpenSmash.Core.Arena
             string relWhy = null;
             async Task<ArenaRelease> Latest()
             {
-                try { return await ArenaReleases.LatestAsync(cache, forceRelease, Say, opt.Http, cancel); }
+                try { return await ArenaReleases.LatestAsync(cache, forceRelease, Say, opt.Http, cancel, SystemName); }
                 catch (Exception e) when (!cancel.IsCancellationRequested) { relWhy = e.Message; Say("SSBU Arena release: " + relWhy); return ArenaReleases.Cached(cache); }
             }
             var asking = checkRelease ? Latest() : null;   // (beside the look at the install, which needs no connection)
-            string exe = ArenaInstall.Find(opt.InstallPathFile, rememberFile);
-            SemVer ver = exe != null ? ArenaInstall.FileVersion(exe) : null;
+            string exe = ArenaInstall.Find(opt.InstallPathFile, rememberFile, Windows);
+            SemVer ver = exe != null && Windows ? ArenaInstall.FileVersion(exe) : null;
             ArenaLine status = null;
-            if (exe != null && ver != null && !(ver < ArenaCard.MinHandoff))
+            if (exe != null && (!Windows || ver != null && !(ver < ArenaCard.MinHandoff)))
             {
                 var (st, why) = await ArenaInstall.StatusAsync(exe, opt.Environment, cancel);
                 status = st;
@@ -186,16 +208,16 @@ namespace OpenSmash.Core.Arena
         {
             try
             {
-                if (!Windows) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
+                if (!Here) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
                 Set(ArenaCard.Begin(State, op, new ArenaProgress { Phase = "prepare", Title = "Looking for SSBU Arena", Percent = 0 }));
-                string exe = ArenaInstall.Find(opt.InstallPathFile, rememberFile);
-                SemVer ver = exe != null ? ArenaInstall.FileVersion(exe) : null;
-                if (exe == null || ver == null || ver < ArenaCard.MinHandoff)
+                string exe = ArenaInstall.Find(opt.InstallPathFile, rememberFile, Windows);
+                SemVer ver = exe != null && Windows ? ArenaInstall.FileVersion(exe) : null;
+                if (Windows ? exe == null || ver == null || ver < ArenaCard.MinHandoff : await NeedsArchiveAsync(exe))
                 {
                     // a new install, or one too old for the hand-off: the latest release's exe (an old install is updated where it is)
                     if (exe != null && installDir == null) installDir = Path.GetDirectoryName(exe);
                     ArenaRelease r;
-                    try { r = await ArenaReleases.LatestAsync(cache, false, Say, opt.Http, stop.Token); }
+                    try { r = await ArenaReleases.LatestAsync(cache, false, Say, opt.Http, stop.Token, SystemName); }
                     catch (Exception e)
                     {
                         if (cancelled) return await AfterCancelAsync();
@@ -203,6 +225,7 @@ namespace OpenSmash.Core.Arena
                         if (r == null) return Fail(ArenaCodes.DownloadFailed, "SSBU Arena's release could not be read from GitHub: " + e.Message);
                     }
                     if (r == null) return Fail(ArenaCodes.DownloadFailed, "SSBU Arena has no release to install yet");
+                    if (r.NotHere) return Fail(ArenaCodes.NotSupported, "SSBU Arena " + r.Version + " has nothing for this system");
                     if (cancelled) return await AfterCancelAsync();
                     Set(Step(op, "download", "Downloading SSBU Arena " + r.Version, 0));
                     double shown = 0;
@@ -213,7 +236,11 @@ namespace OpenSmash.Core.Arena
                         shown = pct;
                         Set(Step(op, "download", "Downloading SSBU Arena " + r.Version, pct));
                     });
-                    try { exe = await ArenaReleases.DownloadExeAsync(r, cache, pr, opt.Http, stop.Token); }
+                    try
+                    {
+                        exe = await ArenaReleases.DownloadExeAsync(r, cache, pr, opt.Http, stop.Token);
+                        if (!Windows) exe = await Task.Run(() => ArenaReleases.Unpack(exe, stop.Token));
+                    }
                     catch (Exception e) when (e is InvalidDataException || e is HttpRequestException || e is IOException || e is OperationCanceledException)
                     {
                         if (cancelled) return await AfterCancelAsync();
@@ -234,6 +261,20 @@ namespace OpenSmash.Core.Arena
             {
                 lock (gate) { running = null; proc = null; }
             }
+        }
+
+        /// <summary>(macOS, Linux) whether an install or update is made with the latest release's archive. The install has no window that
+        /// updates itself: its own program is only used to finish or repair the version it is of (or when no release can be read)</summary>
+        async Task<bool> NeedsArchiveAsync(string exe)
+        {
+            if (exe == null) return true;
+            ArenaRelease r;
+            try { r = await ArenaReleases.LatestAsync(cache, false, Say, opt.Http, stop.Token, SystemName); }
+            catch (Exception) { r = ArenaReleases.Cached(cache); }
+            if (r == null || r.NotHere) return false;
+            var (st, _) = await ArenaInstall.StatusAsync(exe, opt.Environment, stop.Token);
+            if (st?.Installed != true || !SemVer.TryParse(st.Version, out var have)) return true;
+            return r.Version > have || !(have > r.Version) && r.Commit != null && !string.Equals(r.Commit, st.Commit, StringComparison.OrdinalIgnoreCase);
         }
 
         ArenaState Step(string op, string phase, string title, double percent)
@@ -294,7 +335,7 @@ namespace OpenSmash.Core.Arena
         public static string WithFullLogPaths(string message, string installDir)
         {
             if (string.IsNullOrEmpty(message) || string.IsNullOrEmpty(installDir)) return message;
-            return System.Text.RegularExpressions.Regex.Replace(message, @"(?<![\\/:\w])build[\\/][\w\\/.-]*?\.log\b",
+            return System.Text.RegularExpressions.Regex.Replace(message, @"(?<![\\/:\w])(?:build[\\/]|logs/)[\w\\/.-]*?\.log\b",
                 m => Path.Combine(installDir, m.Value.Replace('/', Path.DirectorySeparatorChar)));
         }
 
@@ -345,7 +386,7 @@ namespace OpenSmash.Core.Arena
             string log = op.StartsWith("action:", StringComparison.Ordinal) ? "os_action.log" : "os_setup.log";
             return Fail(exitCode > 0 ? exitCode : ArenaCodes.Internal, "SSBU Arena's " + (op.StartsWith("action:", StringComparison.Ordinal) ? op.Substring(7) : op) +
                         " stopped without saying why (exit code " + exitCode + ")" +
-                        (State.InstallDir != null ? ": its log is " + Path.Combine(State.InstallDir, "build", "logs", log) : ""));
+                        (State.InstallDir != null ? ": its log is " + LogPath(State.InstallDir, log) : ""));
         }
 
         async Task<ArenaState> AfterCancelAsync()
@@ -392,14 +433,14 @@ namespace OpenSmash.Core.Arena
         /// gone is not in the tree): only programs under that folder, never anything else</summary>
         void Leftovers(string installDir)
         {
-            if (string.IsNullOrEmpty(installDir) || !Windows) return;
-            string under = Path.GetFullPath(installDir).TrimEnd('\\') + "\\";
+            if (string.IsNullOrEmpty(installDir)) return;
+            string under = Path.GetFullPath(installDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
             foreach (var p in Process.GetProcesses())
             {
                 try
                 {
                     string f = p.MainModule?.FileName;
-                    if (f != null && f.StartsWith(under, StringComparison.OrdinalIgnoreCase)) { Say("SSBU Arena: cancel: ended " + f + " (pid " + p.Id + ")"); p.Kill(true); }
+                    if (f != null && f.StartsWith(under, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) { Say("SSBU Arena: cancel: ended " + f + " (pid " + p.Id + ")"); p.Kill(true); }
                 }
                 catch { }
                 finally { p.Dispose(); }

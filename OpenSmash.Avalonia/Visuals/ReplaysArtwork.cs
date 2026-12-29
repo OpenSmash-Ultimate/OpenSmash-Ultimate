@@ -19,6 +19,9 @@ public sealed partial class ClassicSurface
     List<ReplayFile> _replayList = []; List<(string Day, int At)> _replayLines = [];   // (what the choice leaves; a day's heading has At -1)
     internal Task ReplayWork = Task.CompletedTask;   // (tests wait for it)
 
+    /// <summary>SSBU Arena's replays have a page on this system (an install without its windows, on macOS and Linux, has none yet)</summary>
+    bool ReplaysHere => ArenaSupported && (Arena.State.Commands.Length == 0 || Arena.State.Has("page"));
+
     bool ReplaysOpen => _view == "profile" && _profTab == "replays" && !IsInstaller;
 
     /// <summary>the recorded matches read again: when Profile or the tab is opened and when SSBU Arena's state has changed</summary>
@@ -96,6 +99,7 @@ public sealed partial class ClassicSurface
         float s = _s, pillH = 30 * s, top = y + pillH + 14 * s, foot = bottom - 22 * s;
         var state = Arena.State;
         if (!ArenaSupported) { BoardNote(g, x, y, bottom, cw, "arena", "SSBU Arena", NotHereYet("SSBU Arena")); return; }   // (PlayArtwork.cs)
+        if (!ReplaysHere) { BoardNote(g, x, y, bottom, cw, "replays", "Replays", UiLocale.Format("Replays are not on {0} yet. They are coming in a later version.", SystemName)); return; }
         if (_replays is not { Count: > 0 })
         {
             if (state.Kind is ArenaStateKind.NotInstalled or ArenaStateKind.NotSupported || state.InstallDir == null && state.Kind == ArenaStateKind.Incomplete)

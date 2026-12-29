@@ -128,7 +128,13 @@ static class BrowseChecks
                 bool Gone() { for (int i = 0; i < 200 && Get("_marketplace") != null; i++) Wait(50); return Get("_marketplace") == null; }   // (10 s at most: a busy PC is late with it)
                 void Web() { Set("_marketplace", new Avalonia.Controls.NativeWebView()); s.Navigate("mods_browser"); }
                 Web(); Wait(250); Check(Get("_marketplace") != null, "browse: the web view stays while the page is open");
-                s.Navigate("mods"); Wait(20); s.Navigate("mods_browser"); Wait(250); Check(Get("_marketplace") != null, "browse: and when the page is back before a minute is over");
+                // (here the minute is a second: with 60 ms, a slow Mac came back after it was over)
+                bool Counts() => Get("_marketplaceRest") is Avalonia.Threading.DispatcherTimer { IsEnabled: true };
+                ClassicSurface.MarketplaceRest = TimeSpan.FromSeconds(1);
+                s.Navigate("mods"); bool counted = Counts(); Wait(20); s.Navigate("mods_browser"); bool stopped = !Counts(); Wait(1500);
+                Check(Get("_marketplace") != null, "browse: and when the page is back before a minute is over");
+                Check(counted && stopped, $"browse: the minute begins when the page is left ({counted}), and coming back ends it ({stopped})");
+                ClassicSurface.MarketplaceRest = TimeSpan.FromMilliseconds(60);
                 s.OperationRunning = true; s.Navigate("mods"); Wait(250); Check(Get("_marketplace") != null, "browse: and while something is being installed");
                 s.OperationRunning = false; Check(Gone(), "browse: a minute after the page was left it goes");
                 Web(); s.Navigate("play"); Check(Gone(), "browse: and again the next time");

@@ -39,7 +39,9 @@ static class ArenaChecks
         States(check);
         await ReleaseChecks(check);
         if (OperatingSystem.IsWindows()) await Processes(check);
-        else check(new ArenaHandoff(Path.GetTempPath()).RefreshAsync().Result.Kind == ArenaStateKind.NotSupported, "arena: not Windows: Windows only");
+        check(new ArenaHandoff(Path.GetTempPath(), new ArenaOptions { Here = false }).RefreshAsync().Result.Kind == ArenaStateKind.NotSupported, "arena: a system without it: said, nothing looked for");
+        check(ArenaEdition.Here == (OperatingSystem.IsWindows() || ArenaEdition.OnMacAndLinux), "arena: macOS and Linux by the one switch");
+        await Cli(check);
         await ArenaPlayChecks.Run(check);
     }
 
@@ -491,6 +493,102 @@ static class ArenaChecks
         finally
         {
             foreach (var kv in was) Environment.SetEnvironmentVariable(kv.Key, kv.Value);
+            for (int i = 0; i < 20; i++) { try { Directory.Delete(dir, true); break; } catch { Thread.Sleep(250); } }
+        }
+    }
+
+    /// <summary>the program's name in the made-up install, one that this system starts</summary>
+    public static string FakeName => OperatingSystem.IsWindows() ? "SSBU-Arena.exe" : "SSBU-Arena";
+
+    // ---- macOS and Linux: the archive of the release, its program run with OpenSmash's Python (this program stands in for both)
+    static async Task Cli(Action<bool, string> check)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "os-core-arena-cli-" + Guid.NewGuid().ToString("N"));
+        string os = Path.Combine(dir, "OpenSmash Ultimate"), fake = Path.Combine(dir, "SSBU Arena"), cache = Path.Combine(dir, "cache"), rel = Path.Combine(dir, "release");
+        string system = ArenaReleases.SystemName ?? "linux", was = Environment.GetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR");
+        const string commit = "b5fd7f0210e27816f921e1aef21a78e5fbe233d3";   // (status_v2.jsonl's, 0.2.80)
+        try
+        {
+            foreach (string d in new[] { os, fake, rel, Path.Combine(fake, "arena") }) Directory.CreateDirectory(d);
+            foreach (string f in Directory.GetFiles(AppContext.BaseDirectory))
+                File.Copy(f, Path.Combine(fake, Path.GetFileName(f) == Path.GetFileName(Environment.ProcessPath) ? FakeName : Path.GetFileName(f)));
+            if (OperatingSystem.IsWindows()) File.Copy(Environment.ProcessPath, Path.Combine(fake, "SSBU-Arena"));   // (its name on macOS and Linux)
+            foreach (string f in Directory.GetFiles(Recordings)) File.Copy(f, Path.Combine(fake, "arena", Path.GetFileName(f)));
+
+            void Archive(string name, params string[] files)
+            {
+                using var f = File.Create(Path.Combine(rel, name));
+                using var z = new System.IO.Compression.GZipStream(f, System.IO.Compression.CompressionMode.Compress);
+                using var tar = new System.Formats.Tar.TarWriter(z);
+                foreach (string n in files)
+                    tar.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, n) { DataStream = new MemoryStream(Encoding.ASCII.GetBytes(n)) });
+            }
+            void Release(string version, string systems, string sha = null)
+            {
+                sha ??= Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(rel, "src.tar.gz")))).ToLowerInvariant();
+                File.WriteAllText(Path.Combine(rel, "arena-release.json"), "{\"version\":\"" + version + "\",\"commit\":\"" + commit + "\",\"launcher\":{\"file\":\"SSBU-Arena.exe\",\"sha256\":\"" + new string('a', 64)
+                    + "\"}" + (systems == null ? "" : ",\"cli\":{" + string.Join(",", systems.Split(',').Select(x => "\"" + x + "\":{\"file\":\"src.tar.gz\",\"sha256\":\"" + sha + "\"}")) + "}") + "}");
+            }
+            Archive("src.tar.gz", "tools/arena_cli/arena.py", "scripts/setup.py");
+            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR", rel);
+            var env = new Dictionary<string, string> { [FakeVariable] = Path.Combine(fake, "arena", "setup.jsonl"), [FakeStatus] = "v2", [FakeDelay] = "1" };
+            var logs = new List<string>();
+            var a = new ArenaHandoff(os, new ArenaOptions
+            {
+                CacheDir = cache, InstallPathFile = Path.Combine(dir, "install_path.txt"), Windows = false, Here = true, Environment = env, Python = Path.Combine(fake, FakeName),
+            }) { Log = s => { lock (logs) logs.Add(s); } };
+            string Ran() { lock (logs) { string l = logs.LastOrDefault(x => x.Contains("--setup-from-opensmash") && x.Contains("(pid ")) ?? ""; logs.Clear(); return l; } }
+
+            foreach (string none in new[] { null, system == "linux" ? "macos" : "linux" })
+            {
+                Release("0.2.80", none);
+                var no = await a.RefreshAsync(forceRelease: true);
+                check(no.Kind == ArenaStateKind.NotSupported && no.Latest.NotHere && ArenaText.Buttons(no, new ArenaButtonInputs { CanInstall = true }).Count == 0,
+                      "arena cli: a release with nothing for this system: not there yet, no button (" + no + ")");
+            }
+            Release("0.2.80", "macos,linux", new string('b', 64));
+            var s0 = await a.RefreshAsync(forceRelease: true);
+            check(s0.Kind == ArenaStateKind.NotInstalled && s0.HintDrive != null && s0.HintFreeGb > 0, "arena cli: not installed, its drive's free space (" + s0 + ")");
+            var end = await a.InstallAsync();
+            check(end.Kind == ArenaStateKind.Error && end.ErrorName == "download_failed" && Ran() == "" && !File.Exists(Path.Combine(cache, "exe", "v0.2.80", "src.tar.gz")), "arena cli: a damaged archive is never run (" + end + ")");
+
+            Release("0.2.80", "macos,linux");
+            await a.RefreshAsync(forceRelease: true);
+            end = await a.InstallAsync();
+            string ran = Ran();
+            check(end.Kind == ArenaStateKind.Ready && end.InstallDir == fake && end.Exe != null, "arena cli: installed (" + end + ")");
+            check(ran.Contains(Path.Combine("v0.2.80", "src", "tools", "arena_cli", "arena.py")) && ran.Contains(os) && !ran.Contains("--install-dir"), "arena cli: by the archive's own program (" + ran + ")");
+            check(ArenaText.Buttons(new ArenaState { Kind = ArenaStateKind.Error }, new ArenaButtonInputs()).All(b => b.Id is not ("arena:logs" or "arena:logfolder")), "arena cli: no page to open, no button for it");
+            {
+                string home = Path.Combine(Path.GetTempPath(), "arena_logs_" + Guid.NewGuid().ToString("N")), logDir = OperatingSystem.IsWindows() ? Path.Combine(home, "build", "logs") : Path.Combine(home, "logs");
+                bool none = ArenaHandoff.LogsFolder(home) == null && ArenaHandoff.LogsFolder(null) == null;
+                Directory.CreateDirectory(home); bool whole = ArenaHandoff.LogsFolder(home) == home;
+                Directory.CreateDirectory(logDir); check(none && whole && ArenaHandoff.LogsFolder(home) == logDir, "arena logs: their folder, the install's before there is one, none without an install");
+                Directory.Delete(home, true);
+            }
+
+            end = await a.InstallAsync();
+            ran = Ran();
+            check(end.Kind == ArenaStateKind.Ready && !ran.Contains("arena.py") && ran.Contains("SSBU-Arena "), "arena cli: the same version again: by the install's own program (" + ran + ")");
+            Release("0.2.81", "macos,linux");
+            end = await a.RefreshAsync(forceRelease: true);
+            check(end.Kind == ArenaStateKind.UpdateAvailable, "arena cli: a newer release: Update (" + end + ")");
+            await a.UpdateAsync();
+            ran = Ran();
+            check(ran.Contains(Path.Combine("v0.2.81", "src")) && ran.Contains("--install-dir") && ran.Contains(fake), "arena cli: the update by the new archive, where the install is (" + ran + ")");
+            Release("0.2.82", system == "linux" ? "macos" : "linux");
+            end = await a.RefreshAsync(forceRelease: true);
+            check(end.Kind == ArenaStateKind.Ready, "arena cli: a newer release without this system: the install plays on (" + end + ")");
+
+            Archive("bad.tar.gz", "../out.txt", "tools/arena_cli/arena.py");
+            bool refused = false;
+            try { ArenaReleases.Unpack(Path.Combine(rel, "bad.tar.gz")); } catch (InvalidDataException) { refused = true; }
+            check(refused && !File.Exists(Path.Combine(rel, "out.txt")), "arena cli: an archive with a file outside its folder is refused");
+            check(ArenaHandoff.WithFullLogPaths("it stopped (see logs/os_setup.log)", fake) == "it stopped (see " + Path.Combine(fake, "logs/os_setup.log".Replace('/', Path.DirectorySeparatorChar)) + ")", "arena cli: its log's full path");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR", was);
             for (int i = 0; i < 20; i++) { try { Directory.Delete(dir, true); break; } catch { Thread.Sleep(250); } }
         }
     }

@@ -6,6 +6,8 @@
 //          tier_color "#RRGGBB", region ("eu" | "na-east" | "sa"), region_rank, fighters [{fighter (a display name), games, wins}],
 //          total}]
 // as ssbuarena.com's leaderboard reads it (arena-website src/lib/ranked-account.ts). Aggregates only: no account ids.
+//   POST /rest/v1/rpc/my_ranked()  signed in -> {..., recent [{match, at, fighter, opponent, opponent_fighter, won, rating_before,
+//        rating_after, rating_delta, counted}]}, the player's last 10 ranked matches, newest first
 // A failure is no answer (null): the page shows that quietly and asks again later; an empty board is an answer.
 using System;
 using System.Collections.Generic;
@@ -34,6 +36,15 @@ namespace OpenSmash.Core
         public bool Placed;
         public List<RankedFighter> Fighters = new List<RankedFighter>();
         public string Shown => Username + "#" + Tag.ToString("0000", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>one of the signed-in player's own ranked matches</summary>
+    public sealed class RankedMatch
+    {
+        public string Fighter = "", Opponent = "", OpponentFighter = "";
+        public DateTime? At;   // (UTC)
+        public bool Won, Counted = true;   // Counted false: one too many against the same player, no points either way
+        public double Rating, Delta;       // the rating after it, and what it brought
     }
 
     public static class RankedBoard
@@ -134,6 +145,50 @@ namespace OpenSmash.Core
                 return Parse(await account.AnonRpcAsync(Rpc, body))?.Take(Math.Max(0, limit)).ToList();
             }
             catch (Exception e) when (e is AccountException || e is HttpRequestException || e is TaskCanceledException || e is InvalidOperationException) { return null; }
+        }
+
+        /// <summary>my_ranked()'s last matches, at most 10; null when the answer is not one</summary>
+        public static List<RankedMatch> ParseMatches(string json)
+        {
+            try
+            {
+                using var d = JsonDocument.Parse(json);
+                var o = d.RootElement;
+                if (o.ValueKind == JsonValueKind.Null) return new List<RankedMatch>();   // (never played ranked)
+                if (o.ValueKind != JsonValueKind.Object || !o.TryGetProperty("recent", out var recent) || recent.ValueKind is not (JsonValueKind.Array or JsonValueKind.Null)) return null;
+                var list = new List<RankedMatch>();
+                if (recent.ValueKind == JsonValueKind.Null) return list;
+                foreach (var m in recent.EnumerateArray())
+                {
+                    if (m.ValueKind != JsonValueKind.Object || list.Count >= 10) continue;
+                    bool Has(string n) => m.TryGetProperty(n, out var v) && v.ValueKind is JsonValueKind.Number or JsonValueKind.String;
+                    double before = Num(m, Has("rating_before") ? "rating_before" : "before"), after = Has("rating_after") ? Num(m, "rating_after") : Has("after") ? Num(m, "after") : before;
+                    list.Add(new RankedMatch
+                    {
+                        Fighter = Str(m, "fighter"), Opponent = Mastery.Clean(Str(m, "opponent", 64)), OpponentFighter = Str(m, "opponent_fighter"),
+                        Won = m.TryGetProperty("won", out var w) && w.ValueKind == JsonValueKind.True, Counted = !m.TryGetProperty("counted", out var c) || c.ValueKind != JsonValueKind.False,
+                        Rating = after, Delta = Has("rating_delta") ? Num(m, "rating_delta") : after - before,
+                        At = DateTime.TryParse(Str(m, "at"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at : (DateTime?)null,
+                    });
+                }
+                return list;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        /// <summary>the signed-in player's last ranked matches; null when the service did not answer with them</summary>
+        public static async Task<List<RankedMatch>> MatchesAsync(Account account)
+        {
+            if (account == null || !account.Service.Configured) return null;
+            try { return ParseMatches(await account.RestAsync("POST", "/rest/v1/rpc/my_ranked", "{}")); }
+            catch (Exception e) when (e is AccountException || e is HttpRequestException || e is TaskCanceledException || e is InvalidOperationException) { return null; }
+        }
+
+        /// <summary>what a match brought: "+12.3", "\u22124.0"; "\u2013" when it did not count</summary>
+        public static string DeltaShown(RankedMatch m)
+        {
+            double d = Math.Round(m.Delta, 1);
+            return !m.Counted ? "\u2013" : (d > 0 ? "+" : d < 0 ? "\u2212" : "\u00B1") + Math.Abs(d).ToString("0.0", CultureInfo.InvariantCulture);
         }
 
         /// <summary>the rating as shown ("1,523")</summary>
