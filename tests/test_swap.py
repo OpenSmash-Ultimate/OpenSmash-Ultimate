@@ -54,7 +54,7 @@ class Swap(unittest.TestCase):
     def test_new_mods_go_into_the_open_game(self):
         code, lines = self.run_case('into')   # (and it takes no memory for a second one)
         self.assertEqual(code, 8, lines)
-        self.order(lines, 'begun 1 on 1', 'applied', 'asked for A mod', '1 in', 'the lobby is told', 'the room is told', 'says Installed!', 'still the first game, on 0, holds 0')
+        self.order(lines, 'begun 1 on 1', 'applied', 'asked for A mod', '1 in', 'the room is told', 'says Installed!', 'the lobby is told', 'still the first game, on 0, holds 0')
         self.assertFalse(any('child' in x for x in lines), lines)
 
     def test_others_take_a_second_game(self):

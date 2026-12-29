@@ -182,7 +182,7 @@ static int find_tile(double into, u64 *buttons, i32 *lx, i32 *ly) {
     if (!tile) return 0;
     static double still, nudge;
     static int way;
-    int row = into >= 9.5 ? (int)((into - 9.5) / 1.1) : 0;
+    int row = into >= 9.5 ? (int)((into - 9.5) / 1.2) : 0;
     if (over && !found && into > 9.5) { found = nudge = still = into; way = row & 1 ? S_DOWN : S_UP; LOG("the hand is over the tile"); }
     if (found) {   /* (it slides on a little: back by small steps, until it stays) */
         if (!over && into - still < 1) {   /* (picked at 1 s: it asks for other pictures then) */
@@ -197,7 +197,7 @@ static int find_tile(double into, u64 *buttons, i32 *lx, i32 *ly) {
     }
     if (into >= 8 && into < 9.5) { stick(S_UP, lx, ly); stick(S_RIGHT, lx, ly); }
     if (into >= 9.5) {
-        double s = into - 9.5 - row * 1.1;
+        double s = into - 9.5 - row * 1.2;
         if (s < 1.06) stick(row & 1 ? S_UP : S_DOWN, lx, ly);
         else stick(S_LEFT, lx, ly);
     }
