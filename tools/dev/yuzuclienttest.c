@@ -4,6 +4,7 @@
 #include "settings.h"
 #include "config_folder.h"
 #include "online.h"
+#include "noswap.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
