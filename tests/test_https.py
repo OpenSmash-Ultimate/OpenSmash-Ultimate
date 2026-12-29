@@ -29,7 +29,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        self.server.asked.append((self.path, dict(self.headers)))
+        self.server.asked.append((self.path, {k.lower(): v for k, v in self.headers.items()}))   # (urllib writes User-agent)
         if self.path == '/moved':
             self.send_response(302)
             self.send_header('Location', '/files/a%20mod.zip')
@@ -65,8 +65,8 @@ class ThroughCurl(unittest.TestCase):
             while chunk := r.read(1 << 20):
                 got += chunk
         self.assertTrue(got == BODY)
-        self.assertEqual([h.get('User-Agent') for _path, h in self.server.asked], ['OpenSmash'] * 2)
-        self.assertNotIn('Authorization', self.server.asked[0][1])
+        self.assertEqual([h.get('user-agent') for _path, h in self.server.asked], ['OpenSmash'] * 2)
+        self.assertNotIn('authorization', self.server.asked[0][1])
 
     def test_the_rest_of_a_file(self):
         with https.open_url(urllib.request.Request(self.at + '/x', headers={'Range': 'bytes=1000-'}), 10) as r:
@@ -92,7 +92,7 @@ class ThroughCurl(unittest.TestCase):
             target.write_bytes(BODY[:5000])
             hdr.fetch_asset({'url': self.at + '/x', 'size': len(BODY), 'sha256': hashlib.sha256(BODY).hexdigest()}, str(target), None, lambda s: None, zip_only=False)
             self.assertTrue(target.read_bytes() == BODY)
-            self.assertEqual(self.server.asked[-1][1].get('Range'), 'bytes=5000-')
+            self.assertEqual(self.server.asked[-1][1].get('range'), 'bytes=5000-')
 
     def test_another_failure_is_not_asked_again(self):
         with mock.patch('urllib.request.urlopen', side_effect=OSError('timed out')), self.assertRaisesRegex(OSError, 'timed out'):
