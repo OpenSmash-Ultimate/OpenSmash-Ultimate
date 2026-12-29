@@ -28,7 +28,8 @@ public sealed partial class MainWindow
         if (!Surface.ArenaSupported || !ClassicSurface.CompetitiveOn || _arenaRoot == root) return;
         // (OPENSMASH_ARENA_INSTALL_PATH_FILE: another install_path.txt than SSBU Arena's own, for a test install)
         string? pathFile = Environment.GetEnvironmentVariable("OPENSMASH_ARENA_INSTALL_PATH_FILE");
-        ArenaAttach(root, new ArenaHandoff(root, new ArenaOptions { InstallPathFile = string.IsNullOrWhiteSpace(pathFile) ? null : pathFile.Trim() }));
+        ArenaAttach(root, new ArenaHandoff(root, new ArenaOptions { InstallPathFile = string.IsNullOrWhiteSpace(pathFile) ? null : pathFile.Trim(),
+            Python = OperatingSystem.IsWindows() ? null : new Project(root, Project.CurrentPlatform).Python }));
         _ = ArenaLook(force: true);
     }
 

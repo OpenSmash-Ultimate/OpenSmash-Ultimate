@@ -23,7 +23,7 @@ public sealed class ArenaView
 
 public sealed partial class ClassicSurface
 {
-    internal bool ArenaSupported = OperatingSystem.IsWindows();
+    internal bool ArenaSupported = OpenSmash.Core.ArenaEdition.Here;   // (macOS and Linux: ArenaEdition.OnMacAndLinux)
     public ArenaView Arena { get; } = new();
 
     /// <summary>the Ranked panel is on the Play page and SSBU Arena runs on this system</summary>
@@ -85,7 +85,7 @@ public sealed partial class ClassicSurface
         switch (s.Kind)
         {
             case ArenaStateKind.Checking: return UiLocale.Text("Looking for SSBU Arena on this PC\u2026");
-            case ArenaStateKind.NotSupported: return UiLocale.Text("SSBU Arena runs on Windows only.");
+            case ArenaStateKind.NotSupported: return OperatingSystem.IsWindows() ? UiLocale.Text("SSBU Arena runs on Windows only.") : NotHereYet("SSBU Arena");   // (Wine; a release without this system)
             case ArenaStateKind.NotInstalled:
                 return DiskTooSmall(s)
                     ? UiLocale.Format("Needs {0} GB free on {1} ({2} GB free)", ArenaState.NeedGbNew, s.HintDrive!.TrimEnd('\\'), Math.Floor(s.HintFreeGb!.Value))

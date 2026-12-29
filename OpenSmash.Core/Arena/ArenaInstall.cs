@@ -4,7 +4,8 @@
 //   ArenaEdition.Find), else the install the last setup started from here ended in (<cache>\install_dir.txt);
 // - which version: the file version of SSBU-Arena.exe (0.2.80.0 for 0.2.80). Only an exe of 0.2.80 or later is asked
 //   --os-status (an older one answers it with its window): one JSON line, about a second, exit 0 installed / 40 not installed.
-// Windows only: SSBU Arena has no other build.
+// On macOS and Linux (docs/ARENA.md, 10) the install's program is the script SSBU-Arena, which has no file version (--os-status says
+// it), and the setup's the release's tools/arena_cli/arena.py, run with OpenSmash's own Python.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -33,16 +34,16 @@ namespace OpenSmash.Core.Arena
         static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(30);
 
         /// <summary>the install's SSBU-Arena.exe: install_path.txt's, else the one remembered in rememberedFile; null = none</summary>
-        public static string Find(string installPathFile, string rememberedFile)
+        public static string Find(string installPathFile, string rememberedFile, bool windows = true)
         {
-            string exe = ArenaEdition.Find(installPathFile ?? ArenaEdition.PathFile, true);
+            string exe = ArenaEdition.Find(installPathFile ?? ArenaEdition.PathFile, windows);
             if (exe != null) return exe;
             try
             {
                 if (rememberedFile == null || !File.Exists(rememberedFile)) return null;
                 string dir = (File.ReadLines(rememberedFile, Encoding.UTF8).FirstOrDefault() ?? "").Trim();
                 if (dir == "" || !Path.IsPathRooted(dir)) return null;
-                string e = Path.Combine(dir, ExeName);
+                string e = Path.Combine(dir, windows ? ExeName : ArenaEdition.CliName);
                 return File.Exists(e) ? Path.GetFullPath(e) : null;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException) { return null; }
@@ -67,10 +68,15 @@ namespace OpenSmash.Core.Arena
             catch { return null; }
         }
 
+        /// <summary>the environment variable that names OpenSmash's own Python (the script SSBU-Arena, and a .py given to StartInfo)</summary>
+        public const string PythonVariable = "SSBU_ARENA_PYTHON";
+
         /// <summary>a ProcessStartInfo for SSBU-Arena.exe with no window, its output read here, the arguments each in its own quotes</summary>
         public static ProcessStartInfo StartInfo(string exe, IEnumerable<string> args, IDictionary<string, string> env = null)
         {
-            var psi = new ProcessStartInfo(exe)
+            bool py = exe.EndsWith(".py", StringComparison.Ordinal);
+            if (py) args = new[] { "-B", exe }.Concat(args);
+            var psi = new ProcessStartInfo(!py ? exe : env != null && env.TryGetValue(PythonVariable, out string p) ? p : "python3")
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(exe)),
                 RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,

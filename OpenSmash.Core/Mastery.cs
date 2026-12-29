@@ -400,28 +400,36 @@ namespace OpenSmash.Core
     }
 
     /// <summary>SSBU Arena, the competitive edition with the same account: its launcher writes the folder holding SSBU-Arena.exe
-    /// to %LOCALAPPDATA%\SSBU Arena\install_path.txt (one line) at each start. Windows only (Arena has no Linux or macOS build):
-    /// elsewhere only its site is linked.</summary>
+    /// to %LOCALAPPDATA%\SSBU Arena\install_path.txt (one line) at each start. On macOS and Linux it has no launcher: the folder's
+    /// SSBU-Arena is a command line program with the same commands (docs/ARENA.md, 10).</summary>
     public static class ArenaEdition
     {
         public const string Site = "https://www.ssbuarena.com";
         public const string DownloadPage = "https://www.ssbuarena.com/download";
         static readonly string[] ExeNames = { "SSBU-Arena.exe", "SSBU Arena.exe" };   // (the release's; a dev build's)
+        public const string CliName = "SSBU-Arena";   // (macOS, Linux)
+
+        /// <summary>The one switch of Ranked on macOS and Linux: false, and the card says there that it is not there yet, as in 0.6.4's
+        /// candidates; nothing of SSBU Arena is looked for, downloaded or started.</summary>
+        public static readonly bool OnMacAndLinux = true;
+        /// <summary>SSBU Arena can be installed and played from here on this system</summary>
+        public static bool Here => OperatingSystem.IsWindows() || OnMacAndLinux && (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux());
 
         public static string PathFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SSBU Arena", "install_path.txt");
 
         /// <summary>Arena's launcher named by <paramref name="file"/> (default PathFile) when the exe is there; null otherwise
-        /// (not Windows, no file, the folder moved). Never throws.</summary>
+        /// (no file, the folder moved). Never throws.</summary>
         public static string Find(string file = null, bool? windows = null)
         {
-            if (!(windows ?? OperatingSystem.IsWindows())) return null;
+            bool win = windows ?? OperatingSystem.IsWindows();
+            if (!win && !OnMacAndLinux) return null;
             try
             {
                 file ??= PathFile;
                 if (!File.Exists(file)) return null;
                 string folder = (File.ReadLines(file, Encoding.UTF8).FirstOrDefault() ?? "").Trim().Trim('"');
                 if (folder == "" || folder.Length > 1024 || folder.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || !Path.IsPathRooted(folder)) return null;
-                foreach (string n in ExeNames)
+                foreach (string n in win ? ExeNames : new[] { CliName })
                 {
                     string exe = Path.Combine(folder, n);
                     if (File.Exists(exe)) return Path.GetFullPath(exe);
@@ -435,7 +443,7 @@ namespace OpenSmash.Core
         /// with <paramref name="openUrl"/>. What was done, for the log.</summary>
         public static string Open(Action<string> openUrl)
         {
-            string exe = Find();
+            string exe = OperatingSystem.IsWindows() ? Find() : null;   // (elsewhere it has no window to open)
             if (exe != null)
             {
                 try

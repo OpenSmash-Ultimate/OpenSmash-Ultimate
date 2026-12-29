@@ -729,6 +729,7 @@
     "No mastery points yet.": "マスタリーポイントはまだありません。",
     "Points for playing, they only go up.": "プレイで貯まるポイントで、減ることはありません。",
     "{0} is not on {1} yet. It is coming in a later version.": "{0}は{1}ではまだ使えません。今後のバージョンで対応します。",
+    "Replays are not on {0} yet. They are coming in a later version.": "リプレイは{0}ではまだ使えません。今後のバージョンで対応します。",
     "Not available yet": "まだ使えません",
     "SSBU Arena runs on Windows only.": "SSBU Arena は Windows 専用です。",
     "SSBU ARENA SITE": "SSBU ARENA サイト",

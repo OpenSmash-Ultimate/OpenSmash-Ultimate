@@ -734,7 +734,7 @@ public sealed partial class ClassicSurface
         }
         PopFade(g, st);
         float y = top + tabH + (stack ? 29 : 34) * s;
-        bool asked = tab == "ranked" ? c.RankedAsked : tab == "replays" ? _replays != null || !ArenaSupported : tab == "gsp" ? c.Asked : tab != "mastery" || (c.BoardFighter != null ? c.FighterAsked : c.TopMasteryAsked);
+        bool asked = tab == "ranked" ? c.RankedAsked : tab == "replays" ? _replays != null || !ReplaysHere : tab == "gsp" ? c.Asked : tab != "mastery" || (c.BoardFighter != null ? c.FighterAsked : c.TopMasteryAsked);
         int had = tab == "ranked" ? c.RankedRows?.Count ?? 0 : tab == "mastery" ? (c.BoardFighter != null ? c.FighterRows : c.TopMastery)?.Count ?? 0 : tab == "gsp" ? c.Top.Count : tab == "replays" ? _replayList.Count : 1;
         BoardShows(tab + (tab == "replays" ? _replayShow : tab == "ranked" ? c.RankedRegion.ToString(CultureInfo.InvariantCulture) : tab == "mastery" ? c.BoardFighter : "") + (had > 0 ? "." : asked ? "0" : "?"), tab == "me" ? 0 : had);
         OwnBelow(MeBelow(tab));

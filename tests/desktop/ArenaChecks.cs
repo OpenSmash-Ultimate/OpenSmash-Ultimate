@@ -276,6 +276,6 @@ static class ArenaChecks
         foreach (var (key, value) in new[] { ("volume", "55"), ("window", "borderless"), ("window_size", "1920x1080"), ("aspect", "auto"), ("overlay", "0"), ("keyboard_player", "2"), ("complete_save", "off"), ("hide_cursor", "0") })
         { string own = surface.GetSetting(key); surface.ChangeSetting(key, value); surface.ChangeSetting(key, own); Check(changed == null, "SSBU Arena's own " + key + " is left alone when OpenSmash's changes"); }
         window.Close();
-        surface.ArenaSupported = OperatingSystem.IsWindows();
+        surface.ArenaSupported = ArenaEdition.Here;
     }
 }

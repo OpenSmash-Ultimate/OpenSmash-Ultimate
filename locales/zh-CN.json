@@ -1678,6 +1678,7 @@
     "No mastery points yet.": "还没有熟练度点数。",
     "Points for playing, they only go up.": "玩就能获得的点数，只增不减。",
     "{0} is not on {1} yet. It is coming in a later version.": "{0}尚未支持 {1}，将在以后的版本中推出。",
+    "Replays are not on {0} yet. They are coming in a later version.": "回放尚未支持 {0}，将在以后的版本中推出。",
     "Not available yet": "尚未支持",
     "SSBU Arena runs on Windows only.": "SSBU Arena 仅支持 Windows。",
     "SSBU ARENA SITE": "SSBU ARENA 网站",

@@ -80,7 +80,7 @@ namespace OpenSmash.Core.Arena
                             if (v2) list.Add(("arena:offline", "Play offline", false, i.CanPlay));
                             break;
                     }
-                    if (s.Installed && v2) list.Add(("arena:logs", "Send logs", false, true));
+                    if (s.Installed && v2 && (s.Commands.Length == 0 || s.Has("page"))) list.Add(("arena:logs", "Send logs", false, true));
                     if (!string.IsNullOrEmpty(s.Message)) list.Add(("arena:details", "Details", false, true));
                     break;
             }
@@ -206,21 +206,24 @@ namespace OpenSmash.Core.Arena
         /// <summary>OpenSmash's game (build\ssbu.exe of this folder) started by an earlier launcher. Read when Play is pressed
         /// (not at every paint).</summary>
         public static bool OpenSmashGame(string openSmashRoot) =>
-            Any(new[] { "ssbu" }, f => string.Equals(f, Path.GetFullPath(Path.Combine(openSmashRoot, "build", "ssbu.exe")), StringComparison.OrdinalIgnoreCase));
+            Any(new[] { "ssbu" }, f => string.Equals(f, Path.GetFullPath(Path.Combine(openSmashRoot, OpenSmashExe)), Paths));
+
+        static string OpenSmashExe => OperatingSystem.IsMacOS() ? "build-mac/OpenSmash.app/Contents/MacOS/ssbu" : OperatingSystem.IsLinux() ? "build-linux/ssbu" : @"build\ssbu.exe";
+        static StringComparison Paths => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         /// <summary>SSBU Arena's game: the last status (read every 30 s at most) or, read now, a game process under its install
         /// folder (started by SSBU Arena's own launcher since the last status)</summary>
         public static bool ArenaGame(ArenaState s)
         {
             if (s.GameRunning) return true;
-            if (string.IsNullOrEmpty(s.InstallDir) || !OperatingSystem.IsWindows()) return false;
-            string under = Path.GetFullPath(s.InstallDir).TrimEnd('\\') + "\\";
-            return Any(new[] { "ssbu_native", "ssbu_native_rb", "ssbu_ui_native" }, f => f.StartsWith(under, StringComparison.OrdinalIgnoreCase));
+            if (string.IsNullOrEmpty(s.InstallDir)) return false;
+            string under = Path.GetFullPath(s.InstallDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            return Any(new[] { "ssbu_native", "ssbu_native_rb", "ssbu_ui_native" }, f => f.StartsWith(under, Paths));
         }
 
         static bool Any(string[] names, Func<string, bool> match)
         {
-            if (!OperatingSystem.IsWindows()) return false;
+            if (!ArenaEdition.Here) return false;
             bool found = false;
             foreach (string n in names)
                 foreach (var p in Process.GetProcessesByName(n))

@@ -201,7 +201,7 @@ namespace OpenSmash.Core.Arena
         public static ArenaState FromInstall(ArenaLine status, SemVer exeVersion, string exe, ArenaRelease latest, bool windows = true)
         {
             var s = new ArenaState { Latest = latest };
-            if (!windows) { s.Kind = ArenaStateKind.NotSupported; return s; }
+            if (!windows || latest?.NotHere == true && status?.Installed != true && exe == null) { s.Kind = ArenaStateKind.NotSupported; return s; }
             if (exe != null && exeVersion != null && exeVersion < MinHandoff)
             {
                 s.Installed = true; s.Exe = exe; s.Version = exeVersion; s.InstallDir = System.IO.Path.GetDirectoryName(exe);
@@ -226,7 +226,7 @@ namespace OpenSmash.Core.Arena
         /// <summary>Ready, Incomplete or UpdateAvailable for an install that is there</summary>
         static void Settle(ArenaState s)
         {
-            bool newer = s.Latest != null && s.Version != null && s.Latest.Version > s.Version;
+            bool newer = s.Latest is { NotHere: false } && s.Version != null && s.Latest.Version > s.Version;
             s.UpdateRequired = newer && (s.Latest.Required || s.Latest.MinProtocol > s.Protocol);
             s.GameBehind = s.Ready && Behind(s);
             s.Kind = !s.Ready ? ArenaStateKind.Incomplete : newer || s.GameBehind ? ArenaStateKind.UpdateAvailable : ArenaStateKind.Ready;
@@ -237,7 +237,7 @@ namespace OpenSmash.Core.Arena
         /// than the published one: no</summary>
         static bool Behind(ArenaState s)
         {
-            if (s.Latest?.Version == null || s.Version == null || s.Latest.Version > s.Version || s.Version > s.Latest.Version) return false;
+            if (s.Latest?.Version == null || s.Latest.NotHere || s.Version == null || s.Latest.Version > s.Version || s.Version > s.Latest.Version) return false;
             return s.Latest.Commit != null && (s.UpdatePending || IsCommit(s.Commit) && IsCommit(s.Latest.Commit)
                                                                  && !string.Equals(s.Commit, s.Latest.Commit, StringComparison.OrdinalIgnoreCase));
         }
@@ -425,12 +425,20 @@ namespace OpenSmash.Core.Arena
             {
                 string parent = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(openSmashRoot).TrimEnd('\\', '/'));
                 if (parent == null) return (null, null, null);
-                string dir = System.IO.Path.Combine(parent, "SSBU Arena"), drive = System.IO.Path.GetPathRoot(dir);
+                string dir = System.IO.Path.Combine(parent, "SSBU Arena"), drive = DriveOf(parent);
                 double? free = null;
                 try { free = Math.Round(new System.IO.DriveInfo(drive).AvailableFreeSpace / 1073741824.0, 1); } catch { }
                 return (dir, drive, free);
             }
             catch { return (null, null, null); }
+        }
+
+        /// <summary>the drive a folder is on: C:\, or where its file system is mounted (macOS, Linux)</summary>
+        static string DriveOf(string dir)
+        {
+            if (OperatingSystem.IsWindows()) return System.IO.Path.GetPathRoot(dir);
+            bool On(string m) => m == "/" || dir == m || dir.StartsWith(m + "/", StringComparison.Ordinal);
+            return System.IO.DriveInfo.GetDrives().Select(d => d.Name).Where(On).OrderByDescending(m => m.Length).FirstOrDefault() ?? "/";
         }
     }
 }
