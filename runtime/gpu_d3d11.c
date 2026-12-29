@@ -5896,7 +5896,7 @@ static void gpu_times_frame(void) {
  * and format: its part there is copied in before the draw and back after it (the part outside it
  * the hardware would not draw either). What a stand-in cannot mend is left as it was, and said
  * once: a depth target bigger than the smallest colour one (Direct3D copies depth only whole), and
- * targets of different render scales (SSBU_ASPECT widens 16:9 targets only). */
+ * targets of different render scales (SSBU_ASPECT widens 16:9 targets only, aspect_widening). */
 typedef struct Standin { DXGI_FORMAT storage, view; u32 w, h; ID3D11Texture2D *tex; ID3D11RenderTargetView *rtv; u64 used, taken; } Standin;
 static Standin standins[8];   /* (a draw takes at most 7: one target is the smallest) */
 
@@ -5947,7 +5947,8 @@ static void mixed_targets(Surface *const rts[8], const Surface *zsf, ID3D11Rende
     for (u32 i = 0; i < 8; i++) {
         if (!rts[i]) continue;
         if (w && (rts[i]->hw != w || rts[i]->hh != h)) mixed = 1;
-        if (sx && (rts[i]->sx != sx || rts[i]->sy != sy)) scales = 1;
+        /* (scales of whole pixel sizes: 480 and 512 at 1.333 are 640 and 683, the same scale but for the rounding) */
+        if (sx && (fabsf(rts[i]->sx - sx) * (float)rts[i]->width > 1 || fabsf(rts[i]->sy - sy) * (float)rts[i]->height > 1)) scales = 1;
         if (!w || rts[i]->hw < w) w = rts[i]->hw;
         if (!h || rts[i]->hh < h) h = rts[i]->hh;
         sx = rts[i]->sx; sy = rts[i]->sy;
