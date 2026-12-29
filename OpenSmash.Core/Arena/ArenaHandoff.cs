@@ -48,6 +48,8 @@ namespace OpenSmash.Core.Arena
         public HttpClient Http;
         /// <summary>(tests) a new ticket this often instead of at half the life of the last one</summary>
         public TimeSpan? RenewEvery;
+        /// <summary>(tests) how long the shaders' preparation may say nothing: the first time, and once it was begun again</summary>
+        public TimeSpan? ShadersQuiet, ShadersQuietAgain;
     }
 
     public sealed partial class ArenaHandoff : IDisposable
@@ -164,6 +166,7 @@ namespace OpenSmash.Core.Arena
             {
                 var s = ArenaCard.FromInstall(status, ver, exe, latest, true, Windows || exe == null ? null : ArchiveOf(status?.InstallDir));
                 s.ReleaseError = relWhy;
+                if (shadersGivenUp && s.Shaders == "needed") s.Shaders = "failed";
                 s.HintDir = dir; s.HintDrive = drive; s.HintFreeGb = free;
                 if (State.Cancelled && (s.Kind != ArenaStateKind.Ready || s.NeedsShaders)) s.Cancelled = true;
                 return s;
@@ -325,7 +328,9 @@ namespace OpenSmash.Core.Arena
             Say("SSBU Arena: " + exe + " " + string.Join(" ", args.Select(a => a.Contains(' ') ? "\"" + a + "\"" : a)) + " (pid " + p.Id + ")");
             try { File.WriteAllText(pidFile, p.Id + " " + p.StartTime.ToUniversalTime().Ticks + "\n"); } catch { }
             ArenaLine last = null;
+            shadersGivenUp = false;
             using (p)
+            using (var watch = WatchShaders(p, () => cancelled))
             {
                 p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) Say("SSBU Arena (stderr): " + e.Data); };
                 p.BeginErrorReadLine();
@@ -335,6 +340,7 @@ namespace OpenSmash.Core.Arena
                     var l = ArenaLine.Parse(raw);
                     if (l == null) { if (raw.Trim() != "") Say("SSBU Arena: " + raw); continue; }
                     last = l;
+                    watch.Heard();
                     Feed(l);
                 }
                 await p.WaitForExitAsync();
@@ -393,18 +399,18 @@ namespace OpenSmash.Core.Arena
                 Say("SSBU Arena: " + op + " ended: " + last.Result + (last.Secs != null ? " (" + last.Secs + " s)" : "") + ": " + State);
                 return State;
             }
+            // (shaders that could not be prepared, twice, never keep anybody from playing: the card is Ready and says so)
+            if ((last?.Ev == "error" || shadersGivenUp) && op == "action:" + ArenaCard.PrepareShaders && await LookAsync(false, false, default) is { Ready: true, Shaders: "failed" } plays)
+            {
+                Say("SSBU Arena: the shaders could not be prepared: " + (last?.Ev == "error" ? last.Msg : "nothing was heard of it any more"));
+                plays.Operation = op; Set(plays);
+                return State;
+            }
             if (last?.Ev == "error")
             {
                 var failed = ArenaCard.Apply(State, last);
                 // (0.6.2, Code 21: "See build\bootstrap.log" - the player looked in OpenSmash's build folder, not SSBU Arena's)
                 failed.Message = WithFullLogPaths(failed.Message, failed.InstallDir ?? last.InstallDir ?? seenDir);
-                // (shaders that could not be prepared, twice, never keep anybody from playing: the card is Ready and says so)
-                if (op == "action:" + ArenaCard.PrepareShaders && await LookAsync(false, false, default) is { Ready: true, Shaders: "failed" } plays)
-                {
-                    Say("SSBU Arena: the shaders could not be prepared: " + failed.Message);
-                    plays.Operation = op; Set(plays);
-                    return State;
-                }
                 Set(failed);
                 return State;
             }
@@ -470,19 +476,77 @@ namespace OpenSmash.Core.Arena
 
         /// <summary>anything still running from the install folder after the tree was ended (a process whose parent had already
         /// gone is not in the tree): only programs under that folder, never anything else</summary>
-        void Leftovers(string installDir)
+        void Leftovers(string installDir) => EndUnder(installDir, "cancel", _ => true);
+
+        /// <summary>the programs running from the install folder that are meant (by their file name), ended: how many</summary>
+        int EndUnder(string installDir, string why, Func<string, bool> meant)
         {
-            if (string.IsNullOrEmpty(installDir)) return;
+            if (string.IsNullOrEmpty(installDir)) return 0;
             string under = Path.GetFullPath(installDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            int ended = 0;
             foreach (var p in Process.GetProcesses())
             {
                 try
                 {
                     string f = p.MainModule?.FileName;
-                    if (f != null && f.StartsWith(under, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) { Say("SSBU Arena: cancel: ended " + f + " (pid " + p.Id + ")"); p.Kill(true); }
+                    if (f != null && f.StartsWith(under, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) && meant(Path.GetFileName(f)))
+                    {
+                        Say("SSBU Arena: " + why + ": ended " + f + " (pid " + p.Id + ")");
+                        p.Kill(true); ended++;
+                    }
                 }
                 catch { }
                 finally { p.Dispose(); }
+            }
+            return ended;
+        }
+
+        // ---- shaders whose preparation says nothing any more
+
+        volatile bool shadersGivenUp;      // (SSBU Arena itself had to be ended: Play is offered without them until they are tried again)
+
+        /// <summary>SSBU Arena's hidden game speaks twice a second while it prepares the shaders, also when its percent stands still
+        /// (runtime/nvn_vk_m4.c, prep_only_progress). It is silent only between its work's end and its first picture, 148 s after its start
+        /// on the slowest PC measured (GTX 1050 Ti). One that said nothing for 5 minutes hangs, or was done and did not close: it is ended,
+        /// never waited for. SSBU Arena then tries again or goes on without them, as after any preparation that failed. Without a hidden
+        /// game to end, SSBU Arena itself is.</summary>
+        ShaderWatch WatchShaders(Process tool, Func<bool> stopped)
+        {
+            var w = new ShaderWatch();
+            _ = WatchAsync(tool, w, stopped);
+            return w;
+        }
+
+        sealed class ShaderWatch : IDisposable
+        {
+            readonly CancellationTokenSource over = new CancellationTokenSource();
+            public readonly CancellationToken Over;
+            int quiet;      // (looks in a row without a line, not the clock's time: a PC that slept was not silent)
+            public ShaderWatch() { Over = over.Token; }
+            public int Look() => Interlocked.Increment(ref quiet);
+            public void Heard() => Interlocked.Exchange(ref quiet, 0);
+            public void Dispose() => over.Cancel();
+        }
+
+        async Task WatchAsync(Process tool, ShaderWatch w, Func<bool> stopped)
+        {
+            // (begun again it goes on from where it was; after two silent ones the others, two at most, are not waited for)
+            TimeSpan first = opt.ShadersQuiet ?? TimeSpan.FromMinutes(5), again = opt.ShadersQuietAgain ?? TimeSpan.FromMinutes(3);
+            for (int ended = 0; ;)
+            {
+                TimeSpan limit = ended == 0 ? first : ended == 1 ? again : again / 18;
+                try { await Task.Delay(limit / 20, w.Over); } catch (OperationCanceledException) { return; }
+                var s = State;
+                if (stopped() || s.Kind is not (ArenaStateKind.Installing or ArenaStateKind.Starting) || s.Progress?.Phase != "shaders") { w.Heard(); continue; }
+                if (w.Look() < 20) continue;
+                Say("SSBU Arena: the shaders' preparation said nothing for " + (int)limit.TotalSeconds + " s: ended");
+                int games = ended < 8 ? EndUnder(s.InstallDir ?? seenDir, "shaders", n => !n.StartsWith("SSBU-Arena", StringComparison.OrdinalIgnoreCase)) : 0;
+                ended++;
+                w.Heard();
+                if (games > 0) continue;
+                shadersGivenUp = true;
+                try { tool.Kill(true); } catch (Exception e) { Say("SSBU Arena: shaders: " + e.Message); }
+                return;
             }
         }
 
@@ -522,12 +586,13 @@ namespace OpenSmash.Core.Arena
             {
                 string seen = null;
                 ArenaLine last = null;
+                using var watch = WatchShaders(p, () => cancelled);
                 while (true)
                 {
                     bool exited;
                     try { exited = p.HasExited; } catch { exited = true; }
                     var l = ArenaInstall.ReadStatusFile(statusFile);
-                    if (l != null && l.Raw != seen) { seen = l.Raw; last = l; Feed(l); }
+                    if (l != null && l.Raw != seen) { seen = l.Raw; last = l; watch.Heard(); Feed(l); }
                     if (exited) break;
                     await Task.Delay(1000);
                 }

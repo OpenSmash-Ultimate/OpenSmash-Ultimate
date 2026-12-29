@@ -343,7 +343,12 @@ static class ArenaChecks
     {
         string rec = Environment.GetEnvironmentVariable(FakeVariable);
         if (string.IsNullOrEmpty(rec)) return null;
-        if (args.Contains("--arena-fake-child")) { Thread.Sleep(120000); return 0; }
+        if (args.Contains("--arena-fake-child"))
+        {   // (the hidden game of macOS does not end when it is asked: seen 29/12/2026, only SIGKILL did)
+            using var stays = OperatingSystem.IsWindows() ? null : System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, c => c.Cancel = true);
+            Thread.Sleep(120000);
+            return 0;
+        }
         string here = Path.GetDirectoryName(Environment.ProcessPath);
         string Here(string line) => line.Replace(RecordedInstall, JsonEncodedText.Encode(here).ToString());
         if (args.Contains("--os-status"))
@@ -351,6 +356,7 @@ static class ArenaChecks
             string st = Environment.GetEnvironmentVariable(FakeStatus);
             if (st == "none") { Console.WriteLine("{\"v\":1,\"ev\":\"status\",\"installed\":false,\"ready\":false,\"version\":\"0.2.80\"}"); return 40; }
             string line = File.ReadAllLines(Path.Combine(Path.GetDirectoryName(rec), st == "v2" ? "status_v2.jsonl" : "status.jsonl")).First(x => x.StartsWith("{"));
+            if (Environment.GetEnvironmentVariable(ArenaPlayChecks.ShadersFile) is { Length: > 0 } sf && File.Exists(sf)) line = "{\"shaders_state\":\"" + File.ReadAllText(sf).Trim() + "\"," + line.Substring(1);
             Console.WriteLine(Here(line).Replace("\"ready\":true", "\"ready\":" + (st == "not_ready" ? "false" : "true")).Replace("\"update_pending\":false", "\"update_pending\":" + (st == "behind" ? "true" : "false")));
             return 0;
         }
@@ -377,7 +383,7 @@ static class ArenaChecks
         return end?.Ev == "done" ? 0 : end?.Code ?? 70;
     }
 
-    static bool Gone(int pid)
+    public static bool Gone(int pid)
     {
         try { using var p = Process.GetProcessById(pid); return p.HasExited; } catch (ArgumentException) { return true; }
     }
