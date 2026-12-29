@@ -532,6 +532,7 @@ log names each pad as it connects, with its type and GUID.
 | `pacing = clock` (default) | A steady 60 frames a second. DXVK presents each frame the moment it's ready; a compositing desktop shows it at its next refresh, and full screen without one may tear. To prevent that, start the game with `DXVK_CONFIG="dxgi.tearFree = True" ./run.sh`. |
 | `pacing = vrr` | The same clock, for FreeSync / G-Sync monitors with VRR turned on in the desktop or the driver. Best with `window = fullscreen`. |
 | `pacing = display` | Follows the monitor's refreshes on Windows; on Linux, it's the clock. |
+| `frame_rate`, `motion` | As on Windows: `120` or `240` frames a second in offline fights, with the game's logic at 60. Menus, movies and online matches run at 60. |
 | `latency`, `hide_cursor` | As on Windows: 1–3 frames the GPU may work ahead, and hiding the idle mouse pointer. |
 | `render_scale` | As on Windows: draws the picture this many times bigger than 1920 × 1080 (`0.5`–`4`, or `auto` to match the screen at start). On a software Vulkan driver such as llvmpipe, keep `1`. |
 | `renderer` | As on Windows: `auto` (default) draws with Vulkan, and with Direct3D 11 through DXVK where Vulkan cannot start or stopped the game in its first seconds twice in a row. `vulkan` or `direct3d11` asks for that one. |

@@ -480,7 +480,7 @@ class Pages(MenuTest):
         m = self.menu()
         m.key('ESC')
         renderer = ['Renderer'] if sys.platform != 'darwin' else []   # (#429: in sight, under Picture)
-        rate = ['Frame rate', 'Motion between frames'] if os.name == 'nt' else []   # (120 and 240 fps: Windows only)
+        rate = ['Frame rate', 'Motion between frames'] if sys.platform != 'darwin' else []   # (120 and 240 fps: not on macOS)
         display = ['Window mode', 'Window size', 'Render scale', 'Aspect ratio', 'Viewtype', *renderer, 'Frame pacing', *rate,
                    'Show advanced settings']
         self.assertEqual(m.labels(), display)   # (the everyday rows; the rest are behind the switch)

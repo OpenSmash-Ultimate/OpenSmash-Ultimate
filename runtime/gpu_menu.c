@@ -1209,7 +1209,7 @@ static void build(void)
         snprintf(r->value, sizeof r->value, "%s", ds.pacing == PACING_VRR ? "G-Sync / FreeSync" : ds.pacing == PACING_DISPLAY ? "Match monitor refresh"
                                                                                                                               : "Steady 60");
         note_env(r, "SSBU_PACING");
-#ifdef _WIN32   /* (the others draw 60 whatever is chosen: gpu_display.c display_refresh_mult) */
+#ifndef __APPLE__   /* (macOS draws 60 whatever is chosen: gpu_display.c display_refresh_mult) */
         r = add(R_FRAMERATE, K_CHOICE, W_NOW, "Frame rate",
                 "How many frames a second the game draws during offline fights: 60, 120 or 240. Its logic stays at 60, so it plays at "
                 "its normal speed (240 keeps Steve's NIL timing as at 60). Menus and online matches run at 60. The PC must keep up: a missed frame is a slowdown.");
