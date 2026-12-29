@@ -2777,19 +2777,61 @@ function Update-LauncherExe {
     }
 }
 
+function Test-SourcesOfRelease {
+    <# (0.6.4) Whether the release $Tag is the very version of this folder's sources (tools\release_version.txt): its launcher is
+       then the one a build here would make, and the build takes six minutes. Not a git checkout, and not a test build,
+       whose sources are not the release's. A folder that does not say its version: no. #>
+    param([string]$Tag)
+    if (Test-Path -LiteralPath (Join-Path $Root '.git')) { return $false }
+    if (Test-Path -LiteralPath (Join-Path $Root 'tools\test_build.txt')) { return $false }
+    $file = Join-Path $Root 'tools\release_version.txt'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    $version = '^\s*v?(\d+\.\d+\.\d+)(?![\d.])'
+    $mine = [regex]::Match([IO.File]::ReadAllText($file), $version)
+    $other = [regex]::Match($Tag, $version)
+    return $mine.Success -and $other.Success -and ($mine.Groups[1].Value -eq $other.Groups[1].Value)
+}
+
+function Get-ReleaseLauncher {
+    # OpenSmash.exe from the release at $Base, checked against the SHA-256 published beside it. Throws when it cannot be had.
+    param([string]$Base, [string]$Exe)
+    $sum = Read-PublishedSha256 (Get-Text "$Base/OpenSmash.exe.sha256")
+    if (-not $sum) { throw 'no checksum published' }
+    $tmp = "$Exe.download"
+    try {
+        Invoke-Download "$Base/OpenSmash.exe" $tmp 'the OpenSmash launcher'
+        if (-not (Test-FileSha256 $tmp $sum)) { throw 'its SHA-256 differs from the published one' }
+        Move-Patiently $tmp $Exe 'OpenSmash.exe'
+    } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+    Write-Info 'launcher: OpenSmash.exe downloaded and checked'
+}
+
 function Step-Launcher {
-    # The OpenSmash launcher (OpenSmash.exe): the one window for playing, settings and mods. Built here when the
-    # .NET 8 SDK is on this PC (tools\build_launcher.ps1); otherwise taken from the organisation's latest release,
-    # checked against the SHA-256 published beside it. Without either, OpenSmash.exe keeps its own window.
+    # The OpenSmash launcher (OpenSmash.exe): the one window for playing, settings and mods. When these sources are the
+    # latest release's, its launcher is downloaded and checked against the SHA-256 published beside it. Otherwise, in a git
+    # checkout, or when that did not work, it is built here if the .NET 8 SDK is on this PC (tools\build_launcher.ps1), and
+    # without the SDK the latest release's is taken. Without any of them, OpenSmash.exe keeps its own window.
     $exe = Join-Path $Root 'OpenSmash.exe'
     if (Test-Path -LiteralPath $exe) {
         if (-not (Update-LauncherExe)) { Write-Info 'launcher: OpenSmash.exe is here' }
         return
     }
     if ($DryRun) { Write-Would 'build or download OpenSmash.exe (the launcher)'; return }
-    if (Get-Command dotnet -ErrorAction SilentlyContinue) {
+    $sdk = [bool](Get-Command dotnet -ErrorAction SilentlyContinue)
+    if ($sdk -and -not (Test-Path -LiteralPath (Join-Path $Root '.git'))) {
+        try {
+            $tag = Get-UpdateRef
+            if ($tag -and (Test-SourcesOfRelease $tag)) { Get-ReleaseLauncher "https://github.com/$RepoOwner/$RepoName/releases/download/$([uri]::EscapeDataString($tag))" $exe; return }
+        } catch { Write-Warn "launcher: the release's could not be taken ($($_.Exception.Message)); it is built here instead" }
+    }
+    if ($sdk) {
+        $made = @('OpenSmash.Avalonia\bin', 'OpenSmash.Avalonia\obj', 'OpenSmash.Core\bin', 'OpenSmash.Core\obj' | ForEach-Object { Join-Path $Root $_ } | Where-Object { -not (Test-Path -LiteralPath $_) })
         try { & (Join-Path $Root 'tools\build_launcher.ps1') | Out-Host; if (Test-Path -LiteralPath $exe) { Write-Info 'launcher: OpenSmash.exe built'; return } }
         catch { Write-Warn "launcher: the build stopped ($($_.Exception.Message)); trying the release" }
+        finally {
+            # the build's own folders, 0.3 GB, are of no use to a player (a checkout keeps them for its next build, and so does a folder that had them)
+            if (-not (Test-Path -LiteralPath (Join-Path $Root '.git'))) { foreach ($d in $made) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } } }
+        }
     }
     $base = 'https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest/download'
     try {
@@ -2800,13 +2842,7 @@ function Step-Launcher {
             if (Test-OlderThanSources $tag) { throw "the latest release, $tag, is older than this folder's files, and its launcher would put its own files back. This version's OpenSmash.exe, once it is out: https://github.com/$RepoOwner/$RepoName/releases" }
             $base = "https://github.com/$RepoOwner/$RepoName/releases/download/$([uri]::EscapeDataString($tag))"
         }
-        $sum = ((Get-Text "$base/OpenSmash.exe.sha256") -split '\s+')[0].Trim().ToLower()
-        if ($sum -notmatch '^[0-9a-f]{64}$') { throw 'no checksum published' }
-        $tmp = "$exe.download"
-        Invoke-Download "$base/OpenSmash.exe" $tmp 'the OpenSmash launcher'
-        if (-not (Test-FileSha256 $tmp $sum)) { Remove-Item -LiteralPath $tmp -Force; throw "its SHA-256 differs from the published one" }
-        Move-Patiently $tmp $exe 'OpenSmash.exe'
-        Write-Info 'launcher: OpenSmash.exe downloaded and checked'
+        Get-ReleaseLauncher $base $exe
     } catch {
         Write-Warn "launcher: not available ($($_.Exception.Message)); OpenSmash.exe opens its own window instead (tools\build_launcher.ps1 builds OpenSmash.exe with the .NET 8 SDK)"
     }
