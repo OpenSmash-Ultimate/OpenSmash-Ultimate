@@ -118,6 +118,10 @@ namespace OpenSmash.Launcher
                     Help = "For example 192.168.1.20:39420." },
             new() { Key = "direct", Tab = "Online", Section = "Connection", Label = "Direct connections", GameLabel = "Direct connections",
                     Values = OnOff, Labels = OnOffLabels },
+            // (0.6.4, the official servers: online_rooms_relay.txt, the in-game menu's row of the same name; runtime/net_relay.c)
+            new() { Key = "rooms_relay", Tab = "Online", Section = "Connection", Label = "Always use the relay", GameLabel = "Always use the relay",
+                    Values = OnOff, Labels = OnOffLabels,
+                    Help = "Off: rooms and arenas connect you straight to the other players: less delay, but they can see your internet (IP) address. On: everything goes through our servers. Quickplay and Ranked always do." },
             new() { Key = "name", Tab = "Online", Section = "In game", Label = "Your name", GameLabel = "Your name", Kind = SettingKind.Text },   // (below Online mode and the rows it shows: Offline greys it out)
             // (display.ini net_ping, SSBU_NET_PING: each other player's ping and the input delay in an online rollback fight)
             new() { Key = "net_ping", Tab = "Online", Section = "In game", Label = "Show ping",

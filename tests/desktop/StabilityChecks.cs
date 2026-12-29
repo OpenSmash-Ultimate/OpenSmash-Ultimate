@@ -71,7 +71,7 @@ static class StabilityChecks
             Check(chosen != "windowed" && s.GetSetting("window") == chosen, "a choice that a list no longer has chooses nothing");
 
             // files that another program holds, or that a folder stands in the place of: the launcher opens, every page does, and what is asked goes away
-            string[] files = ["config/display.ini", "config/controllers.ini", "config/launcher.ini", "config/online_server.txt", "config/online_name.txt", "config/online_direct.txt", "config/online_delay.txt", "config/server_region.txt", "config/crash_reports.txt", "config/yuzu_client.json",
+            string[] files = ["config/display.ini", "config/controllers.ini", "config/launcher.ini", "config/online_server.txt", "config/online_name.txt", "config/online_direct.txt", "config/online_rooms_relay.txt", "config/online_delay.txt", "config/server_region.txt", "config/crash_reports.txt", "config/yuzu_client.json",
                 "config/launch_presets.json", "config/news_read.txt", "config/notices_seen.txt", "config/save_disk.txt", "version.txt", "build/launch_mode.txt", "build/menu_sounds.txt", "build/work/launcher_mods.json", "dump/build_folders.txt"];
             void Open()
             {
