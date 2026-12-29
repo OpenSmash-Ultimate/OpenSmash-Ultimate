@@ -210,6 +210,7 @@ void perf_frame_shown(void);
 void perf_session_write(int clean);
 void perf_session_clean_exit(void);
 void h264_ahead_closed(void) {}   /* (gpu_h264.c) */
+int swap_waiting(void) { return 0; }   /* (hle_swap.c) */
 static void show(int n) { while (n-- > 0) { Sleep(1); perf_frame_shown(); } }
 int main(int argc, char **argv) {
     show(5);
