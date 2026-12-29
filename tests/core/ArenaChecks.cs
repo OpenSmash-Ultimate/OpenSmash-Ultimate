@@ -350,7 +350,9 @@ static class ArenaChecks
             return 0;
         }
         string here = Path.GetDirectoryName(Environment.ProcessPath);
-        string Here(string line) => line.Replace(RecordedInstall, JsonEncodedText.Encode(here).ToString());
+        // (the recordings are of Windows: the program's own path is written as this system's, SSBU Arena's on macOS and Linux is <install folder>/SSBU-Arena)
+        string Here(string line) => line.Replace(RecordedInstall + @"\\SSBU-Arena.exe", JsonEncodedText.Encode(Path.Combine(here, FakeName)).ToString())
+                                        .Replace(RecordedInstall, JsonEncodedText.Encode(here).ToString());
         if (args.Contains("--os-status"))
         {
             string st = Environment.GetEnvironmentVariable(FakeStatus);
@@ -562,7 +564,8 @@ static class ArenaChecks
             await a.RefreshAsync(forceRelease: true);
             end = await a.InstallAsync();
             string ran = Ran();
-            check(end.Kind == ArenaStateKind.Ready && end.InstallDir == fake && end.Exe != null, "arena cli: installed (" + end + ")");
+            check(end.Kind == ArenaStateKind.Ready && (end.InstallDir == fake || OperatingSystem.IsMacOS() && end.InstallDir == "/private" + fake)      // (macOS: /var is a link to /private/var)
+                  && File.Exists(end.Exe), "arena cli: installed (" + end + ")");
             check(ran.Contains(Path.Combine("v0.2.80", "src", "tools", "arena_cli", "arena.py")) && ran.Contains(os) && !ran.Contains("--install-dir"), "arena cli: by the archive's own program (" + ran + ")");
             check(ArenaText.Buttons(new ArenaState { Kind = ArenaStateKind.Error }, new ArenaButtonInputs()).All(b => b.Id is not ("arena:logs" or "arena:logfolder")), "arena cli: no page to open, no button for it");
             {
