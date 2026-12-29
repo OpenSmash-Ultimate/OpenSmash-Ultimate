@@ -20,8 +20,25 @@ static class RemapChecks
         public void Dispose() => Disposed = true;
     }
 
+    /// <summary>the first page, before a folder is chosen (29/12: on a Mac it wrote a crash log): a source of pads on every
+    /// system, with a reason when there is none, never an error</summary>
+    public static void NoFolder(string root)
+    {
+        string none = Path.Combine(root, "no project here"); Directory.CreateDirectory(none); if (OpenSmash.Core.Project.IsProject(none)) throw new Exception("not the case to look at");
+        foreach (string at in new[] { none, Path.Combine(root, "gone"), AppContext.BaseDirectory })
+            using (var pads = PadSources.ForProject(at)) Check(pads.Problem != "" || pads.Pads().Count >= 0, "remap: controllers with no OpenSmash folder: " + (pads.Problem == "" ? "read" : "a reason"));
+        var window = new MainWindow([], none, enableBackgroundActions: false); window.Show(); var s = window.Surface;
+        try
+        {   // (the window's own way to them, without the tests' pads)
+            s.FrozenTime = 5; for (int i = 0; i < 3; i++) { s.FrozenTime += 2; s.PollMenuPads(); }
+            Check(true, "remap: the first page reads the controllers without a folder");
+        }
+        finally { s.StopMenuPads(); window.Close(); }
+    }
+
     public static void Run(string root)
     {
+        NoFolder(root);
         Profiles();
         Fit();
         State(Path.Combine(root, "remap"));
