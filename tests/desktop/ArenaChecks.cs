@@ -93,6 +93,13 @@ static class ArenaChecks
         Check(Keys().SequenceEqual(["arena_about", "arena:record_ranked", "arena:record_rooms", "arena:record_local", "arena:window", "arena:window_size", "arena:aspect", "arena:fps",
             "arena:volume", "arena:stage_bg", "arena:shader_load", "arena:complete_save", "arena:keyboard", "arena:deadzone", "arena:outer_zone", "arena:trigger_threshold", "arena:rumble", "arena:gc_switch", "arena:later", "arena:repair_files", "arena:delete_shaders", "arena_logs", "arena_remove"]),
             "SSBU Arena's settings are rows here: " + string.Join(" ", Keys()));
+        // Files is the last section and has one heading, also when SSBU Arena sends a section this launcher does not know
+        string[] Heads(string[] keys) => ((string[])typeof(ClassicSurface).GetMethod("ArenaHeadings", Any)!.Invoke(surface, [keys])!).Where(h => h != "").ToArray();
+        Check(Heads(Keys()).SequenceEqual(["Save replays", "Window", "Game", "Controllers", "Files"]), "each heading once, Files the last: " + string.Join(", ", Heads(Keys())));
+        surface.ArenaRowsRead(Read(newer.Replace("\"groups\":[", "\"groups\":[{\"id\":\"net\",\"title\":\"Online\",\"items\":[{\"id\":\"later_net\",\"label\":\"Something online\",\"type\":\"bool\",\"value\":true}]},")));
+        Check(Heads(Keys()).SequenceEqual(["Save replays", "Window", "Game", "Controllers", "Online", "Files"]) && Keys()[^5..].SequenceEqual(["arena:later_net", "arena:repair_files", "arena:delete_shaders", "arena_logs", "arena_remove"]),
+            "a new section comes before Files: " + string.Join(", ", Heads(Keys())) + " / " + string.Join(" ", Keys()[^5..]));
+        surface.ArenaRowsRead(Read(newer));
         var sent = new List<string>(); void Sent(string id, object value) => sent.Add(id + "=" + value); surface.ArenaRowChanged += Sent;
         surface.ArenaRowsRead(Read(Regex.Replace(newer, "\\{\"id\":\"later\".*?\\},", "")));   // (the pictures: only what SSBU Arena has today)
         int tab = Array.FindIndex(tabs(), t => t.Name == "SSBU Arena");
