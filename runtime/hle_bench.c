@@ -149,7 +149,7 @@ static const struct { double at, hold; int button, dir; } CSS[] = {
     {0, 0.55, -1, S_UP}, {1, 0.15, B_A, 0}, {2.5, 0.15, B_A, 0}, {4, 0.15, B_PLUS, 0}, {5.5, 0.15, B_PLUS, 0},
     {8, 0.15, B_A, 0}, {10, 0.15, B_A, 0}, {12, 0.15, B_A, 0},
 };
-#define CSS_FIRST 32.0
+#define CSS_FIRST 40.0
 #define CSS_EVERY 13.0
 /* In the match, over and over: (button, stick, hold) each 0.7 s. */
 static const struct { int button, dir; double hold; } MOVES[] = {

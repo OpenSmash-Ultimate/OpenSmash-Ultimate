@@ -87,8 +87,8 @@ static u8 *read_file(const char *path, u64 *size) {
 static char work[600];
 static int on;
 static LONG state;   /* 0 waiting, 1 being made, 2 made, 3 in, -1 failed */
-static u8 *new_table, *new_search;
-static u64 table_size, search_size;
+static u8 *new_table, *new_search, *nro;   /* (nro: the mod's own code) */
+static u64 table_size, search_size, nro_size;
 
 static DWORD WINAPI make(void *mod) {
     u64 keeper = r64(KEEPER), pair = r64(keeper + 0x78), table = r64(pair), s = r64(pair + 8), head;
@@ -121,6 +121,8 @@ static DWORD WINAPI make(void *mod) {
     ok = ok && (new_table = read_file(path, &table_size)) != NULL;
     snprintf(path, sizeof path, "%s/new_search.bin", work);
     ok = ok && (new_search = read_file(path, &search_size)) != NULL;
+    snprintf(path, sizeof path, "%s/plugin.nro", (const char *)mod);
+    if (!getenv("SSBU_ADD_FILES_ONLY")) nro = read_file(path, &nro_size);
     fprintf(stderr, "[add] %s in %llu ms\n", ok ? "the new table is made" : "the new table could not be made", GetTickCount64() - t0);
     InterlockedExchange(&state, ok ? 2 : -1);
     return 0;
@@ -220,6 +222,47 @@ static int ready(void) {
     return t && r64(t + 0x40) && s && r64(s + 8) && r64(keeper + 0x40) && r64(keeper + 8) && r64(keeper + 0x10);
 }
 
+/* The mod's own code (plugin.nro): loaded as ARCropolis loads the mods' when the game starts - the game's module loader, then
+ * its main - and then told that the mods are mounted, which the others were told long ago (arcrop_register_event_callback:
+ * a character's row, its sounds, are added there). */
+static struct { u32 event; u64 fn; } told[32];
+static int told_n, telling;
+static u64 register_event;
+static void on_register_event(Cpu *c) {
+    if (telling && told_n < 32) { told[told_n].event = (u32)c->x[0]; told[told_n++].fn = c->x[1]; }
+    rt_call(c, register_event);
+}
+static void run_code(Cpu *c) {
+    ULONGLONG t0 = GetTickCount64();
+    u64 image = call(c, GUEST_ALLOC, 0x1000, (nro_size + 0xFFF) & ~0xFFFull), module = room(c, 0x100), out = module + 0x80, bss = 0;
+    memcpy(G2W(image, nro_size), nro, nro_size);
+    memset(G2W(module, 0x100), 0, 0x100);
+    Cpu was = *c;
+    rt_callsym(c, "_ZN2nn2ro13GetBufferSizeEPmPKv", 2, out, image);
+    u64 size = r64(out);
+    *c = was;
+    if (size) bss = call(c, GUEST_ALLOC, 0x1000, size);
+    if (size) memset(G2W(bss, size), 0, size);
+    u32 r = (u32)rt_callsym(c, "_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi", 5, module, image, bss, size, 1ull);
+    *c = was;
+    w64(out, 0);
+    if (!r) r = (u32)rt_callsym(c, "_ZN2nn2ro18LookupModuleSymbolEPmPKNS0_6ModuleEPKc", 3, out, module, rt_guest_copy("main", 5));
+    *c = was;
+    u64 start = r64(out);
+    if (r || !start) { fprintf(stderr, "[add] the mod's code could not be loaded (%#x)\n", r); return; }
+    if (!register_event) {
+        u64 at = rt_symbol("arcrop_register_event_callback");
+        if (at) register_event = rt_hook_function(at, rt_native(on_register_event, "arcrop_register_event_callback"));
+    }
+    telling = 1;
+    call(c, start, 0, 0);
+    telling = 0;
+    ULONGLONG t1 = GetTickCount64();
+    for (int i = 0; i < told_n; i++) call(c, told[i].fn, told[i].event, 0);
+    fprintf(stderr, "[add] the mod's code runs: loaded and started in %llu ms, %d calls to say the mods are mounted in %llu ms\n", t1 - t0, told_n, GetTickCount64() - t1);
+    told_n = 0;
+}
+
 /* SSBU_ADD_LOOK=1: how the added files are, every 5 s. */
 static void look(void) {
     static ULONGLONG next;
@@ -272,6 +315,7 @@ static void frame_end(Cpu *c, const u64 args[8], void *mod) {
         static int have;
         if (!have && !(have = open_add_data(path))) { state = -1; return; }
         put_in(c);
+        if (nro) run_code(c);
     } else if (state == 3 && getenv("SSBU_ADD_LOOK")) look();
 }
 
