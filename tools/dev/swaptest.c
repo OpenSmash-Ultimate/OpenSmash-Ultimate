@@ -21,6 +21,7 @@ int mods_folders_changed(char *names, size_t n) { (void)names; (void)n; return 0
 int ldn_role(void) { return 0; }
 static int case_is(const char *s) { return !strcmp(which, s); }
 int open_add_now(void) { return 0; }
+int select_again(void) { return 0; }
 int open_add_can(void) { return !swap_waiting() && (case_is("into") || case_is("other") || case_is("gone")); }
 int open_add_try(const char *names, void (*progress)(float part, const char *detail)) {
     SAY("asked for %.*s", (int)strcspn(names, "\n"), names);

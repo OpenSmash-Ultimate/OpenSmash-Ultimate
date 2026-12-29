@@ -26,8 +26,8 @@ typedef struct Press { u32 key; u16 wait, hold; } Press;   /* (wait, then hold: 
 /* The main menu to Local Wireless, in its side list: the game's own menu, and the ones menu mods make (Peek's, HDR's: the
  * list opens past the right edge, on its first entry). The one a menu mod is on for first, then the other, in turns. */
 static const Press OWN_MENU[] = {{DOWN, 2000, 130}, {DOWN, 250, 130}, {DOWN, 250, 130}, {RIGHT, 250, 130}, {RIGHT, 250, 130}, {RIGHT, 250, 130}, {RIGHT, 250, 130},
-                                 {UP, 800, 130}, {UP, 250, 130}, {A, 400, 130}, {0, 0, 0}};
-static const Press MOD_MENU[] = {{RIGHT, 2000, 130}, {RIGHT, 250, 130}, {RIGHT, 250, 130}, {RIGHT, 250, 130}, {RIGHT, 250, 130}, {DOWN, 800, 130}, {A, 400, 130}, {0, 0, 0}};
+                                 {UP, 800, 130}, {UP, 250, 130}, {A, 400, 130}, {A, 1800, 130}, {0, 0, 0}};   /* (the second A: only if the first was lost) */
+static const Press MOD_MENU[] = {{RIGHT, 2000, 130}, {RIGHT, 250, 130}, {RIGHT, 250, 130}, {RIGHT, 250, 130}, {RIGHT, 250, 130}, {DOWN, 800, 130}, {A, 400, 130}, {A, 1800, 130}, {0, 0, 0}};
 static const Press TO_TOP[] = {{B, 200, 130}, {B, 1200, 130}, {B, 1200, 130}, {0, 0, 0}};
 static const Press TITLE[] = {{A, 250, 130}, {0, 0, 0}};
 /* (the hand to the arrow in the corner: a plugin may give B another meaning) */

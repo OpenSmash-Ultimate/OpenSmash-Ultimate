@@ -354,7 +354,7 @@ static int into_this_one(void) {
     mod_share_again();
     menu_progress(NULL, NULL, 0, 0);
     game_scene(scene);
-    menu_say(strcmp(scene, "CharaSelectScene") ? "Installed!" : "Installed! A new fighter is there the next time this screen opens.", 6000);
+    menu_say(strcmp(scene, "CharaSelectScene") || select_again() ? "Installed!" : "Installed! A new fighter is there the next time this screen opens.", 6000);
     SAY("%d new mod%s in this game", n, n == 1 ? "" : "s");
     return 1;
 }

@@ -19,6 +19,7 @@ int swap_may_go(void);                     /* the player is where mods can go on
 int open_add_can(void);
 int open_add_now(void);                    /* they go in this very moment: the buttons rest */
 int open_add_try(const char *names, void (*progress)(float part, const char *detail));
+int select_again(void);                    /* (hle_select_again.c; not the game's thread) the fighter select screen, if it is up, opens anew: 1, it did */
 const char *mods_root(void);               /* (hle_mod_switch.c) the port's folder */
 int mods_run_script(const char *script, const char *args, unsigned wait_ms, void (*tick)(unsigned ms));
 int mods_apply_now(void);

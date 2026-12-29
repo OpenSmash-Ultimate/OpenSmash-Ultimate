@@ -155,6 +155,7 @@ static const Press CSS[] = {
 #define MENU_FIRST 0.6
 #define MENU_EVERY 1.3
 void game_scene(char name[32]);
+extern volatile int select_agains;   /* (hle_select_again.c) */
 /* In the match, over and over: (button, stick, hold) each 0.7 s. */
 static const struct { int button, dir; double hold; } MOVES[] = {
     {B_A, 0, 0.1}, {B_A, 0, 0.1}, {B_A, S_RIGHT, 0.1}, {B_B, 0, 0.1}, {B_B, S_LEFT, 0.1}, {B_B, S_DOWN, 0.1},
@@ -177,7 +178,9 @@ void bench_picture(u64 chara, u64 kind) {   /* (asked for three times in a row; 
 }
 static int find_tile(double into, u64 *buttons, i32 *lx, i32 *ly) {
     static int asked;
-    static double found;
+    static double found, before;
+    if (into < before) { found = 0; over = 0; }   /* (the screen opened anew) */
+    before = into;
     if (!asked++ && getenv("SSBU_BENCH_TILE")) tile = strtoull(getenv("SSBU_BENCH_TILE"), NULL, 16);
     if (!tile) return 0;
     static double still, nudge;
@@ -228,7 +231,8 @@ u64 bench_buttons(i32 *lx, i32 *ly) {
         char now[32];
         looked = t;
         game_scene(now);
-        if (strcmp(now, scene)) { snprintf(scene, sizeof scene, "%s", now); since = t; LOG("screen \"%s\"", scene); }
+        static int opened;
+        if (strcmp(now, scene) || opened != select_agains) { opened = select_agains; snprintf(scene, sizeof scene, "%s", now); since = t; LOG("screen \"%s\"", scene); }
     }
     if (t < from && !strcmp(scene, "MainMenuScene")) { since = t; return 0; }
     double into = t - since;
