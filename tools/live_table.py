@@ -46,7 +46,13 @@ class MemoryArc(arc_mod.Arc):
 NO_DIR = 0xFFFFFF
 ALONE = 0xC00000    # a file info's flags for a file read by itself, not with its directory's folder
 COPIED = 0x1400000  # ... for a directory's entry of a file that is another's
-TEXTURE = 0x1000
+WHOLE_PAGES = 0x1000   # ... for a file the graphics chip reads where it is: it must start at a 4 KB page, or its pictures fail
+WHOLE_PAGE_KINDS = (".nutexb", ".eff", ".bntx", ".arc")   # (as the game's own table has them)
+
+
+def own_flags(path):
+    """The flags of a file a mod adds."""
+    return ALONE | (WHOLE_PAGES if path.endswith(WHOLE_PAGE_KINDS) else 0)
 
 
 class LiveTable(mods.Table):
@@ -72,7 +78,7 @@ class LiveTable(mods.Table):
             h = mods.path_hash(path)
             if h in files:
                 continue
-            fflags = ALONE | (TEXTURE if path.endswith(".nutexb") else 0)
+            fflags = own_flags(path)
             stored = mods.game_compress(raw)
             data = self.append("datas", "<4I", 0, len(stored), len(raw), 3)
             to_data = self.append("info_to_datas", "<3I", folder, data, mods.OWN_FILE)

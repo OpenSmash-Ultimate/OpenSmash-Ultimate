@@ -27,6 +27,7 @@
 
 u64 open_add_next(void);
 void fs_mod_added(const char *folder);
+void game_scene(char name[32]);        /* (gpu_news.c) */
 int open_add_data(const char *path);   /* (hle_fs.c: the new files' data, past data.arc's end) */
 
 static u64 r64(u64 a) { return *P(u64, a); }
@@ -439,7 +440,9 @@ static void frame_end(Cpu *c, const u64 args[8], void *mod) {
         state = 1;
         CloseHandle(CreateThread(NULL, 0, make, mod, 0, NULL));
     } else if (state == 2) {
-        char path[700];
+        char scene[32], path[700];
+        game_scene(scene);   /* (while the game starts it reads its own tables on another thread: added to after that) */
+        if (!*scene || !strncmp(scene, "System", 6)) return;
         snprintf(path, sizeof path, "%s/new_data.bin", work);
         static int have;
         if (!have && !(have = open_add_data(path))) { state = -1; return; }
