@@ -66,6 +66,7 @@ unsigned rt_romfs_blocks_open;   /* (debug_perf_session.c's) */
 void skyline_load_plugins(Cpu *c) { (void)c; }
 static int texture_snapshots;
 void mod_refresh_file_opened(const char *path) { (void)path; texture_snapshots++; }
+int live_game(void) { return 0; }   /* (host.c: the mods' code is built in) */
 void native_mods_load(void) {}   /* (hle_native_mods.c: no mods here) */
 void select_screen_install(void) {}   /* (hle_select_screen.c: no game here) */
 void replay_video_install(void) {}   /* (hle_offline.c: no game here) */

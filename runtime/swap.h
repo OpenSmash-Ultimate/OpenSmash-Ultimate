@@ -12,5 +12,16 @@ void swap_failed(const char *why);
 int swap_begin(const char *back);
 void swap_name(const char *what, float from);   /* what the next swap_begin's progress is called, and how much of it is done by then (0..1) */
 int swap_can(void);                        /* whether swap_begin would */
+int swap_may_go(void);                     /* the player is where mods can go on: in no match, on a screen nothing is lost from */
+/* Mods put in the game that is open, without a second one (hle_open_add.c; hle_swap.c asks it first). names: their folders, a line
+ * each. 1: they are in; 0: they need a game started with them, and nothing was changed that matters to it. */
+int open_add_can(void);
+int open_add_now(void);                    /* they go in this very moment: the buttons rest */
+int open_add_try(const char *names, void (*progress)(float part, const char *detail));
+const char *mods_root(void);               /* (hle_mod_switch.c) the port's folder */
+int mods_run_script(const char *script, const char *args, unsigned wait_ms, void (*tick)(unsigned ms));
+int mods_apply_now(void);
+int mods_new(char *names, size_t size);
+void mods_are_in(int n);
 int swap_on(void);                         /* one gets ready behind this game */
 void swap_watch_start(const char *root);   /* (hle_mod_switch.c) mods put in the folder while the game runs are offered */

@@ -1,7 +1,8 @@
 /* runtime/hle_swap.c with a made-up game around it: the played one starts the next (itself, once more), which gets ready
  * and takes its place. tests/test_swap.py runs it; the order of things is in what both print to the one log (stderr).
  *   swaptest.exe <case>: ok, saved (the save is written in the last seconds), fight (a match goes on meanwhile), dies
- *   (it ends on its way), late (as it takes over), fails (it does not get there), closed (the played game ends first), memory (not enough of it) */
+ *   (it ends on its way), late (as it takes over), fails (it does not get there), closed (the played game ends first), memory (not enough of it);
+ *   into (the mods go into the played game itself, with no memory for two), other (they need a game started with them), gone (not only new mods) */
 #include "../../runtime/hle_swap.c"
 #pragma comment(lib, "user32.lib")
 
@@ -18,6 +19,19 @@ int display_mode_now(void) { return 2; }
 long fs_save_commits(void) { return saves; }
 int mods_folders_changed(char *names, size_t n) { (void)names; (void)n; return 0; }
 int ldn_role(void) { return 0; }
+static int case_is(const char *s) { return !strcmp(which, s); }
+int open_add_now(void) { return 0; }
+int open_add_can(void) { return !swap_waiting() && (case_is("into") || case_is("other") || case_is("gone")); }
+int open_add_try(const char *names, void (*progress)(float part, const char *detail)) {
+    SAY("asked for %.*s", (int)strcspn(names, "\n"), names);
+    progress(0.4f, "in the open game");
+    return case_is("into");
+}
+int mods_apply_now(void) { SAY("applied"); return 1; }
+int mods_new(char *names, size_t n) { snprintf(names, n, "A mod\n"); return case_is("gone") ? -1 : 1; }
+void mods_are_in(int n) { SAY("%d in", n); }
+void net_mods_changed(void) { SAY("the lobby is told"); }
+void mod_share_again(void) { SAY("the room is told"); }
 void menu_walk_clock(void) {}
 void watchdog_pause(int on) { (void)on; }
 void menu_say(const char *text, unsigned ms) { (void)ms; SAY("says %s", text); }
@@ -63,7 +77,7 @@ int main(int argc, char **argv) {
     }
     int room = !strcmp(which, "dies");
     fight = !strcmp(which, "fight");
-    if (!strcmp(which, "memory")) _putenv("SSBU_SWAP_NEED_MB=100000000");
+    if (!strcmp(which, "memory") || !strcmp(which, "into")) _putenv("SSBU_SWAP_NEED_MB=100000000");
     int made = swap_begin(room ? "host" : "menu");
     SAY("begun %d on %d", made, swap_on());
     if (!made) return 6;

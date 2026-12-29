@@ -198,6 +198,8 @@ static void read_mods(void) {
     InterlockedExchange(&nmods, n);
     SAY("%d mod%s to compare with the room's players", n, n == 1 ? "" : "s");
 }
+static volatile LONG list_again;
+void mod_share_again(void) { InterlockedExchange(&list_again, 1); }   /* (hle_swap.c: a mod went into this game) */
 static Mod *mine(u32 hash) {
     for (LONG i = 0; i < nmods; i++) if (mods[i].hash == hash) return &mods[i];
     return NULL;
@@ -579,7 +581,7 @@ static void get_done(void) {
     int role = ldn_role();
     swap_name(folder, ADD_PCT / 100.0f);
     if (!(stay && *stay == '1') && swap_begin(role == 1 ? "host" : "join")) {   /* (hle_swap.c: the game with it gets ready behind this one) */
-        snprintf(t, sizeof t, "%s is here. Getting it ready: about half a minute, then you are back in the room by yourself", folder);
+        snprintf(t, sizeof t, "%s is here. Getting it ready", folder);
         SAY("%s", t);
         return;
     }
@@ -825,6 +827,7 @@ static DWORD WINAPI share_thread(void *unused) {
     u64 logged = 0;
     for (;;) {
         int busy = 0, fight = game_fight_on();
+        if (InterlockedExchange(&list_again, 0)) { read_mods(); told = 0; }
         u32 room[16];
         if (log && *log == '1' && now() - logged > 5000) {
             logged = now();

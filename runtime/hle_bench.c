@@ -220,6 +220,8 @@ u64 bench_buttons(i32 *lx, i32 *ly) {
         return buttons;
     }
     if (setup_at >= 0) return 0;   /* (loading) */
+    static double from = -1;   /* SSBU_BENCH_FROM=<seconds>: it waits at the main menu until then */
+    if (from < 0) from = getenv("SSBU_BENCH_FROM") ? atof(getenv("SSBU_BENCH_FROM")) : 0;
     static char scene[32];
     static double since, looked = -1;
     if (t - looked >= 0.05) {
@@ -228,6 +230,7 @@ u64 bench_buttons(i32 *lx, i32 *ly) {
         game_scene(now);
         if (strcmp(now, scene)) { snprintf(scene, sizeof scene, "%s", now); since = t; LOG("screen \"%s\"", scene); }
     }
+    if (t < from && !strcmp(scene, "MainMenuScene")) { since = t; return 0; }
     double into = t - since;
     if (!strcmp(scene, "CharaSelectScene")) {
         if (find_tile(into, &buttons, lx, ly)) return buttons;

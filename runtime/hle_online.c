@@ -297,8 +297,10 @@ static void nex_datagram_out(void *ctx, u32 ip, u16 port, u32 src_ip, u16 sport,
 }
 static const char *nex_part_of(void *ctx, u32 ip) {   /* (who may meet: game build, lobby code, simulation version, mods) */
     static char part[64];
+    static long of;
+    long now = net_mods_change();
     (void)ctx; (void)ip;
-    if (!part[0]) net_part_key(part, sizeof part);
+    if (!part[0] || now != of) { of = now; net_part_key(part, sizeof part); }
     return part;
 }
 /* The players' fighter records (their GSP, DataStore 82 / 84) in nex_powers.bin beside the save folder, as

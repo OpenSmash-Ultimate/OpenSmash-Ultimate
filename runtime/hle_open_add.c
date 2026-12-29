@@ -1,14 +1,18 @@
-/* A mod's files added to a game that is already open: the resource loader's file table and search section, as they are in
- * memory (ARCropolis' own additions in them), are written out, tools/live_table.py adds the mod's files and directories at
- * their ends (no entry the game has moves), and the game gets the longer ones at a frame's end.
- * ARCropolis, Smashline and the CSK collection are left as they are: to them the new files are files the game has.
+/* Mods put in the game that is open: the resource loader's file table and search section, as they are in memory (ARCropolis' own
+ * additions in them), are written out, tools/live_table.py adds the mods' files and directories at their ends (no entry the
+ * game has moves), and the game gets the longer ones at a frame's end, in no match. Then the mods' code starts as ARCropolis
+ * starts it, and the select screen's tables are read again. ARCropolis, Smashline and the CSK collection are left as they are:
+ * to them the new files are files the game has; the ones the game had already are given to ARCropolis as a plugin gives it
+ * files, by its own callbacks.
  *
- * How the game keeps them (main 13.0.5, f_71037505f8 from 0x3752238 on; smash-arc's names in brackets):
+ * What can't be added so - the menus, texts, parameters and plugins read once, as the game starts - live_table.py says, before
+ * anything is changed: then a second game takes the mods in (hle_swap.c, which asks here first). SSBU_OPEN_ADD=0: always that.
+ *
+ * How the game keeps its files (main 13.0.5, f_71037505f8 from 0x3752238 on; smash-arc's names in brackets):
  *   main+0x5332f20  the tables' keeper [FilesystemInfo]: +0 its mutex; +8, +0x18 a state per path and how many; +0x10, +0x1c per
  *                   info index; +0x40, +0x48 per folder; +0x78 -> {the table, the search section's own two};
  *   the table [LoadedArc]: +0x40 the file table's header, then a pointer to each of its parts, all set from the header's counts.
- * *
- * SSBU_ADD_MOD=<folder>: that mod, SSBU_ADD_AT seconds after the start (test aid, while this is being made). */
+ * (Not an HLE of anything: named hle_ so every build's runtime file pattern takes it.) */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,8 +20,14 @@
 
 #include "host.h"
 #include "frame_hooks.h"
+#include "swap.h"
+#include "mod_switch.h"
 
-#ifdef _WIN32
+#ifndef _WIN32
+int open_add_can(void) { return 0; }
+int open_add_now(void) { return 0; }
+int open_add_try(const char *names, void (*progress)(float part, const char *detail)) { (void)names; (void)progress; return 0; }
+#else
 #define MAIN 0x7100000000ull
 #define KEEPER (MAIN + 0x5332f20)
 #define SERVICE (MAIN + 0x5332f28)
@@ -25,9 +35,14 @@
 #define GUEST_LOCK (MAIN + 0x39c1a40)
 #define GUEST_UNLOCK (MAIN + 0x39c1a50)
 
+#define SAY(...) do { fprintf(stderr, "[add] " __VA_ARGS__); fputc('\n', stderr); fflush(stderr); } while (0)
+
 u64 open_add_next(void);
+u64 rt_guest_room(u64 size);           /* (host.c) */
 void fs_mod_added(const char *folder);
-void game_scene(char name[32]);        /* (gpu_news.c) */
+const char *fs_mod_listed(int i, int *since);   /* (the i-th mods folder the game reads, NULL past the last; since: added while it is open) */
+const char *fs_run_folder(void);       /* a folder of this game's own, gone after it */
+int live_game(void);
 int open_add_data(const char *path);   /* (hle_fs.c: the new files' data, past data.arc's end) */
 
 static u64 r64(u64 a) { return *P(u64, a); }
@@ -86,49 +101,14 @@ static u8 *read_file(const char *path, u64 *size) {
     return b;
 }
 
-static char work[600];
-static int on;
-static LONG state;   /* 0 waiting, 1 being made, 2 made, 3 in, -1 failed */
-static u8 *new_table, *new_search, *nro;   /* (nro: the mod's own code) */
-static u64 table_size, search_size, nro_size;
-
-static DWORD WINAPI make(void *mod) {
-    u64 keeper = r64(KEEPER), pair = r64(keeper + 0x78), table = r64(pair), s = r64(pair + 8), head;
-    Part p[24];
-    char path[700], line[2400];
-    ULONGLONG t0 = GetTickCount64();
-    int n = table_parts(table, p);
-    snprintf(path, sizeof path, "%s/table.bin", work);
-    int ok = write_parts(path, p, n);
-    head = r64(s + 8) - 8;   /* (the size, then the counts: folders, indices, paths) */
-    Part q[] = {{head, 0x14}, {r64(s + 0x10), 8ull * r32(head + 8)}, {r64(s + 0x18), 32ull * r32(head + 8)}, {r64(s + 0x20), 8ull * r32(head + 16)},
-                {r64(s + 0x28), 4ull * r32(head + 12)}, {r64(s + 0x30), 32ull * r32(head + 16)}};
-    snprintf(path, sizeof path, "%s/search.bin", work);
-    ok &= write_parts(path, q, 6);
-    if (ok) {
-        const char *py = getenv("SSBU_ADD_PYTHON"), *tool = getenv("SSBU_ADD_TOOL");
-        snprintf(line, sizeof line, "\"%s\" \"%s\" \"%s\" \"%s\" %llu %llu", py, tool, work, (const char *)mod,
-                 (unsigned long long)open_add_next(), (unsigned long long)r64(table + 0x10));
-        STARTUPINFOA si = {.cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdError = GetStdHandle(STD_ERROR_HANDLE), .hStdOutput = GetStdHandle(STD_ERROR_HANDLE)};
-        PROCESS_INFORMATION pi;
-        DWORD code = 1;
-        if (CreateProcessA(NULL, line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
-            WaitForSingleObject(pi.hProcess, INFINITE);
-            GetExitCodeProcess(pi.hProcess, &code);
-            CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
-        }
-        ok = !code;
-    }
-    snprintf(path, sizeof path, "%s/new_table.bin", work);
-    ok = ok && (new_table = read_file(path, &table_size)) != NULL;
-    snprintf(path, sizeof path, "%s/new_search.bin", work);
-    ok = ok && (new_search = read_file(path, &search_size)) != NULL;
-    snprintf(path, sizeof path, "%s/plugin.nro", (const char *)mod);
-    if (!getenv("SSBU_ADD_FILES_ONLY")) nro = read_file(path, &nro_size);
-    fprintf(stderr, "[add] %s in %llu ms\n", ok ? "the new table is made" : "the new table could not be made", GetTickCount64() - t0);
-    InterlockedExchange(&state, ok ? 2 : -1);
-    return 0;
-}
+enum { NRO_MAX = 32 };
+static char work[700];
+static volatile LONG state;   /* 0 none, 1 made, 2 being put in, 3 in, -1 failed */
+static u8 *new_table, *new_search;
+static u64 table_size, search_size;
+static struct { char name[200]; u8 *code; u64 size; } adds[NRO_MAX];   /* (code: the mod's plugin.nro, or NULL) */
+static int adds_n;
+static volatile LONG more_wait;   /* (the player is in a match, or between two screens) */
 
 static u64 call(Cpu *c, u64 fn, u64 a, u64 b) {
     Cpu was = *c;
@@ -139,9 +119,7 @@ static u64 call(Cpu *c, u64 fn, u64 a, u64 b) {
     return r;
 }
 static u64 room(Cpu *c, u64 bytes) {
-    u64 a = call(c, GUEST_ALLOC, 0x10, bytes);
-    if (!a) rt_fatal("no room for a mod's files (%llu bytes)", (unsigned long long)bytes);
-    return a;
+    return call(c, GUEST_ALLOC, 0x10, bytes);
 }
 
 /* The states are written by the loader's threads at any time, some past the lock: they never move once the game loads. So
@@ -152,6 +130,7 @@ static u32 most_paths, most_infos, most_folders;
 static u32 more_room(Cpu *c, u64 field, u64 count_field, u32 more, u32 each) {
     u32 had = r32(count_field), all = had + more;
     u64 a = room(c, (u64)all * each);
+    if (!a) return had;
     u8 *to = G2W(a, (u64)all * each);
     memset(to + (u64)had * each, 0, (u64)more * each);
     memcpy(to, G2H(r64(field)), (u64)had * each);
@@ -160,62 +139,71 @@ static u32 more_room(Cpu *c, u64 field, u64 count_field, u32 more, u32 each) {
 }
 void open_add_table_read(Cpu *c) {
     u64 keeper = r64(KEEPER);
-    if (!on || most_paths || !keeper) return;
+    const char *off = getenv("SSBU_OPEN_ADD");
+    if (most_paths || !keeper || !live_game() || (off && *off == '0')) return;
     most_paths = more_room(c, keeper + 8, keeper + 0x18, ROOM_PATHS, 8);
     most_infos = more_room(c, keeper + 0x10, keeper + 0x1C, ROOM_INFOS, 0x18);
     most_folders = more_room(c, keeper + 0x40, keeper + 0x48, ROOM_FOLDERS, 0x48);
 }
 
-static void put_in(Cpu *c) {
+/* The longer tables put in: 1, or 0 with nothing changed. */
+static int put_in(Cpu *c) {
     u64 keeper = r64(KEEPER), pair = r64(keeper + 0x78), t = r64(pair), s = r64(pair + 8);
-    call(c, GUEST_LOCK, r64(keeper), 0);
     ULONGLONG t0 = GetTickCount64();
-    u64 blob = room(c, table_size);
-    memcpy(G2W(blob, table_size), new_table, table_size);
+    const u8 *n = new_table;
+#define N32(at) (*(const u32 *)(n + (at)))
     /* each part's place, by the new counts */
-    u64 h = blob, at = h + 0x58;
-    u32 was_paths = r32(r64(t + 0x40) + 4), was_dirs = r32(r64(t + 0x40) + 0xC), was_extra = r32(r64(t + 0x40) + 0x40);
-    u64 f[19];
-    f[0] = h; f[1] = at; at += 12ull * *P(u8, h + 0x38);
+    u64 at = 0x58, f[19];
+    u32 more = N32(0x28);
+    f[0] = 0; f[1] = at; at += 12ull * n[0x38];
     f[2] = at; u64 quick = at; at += 16;
-    f[3] = at; at += 12ull * r32(quick);
-    f[4] = at; at += 8ull * r32(quick + 4);
-    f[5] = at; at += 12ull * r32(quick + 4);
-    f[6] = at; at += 4ull * r32(quick + 8);
-    f[7] = at; at += 16ull * r32(quick + 12);
-    f[8] = at; at += 8 + 8ull * r32(at + 4);
-    u32 more = r32(h + 0x28);
-    const u64 sizes[] = {8ull * r32(h + 4), 32ull * r32(h + 4), 8ull * r32(h + 8), 8ull * r32(h + 0xC), 0x34ull * r32(h + 0xC),
-        0x1Cull * (r32(h + 0x10) + r32(h + 0x24) + r32(h + 0x40)), 8ull * r32(h + 0x14), 16ull * (r32(h + 0x18) + more + r32(h + 0x4C)),
-        12ull * (r32(h + 0x1C) + more + r32(h + 0x50)), 16ull * (r32(h + 0x20) + more + r32(h + 0x54))};
+    f[3] = at; at += 12ull * N32(quick);
+    f[4] = at; at += 8ull * N32(quick + 4);
+    f[5] = at; at += 12ull * N32(quick + 4);
+    f[6] = at; at += 4ull * N32(quick + 8);
+    f[7] = at; at += 16ull * N32(quick + 12);
+    f[8] = at; at += at + 8 <= table_size ? 8 + 8ull * N32(at + 4) : 8;
+    const u64 sizes[] = {8ull * N32(4), 32ull * N32(4), 8ull * N32(8), 8ull * N32(0xC), 0x34ull * N32(0xC),
+        0x1Cull * (N32(0x10) + N32(0x24) + N32(0x40)), 8ull * N32(0x14), 16ull * (N32(0x18) + more + N32(0x4C)),
+        12ull * (N32(0x1C) + more + N32(0x50)), 16ull * (N32(0x20) + more + N32(0x54))};
     for (int i = 0; i < 10; i++) { f[9 + i] = at; at += sizes[i]; }
-    if (at != blob + table_size) rt_fatal("the new file table is %llu bytes, its counts say %llu", (unsigned long long)table_size, (unsigned long long)(at - blob));
-    /* (the new tables hold all the old ones do, each entry where it was: a thread that reads one old and one new is right) */
-    for (int i = 1; i < 19; i++) if (i != 8 && i != 9) w64(t + PART_FIELD[i], f[i]);
-    w64(t + PART_FIELD[8], f[8]);
-    w64(t + PART_FIELD[9], f[9]);
-    w64(t + PART_FIELD[0], f[0]);
-    /* (the extra section, +0xE0 on, stays where it is: it names entries by number) */
-    if (r64(t + 0xF0)) w64(t + 0xF0, f[14] + 0x1Cull * (r32(h + 0x10) + r32(h + 0x24)));
-    /* the search section */
-    u64 sb = room(c, search_size);
+    u32 new_paths = N32(4), new_infos = N32(8), new_dirs = N32(0xC), new_extra = N32(0x40), extras_at = N32(0x10) + N32(0x24);
+#undef N32
+    if (at != table_size) { SAY("the new file table is %llu bytes, its counts say %llu", (unsigned long long)table_size, (unsigned long long)at); return 0; }
+    u32 nf = *(u32 *)(new_search + 8), ni = *(u32 *)(new_search + 12), np = *(u32 *)(new_search + 16);
+    if (search_size < 0x14 + 40ull * nf + 40ull * np + 4ull * ni) { SAY("the new search section is too short"); return 0; }
+    call(c, GUEST_LOCK, r64(keeper), 0);
+    u64 old = r64(t + 0x40);
+    u32 was_paths = r32(old + 4), was_dirs = r32(old + 0xC), was_infos = r32(old + 8);
+    u32 had = r32(keeper + 0x48), folders = had + new_extra - r32(old + 0x40);   /* (its count has more than the table's folders) */
+    u64 blob = 0, sb = 0;
+    int ok = new_paths >= was_paths && new_infos >= was_infos && new_paths <= most_paths && new_infos <= most_infos && folders >= had && folders <= most_folders;
+    if (!ok) SAY("no room for the states of these files (%u paths, %u infos, %u folders)", new_paths, new_infos, folders);
+    ok = ok && (blob = rt_guest_room(table_size)) && (sb = rt_guest_room(search_size));
+    if (!ok) {
+        call(c, GUEST_UNLOCK, r64(keeper), 0);
+        return 0;
+    }
+    memcpy(G2W(blob, table_size), new_table, table_size);
     memcpy(G2W(sb, search_size), new_search, search_size);
-    u32 nf = r32(sb + 8), ni = r32(sb + 12), np = r32(sb + 16);
+    /* (the new tables hold all the old ones do, each entry where it was: a thread that reads one old and one new is right) */
+    for (int i = 1; i < 19; i++) if (i != 8 && i != 9) w64(t + PART_FIELD[i], blob + f[i]);
+    w64(t + PART_FIELD[8], blob + f[8]);
+    w64(t + PART_FIELD[9], blob + f[9]);
+    w64(t + PART_FIELD[0], blob);
+    /* (the extra section, +0xE0 on, stays where it is: it names entries by number) */
+    if (r64(t + 0xF0)) w64(t + 0xF0, blob + f[14] + 0x1Cull * extras_at);
+    /* the search section */
     u64 sf[5] = {sb + 0x14, sb + 0x14 + 8ull * nf, sb + 0x14 + 40ull * nf, sb + 0x14 + 40ull * nf + 8ull * np, sb + 0x14 + 40ull * nf + 8ull * np + 4ull * ni};
     w64(s, sb);
     w64(s + 8, sb + 8);
     for (int i = 0; i < 5; i++) w64(s + 0x10 + 8 * i, sf[i]);
-    u32 had = r32(keeper + 0x48), folders = had + r32(h + 0x40) - was_extra;   /* (its count has more than the table's folders) */
-    if (r32(h + 4) > most_paths || r32(h + 8) > most_infos || folders > most_folders) rt_fatal("no room for the states of a mod's files");
-    w32(keeper + 0x18, r32(h + 4));
-    w32(keeper + 0x1C, r32(h + 8));
+    w32(keeper + 0x18, new_paths);
+    w32(keeper + 0x1C, new_infos);
     w32(keeper + 0x48, folders);
     call(c, GUEST_UNLOCK, r64(keeper), 0);
-    fprintf(stderr, "[add] in: paths %u -> %u, directories %u -> %u, folders %u -> %u, %llu ms\n", was_paths, r32(h + 4), was_dirs,
-            r32(h + 0xC), had, folders, GetTickCount64() - t0);
-    free(new_table); free(new_search);
-    new_table = new_search = NULL;
-    state = 3;
+    SAY("in: paths %u -> %u, directories %u -> %u, folders %u -> %u, %llu ms", was_paths, new_paths, was_dirs, new_dirs, had, folders, GetTickCount64() - t0);
+    return 1;
 }
 
 /* Whether the game has read its table (its states are made last). */
@@ -234,16 +222,17 @@ static void on_register_event(Cpu *c) {
     if (telling && told_n < 32) { told[told_n].event = (u32)c->x[0]; told[told_n++].fn = c->x[1]; }
     rt_call(c, register_event);
 }
-static void run_code(Cpu *c) {
+static int run_code(Cpu *c, const u8 *nro, u64 nro_size) {
     ULONGLONG t0 = GetTickCount64();
     u64 image = call(c, GUEST_ALLOC, 0x1000, (nro_size + 0xFFF) & ~0xFFFull), module = room(c, 0x100), out = module + 0x80, bss = 0;
+    if (!image || !module) return 0;
     memcpy(G2W(image, nro_size), nro, nro_size);
     memset(G2W(module, 0x100), 0, 0x100);
     Cpu was = *c;
     rt_callsym(c, "_ZN2nn2ro13GetBufferSizeEPmPKv", 2, out, image);
     u64 size = r64(out);
     *c = was;
-    if (size) bss = call(c, GUEST_ALLOC, 0x1000, size);
+    if (size && !(bss = call(c, GUEST_ALLOC, 0x1000, size))) return 0;
     if (size) memset(G2W(bss, size), 0, size);
     u32 r = (u32)rt_callsym(c, "_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi", 5, module, image, bss, size, 1ull);
     *c = was;
@@ -251,7 +240,7 @@ static void run_code(Cpu *c) {
     if (!r) r = (u32)rt_callsym(c, "_ZN2nn2ro18LookupModuleSymbolEPmPKNS0_6ModuleEPKc", 3, out, module, rt_guest_copy("main", 5));
     *c = was;
     u64 start = r64(out);
-    if (r || !start) { fprintf(stderr, "[add] the mod's code could not be loaded (%#x)\n", r); return; }
+    if (r || !start) { SAY("the mod's code could not be loaded (%#x)", r); return 0; }
     if (!register_event) {
         u64 at = rt_symbol("arcrop_register_event_callback");
         if (at) register_event = rt_hook_function(at, rt_native(on_register_event, "arcrop_register_event_callback"));
@@ -261,8 +250,9 @@ static void run_code(Cpu *c) {
     telling = 0;
     ULONGLONG t1 = GetTickCount64();
     for (int i = 0; i < told_n; i++) call(c, told[i].fn, told[i].event, 0);
-    fprintf(stderr, "[add] the mod's code runs: loaded and started in %llu ms, %d calls to say the mods are mounted in %llu ms\n", t1 - t0, told_n, GetTickCount64() - t1);
+    SAY("the mod's code runs: loaded and started in %llu ms, %d calls to say the mods are mounted in %llu ms", t1 - t0, told_n, GetTickCount64() - t1);
     told_n = 0;
+    return 1;
 }
 
 /* The select screen's tables (ui/param/database: characters, series, layouts, ...). The game reads them once, as it starts
@@ -323,12 +313,12 @@ static void read_tables_again(Cpu *c) {
         *c = was;
         u32 file = r32(table + 0x10);
         call(c, TABLE_OF_FILE, table, r64(ui_tables));
-        fprintf(stderr, "[add] table %d (%llx) read again: %llu -> %llu rows, file %x -> %x\n", n, (unsigned long long)(r64(table + 8) & 0xFFFFFFFFFFull),
+        SAY("table %d (%llx) read again: %llu -> %llu rows, file %x -> %x", n, (unsigned long long)(r64(table + 8) & 0xFFFFFFFFFFull),
                 (unsigned long long)rows, (unsigned long long)r64(table + 0x70), file, r32(table + 0x10));
     }
     reading_again = 0;
     *c = was;
-    fprintf(stderr, "[add] the select screen's tables: %llu ms\n", GetTickCount64() - t0);
+    SAY("the select screen's tables: %llu ms", GetTickCount64() - t0);
 }
 
 /* A mod's texts (.xmsbt: a name on the select screen, a tip): every text the game shows is asked for by its label in one
@@ -352,13 +342,14 @@ static void text_by_label(Cpu *c) {
     while (!(original = __atomic_load_n(&text_original, __ATOMIC_ACQUIRE))) Sleep(0);   /* (another thread, as the hook is just made) */
     rt_call(c, original);
 }
-static void add_texts(Cpu *c) {
+static int add_texts(Cpu *c) {
     char path[700];
     u64 size = 0;
     snprintf(path, sizeof path, "%s/new_texts.bin", work);
     u8 *b = read_file(path, &size);   /* (label, 0, u32 size, the text; kept: the labels are used where they are) */
-    if (!b || !size) { free(b); return; }
+    if (!b || !size) { free(b); return 1; }
     u64 base = room(c, size * 2);
+    if (!base) { free(b); return 0; }
     u8 *to = G2W(base, size * 2);
     u32 n = 0, more = 0, used = 0;
     for (u64 at = 0; at < size; more++) { at += strlen((char *)b + at) + 1; at += 4 + *(u32 *)(b + at); }
@@ -383,85 +374,190 @@ static void add_texts(Cpu *c) {
     texts = all; text_n = n;
     ReleaseSRWLockExclusive(&text_lock);
     if (!text_original) __atomic_store_n(&text_original, rt_hook_function(TEXT_BY_LABEL, rt_native(text_by_label, "the mods' texts by label")), __ATOMIC_RELEASE);
-    fprintf(stderr, "[add] %u texts%s\n", more, text_original ? "" : ": the game's own could not be hooked");
+    SAY("%u texts%s", more, text_original ? "" : ": the game's own could not be hooked");
+    return 1;
 }
 
-/* SSBU_ADD_LOOK=1: how the added files are, every 5 s. */
-static void look(void) {
-    static int once;
-    if (!once++ && ui_tables)
-        for (int i = 0; i < 48; i++) {
-            u64 o = r64(ui_tables + 8ull * i), v = i && o > 0x1000000 && !(o & 7) ? r64(o) : 0;
-            if (v - MAIN < 0x6000000) fprintf(stderr, "[look] ui table +%x: %llx vtable %llx: %llx %llx %llx %llx %llx %llx\n", 8 * i, (unsigned long long)o, (unsigned long long)(v - MAIN),
-                (unsigned long long)(r64(v) - MAIN), (unsigned long long)(r64(v + 8) - MAIN), (unsigned long long)(r64(v + 16) - MAIN), (unsigned long long)(r64(v + 24) - MAIN), (unsigned long long)(r64(v + 32) - MAIN), (unsigned long long)(r64(v + 40) - MAIN));
+/* The files the game has that a mod replaces: given to ARCropolis as a plugin gives it files, by callbacks (its own table of
+ * which file is whose was made as the game started). Read from the mod as the game asks for them; a later mod's wins. */
+typedef struct Read { u64 hash, size; char *at; } Read;
+static Read *file_reads;
+static int file_reads_n;
+static SRWLOCK read_lock = SRWLOCK_INIT;
+static int read_of(u64 hash, char *at, size_t n, u64 *size) {
+    int found = 0;
+    hash &= 0xFFFFFFFFFFull;
+    AcquireSRWLockShared(&read_lock);
+    for (int i = file_reads_n; i-- > 0 && !found;)
+        if (file_reads[i].hash == hash) { snprintf(at, n, "%s", file_reads[i].at); *size = file_reads[i].size; found = 1; }
+    ReleaseSRWLockShared(&read_lock);
+    return found;
+}
+static void on_file(Cpu *c) {   /* (hash, out, most, *size) -> bool */
+    char at[1200];
+    u64 size, out = c->x[1], most = c->x[2], told_size = c->x[3];
+    c->x[0] = c->x[0] & 0xFFFFFFFFFFull;
+    int ok = read_of(c->x[0], at, sizeof at, &size);
+    u8 *b = ok ? read_file(at, &size) : NULL;
+    if (b && size <= most) { memcpy(G2W(out, size), b, size); w64(told_size, size); }
+    else { ok = 0; SAY("%s could not be given to the game", ok ? at : "a file"); }
+    free(b);
+    static volatile LONG said;
+    if (ok && InterlockedIncrement(&said) <= 20) SAY("given to the game: %s", at);
+    c->x[0] = ok;
+}
+static void on_music(Cpu *c) {   /* (hash, char *path, *size) -> bool */
+    char at[1200];
+    u64 size, out = c->x[1], told_size = c->x[2];
+    if (!read_of(c->x[0], at, sizeof at, &size)) { c->x[0] = 0; return; }
+    memcpy(G2W(out, strlen(at) + 1), at, strlen(at) + 1);
+    SAY("music: %s", at);
+    w64(told_size, size);
+    c->x[0] = 1;
+}
+static int add_reads(Cpu *c) {
+    char path[800], line[1400];
+    int files = 0, music = 0;
+    snprintf(path, sizeof path, "%s/new_reads.txt", work);
+    FILE *f = fopen(path, "r");
+    Cpu was = *c;
+    while (f && fgets(line, sizeof line, f)) {
+        char kind;
+        unsigned long long hash, size;
+        int at = 0;
+        line[strcspn(line, "\r\n")] = 0;
+        if (sscanf(line, "%c %llx %llu %n", &kind, &hash, &size, &at) != 3 || !at) continue;
+        AcquireSRWLockExclusive(&read_lock);
+        if (!(file_reads_n & 63)) {
+            Read *more = realloc(file_reads, (file_reads_n + 64) * sizeof *file_reads);
+            if (more) file_reads = more;
+            else at = 0;
         }
-    static ULONGLONG next;
-    static u32 said;
-    if (GetTickCount64() < next) return;
-    next = GetTickCount64() + 5000;
-    u64 keeper = r64(KEEPER), t = r64(r64(keeper + 0x78)), sv = r64(SERVICE);
-    u32 n = r32(keeper + 0x48), paths = r32(keeper + 0x18), infos = r32(keeper + 0x1C);
-    fprintf(stderr, "[look] service: e4 %02x %02x %02x %02x, 210 %x, 218 %llx, 220 %llx, 228 %x %x %x %x %x %x %x %x\n", *P(u8, sv + 0xE4), *P(u8, sv + 0xE5), *P(u8, sv + 0xE6),
-            *P(u8, sv + 0xE7), r32(sv + 0x210), (unsigned long long)r64(sv + 0x218), (unsigned long long)r64(sv + 0x220), r32(sv + 0x228), r32(sv + 0x22C),
-            r32(sv + 0x230), r32(sv + 0x234), r32(sv + 0x238), r32(sv + 0x23C), r32(sv + 0x240), r32(sv + 0x244));
-    for (u32 i = 0; i < n; i++) {
-        u64 d = r64(keeper + 0x40) + 0x48ull * i;
-        if (!*P(u8, d + 8) || (*P(u8, d + 9) == 3 && i < n - 60)) continue;
-        u32 state[8] = {0}, files = (u32)((r64(d + 0x18) - r64(d + 0x10)) / 4), shown = 0;
-        u64 at = r64(d + 0x10);
-        fprintf(stderr, "[look] folder %u: directory %u, refs %u, flags %02x %02x %02x %02x, %u files\n", i, r32(d), r32(d + 4), *P(u8, d + 8), *P(u8, d + 9), *P(u8, d + 10),
-                *P(u8, d + 11), files);
-        for (u32 k = 0; k < files && files < 4000; k++) {
-            u32 p = r32(at + 4ull * k);
-            if (p >= paths) continue;
-            u64 pe = r64(keeper + 8) + 8ull * p;
-            u32 ii = r32(pe);
-            u64 de = ii < infos ? r64(keeper + 0x10) + 0x18ull * ii : 0;
-            u32 st = !de ? 7 : *P(u8, de + 0xD);
-            state[st & 7]++;
-            if (st != 3 && shown < 6 && said < 200) {
-                shown++; said++;
-                fprintf(stderr, "[look]    path %u hash %llx: used %u, info %u, refs %d, used %u, state %u, flags %02x %02x, data %llx\n", p,
-                        (unsigned long long)(r64(r64(t + 0x60) + 32ull * p) & 0xFFFFFFFFFFull), *P(u8, pe + 4), ii, de ? (int)r32(de + 8) : -1, de ? *P(u8, de + 0xC) : 0, st,
-                        de ? *P(u8, de + 0xE) : 0, de ? *P(u8, de + 0xF) : 0, de ? (unsigned long long)r64(de) : 0ull);
-            }
-        }
-        fprintf(stderr, "[look]    states 0..7: %u %u %u %u %u %u %u %u\n", state[0], state[1], state[2], state[3], state[4], state[5], state[6], state[7]);
+        if (at) file_reads[file_reads_n++] = (Read){hash, size, _strdup(line + at)};
+        ReleaseSRWLockExclusive(&read_lock);
+        if (!at) { fclose(f); return 0; }
+        if (kind == 'm') { rt_callsym(c, "arcrop_register_callback_with_path", 2, (u64)hash, rt_native(on_music, "a new mod's music")); music++; }
+        else { rt_callsym(c, "arcrop_register_callback", 3, (u64)hash, (u64)size, rt_native(on_file, "a new mod's file")); files++; }
+        *c = was;
     }
+    if (f) fclose(f);
+    if (files + music) SAY("%d files and %d tunes of the game's replaced", files, music);
+    return 1;
 }
 
-static void frame_end(Cpu *c, const u64 args[8], void *mod) {
-    (void)args;
-    static ULONGLONG start;
-    if (!start) start = GetTickCount64();
-    if (!state) {
-        const char *e = getenv("SSBU_ADD_AT");
-        if (GetTickCount64() - start < 1000ull * (e ? strtoul(e, NULL, 10) : 10) || !ready() || !most_paths) return;
-        state = 1;
-        CloseHandle(CreateThread(NULL, 0, make, mod, 0, NULL));
-    } else if (state == 2) {
-        char scene[32], path[700];
-        game_scene(scene);   /* (while the game starts it reads its own tables on another thread: added to after that) */
-        if (!*scene || !strncmp(scene, "System", 6)) return;
+/* One step a frame, so that the picture stands still for as short as can be. */
+static void frame_end(Cpu *c, const u64 args[8], void *unused) {
+    (void)args; (void)unused;
+    static int step;
+    if (state == 1) {
+        more_wait = !ready() || !swap_may_go();
+        if (more_wait) return;
+        step = 0;
+        InterlockedExchange(&state, 2);
+        return;
+    }
+    if (state != 2) return;
+    const int BEFORE = 4;   /* (frames that show the bar as it will stand) */
+    int ok = 1, k = step++ - BEFORE;
+    if (k < 0) return;
+    if (k == 0) {
+        if (!swap_may_go()) { InterlockedExchange(&state, 1); return; }
+        char path[800];
         snprintf(path, sizeof path, "%s/new_data.bin", work);
-        static int have;
-        if (!have && !(have = open_add_data(path))) { state = -1; return; }
-        put_in(c);
-        {
-            const char *m = mod, *s = m;   /* (its name in the mods folder) */
-            for (const char *p = m; *p; p++) if ((*p == '/' || *p == '\\') && p[1]) s = p + 1;
-            fs_mod_added(s);
-        }
-        add_texts(c);
-        if (nro) { run_code(c); read_tables_again(c); }
-    } else if (state == 3 && getenv("SSBU_ADD_LOOK")) look();
+        ok = open_add_data(path) && put_in(c);
+        for (int i = 0; ok && i < adds_n; i++) fs_mod_added(adds[i].name);
+        ok = ok && add_texts(c) && add_reads(c);
+    } else if (k <= adds_n) {
+        if (adds[k - 1].code) ok = run_code(c, adds[k - 1].code, adds[k - 1].size);
+    } else {
+        for (int i = 0; i < adds_n; i++) if (adds[i].code) { read_tables_again(c); break; }
+        InterlockedExchange(&state, 3);
+    }
+    if (!ok) InterlockedExchange(&state, -1);
 }
 
-__attribute__((constructor)) static void open_add_start(void) {
-    char *mod = getenv("SSBU_ADD_MOD"), *w = getenv("SSBU_ADD_WORK");
-    if (!mod || !*mod || !w || !*w) return;
-    on = 1;
-    snprintf(work, sizeof work, "%s", w);
-    frame_hook_add(FRAME_HOOK_END, 500, NULL, frame_end, mod);
+int open_add_now(void) { return state == 2; }
+
+int open_add_can(void) {
+    return most_paths && !swap_waiting() && rt_symbol("arcrop_register_callback") && rt_code_patches_on() > 0;
 }
+
+static void (*say_part)(float part, const char *detail);
+static void tool_goes_on(unsigned ms) {   /* (about ten seconds a moveset; the bar never says it is done before it is) */
+    float x = (float)ms / (8000.0f * (float)(adds_n ? adds_n : 1));
+    say_part(0.05f + 0.75f * (x < 0.8f ? x : 1 - 0.16f / x), "You can keep playing while it goes on.");
+}
+
+/* The tables, with the mods' files added: 1 made, 0 they need a new game. */
+static int make(const char *names) {
+    u64 keeper = r64(KEEPER), pair = r64(keeper + 0x78), table = r64(pair), s = r64(pair + 8), head = r64(s + 8) - 8;
+    Part p[24], q[] = {{head, 0x14}, {r64(s + 0x10), 8ull * r32(head + 8)}, {r64(s + 0x18), 32ull * r32(head + 8)}, {r64(s + 0x20), 8ull * r32(head + 16)},
+                       {r64(s + 0x28), 4ull * r32(head + 12)}, {r64(s + 0x30), 32ull * r32(head + 16)}};   /* (the size, then the counts: folders, indices, paths) */
+    char path[800], args[1000];
+    const char *name;
+    int since;
+    snprintf(path, sizeof path, "%s/mods.txt", work);
+    FILE *f = fopen(path, "w");
+    if (!f) return 0;
+    for (int i = 0; (name = fs_mod_listed(i, &since)); i++) fprintf(f, "%c %s\n", since ? 'l' : 's', name);
+    adds_n = 0;
+    for (const char *n = names; *n;) {
+        size_t l = strcspn(n, "\n");
+        if (adds_n == NRO_MAX || l >= sizeof adds->name) { fclose(f); return 0; }
+        if (l) snprintf(adds[adds_n++].name, sizeof adds->name, "%.*s", (int)l, n);
+        if (l) fprintf(f, "n %.*s\n", (int)l, n);
+        n += l + (n[l] == '\n');
+    }
+    if (fclose(f) || !adds_n) return 0;
+    snprintf(path, sizeof path, "%s/table.bin", work);
+    int ok = write_parts(path, p, table_parts(table, p));
+    snprintf(path, sizeof path, "%s/search.bin", work);
+    ok = ok && write_parts(path, q, 6);
+    if (!ok) { SAY("the tables could not be written to %s", work); return 0; }
+    snprintf(args, sizeof args, "\"%s\" \"%s\" %llu %llu", mods_root(), work, (unsigned long long)open_add_next(), (unsigned long long)r64(table + 0x10));
+    if (mods_run_script("live_table.py", args, 10 * 60 * 1000, tool_goes_on)) return 0;
+    snprintf(path, sizeof path, "%s/new_table.bin", work);
+    if (!(new_table = read_file(path, &table_size)) || table_size < 0x100) return 0;
+    snprintf(path, sizeof path, "%s/new_search.bin", work);
+    if (!(new_search = read_file(path, &search_size)) || search_size < 0x14) return 0;
+    for (int i = 0; i < adds_n; i++) {
+        snprintf(path, sizeof path, "%s/mods/%s/plugin.nro", mods_root(), adds[i].name);
+        adds[i].code = read_file(path, &adds[i].size);
+        if (!adds[i].code && GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return 0;
+    }
+    return 1;
+}
+
+/* (one at a time: hle_swap.c's thread) names: the mods folders, a line each. */
+int open_add_try(const char *names, void (*progress)(float part, const char *detail)) {
+    static int tries;
+    const char *run = fs_run_folder();
+    if (!open_add_can() || !run || !ready()) return 0;
+    say_part = progress;
+    progress(0.02f, "You can keep playing while it goes on.");
+    snprintf(work, sizeof work, "%s/add%d", run, ++tries);
+    CreateDirectoryA(work, NULL);
+    ULONGLONG t0 = GetTickCount64();
+    int made = make(names);
+    SAY("%s in %.1f s", made ? "the longer tables are made" : "not in the open game: looked", (double)(GetTickCount64() - t0) / 1000);
+    if (made) {
+        InterlockedExchange(&state, 1);
+        while (state == 1 || state == 2) {
+            progress(0.85f, more_wait ? "Almost there! It goes on once you are back in the menus." : "One moment...");
+            Sleep(30);
+        }
+    }
+    int ok = made && state == 3;
+    for (int i = 0; i < adds_n; i++) { free(adds[i].code); adds[i].code = NULL; }
+    free(new_table); free(new_search);
+    new_table = new_search = NULL;
+    char path[800];
+    static const char *const DONE[] = {"table.bin", "search.bin", "new_table.bin", "new_search.bin", "new_texts.bin"};   /* (some 100 MB) */
+    for (int i = 0; i < 5; i++) { snprintf(path, sizeof path, "%s/%s", work, DONE[i]); DeleteFileA(path); }
+    if (!ok) { snprintf(path, sizeof path, "%s/new_data.bin", work); DeleteFileA(path); }   /* (stays where the game has it open) */
+    InterlockedExchange(&state, 0);
+    return ok;
+}
+
+__attribute__((constructor)) static void open_add_start(void) { frame_hook_add(FRAME_HOOK_END, 500, NULL, frame_end, NULL); }
 #endif

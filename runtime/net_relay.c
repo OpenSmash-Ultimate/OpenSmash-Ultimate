@@ -2004,11 +2004,25 @@ u32 net_mod_folder_hash(const char *dir) {
 }
 typedef struct ModSum { char name[MOD_NAME + 1]; u32 hash; } ModSum;
 static int modsum_cmp(const void *a, const void *b) { return _stricmp(((const ModSum *)a)->name, ((const ModSum *)b)->name); }
-/* mod_set from the last apply's mods, once (a game started before an apply keeps the set it started with) */
+/* mod_set from the last apply's mods, once (a game started before an apply keeps the set it started with), and again when mods
+ * went into this game while it is open (net_mods_changed) */
+static volatile LONG mod_set_done, mods_rejoin, mods_change;
+static void mod_set_make_now(void);
 static void mod_set_make(void) {
-    static int done;
-    if (done) return;
-    done = 1;
+    static SRWLOCK once = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&once);
+    if (!mod_set_done) { mod_set_make_now(); InterlockedExchange(&mod_set_done, 1); }
+    ReleaseSRWLockExclusive(&once);
+}
+/* Where the mods say who meets whom (the public lobby), it is joined again with the new set, as after a new start; hle_swap.c
+ * calls this once they are in, and there only in no room (may_go). */
+void net_mods_changed(void) {
+    InterlockedIncrement(&mods_change);
+    InterlockedExchange(&mod_set_done, 0);
+    InterlockedExchange(&mods_rejoin, 1);
+}
+long net_mods_change(void) { return mods_change; }   /* (hle_online.c: another number, another net_part_key) */
+static void mod_set_make_now(void) {
     const char *data = rt_data_dir ? rt_data_dir : "dump/modules";
     char path[1024];
     static char js[1 << 20];
@@ -2800,6 +2814,7 @@ static void lan_wait(void) {
 
 #define LOBBY_SILENT_MS 10000
 static void relay_open(void);
+static void leave(void);
 static DWORD WINAPI client_thread(LPVOID unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"netplay client");
@@ -2824,6 +2839,15 @@ static DWORD WINAPI client_thread(LPVOID unused) {
     if (!direct_ok) fprintf(stderr, "[net] direct connections off (SSBU_NET_DIRECT=0): all through the relay\n");
     for (;;) {
         u64 t = now_ms();
+        if (InterlockedExchange(&mods_rejoin, 0) && joined && !net_share_on()) {
+            fprintf(stderr, "[net] joining again with the new mods\n");
+            leave();
+            InterlockedExchange(&joined, 0);
+            nonce = random64() | 1;   /* (another player's, to the lobby: one it knows would keep the mods it said first) */
+            unjoined_since = t;
+            clear_peers();
+            last_join = 0;
+        }
         if (!joined && t - last_join >= 500) { send_join(); last_join = t; if (!first_join) first_join = t; }
         if (!heard && !said_silent && first_join && t - first_join >= LOBBY_SILENT_MS) {
             said_silent = 1;

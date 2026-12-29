@@ -699,10 +699,103 @@ static u32 add_mount(const char *name, MountKind kind, const char *root, const c
     return R_MOUNT_EXISTS;
 }
 
+#ifdef _WIN32
+/* (fs_run_folder's own folders only: no link in them is followed) */
+static void run_folder_gone(const char *at, int deep) {
+    char path[1300];
+    WIN32_FIND_DATAA fd;
+    snprintf(path, sizeof path, "%s/*", at);
+    HANDLE h = deep < 32 ? FindFirstFileA(path, &fd) : INVALID_HANDLE_VALUE;
+    while (h != INVALID_HANDLE_VALUE) {
+        if (strcmp(fd.cFileName, ".") && strcmp(fd.cFileName, "..")) {
+            snprintf(path, sizeof path, "%s/%s", at, fd.cFileName);
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileA(path);
+            else if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) RemoveDirectoryA(path);
+            else run_folder_gone(path, deep + 1);
+        }
+        if (!FindNextFileA(h, &fd)) { FindClose(h); break; }
+    }
+    RemoveDirectoryA(at);
+}
+static int copy_folder(const char *from, const char *to, int deep) {
+    char path[1300], dest[1300];
+    WIN32_FIND_DATAA fd;
+    int ok = 1;
+    snprintf(path, sizeof path, "%s/*", from);
+    HANDLE h = deep < 32 ? FindFirstFileA(path, &fd) : INVALID_HANDLE_VALUE;
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    CreateDirectoryA(to, NULL);
+    do {
+        if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
+        snprintf(path, sizeof path, "%s/%s", from, fd.cFileName);
+        snprintf(dest, sizeof dest, "%s/%s", to, fd.cFileName);
+        ok &= fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? copy_folder(path, dest, deep + 1) : CopyFileA(path, dest, FALSE) != 0;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return ok;
+}
+#endif
+
 /* ARCropolis' mods: - every turned-on mod's files as one tree, a later mod's file over an earlier's
  * (<data dir>/../skyline/mods.txt: the mods' folders in order, which tools/skyline.py writes). */
 static char **mods_list;   /* (any number, any length: a big modpack has hundreds of folders) */
-static int mods_count = -1;
+static int mods_count = -1, mods_first;   /* (mods_first: as many as the game started with) */
+
+/* A folder of this game's own (its process's number is its name), for what must stay as it is while the game is open: gone with
+ * a later start, once the game is. NULL: none could be made. */
+const char *fs_run_folder(void) {
+#ifdef _WIN32
+    static char made[1100];
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    BOOL first = FALSE;
+    if (InitOnceBeginInitialize(&once, 0, &first, NULL) && first) {
+        char all[1024], path[1300], cmd[1400];
+        WIN32_FIND_DATAA fd;
+        snprintf(all, sizeof all, "%s/../skyline/run", rt_data_dir);
+        CreateDirectoryA(all, NULL);
+        snprintf(path, sizeof path, "%s/*", all);
+        HANDLE h = FindFirstFileA(path, &fd);
+        while (h != INVALID_HANDLE_VALUE) {
+            DWORD pid = strtoul(fd.cFileName, NULL, 10);
+            if (pid && strspn(fd.cFileName, "0123456789") == strlen(fd.cFileName) && fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY
+                && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid);
+                int runs = p ? WaitForSingleObject(p, 0) == WAIT_TIMEOUT : GetLastError() == ERROR_ACCESS_DENIED;
+                if (p) CloseHandle(p);
+                snprintf(cmd, sizeof cmd, "%s/%s", all, fd.cFileName);
+                if (!runs || pid == GetCurrentProcessId()) run_folder_gone(cmd, 0);
+            }
+            if (!FindNextFileA(h, &fd)) { FindClose(h); break; }
+        }
+        snprintf(path, sizeof path, "%s/%lu", all, GetCurrentProcessId());
+        if (CreateDirectoryA(path, NULL)) snprintf(made, sizeof made, "%s", path);
+        InitOnceComplete(&once, 0, NULL);
+    }
+    return made[0] ? made : NULL;
+#else
+    return NULL;
+#endif
+}
+
+/* mods/.characters is made again whenever the mods change (tools/mods.py), also while the game is open, and ARCropolis took the
+ * sizes of its files as the game started: this game reads the copy it started with. */
+static char characters_at[1200];
+static const char *mod_place(char *out, size_t n, const char *root) {   /* (a mod's folder on the disk) */
+    if (characters_at[0] && !strcmp(root, ".characters")) snprintf(out, n, "%s", characters_at);
+    else snprintf(out, n, "%s/../../mods/%s", rt_data_dir, root);
+    return out;
+}
+static void keep_characters(void) {
+#ifdef _WIN32
+    int live_game(void);
+    char from[1200], to[1200];
+    const char *run = live_game() ? fs_run_folder() : NULL;
+    if (!run) return;
+    snprintf(from, sizeof from, "%s/../../mods/.characters", rt_data_dir);
+    snprintf(to, sizeof to, "%s/characters", run);
+    if (copy_folder(from, to, 0)) snprintf(characters_at, sizeof characters_at, "%s", to);
+#endif
+}
 
 static void load_mods_list(void) {
     if (mods_count < 0) {
@@ -720,10 +813,17 @@ static void load_mods_list(void) {
                 mods_list = more;
             }
             if (!(mods_list[mods_count] = _strdup(line))) break;
+            if (!strcmp(line, ".characters")) keep_characters();
             mods_count++;
         }
         if (f) fclose(f);
+        mods_first = mods_count;
     }
+}
+const char *fs_mod_listed(int i, int *since) {   /* (hle_open_add.c, hle_mod_switch.c) */
+    load_mods_list();
+    if (since) *since = i >= mods_first;
+    return i >= 0 && i < mods_count ? mods_list[i] : NULL;
 }
 
 /* (hle_open_add.c) a mod added to the open game: its files are in mods: from now on, over the others'. (Other threads may be
@@ -788,7 +888,8 @@ static int hidden_from_arcropolis(const char *dir, const char *name) {
 static void mods_path(char *out, size_t n, const char *rest) {
     load_mods_list();
     for (int i = mods_count; i-- > 0;) {
-        snprintf(out, n, "%s/../../mods/%s/%s", rt_data_dir, mods_list[i], rest);
+        char at[1300];
+        snprintf(out, n, "%s/%s", mod_place(at, sizeof at, mods_list[i]), rest);
         if (GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES) return;
     }
     snprintf(out, n, "%s/../skyline/sd/ultimate/no-mod/%s", rt_data_dir, rest);
@@ -862,7 +963,8 @@ static void host_path(char *out, size_t n, struct Mount *m, const char *rest) {
         const char *sub = rest + 13 + (rest[13] == '/'), *end = strchr(sub, '/');
         size_t len = end ? (size_t)(end - sub) : strlen(sub);
         const char *root = len ? mod_root_named(sub, len) : NULL;
-        if (root) snprintf(out, n, "%s/../../mods/%s%s", rt_data_dir, root, end ? end : "");
+        char at[1300];
+        if (root) snprintf(out, n, "%s%s", mod_place(at, sizeof at, root), end ? end : "");
         else snprintf(out, n, "%s/../../mods%s", rt_data_dir, rest + 13);
     } else
         snprintf(out, n, "%s/%s", m->root, rest);
@@ -2302,7 +2404,8 @@ HLE(_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci) {   /* (handle*, path,
         int found = 0;
         for (int i = 0; i < mods_count && !h.list_failed; i++) {
             char path[4400];
-            snprintf(path, sizeof path, "%s/../../mods/%s/%s", rt_data_dir, mods_list[i], rest + strspn(rest, "/"));
+            char at[1300];
+            snprintf(path, sizeof path, "%s/%s", mod_place(at, sizeof at, mods_list[i]), rest + strspn(rest, "/"));
             for (char *q = path; *q; q++) if (*q == '/') *q = '\\';
             char folder[4400];
             snprintf(folder, sizeof folder, "%s", path);

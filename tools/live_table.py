@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""A mod's new files for a game that is already open: its file table and search section as they are in the game's memory,
-with the mod's files and directories added (runtime/hle_open_add.c writes the first and takes the second).
+"""Mods for a game that is already open: its file table and search section as they are in the game's memory, with the mods'
+files and directories added (runtime/hle_open_add.c writes the first and takes the second).
 
-  live_table.py <work folder> <mod folder> <where the data go> <where the game's start>
+  live_table.py <the game's folder> <work folder> <where the data go> <where the game's files start>
 
+<work>/mods.txt    the mods folders: "s <name>" there when the game started, "l <name>" added since, "n <name>" to add now
 <work>/table.bin   the file table as the game's memory has it (ARCropolis' additions in it), laid out as data.arc's
 <work>/search.bin  the search section, the same
 gives
-<work>/new_table.bin, new_search.bin   both with the mod's entries at the end of each table: no entry the game has moves
+<work>/new_table.bin, new_search.bin   both with the mods' entries at the end of each table: no entry the game has moves
 <work>/new_data.bin   the new files' data: the table has them from <where the data go> in data.arc on, past its end
                       (runtime/hle_fs.c reads this file there; a folder's offset counts from where the game's files start)
+<work>/new_texts.bin  the .xmsbt files' texts by label
+<work>/new_reads.txt  the files the game has that the mods replace, for ARCropolis' callbacks:
+                      "f <hash40> <size> <file>", music "m <hash40> <size> <sd:/ultimate/mods/...>"
 <work>/new_files.txt  what was added, and what was left out and why
-"""
+
+It ends with code 3, and says why, when a mod can't be added whole to a game that is open (one the game reads as it starts:
+its menus, its texts, a plugin that is no moveset's): then a new game takes it in, as before (runtime/hle_swap.c)."""
 import os
 import re
 import struct
@@ -20,9 +26,26 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arc as arc_mod  # noqa: E402
+import csk  # noqa: E402
+import css_layout  # noqa: E402
 import mods  # noqa: E402
+import motion_list  # noqa: E402
 import msbt  # noqa: E402
+import prc  # noqa: E402
 
+
+class NewGame(Exception):
+    """Why a mod needs a game started with it."""
+
+
+# What the game reads for a match or a picture as it comes: a mod's file of these counts from its next read on. The rest
+# (menus, texts, parameters, what every fighter shares) is read once, as the game starts.
+READ_LATER = re.compile(r"(fighter/(?!common/)|effect/(?!system/)|camera/fighter/|stage/|assist/|item/|pokemon/|boss/|enemy/|sp_enemy/|"
+                        r"standard/|snapshot/|finding/|ui/replace(_patch)?/|ui/param/standard/standard_route_|sound/bank/(?!common/|narration/|menu/|system/)|stream:/|prebuilt:/movie/)")
+# ... and what may stay the game's until its next start: nothing is missing without it
+CAN_WAIT = {"ui/param/database/ui_tips_db.prc"}
+# Folders in a mod that some plugin reads as the game starts (Dionysus' fighters: database/*.json)
+AT_START = {"database"}
 
 
 class MemoryArc(arc_mod.Arc):
@@ -63,6 +86,7 @@ class LiveTable(mods.Table):
     def __init__(self, arc):
         super().__init__(arc)
         self.loose = []   # [(directory, path, bytes)]: files no directory lists
+        self.owned_now = []   # [(path index, its info, path, bytes)]: own_file's
 
     def costume_of(self, path):
         """The new directory of the costume a path is of (fighter/cloud/model/thing/c80/x -> fighter/cloud/c80), or None."""
@@ -86,6 +110,7 @@ class LiveTable(mods.Table):
             files[h] = (self.new_path(path, ii), ii, to_data, fflags)
             self.append("infos", "<4I", *files[h])
             self.added.setdefault(folder, []).append((data, stored, len(raw), 3))
+        self.commit_owned(folder)
         for nh, (np, th) in sorted(self.shares.items()):
             if nh in files or self.path_index_of(nh) is not None:
                 continue   # (the mod's own file, or the game's, wins)
@@ -122,6 +147,34 @@ class LiveTable(mods.Table):
         self.slots = {}   # (a slot has the files config.json gives it, as with ARCropolis)
         super().commit_files()
 
+    def own_file(self, path, raw):
+        """A costume's file that is another's, made its own (ARCropolis unshares it as the game starts): the path's entry in
+        its directory is a file read by itself. False when that can't be: the others have it from this path."""
+        self.unshare(None, None)   # (builds path_infos)
+        p = self.path_index(path)
+        if p not in self.path_infos:
+            return False
+        d, i = self.path_infos[p]
+        _p, ii, to_data, fflags = self.entry("infos", i, "<4I")
+        full = self.entry("paths", p, "<Q")[0]
+        if ii != full >> 40 or fflags & mods.REGIONAL_INFO:
+            return False
+        if self.entry("info_to_datas", to_data, "<3I")[0] == self.entry("dirs", d, "<Q")[0] >> 40:
+            return False   # (its data are in its directory's own folder, read as one)
+        self.owned_now.append((p, i, path, raw))
+        return True
+
+    def commit_owned(self, folder):
+        for p, i, path, raw in self.owned_now:
+            stored = mods.game_compress(raw)
+            data = self.append("datas", "<4I", 0, len(stored), len(raw), 3)
+            to_data = self.append("info_to_datas", "<3I", folder, data, mods.OWN_FILE)
+            ii = self.append("info_indices", "<2I", NO_DIR, i)
+            self.put("infos", i, "<4I", p, ii, to_data, own_flags(path))
+            self.put("paths", p, "<Q", self.entry("paths", p, "<Q")[0] & mods.LOW40 | ii << 40)
+            self.added.setdefault(folder, []).append((data, stored, len(raw), 3))
+        self.owned_now = []
+
     def file_of(self, p):
         """(path index, info index index, info-to-data, flags) of a file the game has, by its path index."""
         if p is None:
@@ -150,7 +203,7 @@ def memory_search(blob):
 
 
 def mod_files(folder):
-    """[(data.arc path, file)] of a mod's folder."""
+    """[(data.arc path, file)] of a mod's folder, its patches too."""
     out = []
     for base, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
@@ -160,54 +213,251 @@ def mod_files(folder):
                 dirs[:] = []
             continue
         for n in sorted(names):
-            if os.path.splitext(n)[1].lower() not in mods.PATCHES and not n.startswith("."):
-                out.append(((rel + "/" + n).replace(";", ":").lower(), os.path.join(base, n)))
+            if not n.startswith("."):
+                out.append((mods.arc_path(rel + "/" + n).lower(), os.path.join(base, n)))
     return out
 
 
-def mod_texts(folder, log=print):
-    """The texts a mod's .xmsbt files set, by label: label, 0, the text's size (u32), the text (UTF-16 and its 0)."""
+def texts_of(sources, log=print):
+    """The texts .xmsbt files set, by label: label, 0, the text's size (u32), the text (UTF-16 and its 0)."""
     out = {}
-    base = os.path.join(folder, "ui", "message")
-    for n in sorted(os.listdir(base)) if os.path.isdir(base) else ():
-        if not n.lower().endswith(".xmsbt"):
-            continue
+    for src in sources:
         try:
-            with open(os.path.join(base, n), "rb") as f:
+            with open(src, "rb") as f:
                 entries = msbt.read_xmsbt(f.read())
         except (msbt.Error, ValueError, ET.ParseError) as e:
-            log(f"{n} left out: {e}")
+            log(f"{os.path.basename(src)} left out: {e}")
             continue
         for label, text in entries:
             out[label] = text if isinstance(text, bytes) else text.encode("utf-16-le") + b"\0\0"
     return b"".join(label.encode() + b"\0" + struct.pack("<I", len(t)) + t for label, t in out.items())
 
 
-class _Tree:
-    def __init__(self, folder):
-        self.mods = os.path.dirname(os.path.abspath(folder))
+class Mod:
+    """A mod to add: its files by data.arc path, its patches by the file they are for."""
+
+    def __init__(self, top, name):
+        self.name = name
+        self.folder = os.path.join(top, *name.split("/"))
+        self.files, self.patches, self.texts, self.motions = {}, {}, [], {}
+        if not os.path.isdir(self.folder):
+            raise NewGame(f"{name} is not in the mods folder")
+        for path, src in mod_files(self.folder):
+            base, region = mods.strip_region(path)
+            stem, ext = os.path.splitext(base)
+            if region and region != mods.GAME_REGION:
+                continue
+            if ext == ".xmsbt":
+                self.texts.append(src)
+            elif ext in mods.PATCHES:
+                self.patches.setdefault(stem + mods.PATCHES[ext], []).append(src)
+            elif region:
+                raise NewGame(f"{name}: {path} is one region's")
+            elif base.endswith("/motion_list.yml"):
+                self.motions[stem + ".bin"] = src
+            else:
+                self.files[path] = src
 
 
-def add(work, folder, data_at, file_section, log=print):
+def moveset(mod):
+    """Whether the mod's code brings a fighter of its own. Only a moveset's can start in a game that is open: any other plugin may
+    count on the game's start."""
+    nro = os.path.join(mod.folder, "plugin.nro")
+    if not os.path.isfile(nro):
+        return False
+    with open(nro, "rb") as f:
+        code = f.read()
+    if b"smashline_" not in code:
+        raise NewGame(f"{mod.name}: its plugin is no moveset's")
+    return b"add_chara_db_entry_info" in code
+
+
+def screen_tiles(folders):
+    """How many tiles the select screen of the open game has: its arrangement in the first of these folders that has one (the
+    one made for the game's start, else a mod's own), else the game's."""
+    for folder in folders:
+        try:
+            with open(os.path.join(folder, *css_layout.ARRANGEMENT.split("/")), "rb") as f:
+                rows = [v for _key, (kind, v) in prc.read(f.read())[1] if kind == prc.LIST]
+            return len(rows[0])
+        except (OSError, IndexError, prc.Error, ValueError, struct.error):
+            continue
+    return css_layout.GAME_TILES
+
+
+def fighters_on(tree, running):
+    """The fighters mods have on the open game's select screen: what their plugins added (dump/skyline/csk.json, the mods added
+    since too; an order of -1 has no tile), or one a plugin where that is more."""
+    entries = [e for e in csk.load(tree.root) if e.get("kind") == "ui_chara_db" and (e.get("set") or {}).get("disp_order", [0, 0])[1] != -1]
+    return max(len(entries), len(mods.new_characters(tree, running)[0]))
+
+
+def check(tree, new, running, tiles):
+    """What says at once that a mod needs a new game. tiles: how many the select screen has."""
+    fighters = 0
+    for mod in new:
+        for n in os.listdir(mod.folder):
+            if n.lower() in AT_START:
+                raise NewGame(f"{mod.name}: its {n} folder is read as the game starts")
+        fighters += moveset(mod)
+        for paths in (mod.files, mod.motions, mod.patches):
+            for path in paths:
+                if not READ_LATER.match(path) and path not in CAN_WAIT and (path.split("/")[0] == "ui" or paths is not mod.files):
+                    raise NewGame(f"{mod.name}: {path} is read as the game starts")
+    if fighters and css_layout.GAME_TILES - mods.GAME_ROOM + fighters_on(tree, running) + fighters > tiles:
+        raise NewGame("the select screen has no tile left")
+
+
+def missing_shares(table, config, new):
+    """mods.missing_shares for these mods: a file config.json lists for a new costume that nothing brings is the game's c00."""
+    shared = {t for key in ("share-to-vanilla", "share-to-added") for v in config[key].values() for t in v}
+    shipped = {path for mod in new for paths in (mod.files, mod.motions) for path in paths}
+    n = 0
+    for files in config["new-dir-files"].values():
+        for path in files:
+            low = path.lower()
+            if path in shared or low in shipped or mods.HASHED_LEAF.match(path):
+                continue
+            m = mods.SLOT.search(low)
+            source = low[:m.start()] + "/c00/" + low[m.end():] if m and int(m.group(1)) >= 8 else None
+            if source and table.path_index(source) is not None and table.path_index(low) is None:
+                config["share-to-vanilla"].setdefault(source, []).append(path)
+                shared.add(path)
+                n += 1
+    return n
+
+
+def add(root, work, data_at, file_section, log=print):
+    tree = mods.Tree(root)
+    names = {"s": [], "l": [], "n": []}
+    with open(os.path.join(work, "mods.txt"), encoding="utf-8", errors="surrogateescape") as f:
+        for line in f:
+            if line.strip():
+                names[line[0]].append(line[2:].rstrip("\r\n"))
+    running = [n for n in names["s"] + names["l"] if not n.startswith(".")]
+    new = [Mod(tree.mods, n) for n in names["n"]]
+    check(tree, new, running, screen_tiles([os.path.join(os.path.dirname(os.path.abspath(work)), "characters")]   # (runtime/hle_fs.c fs_run_folder)
+                                           + [os.path.join(tree.mods, *n.split("/")) for n in reversed(running)]))
     with open(os.path.join(work, "table.bin"), "rb") as f:
         table = LiveTable(MemoryArc(f.read(), file_section))
     with open(os.path.join(work, "search.bin"), "rb") as f:
         search = memory_search(f.read())
     before = {n: table.count(n) for n in mods.TABLES}
     mods.ONE_SLOT_PLUGIN = True   # (the plugins run: a costume's own effect file goes in as ARCropolis adds it)
-    table.use_config(mods.mod_config(_Tree(folder), [os.path.basename(os.path.normpath(folder))]))
-    added, left = [], []
-    for path, src in mod_files(folder):
-        if path.startswith("stream:/"):
-            left.append((path, "music"))
+    config = mods.mod_config(tree, names["n"])
+    if config["new-fighters"]:
+        raise NewGame("a fighter under a name of its own")
+    shares = missing_shares(table, config, new)
+    table.use_config(config)
+    added, left, reads, image = [], [], [], None
+
+    def others(path):
+        """The mods running that have this file or a patch for it, in order: [(kind, file)]."""
+        out = []
+        stem, ext = os.path.splitext(path)
+        for n in running:
+            at = os.path.join(tree.mods, *n.split("/"), *path.replace("stream:/", "stream;/").split("/"))
+            if os.path.isfile(at):
+                out.append(("whole", at))
+            for e, of in mods.PATCHES.items():
+                src = os.path.splitext(at)[0] + e
+                if of == ext and os.path.isfile(src):
+                    out.append(("patch", src))
+        return out
+
+    def original(path):
+        nonlocal image
+        if image is None:
+            image = mods.RomfsImage(tree.vanilla_cfg)
+            at = next(o for p, o, s in mods.romfs_entries(image) if p == "data.arc")
+            table.arc.read = lambda off, n: image.read(at + off, n)
+        return table.original(*table.file_targets(path)[0])
+
+    def read(src):
+        with open(src, "rb") as f:
+            return f.read()
+
+    content = {}   # path -> (file, bytes or None: the file's own); a later mod's wins
+    for mod in new:
+        for path, src in mod.files.items():
+            content[path] = (src, None)
+        for path, src in mod.motions.items():   # (ARCropolis makes the .bin of the text, also where both are there)
+            try:
+                with open(src, encoding="utf-8") as f:
+                    content[path] = (src, motion_list.make(f.read()))
+            except (motion_list.Error, UnicodeDecodeError) as e:
+                if path not in mod.files:
+                    raise NewGame(f"{mod.name}: {path} can't be made of its text ({e})")
+                left.append((path[:-3] + "yml", f"the .bin beside it is used ({e})"))
+    shared_from = {t.lower(): s.lower() for key in ("share-to-vanilla", "share-to-added") for s, ts in config[key].items() for t in ts}
+    patches = {}
+    for mod in new:
+        for path, sources in mod.patches.items():
+            patches.setdefault(path, []).extend(sources)
+    for path, sources in patches.items():
+        if path in CAN_WAIT:
+            left.append((path, "from the game's next start on"))
+            continue
+        have = others(path)
+        src, raw = content.get(path, (None, None))
+        if raw is None:
+            whole = src or next((f for kind, f in reversed(have) if kind == "whole"), None)
+            of = path if table.file_targets(path) else shared_from.get(path)   # (a new costume's: the file it would share)
+            if whole is None and (of is None or not table.file_targets(of)):
+                left.append((path, "a patch for a file the game doesn't have"))
+                continue
+            raw = read(whole) if whole else original(of)
+        for patch in [f for kind, f in have if kind == "patch"] + sources:
+            try:
+                raw = prc.patch_bytes(raw, read(patch), xml=patch.lower().endswith("xml"))
+            except (prc.Error, ValueError, struct.error, ET.ParseError) as e:
+                left.append((path, f"{os.path.basename(patch)} can't be merged ({e})"))
+        content[path] = (sources[-1], raw)
+
+    def same(h):
+        """The file these mods have at a path, by its hash, to tell whether all who share a file get one and the same."""
+        path = by_hash.get(h)
+        if path is None:
+            return None
+        src, raw = content[path]
+        return raw if raw is not None else read(src)
+    by_hash = {mods.path_hash(p): p for p in content}
+    replaced = 0
+    for path, (src, raw) in sorted(content.items()):
+        if path in CAN_WAIT and raw is None:
+            left.append((path, "from the game's next start on"))
+        elif path.startswith("stream:/"):
+            if any(kind == "whole" for kind, _f in others(path)):
+                left.append((path, "another mod has it"))
+                continue
+            rel = os.path.relpath(src, tree.mods).replace(os.sep, "/")
+            owner = next(m.name for m in reversed(new) if m.files.get(path) == src)   # (a pack's part is "Pack - Part" there)
+            reads.append(("m", mods.hash40(path), os.path.getsize(src), "sd:/ultimate/mods/" + owner.replace("/", " - ") + rel[len(owner):]))
         elif table.path_index(path) is not None:
-            left.append((path, "the game has it"))
+            if any(kind == "whole" for kind, _f in others(path)) and path not in patches:
+                left.append((path, "another mod has it"))
+                continue
+            if not READ_LATER.match(path):
+                raise NewGame(f"{path} is read as the game starts")
+            data = raw if raw is not None else read(src)
+            sharers = table.sharers(path) or []
+            if len(sharers) > 1 and not all(same(h) == data for h in sharers):
+                if not table.own_file(path, data):
+                    raise NewGame(f"{path} is other costumes' file too")
+                added.append(path)
+                continue
+            if raw is not None:   # (made here: kept beside the rest, where the game reads it from)
+                src = os.path.join(work, f"made{replaced}.bin")
+                with open(src, "wb") as f:
+                    f.write(raw)
+            replaced += 1
+            for h in sharers or [mods.path_hash(path)]:
+                reads.append(("f", h, len(data), os.path.abspath(src).replace(os.sep, "/")))
         else:
-            with open(src, "rb") as f:
-                raw = f.read()
-            why = table.add_file(path, raw)
+            data = raw if raw is not None else read(src)
+            why = table.add_file(path, data)
             if why and table.costume_of(path) is not None and "." in path.rsplit("/", 1)[-1]:
-                table.loose.append((table.costume_of(path), path, raw))
+                table.loose.append((table.costume_of(path), path, data))
                 why = None
             if why:
                 left.append((path, why))
@@ -231,15 +481,24 @@ def add(work, folder, data_at, file_section, log=print):
     for like in table.like_paths:
         search.add_like(*like)
     for name, data in (("new_table.bin", table.to_bytes()), ("new_search.bin", search.to_bytes()),
-                       ("new_texts.bin", mod_texts(folder, log))):
+                       ("new_texts.bin", texts_of([t for mod in new for t in mod.texts], log)),
+                       ("new_reads.txt", "".join(f"{k} {h:x} {size} {at}\n" for k, h, size, at in dict.fromkeys(reads)).encode("utf-8", "surrogateescape"))):
         with open(os.path.join(work, name), "wb") as f:
             f.write(data)
-    with open(os.path.join(work, "new_files.txt"), "w", encoding="utf-8") as f:
-        f.write("".join(f"+ {p}\n" for p in added) + "".join(f"- {p}: {why}\n" for p, why in left) + "".join(f"# {n}\n" for n in table.notes))
-    log(f"{len(added)} files added, {len(left)} left out; " + ", ".join(f"{n} +{table.count(n) - before[n]}" for n in mods.TABLES))
+    with open(os.path.join(work, "new_files.txt"), "w", encoding="utf-8", errors="replace") as f:
+        f.write("".join(f"+ {p}\n" for p in added) + "".join(f"= {at}\n" for _k, _h, _s, at in reads)
+                + "".join(f"- {p}: {why}\n" for p, why in left) + "".join(f"# {n}\n" for n in table.notes))
+    if image is not None:
+        mods.close_image(image)
+    log(f"{len(added)} files added, {len(reads)} replaced, {len(left)} left out, {shares} of the game's c00 for ones listed only; "
+        + ", ".join(f"{n} +{table.count(n) - before[n]}" for n in mods.TABLES))
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 5:
         sys.exit(__doc__)
-    add(sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+    try:
+        add(sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+    except (NewGame, mods.Error, OSError, ValueError, struct.error) as e:
+        print(f"this mod needs the game started with it: {e}", flush=True)
+        sys.exit(3)

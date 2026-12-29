@@ -1,4 +1,5 @@
-/* Mods without a restart: the game with the new mods gets ready behind the one being played, and takes its place.
+/* Mods without a restart. Most go into the game that is open (hle_open_add.c, asked first). For the others the game with the new
+ * mods gets ready behind the one being played, and takes its place:
  *
  * What a mod changes - the game's file tables, the fighters' list, the code plugins hook - is set up once, as the game starts, by
  * ARCropolis, the CSK Collection, Smashline and the plugins themselves, and none of them can take it back. So nothing is
@@ -34,6 +35,7 @@ void swap_failed(const char *why) { (void)why; }
 int swap_begin(const char *back) { (void)back; return 0; }
 void swap_name(const char *what, float from) { (void)what; (void)from; }
 int swap_can(void) { return 0; }
+int swap_may_go(void) { return 0; }
 int swap_on(void) { return 0; }
 void swap_watch_start(const char *root) { (void)root; }
 #else
@@ -51,6 +53,8 @@ void display_swap_front(int focus);
 int display_mode_now(void);
 long fs_save_commits(void);                        /* (hle_fs.c) */
 int mods_folders_changed(char *names, size_t n);   /* (hle_mod_switch.c) */
+void net_mods_changed(void);                       /* (net_relay.c) */
+void mod_share_again(void);                        /* (hle_mod_share.c) */
 
 #define SAY(...) do { fprintf(stderr, "[swap] " __VA_ARGS__); fputc('\n', stderr); fflush(stderr); } while (0)
 enum { NEED_MB = 6500, AGAIN_MAX = 5 };
@@ -175,15 +179,15 @@ static volatile LONG holds;
 
 /* How far it is. The two parts - the mods, then the save and the way to the menu - take about as long as the last time here
  * (dump/skyline/swap_times.txt); past that the bar goes on ever slower, and never says it is done before it is. */
-static char mods_root[1024], what_name[120];
+static char root_at[1024], what_name[120];
 static float what_from, most_shown;   /* (another try after a save starts over: the bar waits for it) */
 static unsigned took[2] = {25000, 12000};
 void swap_name(const char *what, float from) { snprintf(what_name, sizeof what_name, "%s", what); what_from = from; }
 static void took_file(int write) {
     char path[1200];
     unsigned a, b;
-    if (!mods_root[0]) return;
-    snprintf(path, sizeof path, "%s/dump/skyline/swap_times.txt", mods_root);
+    if (!root_at[0]) return;
+    snprintf(path, sizeof path, "%s/dump/skyline/swap_times.txt", root_at);
     FILE *f = fopen(path, write ? "w" : "r");
     if (!f) return;
     if (write) fprintf(f, "%u %u\n", took[0], took[1]);
@@ -205,14 +209,19 @@ static void progress(int part, float done, const char *detail) {   /* (part 0: t
 }
 
 int swap_on(void) { return begun != 0; }
-int swap_holds(void) { return holds && !game_fight_on(); }
+int swap_holds(void) { return (holds || open_add_now()) && !game_fight_on(); }
 
-int swap_can(void) {
+static int room_for_two(void) {
     const char *off = getenv("SSBU_SWAP_MODS"), *need = getenv("SSBU_SWAP_NEED_MB");
     MEMORYSTATUSEX m = {sizeof m};
     if ((off && *off == '0') || waiting || !GlobalMemoryStatusEx(&m)) return 0;
     u64 mb = need && *need ? strtoull(need, NULL, 10) : NEED_MB;
     return m.ullAvailPhys >> 20 >= mb && m.ullAvailPageFile >> 20 >= mb + mb / 4;
+}
+
+int swap_can(void) {
+    const char *off = getenv("SSBU_SWAP_MODS");
+    return !(off && *off == '0') && !waiting && (open_add_can() || room_for_two());
 }
 
 /* A screen the player may be taken from: in no match, not between two screens, nothing on it that is lost. */
@@ -230,6 +239,8 @@ static int may_go(void) {
     else if (!since) since = t;
     return ok && t - since > 700;
 }
+
+int swap_may_go(void) { return may_go(); }
 
 static void end_child(HANDLE process, const Shared *s) {
     HANDLE p = s->new_pid ? OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, (DWORD)s->new_pid) : NULL;   /* (it may have started itself once more: host.c marks_again) */
@@ -320,16 +331,54 @@ static int one(Shared *s, const char *name, int again) {
     ExitProcess(0);
 }
 
+/* The new mods into this very game: 1, or 0 when it takes another one. */
+static void add_goes_on(float part, const char *detail) {
+    char t[200];
+    if (what_name[0]) snprintf(t, sizeof t, "Installing %s", what_name);
+    else snprintf(t, sizeof t, "Installing your new mods");
+    if (part > most_shown) most_shown = part;
+    menu_progress(t, detail, what_from + (1 - what_from) * most_shown, 1500);
+}
+static int into_this_one(void) {
+    static char names[16384];
+    char scene[32];
+    if (!open_add_can()) return 0;
+    if (!strcmp(back_to, "menu")) {   /* (a mod another player sent is applied already: hle_mod_share.c) */
+        add_goes_on(0.01f, "You can keep playing while it goes on.");
+        if (!mods_apply_now()) return 0;
+    }
+    int n = mods_new(names, sizeof names);
+    if (n <= 0) { SAY("%s: a second game gets ready", n ? "more than new mods" : "no new mod"); return 0; }
+    if (!open_add_try(names, add_goes_on)) return 0;
+    mods_are_in(n);
+    mod_share_again();
+    menu_progress(NULL, NULL, 0, 0);
+    game_scene(scene);
+    menu_say(strcmp(scene, "CharaSelectScene") ? "Installed!" : "Installed! A new fighter is there the next time this screen opens.", 6000);
+    SAY("%d new mod%s in this game", n, n == 1 ? "" : "s");
+    return 1;
+}
+
 static DWORD WINAPI begin_thread(void *unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"swap: the next game");
     char name[64];
+    most_shown = 0;
+    if (into_this_one()) {
+        char scene[32] = "MainMenuScene";
+        int in_room = strcmp(back_to, "menu") != 0;
+        swap_name("", 0);
+        InterlockedExchange(&begun, 0);
+        while (!in_room && (game_scene(scene), strcmp(scene, "MainMenuScene"))) Sleep(200);   /* (a fighter picked for a match online: it goes on first) */
+        net_mods_changed();
+        return 0;
+    }
     snprintf(name, sizeof name, "Local\\opensmash-swap-%lu", GetCurrentProcessId());
     HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Shared), name);
     Shared *s = m ? MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof *s) : NULL;
     int r = 0;
-    most_shown = 0;
-    for (int i = 0; s && i < AGAIN_MAX && (r = one(s, name, i)) < 0; i++) InterlockedExchange(&holds, 0);
+    if (!room_for_two()) SAY("not enough memory free for a second game");
+    else for (int i = 0; s && i < AGAIN_MAX && (r = one(s, name, i)) < 0; i++) InterlockedExchange(&holds, 0);
     InterlockedExchange(&holds, 0);
     if (s) UnmapViewOfFile(s);
     if (m) CloseHandle(m);
@@ -366,9 +415,9 @@ static DWORD WINAPI watch_thread(void *unused) {
     const DWORD what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
     HANDLE h[2];
     int n = 0;
-    snprintf(path, sizeof path, "%s/mods", mods_root);
+    snprintf(path, sizeof path, "%s/mods", root_at);
     if ((h[n] = FindFirstChangeNotificationA(path, TRUE, what)) != INVALID_HANDLE_VALUE) n++;
-    snprintf(path, sizeof path, "%s/skyline/plugins", mods_root);
+    snprintf(path, sizeof path, "%s/skyline/plugins", root_at);
     if ((h[n] = FindFirstChangeNotificationA(path, FALSE, what)) != INVALID_HANDLE_VALUE) n++;
     while (n) {
         DWORD w = WaitForMultipleObjects((DWORD)n, h, FALSE, INFINITE);
@@ -400,7 +449,7 @@ void swap_watch_start(const char *root) {
     const char *test = getenv("SSBU_SWAP_TEST"), *off = getenv("SSBU_SWAP_MODS");
     if (test && *test && !waiting) CloseHandle(CreateThread(NULL, 0, test_thread, (void *)(uintptr_t)test, 0, NULL));
     if (off && *off == '0') return;
-    snprintf(mods_root, sizeof mods_root, "%s", root);
+    snprintf(root_at, sizeof root_at, "%s", root);
     CloseHandle(CreateThread(NULL, 0, watch_thread, NULL, 0, NULL));
 }
 #endif

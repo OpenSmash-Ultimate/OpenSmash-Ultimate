@@ -108,6 +108,8 @@ int net_region_save(int region);               /* -1 auto; written to NET_REGION
 const char *net_official_lobby(void);
 /* online_server.txt's first word means the official lobby: "auto", a region's lobby, or an older public lobby's. */
 int net_means_official_lobby(const char *host);
+void net_mods_changed(void);         /* mods went into this game while it is open (hle_swap.c) */
+long net_mods_change(void);          /* how often that was */
 void net_part_key(char *out, size_t n);   /* who may meet whom: build, lobby code, sim version, mods (net_relay.c) */
 int net_unreachable(void);           /* asked for, but the relay has not answered for a while: offline */
 /* The launcher's Host / Join, and what its notices need (net_relay.c). */

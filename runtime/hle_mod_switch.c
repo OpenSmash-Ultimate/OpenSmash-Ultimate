@@ -65,9 +65,9 @@ static int exists(const char *path) {
 }
 
 /* ---- running tools/os_mods.py ---- */
-/* The command line (Windows) or argv (else) of os_mods.py with these arguments. */
+/* The command line (Windows) or argv (else) of a script of tools/ with these arguments. */
 #ifdef _WIN32
-static void python_command(char *out, size_t n, const char *args) {
+static void python_command(char *out, size_t n, const char *script, const char *args) {
     char py[1100];
     snprintf(py, sizeof py, "%s\\deps\\python\\python.exe", root);
     if (!exists(py)) {
@@ -86,14 +86,14 @@ static void python_command(char *out, size_t n, const char *args) {
             free(t);
         }
     }
-    if (py[0]) snprintf(out, n, "\"%s\" \"%s\\tools\\os_mods.py\" %s", py, root, args);
-    else snprintf(out, n, "python \"%s\\tools\\os_mods.py\" %s", root, args);
+    if (py[0]) snprintf(out, n, "\"%s\" \"%s\\tools\\%s\" %s", py, root, script, args);
+    else snprintf(out, n, "python \"%s\\tools\\%s\" %s", root, script, args);
 }
-/* Runs it and waits (up to wait_ms); its exit code, or -1 when it didn't start or finish. Its output
- * goes to the game's log. */
-static int run_python(const char *args, DWORD wait_ms) {
-    char cmd[2400];
-    python_command(cmd, sizeof cmd, args);
+/* Runs it and waits (up to wait_ms; tick, if any, is called meanwhile with the time gone); its exit code, or -1 when it didn't
+ * start or finish. Its output goes to the game's log. */
+static int run_script(const char *script, const char *args, DWORD wait_ms, void (*tick)(unsigned ms)) {
+    char cmd[3600];
+    python_command(cmd, sizeof cmd, script, args);
     STARTUPINFOA si = {sizeof si};
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
@@ -105,11 +105,17 @@ static int run_python(const char *args, DWORD wait_ms) {
         return -1;
     }
     DWORD code = (DWORD)-1;
-    if (WaitForSingleObject(pi.hProcess, wait_ms) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+    ULONGLONG t0 = GetTickCount64();
+    DWORD w;
+    while ((w = WaitForSingleObject(pi.hProcess, tick ? 200 : wait_ms)) == WAIT_TIMEOUT && tick && GetTickCount64() - t0 < wait_ms)
+        tick((unsigned)(GetTickCount64() - t0));
+    if (w == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return (int)code;
 }
+static int run_python(const char *args, DWORD wait_ms) { return run_script("os_mods.py", args, wait_ms, NULL); }
+int mods_run_script(const char *script, const char *args, unsigned wait_ms, void (*tick)(unsigned ms)) { return run_script(script, args, wait_ms, tick); }
 #else
 static int run_python(const char *args, DWORD wait_ms) {
     (void)wait_ms;   /* (waited for: an apply ends) */
@@ -207,6 +213,70 @@ int mods_folders_changed(char *name, size_t n) {   /* (hle_swap.c's thread, once
     new_name = NULL;
     return changed;
 }
+
+/* ---- mods for the game that is open (hle_swap.c, hle_open_add.c) ---- */
+static char *plugins_first;      /* dump/skyline/live_plugins.txt as the game started */
+const char *mods_root(void) { return root; }
+static char *skyline_file(const char *name) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/dump/skyline/%s", root, name);
+    return read_all(path, 4 << 20);
+}
+int mods_apply_now(void) {   /* (what the next start would do; 1: done) */
+    char path[1200];
+    int code = run_python("apply", 15 * 60 * 1000);
+    if (code) { fprintf(stderr, "[mods] the apply did not finish (code %d)\n", code); return 0; }
+    snprintf(path, sizeof path, "%s/dump/mods/apply_pending", root);
+    remove(path);
+    return 1;
+}
+const char *fs_mod_listed(int i, int *since);   /* (hle_fs.c) */
+static const char *next_line(const char *s, char *line, size_t n) {
+    size_t l = strcspn(s, "\r\n");
+    snprintf(line, n, "%.*s", (int)l, s);
+    s += l;
+    return s + strspn(s, "\r\n");
+}
+/* The mods the last apply turned on that this game does not have, a line each in `names`: how many. -1: that is not all that
+ * changed (a mod or a plugin taken away, another plugin of the player's own, the code patches' switch), so the game has to start anew. */
+int mods_new(char *names, size_t size) {
+    char line[1024], other[1024];
+    char *now = skyline_file("mods.txt"), *plugs = skyline_file("live_plugins.txt");
+    int n = 0, kept = 0, have = 0;
+    size_t at = 0;
+    names[0] = 0;
+    if (!now || !plugs || !plugins_first) { free(now); free(plugs); return -1; }
+    while (fs_mod_listed(have, NULL)) have++;
+    for (const char *s = now; *s && n >= 0;) {
+        s = next_line(s, line, sizeof line);
+        if (!line[0]) continue;
+        int i = 0;
+        while (i < have && strcmp(fs_mod_listed(i, NULL), line)) i++;
+        if (i < have) { kept++; continue; }
+        if (line[0] == '.') continue;   /* (.characters: a game without one adds nothing of it) */
+        if (at + strlen(line) + 2 > size) { n = -1; break; }
+        at += (size_t)snprintf(names + at, size - at, "%s\n", line);
+        n++;
+    }
+    for (int i = 0; i < have; i++) if (!strcmp(fs_mod_listed(i, NULL), ".characters") && !strstr(now, ".characters")) kept++;
+    if (kept < have) n = -1;
+    for (const char *s = plugs; *s && n >= 0;) {   /* ("<name> <file>": a mod's own are that mod's) */
+        s = next_line(s, line, sizeof line);
+        const char *file = strstr(line, " skyline/plugins/");
+        if (!file) continue;
+        int found = 0;
+        for (const char *q = plugins_first; *q && !found;) { q = next_line(q, other, sizeof other); found = !strcmp(line, other); }
+        if (!found) n = -1;
+    }
+    for (const char *s = plugins_first; *s && n >= 0;) {
+        s = next_line(s, line, sizeof line);
+        if (strstr(line, " skyline/plugins/") && !strstr(plugs, line)) n = -1;
+    }
+    free(now); free(plugs);
+    return n;
+}
+void mods_are_in(int n) { running += n; }
+
 void mod_share_start(const char *root);   /* (hle_mod_share.c) */
 void mods_start(const char *data_dir) {
     root_from(data_dir);
@@ -243,6 +313,7 @@ void mods_start(const char *data_dir) {
     if (env && (*env == '0' || *env == '1')) code_patches = *env == '1';
     fprintf(stderr, "[mods] %d mod%s run; %s: %s%s\n", running, running == 1 ? "" : "s", MOD_SWITCH_CODE_TITLE, code_patches ? "on" : "off",
             setting < 0 && !(env && (*env == '0' || *env == '1')) ? " (on while a mod runs)" : "");
+    plugins_first = skyline_file("live_plugins.txt");
     mod_share_start(root);
     swap_watch_start(root);
 }

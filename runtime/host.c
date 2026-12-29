@@ -2400,6 +2400,16 @@ static u64 live_nro_place(u64 size) {
     live_next += size;
     return at;
 }
+/* Memory for the game to read that is not from its own share, nor in a rollback's states (hle_open_add.c: longer file tables), from
+ * the range's other end; 0: none. Kept until the game ends. */
+u64 rt_guest_room(u64 size) {
+    size = (size + 0xFFFF) & ~0xFFFFull;
+    if (!live_next || size > live_top - live_next) return 0;
+    u64 at = live_top - size;
+    if (!VirtualAlloc(G2V(at), size, MEM_COMMIT, PAGE_READWRITE)) return 0;
+    live_top = at;
+    return at;
+}
 static const RtModule *live_nro_add(const RtModule *mod) {
     if (mod) live_nros[live_nro_count++] = mod;
     return mod;
