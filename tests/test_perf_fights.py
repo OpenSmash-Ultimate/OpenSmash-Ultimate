@@ -247,5 +247,58 @@ class NoReportsFolder(unittest.TestCase):
                     self.assertEqual([json.loads(x)['n'] for x in (rep / 'perf_fights.jsonl').read_text().splitlines()], [1, 2])
 
 
+BUSY = r'''#include <windows.h>
+#include <stdio.h>
+void perf_frame_shown(void);
+void h264_ahead_closed(void) {}   /* (gpu_h264.c) */
+static int written(void) { FILE *f = fopen("reports/perf_session.json", "r"); if (f) fclose(f); return f != NULL; }
+int main(void) {   /* 2 s of frames, more until the file is there (a PC busy with other things); the longest time one of them was held */
+    LARGE_INTEGER f, a, b, t0;
+    double most = 0;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t0);
+    do {
+        QueryPerformanceCounter(&a);
+        perf_frame_shown();
+        QueryPerformanceCounter(&b);
+        double ms = (double)(b.QuadPart - a.QuadPart) * 1000 / (double)f.QuadPart;
+        if (ms > most) most = ms;
+        Sleep(2);
+    } while (b.QuadPart - t0.QuadPart < 2 * f.QuadPart || (!written() && b.QuadPart - t0.QuadPart < 30 * f.QuadPart));
+    printf("%.1f\n", most);
+    return 0;
+}
+'''
+
+
+@unittest.skipUnless(HAVE or HAVE_LAYER, 'needs clang-cl on Windows, or clang on x86-64 Linux or an Apple silicon Mac')
+class BusyDisk(unittest.TestCase):
+    def test_frames_go_on(self):
+        '''A disk that holds each write of the session's file for 400 ms: the thread that shows the frames does not wait for it, on any
+        system (0.6.3 on macOS and Linux: it did, every 30 s). SSBU_PERF_SESSION_ASYNC=0 is the old way, to see that the test sees it.'''
+        with tempfile.TemporaryDirectory(prefix='perfbusy ') as tmp:
+            src, exe = os.path.join(tmp, 't.c'), os.path.join(tmp, 't.exe')
+            Path(src).write_text(BUSY)
+            if HAVE:
+                cmd = [cc.CLANG, '/nologo', '/O2', '/W3', '-D_CRT_SECURE_NO_WARNINGS', '-DSESSION_EVERY_MS=300', *cc.LINK_FLAGS, '/I', 'runtime', src,
+                       'runtime/debug_perf_session.c', '/Fe' + exe, '/Fo' + tmp + os.sep, '/link', *cc.LINK_OPTIONS]
+            else:
+                layer = ['runtime/linux/win32.c'] + (['runtime/macos/memory.c', 'runtime/macos/platform.c'] if sys.platform == 'darwin' else ['-lpthread'])
+                cmd = ['clang', '-O1', '-w', '-DSESSION_EVERY_MS=300', *MAC_TYPES, '-I', 'runtime/linux/include', '-I', 'runtime', src, 'runtime/debug_perf_session.c', *layer, '-o', exe]
+            r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(('SSBU_PERF', 'OPENSMASH_CLEAN'))}
+            held = {}
+            for way in ('0', '1'):
+                cwd = tempfile.mkdtemp(dir=tmp)
+                r = subprocess.run([exe], cwd=cwd, env=dict(env, SSBU_TEST_SLOW_FILES='400', SSBU_PERF_SESSION_ASYNC=way), capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertTrue((Path(cwd) / 'reports' / 'perf_session.json').is_file(), 'written all the same')
+                held[way] = float(r.stdout)
+            print(f"\na disk that holds each write for 400 ms: a frame held {held['0']:.0f} ms the old way, {held['1']:.1f} ms now")
+            self.assertGreaterEqual(held['0'], 390)
+            self.assertLess(held['1'], 200)
+
+
 if __name__ == '__main__':
     unittest.main()

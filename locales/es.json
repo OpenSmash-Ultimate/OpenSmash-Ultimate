@@ -729,6 +729,7 @@
     "No mastery points yet.": "Aún no hay puntos de maestría.",
     "Points for playing, they only go up.": "Puntos por jugar, solo suben.",
     "{0} is not on {1} yet. It is coming in a later version.": "{0} aún no está en {1}. Llegará en una versión posterior.",
+    "Replays are not on {0} yet. They are coming in a later version.": "Las repeticiones aún no están en {0}. Llegarán en una versión posterior.",
     "Not available yet": "Aún no disponible",
     "SSBU Arena runs on Windows only.": "SSBU Arena solo funciona en Windows.",
     "SSBU ARENA SITE": "WEB DE SSBU ARENA",
@@ -948,6 +949,13 @@
     "Only sent while you are signed in.": "Solo se envían si has iniciado sesión.",
     "When the game crashes, its log goes to the Arena server to help fix it: your account, game version, graphics card and Windows version.": "Cuando el juego se bloquea, su registro va al servidor de Arena para ayudar a solucionarlo: tu cuenta, la versión del juego, la tarjeta gráfica y la versión de Windows.",
     "Replays": "Repeticiones",
+    "Matches": "Partidas",
+    "Last 10": "Últimas 10",
+    "No ranked matches yet": "Aún no hay partidas Ranked",
+    "Your last 10 ranked matches show up here.": "Tus últimas 10 partidas Ranked aparecen aquí.",
+    "Can't load your matches": "No se pudieron cargar tus partidas",
+    "Logs": "Registros",
+    "The folder with SSBU Arena's logs.": "La carpeta con los registros de SSBU Arena.",
     "Win": "Victoria",
     "Loss": "Derrota",
     "Losses": "Derrotas",
@@ -2109,6 +2117,15 @@
     "Your keys": "Tus claves",
     "The Vulkan part is missing": "Falta la parte de Vulkan",
     "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "No se pudo descargar ni compilar la parte de Vulkan de OpenSmash. El juego funciona sin ella, pero más lento, y el juego en línea puede resentirse. Preparar los shaders también tarda más.\n\nRevisa tu conexión a internet y luego pulsa Recompilar OpenSmash en Ajustes, en Actualizar.",
-    "Another program ended the build, perhaps an antivirus. Try again.": "Otro programa terminó la compilación, quizá un antivirus. Inténtalo de nuevo."
+    "Another program ended the build, perhaps an antivirus. Try again.": "Otro programa terminó la compilación, quizá un antivirus. Inténtalo de nuevo.",
+    "This is a test version. To help fix problems, it sends data to the developers by itself: how long installs take, how fast each session and fight ran, and the game's and the installer's logs.": "Esta es una versión de prueba. Para ayudar a corregir problemas, envía datos a los desarrolladores por sí sola: cuánto tardan las instalaciones, a qué velocidad fue cada sesión y cada combate, y los registros del juego y del instalador.",
+    "If the game crashed, also the place in the program that Windows noted in its event log, for crashes of the last 7 days too; if the graphics card stopped, whether and when Windows noted there that its driver had stopped responding. If the graphics card is lost during the game, also whether Smooth Motion, the Steam overlay, RivaTuner, OBS or the Discord overlay was running in the game: yes or no for each.": "Si el juego se cerró por un error, también el punto del programa que Windows anotó en su registro de eventos, también de los errores de los últimos 7 días; si la tarjeta gráfica se detuvo, si Windows anotó allí, y cuándo, que su controlador había dejado de responder. Si la tarjeta gráfica se pierde durante el juego, también si Smooth Motion, la interfaz de Steam, RivaTuner, OBS o la interfaz de Discord estaba activa en el juego: sí o no para cada uno.",
+    "If the game crashed, also its crash report, with the place in the program where it stopped.": "Si el juego se cerró por un error, también su informe, con el punto del programa donde se detuvo.",
+    "Player names, e-mail and internet addresses, room codes and folder names are taken out first.": "Antes se quitan los nombres de jugadores, las direcciones de correo y de internet, los códigos de sala y los nombres de carpetas.",
+    "To turn it off: Settings > Send performance stats, Send crash reports, Send setup error reports.": "Para desactivarlo: Ajustes > Enviar estadísticas de rendimiento, Enviar informes de errores, Enviar informes de errores de instalación.",
+    "Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.": "Pulsa Desactivar para no enviar nada. Más tarde: escribe off en telemetry.txt, crash_reports.txt y setup_reports.txt en la carpeta config.",
+    "Your tester code: {0}": "Tu código de probador: {0}",
+    "Test version": "Versión de prueba",
+    "Turn off": "Desactivar"
   }
 }

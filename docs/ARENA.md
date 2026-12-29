@@ -527,8 +527,8 @@ nothing is written.
 | Not installed | no `install_path.txt` install, or `--os-status` exit 40 | "Ranked runs on SSBU Arena. Install it from your OpenSmash files: about 4 GB, 20-40 min of building in the background." Button **Install** (after a free-space hint: 9 GB on the drive of the OpenSmash folder) |
 | Installing | a running `--setup-from-opensmash` | phase title, a bar from `percent`, "about N min left" from `eta_s` (hide when `null`), the player may keep playing OpenSmash. Button **Cancel** = end the process (it resumes next time) |
 | Error | last line `ev:error` | `msg` and the offer of 5.2 / its `action`; **Retry** runs the same command again |
-| Update available | installed `version` < latest release `version` | **Update** = `--setup-from-opensmash` again; when `required` is true, Play waits for it |
-| Update needed (the game left behind) | the same `version` as the latest release, but `update_pending` is true or `commit` is not the release's: an update replaces the launcher first, and this one stopped after that | **Update**, the same; Play stays; never started by itself |
+| Update available | installed `version` < latest release `version` | **Update** = `--setup-from-opensmash` again; when `required` is true, only `--play --offline` stays. It begins by itself when the launcher opens, once each time, after OpenSmash's own update; when it fails, the installed game plays offline |
+| Update needed (the game left behind) | the same `version` as the latest release, but `update_pending` is true or `commit` is not the release's: an update replaces the launcher first, and this one stopped after that | **Update**, the same, by itself at the opening too; Play stays |
 | Ready | `--os-status` `ready:true` | version, **Play** = `--play --ticket-stdin` with a fresh ticket (protocol 2), `--play-ranked --ticket-stdin` (protocol 1) |
 | Playing | `play` lines `game_started` .. `game_exited` | "SSBU Arena running" |
 | Settings | protocol 2 | the rows of `--settings-get` (3.4); with protocol 1 only a button "Open SSBU Arena's settings" (`--page settings`, SSBU Arena's normal window) |
@@ -543,3 +543,40 @@ Do not start `--play` / `--play-ranked` / `--action` while a setup runs, and do 
 - 13.0.2, 13.0.4 and 13.0.5 players are matched together as today.
 - SSBU Arena's own launcher, its updates and its settings work as before; the hand-off only adds commands. SSBU Arena's
   saves and replays stay in SSBU Arena's folder, separate from OpenSmash's.
+
+## 10. Linux and macOS
+
+There is no `SSBU-Arena.exe` there and no window of SSBU Arena: a command line program, `tools/arena_cli/arena.py` (Python 3.10 or
+newer, only its standard library), takes the same commands with the same JSON lines and exit codes. OpenSmash's Ranked card runs it
+as it runs the exe on Windows. After the first setup the script `<install folder>/SSBU-Arena` starts it.
+
+    python3 tools/arena_cli/arena.py --setup-from-opensmash "<OpenSmash folder>" --no-ui
+    "<install folder>/SSBU-Arena" --play --ticket-stdin          (or --offline)
+
+| | Windows | Linux and macOS |
+|---|---|---|
+| what to download | `SSBU-Arena.exe` | the archive `"cli"` of `arena-release.json` names for the system: `{"macos": {"file", "sha256"}, "linux": {"file", "sha256"}}`. Check its SHA-256 (its `SHA256SUMS` line too), unpack it, run the `tools/arena_cli/arena.py` in it. No entry for the system: SSBU Arena is not there yet |
+| Python | none needed | any 3.10 or newer (OpenSmash's own `deps/venv` does); the start script made by the setup goes on with that one when it has no other |
+| `install_path.txt` | `%LOCALAPPDATA%\SSBU Arena` | `~/.local/share/SSBU Arena` (`$XDG_DATA_HOME`), `~/Library/Application Support/SSBU Arena` |
+| installed version | file version of the exe | `--os-status` `version` (the exe has none) |
+| `--play-ranked`, `--page` | yes | no: not in `commands` |
+| `--play` without `--offline` | online | online, with the pass on standard input as on Windows (sections 3.6 and 6: ticket, mastery, avatar, renewals); or one pass, never renewed, in the environment variable `SSBU_ARENA_HANDOFF_TICKET`. Exit 50 while the build has no online play; `--os-status` says `"online":false` |
+| not said there | | `account_changed`, `adopted` |
+| `crash_report` | `crash_file` only when the game wrote one | always (a game ended by a signal writes none: the file says the exit code); no `gpu`; `windows` holds the system's name and version |
+| shaders | prepared at the first PLAY | prepared by the setup, before the first start (`"shaders":"prepared"` in `done`) |
+| what the computer needs | nothing | macOS: Apple's Command Line Tools, which OpenSmash needs too (no Homebrew). Linux: nothing: the system's clang when it is 19 or newer with lld, opt and llc, else OpenSmash's build kit (`deps/linux-kit`; when it is not there SSBU Arena downloads the one `tools/linux/kit.py` names into its own folder). Looked at before anything is written, with `--dry-run` too: exit 21 when there is no compiler |
+| SSBU Arena's program | downloaded by the setup | in the archive (`prebuilt/`); as on Windows only the game library is made on the computer |
+| Python packages | in SSBU Arena's folder | in `<install folder>/deps/python`: numpy, lz4, zstandard, Pillow and pycryptodome, only the ones the Python that runs it lacks. OpenSmash's own folder is not changed |
+| `--setup-from-opensmash` also takes | | `--tools <folder>`: build tools (`kit.json`) that build SSBU Arena's program here too (development) |
+
+**An update never touches the version that is played** until the new one is complete: `versions/<version>-<sources>` is built and its
+shaders are prepared beside it, then the link `current` moves in one step and the old version is removed. A setup that is stopped
+(cancel, power cut, an error) leaves the old version playable (`--os-status`: `ready` and `update_pending` true); the next
+`--setup-from-opensmash` goes on from there. Settings, saves and the link to OpenSmash's game data (`data/`) are kept over the
+versions; the game data is never copied. Free space wanted: 9 GB for a new install, 6 GB for an update, 3 GB to resume.
+
+What differs between the two systems is in `tools/arena_cli/host.py`; `tests/arena_cli_test.py` compares the settings, the exit codes
+and the save masks with the C# launcher's, `tests/arena_cli_online_test.py` (it runs on Windows too) the pass, the regions and the play.
+`scripts/make_release_posix.py`, run on each system, makes its program (`ssbu-runtime-<system>-<commit>.zip`);
+`scripts/make_cli_package.py <folder> macos=<zip> linux=<zip>` makes the archives, and a release folder for
+`OPENSMASH_ARENA_RELEASE_DIR`; `tests/arena_cli_ready_test.py` covers this part, on every system.

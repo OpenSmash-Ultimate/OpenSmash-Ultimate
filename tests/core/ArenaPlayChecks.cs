@@ -43,7 +43,8 @@ static class ArenaPlayChecks
         AccountShapes(check);
         Settings(check);
         Shared(check);
-        if (OperatingSystem.IsWindows()) await Processes(check);
+        if (OperatingSystem.IsWindows()) await Processes(check, true);
+        await Processes(check, false);   // (as on macOS and Linux: the folder's SSBU-Arena, which has no file version)
     }
 
     static readonly string[] V2Files = { "play_offline.jsonl", "play_online.jsonl", "play_crash.jsonl", "settings.jsonl", "status_v2.jsonl", "action_delete_shaders.jsonl", "uninstall_dry_run.jsonl" };
@@ -314,8 +315,9 @@ static class ArenaPlayChecks
         return ok();
     }
 
-    static async Task Processes(Action<bool, string> check)
+    static async Task Processes(Action<bool, string> checkAs, bool windows)
     {
+        void check(bool ok, string what) => checkAs(ok, windows ? what : "macOS and Linux: " + what);
         string dir = Path.Combine(Path.GetTempPath(), "os-core-arena-play-" + Guid.NewGuid().ToString("N"));
         string os = Path.Combine(dir, "OpenSmash Ultimate"), fake = Path.Combine(dir, "SSBU Arena"), cache = Path.Combine(dir, "cache"), ip = Path.Combine(dir, "install_path.txt"), outDir = Path.Combine(dir, "out");
         try
@@ -324,7 +326,8 @@ static class ArenaPlayChecks
             Directory.CreateDirectory(fake);
             Directory.CreateDirectory(outDir);
             foreach (string f in Directory.GetFiles(AppContext.BaseDirectory))
-                File.Copy(f, Path.Combine(fake, Path.GetFileName(f) == Path.GetFileName(Environment.ProcessPath) ? "SSBU-Arena.exe" : Path.GetFileName(f)));
+                File.Copy(f, Path.Combine(fake, Path.GetFileName(f) == Path.GetFileName(Environment.ProcessPath) ? ArenaChecks.FakeName : Path.GetFileName(f)));
+            if (!windows && OperatingSystem.IsWindows()) File.Copy(Environment.ProcessPath, Path.Combine(fake, "SSBU-Arena"));   // (its name on macOS and Linux)
             Directory.CreateDirectory(Path.Combine(fake, "arena"));
             foreach (string f in Directory.GetFiles(Recordings)) File.Copy(f, Path.Combine(fake, "arena", Path.GetFileName(f)));
             File.WriteAllText(ip, fake + "\r\n");
@@ -333,7 +336,7 @@ static class ArenaPlayChecks
                 [FakeVariable] = Path.Combine(fake, "arena", "setup.jsonl"), [FakeStatus] = "v2", [OutDir] = outDir,
                 [PlayRec] = "play_online.jsonl", [Hold] = "1500",
             };
-            var opt = new ArenaOptions { CacheDir = cache, InstallPathFile = ip, Windows = true, Environment = env, RenewEvery = TimeSpan.FromMilliseconds(200) };
+            var opt = new ArenaOptions { CacheDir = cache, InstallPathFile = ip, Windows = windows, Here = true, Environment = env, RenewEvery = TimeSpan.FromMilliseconds(200) };
             string[] Lines(string f) => File.Exists(Path.Combine(outDir, f)) ? File.ReadAllLines(Path.Combine(outDir, f)) : new string[0];
             void Clear() { foreach (string f in Directory.GetFiles(outDir)) File.Delete(f); }
             var logs = new List<string>();

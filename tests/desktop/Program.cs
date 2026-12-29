@@ -85,6 +85,20 @@ if(args.Contains("--pad-menu"))
     try{PadMenuChecks.Run(only);SettingsChecks.Run(only);}finally{Directory.Delete(only,true);}
     return;
 }
+if(args.Contains("--profile"))
+{   // (only the Profile page, ProfileChecks.cs; a folder after it: its pictures)
+    string only=Directory.CreateTempSubdirectory("opensmash-profile-").FullName;
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{ProfileChecks.Run(only,args[^1]=="--profile"?null:args[^1]);}finally{Directory.Delete(only,true);}
+    return;
+}
+if(args.Contains("--notice"))
+{   // (only the test version's message, NoticeChecks.cs; a folder after it: its pictures. And the controllers before a folder is chosen)
+    string only=Directory.CreateTempSubdirectory("opensmash-notice-").FullName;
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{RemapChecks.NoFolder(only);NoticeChecks.Run(only,args[^1]=="--notice"?null:args[^1]);}finally{Directory.Delete(only,true);}
+    return;
+}
 if(args.Contains("--row-states"))
 {   // (only the rows of Settings that depend on another one, RowStateChecks.cs)
     string only=Directory.CreateTempSubdirectory("opensmash-row-states-").FullName;
@@ -878,6 +892,7 @@ try
     SetupPadChecks.Run(root);
     CommunityChecks.Run(root);
     CommunityChecks.Render(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
+    NoticeChecks.Run(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     ProfileChecks.Run(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     ReplayPageChecks.Run(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     NewsChecks.Run(root,screenshot==null?null:Path.GetDirectoryName(screenshot));

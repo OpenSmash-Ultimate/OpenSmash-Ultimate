@@ -367,6 +367,43 @@ static class Program
                 }
                 Check(how == "copied" && File.ReadAllText(Path.Combine(root, "late2.txt")) == "newer", "move: over it when asked (" + how + ")");
             }
+            // (0.6.4) the launcher's own swap (Updater.SwapAsync): the new one in, the old one beside it
+            string me = Path.Combine(root, "OpenSmash.exe");
+            void Ready() { foreach (var end in new[] { ".old", ".next" }) File.Delete(me + end); File.WriteAllText(me, "old launcher"); File.WriteAllText(me + ".new", "new launcher"); }
+            string There() => File.Exists(me) ? File.ReadAllText(me) : "none";
+            InstallFiles.Attempts = 10; InstallFiles.FirstWaitMs = 250;
+            Ready(); Updater.SwapAsync(me).GetAwaiter().GetResult();
+            Check(There() == "new launcher" && File.ReadAllText(me + ".old") == "old launcher" && !File.Exists(me + ".new") && !File.Exists(me + ".next"), "launcher swap: nobody has it open");
+            // another error is said at once: nothing to put in its place
+            Ready(); File.Delete(me + ".new"); InstallFiles.FirstWaitMs = 60000; Exception stopped = null;
+            var at = Updater.SwapAsync(me); bool soon = Task.WaitAny(new[] { at }, 20000) == 0;
+            Check(soon && at.Exception?.InnerException is FileNotFoundException && There() == "old launcher", $"launcher swap: another error is not tried again ({at.Exception?.InnerException?.GetType().Name}), the old one is there");
+            var watch = new System.Diagnostics.Stopwatch();
+            if (OperatingSystem.IsWindows())
+                foreach (string which in new[] { "", ".new", ".old" })   // (which one another program reads, letting nobody rename it)
+                {
+                    FileStream Hold() { if (which == ".old") File.WriteAllText(me + which, "older launcher"); return new FileStream(me + which, FileMode.Open, FileAccess.Read, FileShare.Read); }
+                    // for a second: it waits, the old one is there all the while, and then the new one is
+                    Ready(); var held = Hold(); InstallFiles.Attempts = 10; InstallFiles.FirstWaitMs = 250;
+                    var swap = Updater.SwapAsync(me); bool always = true;
+                    for (watch.Restart(); watch.ElapsedMilliseconds < 1000; Thread.Sleep(5)) always &= File.Exists(me) && !swap.IsCompleted;
+                    held.Dispose(); swap.GetAwaiter().GetResult();
+                    Check(always && There() == "new launcher" && File.ReadAllText(me + ".old") == "old launcher", $"launcher swap: OpenSmash.exe{which} held for a second, the old one there meanwhile, then the new one");
+                    // all the time: the old one stays, and the error is said
+                    Ready(); InstallFiles.Attempts = 4; InstallFiles.FirstWaitMs = 20; stopped = null;
+                    using (Hold())
+                        try { Updater.SwapAsync(me).GetAwaiter().GetResult(); } catch (Exception e) { stopped = e; }
+                    Check(stopped is IOException { HResult: unchecked((int)0x80070020) } && There() == "old launcher", $"launcher swap: OpenSmash.exe{which} held all the time, the old one stays ({stopped?.Message})");
+                }
+            if (OperatingSystem.IsWindows())
+            {   // the launcher closed while it waits: the old one whole, and nothing done afterwards
+                Ready(); InstallFiles.Attempts = 10; InstallFiles.FirstWaitMs = 100;
+                using var closed = new CancellationTokenSource();
+                Task swap;
+                using (new FileStream(me, FileMode.Open, FileAccess.Read, FileShare.Read)) { swap = Updater.SwapAsync(me, closed.Token); closed.Cancel(); }
+                bool ended = false; try { swap.GetAwaiter().GetResult(); } catch (OperationCanceledException) { ended = true; }
+                Check(ended && There() == "old launcher" && !File.Exists(me + ".old"), "launcher swap: stopped while it waits, the old one is whole");
+            }
             Check(InstallFiles.CannotWrite(Path.Combine(root, "new", "deeper")) == null && !Directory.Exists(Path.Combine(root, "new")), "writable: a new folder, nothing left behind");
             Check(Directory.GetFiles(root).All(f => !Path.GetFileName(f).StartsWith(".opensmash-write-test")), "writable: the test file removed");
             if (OperatingSystem.IsWindows())
@@ -1032,6 +1069,14 @@ static class Program
                   "ranked board: rows read (no name skipped, 3 fighters at most, colours checked, numeric ratings)");
             Check(RankedBoard.Parse("{\"message\":\"x\"}") == null && RankedBoard.Parse("[]")?.Count == 0, "ranked board: an error is no answer, an empty board is one");
             Check(await RankedBoard.TopAsync(null, null) == null, "ranked board: no accounts service, no answer");
+            var last = RankedBoard.ParseMatches("{\"username\":\"Vex\",\"recent\":[{\"match\":\"a\",\"at\":\"2026-12-28T20:15:00+01:00\",\"fighter\":\"Joker\",\"opponent\":\"Ann\",\"opponent_fighter\":\"Fox\"," +
+                                                "\"won\":true,\"rating_before\":\"1100.0\",\"rating_after\":1112.34,\"rating_delta\":12.34,\"counted\":true},{\"fighter\":\"Ike\",\"before\":1112,\"after\":1100,\"won\":false}," +
+                                                "{\"fighter\":\"Ike\",\"rating_before\":1100,\"rating_after\":1100,\"counted\":false},7]}");
+            Check(last != null && last.Count == 3 && last[0].Won && last[0].Opponent == "Ann" && last[0].OpponentFighter == "Fox" && last[0].At == new DateTime(2026, 12, 28, 19, 15, 0, DateTimeKind.Utc) && last[0].Rating == 1112.34
+                  && string.Join(" ", last.Select(RankedBoard.DeltaShown)) == "+12.3 \u221212.0 \u2013" && !last[1].Won && last[1].At == null && last[1].Rating == 1100, "ranked matches: rows read, both spellings of the ratings, one that did not count");
+            Check(RankedBoard.ParseMatches("{\"recent\":[" + string.Join(",", Enumerable.Repeat("{\"won\":true}", 14)) + "]}")?.Count == 10 && RankedBoard.ParseMatches("null")?.Count == 0 && RankedBoard.ParseMatches("{\"recent\":null}")?.Count == 0
+                  && RankedBoard.ParseMatches("{\"message\":\"x\"}") == null && RankedBoard.ParseMatches("[]") == null && RankedBoard.ParseMatches("<html>") == null && await RankedBoard.MatchesAsync(null) == null,
+                  "ranked matches: at most 10, none is an answer, an error is not");
             Check(RankedBoard.Player(rb, "vex", 7) == rb[0] && RankedBoard.Player(rb, "Vex", 8) == null && RankedBoard.Player(rb, "Ann", 0) == null && RankedBoard.Player(null, "Vex", 7) == null
                   && await RankedBoard.PlayerAsync(null, "Vex", 7) == null, "ranked board: a player's own row by name and number, once placed");
         }

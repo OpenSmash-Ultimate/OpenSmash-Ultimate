@@ -729,6 +729,7 @@
     "No mastery points yet.": "マスタリーポイントはまだありません。",
     "Points for playing, they only go up.": "プレイで貯まるポイントで、減ることはありません。",
     "{0} is not on {1} yet. It is coming in a later version.": "{0}は{1}ではまだ使えません。今後のバージョンで対応します。",
+    "Replays are not on {0} yet. They are coming in a later version.": "リプレイは{0}ではまだ使えません。今後のバージョンで対応します。",
     "Not available yet": "まだ使えません",
     "SSBU Arena runs on Windows only.": "SSBU Arena は Windows 専用です。",
     "SSBU ARENA SITE": "SSBU ARENA サイト",
@@ -948,6 +949,13 @@
     "Only sent while you are signed in.": "ログインしているときだけ送信します。",
     "When the game crashes, its log goes to the Arena server to help fix it: your account, game version, graphics card and Windows version.": "ゲームがクラッシュすると、修正に役立てるためログが Arena サーバーに送られます: アカウント、ゲームバージョン、グラフィックカード、Windows のバージョン。",
     "Replays": "リプレイ",
+    "Matches": "試合",
+    "Last 10": "直近10試合",
+    "No ranked matches yet": "ランク戦の記録はまだありません",
+    "Your last 10 ranked matches show up here.": "直近10試合のランク戦がここに表示されます。",
+    "Can't load your matches": "試合を読み込めません",
+    "Logs": "ログ",
+    "The folder with SSBU Arena's logs.": "SSBU Arenaのログがあるフォルダー。",
     "Win": "勝ち",
     "Loss": "負け",
     "Losses": "負け",
@@ -2108,6 +2116,15 @@
     "Your keys": "キー",
     "The Vulkan part is missing": "Vulkan 用の部品がありません",
     "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "OpenSmash の Vulkan 用の部品をダウンロードもビルドもできませんでした。ゲームは動きますが遅くなり、オンラインにも影響することがあります。シェーダーの準備にも時間がかかります。\n\nインターネット接続を確認してから、設定の「更新」で「OpenSmash を再ビルド」を押してください。",
-    "Another program ended the build, perhaps an antivirus. Try again.": "別のプログラムがビルドを終了させました。ウイルス対策ソフトかもしれません。もう一度お試しください。"
+    "Another program ended the build, perhaps an antivirus. Try again.": "別のプログラムがビルドを終了させました。ウイルス対策ソフトかもしれません。もう一度お試しください。",
+    "This is a test version. To help fix problems, it sends data to the developers by itself: how long installs take, how fast each session and fight ran, and the game's and the installer's logs.": "これはテスト版です。問題の修正に役立てるため、次のデータを自動で開発者に送信します：インストールにかかった時間、各セッションと各試合の動作速度、ゲームとインストーラーのログ。",
+    "If the game crashed, also the place in the program that Windows noted in its event log, for crashes of the last 7 days too; if the graphics card stopped, whether and when Windows noted there that its driver had stopped responding. If the graphics card is lost during the game, also whether Smooth Motion, the Steam overlay, RivaTuner, OBS or the Discord overlay was running in the game: yes or no for each.": "ゲームがクラッシュした場合は、Windowsがイベントログに記録したプログラム内の位置も送信します（過去7日間のクラッシュも含む）。グラフィックカードが停止した場合は、ドライバーの応答停止がそこに記録されたかどうかとその時刻も送信します。ゲーム中にグラフィックカードが失われた場合は、Smooth Motion、Steamオーバーレイ、RivaTuner、OBS、Discordオーバーレイがゲーム内で動作していたかどうかも、それぞれ「はい」か「いいえ」で送信します。",
+    "If the game crashed, also its crash report, with the place in the program where it stopped.": "ゲームがクラッシュした場合は、停止したプログラム内の位置を含むクラッシュレポートも送信します。",
+    "Player names, e-mail and internet addresses, room codes and folder names are taken out first.": "プレイヤー名、メールアドレス、インターネットアドレス、部屋コード、フォルダー名は送信前に取り除かれます。",
+    "To turn it off: Settings > Send performance stats, Send crash reports, Send setup error reports.": "オフにするには：設定 > パフォーマンス統計を送信、クラッシュレポートを送信、セットアップのエラーレポートを送信。",
+    "Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.": "何も送信しない場合は「オフにする」を押してください。後から変更するには、configフォルダーのtelemetry.txt、crash_reports.txt、setup_reports.txtにoffと書いてください。",
+    "Your tester code: {0}": "テスターコード：{0}",
+    "Test version": "テスト版",
+    "Turn off": "オフにする"
   }
 }

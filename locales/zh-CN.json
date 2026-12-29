@@ -1678,6 +1678,7 @@
     "No mastery points yet.": "还没有熟练度点数。",
     "Points for playing, they only go up.": "玩就能获得的点数，只增不减。",
     "{0} is not on {1} yet. It is coming in a later version.": "{0}尚未支持 {1}，将在以后的版本中推出。",
+    "Replays are not on {0} yet. They are coming in a later version.": "回放尚未支持 {0}，将在以后的版本中推出。",
     "Not available yet": "尚未支持",
     "SSBU Arena runs on Windows only.": "SSBU Arena 仅支持 Windows。",
     "SSBU ARENA SITE": "SSBU ARENA 网站",
@@ -1899,6 +1900,13 @@
     "Only sent while you are signed in.": "仅在登录时发送。",
     "When the game crashes, its log goes to the Arena server to help fix it: your account, game version, graphics card and Windows version.": "游戏崩溃时，其日志会发送到 Arena 服务器以帮助修复：你的账号、游戏版本、显卡和 Windows 版本。",
     "Replays": "回放",
+    "Matches": "对战",
+    "Last 10": "最近10场",
+    "No ranked matches yet": "暂无排位对战",
+    "Your last 10 ranked matches show up here.": "你最近的10场排位对战会显示在这里。",
+    "Can't load your matches": "无法加载你的对战",
+    "Logs": "日志",
+    "The folder with SSBU Arena's logs.": "存放 SSBU Arena 日志的文件夹。",
     "Win": "胜利",
     "Loss": "失败",
     "Losses": "失败",
@@ -2775,6 +2783,15 @@
     "Your keys": "你的密钥",
     "The Vulkan part is missing": "缺少 Vulkan 组件",
     "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "OpenSmash 的 Vulkan 组件无法下载，也无法构建。没有它游戏仍可运行，但会更慢，联机也可能受影响。准备着色器也需要更长时间。\n\n请检查网络连接，然后在“设置”的“更新”中点击“重新构建 OpenSmash”。",
-    "Another program ended the build, perhaps an antivirus. Try again.": "另一个程序结束了构建，可能是杀毒软件。请重试。"
+    "Another program ended the build, perhaps an antivirus. Try again.": "另一个程序结束了构建，可能是杀毒软件。请重试。",
+    "This is a test version. To help fix problems, it sends data to the developers by itself: how long installs take, how fast each session and fight ran, and the game's and the installer's logs.": "这是测试版本。为帮助修复问题，它会自动向开发者发送数据：安装所用时间、每次会话和每场对战的运行速度，以及游戏和安装程序的日志。",
+    "If the game crashed, also the place in the program that Windows noted in its event log, for crashes of the last 7 days too; if the graphics card stopped, whether and when Windows noted there that its driver had stopped responding. If the graphics card is lost during the game, also whether Smooth Motion, the Steam overlay, RivaTuner, OBS or the Discord overlay was running in the game: yes or no for each.": "如果游戏崩溃，还会发送 Windows 在事件日志中记录的程序位置，包括最近 7 天内的崩溃；如果显卡停止工作，还会发送 Windows 是否以及何时记录了其驱动程序停止响应。如果游戏过程中显卡丢失，还会发送 Smooth Motion、Steam 覆盖、RivaTuner、OBS 或 Discord 覆盖是否在游戏中运行：每项只有是或否。",
+    "If the game crashed, also its crash report, with the place in the program where it stopped.": "如果游戏崩溃，还会发送崩溃报告，其中包含程序停止的位置。",
+    "Player names, e-mail and internet addresses, room codes and folder names are taken out first.": "玩家名称、电子邮件地址、互联网地址、房间代码和文件夹名称会在发送前移除。",
+    "To turn it off: Settings > Send performance stats, Send crash reports, Send setup error reports.": "如需关闭：设置 > 发送性能统计、发送崩溃报告、发送安装错误报告。",
+    "Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.": "按“关闭发送”则不发送任何数据。以后如需更改：在 config 文件夹的 telemetry.txt、crash_reports.txt 和 setup_reports.txt 中写入 off。",
+    "Your tester code: {0}": "你的测试者代码：{0}",
+    "Test version": "测试版本",
+    "Turn off": "关闭发送"
   }
 }

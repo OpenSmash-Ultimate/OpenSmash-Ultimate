@@ -27,6 +27,9 @@ static const double hist_edge[] = {8, 12, 15, 17.5, 20, 25, 33.4, 50, 100};   /*
 #define HIST_N ((int)(sizeof hist_edge / sizeof *hist_edge) + 1)
 
 static int on = -1;
+#ifndef SESSION_EVERY_MS
+#define SESSION_EVERY_MS 30000   /* (tests write it sooner) */
+#endif
 static double freq, t_start, t_last, t_written;
 static unsigned ft[FT_BUCKETS], rbt[FT_BUCKETS];
 static unsigned long long frames, hist[HIST_N], stutters, late, shader_waits, rb_rollbacks, rb_frames_again;
@@ -386,6 +389,7 @@ void perf_session_write(int clean) {
     CreateDirectoryA("reports", NULL);
     const char *tmp = "reports/perf_session.tmp", *path = "reports/perf_session.json";
 #endif
+    {   const char *slow = clean ? NULL : getenv("SSBU_TEST_SLOW_FILES"); if (slow && atoi(slow) > 0) Sleep((DWORD)atoi(slow)); }
     FILE *f = fopen(tmp, "w");
     if (f) {
         fprintf(f, "{\"schema\":1,\"clean_exit\":%s,\"session_s\":%.0f,\"frames\":%llu,", clean ? "true" : "false", (t_last - t_start) / 1000.0, frames);
@@ -435,8 +439,9 @@ void perf_session_clean_exit(void) {
  * the frames (ipc_vi.c's show: the vsync thread). It creates, writes and renames a file: on a PC whose disk or virus scanner
  * holds file calls that thread waited with it (a field freeze report: the vsync thread 5.1 s inside perf_session_write ->
  * WriteFile, no frame shown). A helper thread below normal priority writes it now; the frame thread only sets an event. The
- * write at the window's close stays where it was (the process ends right after it). */
-#ifdef _WIN32
+ * write at the window's close stays where it was (the process ends right after it).
+ * (0.6.4) macOS and Linux too: there the thread that shows the frames still wrote it, every 30 s, in a fight as well. The fight under
+ * way (now_kick) stays Windows only. SSBU_TEST_SLOW_FILES=<ms> (TEST ONLY): each write takes that long more, as on a busy disk. */
 static HANDLE async_ev;
 static volatile LONG write_due, now_due;   /* (what the helper is asked for) */
 static DWORD WINAPI async_main(void *unused) {
@@ -444,7 +449,9 @@ static DWORD WINAPI async_main(void *unused) {
     SetThreadDescription(GetCurrentThread(), L"perf session writer");
     for (;;) {
         WaitForSingleObject(async_ev, INFINITE);
+#ifdef _WIN32
         if (InterlockedExchange(&now_due, 0)) fight_now_write();
+#endif
         if (InterlockedExchange(&write_due, 0)) perf_session_write(0);
     }
 }
@@ -456,7 +463,7 @@ static int async_on(void) {
         if (a) {
             HANDLE t = NULL;
             async_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
-            if (async_ev) t = CreateThread(NULL, 64 << 10, async_main, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+            if (async_ev) t = CreateThread(NULL, 256 << 10, async_main, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
             if (t) { SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(t); } else a = 0;
         }
     }
@@ -468,6 +475,7 @@ static int async_kick(void) {   /* 1: handed to the helper */
     SetEvent(async_ev);
     return 1;
 }
+#ifdef _WIN32
 static void now_kick(double now) {   /* (the thread that shows the frames, in a fight) */
     static double next, go;
     if (go != cur.t_go) { go = cur.t_go; next = go + 1000; }
@@ -477,7 +485,6 @@ static void now_kick(double now) {   /* (the thread that shows the frames, in a 
     SetEvent(async_ev);
 }
 #else
-static int async_kick(void) { return 0; }
 static void now_kick(double now) { (void)now; }
 #endif
 
@@ -517,7 +524,7 @@ void perf_frame_shown(void) {
     }
     frames++;
     t_last = now;
-    if (now - t_written >= 30000) { if (async_kick()) t_written = now; else perf_session_write(0); }      /* (perf-055) SSBU_PERF_SESSION_ASYNC */
+    if (now - t_written >= SESSION_EVERY_MS) { if (async_kick()) t_written = now; else perf_session_write(0); }      /* (perf-055) SSBU_PERF_SESSION_ASYNC */
 }
 /* the renderers: a draw waited ms for a shader or a pipeline first used now */
 void perf_shader_wait(double ms) {

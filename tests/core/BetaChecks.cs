@@ -158,7 +158,11 @@ static class BetaChecks
             BetaReport.CollectGame(root, started, 0, new string('a', 40), null, Log, null);
             check(!await BetaReport.SendQueueAsync(root, Log, service, http) && s.Bodies.Count == 0, "beta data: nothing is sent before the player was told");
             string notice = BetaReport.Notice();
-            check(notice != null && notice.Contains("test version") && notice.Contains("Settings >") && notice.Contains("Smooth Motion, the Steam overlay, RivaTuner, OBS or the Discord overlay"), "beta data: the message says what is sent and where to turn it off");
+            check(notice != null && notice.Contains("test version") && notice.Contains("Settings >"), "beta data: the message says what is sent and where to turn it off");
+            string elsewhere = BetaReport.Notice(windows: false), here = BetaReport.Notice(windows: true), spoken = BetaReport.Notice("Later", s => "<" + s + ">", false);
+            check(here.Contains("event log") && here.Contains("RivaTuner") && !elsewhere.Contains("Windows") && !elsewhere.Contains("RivaTuner") && elsewhere.Contains("crash report") && elsewhere.Contains(BetaReport.TesterCode()),
+                  "beta data: Windows' event log is named on Windows only");
+            check(spoken.StartsWith("<This is a test version.") && spoken.Contains("<Later>") && spoken.EndsWith("<Your tester code: " + BetaReport.TesterCode() + ">"), "beta data: the message is said sentence by sentence in the launcher's language");
             BetaReport.SetTold(); check(BetaReport.Told && BetaReport.Notice() == null, "beta data: told once");
             SemVer.TryParse("0.6.4-rc.2", out BetaReport.TestVersion); check(BetaReport.Notice() != null, "beta data: and once more by the next pre-release"); SemVer.TryParse("0.6.4-rc.1", out BetaReport.TestVersion);
 
