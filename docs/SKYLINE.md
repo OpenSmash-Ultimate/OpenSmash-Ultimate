@@ -33,7 +33,20 @@ What follows is the way with a build.
 
 ## Mods without a restart (Windows)
 
-ARCropolis, the CSK Collection, Smashline and the plugins set the game up once, as it starts, and none of them can take a mod out or put one in later. So the running game is not changed. `runtime/hle_swap.c` starts a second one out of sight with the mods as they are on the disk now, and that one takes the first one's place. Nothing in it knows any plugin: what works at a start works here.
+A mod put in the folder while the game is open (or sent by another player in a room) goes into the open game where that is possible: most new fighters, costumes, stages, effects, sounds and music. ARCropolis, Smashline and the CSK Collection are left as they are.
+
+1. `runtime/hle_open_add.c` writes the game's file table out as it is in memory, and `tools/live_table.py` adds the mods' files at its ends, some seconds during which you go on playing. No entry the game has moves. A bar shows how far it is.
+2. Once you are in no match and on a menu or a select screen, the game gets the longer table, the mod's code is started as ARCropolis starts it, and the select screen's tables are read again: about half a second, one step a frame. A new fighter's tile is there the next time the select screen opens.
+3. Files the game already had are given to ARCropolis through its plugin interface (`arcrop_register_callback`), so they count from their next load on. The texts a mod adds are answered by their label.
+4. The mod list other players compare is made again. In a private room you stay in the room; the public lobby is joined again with the new list at the main menu.
+
+`dump/skyline/run/<process>` holds what an open game reads (the added files' data, and the `mods/.characters` it started with); a later start removes it.
+
+Some mods change what the game reads only once, as it starts, and `live_table.py` says so before anything is changed: menus and their pictures (`ui/layout`), whole text files, most of `ui/param`, what every fighter shares (`fighter/common`), plugins that are no moveset, Dionysus fighters (`database`), a file that several costumes share, more fighters than the select screen has tiles, and any mod that was taken away. For these a second game takes the open one's place.
+
+### The second game
+
+`runtime/hle_swap.c` starts a second game out of sight with the mods as they are on the disk now, and that one takes the first one's place. Nothing in it knows any plugin: what works at a start works here.
 
 1. The second game starts with no window, sound, controllers or network, and writes no save. Its log is `build/play.next.log` until it is the one played, then `build/play.log` as usual.
 2. It stops where the game opens its save. The mods are in by then: about 12 to 22 s, during which you go on playing, in a match too.
@@ -45,13 +58,14 @@ If the save was written during step 3, the second game is dropped and another ge
 
 | Variable | |
 | --- | --- |
-| `SSBU_SWAP_MODS=0` | Never: a restart, as before |
+| `SSBU_OPEN_ADD=0` | Nothing goes into the open game: always the second one |
+| `SSBU_SWAP_MODS=0` | Neither: a restart, as before |
 | `SSBU_SWAP_NEED_MB=<n>` | The memory that must be free, in MB (6500) |
 | `SSBU_SWAP_YES=1`, `=0` | Tests: the question about a new mod answered |
 | `SSBU_SWAP_TEST=<s>[,<back>]` | Tests: one begins after `s` seconds, back to `menu`, `host` or `join` |
 | `SSBU_WALK_ON=<n>` | Tests: `n` more presses of A once in a room |
 
-`tests/test_swap.py` runs the handover with a made-up game.
+`tests/test_swap.py` runs the handover with a made-up game, `tests/test_live_table.py` the longer tables with a made-up one.
 
 ## Plugin discovery probes
 
