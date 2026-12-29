@@ -21,6 +21,7 @@
 #include <string.h>
 
 #define NET_PING_PLAYERS 8
+#define NET_PING_DIGITS 3                /* (the room every number has: the icon stays where it is from 9 to 10, from 99 to 100) */
 #define NET_PING_SAMPLES 5
 #define NET_PING_WINDOW_MS 250.0
 #define NET_PING_STALE_MS 3000.0
