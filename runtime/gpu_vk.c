@@ -94,7 +94,7 @@ extern u64 gfx_stat_clears, gfx_stat_presented, gfx_stat_blits;   /* (gpu_d3d11.
     X(GetPhysicalDeviceFormatProperties) X(EnumerateDeviceExtensionProperties) X(CreateDevice) X(GetDeviceProcAddr) \
     X_WIN32(X) X(DestroySurfaceKHR) X(GetPhysicalDeviceSurfaceSupportKHR) \
     X(GetPhysicalDeviceSurfaceCapabilitiesKHR) X(GetPhysicalDeviceSurfaceFormatsKHR) X(GetPhysicalDeviceSurfacePresentModesKHR) \
-    X(GetPhysicalDeviceFeatures2)
+    X(GetPhysicalDeviceFeatures2) X(GetPhysicalDeviceProperties2)
 #define VK_DEVICE_FUNCS(X) X(GetDeviceQueue) X(DeviceWaitIdle) X(QueueSubmit) X(QueueWaitIdle) \
     X(CreateCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(ResetCommandBuffer) \
     X(CreateFence) X(WaitForFences) X(ResetFences) X(CreateSemaphore) X(DestroySemaphore) \
@@ -10892,7 +10892,16 @@ static const GfxBackend *start_backend(char *why, size_t size, int automatic) {
     /* AMD: Direct3D's f32tof16 written out in the SPIR-V (glslang's PackHalf2x16 gave NaNs there: stages black, #353),
      * under SPIR-V names of its own; SSBU_EXACT_F16=0 / 1 decides for any card. Said to the shader preparation this
      * start may run (shader_aot.py's shaderaot reads the same variable), so it makes the files this start reads. */
-    shader_set_exact_f16(limits_vendor == 0x1002);
+    int exact = limits_vendor == 0x1002;
+#ifdef __linux__
+    if (exact && props.apiVersion >= VK_API_VERSION_1_2) {   /* (Mesa's RADV gives no NaN there: the card's own instruction, faster) */
+        VkPhysicalDeviceDriverProperties driver = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
+        vkGetPhysicalDeviceProperties2(physical, &p2);
+        exact = driver.driverID != VK_DRIVER_ID_MESA_RADV;
+    }
+#endif
+    shader_set_exact_f16(exact);
     if (shader_exact_f16() && use_glslang()) {
 #ifdef _WIN32
         SetEnvironmentVariableA("SSBU_EXACT_F16", "1");   /* (Linux: prep_run says it) */
