@@ -232,8 +232,21 @@ class WindowsLauncherTests(unittest.TestCase):
         # (the error handling on, as on a player's PC, and this folder's reports off: nothing is sent)
         (root / 'config').mkdir()
         (root / 'config' / 'setup_reports.txt').write_text('off\n')
+        # (another file under that name, asked without opening it: one that is being read here cannot be renamed, and the launcher
+        # was refused by this test. Its content is compared at the end)
+
+        def number():
+            try:
+                return exe.stat().st_ino
+            except FileNotFoundError:
+                return None
+        before, was = time.time(), number()
         old = self.start(exe, OPENSMASH_RELEASE_DIR=str(release), OPENSMASH_SETUP_REPORTS='1')
-        self.wait('the new launcher in place', 90, lambda: exe.exists() and exe.read_bytes() == new.read_bytes())
+        try:
+            self.wait('the new launcher in place', 90, lambda: number() not in (None, was))
+        except AssertionError as e:
+            self.fail(f'{e}; in the folder: {sorted((f.name, f.stat().st_size) for f in root.glob("OpenSmash*"))}{self.said(root)}')
+        print(f'the new launcher in place after {time.time() - before:.1f} s', file=sys.stderr)
         # Its exit code is not checked: OpenSmash.exe ends with an unhandled .NET error (0xE0434352) here on GitHub's
         # Windows runner, for its own next version just as for the shared launcher. What counts is that it ends.
         code = old.wait(60)
