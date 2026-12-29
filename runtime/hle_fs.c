@@ -726,6 +726,18 @@ static void load_mods_list(void) {
     }
 }
 
+/* (hle_open_add.c) a mod added to the open game: its files are in mods: from now on, over the others'. (Other threads may be
+ * reading the list: they get the longer one, or the one before.) */
+void fs_mod_added(const char *folder) {
+    load_mods_list();
+    char **more = malloc((mods_count + 1) * sizeof *more), *name = _strdup(folder);
+    if (!more || !name) return;
+    if (mods_count) memcpy(more, mods_list, mods_count * sizeof *more);
+    more[mods_count] = name;
+    __atomic_store_n(&mods_list, more, __ATOMIC_RELEASE);
+    __atomic_store_n(&mods_count, mods_count + 1, __ATOMIC_RELEASE);
+}
+
 /* sd:/ultimate/mods as ARCropolis sees it: the turned-on mods only (dump/skyline/mods.txt), each data
  * root a folder of its own - a pack's "Pack/(Moveset) X" is "Pack - (Moveset) X" there. */
 static void mod_folder_name(char *out, size_t n, const char *root) {

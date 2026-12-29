@@ -26,6 +26,7 @@
 #define GUEST_UNLOCK (MAIN + 0x39c1a50)
 
 u64 open_add_next(void);
+void fs_mod_added(const char *folder);
 int open_add_data(const char *path);   /* (hle_fs.c: the new files' data, past data.arc's end) */
 
 static u64 r64(u64 a) { return *P(u64, a); }
@@ -263,8 +264,81 @@ static void run_code(Cpu *c) {
     told_n = 0;
 }
 
+/* The select screen's tables (ui/param/database: characters, series, layouts, ...). The game reads them once, as it starts
+ * (f_710326f040: x19 + 8 * n is the n-th's object, its method at +0x20 reads it; the file stays loaded), and a read empties
+ * the table first. The CSK collection adds the plugins' rows in that read: a hook at the object's call says which table it is,
+ * one in the prc reader (0x3720d7c) gives a table made of the game's and the rows. A character added later is in its list
+ * too, so the tables it hooks are read again, the same way. */
+#define TABLE_FIRST (MAIN + 0x326f094)   /* (the first object's five instructions; its call is the last) */
+#define TABLE_OF_FILE (MAIN + 0x3269ba0)
+#define CHARA_TABLE 0x2100e411d9ull    /* hash40 of ui/param/database/ui_chara_db.prc, */
+#define LAYOUT_TABLE 0x224a8bd413ull   /* ... ui_layout_db.prc: what a character adds to */
+void csk_give_again(Cpu *c);   /* (hle_skyline.c) */
+int rt_inline_hooked(u64 at);
+void rt_inline_hook(Cpu *c, u64 at);
+static u64 ui_tables;
+static int reading_again;
+void open_add_ui_tables(u64 tables) { if (!reading_again) ui_tables = tables; }
+
+/* Where a prc's parameters end. */
+static u64 prc_end(u64 refs, u64 at, int deep) {
+    static const u8 SIZE[] = {0, 1, 1, 1, 2, 2, 4, 4, 4, 4, 4};
+    u8 type = *P(u8, at);
+    if (type - 1u < 10) return at + 1 + SIZE[type];
+    if (type - 11u > 1 || deep > 32) return at + 1;
+    u32 n = r32(at + 1);
+    u64 end = at + (type == 11 ? 5 + 4ull * n : 9), entries = type == 11 ? at + 5 : refs + r32(at + 5);
+    for (u32 i = 0; i < n; i++) {
+        u64 e = prc_end(refs, at + r32(type == 11 ? entries + 4ull * i : entries + 8ull * i + 4), deep + 1);
+        if (e > end) end = e;
+    }
+    return end;
+}
+#define PRC_MAGIC 0x6e626f6361726170ull   /* "paracobn" */
+/* The CSK collection puts each table it makes after the ones before and gives the first: the last is the new one. */
+u64 open_add_newest(u64 prc) {
+    if (!reading_again || r64(prc) != PRC_MAGIC) return prc;
+    for (;;) {
+        u64 refs = prc + 16 + r32(prc + 8), end = prc_end(refs, refs + r32(prc + 12), 0);
+        if (r64(end) != PRC_MAGIC) return prc;
+        prc = end;
+    }
+}
+static void read_tables_again(Cpu *c) {
+    if (!ui_tables) return;
+    Cpu was = *c;
+    ULONGLONG t0 = GetTickCount64();
+    csk_give_again(c);
+    reading_again = 1;
+    for (int n = 1; n <= 0x29; n++) {
+        u64 first = TABLE_FIRST + 20ull * (n - 1), object = r64(ui_tables + 8ull * n), hooked = 0;
+        for (u64 a = first; a < first + 20; a += 4) if (rt_inline_hooked(a)) hooked = a;
+        if (!hooked) continue;
+        u64 table = r64(r64(object + 8) + 8), rows = r64(table + 0x70), path = r64(table + 8) & 0xFFFFFFFFFFull;
+        if (path != CHARA_TABLE && path != LAYOUT_TABLE) continue;
+        c->x[19] = ui_tables;
+        c->x[0] = object;
+        rt_inline_hook(c, hooked);
+        *c = was;
+        u32 file = r32(table + 0x10);
+        call(c, TABLE_OF_FILE, table, r64(ui_tables));
+        fprintf(stderr, "[add] table %d (%llx) read again: %llu -> %llu rows, file %x -> %x\n", n, (unsigned long long)(r64(table + 8) & 0xFFFFFFFFFFull),
+                (unsigned long long)rows, (unsigned long long)r64(table + 0x70), file, r32(table + 0x10));
+    }
+    reading_again = 0;
+    *c = was;
+    fprintf(stderr, "[add] the select screen's tables: %llu ms\n", GetTickCount64() - t0);
+}
+
 /* SSBU_ADD_LOOK=1: how the added files are, every 5 s. */
 static void look(void) {
+    static int once;
+    if (!once++ && ui_tables)
+        for (int i = 0; i < 48; i++) {
+            u64 o = r64(ui_tables + 8ull * i), v = i && o > 0x1000000 && !(o & 7) ? r64(o) : 0;
+            if (v - MAIN < 0x6000000) fprintf(stderr, "[look] ui table +%x: %llx vtable %llx: %llx %llx %llx %llx %llx %llx\n", 8 * i, (unsigned long long)o, (unsigned long long)(v - MAIN),
+                (unsigned long long)(r64(v) - MAIN), (unsigned long long)(r64(v + 8) - MAIN), (unsigned long long)(r64(v + 16) - MAIN), (unsigned long long)(r64(v + 24) - MAIN), (unsigned long long)(r64(v + 32) - MAIN), (unsigned long long)(r64(v + 40) - MAIN));
+        }
     static ULONGLONG next;
     static u32 said;
     if (GetTickCount64() < next) return;
@@ -315,7 +389,12 @@ static void frame_end(Cpu *c, const u64 args[8], void *mod) {
         static int have;
         if (!have && !(have = open_add_data(path))) { state = -1; return; }
         put_in(c);
-        if (nro) run_code(c);
+        {
+            const char *m = mod, *s = m;   /* (its name in the mods folder) */
+            for (const char *p = m; *p; p++) if ((*p == '/' || *p == '\\') && p[1]) s = p + 1;
+            fs_mod_added(s);
+        }
+        if (nro) { run_code(c); read_tables_again(c); }
     } else if (state == 3 && getenv("SSBU_ADD_LOOK")) look();
 }
 

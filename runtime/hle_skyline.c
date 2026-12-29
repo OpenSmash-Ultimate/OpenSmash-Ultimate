@@ -337,6 +337,7 @@ static u64 csk_add_original;
 static void csk_adding(void);
 static int env_int(const char *name, int otherwise);
 static void csk_record_added(Cpu *c);   /* (the entry's color_start_index: the match's costume) */
+static void csk_keep(u64 entry);
 static void csk_add_traced(Cpu *c) {
     char who[96];
     static int delay = -1;
@@ -346,6 +347,7 @@ static void csk_add_traced(Cpu *c) {
     fprintf(stderr, "[skyline] t=%.3f thread %lu: a character added to the CSK Collection by %s\n", rt_now_ns() / 1e9,
             (unsigned long)GetCurrentThreadId(), rt_describe(c->x[30] - 4, who, sizeof who));
     csk_record_added(c);   /* (the real function keeps the entry; this notes which costume the match must use) */
+    csk_keep(c->x[0]);
     rt_call(c, csk_add_original);
 }
 /* Whether a place rt_describe named ("module+0x...") is in the CSK Collection. A copy of it that a mod brings in
@@ -473,11 +475,16 @@ void skyline_mods_gate(const char *what) {
 /* (generated code, at an inline point) skyline-rs' InlineCtx: x0-x30, sp, then q0-q31. */
 #ifdef _WIN32
 #define TABLE_READ 0x71037528E4ull   /* the game has read data.arc's file table (ARCropolis' initial_loading hook) */
+#define PRC_READ 0x7103720D7Cull     /* ... has a prc's address (the CSK collection's hook changes it) */
+#define UI_TABLES 0x710326F0A4ull    /* ... reads the select screen's tables (characters, series ...): the first one */
 void open_add_table_read(Cpu *c);    /* (hle_open_add.c) */
+void open_add_ui_tables(u64 tables);
+u64 open_add_newest(u64 prc);
 #endif
 void rt_inline_hook(Cpu *c, u64 at) {
     debug_at(c, at);
     u32 n = __atomic_load_n(&inline_n, __ATOMIC_ACQUIRE);
+    u64 was = c->x[8];
     for (u32 i = 0; i < n; i++) {
         if (inline_hooks[i].at != at) continue;
         if (inline_hooks[i].native) { inline_hooks[i].native(c, inline_hooks[i].arg); continue; }
@@ -502,6 +509,8 @@ void rt_inline_hook(Cpu *c, u64 at) {
     }
 #ifdef _WIN32
     if (at == TABLE_READ) open_add_table_read(c);
+    if (at == UI_TABLES) open_add_ui_tables(c->x[19]);
+    if (at == PRC_READ && c->x[8] != was) c->x[8] = open_add_newest(c->x[8]);
 #endif
 }
 
@@ -1813,6 +1822,74 @@ static void csk_record_added(Cpu *c) {
         redirects[redirect_n++] = (Redirect){id, 0, start};
         LOG("redirect recorded: character %#llx uses costumes from c%02d", (unsigned long long)id, start);
         return;
+    }
+}
+
+/* The characters as the plugins gave them, for a second read of the game's character table (hle_open_add.c): the CSK
+ * collection frees an entry's name as it puts it into the table, so before that read it is given them all again - an
+ * entry it has is replaced - with names of their own. */
+enum { CHARA_ENTRY = 0x210 };
+typedef struct { u64 at; u32 size; u8 *data; } KeptMap;
+typedef struct { u64 id; u8 entry[CHARA_ENTRY]; char *name; u32 name_at; KeptMap map[4]; int maps; } KeptChara;
+static KeptChara *kept_charas;
+static u32 kept_chara_n;
+u32 csk_characters(void) { return kept_chara_n; }
+static void csk_keep(u64 at) {
+    AcquireSRWLockExclusive(&csk_lock);
+    u32 k = 0;
+    while (k < kept_chara_n && kept_charas[k].id != *P(u64, at)) k++;
+    if (k == kept_chara_n) kept_charas = realloc(kept_charas, ++kept_chara_n * sizeof *kept_charas);
+    KeptChara *e = &kept_charas[k];   /* (one given again is a new one: the old copy's few bytes stay) */
+    memset(e, 0, sizeof *e);
+    e->id = *P(u64, at);
+    memcpy(e->entry, P(u8, at), CHARA_ENTRY);
+    u64 o = 24;
+    for (const Field *fl = CHARA_FIELDS; fl->name; o += FTYPE[fl++->type].size) {
+        u32 align = FTYPE[fl->type].payload;
+        o = (o + align - 1) & ~(u64)(align - 1);
+        u64 p = at + o + align;
+        u32 tag = *P(u32, at + o);
+        if (fl->type == F_STR) {
+            u64 val = tag == 0 ? p : tag == 1 ? option_value(F_STR, p) : 0;
+            if (val && *P(u64, val)) { e->name = _strdup(P(const char, *P(u64, val))); e->name_at = (u32)(val - at); }
+        } else if (fl->type == F_U8MAP || fl->type == F_H40MAP) {   /* {ctrl, bucket mask, ...}: the entries lie below ctrl */
+            u64 ctrl = *P(u64, p), mask = *P(u64, p + 8), each = fl->type == F_U8MAP ? 16 : 32;
+            if (tag > 1 || !guest_pointer(ctrl) || !mask || mask & (mask + 1) || mask > 4095 || e->maps == 4) continue;
+            KeptMap *m = &e->map[e->maps++];
+            m->at = p - at;
+            m->size = (u32)((mask + 1) * each + mask + 1 + 16);
+            memcpy(m->data = malloc(m->size), P(u8, ctrl - (mask + 1) * each), m->size);
+        }
+    }
+    ReleaseSRWLockExclusive(&csk_lock);
+}
+void csk_give_again(Cpu *c) {
+    Cpu was = *c;
+    for (u32 k = 0; k < kept_chara_n; k++) {
+        KeptChara *e = &kept_charas[k];
+        u64 at = rt_callsym(c, "malloc", 1, (u64)CHARA_ENTRY), maps[4];
+        *c = was;
+        memcpy(G2W(at, CHARA_ENTRY), e->entry, CHARA_ENTRY);
+        if (e->name) {
+            u64 n = strlen(e->name) + 1, name = rt_callsym(c, "malloc", 1, n);
+            *c = was;
+            memcpy(G2W(name, n), e->name, n);
+            *PW(u64, at + e->name_at) = name;
+        }
+        for (int i = 0; i < e->maps; i++) {
+            KeptMap *m = &e->map[i];
+            u64 mask = *P(u64, at + m->at + 8);
+            maps[i] = rt_callsym(c, "malloc", 1, (u64)m->size);
+            *c = was;
+            memcpy(G2W(maps[i], m->size), m->data, m->size);
+            *PW(u64, at + m->at) = maps[i] + m->size - (mask + 1 + 16);
+        }
+        c->x[0] = at;
+        rt_call(c, csk_add_original);
+        *c = was;
+        for (int i = 0; i < e->maps; i++) { rt_callsym(c, "free", 1, maps[i]); *c = was; }   /* (it copied them) */
+        rt_callsym(c, "free", 1, at);
+        *c = was;
     }
 }
 
