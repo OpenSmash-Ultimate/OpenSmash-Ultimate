@@ -234,9 +234,12 @@ static partial class Tests
             call("ReadSettings");
             Check(values["lobby"] == "auto" && values["code"] == "" && values["server"] == "" && values["direct"] == "off",
                   "official lobby: an old launcher.ini's code and server and an online_direct.txt 'on' are not shown");
-            Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name"), "official lobby: only the name and the server region are shown");
+            Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name") && On("rooms_relay") && values["rooms_relay"] == "on", "official lobby: the name, the server region and Always use the relay (on, not asked yet) are shown");
             Check(File.ReadAllText(server) == "auto\n" && File.ReadAllText(direct) == "on\n", "reading writes nothing");
+            Write("rooms_relay", "on");
+            Check(File.ReadAllText(Path.Combine(config, "online_rooms_relay.txt")).Trim() == "on", "Always use the relay written for the game");
             Write("lobby", "custom");
+            Check(!On("rooms_relay"), "your own server: Direct connections in place of Always use the relay");
             Check(values["code"] == "" && values["server"] == "" && values["direct"] == "on" && On("code") && On("server") && On("direct") && !On("region"),
                   "your own server: code, server and direct connections shown again, empty, direct on");
             Check(File.ReadAllText(server) == "auto\n", "your own server without its address: online_server.txt keeps the last complete choice (no made-up 127.0.0.1)");
@@ -259,6 +262,7 @@ static partial class Tests
             void Write(string key, string value) => typeof(LauncherForm).GetMethod("WriteSetting", flags)!.Invoke(form2, new object[] { key, value });
             call2("ReadSettings");
             Check(values2["lobby"] == "auto" && values2["region"] == "na-east" && values2["code"] == "" && values2["server"] == "", "after a restart: the official lobby, North America East, nothing stale");
+            Check(values2["rooms_relay"] == "on", "Always use the relay stays the player's choice through the other lobbies and a restart");
             Write("region", "eu");
             Check(File.ReadAllText(Path.Combine(config, "server_region.txt")).Trim() == "eu" && OpenSmash.Core.OfficialLobby.Current(repo) == OpenSmash.Core.ServerRegion.ById("eu").Lobby, "Europe picked: saved and played on");
             Write("lobby", "private");

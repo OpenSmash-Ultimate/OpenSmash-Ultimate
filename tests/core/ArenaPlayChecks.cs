@@ -231,7 +231,7 @@ static class ArenaPlayChecks
 
     static void Shared(Action<bool, string> check)
     {
-        check(ArenaShared.Rows.Length == 3 && ArenaShared.Rows.Select(r => r.OpenSmashKey).SequenceEqual(new[] { "region", "net_ping", "reports" }), "arena shared: only region, ping, crash reports");
+        check(ArenaShared.Rows.Length == 4 && ArenaShared.Rows.Select(r => r.OpenSmashKey).SequenceEqual(new[] { "region", "net_ping", "reports", "rooms_relay" }), "arena shared: only region, ping, crash reports, Always use the relay");
         check(ArenaShared.ToArena("region", "na-east") as string == "na-east" && ArenaShared.ToArena("region", "") as string == "auto" && ArenaShared.ToArena("region", "mars") == null
               && ArenaShared.ToArena("net_ping", "0") is false && ArenaShared.ToArena("net_ping", "1") is true && ArenaShared.ToArena("reports", "off") is false
               && ArenaShared.ToArena("reports", "on") is true && ArenaShared.ToArena("volume", "80") == null && ArenaShared.ToArena("window", "borderless") == null,
@@ -251,6 +251,15 @@ static class ArenaPlayChecks
         check(ArenaShared.Pending(fixedDelay, new Dictionary<string, string>()).Count == 1, "arena fixed: also with no OpenSmash values");
         var locked = ArenaSettings.Parse("{\"v\":2,\"ev\":\"settings\",\"ok\":true,\"groups\":[{\"id\":\"online\",\"items\":[{\"id\":\"region\",\"type\":\"choice\",\"value\":\"auto\",\"locked\":\"by hand\",\"shared_with_opensmash\":\"region\"}]}]}");
         check(ArenaShared.Pending(locked, new Dictionary<string, string> { ["region"] = "eu" }).Count == 0, "arena shared: a locked region is left alone");
+        // Always use the relay: the first answer is sent whatever it is; after it, OpenSmash's relay is, and SSBU Arena's own is never taken away
+        ArenaSettings Relay(string value, string asked) => ArenaSettings.Parse("{\"v\":2,\"ev\":\"settings\",\"ok\":true,\"groups\":[{\"id\":\"online\",\"items\":[{\"id\":\"rooms_relay\",\"type\":\"bool\",\"value\":" + value + asked + "}]}]}");
+        Dictionary<string, object> Sent(ArenaSettings arena, string mine) => ArenaShared.Pending(arena, mine == null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["rooms_relay"] = mine });
+        const string no = ",\"asked\":false", yes = ",\"asked\":true";
+        check(Sent(Relay("true", no), "on")["rooms_relay"] is true && Sent(Relay("true", no), "off")["rooms_relay"] is false, "arena rooms: the first answer is sent, also the relay it already has");
+        check(Sent(Relay("true", no), null).Count == 0 && Sent(Relay("true", no), "").Count == 0, "arena rooms: nothing without an answer");
+        check(Sent(Relay("false", yes), "on")["rooms_relay"] is true && Sent(Relay("true", yes), "off").Count == 0 && Sent(Relay("false", yes), "off").Count == 0 && Sent(Relay("true", yes), "on").Count == 0,
+              "arena rooms: the relay goes over, the relay chosen in SSBU Arena stays");
+        check(Relay("true", "")["rooms_relay"].Asked == null && s["rooms_relay"] == null && !p.ContainsKey("rooms_relay"), "arena rooms: an older SSBU Arena has no such row: nothing sent");
     }
 
     // ---- ArenaHandoff with this program in place of SSBU-Arena.exe

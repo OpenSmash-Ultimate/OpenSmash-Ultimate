@@ -160,6 +160,8 @@ class LauncherDefaultsTests(unittest.TestCase):
         self.assertEqual(self.table[('online_server.txt', '')], 'off')
         self.assertRegex(load, r'net\.direct = !\(settings_line_read\(config_path\(CONFIG_ONLINE_DIRECT\).*!_strnicmp\(direct, "off", 3\)\)')
         self.assertEqual(self.table[('online_direct.txt', '')], 'on')
+        self.assertRegex(load, r'net\.rooms_relay = !\(settings_line_read\(config_path\(CONFIG_ONLINE_ROOMS_RELAY\).*!_strnicmp\(\w+, "off", 3\)\)')
+        self.assertIn('("online_rooms_relay.txt", "", "", "on")', read(LAUNCHER / 'SettingDefaults.cs'))   # (MenuTable)
         self.assertEqual(self.table[('online_name.txt', '')], '')
         # the official lobby: one DNS name (never an address in numbers), the same in the game and in every launcher
         net_h = read(RUNTIME / 'net.h')

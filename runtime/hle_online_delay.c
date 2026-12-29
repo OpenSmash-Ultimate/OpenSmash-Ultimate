@@ -172,6 +172,7 @@ static int rb_sd_end_let(u64 self) {
  * seed (hle_rb_core.c online_report_match), and is not reported again here. */
 int net_recent_peers(u32 *out, int max, u32 within_ms);   /* (net.h) */
 u32 net_local_ip(void);
+int net_path_since(void);
 static void online_match_over(void) {
     int rb_online_match_reported(void);
     if (rb_online_match_reported()) return;
@@ -184,6 +185,7 @@ static void online_match_over(void) {
     m.id = results_match_id_addresses(ips, n + 1, m.mode);
     m.players = n + 1;
     m.seconds = (int)(ld32(0x71052c5184ull) / 60);   /* (the logic frame) */
+    m.path = net_path_since();
     {   /* (OpenSmash mastery points: what this game saw of it - hle_rb_core.c's reading of the fight, this game's player
          * the human panel the game built as its own; nothing when that is not known) */
         int rb_mastery_take(MatchMastery *out, int me);
@@ -527,7 +529,9 @@ HLE_WRAP(71016d7730) {
     {   /* (#686: which netcode plays this match - gn_match_end, below) */
         int rb_online_match_now(void);
         if (state < 4) gn_rb_played = 0;
+        int was = gn_match;
         gn_match = state == 4 && !gn_rb_played && rb_online_match_now() <= 0;
+        if (gn_match && !was) net_path_since();   /* (counted from the match's start) */
     }
     {   /* (rollback's Online match: the step's own ends of the match. Its end asked is +0x63 - 1 over, main+0x16d5e50 when
          * main+0x16acd30 says so; 2 cut short, main+0x16ce7c0 - counted down at +0x66 to state 6, the step moving on to

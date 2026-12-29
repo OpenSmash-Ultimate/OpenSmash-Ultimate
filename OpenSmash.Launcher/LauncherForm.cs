@@ -386,7 +386,7 @@ namespace OpenSmash.Launcher
                 Rows("Game"),   // (0.6.0: the complete save rows, OpenSmash.Core CompleteSave.cs)
                 Rows("Display & Graphics"),
                 Rows("Controls"),
-                Rows("Online"),   // (Online mode's "Yuzu room" choice lists the room's rows, and Play opens the room page: LauncherForm.Yuzu.cs; "direct": This network (LAN) only - the official lobbies are relay only)
+                Rows("Online"),   // (Online mode's "Yuzu room" choice lists the room's rows, and Play opens the room page: LauncherForm.Yuzu.cs; "direct": This network (LAN) only; "rooms_relay": the official servers only)
                 Rows("Privacy"),
                 In(Page("Update"), ManageInstallGroup, side: true),
                 In(Page("DLC"), ManageInstallGroup, side: true),   // (LauncherForm.Dlc.cs: add DLC after the install)
@@ -2045,6 +2045,7 @@ namespace OpenSmash.Launcher
             string directFile = GameFolder.ConfigFile(_repo, "online_direct.txt");
             string direct = File.Exists(directFile) ? FirstLine(directFile) : SettingDefaults.OfFile("online_direct.txt");
             _iniValues["direct"] = direct.StartsWith("off", StringComparison.OrdinalIgnoreCase) ? "off" : "on";
+            _iniValues["rooms_relay"] = OpenSmash.Core.OnlineSettings.RoomsRelay(FirstLine(GameFolder.ConfigFile(_repo, OpenSmash.Core.OnlineSettings.RoomsRelayFile)));
             _iniValues["name"] = FirstLine(GameFolder.ConfigFile(_repo, "online_name.txt"));
             // (Europe, North America East or South America: "auto" shows as the region it plays on, written only when one is picked)
             _iniValues["region"] = OpenSmash.Core.OnlineSettings.RegionShown(_repo);
@@ -2095,7 +2096,7 @@ namespace OpenSmash.Launcher
         }
 
         // The files the Settings page shows, newest change first: the game's settings menu (Esc) writes the same ones.
-        static readonly string[] SettingsFiles = { "display.ini", "controllers.ini", "online_server.txt", "online_direct.txt", "online_name.txt", "online_delay.txt", "launcher.ini" };
+        static readonly string[] SettingsFiles = { "display.ini", "controllers.ini", "online_server.txt", "online_direct.txt", "online_rooms_relay.txt", "online_name.txt", "online_delay.txt", "launcher.ini" };
         DateTime _settingsStamp;
 
         DateTime SettingsFilesStamp()
@@ -2150,7 +2151,7 @@ namespace OpenSmash.Launcher
             // (the Online rows: OpenSmash.Core.OnlineSettings, the same in every launcher. The official servers are relay
             // only: no Direct connections; the official lobby has no code and no server of one's own; the region is the
             // official lobby's - an install that names its own official server has none)
-            if (s.Key is "name" or "net_ping" or "online_delay" or "direct" or "code" or "server" or "region" || s.Key.StartsWith("room_")) return OpenSmash.Core.OnlineSettings.Shown(s.Key, lobby, _regionOverride);
+            if (s.Key is "name" or "net_ping" or "online_delay" or "direct" or "rooms_relay" or "code" or "server" or "region" || s.Key.StartsWith("room_")) return OpenSmash.Core.OnlineSettings.Shown(s.Key, lobby, _regionOverride);
             return true;
         }
 
@@ -2360,6 +2361,8 @@ namespace OpenSmash.Launcher
                 SetFirstLine(GameFolder.ConfigFile(_repo, "online_name.txt"), _iniValues.GetValueOrDefault("name", "").Trim());
             if (_changed.Contains("direct"))
                 SetFirstLine(GameFolder.ConfigFile(_repo, "online_direct.txt"), _iniValues.GetValueOrDefault("direct", "on"));
+            if (_changed.Contains("rooms_relay"))
+                SetFirstLine(GameFolder.ConfigFile(_repo, OpenSmash.Core.OnlineSettings.RoomsRelayFile), _iniValues.GetValueOrDefault("rooms_relay", OpenSmash.Core.OnlineSettings.RoomsRelayDefault));
             try
             {
                 if (_changed.Contains("reports"))

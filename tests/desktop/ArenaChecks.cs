@@ -331,8 +331,11 @@ static class ArenaChecks
         surface.Alert("SSBU Arena", "First"); surface.Alert("SSBU Arena", "Second"); surface.Activate("modal:yes");
         Check(kept == true && Asked().EndsWith("First"), "a message does not take the place of a question: it comes after the answer");
         surface.Activate("modal:yes"); Check(Asked().EndsWith("Second"), "and the next one after it"); surface.Activate("modal:yes"); Check(!surface.HasPrompt, "then nothing is left");
-        var shared = surface.ArenaSharedValues();
-        Check(shared.Keys.Order().SequenceEqual(["net_ping", "region", "reports"]), "only region, ping and crash reports are sent to SSBU Arena: " + string.Join(" ", shared.Keys));
+        string answer = Project.ConfigFile(root, "online_rooms_relay.txt"); string? given = File.Exists(answer) ? File.ReadAllText(answer) : null;   // (an earlier check of this folder may have answered)
+        File.Delete(answer); var shared = surface.ArenaSharedValues();
+        Check(shared.Keys.Order().SequenceEqual(["net_ping", "region", "reports"]), "only region, ping and crash reports are sent to SSBU Arena before the message about rooms is answered: " + string.Join(" ", shared.Keys));
+        File.WriteAllText(answer, "off"); Check(surface.ArenaSharedValues().ContainsKey("rooms_relay"), "answered: the choice about rooms is sent to SSBU Arena too");
+        if (given == null) File.Delete(answer); else File.WriteAllText(answer, given);
         string? changed = null; surface.ArenaSharedChanged += key => changed = key;
         string ping = surface.GetSetting("net_ping"); surface.ChangeSetting("net_ping", ping == "0" ? "1" : "0");
         Check(changed == "net_ping", "a changed ping is sent to SSBU Arena"); surface.ChangeSetting("net_ping", ping);

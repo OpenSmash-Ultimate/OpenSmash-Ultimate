@@ -10,7 +10,7 @@ if (args.Length == 2 && args[0] == "--go-on") { OddAnswerChecks.GoOnHere(args[1]
 if (args.Length == 1 && args[0] == SoundPlayerChecks.Stuck) { Thread.Sleep(60000); return; }   // (this program as a player that never ends)
 if (args.Length == 1 && args[0] == SoundPlayerChecks.Leaves) { SoundPlayerChecks.LeavesOne(); return; }
 if (args.Contains("--updated") && Environment.GetEnvironmentVariable(OddAnswerChecks.GoOnFile) is { } goesOn) { File.WriteAllText(goesOn, Environment.ProcessId + "|" + string.Join("|", args)); return; }   // (this program as the new launcher)
-MainWindow.AsksForController = false;   // (NewPlayerChecks.cs asks for it)
+MainWindow.AsksForController = MainWindow.AsksAboutRooms = false;   // (NewPlayerChecks.cs asks for them)
 MenuSounds.Heard = _ => { };   // (never start real afplay/pw-play during desktop tests)
 ClassicSurface.EmulatorsIn = (Path.Combine(Path.GetTempPath(), "opensmash-no-emulators"), Path.Combine(Path.GetTempPath(), "opensmash-no-emulators"));   // (not this PC's own: SetupChecks.cs)
 ClassicSurface.Motion = "full";   // (Pace.cs: --frame-rate leaves it to the launcher)
@@ -166,6 +166,14 @@ if(args.Contains("--long-run"))
     string only=Directory.CreateTempSubdirectory("opensmash-long-run-").FullName;
     AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
     try{LongRunChecks.Run(only,args);}finally{Directory.Delete(only,true);}
+    return;
+}
+if(args.Contains("--setup-reports"))
+{   // (only the setup error reports, written to a file and never sent, SetupReportChecks.cs)
+    string only=Directory.CreateTempSubdirectory("opensmash-setup-reports-").FullName;
+    Environment.SetEnvironmentVariable(SetupReport.TestVariable,Path.Combine(only,"setup_report_test.json"));
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{SetupReportChecks.Run(only);}finally{Directory.Delete(only,true);}
     return;
 }
 if(args.Contains("--comfort"))
