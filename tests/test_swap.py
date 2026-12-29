@@ -36,6 +36,7 @@ class Swap(unittest.TestCase):
         env['SSBU_SWAP_NEED_MB'] = '1'
         # (the pipe ends once the next game has ended too)
         r = subprocess.run([self.exe, case], env=env, capture_output=True, text=True, timeout=60)
+        self.assertNotIn('PROGRESS WENT BACK', r.stderr)
         return r.returncode, r.stderr.splitlines()
 
     def order(self, lines, *want):
@@ -53,13 +54,13 @@ class Swap(unittest.TestCase):
     def test_not_in_a_match(self):
         code, lines = self.run_case('fight')
         self.assertEqual(code, 0, lines)
-        self.order(lines, 'once you are back in the menus', 'match over', 'go on in a few seconds', '[settings] starting the game again', 'child reads the save', 'child plays')
+        self.order(lines, 'once you are back in the menus', 'match over', 'progress A few more seconds', '[settings] starting the game again', 'child reads the save', 'child plays')
         self.assertFalse(any('was written since' in x for x in lines), lines)   # (the match's own save is before what the next game read)
 
     def test_never_an_older_save(self):
         code, lines = self.run_case('saved')
         self.assertEqual(code, 0, lines)
-        self.order(lines, 'in a few seconds', 'the save was written since', 'gets ready with the mods', 'go on now', '[settings] starting the game again', 'child plays')
+        self.order(lines, 'progress A few more seconds...', 'the save was written since', 'gets ready with the mods', 'the buttons rest until then', '[settings] starting the game again', 'child plays')
         self.assertEqual(sum('child plays' in x for x in lines), 1, lines)
 
     def test_one_that_fails_leaves_the_game(self):

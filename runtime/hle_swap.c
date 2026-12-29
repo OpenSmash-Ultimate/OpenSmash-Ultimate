@@ -32,6 +32,7 @@ int swap_holds(void) { return 0; }
 void swap_here(void) {}
 void swap_failed(const char *why) { (void)why; }
 int swap_begin(const char *back) { (void)back; return 0; }
+void swap_name(const char *what, float from) { (void)what; (void)from; }
 int swap_can(void) { return 0; }
 int swap_on(void) { return 0; }
 void swap_watch_start(const char *root) { (void)root; }
@@ -62,7 +63,7 @@ typedef struct Shared {
     LONG focus, mode;
     u64 window;
     WINDOWPLACEMENT place;
-    char why[160];
+    char why[160], back[8];
 } Shared;
 
 /* ---- the one that gets ready ----------------------------------------------------------------------------------------- */
@@ -121,6 +122,7 @@ static DWORD WINAPI child_thread(void *unused) {
     DWORD w = WaitForSingleObject(other, 20000);
     log_back();
     InterlockedExchange(&other_gone, 1);
+    menu_say(strcmp(mine->back, "menu") ? "Installed! Taking you back to the room..." : "Installed!", strcmp(mine->back, "menu") ? 15000 : 4000);
     SAY("this game goes on%s", w == WAIT_OBJECT_0 ? "" : " (the one before is still ending)");
     return 0;
 }
@@ -171,6 +173,37 @@ static volatile LONG begun;
 static char back_to[8];
 static volatile LONG holds;
 
+/* How far it is. The two parts - the mods, then the save and the way to the menu - take about as long as the last time here
+ * (dump/skyline/swap_times.txt); past that the bar goes on ever slower, and never says it is done before it is. */
+static char mods_root[1024], what_name[120];
+static float what_from, most_shown;   /* (another try after a save starts over: the bar waits for it) */
+static unsigned took[2] = {25000, 12000};
+void swap_name(const char *what, float from) { snprintf(what_name, sizeof what_name, "%s", what); what_from = from; }
+static void took_file(int write) {
+    char path[1200];
+    unsigned a, b;
+    if (!mods_root[0]) return;
+    snprintf(path, sizeof path, "%s/dump/skyline/swap_times.txt", mods_root);
+    FILE *f = fopen(path, write ? "w" : "r");
+    if (!f) return;
+    if (write) fprintf(f, "%u %u\n", took[0], took[1]);
+    else if (fscanf(f, "%u %u", &a, &b) == 2 && a >= 1000 && a <= 600000 && b >= 1000 && b <= 600000) { took[0] = a; took[1] = b; }
+    fclose(f);
+}
+static float share_done(u64 ms, unsigned whole) {
+    float x = (float)ms / (float)whole;
+    return x < 0.9f ? x : 1 - 0.1f * 0.9f / x;
+}
+static const char AT_REST[] = "A few more seconds: the buttons rest until then.", SOON[] = "A few more seconds...";
+static void progress(int part, float done, const char *detail) {   /* (part 0: the mods, three quarters of what is left; 1: the rest) */
+    char t[200];
+    float all = part ? 0.75f + 0.25f * done : 0.75f * done;
+    if (what_name[0]) snprintf(t, sizeof t, "Installing %s", what_name);
+    else snprintf(t, sizeof t, "Installing your new mods");
+    if (all > most_shown) most_shown = all;
+    menu_progress(t, detail, what_from + (1 - what_from) * most_shown, 1500);
+}
+
 int swap_on(void) { return begun != 0; }
 int swap_holds(void) { return holds && !game_fight_on(); }
 
@@ -214,6 +247,8 @@ static int one(Shared *s, const char *name, int again) {
     memset(s, 0, sizeof *s);
     s->magic = MAGIC;
     s->old_pid = GetCurrentProcessId();
+    snprintf(s->back, sizeof s->back, "%s", back_to);
+    took_file(0);
     SetEnvironmentVariableA("SSBU_SWAP", name);
     SetEnvironmentVariableA("SSBU_SHARE_RETURN", back_to);
     SetEnvironmentVariableA("SSBU_BENCH", NULL);   /* (a test match, this game's alone: hle_bench.c) */
@@ -223,8 +258,15 @@ static int one(Shared *s, const char *name, int again) {
     if (!made) return 0;
     CloseHandle(pi.hThread);
     SAY("process %lu gets ready with the mods as they are now (back to: %s)", pi.dwProcessId, back_to);
-    for (;;) {
+    for (u32 tick = 0;; tick++) {
         Sleep(50);
+        if (!(tick % 4)) {
+            u64 ms = GetTickCount64() - t0;
+            if (!said) progress(0, share_done(ms, took[0]), "You can keep playing while it goes on.");
+            else if (!loading) progress(0, 1, "Almost there! It goes on once you are back in the menus.");
+            else if (loading == 1) progress(1, share_done(ms, took[1]), holds ? AT_REST : SOON);
+            else progress(1, 1, "Ready! It goes on once you are back in the menus.");
+        }
         HANDLE p = s->new_pid && (DWORD)s->new_pid != pi.dwProcessId ? OpenProcess(SYNCHRONIZE, FALSE, (DWORD)s->new_pid) : NULL;
         int gone = WaitForSingleObject(pi.hProcess, 0) != WAIT_TIMEOUT && (!p || WaitForSingleObject(p, 0) != WAIT_TIMEOUT);
         if (p) CloseHandle(p);
@@ -234,8 +276,8 @@ static int one(Shared *s, const char *name, int again) {
             if (!s->at_save && !s->ready) continue;
             if (!said) {
                 said = 1;
-                SAY("the mods are in after %.1f s", (double)(GetTickCount64() - t0) / 1000);
-                if (!may_go() && !again) menu_toast_for("The new mods are ready: they go on once you are back in the menus", 8000);
+                took[0] = (unsigned)(GetTickCount64() - t0);
+                SAY("the mods are in after %.1f s", (double)took[0] / 1000);
             }
             if (!may_go()) continue;
             saves = fs_save_commits();
@@ -243,7 +285,7 @@ static int one(Shared *s, const char *name, int again) {
             t0 = GetTickCount64();
             InterlockedExchange(&holds, again || strcmp(back_to, "menu"));
             InterlockedExchange(&s->load, 1);
-            menu_toast_for(holds ? "Your new mods go on now: a few seconds..." : "Your new mods go on in a few seconds", 8000);
+            progress(1, 0, holds ? AT_REST : SOON);
             continue;
         }
         if (game_fight_on()) InterlockedExchange(&holds, 0);
@@ -254,7 +296,7 @@ static int one(Shared *s, const char *name, int again) {
             CloseHandle(pi.hProcess);
             return -1;
         }
-        if (loading == 1) { loading = 2; SAY("ready %.1f s later", (double)(GetTickCount64() - t0) / 1000); }
+        if (loading == 1) { loading = 2; took[1] = (unsigned)(GetTickCount64() - t0); took_file(1); SAY("ready %.1f s later", (double)(GetTickCount64() - t0) / 1000); }
         if (may_go()) break;
     }
     HWND w = (HWND)gfx_window_handle();
@@ -286,18 +328,21 @@ static DWORD WINAPI begin_thread(void *unused) {
     HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Shared), name);
     Shared *s = m ? MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof *s) : NULL;
     int r = 0;
+    most_shown = 0;
     for (int i = 0; s && i < AGAIN_MAX && (r = one(s, name, i)) < 0; i++) InterlockedExchange(&holds, 0);
     InterlockedExchange(&holds, 0);
     if (s) UnmapViewOfFile(s);
     if (m) CloseHandle(m);
     (void)r;
+    menu_progress(NULL, NULL, 0, 0);
+    swap_name("", 0);
     if (strcmp(back_to, "menu")) {   /* (a mod the player asked for in a room, who waits for it: the way with a new start) */
         SAY("the game starts again instead");
         while (!may_go()) Sleep(100);
         SetEnvironmentVariableA("SSBU_SHARE_RETURN", back_to);
         settings_restart();
     }
-    menu_toast_for("The new mods could not be made ready while you play. Restart the game to turn them on (Game page).", 10000);
+    menu_say("The new mods could not be made ready while you play. Restart the game to turn them on (Game page).", 10000);
     InterlockedExchange(&begun, 0);
     return 0;
 }
@@ -312,8 +357,6 @@ int swap_begin(const char *back) {
 }
 
 /* ---- mods put in the folder while the game runs ------------------------------------------------------------------------ */
-static char mods_root[1024];
-
 static DWORD WINAPI watch_thread(void *unused) {
     (void)unused;
     swap_wait_turn();
@@ -336,14 +379,14 @@ static DWORD WINAPI watch_thread(void *unused) {
         while (game_fight_on() || swap_on()) Sleep(500);
         if (!mods_folders_changed(names, sizeof names) || !swap_can()) continue;
         SAY("new in the mods folder: %s", names[0] ? names : "(something taken away)");
-        snprintf(q, sizeof q, names[0] ? "New mod: %.120s. Load it now?" : "The mods changed. Load the change now?", names);
+        snprintf(q, sizeof q, names[0] ? "A new mod named\n%.120s\nis here!" : "Your mods changed!", names);
         const char *yes = getenv("SSBU_SWAP_YES");
         int a = yes && *yes ? *yes == '1' : -1;
         if (a < 0) {
-            while (game_fight_on() || !menu_ask(q, "You can go on playing while it gets ready. It takes about half a minute.")) Sleep(500);
+            while (game_fight_on() || !menu_ask(q, "Load it now? You can keep playing meanwhile.")) Sleep(500);
             while ((a = menu_ask_answer()) < 0) Sleep(100);
         }
-        if (a && swap_begin("menu")) menu_toast_for("Getting your mods ready: go on playing", 6000);
+        if (a) { swap_name(names, 0); swap_begin("menu"); }
     }
     return 0;
 }

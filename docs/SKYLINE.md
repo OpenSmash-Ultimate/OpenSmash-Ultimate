@@ -37,6 +37,7 @@ ARCropolis, the CSK Collection, Smashline and the plugins set the game up once, 
 1. The second game starts with no window, sound, controllers or network, and writes no save. Its log is `build/play.next.log` until it is the one played, then `build/play.log` as usual.
 2. It stops where the game opens its save. The mods are in by then: about 12 to 22 s, during which you go on playing, in a match too.
 3. Once you are in no match and on a menu or a select screen, it reads the save and goes to the main menu: about 8 to 10 s.
+   A bar at the bottom shows how far it is, in both steps: by the time they took the last time (`dump/skyline/swap_times.txt`).
 4. It puts its window where the first one's is, and the first one ends. In a room, it then goes back into it (`runtime/hle_menu_walk.c`).
 
 If the save was written during step 3, the second game is dropped and another gets ready; the controllers rest during that one's step 3, so it is not dropped again. If the second game fails, the first goes on (in a room, for a mod that was asked for, it starts again as before). It takes 3 to 4.5 GB of memory for that time and is not tried with less than 6.5 GB free.

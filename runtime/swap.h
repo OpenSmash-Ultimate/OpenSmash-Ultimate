@@ -10,6 +10,7 @@ void swap_failed(const char *why);
 /* back: "menu" the main menu, "host" a room of its own, "join" the room of another. 1: one gets ready, and takes over by itself;
  * 0: not on this PC now (memory), and the caller starts the game again instead. Any thread. */
 int swap_begin(const char *back);
+void swap_name(const char *what, float from);   /* what the next swap_begin's progress is called, and how much of it is done by then (0..1) */
 int swap_can(void);                        /* whether swap_begin would */
 int swap_on(void);                         /* one gets ready behind this game */
 void swap_watch_start(const char *root);   /* (hle_mod_switch.c) mods put in the folder while the game runs are offered */

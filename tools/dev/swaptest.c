@@ -20,10 +20,17 @@ int mods_folders_changed(char *names, size_t n) { (void)names; (void)n; return 0
 int ldn_role(void) { return 0; }
 void menu_walk_clock(void) {}
 void watchdog_pause(int on) { (void)on; }
-void menu_toast_for(const char *text, unsigned ms) {
+void menu_say(const char *text, unsigned ms) { (void)ms; SAY("says %s", text); }
+void menu_progress(const char *title, const char *detail, float part, unsigned ms) {   /* (each detail once, and that it only goes on) */
+    static char last[200];
+    static float at;
     (void)ms;
-    SAY("toast: %s", text);
-    if (!strcmp(which, "saved") && !saves && strstr(text, "a few seconds")) InterlockedIncrement(&saves);
+    if (!title) { at = 0; return; }
+    if (part > 1 || part < at) SAY("PROGRESS WENT BACK %f to %f", at, part);
+    at = part;
+    if (strcmp(last, detail)) { snprintf(last, sizeof last, "%s", detail); SAY("progress %s", detail);
+    if (!strcmp(which, "saved") && !saves && strstr(detail, "few more seconds")) InterlockedIncrement(&saves);
+    }
 }
 int menu_ask(const char *text, const char *note) { (void)text; (void)note; return 0; }
 int menu_ask_answer(void) { return 0; }

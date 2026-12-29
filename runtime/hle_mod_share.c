@@ -244,6 +244,7 @@ static void picks_look(void) {
 /* -1 not yet, 0 no, 1 yes. One at a time, never over a fight. */
 enum { BY_TAKER = 1, BY_OWNER };
 static int asking;   /* (whose question is up) */
+static char sending[200];   /* (the progress of a mod going out) */
 static int ask(int by, const char *q, const char *detail) {
     if (auto_answer >= 0) { SAY("%s (%s): %s", q, detail, auto_answer ? "yes" : "no"); return auto_answer; }
     if (asking && asking != by) return -1;
@@ -383,11 +384,11 @@ static void owner_tick(void) {
     if (!m) a = 0;
     if (a < 0) {
         char q[200], d[300], s[32];
-        snprintf(q, sizeof q, "%s wants your mod. Send it?", who);
-        snprintf(d, sizeof d, "%s (%s). You can keep playing while it is sent.", m->name, size_text(m->size, s, sizeof s));
+        snprintf(q, sizeof q, "%s wants your mod!", who);
+        snprintf(d, sizeof d, "%s (%s)\nSend it? You can keep playing meanwhile.", m->name, size_text(m->size, s, sizeof s));
         if ((a = ask(BY_OWNER, q, d)) < 0) return;
         if (nanswers < 64) { answers[nanswers].ip = q_ip; answers[nanswers].hash = q_hash; answers[nanswers++].yes = a; }
-        if (a) { snprintf(d, sizeof d, "Sending %s to %s...", m->name, who); menu_toast(d); }
+        if (a) { snprintf(sending, sizeof sending, "Sending %s to %s", m->name, who); menu_progress(sending, "", 0, 4000); }
     }
     send_answer(q_ip, q_hash, a);
     q_ip = 0;
@@ -407,7 +408,7 @@ static void follow_host(void) {
         sent_at = 0;
         if (t - since < 180000) {   /* (their next game takes a minute or more on a slow PC) */
             SAY("the room closed: its player starts the game again with the mod");
-            menu_toast_for("The other player's game starts again with your mod. Back in their room in a moment...", 15000);
+            menu_say("The other player's game is putting your mod on.\nBack in their room in a moment...", 15000);
             menu_walk_start();
         }
     }
@@ -439,6 +440,15 @@ static int serve_tick(void) {
         net_share_send(g.ip, b, (u32)(HEAD + 8 + n));
         sent++;
         if ((u64)(g.block + 1) * BLOCK >= p->total) sent_at = t;
+        static u64 said_at;
+        static u32 of, most;   /* (a block asked for again is behind the ones already gone) */
+        if (of != g.hash || t - said_at > 5000) most = 0;
+        of = g.hash;
+        if (g.block > most) most = g.block;
+        if (t - said_at >= 250) {
+            said_at = t;
+            menu_progress(sending[0] ? sending : "Sending your mod", "You can keep playing.", (float)((double)(most + 1) * BLOCK / (double)p->total), 2500);
+        }
     }
     if (!fast) budget -= sent;
     return sent;
@@ -480,7 +490,7 @@ static void get_fail(const char *why) {
     char t[300];
     snprintf(t, sizeof t, "%s did not arrive: %s", get.name, why);
     SAY("%s", t);
-    menu_toast_for(t, 8000);
+    menu_say(t, 8000);
     settle(get.hash);
     get_close();
 }
@@ -511,6 +521,8 @@ static int get_open(void) {
     ReleaseSRWLockExclusive(&lock);
     return data && have && get.fly;
 }
+enum { UNPACK_PCT = 12, ADD_PCT = 18 };   /* (of the installing: the rest is the next game's, hle_swap.c) */
+#define UNPACK_PART (UNPACK_PCT / 100.0f)
 /* What came, as the mod's folder in mods/: 1 */
 static int unpack(char *folder, size_t cap) {
     const u8 *m = get.data, *end = m + get.manifest_len;
@@ -521,8 +533,11 @@ static int unpack(char *folder, size_t cap) {
     char tmp[1200], path[1800];
     snprintf(tmp, sizeof tmp, "%s/mods/.incoming/%08x", root, get.hash);
     CreateDirectoryA(tmp, NULL);
+    char title[200];
+    snprintf(title, sizeof title, "Installing %s", get.name);
     for (u32 i = 0; i < n; i++) {
         if (end - q < 10) return 0;
+        if (!(i % 16)) menu_progress(title, "Unpacking its files...", UNPACK_PART * (float)((double)at / (double)get.total), 10000);
         u32 l = r16(q);
         char rel[420];
         if (l > 400 || (size_t)(end - q) < 10u + l) return 0;
@@ -553,6 +568,8 @@ static void get_done(void) {
     SAY("%s is here: %llu bytes in %.1f s", get.name, (unsigned long long)get.total, (double)(now() - get.began) / 1000);
     if (!unpack(folder, sizeof folder)) { get_fail("its files are not right"); return; }
     snprintf(args, sizeof args, "share-add \"%s\"", folder);
+    snprintf(t, sizeof t, "Installing %s", folder);
+    menu_progress(t, "Turning it on...", UNPACK_PART, 60000);
     int code = mods_run_tool(args, 10 * 60 * 1000);
     if (code) { get_fail("it is in your mods folder, but could not be turned on"); return; }
     u32 hash = get.hash;
@@ -560,15 +577,15 @@ static void get_done(void) {
     settle(hash);   /* (this start does not have it yet: not asked about again) */
     const char *stay = getenv("SSBU_SHARE_STAY");
     int role = ldn_role();
+    swap_name(folder, ADD_PCT / 100.0f);
     if (!(stay && *stay == '1') && swap_begin(role == 1 ? "host" : "join")) {   /* (hle_swap.c: the game with it gets ready behind this one) */
         snprintf(t, sizeof t, "%s is here. Getting it ready: about half a minute, then you are back in the room by yourself", folder);
         SAY("%s", t);
-        menu_toast_for(t, 12000);
         return;
     }
     snprintf(t, sizeof t, "%s is ready. Back in the room in a moment...", folder);
     SAY("%s", t);
-    menu_toast_for(t, 6000);
+    menu_say(t, 6000);
     if (stay && *stay == '1') return;
     for (int i = 0; i < 40; i++) { serve_tick(); Sleep(50); }
     while (game_fight_on()) Sleep(200);
@@ -627,13 +644,13 @@ static int taker_tick(void) {   /* (1: blocks are coming) */
         return 0;
     }
     if (get.state == G_ASK) {
-        snprintf(q, sizeof q, "%s picked a mod you don't have", get.who);
-        snprintf(d, sizeof d, "%s (%s). Ask for it? If %s says yes it downloads by itself, and you play on.", get.name, size_text(get.size, s, sizeof s), get.who);
+        snprintf(q, sizeof q, "%s picked a mod\nyou don't have!", get.who);
+        snprintf(d, sizeof d, "%s (%s)\nAsk %s for it?", get.name, size_text(get.size, s, sizeof s), get.who);
         int a = ask(BY_TAKER, q, d);
         if (a < 0) return 0;
         if (!a) { settle(get.hash); get_close(); return 0; }
         snprintf(d, sizeof d, "Asked %s for %s...", get.who, get.name);
-        menu_toast(d);
+        menu_say(d, 5000);
         get.state = G_WAIT;
         get.asked_at = 0;
         get.began = t;
@@ -658,6 +675,14 @@ static int taker_tick(void) {   /* (1: blocks are coming) */
     if (get.got == get.blocks) { get_done(); return 0; }
     if (t - get.heard > 30000) { get_fail("the connection stopped"); return 0; }
     get_ask_blocks();
+    static u64 drawn_at;
+    static char speed[60];
+    if (!get.said_got) speed[0] = 0;
+    if (t - drawn_at >= 100) {
+        drawn_at = t;
+        snprintf(q, sizeof q, "Downloading %s", get.name);
+        menu_progress(q, speed[0] ? speed : "You can keep playing.", (float)get.got / (float)get.blocks, 5000);
+    }
     if (t - get.said_at >= 1000) {
         double sec = (double)(t - get.said_at) / 1000, rate = (double)(get.got - get.said_got) * BLOCK / sec;
         u64 left = (u64)(get.blocks - get.got) * BLOCK;
@@ -665,7 +690,8 @@ static int taker_tick(void) {   /* (1: blocks are coming) */
         snprintf(d, sizeof d, "Getting %s: %d%%, %.1f MB/s%s", get.name, (int)((u64)get.got * 100 / get.blocks), rate / (1 << 20), "");
         if (eta >= 60) snprintf(d + strlen(d), sizeof d - strlen(d), ", %d min left", (eta + 59) / 60);
         else if (eta) snprintf(d + strlen(d), sizeof d - strlen(d), ", %d s left", eta);
-        if (!game_fight_on()) menu_toast(d);
+        snprintf(speed, sizeof speed, "%.1f MB/s", rate / (1 << 20));
+        if (eta) snprintf(speed + strlen(speed), sizeof speed - strlen(speed), eta >= 60 ? ", about %d min left" : ", %d s left", eta >= 60 ? (eta + 59) / 60 : eta);
         SAY("%s (window %.0f, %.0f ms)", d, get.window, get.rtt);
         get.said_at = t; get.said_got = get.got;
     }

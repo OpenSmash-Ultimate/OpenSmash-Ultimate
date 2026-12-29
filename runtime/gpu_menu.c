@@ -79,6 +79,31 @@ static void toast_for(const char *text, unsigned ms)
 
 void menu_toast(const char *text) { toast_for(text, 4000); }
 
+/* In the look of the game's own box (gpu_game_box.h): what goes on with a mod, or a message about one. */
+static char going[200], going_detail[200];   /* (toast_lock) */
+static float going_part;
+static volatile ULONGLONG going_until;
+void menu_progress(const char *title, const char *detail, float part, unsigned ms)
+{
+    AcquireSRWLockExclusive(&toast_lock);
+    snprintf(going, sizeof going, "%s", title ? title : "");
+    snprintf(going_detail, sizeof going_detail, "%s", detail ? detail : "");
+    going_part = part;
+    going_until = title ? GetTickCount64() + ms : 0;
+    ReleaseSRWLockExclusive(&toast_lock);
+}
+void menu_say(const char *text, unsigned ms) { menu_progress(text, "", -1, ms); }
+static int going_now(char *title, char *detail, size_t size, float *part)
+{
+    AcquireSRWLockExclusive(&toast_lock);
+    int show = going_until && GetTickCount64() < going_until;
+    snprintf(title, size, "%s", ui_text(going));
+    snprintf(detail, size, "%s", ui_text(going_detail));
+    *part = going_part;
+    ReleaseSRWLockExclusive(&toast_lock);
+    return show;
+}
+
 static char corner[240]; /* (menu_corner; toast_lock) */
 static volatile LONG corner_on, corner_lit, corner_w; /* (corner_w: its width as drawn last, in 1080p pixels) */
 #define CORNER_X 40 /* right of the character select's title, in the green strip (1080p pixels from the middle, and from the top) */
@@ -209,7 +234,7 @@ static void private_play_notices(void)
 int menu_visible(void)
 {
     private_play_notices();
-    return open_ || news_open_ || wait_on || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
+    return open_ || news_open_ || wait_on || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)) || (going_until && GetTickCount64() < going_until); }
 
 /* ---- keys from the window's thread ---------------------------------------------------- */
 static volatile LONG q[64], q_head, q_tail;
@@ -367,6 +392,7 @@ static int restart_pending;
 static volatile LONG ask_state;
 static char ask_q[200], ask_detail[400];
 static int ask_opened;
+static int ask_yes = 1;   /* (the button chosen: OK, or Not Now) */
 #define R_ASK 9001   /* (confirm's, no row of a page) */
 static int *overlay_on;           /* the frame-rate overlay's switch (gpu_d3d11.c) */
 static int *overlay_details;      /* and the switch of its details (F2), so that the row can show and set all three steps */
@@ -3023,7 +3049,9 @@ static void mouse_hover(void)
     const Hit *t = hit_at(NULL);
     if (!t)
         return;
-    if (t->kind == HIT_GRID)
+    if (confirm == R_ASK && (t->kind == HIT_YES || t->kind == HIT_NO))
+        ask_yes = t->kind == HIT_YES;
+    else if (t->kind == HIT_GRID)
     {
         grid_r = t->a;
         grid_c = t->b;
@@ -3048,7 +3076,11 @@ static void event(int ev, unsigned ch)
 {
     if (confirm)
     {
-        if (ev == EV_A || ev == EV_ENTER)
+        if (confirm == R_ASK && (ev == EV_LEFT || ev == EV_RIGHT))
+            ask_yes = ev == EV_RIGHT;
+        else if (confirm == R_ASK && !ask_yes && (ev == EV_A || ev == EV_ENTER))
+            event(EV_B, 0);
+        else if (ev == EV_A || ev == EV_ENTER)
         {
             int what = confirm;
             confirm = 0;
@@ -3229,6 +3261,7 @@ static void mouse_press(int v)
         event(h.kind == HIT_PREV ? EV_PREV : EV_NEXT, 0);
         break;
     case HIT_YES:
+        ask_yes = 1;
         event(EV_A, 0);
         break;
     case HIT_NO:
@@ -3716,6 +3749,7 @@ int menu_frame(int *overlay, int f3)
         if (!open_)
             open_menu();
         confirm = R_ASK;
+        ask_yes = 1;
         foot = 0;
         nav_held = nb;
         InterlockedExchange(&ask_state, 2);
@@ -3947,6 +3981,8 @@ static void box(float x, float y, float w, float h, float s)
     ovl_rect(x, y, w, h, OVL_RGBA(14, 16, 24, 245));
     ovl_rect(x, y, w, 3 * s, OVL_RGBA(225, 60, 60, 255));
 }
+
+#include "gpu_game_box.h"
 
 /* The message showing now (its time starting at the first look), or 0. */
 static int toast_now(char *t, size_t size)
@@ -4948,18 +4984,25 @@ static void news_tab_draw(float w, float h, float s, float yoff)
 /* The question over everything: an answer the menu, or the game (menu_ask), waits for. */
 static void confirm_draw(float w, float h, float s)
 {
+    if (confirm == R_ASK)
+    { /* (as the game asks) */
+        GbRect at[2];
+        nhits = 0;
+        gb_ask(w, h, ask_q, ask_detail, ask_yes, at);
+        for (int k = 0; k < 2; k++)
+            hit_add(at[k].x, at[k].y, at[k].w, at[k].h, k ? HIT_YES : HIT_NO, 0, 0);
+        return;
+    }
     const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(150, 155, 170, 255), AMBER = OVL_RGBA(245, 190, 90, 255);
     float bw = 820 * s;
-    const char *q = confirm == R_ASK            ? ask_q
-                    : confirm == R_RESTART      ? "Start the game again?"
+    const char *q = confirm == R_RESTART        ? "Start the game again?"
                     : confirm == R_QUIT         ? "Quit the game?"
                     : confirm == R_REMAP_RESET  ? "Reset buttons to defaults?"
                     : confirm == R_STICKS_RESET ? "Reset sticks to defaults?"
                     : confirm == R_RUMBLE_RESET ? "Reset rumble to defaults?"
                     : confirm == R_KEYS_RESET   ? "Reset keyboard keys to defaults?"
                                                 : "Reset controller to defaults?";
-    const char *q2 = confirm == R_ASK           ? ask_detail
-                     : confirm == R_RESTART || confirm == R_QUIT ? "A match in progress is lost."
+    const char *q2 = confirm == R_RESTART || confirm == R_QUIT ? "A match in progress is lost."
                      : confirm == R_REMAP_RESET  ? "Every button of this controller goes back to its default control."
                      : confirm == R_STICKS_RESET ? "Dead zone, range, calibration and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
                      : confirm == R_RUMBLE_RESET ? "Rumble goes back on, at this controller's default strength."
@@ -5027,7 +5070,12 @@ void menu_draw(float w, float h)
         else if (news_tab_up() && k > 0)
             news_tab_draw(w, h, s, -(1 - k) * (48 * 1.35f * s + 4 * s));
         draw_corner(w, s);
-        draw_toast(w, h, s);
+        char title[200], detail[200];
+        float part;
+        if (!news_open_ && !game_fight_on() && going_now(title, detail, sizeof title, &part))
+            gb_progress(w, h, title, detail, part);
+        else
+            draw_toast(w, h, s);
         return;
     }
     nhits = 0;
@@ -5058,6 +5106,13 @@ void menu_draw(float w, float h)
         snprintf(banner, sizeof banner, ui_text("Some changes take effect when the game starts again: Game > Restart the game."));
     char t[480];
     int have_toast = toast_now(t, sizeof t);
+    char title[200], detail[200];
+    float part;
+    if (!have_toast && going_now(title, detail, sizeof title, &part))
+    {
+        have_toast = 1;
+        snprintf(t, sizeof t, part < 0 ? "%s" : "%s: %d%%", title, (int)(part * 100));
+    }
     if (have_toast)
         ovl_text(px + 300 * s, py + 34 * s, 24 * s, WHITE, t); /* (a message, in the menu: here) */
     else if (banner[0])
