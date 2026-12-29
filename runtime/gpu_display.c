@@ -440,12 +440,13 @@ int display_movie_playing(void) {
     }
     return playing;
 }
+int game_fight_stale(void);  /* (hle_fight_test.c: a fight left from its pause menu keeps its flag) */
 int display_refresh_mult(void) {
     load();
     int fps = display_frame_rate(), m = fps >= 240 ? 4 : fps >= 120 ? 2 : 1;
     if (m == 1 || display_frame_rate_refused) return 1;
-#ifndef _WIN32
-    return 1;   /* (120/240 are Windows-only for now: net_match_now() does not see every networked match elsewhere) */
+#ifdef __APPLE__
+    return 1;   /* (120/240 are for Windows and Linux: net_match_now() sees no networked match on macOS, host.c) */
 #endif
     static int runahead = -1;
     if (runahead < 0) { const char *e = getenv("SSBU_RUNAHEAD"); runahead = e && *e ? atoi(e) > 0 : 0; }
@@ -454,7 +455,7 @@ int display_refresh_mult(void) {
     if (net_match_now()) { net_fight = 1; return 1; }
     if (net_fight) { if (game_fight_on()) return 1; net_fight = 0; }
     if (display_movie_playing()) return 1;   /* (a movie: at the game's own 60, display_movie_job) */
-    return game_fight_on() && !menu_is_open() ? m : 1;   /* (#695: menus at 60, the higher rate in offline fights) */
+    return game_fight_on() && !game_fight_stale() && !menu_is_open() ? m : 1;   /* (#695: menus at 60, the higher rate in offline fights) */
 }
 Pacing display_pacing(void) { load(); return cfg.pacing; }
 const char *display_gpu(void) { load(); return cfg.gpu; }
