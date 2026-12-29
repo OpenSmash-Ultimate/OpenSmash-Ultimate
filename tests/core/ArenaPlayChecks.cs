@@ -76,6 +76,24 @@ static class ArenaPlayChecks
         var r = Ready();
         check(r.Kind == ArenaStateKind.Ready && r.Protocol == 2 && r.Has("play") && r.Has("settings-set") && r.Has("uninstall") && !r.Has("teleport")
               && r.SettingsRev != null && !r.GameRunning && !r.LauncherOpen, "arena v2 status: Ready, protocol 2, its commands (" + r + ")");
+        // the shaders before Play; an SSBU Arena that does not say (older) is left as it was
+        ArenaState With(string shaders, ArenaRelease latest = null, string archive = null)
+        {
+            var l = Read("status_v2.jsonl").Single(x => x.Ev == "status"); l.ShadersState = shaders;
+            return ArenaCard.FromInstall(l, null, null, latest, true, archive);
+        }
+        string[] Ids(ArenaState s) => ArenaText.Buttons(s, new ArenaButtonInputs()).Where(b => b.On).Select(b => b.Id).ToArray();
+        check(!r.NeedsShaders && Ids(r).SequenceEqual(new[] { "arena:play", "arena:offline" }) && Ids(With("ready")).SequenceEqual(Ids(r)) && Ids(With("not_supported")).SequenceEqual(Ids(r)),
+              "arena shaders: ready, not supported or not said: Play");
+        check(With("needed").NeedsShaders && Ids(With("needed")).SequenceEqual(new[] { "arena:shaders" }) && Ids(With("failed")).SequenceEqual(new[] { "arena:play", "arena:offline", "arena:shaders" })
+              && ArenaText.Shaders(With("failed")) != "" && ArenaText.Shaders(With("ready")) == "", "arena shaders: needed: no Play; failed: Play, and it is said");
+        check(ArenaText.Left(new ArenaProgress { EtaSeconds = 59 }).Text == "less than a minute left" && ArenaText.Left(new ArenaProgress { EtaSeconds = 61 }).Args[0] is 2
+              && ArenaText.Left(new ArenaProgress()).Text == "", "arena shaders: the time left in words");
+        // (macOS, Linux) another archive under the same version number is an update
+        string one = new string('a', 64), two = new string('b', 64);
+        ArenaRelease Same(string sha) => new ArenaRelease { Version = r.Version, SumsSha256 = sha };
+        check(With("ready", Same(one), one).Kind == ArenaStateKind.Ready && With("ready", Same(two), one) is { Kind: ArenaStateKind.UpdateAvailable, GameBehind: true }
+              && With("ready", Same(two)).Kind == ArenaStateKind.Ready, "arena release: the same version, another archive: an update; not known which: none");
         check(!ArenaCard.FromInstall(Read("status.jsonl").Single(x => x.Ev == "status"), null, null, null).Has("play"), "arena v1 status: no play command");
 
         var off = Read("play_offline.jsonl");

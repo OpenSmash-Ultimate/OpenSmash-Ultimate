@@ -81,7 +81,7 @@ public sealed partial class ClassicSurface
         ("invert_lx", "Controllers", "Invert left stick sideways", ""), ("invert_ly", "Controllers", "Invert left stick up/down", ""),
         ("invert_rx", "Controllers", "Invert right stick sideways", ""), ("invert_ry", "Controllers", "Invert right stick up/down", ""),
         ("repair_files", "Files", "Check and repair", "Missing or changed game files are made again."),
-        ("delete_shaders", "Files", "Reset shaders", "For wrong pictures after a driver update. The next start takes about 10 minutes."),
+        ("delete_shaders", "Files", "Reset shaders", "For wrong pictures after a driver update. They are then prepared again."),
     ];
     static readonly Dictionary<string, string[]> ArenaChoiceWords = new()
     {

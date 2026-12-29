@@ -89,7 +89,7 @@ public sealed partial class ClassicSurface
             case ArenaStateKind.NotInstalled:
                 return DiskTooSmall(s)
                     ? UiLocale.Format("Needs {0} GB free on {1} ({2} GB free)", ArenaState.NeedGbNew, s.HintDrive!.TrimEnd('\\'), Math.Floor(s.HintFreeGb!.Value))
-                    : UiLocale.Text("About 4 GB and 20 to 40 minutes. You can keep playing meanwhile.");
+                    : UiLocale.Text("About 5 GB and 10 to 40 minutes. You can keep playing meanwhile.");
             case ArenaStateKind.Incomplete:
                 return UiLocale.Text(s.Cancelled ? "The install was cancelled. It goes on where it stopped." : "The install of SSBU Arena did not finish. It goes on where it stopped.");
             case ArenaStateKind.UpdateAvailable:
@@ -103,6 +103,7 @@ public sealed partial class ClassicSurface
                     : UiLocale.Text(ArenaText.Error(s.ErrorName));
             case ArenaStateKind.Ready:
                 if (GameRunning) return UiLocale.Text(ArenaBlocked);
+                if (ArenaText.Shaders(s) is { Length: > 0 } shaders) return UiLocale.Text(shaders);
                 if (Community.Busy) return UiLocale.Text("Finish in the browser.");
                 if (s.Play?.Hint == "smart_app_control") return UiLocale.Text("Windows blocked SSBU Arena's game. Turn off Smart App Control in Windows Security.");   // (the shared sentence is too long here)
                 if (ArenaText.LastPlay(s) is { Length: > 0 } last) return UiLocale.Text(last);
@@ -123,7 +124,7 @@ public sealed partial class ClassicSurface
         {
             line = UiLocale.Text(ArenaText.Phase(p.Phase, state.Kind == ArenaStateKind.Starting));
             if (!p.Indeterminate) percent = (int)Math.Floor(p.Percent);
-            if (p.EtaSeconds is double eta && eta > 0) detail = eta < 90 ? UiLocale.Text("less than 2 min left") : UiLocale.Format("about {0} min left", Math.Round(eta / 60));
+            if (ArenaText.Left(p) is { Text: not "" } left) detail = UiLocale.Format(left.Text, left.Args);
         }
         else if (state.Kind is ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable && MyRankedRow() is { } mine)   // (the player's own tier and rating once they are on the board)
         {
@@ -154,6 +155,7 @@ public sealed partial class ClassicSurface
         "arena:offline" => "Start SSBU Arena without going online.",
         "arena:signin" => "Sign in to play online.",
         "arena:install" => "Download and install SSBU Arena.",
+        "arena:shaders" => "Play opens when they are done.",
         "arena:update" => "Get the new version of SSBU Arena.",
         "arena:cancel" => "Stop. You can go on later.",
         "arena:retry" => "Try the same thing again.",

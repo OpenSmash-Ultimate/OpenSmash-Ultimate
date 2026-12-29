@@ -60,7 +60,8 @@ public sealed partial class ClassicSurface
         {
             string does = OpenSmash.Launcher.UiLocale.Text(OpenSmash.Core.Arena.ArenaText.Phase(step.Phase, true));
             if (step.Indeterminate) return does;
-            string left = step.EtaSeconds is not > 0 ? "" : "  \u00B7  " + (step.EtaSeconds < 90 ? OpenSmash.Launcher.UiLocale.Text("less than 2 min left") : OpenSmash.Launcher.UiLocale.Format("about {0} min left", Math.Round(step.EtaSeconds.Value / 60)));
+            var (time, args) = OpenSmash.Core.Arena.ArenaText.Left(step);
+            string left = time == "" ? "" : "  \u00B7  " + OpenSmash.Launcher.UiLocale.Format(time, args);
             return does + "  " + (int)Math.Floor(step.Percent) + "%" + left;
         }
         return _startUsual > 0 && t > Math.Max(8, _startUsual * 1.8) ? "Taking longer than last time" : t > 25 ? "Still starting" : "";

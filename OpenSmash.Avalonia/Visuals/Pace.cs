@@ -12,8 +12,11 @@ public sealed partial class ClassicSurface
     /// <summary>something has changed: it is painted, and what it sets moving is seen at the screen's own pace</summary>
     public new void InvalidateVisual() { _wokenAt = Now; base.InvalidateVisual(); if (_resting) { Rested(); NextFrame(); } }
 
+    /// <summary>how far a job is: seen with the next frame, but it does not set a resting page moving again</summary>
+    internal void TellProgress() { if (FrozenTime != null || !_resting) base.InvalidateVisual(); }
+
     /// <summary>1 while what is selected breathes and pictures float, 0 once they rest</summary>
-    float Life => _calm ? 0 : FrozenTime != null ? 1 : Plain ? 0 : SetupBusy ? Clamp01((float)(Full - (Now - _wokenAt)) / .4f) : Clamp01((float)(Living - (Now - _wokenAt)) / 1.5f);
+    float Life => _calm ? 0 : FrozenTime != null ? 1 : Plain ? 0 : SetupBusy || ArenaInstalls ? Clamp01((float)(Full - (Now - _wokenAt)) / .4f) : Clamp01((float)(Living - (Now - _wokenAt)) / 1.5f);
 
     /// <summary>called while painting by what goes on by itself until its work is done (a bar that runs, a light over a job): it is
     /// not left standing when the rest of the page comes to rest</summary>
@@ -56,6 +59,7 @@ public sealed partial class ClassicSurface
         if (SetupBusy) return SetupPace(since, front);   // (SetupMenu.cs)
         if (!front && ReplayReady && _replayPlays && TopLevel.GetTopLevel(this) is Window { WindowState: not WindowState.Minimized }) return WindowFrame.OnCard ? 1 / 60.0 : 1 / 30.0;   // (a match is watched, also beside another window)
         if (since < Full) return front ? 0 : 1 / 30.0;
+        if (ArenaInstalls) return .5;   // (SSBU Arena is being built, or its shaders made: the processor is theirs)
         if (front && Plain && since < Living && Now - _madeAt < .1) return 1 / 30.0;
         if (Pacing == "every" && front && since < Living) return 0;
         if (front && (busy || since < Living && !Plain)) return Plain || !WindowFrame.OnCard ? 1 / 30.0 : 1 / 60.0;   // (painted by the processor, 60 took more than one of it)

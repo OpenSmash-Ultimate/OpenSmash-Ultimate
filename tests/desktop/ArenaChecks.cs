@@ -40,8 +40,22 @@ static class ArenaChecks
         ArenaState PlayError(string json) => ArenaCard.ApplyPlay(starting, Line(json));
         var signIn = ArenaCard.Failed(ArenaCard.BeginPlay(ready, "play", true), ArenaCodes.NoPass, "Sign in to OpenSmash to play SSBU Arena online (or play offline)");
         Set(signIn, "Offer", ArenaOffer.SignIn); Set(signIn, "Progress", null);
+        // the shaders, a step of their own before Play
+        ArenaState Shaders(string state, ArenaRelease? latest = null) => Installed(latest, status.Replace("\"ready\":true", "\"ready\":true,\"shaders_state\":\"" + state + "\""));
+        var preparing = ArenaCard.Begin(Shaders("needed"), "action:" + ArenaCard.PrepareShaders);
+        foreach (string at in new[] { "\"percent\":38.2,\"eta_s\":520", "\"percent\":37.0,\"eta_s\":900", "\"percent\":41.0,\"eta_s\":null" })   // (what a run says may go back: the card does not)
+            preparing = ArenaCard.Apply(preparing, Line("{\"v\":2,\"ev\":\"progress\",\"phase\":\"shaders\",\"title\":\"Preparing the shaders\"," + at + "}"));
+        var preparingEnd = ArenaCard.Apply(preparing, Line("{\"v\":2,\"ev\":\"progress\",\"phase\":\"shaders\",\"title\":\"Preparing the shaders\",\"percent\":97.4,\"eta_s\":31}"));
+        var stopped = Shaders("needed"); Set(stopped, "Cancelled", true);
         return new()
         {
+            ["shaders-needed"] = Shaders("needed"),
+            ["shaders-running"] = preparing,
+            ["shaders-running-end"] = preparingEnd,
+            ["shaders-stopped"] = stopped,
+            ["shaders-ready"] = Shaders("ready"),
+            ["shaders-failed"] = Shaders("failed"),
+            ["shaders-needed-update"] = Shaders("needed", Release(false)),
             ["checking"] = new ArenaState(),
             ["not-installed"] = none,
             ["not-installed-full-disk"] = full,
@@ -170,6 +184,10 @@ static class ArenaChecks
         Buttons("update-available", "arena:update", "arena:play"); Buttons("update-required", "arena:update", "arena:offline");
         Buttons("error-update", "arena:retry", "arena:offline", "arena:logs", "arena:details");
         Buttons("ready", "arena:play", "arena:offline");
+        Buttons("shaders-needed", "arena:shaders"); Buttons("shaders-stopped", "arena:shaders"); Buttons("shaders-running", "arena:cancel"); Buttons("shaders-running-end", "arena:cancel");
+        Buttons("shaders-ready", "arena:play", "arena:offline"); Buttons("shaders-failed", "arena:play", "arena:offline", "arena:shaders");
+        Buttons("shaders-needed-update", "arena:update", "arena:shaders");
+        Check(states["shaders-running"].Progress is { Percent: 41.0, EtaSeconds: 520 }, "the shaders' percent does not go back and their time does not rise: " + states["shaders-running"]);
         Buttons("error-sign-in", "arena:signin", "arena:offline", "arena:logs", "arena:details");
         Buttons("error-disk-space", "arena:retry", "arena:details");
         // the two choices that stay in the launcher
@@ -221,6 +239,24 @@ static class ArenaChecks
         surface.Activate("modal:no");
         Now("installing"); Now("ready");
         Check(surface.Arena.Note == "SSBU Arena is installed.", "the end of an install is said on the card");
+
+        // the shaders follow by themselves, once; stopped by hand they wait for the button
+        var lookedFor = typeof(MainWindow).GetField("_arenaFollows", Any)!; var stay = typeof(MainWindow).GetField("_arenaShadersStay", Any)!;
+        int runs = 0; void Runs(object? _, ArenaState s) { if (s.Kind == ArenaStateKind.Error) runs++; }   // (no SSBU Arena here: the action begins and ends with an error)
+        arena.StateChanged += Runs;
+        void Follow(string name, int more, string what)
+        {
+            runs = 0; typeof(ArenaHandoff).GetField("state", Any)!.SetValue(arena, states[name]); Now(name); window.ArenaShadersFollow();
+            for (var until = DateTime.UtcNow.AddSeconds(more > 0 ? 20 : .3); runs < Math.Max(1, more) && DateTime.UtcNow < until; Thread.Sleep(10)) Dispatcher.UIThread.RunJobs();
+            for (var until = DateTime.UtcNow.AddSeconds(5); arena.Busy && DateTime.UtcNow < until; Thread.Sleep(10)) Dispatcher.UIThread.RunJobs();
+            Dispatcher.UIThread.RunJobs();
+            Check(runs == more, $"shaders: {what} ({runs})");
+        }
+        Follow("shaders-needed", 0, "nothing before the opening's own update had its turn"); lookedFor.SetValue(window, true);
+        Follow("shaders-ready", 0, "ready: nothing begins"); Follow("shaders-failed", 0, "failed twice: nothing begins, it can be played");
+        surface.GameRunning = true; Follow("shaders-needed", 0, "nothing while OpenSmash's game runs"); surface.GameRunning = false;
+        Follow("shaders-needed", 1, "needed: they are prepared by themselves"); Follow("shaders-needed", 0, "after an end without a word they wait for the button");
+        stay.SetValue(window, false); lookedFor.SetValue(window, false); arena.StateChanged -= Runs; if (surface.HasPrompt) surface.Activate("modal:yes");
 
         // the forced update of the opening: begun once by itself; one that cannot be downloaded leaves the game to play offline
         void Is(ArenaState s) => typeof(ArenaHandoff).GetField("state", Any)!.SetValue(arena, s);

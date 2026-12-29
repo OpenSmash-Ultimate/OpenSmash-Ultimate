@@ -162,16 +162,30 @@ namespace OpenSmash.Core.Arena
             var (dir, drive, free) = ArenaCard.Hint(Root);
             ArenaState With(ArenaRelease latest)
             {
-                var s = ArenaCard.FromInstall(status, ver, exe, latest, true);
+                var s = ArenaCard.FromInstall(status, ver, exe, latest, true, Windows || exe == null ? null : ArchiveOf(status?.InstallDir));
                 s.ReleaseError = relWhy;
                 s.HintDir = dir; s.HintDrive = drive; s.HintFreeGb = free;
-                if (State.Cancelled && s.Kind != ArenaStateKind.Ready) s.Cancelled = true;
+                if (State.Cancelled && (s.Kind != ArenaStateKind.Ready || s.NeedsShaders)) s.Cancelled = true;
                 return s;
             }
             if (asking == null) return With(ArenaReleases.Cached(cache));
             // (GitHub says nothing for now: what is known is shown, so that an installed SSBU Arena can be started meanwhile)
             if (await Task.WhenAny(asking, Task.Delay(ReleaseWait, cancel)) != asking && State.Kind == ArenaStateKind.Checking && !Busy) Set(With(ArenaReleases.Cached(cache)));
             return With(await asking);
+        }
+
+        // (macOS, Linux) archive.txt: "<SHA-256> <install folder>" of the release's archive the install was made from. A release whose archive was
+        // changed under the same version number is so seen as another one
+        string ArchiveFile => Path.Combine(cache, "archive.txt");
+        string archive;      // (the one the running setup is of)
+        string ArchiveOf(string installDir)
+        {
+            try
+            {
+                string t = File.Exists(ArchiveFile) ? File.ReadAllText(ArchiveFile).Trim() : "";
+                return t.Length > 65 && installDir != null && t.Substring(65) == installDir ? t.Substring(0, 64) : null;
+            }
+            catch { return null; }
         }
 
         // ---- install, update, cancel
@@ -210,6 +224,7 @@ namespace OpenSmash.Core.Arena
             {
                 if (!Here) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
                 Set(ArenaCard.Begin(State, op, new ArenaProgress { Phase = "prepare", Title = "Looking for SSBU Arena", Percent = 0 }));
+                archive = null;
                 string exe = ArenaInstall.Find(opt.InstallPathFile, rememberFile, Windows);
                 SemVer ver = exe != null && Windows ? ArenaInstall.FileVersion(exe) : null;
                 if (Windows ? exe == null || ver == null || ver < ArenaCard.MinHandoff : await NeedsArchiveAsync(exe))
@@ -239,7 +254,7 @@ namespace OpenSmash.Core.Arena
                     try
                     {
                         exe = await ArenaReleases.DownloadExeAsync(r, cache, pr, opt.Http, stop.Token);
-                        if (!Windows) exe = await Task.Run(() => ArenaReleases.Unpack(exe, stop.Token));
+                        if (!Windows) { exe = await Task.Run(() => ArenaReleases.Unpack(exe, stop.Token)); archive = r.ExpectedSha256; }
                     }
                     catch (Exception e) when (e is InvalidDataException || e is HttpRequestException || e is IOException || e is OperationCanceledException)
                     {
@@ -267,13 +282,14 @@ namespace OpenSmash.Core.Arena
         /// updates itself: its own program is only used to finish or repair the version it is of (or when no release can be read)</summary>
         async Task<bool> NeedsArchiveAsync(string exe)
         {
-            if (exe == null) return true;
-            ArenaRelease r;
-            try { r = await ArenaReleases.LatestAsync(cache, false, Say, opt.Http, stop.Token, SystemName); }
+            ArenaRelease r;      // (asked for by hand: what GitHub has now, not an hour ago)
+            try { r = await ArenaReleases.LatestAsync(cache, true, Say, opt.Http, stop.Token, SystemName); }
             catch (Exception) { r = ArenaReleases.Cached(cache); }
+            if (exe == null) return true;
             if (r == null || r.NotHere) return false;
             var (st, _) = await ArenaInstall.StatusAsync(exe, opt.Environment, stop.Token);
             if (st?.Installed != true || !SemVer.TryParse(st.Version, out var have)) return true;
+            if (!(have > r.Version) && ArchiveOf(st.InstallDir) is { } mine && r.ExpectedSha256 != null && mine != r.ExpectedSha256) return true;
             return r.Version > have || !(have > r.Version) && r.Commit != null && !string.Equals(r.Commit, st.Commit, StringComparison.OrdinalIgnoreCase);
         }
 
@@ -363,6 +379,8 @@ namespace OpenSmash.Core.Arena
             {
                 if (removed) try { File.Delete(rememberFile); } catch { }
                 else ArenaInstall.Remember(rememberFile, last.InstallDir);
+                if (archive != null && last.InstallDir != null) try { File.WriteAllText(ArchiveFile, archive + " " + last.InstallDir + "\n"); } catch { }
+                archive = null;
                 var done = ArenaCard.Apply(State, last);
                 var look = await LookAsync(false, false, default);
                 if (look.Installed || removed)
@@ -380,6 +398,13 @@ namespace OpenSmash.Core.Arena
                 var failed = ArenaCard.Apply(State, last);
                 // (0.6.2, Code 21: "See build\bootstrap.log" - the player looked in OpenSmash's build folder, not SSBU Arena's)
                 failed.Message = WithFullLogPaths(failed.Message, failed.InstallDir ?? last.InstallDir ?? seenDir);
+                // (shaders that could not be prepared, twice, never keep anybody from playing: the card is Ready and says so)
+                if (op == "action:" + ArenaCard.PrepareShaders && await LookAsync(false, false, default) is { Ready: true, Shaders: "failed" } plays)
+                {
+                    Say("SSBU Arena: the shaders could not be prepared: " + failed.Message);
+                    plays.Operation = op; Set(plays);
+                    return State;
+                }
                 Set(failed);
                 return State;
             }
@@ -422,10 +447,24 @@ namespace OpenSmash.Core.Arena
                 lock (gate)
                     sweep = Task.Run(() =>
                     {
+                        if (!Windows && Asked(p)) { Leftovers(dir); return; }
                         try { p.Kill(true); } catch (Exception e) { Say("SSBU Arena: cancel: " + e.Message); }
                         Leftovers(dir);
                     });
+            if (!Windows && p != null) Set(Step(State.Operation, "stopping", null, State.Progress?.Percent ?? 0));
         }
+
+        /// <summary>(macOS, Linux) asked to end, so that a shader preparation keeps what it has made; true: it did, within 40 s</summary>
+        static bool Asked(Process p)
+        {
+            try
+            {
+                if (OperatingSystem.IsWindows() || p.HasExited || kill(p.Id, 15) != 0) return false;
+                return p.WaitForExit(40000);
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is DllNotFoundException || e is EntryPointNotFoundException) { return false; }
+        }
+        [System.Runtime.InteropServices.DllImport("libc")] static extern int kill(int pid, int signal);
 
         static int SafeId(Process p) { try { return p.Id; } catch { return 0; } }
 

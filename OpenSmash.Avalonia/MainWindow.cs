@@ -84,7 +84,8 @@ public sealed partial class MainWindow : Window
         try
         {
             if(args.Contains("--first-run"))root=null;
-            else root??=Project.AtLauncherLocation(launcherDirectory??AppContext.BaseDirectory);
+            else root??=Project.AtLauncherLocation(launcherDirectory??AppContext.BaseDirectory)
+                ??(enableBackgroundActions&&!OperatingSystem.IsWindows()?WindowsStart.FindInstall(launcherDirectory??AppContext.BaseDirectory):null);   // (Windows: WindowsStart.cs, before the window)
             if(root!=null)SetProject(root,args.Contains("--installer"));
         }
         catch(Exception error){Surface.Alert("Could not open project",error.Message);}
