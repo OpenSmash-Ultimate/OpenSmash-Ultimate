@@ -83,6 +83,14 @@ eu.lobby.opensmashultimate.com:39421 ourcode
 
 The overlay shows the code after `Online`. A lobby code is not a password: anyone who knows it can join.
 
+### A mod the other player does not have (Windows)
+
+In a private room, on the same network and in a lobby with a code, players with other mods can meet. When a player picks a fighter from a mod you do not have, your game says so and offers to ask for it. If its owner says yes, the mod is downloaded, turned on (mods on the same costume slots are turned off), and the game starts again by itself and goes back into the room.
+
+A moveset is a program, so nothing is sent without both players' yes; take one only from someone you trust. The public lobby has none of this: there, players meet when they run the same mods. Through a lobby's server the download is held to about 200 KB a second, so a big mod takes minutes. `SSBU_MOD_SHARE=0` turns it off.
+
+> **Tested so far:** two games on one PC. Not yet: two PCs over the internet.
+
 ### Room browser and matchmaking (being tried out)
 
 Netplay version 3 adds two things to the online lobby, on the **Lobby** page of the settings: a list of every room of your lobby code, the ones you can't join too, and matchmaking, which pairs you with another player who is searching. Version 2 is still the default.

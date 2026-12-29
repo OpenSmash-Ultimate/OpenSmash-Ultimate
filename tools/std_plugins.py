@@ -13,6 +13,7 @@ GameBanana's pages don't allow re-uploads. Each download is checked against the 
 here, so a changed release is noticed (update the entry after checking the new one runs)."""
 import hashlib
 import io
+import json
 import os
 import sys
 import urllib.request
@@ -55,6 +56,42 @@ PLUGINS = {
 # again (outdated). Smashline 1.6 (a copy from before 0.6.0, or one a mod page's "install requirement" put in) lacks 2.0's
 # exports: HDR's plugin then stopped the game ("plugin probe failed code 3", Discord 15/12, E2)
 REQUIRED_MARKS = {"libsmashline_plugin.nro": b"smashline_replace_fighter_vtable"}
+
+
+# the ones OpenSmash wrote before it kept a record (RECORD): the CSK Collection 6.0.1 as ported
+WROTE_BEFORE = {"libthe_csk_collection.nro": ("7971c22ace50944e",)}
+RECORD = ("dump", "skyline", "fetched_plugins.json")   # name: the SHA-256 of the file OpenSmash wrote
+
+
+def record(tree):
+    try:
+        with open(os.path.join(tree, *RECORD), encoding="utf-8") as f:
+            return dict(json.load(f))
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def note_fetched(tree, name, sha):
+    path = os.path.join(tree, *RECORD)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({**record(tree), name: sha}, f, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+def players_own(tree, name):
+    """Whether the plugin's file here is one the player put there (a newer or another build), not one OpenSmash fetched:
+    it stays. A full build downloaded the pinned Smashline 2.0.0 over a player's newer one, and the movesets that need the
+    newer one stopped the game. An older release than the pinned one (outdated) is no such file."""
+    try:
+        with open(os.path.join(folder(tree), name), "rb") as f:
+            data = f.read()
+    except OSError:
+        return False
+    sha = hashlib.sha256(data).hexdigest()
+    if sha in (PLUGINS[name][3], record(tree).get(name)) or sha.startswith(WROTE_BEFORE.get(name, ("-",))):
+        return False
+    return REQUIRED_MARKS.get(name, b"") in data
 
 
 def outdated(tree):
@@ -155,6 +192,7 @@ def fetch(tree, name, log=print):
     os.makedirs(folder(tree), exist_ok=True)
     with open(os.path.join(folder(tree), name), "wb") as f:
         f.write(data)
+    note_fetched(tree, name, hashlib.sha256(data).hexdigest())
     if name == "libarcropolis.nro":   # (its in-game menu's files: sd:/ultimate/arcropolis/resources, without which it stops)
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             for m in z.namelist():
@@ -174,9 +212,12 @@ def main():
         named = [a for a in sys.argv[2:] if not a.startswith("--") and a != tree and a in PLUGINS]
         names = named or [n for n, p in PLUGINS.items() if p[5] == "runs"]
         for n in names:
+            if not named and players_own(tree, n):
+                print(f"{n}: your own copy stays")
+                continue
             fetch(tree, n)
         for n in set(os.listdir(folder(tree)) if os.path.isdir(folder(tree)) else []) - set(names):
-            if n in PLUGINS and not named and "--keep" not in sys.argv:   # (the set that runs: one no longer listed as running goes)
+            if n in PLUGINS and not named and "--keep" not in sys.argv and not players_own(tree, n):   # (the set that runs: one no longer listed as running goes)
                 os.remove(os.path.join(folder(tree), n))
     else:
         raise SystemExit(__doc__)

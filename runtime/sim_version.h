@@ -16,5 +16,7 @@
  * play online: the two never meet.
  * 3 = the second test version of 0.6.4: only the newest version plays online, so it does not meet 0.6.4-rc.5 and those before it.
  * 4 = the third test version, for the same reason: not with 0.6.4-rc.6 and those before it.
- * 5 = 0.6.4 itself (the final), for the same reason: not with 0.6.4-rc.7 and those before it. */
-#define SIM_VERSION 5u
+ * 5 = 0.6.4 itself (the final), for the same reason: not with 0.6.4-rc.7 and those before it.
+ * 6 = plugins run live (hle_live.c), and rooms of players who know each other take other mods (hle_mod_share.c): a game
+ * before it takes no mod set for "no mods". */
+#define SIM_VERSION 6u

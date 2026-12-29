@@ -362,6 +362,11 @@ static int capture_key_held = 1; /* (keys still held from before: they must go f
 int menu_takes_text(void) { return open_ && capture_key < 0 && capture_button < 0; }   /* (Linux's window: gpu_menu.h) */
 static ULONGLONG capture_quiet;  /* until then the window's queued keys are passed over (the key just bound) */
 static int restart_pending;
+/* menu_ask's question: 0 none, 1 asked, 2 on screen, 3 yes, 4 no. ask_opened: the menu was closed, and closes again after it. */
+static volatile LONG ask_state;
+static char ask_q[200], ask_detail[400];
+static int ask_opened;
+#define R_ASK 9001   /* (confirm's, no row of a page) */
 static int *overlay_on;           /* the frame-rate overlay's switch (gpu_d3d11.c) */
 static int *overlay_details;      /* and the switch of its details (F2), so that the row can show and set all three steps */
 void menu_overlay_details(int *details) { overlay_details = details; }
@@ -399,6 +404,23 @@ static int osk_max = 32, osk_min, osk_scripted; /* (osk_scripted: SSBU_MENU_OSK'
 /* The game's page of switches (menu_picks_run, hle_applet.c's web pages): asked from the game's thread, shown as the
  * P_PICKS page and answered here, as the keyboard is. 0 none, 1 asked, 2 open, 3 Play, 4 backed out. */
 static volatile LONG picks_state;
+int menu_ask(const char *question, const char *detail)
+{
+    if (ask_state || osk_state || picks_state)
+        return 0;
+    snprintf(ask_q, sizeof ask_q, "%s", question);
+    snprintf(ask_detail, sizeof ask_detail, "%s", detail);
+    InterlockedExchange(&ask_state, 1);
+    return 1;
+}
+int menu_ask_answer(void)
+{
+    LONG a = ask_state;
+    if (a < 3)
+        return -1;
+    InterlockedExchange(&ask_state, 0);
+    return a == 3;
+}
 static char picks_title[160];
 static const MenuPick *picks_toggles, *picks_cycle;
 static int picks_n, picks_ncycle, picks_max, picks_cycle_at, picks_back_page;
@@ -550,6 +572,8 @@ static void close_menu(void)
         InterlockedExchange(&picks_state, 4); /* (the game's page of switches closed with the menu: backed out) */
     if (page == P_PICKS)
         page = picks_back_page; /* (the menu opens on the page it was on before, next time) */
+    if (ask_state == 2)
+        InterlockedExchange(&ask_state, 4); /* (closed on a question: no) */
     confirm = editing = 0;
     cal_close();
     capture_button = capture_key = -1;
@@ -3015,6 +3039,13 @@ static void event(int ev, unsigned ch)
         {
             int what = confirm;
             confirm = 0;
+            if (what == R_ASK)
+            {
+                InterlockedExchange(&ask_state, 3);
+                if (ask_opened)
+                    close_menu();
+                return;
+            }
             if (what == R_RESTART)
                 settings_restart();
             else if (what != R_QUIT)
@@ -3025,7 +3056,16 @@ static void event(int ev, unsigned ch)
             }
         }
         else if (ev == EV_B || ev == EV_BKSP || ev == EV_ESC)
+        {
+            int what = confirm;
             confirm = 0;
+            if (what == R_ASK)
+            {
+                InterlockedExchange(&ask_state, 4);
+                if (ask_opened)
+                    close_menu();
+            }
+        }
         return;
     }
     if (cal_open)
@@ -3654,6 +3694,18 @@ int menu_frame(int *overlay, int f3)
         confirm = foot = editing = 0;
         nav_held = nb;
         InterlockedExchange(&picks_state, 2);
+    }
+    if (ask_state == 1 && !osk_state && !picks_state && !confirm && !editing && !cal_open)
+    { /* a question over the game (menu_ask): the box alone, on the menu's keys */
+        ask_opened = !open_;
+        if (news_open_)
+            news_close_now();
+        if (!open_)
+            open_menu();
+        confirm = R_ASK;
+        foot = 0;
+        nav_held = nb;
+        InterlockedExchange(&ask_state, 2);
     }
     if (osk_state == 1)
     { /* the game asked for text: the menu opens on the grid */
@@ -4880,6 +4932,42 @@ static void news_tab_draw(float w, float h, float s, float yoff)
     }
 }
 
+/* The question over everything: an answer the menu, or the game (menu_ask), waits for. */
+static void confirm_draw(float w, float h, float s)
+{
+    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(150, 155, 170, 255), AMBER = OVL_RGBA(245, 190, 90, 255);
+    float bw = 820 * s;
+    const char *q = confirm == R_ASK            ? ask_q
+                    : confirm == R_RESTART      ? "Start the game again?"
+                    : confirm == R_QUIT         ? "Quit the game?"
+                    : confirm == R_REMAP_RESET  ? "Reset buttons to defaults?"
+                    : confirm == R_STICKS_RESET ? "Reset sticks to defaults?"
+                    : confirm == R_RUMBLE_RESET ? "Reset rumble to defaults?"
+                    : confirm == R_KEYS_RESET   ? "Reset keyboard keys to defaults?"
+                                                : "Reset controller to defaults?";
+    const char *q2 = confirm == R_ASK           ? ask_detail
+                     : confirm == R_RESTART || confirm == R_QUIT ? "A match in progress is lost."
+                     : confirm == R_REMAP_RESET  ? "Every button of this controller goes back to its default control."
+                     : confirm == R_STICKS_RESET ? "Dead zone, range, calibration and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
+                     : confirm == R_RUMBLE_RESET ? "Rumble goes back on, at this controller's default strength."
+                     : confirm == R_KEYS_RESET   ? "Every keyboard key goes back to its default."
+                                                 : "This controller's face buttons, buttons, sticks, rumble, D-pad and triggers go back to the defaults.";
+    float want = text_w(q2, 26 * s) + 72 * s; /* (as wide as the line, or the picture, then wrapped) */
+    if (want > bw)
+        bw = want < w - 40 * s ? want : w - 40 * s;
+    char wrapped2[400];
+    wrap(q2, (int)((bw - 72 * s) / (13 * s)), wrapped2, sizeof wrapped2);
+    int lines2 = 1;
+    for (const char *c = wrapped2; *c; c++)
+        lines2 += *c == '\n';
+    float extra = (float)(lines2 - 1) * 30 * s, bh = 200 * s + extra, bx = (w - bw) / 2, by = (h - bh) / 2;
+    modal_box(w, h, bx, by, bw, bh, s);
+    ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, ui_text(q));
+    ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, wrapped2);
+    mouse_button(bx + 24 * s, by + 128 * s + extra, text_w("A / Enter: yes", 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_YES, AMBER, "A / Enter: yes");
+    mouse_button(bx + 300 * s, by + 128 * s + extra, text_w("B / Esc: no", 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: no");
+}
+
 void menu_draw(float w, float h)
 {
     if (wait_on)
@@ -4934,6 +5022,11 @@ void menu_draw(float w, float h)
     draw_h = h;
     const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(150, 155, 170, 255), DIM = OVL_RGBA(110, 115, 130, 255),
                    AMBER = OVL_RGBA(245, 190, 90, 255), ACCENT = OVL_RGBA(225, 60, 60, 255);
+    if (confirm == R_ASK && ask_opened)
+    { /* (the game's own question: the box alone, the game in sight behind it) */
+        confirm_draw(w, h, s);
+        return;
+    }
     ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 150));
     float px = w * 0.06f, py = h * 0.06f, pw = w * 0.88f, ph = h * 0.88f;
     box(px, py, pw, ph, s);
@@ -5133,36 +5226,7 @@ void menu_draw(float w, float h)
                                 : "Up/Down: choose   Left/Right: change   A/Enter: select   L/R, Q/E or Tab: page   B/Esc: close"));
     /* on top: a question, the text being typed, or a control being waited for */
     if (confirm)
-    {
-        float bw = 820 * s;
-        const char *q = confirm == R_RESTART        ? "Start the game again?"
-                        : confirm == R_QUIT         ? "Quit the game?"
-                        : confirm == R_REMAP_RESET  ? "Reset buttons to defaults?"
-                        : confirm == R_STICKS_RESET ? "Reset sticks to defaults?"
-                        : confirm == R_RUMBLE_RESET ? "Reset rumble to defaults?"
-                        : confirm == R_KEYS_RESET   ? "Reset keyboard keys to defaults?"
-                                                    : "Reset controller to defaults?";
-        const char *q2 = confirm == R_RESTART || confirm == R_QUIT ? "A match in progress is lost."
-                         : confirm == R_REMAP_RESET  ? "Every button of this controller goes back to its default control."
-                         : confirm == R_STICKS_RESET ? "Dead zone, range, calibration and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
-                         : confirm == R_RUMBLE_RESET ? "Rumble goes back on, at this controller's default strength."
-                         : confirm == R_KEYS_RESET   ? "Every keyboard key goes back to its default."
-                                                     : "This controller's face buttons, buttons, sticks, rumble, D-pad and triggers go back to the defaults.";
-        float want = text_w(q2, 26 * s) + 72 * s; /* (as wide as the line, or the picture, then wrapped) */
-        if (want > bw)
-            bw = want < w - 40 * s ? want : w - 40 * s;
-        char wrapped2[400];
-        wrap(q2, (int)((bw - 72 * s) / (13 * s)), wrapped2, sizeof wrapped2);
-        int lines2 = 1;
-        for (const char *c = wrapped2; *c; c++)
-            lines2 += *c == '\n';
-        float extra = (float)(lines2 - 1) * 30 * s, bh = 200 * s + extra, bx = (w - bw) / 2, by = (h - bh) / 2;
-        modal_box(w, h, bx, by, bw, bh, s);
-        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, ui_text(q));
-        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, wrapped2);
-        mouse_button(bx + 24 * s, by + 128 * s + extra, text_w("A / Enter: yes", 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_YES, AMBER, "A / Enter: yes");
-        mouse_button(bx + 300 * s, by + 128 * s + extra, text_w("B / Esc: no", 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: no");
-    }
+        confirm_draw(w, h, s);
     else if (cal_open)
     { /* a stick's edge as 16 marks, lit where it has been pushed all the way, and the stick as it is now */
         const PadInfo *pad = cal_pad();

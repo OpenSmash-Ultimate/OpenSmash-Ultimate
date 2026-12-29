@@ -112,7 +112,7 @@ public sealed partial class MainWindow
                 {
                     var response = ModResult(result);   // (ModLists.cs)
                     if(type!="remove"&&response.TryGetProperty("names",out var added))
-                        new ModChanges(RequireProject()).Remember(added.EnumerateArray().Select(n=>n.GetString()!));
+                        RememberMods(added.EnumerateArray().Select(n=>n.GetString()!));
                 }
                 (outcome, ok) = ("Installed", true);
                 await PushMarketplaceState();

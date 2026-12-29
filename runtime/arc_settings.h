@@ -327,3 +327,81 @@ static int arc_folders(const char *path, int (*f)(const char *)) {
 /* Every settings folder, <config>/<id>/<id> (one each user that started the game). The number of files mended. */
 static int arc_settings_user(const char *dir) { return arc_folders(dir, arc_settings_mend); }
 static int arc_settings_check(const char *config) { return arc_folders(config, arc_settings_user); }
+
+/* ---- a mod that is new shows at this start, not at a later one ----
+ * ARCropolis loads only the mods in its active workspace's preset. It looks for folders it has not seen itself, but late: its
+ * first start ever loads no mod at all (it makes its settings, empty), and one added later was not looked for while its saved
+ * scan (cache/<version>/discovery.cache) seemed good - a mod took several starts to show, or never did. So its settings are
+ * brought up to date before it reads them: every mod turned on since the last start (not in `seen`, a list of ours beside the
+ * settings) goes into the active preset and the mod_cache. One the player turns off in ARCropolis' own menu stays off: it is in
+ * `seen`. HDR's folders are not given here (tools/arc_workspace.py keeps their workspace); in HDR's workspace nothing is added. */
+static unsigned long long arc_hash40(const char *text) {
+    unsigned crc = ~0u;
+    size_t n = strlen(text);
+    for (size_t i = 0; i < n; i++) {
+        crc ^= (unsigned char)text[i];
+        for (int k = 0; k < 8; k++) crc = crc >> 1 ^ (0xEDB88320u & (0u - (crc & 1)));
+    }
+    return (unsigned long long)n << 32 | (unsigned)~crc;
+}
+static int arc_has(const ArcHashes *h, unsigned long long v) {
+    for (size_t i = 0; i < h->n; i++) if (h->v[i] == v) return 1;
+    return 0;
+}
+static int arc_put(const char *dir, const char *name, const ArcHashes *h) {
+    char *text = arc_text(h, NULL), tmp[ARC_PATH], path[ARC_PATH], next[ARC_NAME + 16];
+    snprintf(next, sizeof next, "%s.new", name);
+    snprintf(tmp, sizeof tmp, "%s/%s", dir, next);
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    remove(tmp);
+    int ok = text && arc_write(dir, next, text);
+    free(text);
+#ifdef _WIN32
+    return ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING);   /* (rename leaves a file that is there) */
+#else
+    return ok && !rename(tmp, path);
+#endif
+}
+/* dir: the user's settings folder, which is there (it may be empty). roots: the mods' folders as ARCropolis sees them, each
+ * "sd:/ultimate/mods/<name>". The number of mods turned on; -1: left as it is. changed: not the mods of the last start. */
+static int arc_mods_new(const char *dir, const char *const *roots, size_t n, int *changed) {
+    static const char SEEN[] = "opensmash_seen";
+    char *text = NULL, *list = NULL, *active = NULL, file[ARC_NAME + 1] = "";
+    int what = arc_read(dir, "version", &text);
+    free(text);
+    if (what == ARC_MISSING) {   /* (its first start: the settings as it makes them itself, so that the mods can be in them) */
+        static const char *const FRESH[][2] = {{"auto_update", ""}, {"arcadia_help_entry", ""}, {"logging_level", "Warn"}, {"presets", "[]"},
+            {"mod_cache", "[]"}, {"workspace_list", "{\"Default\":\"presets\"}"}, {"workspace", "Default"}, {"version", "0.1.0"}};
+        for (size_t i = 0; i < sizeof FRESH / sizeof *FRESH; i++) {
+            int there = arc_read(dir, FRESH[i][0], &text);
+            free(text);
+            if (there == ARC_MISSING && !arc_write(dir, FRESH[i][0], FRESH[i][1])) return -1;
+        }
+    } else if (what != ARC_GOOD) return -1;
+    if (arc_read(dir, "workspace_list", &list) == ARC_GOOD && arc_read(dir, "workspace", &active) == ARC_GOOD) {
+        if (strcmp(active, "HDR") || !arc_list_whole(list, "HDR", file) || !file[0]) {
+            if (!arc_list_whole(list, active, file) || !file[0]) arc_list_whole(list, "Default", file);
+        } else file[0] = 0;
+    }
+    free(list); free(active);
+    if (!arc_plain_name(file)) return -1;
+    ArcHashes preset = {0}, cache = {0}, seen = {0}, now = {0};
+    int added = 0, cached = 0;
+    if (arc_add(dir, file, &preset) != ARC_GOOD) { free(preset.v); return -1; }
+    if (arc_add(dir, "mod_cache", &cache) == ARC_DOUBT) { free(preset.v); free(cache.v); return -1; }
+    arc_add(dir, SEEN, &seen);
+    for (size_t i = 0; i < n; i++) {
+        unsigned long long h = arc_hash40(roots[i]);
+        arc_keep(h, &now);
+        if (!arc_has(&seen, h) && !arc_has(&preset, h)) { arc_keep(h, &preset); added++; }
+        if (!arc_has(&cache, h)) { arc_keep(h, &cache); cached++; }
+    }
+    for (size_t i = 0; i < seen.n; i++) if (!arc_has(&now, seen.v[i])) *changed = 1;
+    for (size_t i = 0; i < now.n; i++) if (!arc_has(&seen, now.v[i])) *changed = 1;
+    int ok = !preset.full && !cache.full && !now.full;
+    if (ok && added) ok = arc_put(dir, file, &preset);
+    if (ok && cached) ok = arc_put(dir, "mod_cache", &cache);
+    if (ok) arc_put(dir, SEEN, &now);   /* (last: what was not written is new again at the next start) */
+    free(preset.v); free(cache.v); free(seen.v); free(now.v);
+    return ok ? added : -1;
+}

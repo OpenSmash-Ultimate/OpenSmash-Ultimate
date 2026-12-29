@@ -489,6 +489,56 @@ def prune_patches(p, live, log=print):
             + ", ".join(f"{n} ({k})" for n, k in sorted(dropped.items())))
 
 
+# ---- plugins that run live (runtime/hle_live.c, build/ssbu_jit.dll) ------------------------------------------------------
+# The game reads each plugin's own .nro and translates it as it runs, and so with the game's functions a plugin changes:
+# nothing is compiled, linked or tried out first. Put a plugin or a moveset in, press Play. (SSBU_LIVE_MODS=0: the plugins
+# compiled into the game, as before 0.6.5. macOS and Linux: as before too, until they have their own translator.)
+JIT = "ssbu_jit.dll"
+LIVE_LIST = "live_plugins.txt"   # (dump/skyline: "<module name> <file>", the plugins the game runs itself; there = live)
+
+
+def live(tree):
+    """Whether this install's game runs the plugins live."""
+    if os.name != "nt" or os.environ.get("SSBU_LIVE_MODS", "1").strip() == "0":
+        return False
+    return any(os.path.isfile(os.path.join(tree, *d, JIT)) for d in (("build",), ("jit", "bin")))
+
+
+def place_jit(tree, log=print):
+    """build/ssbu_jit.dll, from the one the sources bring (jit/bin), when that is another."""
+    src, dst = os.path.join(tree, "jit", "bin", JIT), os.path.join(tree, "build", JIT)
+    if not os.path.isfile(src) or os.path.isfile(dst) and filecmp.cmp(src, dst, shallow=False):
+        return
+    try:
+        shutil.copyfile(src, dst + ".tmp")
+        os.replace(dst + ".tmp", dst)
+    except OSError as e:   # (the game is open: the next time)
+        log(f"{JIT} could not be put in place: {e}")
+
+
+def live_module(source, record, used):
+    """(build id, module name) of a plugin that runs live: the name inside it, a "_" more when another of them has it."""
+    from nso import Module
+    build_id = nro_build_id(source)
+    inside = re.split(r"[\\/]", Module(source).module_name().rstrip("\0"))[-1].split(".")[0]
+    name = re.sub(r"[^a-z0-9_]", "_", inside.lower())[:63] or "plugin"
+    old = record.get(build_id)
+    if isinstance(old, dict) and old.get("module") and old["module"] not in used:
+        name = old["module"]
+    while name in used:
+        name += "_"
+    used.add(name)
+    return build_id, name
+
+
+def write_live_list(tree, rows):
+    """dump/skyline/live_plugins.txt, and no plugin DLL listed (an older build's would come before the plugin's own file)."""
+    p = Paths(tree)
+    _write_text(os.path.join(p.skyline, LIVE_LIST),
+                "".join(f"{name} {os.path.relpath(source, p.tree).replace(os.sep, '/')}\n" for name, source in rows))
+    _write_text(os.path.join(p.skyline, "plugin_dlls.txt"), "")
+
+
 def sync(tree, log=print, jobs=1, c_later=False):
     """Recompile the turned-on mods' plugins and list them to load; returns the list. c_later (sync --c-later): a build
     of the whole game follows, which writes every plugin's C itself (recomp.py all: this one's has no stamp, so it was
@@ -501,27 +551,43 @@ def sync(tree, log=print, jobs=1, c_later=False):
     direct = set()
     c_todo = []   # (the plugins whose C is to be written: write_c, after their images are placed)
     skip, for_hdr = skip_list(tree), hdr_turned_on(tree)
+    alive, used, files = live(tree), set(), []   # (files: what runs live, [(name, its .nro)])
+    if alive:
+        place_jit(tree, log)
     for mod, source in turned_on(tree):
         prefer = None if mod.startswith("(standard) ") else mod_slug(mod)
-        build_id, name = module_of(p, source, record, prefer)
+        if alive:
+            try:
+                build_id, name = live_module(source, record, used)
+            except (Exception, SystemExit) as e:   # (a damaged file: the other plugins play on)
+                log(f"{mod}: {os.path.basename(source)} is not a plugin that can be read, left out ({e})")
+                continue
+        else:
+            build_id, name = module_of(p, source, record, prefer)
         if ((name in skip or os.path.relpath(source, os.path.join(tree, "mods")).replace(os.sep, "/") in skip)
                 and shipped_name(name, mod) not in for_hdr):   # (turned on for HDR: listed, and write_list keeps it out of Play)
             log(f"{mod}: plugin {os.path.relpath(source, os.path.join(tree, 'mods', mod))} left out (dump/skyline/skip.txt)")
             continue
         record[build_id] = {"module": name, "mod": mod, "file": os.path.relpath(source, tree)}
-        if generate_image(p, name) and name not in [n for n, _o in c_todo]:
+        if not alive and generate_image(p, name) and name not in [n for n, _o in c_todo]:
             c_todo.append((name, mod.startswith("(standard) ")))
         # ARCropolis discovers only a mod's plugin.nro. Other names (for example the
         # original Training Modpack libraries) still need their entries run by Skyline.
         if mod.startswith("(standard) ") or os.path.basename(source).lower() != "plugin.nro":
             direct.add(name)
+            files.append((name, source))
         if name not in names:
             names.append(name)
             owner[name] = mod
             log(f"{mod}: plugin {os.path.basename(source)} -> {name}")
     if not c_later:
         write_c(p, c_todo, log, jobs)   # (before the record is written, as when each plugin's C followed its image)
-    prune_patches(p, set(names), log)
+    if alive:
+        write_live_list(tree, files)
+    else:
+        prune_patches(p, set(names), log)
+        with contextlib.suppress(OSError):   # (there, the game would run its functions live all the same)
+            os.remove(os.path.join(p.skyline, LIVE_LIST))
     with open(p.record, "w", encoding="utf-8") as f:
         json.dump(record, f, indent=1)
     import mods
@@ -530,12 +596,7 @@ def sync(tree, log=print, jobs=1, c_later=False):
     lines = []   # ([mods folder], data root): each data root of a mod (a pack keeps its mods in subfolders)
     for n in mods.seen(t, state):   # (the turned-on mods, and HDR's once installed: arc_workspace.py picks between them)
         folder = os.path.join(t.mods, n)
-        roots = []
-        for dp, dirs, _f in os.walk(folder):
-            if any(d.lower() in mods.ROOTS for d in dirs):
-                roots.append(dp)
-            dirs[:] = [d for d in dirs if d.lower() not in mods.ROOTS]   # (not into a root's own data)
-        for r in roots or [folder]:
+        for r in mods.find_roots(folder) or [folder]:
             lines.append((n, os.path.relpath(r, t.mods).replace(os.sep, "/")))
     for extra in (mods.CHARACTERS, mods.HDR_SHARES):   # (the plugins' new characters, HDR's costumes' shares: last)
         if os.path.isdir(os.path.join(t.mods, extra)):
@@ -567,7 +628,7 @@ def sync(tree, log=print, jobs=1, c_later=False):
     with open(os.path.join(p.skyline, "plugins_all.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(f"{n}\t{owner.get(n, '')}\n" for n in names))
     write_list(tree, log)
-    missing = [n for n in names if not built_in(tree, n)]
+    missing = [] if alive else [n for n in names if not built_in(tree, n)]
     if missing:
         log("not in the game yet (build them: Mods app > Build plugins into the game, or tools/skyline.py build): " + ", ".join(missing))
     return names
@@ -782,8 +843,8 @@ def plugin_state(tree, mod, rels):
         except Exception:   # (not an NRO the recompiler reads)
             entry = None
         name = entry and entry["module"]
-        # (Windows: its own DLL, cache_mod_plugins; macOS and Linux: compiled into the program)
-        built = (dll_current(tree, name) if os.name == "nt" else built_in(tree, name)) if name else None
+        # (Windows: live, or its own DLL, cache_mod_plugins; macOS and Linux: compiled into the program)
+        built = True if live(tree) else (dll_current(tree, name) if os.name == "nt" else built_in(tree, name)) if name else None
         out.append({"file": rel, "module": name, "built": built})
     return out
 
@@ -917,7 +978,7 @@ def hooks_need_update(tree):
     """A plugin that is on has a hook or a code patch that this build of the game does not run, and an update adds
     it: starting without that update leaves the plugin half working (0.6.4-rc.3: the Training Modpack looked for a pane
     its missing hook had not made, and ended the game)."""
-    return bool(program(tree)) and bool(stale_hooks(tree)) and not hooks_left(tree)
+    return not live(tree) and bool(program(tree)) and bool(stale_hooks(tree)) and not hooks_left(tree)
 
 
 _ASK_ONLY = threading.local()
@@ -1360,6 +1421,8 @@ def probe_and_apply(tree, log=print):
     (a first install: the standard plugins alone) the apply puts nothing anywhere, so a second start would read what the
     first one read: once."""
     import mods
+    if live(tree):
+        return
     for _ in range(3):
         if not probe(tree, log):
             return
@@ -1561,6 +1624,8 @@ def cache_mod_plugins(tree, jobs, log=print, quiet=False):
     The standard plugins stay in the program. Returns the module names that translated."""
     if os.name != "nt":   # (macOS and Linux load no plugin DLLs: a mod's plugin is compiled into the program,
         return []         # which game_link_reason links again for: unbuilt_mod_plugin)
+    if live(tree):   # (the game reads each plugin.nro as it is)
+        return []
     import cc
     import recomp
     p = Paths(tree)
@@ -1704,8 +1769,9 @@ def game_link_reason(tree, mods=True):
     if why:
         return why
     p = Paths(tree)
+    alive = live(tree)
     patches = os.path.join(p.skyline, "patches.txt")
-    if mods and os.path.exists(patches) and os.path.getmtime(patches) > built:
+    if mods and not alive and os.path.exists(patches) and os.path.getmtime(patches) > built:
         return "dump/skyline/patches.txt is newer than the game"
     import std_plugins
     needed = os.name == "nt" or (mods and standard_needed(tree))
@@ -1714,6 +1780,8 @@ def game_link_reason(tree, mods=True):
             return f"{name} isn't fetched"
     for name in std_plugins.outdated(tree):   # (0.6.2: Smashline 1.6 where 2.0 is OpenSmash's - HDR's plugin needs it)
         return f"{name} {std_plugins.PLUGINS[name][0]} isn't fetched (an older release is there)"
+    if alive:   # (a plugin's own file is what runs, whatever it hooks: no reason to link)
+        return None
     missing = unbuilt_standard(tree) or (unbuilt_mod_plugin(tree) if mods and os.name != "nt" else None)
     if missing:
         return missing
@@ -1778,7 +1846,8 @@ def build(tree, jobs, log=print, again=True):
     global _CHAIN
     if again:   # (a bar of its own: the Mods app runs every build in one process, and would start at the last one's end)
         _CHAIN = progress.Chain()
-    chain().later = (RELINK if game_link_reason(tree) else 0.0) + PROBE   # (the bar: a relink, then a test boot)
+    alive = live(tree)
+    chain().later = (RELINK if game_link_reason(tree) else 0.0) + (0.0 if alive else PROBE)   # (the bar: a relink, then a test boot)
     sync(tree, log, jobs)
     cache_mod_plugins(tree, jobs, log)
     reason = game_link_reason(tree)
@@ -1797,11 +1866,14 @@ def build(tree, jobs, log=print, again=True):
         warn_old_compiler(log)   # (a standard plugin, ARCropolis, is compiled here)
         for cmd in link_commands(tree, jobs):
             log(" ".join(cmd))
-            rc = run_logged(cmd, log, later=PROBE)
+            rc = run_logged(cmd, log, later=0.0 if alive else PROBE)
             if rc:
                 return rc
     else:
-        log("the mod plugins are translated; the game itself was left as it is")
+        log("the plugins run from their own files: nothing to build" if alive else
+            "the mod plugins are translated; the game itself was left as it is")
+    if alive:   # (no hook can be missing, and the plugins add their characters as they load: no test start)
+        return 0
     try:
         probe_and_apply(tree, log)
     except ProbeFell as e:
@@ -1865,6 +1937,8 @@ def plugin_refresh_reason(tree):
     """Why a turned-on mod's plugin DLL has to be made again, or None. A replaced plugin.nro
     (new bytes, or a build id that has no DLL yet) is this. The game program is left as it is."""
     import mods
+    if live(tree):
+        return None
     t = mods.Tree(tree)
     state = t.load()
     for n in state["order"]:
@@ -1907,7 +1981,7 @@ def needs_build(tree):
         return why
     p = Paths(tree)
     patches = os.path.join(p.skyline, "patches.txt")
-    if os.path.exists(patches) and os.path.getmtime(patches) > built:
+    if not live(tree) and os.path.exists(patches) and os.path.getmtime(patches) > built:
         return "dump/skyline/patches.txt is newer than it"
     import std_plugins
     for name, plugin in std_plugins.PLUGINS.items():

@@ -254,6 +254,7 @@ static const u64 *user_id(void) {
 }
 #define USER (user_id())
 
+void save_user(u64 uid[2]) { uid[0] = SAVE_USER[0]; uid[1] = SAVE_USER[1]; }   /* (hle_fs.c fs_arcropolis_mods) */
 void account_save_id(u64 uid[2]) {   /* (hle_fs.c) the id a user's save folder is named by */
     if (uid[0] == USER[0] && uid[1] == USER[1]) { uid[0] = SAVE_USER[0]; uid[1] = SAVE_USER[1]; }
 }

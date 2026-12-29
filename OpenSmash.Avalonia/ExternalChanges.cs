@@ -105,8 +105,11 @@ public sealed partial class MainWindow
         bool hdr=forPlay&&Surface.HdrLaunch;   // (HDR runs alone: the player's own mods, new or waiting for a build, are not in it)
         if(forPlay&&!await HdrBeforePlay())return false;   // (MainWindow.Hdr.cs)
         if(hdr&&_hdrPluginsChecked)return true;
-        long mutationVersion=_modMutationVersion;
         var changes=new ModChanges(RequireProject());
+        // (a download put in the mods folder as it is: unpacked now, so that it is in the list too. tools/mods.py take_in)
+        if(!hdr&&changes.DownloadsInside()&&File.Exists(RequireProject().PathIn("dump","skyline","live_plugins.txt")))await InTheOpen(()=>ModCommand("apply"));
+        if(_closed)return false;
+        long mutationVersion=_modMutationVersion;   // (after the unpacking, which counts as a change itself)
         // Snapshot BEFORE Python status: its Tree.load can register newly found folders.
         string[] added=hdr?[]:changes.Scan();
         await RefreshMods();
@@ -115,7 +118,8 @@ public sealed partial class MainWindow
         if(!forPlay&&!force&&Surface.HasPrompt)return false;   // (one was opened while the mods were read: this one comes with the next visit, not over it)
         if(added.Length>0)
         {
-            string choice=await Surface.ShowNewMods(added);
+            // (plugins that run live need no build: a mod put in the folder is on, and Play is all there is to press)
+            string choice=Surface.LivePlugins?"enable":await Surface.ShowNewMods(added);
             if(choice!="enable"||_closed)return false;
             await InTheOpen(()=>ModCommand("enable",added)); // Acknowledge only once the backend succeeds.
         }

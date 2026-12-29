@@ -339,7 +339,7 @@ public sealed partial class ClassicSurface
     public void SetMods(string json)
     {
         using var doc=JsonDocument.Parse(json);
-        PluginBuildReason=Str(doc.RootElement,"needs_build");VanillaBuildReason=Str(doc.RootElement,"needs_build_vanilla");PluginRefreshReason=Str(doc.RootElement,"needs_refresh");PluginMustUpdate=Bool(doc.RootElement,"must_update")??false;
+        PluginBuildReason=Str(doc.RootElement,"needs_build");VanillaBuildReason=Str(doc.RootElement,"needs_build_vanilla");PluginRefreshReason=Str(doc.RootElement,"needs_refresh");PluginMustUpdate=Bool(doc.RootElement,"must_update")??false;LivePlugins=Bool(doc.RootElement,"live")??false;
         _modPictures.Clear();   // (only where they are: ModPictures.cs reads the one that is looked at)
         _mods.Clear();_modLines.Clear();_stdPlugins.Clear();
         if(doc.RootElement.TryGetProperty("plugins",out var plugins))foreach(var item in plugins.EnumerateArray())_stdPlugins.Add((Str(item,"name"),Str(item,"version"),Bool(item,"fetched")??false,Str(item,"status"),Str(item,"source")));

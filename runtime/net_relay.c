@@ -102,6 +102,7 @@ typedef int SOCKET;
 
 #include "config_folder.h"
 #include "host.h"
+#include "links.h"
 #include "mod_diff.h"
 #include "net.h"
 #include "room_code.h"
@@ -969,8 +970,15 @@ double net_link_heard_ms(void) { u64 p = last_pong; return !net_backend && joine
 static volatile NetRbSink rb_sink;
 static volatile LONG64 rb_out_data, rb_out_lobby, rb_in_direct, rb_in_relayed, rb_in_lobby;
 void net_rb_sink(NetRbSink sink) { rb_sink = sink; }
+static volatile NetRbSink share_sink;
+void net_share_sink(NetRbSink sink) { share_sink = sink; }
 static int rb_take(u32 src, u16 dport, const u8 *data, u32 len, volatile LONG64 *count) {   /* 1: the sink's */
     NetRbSink s = rb_sink;
+    if (dport == NET_SHARE_PORT) {   /* (mod sharing's: hle_mod_share.c) */
+        if (!(s = share_sink)) return 0;
+        if (len) s(src, data, len);
+        return 1;
+    }
     if (!s || dport != NET_RB_PORT) return 0;
     InterlockedIncrement64(count);
     if (len) s(src, data, len);
@@ -1912,6 +1920,7 @@ static u64 mod_tree_hash(const char *dir, const char *rel, int depth, int *files
         const char *nm = fd.cFileName;
         int isdir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         u64 size = (u64)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
+        if (!link_followed(dir, &fd, &size)) continue;
         snprintf(sub, sizeof sub, "%s/%s", dir, nm);
 #else
     DIR *dp = opendir(dir);
@@ -1986,6 +1995,11 @@ static int applied_mods(const char *js, char (*out)[256], int max) {
         n++;
     }
     return n;
+}
+u32 net_mod_folder_hash(const char *dir) {
+    int files = 0;
+    u64 h = mod_tree_hash(dir, "", 0, &files);
+    return (u32)(h ^ h >> 32);
 }
 typedef struct ModSum { char name[MOD_NAME + 1]; u32 hash; } ModSum;
 static int modsum_cmp(const void *a, const void *b) { return _stricmp(((const ModSum *)a)->name, ((const ModSum *)b)->name); }
@@ -2066,6 +2080,8 @@ static void mod_set_make(void) {
     free(m);
 }
 
+static const u8 *mod_set_sent(int *len) { *len = mod_set_len; return mod_set; }
+
 /* (the in-game NEX server's gatherings, hle_online.c) who may meet whom, as one short key: the game build, the lobby
  * code, the simulation version and the mods (their hashes, in any order: the lobby's mods_key) - "p1-" and 16 hex
  * digits of their FNV-1a 64 hash */
@@ -2085,9 +2101,23 @@ void net_part_key(char *out, size_t n) {
     snprintf(out, n, "p1-%016llx", (unsigned long long)x);
 }
 
+/* (net.h, "Mod sharing") Players who know each other: a private room, LAN, a lobby code. In the public lobby the mods still
+ * say who meets whom: a mod is code, and nobody there should be asked to take a stranger's. */
+int net_share_on(void) {
+    configure();
+    return share_sink && !net_backend && !(official_relay() && !strcmp(room, "smash"));
+}
+int net_share_fast(void) { return joined && !lobby; }
+void net_share_send(u32 dst, const void *data, u32 len) {
+    if (joined && client_sock != INVALID_SOCKET && len && net_share_on()) net_send(my_ip, NET_SHARE_PORT, dst ? dst : NET_BROADCAST, NET_SHARE_PORT, data, len);
+}
+
 static void send_join(void) {
     u8 p[JOIN_V3_MAX + 2 + 4 + sizeof ticket + 4] = {0};
-    mod_set_make();
+    static u8 none[1] = {0};
+    const u8 *mod_set = none;
+    int mod_set_len = 1;
+    if (!net_share_on()) { mod_set_make(); mod_set = mod_set_sent(&mod_set_len); }
     int official = official_relay();
     if (official) ticket_refresh();   /* (a renewed ticket, and its name) */
     InterlockedExchange(&no_ticket, official && !ticket[0]);   /* (a sign-in after the start: the file's ticket, said at once) */
@@ -2997,6 +3027,9 @@ static void start(void) {
         unjoined_since = now_ms();
         if (hosting) {
             relay_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+#ifdef _WIN32   /* (not the restarted game's too, hle_settings.c settings_restart: the port stayed taken, and it hosted no room) */
+            SetHandleInformation((HANDLE)relay_sock, HANDLE_FLAG_INHERIT, 0);
+#endif
             struct sockaddr_in a = {0};
             a.sin_family = AF_INET;
             a.sin_port = htons(port);
@@ -3019,6 +3052,9 @@ static void start(void) {
             }
         }
         client_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+#ifdef _WIN32
+        SetHandleInformation((HANDLE)client_sock, HANDLE_FLAG_INHERIT, 0);
+#endif
         if (client_sock != INVALID_SOCKET) {
             setsockopt(client_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
             no_connreset(client_sock);

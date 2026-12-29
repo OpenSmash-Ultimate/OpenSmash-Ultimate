@@ -33,6 +33,14 @@ static class ChangeChecks
         changes.Remember(["new moveset"]);Check(new ModChanges(project).Scan().Length==0,"successful operation acknowledgement survives restart");
         Directory.Delete(Path.Combine(mods,"existing"));changes.Scan();Directory.CreateDirectory(Path.Combine(mods,"existing"));
         Check(changes.Scan().SequenceEqual(["existing"]),"removed then externally re-added mod is detected again");
+        // a mod that just came joins the preset Play starts with; one the player turned off, and one known before, do not
+        var presets=LaunchPresets.Load(project.Root);var mine=new LaunchPreset{Id="mine",Name="Mine"};mine.Mods.Add("existing");presets.Presets.Add(mine);presets.Default=mine.Id;presets.Save(project.Root);
+        File.WriteAllText(Path.Combine(mods,"mods.json"),"{\"mods\":{\"existing\":{\"enabled\":true},\"new moveset\":{\"enabled\":true},\"came on\":{\"enabled\":true},\"came off\":{\"enabled\":false}}}");
+        changes.Remember(["came on","came off","new moveset"]);
+        Check(LaunchPresets.Load(project.Root).Find(mine.Id)!.Mods.SequenceEqual(["existing","came on"]),"a new mod that is on joins the default preset, no other");
+        Check(!changes.DownloadsInside(),"no download in the mods folder");
+        File.WriteAllText(Path.Combine(mods,".half.zip"),"");File.WriteAllText(Path.Combine(mods,"notes.txt"),"");Check(!changes.DownloadsInside(),"a hidden one or another file is none");
+        File.WriteAllText(Path.Combine(mods,"Mod.ZIP"),"");Check(changes.DownloadsInside(),"a download put in the mods folder is seen");
         string first=project.PathIn("first-indexed");Directory.CreateDirectory(Path.Combine(first,"runtime"));Directory.CreateDirectory(Path.Combine(first,"tools"));File.WriteAllText(Path.Combine(first,"tools","os_mods.py"),"");Directory.CreateDirectory(Path.Combine(first,"mods","old"));Directory.CreateDirectory(Path.Combine(first,"mods","dropped"));File.WriteAllText(Path.Combine(first,"mods","mods.json"),"{\"mods\":{\"old\":{}}}");
         Check(new ModChanges(new Project(first,Project.CurrentPlatform)).Scan().SequenceEqual(["dropped"]),"first shared-launcher scan detects additions absent from existing index");
     }

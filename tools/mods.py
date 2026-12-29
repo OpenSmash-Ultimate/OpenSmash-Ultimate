@@ -64,6 +64,7 @@ config.json telling of its directory, is skipped and listed.
 """
 import argparse
 import base64
+import contextlib
 import filecmp
 import hashlib
 import json
@@ -85,6 +86,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import bigdir  # noqa: E402
 import arc as _arc  # noqa: E402
 if "extra_at" in open(_arc.__file__, encoding="utf-8").read() and hasattr(_arc, "unzstd"):
     from arc import Arc, LOW40, hash40, romfs_entries, unzstd  # noqa: E402
@@ -198,11 +200,14 @@ class Tree:
         present = [n for n in sorted(os.listdir(self.mods)) if os.path.isdir(os.path.join(self.mods, n)) and not n.startswith(".")
                    and not n.endswith(".hdr-old")   # (tools/hdr.py's copy from before while it swaps HDR's folders)
                    ] if os.path.isdir(self.mods) else []   # (.packs: the saved modpacks)
+        live = None
         state["order"] = [n for n in state["order"] if n in present] + [n for n in present if n not in state["order"]]
         for n in present:
-            # A folder that was only just dropped in is not on until it's enabled. Vegito was
-            # picked up mid-install because a missing entry used to default to on.
-            state["mods"].setdefault(n, {"enabled": False})
+            # A folder that was only just dropped in is on: put there is all a player does on an emulator. Where plugins
+            # are built into the game it waits for its build: off until it's enabled. (install() brings a folder in whole)
+            if n not in state["mods"]:
+                live = plugins_live(self) if live is None else live
+                state["mods"][n] = {"enabled": live}
         state["mods"] = {n: m for n, m in state["mods"].items() if n in present}
         only = state.get("hdr_only")
         if isinstance(only, dict) and not only.get("workspace"):   # (HDR only as it was before ARCropolis' workspaces: its
@@ -282,6 +287,60 @@ def remove_folder(folder):
     shutil.rmtree(folder)
 
 
+def make_link(link, target):
+    """link: a folder that is `target`. A junction on Windows, which any user may make: a symbolic link needs an administrator
+    or the developer mode there. Only a folder on another PC, which a junction does not reach, is asked for as one."""
+    if os.name != "nt":
+        os.symlink(target, link, target_is_directory=True)
+        return
+    import _winapi
+    try:
+        _winapi.CreateJunction(target, link)
+        if os.path.isdir(link):
+            return
+    except OSError:
+        pass
+    with contextlib.suppress(OSError):   # (what a failed one leaves: an empty folder, or a junction to nowhere)
+        os.rmdir(link)
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        raise Error(f"{os.path.basename(target)}: Windows did not let a link to this folder be made. Add it with Choose folder "
+                    "instead: that copies it.") from None
+
+
+def link(tree, source):
+    """Mods kept elsewhere, each a link in mods/ and turned on; the names. source: a mod's folder, or the mods folder of an
+    emulator ("mods"), whose mods are linked one by one."""
+    source = os.path.abspath(source)
+    if not os.path.isdir(source):
+        raise Error(f"{os.path.basename(source)}: The folder is gone. Choose it again.")
+    here, there = (os.path.normcase(os.path.realpath(p)) for p in (tree.mods, source))
+    if here == there or here.startswith(there.rstrip(os.sep) + os.sep) or there.startswith(here.rstrip(os.sep) + os.sep):
+        raise Error("Choose the mod folder itself, outside this project's mods folder.")
+    many = os.path.basename(source).lower() == "mods"
+    folders = [os.path.join(source, n) for n in sorted(os.listdir(source)) if not n.startswith(".")] if many else [source]
+    folders = [f for f in folders if os.path.isdir(f) and (find_roots(f) or plugins(f))]
+    if not folders:
+        raise Error(f"{os.path.basename(source)}: There is no mod for the game in it.")
+    os.makedirs(tree.mods, exist_ok=True)
+    names = []
+    for f in folders:
+        name = safe_name(os.path.basename(f))
+        at = os.path.join(tree.mods, name)
+        if os.path.lexists(at):
+            if many:   # (there already: the others still come)
+                continue
+            raise Error(f"{name} is already installed.")
+        make_link(at, f)
+        names.append(name)
+    state = tree.load()
+    for n in names:
+        state["mods"][n]["enabled"] = True
+    tree.save(state)
+    return names
+
+
 # ---- a mod's files ---------------------------------------------------------------------------
 def arc_path(rel):
     """A file's path in data.arc from its path in a mod's folder."""
@@ -296,13 +355,14 @@ def arc_path(rel):
 def mod_files(folder):
     """(arc path, file) of every file a mod's folder holds (not its code plugins: plugins())."""
     out = []
-    for dp, dirs, files in os.walk(folder):
+    for dp, dirs, files in bigdir.walk_through(folder):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        here = os.path.relpath(dp, folder)   # (once a folder, not a file)
         for n in sorted(files):
             if n.startswith(".") or n.lower() in SKIP_FILES:
                 continue
             full = os.path.join(dp, n)
-            path = arc_path(os.path.relpath(full, folder))
+            path = arc_path(n if here == os.curdir else os.path.join(here, n))
             if is_plugin(path) or path.split("/", 1)[0].lower() in PLUGIN_DATA or "/" not in path:
                 continue   # (and a file at the mod's top - victory.toml, config_param.toml: its plugins' settings, not data.arc's)
             out.append((path, full))
@@ -318,13 +378,21 @@ def is_plugin(path):
 def plugins(folder):
     """The code plugins a mod's folder holds (paths in it)."""
     out = []
-    for dp, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
+    for dp, dirs, files in bigdir.walk_through(folder):
+        dirs[:] = [d for d in dirs if not switched_off(d)]
         for n in files:
+            if not n.lower().endswith(".nro"):   # (a mod has thousands of files: the path is made for these alone)
+                continue
             rel = os.path.relpath(os.path.join(dp, n), folder)
             if is_plugin(arc_path(rel)):
                 out.append(rel.replace(os.sep, "/"))
     return sorted(out)
+
+
+def switched_off(name):
+    """A folder in a mod that holds what is not in use: hidden, or "disabled" (reslotting tools put the costumes taken out there).
+    An emulator's ARCropolis does not load from it; taken for a pack's mod of its own, it would run."""
+    return name.startswith(".") or re.match(r"[_ (\[]*disabled", name.lower()) is not None
 
 
 def find_roots(top):
@@ -332,10 +400,10 @@ def find_roots(top):
     mods in subfolders of one that is itself a mod ("Pack/ui", "Pack/(Moveset) X/fighter"): those
     are mods of their own (install copies each without the others: nested_roots)."""
     roots = []
-    for dp, dirs, _files in os.walk(top):
+    for dp, dirs, _files in bigdir.walk_through(top):
         if any(d.lower() in ROOTS for d in dirs):
             roots.append(dp)
-        dirs[:] = sorted(d for d in dirs if d.lower() not in ROOTS)   # (a mod's own data folders are not other mods; by name, whatever order the disk has)
+        dirs[:] = sorted(d for d in dirs if d.lower() not in ROOTS and not switched_off(d))   # (a mod's own data folders are not other mods; by name, whatever order the disk has)
     return roots
 
 
@@ -923,6 +991,7 @@ def play_vanilla(tree, log=print):
     mods they change nothing - and no other: a mod's plugin with a name of its own is on the game's own list
     (dump/skyline/plugins.txt), not ARCropolis', so it is taken off that (skyline.write_list)."""
     vanilla_cfg(tree)
+    folders_seen(tree)
     shutil.copyfile(tree.vanilla_cfg, tree.cfg)
     listed = os.path.join(tree.root, "dump", "skyline", "mods.txt")
     if os.path.exists(listed):
@@ -2368,12 +2437,57 @@ def pieces(entries, size, a, b, to):
     return out
 
 
+def folders_seen(tree):
+    """dump/skyline/folders.txt: the mods and plugins there are now. The game compares it as it starts, and applies first when
+    another was put there by hand (runtime/hle_mod_switch.c folders_changed)."""
+    plugins_at = os.path.join(tree.root, "skyline", "plugins")
+    lines = [f"m {n}" for n in sorted(os.listdir(tree.mods)) if not n.startswith(".") and not n.endswith(".hdr-old")
+             and os.path.isdir(os.path.join(tree.mods, n))] if os.path.isdir(tree.mods) else []
+    for n in sorted(os.listdir(plugins_at)) if os.path.isdir(plugins_at) else []:
+        path = os.path.join(plugins_at, n)
+        if n.lower().endswith(".nro") and not n.startswith(".") and len(n) > 4 and os.path.isfile(path):
+            lines.append(f"p {os.path.getsize(path)} {n}")
+    folder = os.path.join(tree.root, "dump", "skyline")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "folders.txt.tmp"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n" + "".join(line + "\n" for line in lines))
+        os.replace(os.path.join(folder, "folders.txt.tmp"), os.path.join(folder, "folders.txt"))
+    except OSError:   # (the game looks again at its next start)
+        pass
+
+
+def take_in(tree, log=print):
+    """Downloads put in mods/ as they are (.zip, .7z, .rar): each installed as the launcher would, then kept in mods/.added.
+    The names of the mods they held."""
+    names, kept = [], os.path.join(tree.mods, ".added")
+    for n in sorted(os.listdir(tree.mods)) if os.path.isdir(tree.mods) else []:
+        path = os.path.join(tree.mods, n)
+        if n.startswith(".") or not n.lower().endswith((".zip", ".7z", ".rar")) or not os.path.isfile(path):
+            continue
+        try:
+            names += install(tree, path)
+            log(f"{n}: unpacked and turned on")
+        except (Error, OSError) as e:
+            log(f"{n}: not a mod that can be used ({e})")
+        try:   # (either way: not looked at again at every start)
+            os.makedirs(kept, exist_ok=True)
+            os.replace(path, os.path.join(kept, n))
+        except OSError as e:
+            log(f"{n}: could not be moved to mods/.added ({e})")
+    return names
+
+
 def apply(tree, log=print):
     """Make romfs.cfg read the turned-on mods (or the game as it is, when none is on)."""
     global ONE_SLOT_PLUGIN
     ONE_SLOT_PLUGIN = os.path.exists(os.path.join(tree.root, "skyline", "plugins", "libone_slot_eff.nro"))
     lines = vanilla_cfg(tree)
     state = tree.load()
+    known = tree.read_state().get("mods")
+    if not isinstance(known, dict) or any(n not in known for n in state["mods"]):   # (new ones: kept, so that one turned off stays off)
+        tree.save(state)
+    folders_seen(tree)
     on = [n for n in state["order"] if state["mods"].get(n, {}).get("enabled")]
     prcxml_redirects(tree, on, log)
     if os.path.exists(os.path.join(tree.root, "skyline", "plugins", "libarcropolis.nro")):
@@ -2502,13 +2616,19 @@ def write_applied(tree, state, on):
         json.dump({"mods": online_mods(tree, state, on), "files": 0, "skipped": {}, "arcropolis": True}, f)
 
 
+def plugins_live(tree):
+    """Whether the plugins run from their own files (tools/skyline.py live)."""
+    import skyline
+    return skyline.live(tree.root)
+
+
 def characters_mod(tree, log):
     """With the real ARCropolis: the select-screen entries Skyline plugins add (dump/skyline/csk.json,
     the CSK Collection's API, which runs natively) merged into the game's ui_chara_db / ui_layout_db,
     as files of a mod of their own (mods/.characters, hidden from the menu; the runtime lists it to
     ARCropolis last, runtime/hle_fs.c). The mods' own .prcxml patches go on top, as ARCropolis does."""
     folder = os.path.join(tree.mods, CHARACTERS)
-    entries = csk.load(tree.root)
+    entries = csk.load(tree.root) if not plugins_live(tree) else []   # (live, the CSK Collection adds them itself)
     shutil.rmtree(folder, ignore_errors=True)
     hidden_path = os.path.join(tree.root, "dump", "skyline", "hidden.txt")
     hidden = []   # (mods' own copies of the files made here: the runtime hides them from ARCropolis)
@@ -2617,7 +2737,7 @@ def hide_shadowed_sources(tree, on, log):
     shadowed = []
     for name in on:
         for root in find_roots(os.path.join(tree.mods, name)) or [os.path.join(tree.mods, name)]:
-            for dp, _dirs, files in os.walk(root):
+            for dp, _dirs, files in bigdir.walk_through(root):
                 lower = {f.lower() for f in files}
                 for f in files:
                     stem, ext = os.path.splitext(f)
@@ -2653,11 +2773,11 @@ def new_characters(tree, names):
 
 def select_screen_count(tree, on):
     """(how many fighters the turned-on mods add to the select screen, whether one of them brings its
-    own arrangement): the entries Skyline plugins add (dump/skyline/csk.json; before the game's first
-    start with them, one a plugin) and OpenSmash's own new fighters (config.json's new-fighters)."""
+    own arrangement): the entries Skyline plugins added at the last start (dump/skyline/csk.json), or
+    one a plugin where that is more (mods turned on since: their characters are there at the next start already) and OpenSmash's own new fighters (config.json's new-fighters)."""
     new, arranged = new_characters(tree, on)
     entries = [e for e in csk.load(tree.root) if e.get("kind") == "ui_chara_db"]
-    return (len(entries) if entries else len(new)) + len(mod_config(tree, on)["new-fighters"]), arranged
+    return max(len(entries), len(new)) + len(mod_config(tree, on)["new-fighters"]), arranged
 
 
 def select_screen(tree, on, table, folder, log):

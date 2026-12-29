@@ -176,6 +176,15 @@ int net_room_members(u32 *out, int max);
  * straight). Most recent first, those of the last `within_ms` only. */
 void net_note_peer(u32 ip);
 int net_recent_peers(u32 *out, int max, u32 within_ms);
+/* Mod sharing's messages (hle_mod_share.c), carried as the rollback's, on a port of their own. While a sink is set, and
+ * the players know each other (a private room, LAN, a lobby code: not the public lobby), this game's mods no longer say who
+ * it may meet: the room compares them itself, and offers the ones a player lacks. */
+#define NET_SHARE_PORT 7703   /* (7702: an older feature's, thrown away in net_relay.c) */
+void net_share_sink(NetRbSink sink);   /* (before the game goes online) */
+int net_share_on(void);                /* this start's rooms take players with other mods */
+int net_share_fast(void);              /* no server of others' carries it (a private room's own relay): no speed limit to keep to */
+void net_share_send(u32 dst_ip, const void *data, u32 len);   /* dst 0: every player of the room */
+u32 net_mod_folder_hash(const char *dir);   /* a mod's hash in the mod set: its files' names and sizes */
 typedef struct NetRbCounts { long long out_data, out_lobby, in_direct, in_relayed, in_lobby; } NetRbCounts;
 void net_rb_counts(NetRbCounts *out);
 

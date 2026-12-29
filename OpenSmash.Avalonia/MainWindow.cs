@@ -464,11 +464,13 @@ public sealed partial class MainWindow : Window
         var job=Surface.ModNow;   // (a late line is not for the one that comes next)
         Dispatcher.UIThread.Post(()=>{if(Surface.OperationRunning&&Equals(Surface.ModNow,job)&&!_closingAnyway&&!_modStopped)Surface.SetOperationProgress(step,percent/100f);});
     }
+    /// <summary>mods that just came (one that is on joins the default preset: the preset page shows it, and does not save an old list over it)</summary>
+    void RememberMods(IEnumerable<string> names){new ModChanges(RequireProject()).Remember(names);Surface.PresetsReload();}
     async Task ModCommand(string command,string[]? names=null,bool refresh=true,string? title=null)
     {
         if(Surface.ModsRunning)throw new InvalidOperationException("Close the mod manager before changing mods here.");
         if(Surface.OperationRunning)throw new InvalidOperationException("Wait for the current mod operation to finish.");
-        Surface.SetOperationLabel(command switch {"fetch"=>"Downloading plugins","install"=>"Installing mods","add"=>"Adding mod","update"=>"Updating mods","remove"=>"Removing mods","build"=>"Updating plugins","refresh"=>"Refreshing plugins","apply"=>"Preparing mods","vanilla"=>"Preparing vanilla","switch"=>"Switching mods",_=>"Updating mods"});
+        Surface.SetOperationLabel(command switch {"fetch"=>"Downloading plugins","install"=>"Installing mods","add" or "link"=>"Adding mod","update"=>"Updating mods","remove"=>"Removing mods","build"=>"Updating plugins","refresh"=>"Refreshing plugins","apply"=>"Preparing mods","vanilla"=>"Preparing vanilla","switch"=>"Switching mods",_=>"Updating mods"});
         _modMutationVersion++;
         _gateLooks=!ShaderGate.ChangesMods("os_mods.py",command);   // (a start's own apply)
         Surface.OperationRunning=true;Surface.InvalidateVisual();
@@ -481,15 +483,15 @@ public sealed partial class MainWindow : Window
         {
         var stop=command is "install" or "add" or "update"?ModStoppable():command=="build"?BuildStoppable():default;
         var result=ModResult(await Python("os_mods.py",new[]{command}.Concat(names??[]).ToArray(),line=>{if(command is "install" or "update")ModProgress(line,title);if(line.StartsWith("LOG "))Dispatcher.UIThread.Post(()=>{if(command=="fetch")Surface.PluginActivity(true,line[4..]);if(pluginJob&&Surface.OperationRunning)Surface.PluginBuildActivity(true,line[4..]);});},stop));   // (ModLists.cs)
-        if(command=="enable"&&names!=null)new ModChanges(RequireProject()).Remember(names);
-        if(command is "install" or "add" or "update"&&result.TryGetProperty("names",out var added))
-            new ModChanges(RequireProject()).Remember(added.EnumerateArray().Select(n=>n.GetString()!).Where(n=>n!=null));
+        if(command=="enable"&&names!=null)RememberMods(names);
+        if(command is "install" or "add" or "link" or "update"&&result.TryGetProperty("names",out var added))
+            RememberMods(added.EnumerateArray().Select(n=>n.GetString()!).Where(n=>n!=null));
         (outcome,ok)=("Installed",true);
         if(refresh)await RefreshMods();
-        if(command is "enable" or "install" or "add" or "update")_dismissedPluginState=PluginPromptState();
+        if(command is "enable" or "install" or "add" or "link" or "update")_dismissedPluginState=PluginPromptState();
         }
         catch(Exception) when(installs&&_modStopped&&!ok){outcome="Stopped";await ClearStoppedMod();throw new ModStoppedException();}
-        catch(Exception error) when(command is "add" or "install" or "update" or "remove" or "enable" or "disable")
+        catch(Exception error) when(command is "add" or "link" or "install" or "update" or "remove" or "enable" or "disable")
         {   // (part of it may be done: the list shows what is there now)
             if(!ok)outcome=PlainCause(FetchError(error.Message));
             try{await RefreshMods();}catch(Exception e) when(e is IOException or InvalidOperationException or JsonException){}

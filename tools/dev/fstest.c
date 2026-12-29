@@ -90,6 +90,7 @@ void rt_fatal(const char *fmt, ...) {
     exit(3);
 }
 void account_save_id(u64 uid[2]) { (void)uid; }
+void save_user(u64 uid[2]) { uid[0] = uid[1] = 0; }
 int save_language_wanted(const char **code) { if (code) *code = NULL; return -1; }   /* (hle_env.c: no language chosen) */
 int save_language_new(const char **code) { *code = "it"; return 5; }   /* (hle_env.c: the game is given Italian) */
 static const char *caller = "main+0x10";   /* (host.c: the module a call comes from) */

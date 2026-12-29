@@ -1,0 +1,54 @@
+diff --git a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
+index 272b896..a1b08b6 100644
+--- a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
++++ b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
+@@ -176,6 +176,12 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
+                             ? ctx.reg_alloc.UseXmm(args[2]).getIdx()
+                             : (ordered ? ctx.reg_alloc.UseScratchGpr(args[2]).getIdx() : ctx.reg_alloc.UseGpr(args[2]).getIdx());
+ 
++    // (OpenSmash: the store marks) after a store, the byte for its 256-byte block is set
++    std::optional<Xbyak::Reg64> mark;
++    if (StoreMarks::on) {
++        mark = ctx.reg_alloc.ScratchGpr();
++    }
++
+     const auto wrapped_fn = write_fallbacks[std::make_tuple(ordered, bitsize, vaddr.getIdx(), value_idx)];
+ 
+     SharedLabel abort = GenSharedLabel(), end = GenSharedLabel();
+@@ -186,6 +192,11 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
+         const auto dest_ptr = EmitFastmemVAddr(code, ctx, *abort, vaddr, require_abort_handling);
+ 
+         const auto location = EmitWriteMemoryMov<bitsize>(code, dest_ptr, value_idx, ordered);
++        if (mark) {
++            code.mov(*mark, vaddr);
++            code.shr(*mark, 8);
++            code.mov(code.byte[*mark + StoreMarks::at], u8(1));
++        }
+ 
+         ctx.deferred_emits.emplace_back([=, this, &ctx] {
+             code.L(*abort);
+diff --git a/src/dynarmic/backend/x64/emit_x64_memory.h b/src/dynarmic/backend/x64/emit_x64_memory.h
+index c99980d..3efe756 100644
+--- a/src/dynarmic/backend/x64/emit_x64_memory.h
++++ b/src/dynarmic/backend/x64/emit_x64_memory.h
+@@ -11,6 +11,7 @@
+ #include "dynarmic/backend/x64/exclusive_monitor_friend.h"
+ #include "dynarmic/common/spin_lock_x64.h"
+ #include "dynarmic/interface/exclusive_monitor.h"
++#include "dynarmic/interface/store_marks.h"
+ #include "dynarmic/ir/acc_type.h"
+ 
+ namespace Dynarmic::Backend::X64 {
+diff --git a/src/dynarmic/interface/store_marks.h b/src/dynarmic/interface/store_marks.h
+new file mode 100644
+index 0000000..25ea080
+--- /dev/null
++++ b/src/dynarmic/interface/store_marks.h
+@@ -0,0 +1,7 @@
++/* OpenSmash (runtime/rt_marks.h): whether each translated store also sets the byte at (its address >> 8) + at. Said before the first Jit. */
++#pragma once
++
++namespace Dynarmic::StoreMarks {
++inline bool on = false;
++inline int at = 0;
++}  // namespace Dynarmic::StoreMarks
