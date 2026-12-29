@@ -153,6 +153,11 @@ shortened):
 
 ### 3.4 `--settings-get` (v2)
 
+`rooms_relay` ("Always use the relay") may carry `"asked": false`: SSBU Arena's rooms can connect two players directly, the other player can then
+see the player's IP address, and this player was not told yet. Until the answer is written with `--settings-set` (`true` or `false`, also when it
+is the value there already) SSBU Arena relays everything. The launcher says it once, for both games, before the first online start of either
+(`MainWindow.Play.cs` `RoomsAnswered`) and hands the answer over with the other shared rows (`ArenaShared`); offline starts do not ask.
+
 One line: every SSBU Arena setting OpenSmash can show, grouped, with its current value. **OpenSmash draws the rows from this
 list** (labels, help, choices, ranges come from SSBU Arena): a setting SSBU Arena adds later shows up in OpenSmash without an
 OpenSmash release. Real output of a test install, shortened (`...` = more of the same):
