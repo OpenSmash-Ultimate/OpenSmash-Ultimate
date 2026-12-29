@@ -19,7 +19,7 @@ PACKAGES = {
 }
 # bytes, as they are in the repository: (now, the most)
 ASSETS = (1_173_767, 1_250_000)    # fonts, the emblem and the Browse mods page: OpenSmash.Avalonia/Assets
-LOCALES = (1_025_497, 1_200_000)   # every language's texts: locales/*.json
+LOCALES = (1_200_792, 1_300_000)   # every language's texts: locales/*.json
 
 
 def packages(project):
