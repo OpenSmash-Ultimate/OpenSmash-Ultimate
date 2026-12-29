@@ -126,8 +126,10 @@ int rbn_delay_for_rtt(double rtt_ms);
 int rbn_online_delay_for_rtt(double rtt_ms);
 /* (0.6.0) Auto input delay v5, SSBU Arena's rule (hle_rb_autodelay.h): v4 for the covered round trip eff_us (rbad_v4_eff_us of the
  * newest round trips' p50 and p90, microseconds) + bump frames for the rollback cost (0..2), at least 2, at most 7; never under
- * old, the 0.5.x rule's delay (rbn_online_delay_for_rtt: above 7 only from ~259 ms) */
+ * old, the 0.5.x rule's delay (rbn_online_delay_for_rtt: above 7 only from ~259 ms). (0.6.4) Then one frame less, at least 2
+ * (rbn_auto_less1: SSBU_RB_AUTO_DELAY_LESS1, default 1; 0 = as 0.6.3) */
 int rbn_auto_v5_delay(long eff_us, int bump, int old);
+int rbn_auto_less1(void);
 int rbn_hello_parse(const uint8_t *buf, size_t len, RbnHello *h);
 
 /* CHOICE, the match's set-up: a player's own fighter and colour, from the game that plays it; player 1's

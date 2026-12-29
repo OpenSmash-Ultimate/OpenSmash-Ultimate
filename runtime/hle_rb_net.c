@@ -305,11 +305,17 @@ int rbn_online_delay_for_rtt(double rtt_ms) {
     int d = (int)(one_way / (1000.0 / 60) + 0.5) - 2;
     return d < 2 ? 2 : d > RBN_ONLINE_DELAY_MAX ? RBN_ONLINE_DELAY_MAX : d;
 }
+int rbn_auto_less1(void) { const char *e = getenv("SSBU_RB_AUTO_DELAY_LESS1"); return !(e && *e == '0'); }
 int rbn_auto_v5_delay(long eff_us, int bump, int old) {
     int d = rbad_v4_frames(eff_us, 1000) + (bump > 0 ? (bump > 2 ? 2 : bump) : 0);
     if (d < 2) d = 2;
     if (d > RBAD_V4_MAX) d = RBAD_V4_MAX;
-    return old > d ? old : d;
+    if (old > d) d = old;
+    /* (0.6.4) one frame less at every distance, never under 2. The rule above is SSBU Arena's, where a pad read in frame F is played
+     * at F + delay; here it is played at F + 1 + delay (hle_rb_core.c, rbn_local(key + 1, ...)) and has left at its read since
+     * SSBU_RB_EARLY_SEND, so the same number was one frame more of input delay and of time for the trip. One less = SSBU Arena's.
+     * Only player 1 picks the delay and every hello carries it, so the games always agree. SSBU_RB_AUTO_DELAY_LESS1=0: as 0.6.3. */
+    return rbn_auto_less1() && d > 2 ? d - 1 : d;
 }
 int rbn_hello_parse(const uint8_t *b, size_t len, RbnHello *h) {
     /* (a version 1 hello, 16 bytes, is read far enough to say which version the other game speaks) */
