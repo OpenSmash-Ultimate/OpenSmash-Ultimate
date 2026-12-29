@@ -52,6 +52,7 @@ int rb_online_match_now(void) { return 0; }   /* (hle_online_delay.c) */
 int rb_net_fight_now(void) { return 0; }      /* (ipc_vi.c: low_latency's hold) */
 #include "net_ping.h"
 int rb_net_ping_view(NetPingView *v) { memset(v, 0, sizeof *v); return 0; }   /* (gpu_overlay.c: no online rollback fight here) */
+int rb_net_match_on(void) { return 0; }       /* (gpu_overlay.c: no rollback match here) */
 int rb_sd_hold_now(void) { return 0; }        /* (hle_online_delay.c) */
 int rb_online_match_reported(void) { return 0; }   /* (hle_online_delay.c) */
 int rb_online_self_cut(void) { return 0; }    /* (hle_online_delay.c) */
@@ -223,7 +224,7 @@ static long long net_desyncs;   /* (likewise) */
 /* (net mode) a match is set up for the players: armed by player 1's record built from the match set-up (0x710178f3b8),
  * not by the other screens that build records too - the controls screen (0x7103302aa0) with its test fight, which
  * waited for players and stayed black (10-31). A fight that starts unarmed is played here alone, as offline. */
-static int net_armed;
+static int net_armed; static long long net_armed_at = -1;   /* (the fights before the match net_armed was set for) */
 #define MATCH_SETUP_CALLER 0x710178f3b8ull
 /* (the controls screen's test fight sets the fighter manager's + 0xd2 and leaving it doesn't clear it: character select
  * then read as a fight, the pads keyed by a logic frame standing still - the controls dead, both games stuck. In net
@@ -6096,6 +6097,8 @@ int rb_net_ping_view(NetPingView *v) {
     for (int p = 0; p < NET_PING_PLAYERS; p++) v->ms[p] = p >= n || p == local ? -2 : net_ping_shown(&ping_hist[p], t);
     return n;
 }
+/* (the ping overlay) an online rollback match, from its set-up - the loading and the entrance included - to its last fight's end */
+int rb_net_match_on(void) { return net_mode == 2 && net_armed && (S.in_fight || sd_holding || net_armed_at == (long long)S.fights); }
 static void online_fight_start(void) {
     if (!online_match) return;
     u64 impl = fm_impl();
@@ -7130,7 +7133,7 @@ static void record_before_steps(Cpu *c) {
         if (net_mode == 2) {
             if (sd_holding && c->x[30] == MATCH_SETUP_CALLER) sd_hold_end("a new match is set up");
             if (c->x[30] == MATCH_SETUP_CALLER && (!net_online || net_match_on())) { void gfx_match_setup(void), game_fight_next(void); game_fight_next(); gfx_match_setup(); }   /* (gpu_vk.c: the shader threads stop now) */
-            net_armed = c->x[30] == MATCH_SETUP_CALLER;
+            net_armed = c->x[30] == MATCH_SETUP_CALLER; net_armed_at = S.fights;
             watchdog_note("rollback: record_before -> online_setup (the other game's rollback, up to 15-45 s)");
             if (net_online) net_armed = net_armed && online_setup(st);   /* (Online mode: only its own matches, agreed) */
             if (!net_armed) { void gfx_match_refused(void); gfx_match_refused(); }   /* (gpu_vk.c: a match that may never load) */
