@@ -123,37 +123,52 @@ namespace OpenSmash.Core
             return HostAnswer.Silent;
         }
 
-        /// <summary>whether the router opens the hosting port by UPnP and its own address is on the internet. Windows
-        /// only (elsewhere: true, nothing to warn of). Slow (seconds): off the window's thread.</summary>
-        public static bool RouterOpensPorts()
+        /// <summary>Opens: friends on the internet reach a hosted room. BehindAnother: the router opened the port, but its own address
+        /// is not on the internet (the provider's box, or its shared addresses, in front of it). Refuses: no port opened</summary>
+        public enum RouterAnswer { Opens, BehindAnother, Refuses }
+
+        /// <summary>a lobby code made up here: easy to read out and to type (none of 0 O 1 I L; the game tells capitals apart)</summary>
+        public static string NewLobbyCode()
         {
-            if (!OperatingSystem.IsWindows()) return true;
+            const string letters = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+            return string.Concat(Enumerable.Range(0, 7).Select(_ => letters[RandomNumberGenerator.GetInt32(letters.Length)]));
+        }
+
+        /// <summary>whether the router opens the hosting port by UPnP and its own address is on the internet. Windows
+        /// only (elsewhere: Opens, nothing to warn of). Slow (seconds): off the window's thread.</summary>
+        public static RouterAnswer AskRouter()
+        {
+            if (!OperatingSystem.IsWindows()) return RouterAnswer.Opens;
             try
             {
                 var type = Type.GetTypeFromProgID("HNetCfg.NATUPnP");
-                if (type == null) return false;
+                if (type == null) return RouterAnswer.Refuses;
                 object nat = Activator.CreateInstance(type);
                 object maps = Get(nat, "StaticPortMappingCollection");
-                if (maps == null) return false;   // (no UPnP router)
+                if (maps == null) return RouterAnswer.Refuses;   // (no UPnP router)
                 object map = null;
                 bool ours = false;
                 try { map = Get(maps, "Item", Port, "UDP"); } catch { }   // (none yet)
                 if (map == null)
                 {
                     string local = LocalAddress();
-                    if (local == null) return false;
+                    if (local == null) return RouterAnswer.Refuses;
                     map = maps.GetType().InvokeMember("Add", BindingFlags.InvokeMethod, null, maps,
                         new object[] { Port, "UDP", Port, local, true, "SSBU netplay relay" });
                     ours = true;
                 }
-                if (map == null) return false;
+                if (map == null) return RouterAnswer.Refuses;
                 string outside = Get(map, "ExternalIPAddress") as string;
                 if (ours)
                     maps.GetType().InvokeMember("Remove", BindingFlags.InvokeMethod, null, maps, new object[] { Port, "UDP" });
-                return Reachable(outside);
+                return RouterSays(outside);
             }
-            catch { return false; }
+            catch { return RouterAnswer.Refuses; }
         }
+
+        /// <summary>the answer of a router that opened the port, by the address it says it has outside</summary>
+        public static RouterAnswer RouterSays(string outside) => Reachable(outside) ? RouterAnswer.Opens
+            : IPAddress.TryParse(outside ?? "", out var ip) && ip.AddressFamily == AddressFamily.InterNetwork && !ip.Equals(IPAddress.Any) ? RouterAnswer.BehindAnother : RouterAnswer.Refuses;
 
         static object Get(object target, string name, params object[] args) =>
             target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, args);

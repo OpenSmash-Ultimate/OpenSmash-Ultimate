@@ -98,6 +98,26 @@ static class PlayPadChecks
         Go("DRADADA", "key:0", "the keyboard again"); foreach (char c in "3Z00003F43") s.Activate("key:" + char.ToLowerInvariant(c)); Step(); Say(At() == "key:done", "a whole code goes on to Done");
         Go("AA", "play:room:go", "Done, then Join", home: false); Say(asked.Contains("room:join"), "the room is joined");
         var warned = s.RoomWarn("The host does not answer", "Words", "Try again", "Join anyway", main: true); Step(); Step(); Say(At() == "modal:yes", "a host that does not answer: the box starts on Try again"); Press("east"); Say(warned.Result == "no", "back answers it");
+        // (SSBU_TEST_PICTURES=<folder>: what the player sees)
+        void Picture(string name) { if (Environment.GetEnvironmentVariable("SSBU_TEST_PICTURES") is { Length: > 0 } to) { Step(3); using var f = window.CaptureRenderedFrame(); f?.Save(Path.Combine(to, name + ".png")); } }
+        foreach (bool behind in new[] { true, false })
+        {
+            var router = s.RouterWarn(behind); Step(); Step(); Picture(behind ? "router-behind" : "router-refuses");
+            Say(At() == "modal:yes", "a router that keeps friends out: the box starts on the lobby code"); Press("south"); Say(router.Result == "yes", "and confirm takes it");
+            router = s.RouterWarn(behind); Step(); s.Activate("modal:also"); Say(router.Result == "also", "hosting all the same is there too");
+        }
+        string lobbyCode = s.UseLobbyCode(); Step(); Step(); Picture("router-lobby");
+        Say(lobbyCode.Length == 7 && s.CurrentView == "settings" && s.HasPrompt, "a lobby code is made, and what to do with it is said on the settings");
+        Press("south"); Say(!s.HasPrompt && s.GetSetting("lobby") == "private" && s.GetSetting("code") == lobbyCode, "Online mode is Private lobby with it"); Step(); Picture("lobby-row");
+        string line = File.Exists(Path.Combine(root, "online_server.txt")) ? File.ReadAllText(Path.Combine(root, "online_server.txt")) : ""; Say(line.Contains(lobbyCode), "and the game's file has it: " + line.Trim().Split('\n')[^1]);
+        Say(s.UseLobbyCode() == lobbyCode, "asked again, the code stays the same"); Step(); Press("south");
+        if (Environment.GetEnvironmentVariable("SSBU_TEST_PICTURES") is { Length: > 0 })
+            foreach (string tongue in new[] { "de", "fr", "ja" })
+            {
+                Environment.SetEnvironmentVariable("SSBU_UI_LANGUAGE", tongue); OpenSmash.Launcher.UiLocale.Select(tongue); s.UseLobbyCode(); Step(); Picture("lobby-" + tongue); Press("south");
+                Home(); _ = s.RouterWarn(true); Step(); Picture("behind-" + tongue); s.Activate("modal:no"); Environment.SetEnvironmentVariable("SSBU_UI_LANGUAGE", null); OpenSmash.Launcher.UiLocale.Select("en");
+            }
+        s.ChangeSetting("lobby", "official"); Step(); Home();
 
         // ---- confirm twice: starts the game, and neither ends nor begins a download ----
         void Quick(string control) { pads.Held.Add(control); s.PollMenuPads(); pads.Held.Remove(control); s.PollMenuPads(); Dispatcher.UIThread.RunJobs(); Step(.12); }

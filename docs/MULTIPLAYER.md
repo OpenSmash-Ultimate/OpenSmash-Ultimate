@@ -279,6 +279,8 @@ The announcement is a small UDP packet to the multicast group `239.255.13.13` an
 
 If your internet provider uses carrier-grade NAT, or your router sits behind another router, forwarding a port at home may not be enough. A virtual LAN, a relay on a server, or the [online lobby](#online-lobby) is usually easier.
 
+The launcher checks this when you press **Host** and says which one it is: a router that did not open the port, or a router behind another one (your internet provider's box, for example), where turning on UPnP doesn't help. **Use a lobby code** in that box makes a [lobby code](#friends-only-a-lobby-code), copies it and sets **Online mode** to **Private lobby**: your friends type the same code, and nobody needs an open port. To host all the same behind another router, put the provider's box in bridge mode, or forward **UDP 39420** in it to your own router.
+
 ## If a room doesn't appear
 
 | What you see | What to check |

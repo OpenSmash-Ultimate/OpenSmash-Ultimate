@@ -73,17 +73,18 @@ public partial class LauncherForm
     {
         if (string.Equals(IniValue(ini, "opensmash", "upnp_warn"), "off", StringComparison.OrdinalIgnoreCase)) return true;
         SetLoad("CHECKING THE ROUTER", -1);
-        bool opens = await Task.Run(OpenSmash.Core.PrivatePlay.RouterOpensPorts);
+        var router = await Task.Run(OpenSmash.Core.PrivatePlay.AskRouter);
         ClearLoad();
-        if (opens) return true;
+        if (router == OpenSmash.Core.PrivatePlay.RouterAnswer.Opens) return true;
+        bool behindAnother = router == OpenSmash.Core.PrivatePlay.RouterAnswer.BehindAnother;
         var go = new TaskDialogButton(UiLocale.Text("Host anyway"));
         var back = new TaskDialogButton(UiLocale.Text("Back"));
         var never = new TaskDialogVerificationCheckBox(UiLocale.Text("Don't warn me again"));
         var page = new TaskDialogPage
         {
             Caption = "OpenSmash",
-            Heading = UiLocale.Text("Your router did not open the port (UPnP)."),
-            Text = UiLocale.Text("Friends outside your network may not be able to join. Turn on UPnP in the router, or forward UDP port 39420 to this PC."),
+            Heading = UiLocale.Text(behindAnother ? "Your router is behind another one" : "Your router did not open the port"),
+            Text = UiLocale.Text(behindAnother ? "Your router opened the port, but your internet provider's box is in front of it and keeps friends out. What works without an open port: in Settings > Online choose Private lobby, type a lobby code, and have your friends do the same." : "Friends outside your network may not be able to join. What works without an open port: in Settings > Online choose Private lobby, type a lobby code, and have your friends do the same. Or turn on UPnP in the router, or forward UDP port 39420 to this PC."),
             Icon = TaskDialogIcon.Warning,
             Buttons = { go, back },
             DefaultButton = back,

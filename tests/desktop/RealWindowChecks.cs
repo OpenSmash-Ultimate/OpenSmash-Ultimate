@@ -190,7 +190,7 @@ static class RealWindowChecks
                 });
                 await Part("private room", async () =>
                 {
-                    var c = Stopwatch.StartNew(); bool open = await Task.Run(PrivatePlay.RouterOpensPorts); Console.WriteLine($"   router asked in {c.Elapsed.TotalSeconds:0.0} s: {open}");
+                    var c = Stopwatch.StartNew(); var open = await Task.Run(PrivatePlay.AskRouter); Console.WriteLine($"   router asked in {c.Elapsed.TotalSeconds:0.0} s: {open}");
                     Check(c.Elapsed.TotalSeconds < 15, "room: asking the router does not take long");
                     string Code(int port) { ulong v = (ulong)0x7F000001 << 16 | (uint)port; var t = new char[10]; for (int i = 9; i >= 0; i--) { t[i] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[(int)(v & 31)]; v >>= 5; } return new string(t, 0, 5) + "-" + new string(t, 5, 5); }
                     using var host = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)); int port = ((IPEndPoint)host.Client.LocalEndPoint!).Port;

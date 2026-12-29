@@ -69,11 +69,21 @@ public sealed partial class MainWindow
         {
             if (host)
             {
-                bool open = RouterWarningOff(p) || await Task.Run(OpenSmash.Core.PrivatePlay.RouterOpensPorts);
+                var router = RouterWarningOff(p) ? OpenSmash.Core.PrivatePlay.RouterAnswer.Opens : await Task.Run(OpenSmash.Core.PrivatePlay.AskRouter);
                 if (!Surface.RoomAsked(asked)) return;   // (the menu was left meanwhile)
-                string answer = open ? "yes" : await Surface.RoomWarn("Your router did not open the port", "Friends outside your network may not be able to join (UPnP).", "Host anyway", "Don't warn again", main: true);
-                if (answer == "no") return;
-                if (answer == "mid") Keep("upnp_warn", "off");
+                if (router != OpenSmash.Core.PrivatePlay.RouterAnswer.Opens)
+                {
+                    string answer = await Surface.RouterWarn(router == OpenSmash.Core.PrivatePlay.RouterAnswer.BehindAnother);
+                    if (answer == "no") return;
+                    if (answer == "mid") Keep("upnp_warn", "off");
+                    if (answer == "yes")
+                    {   // (the way that needs no router: the online lobby, with a code only friends know)
+                        Surface.RoomAskEnd(asked);
+                        string lobby = Surface.UseLobbyCode();
+                        try { if (lobby != "" && Clipboard is { } clipboard) await clipboard.SetTextAsync(lobby); } catch (Exception) { }   // (the code is on the screen)
+                        return;
+                    }
+                }
             }
             else
             {

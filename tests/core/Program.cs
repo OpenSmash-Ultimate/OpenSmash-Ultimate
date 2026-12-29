@@ -1796,6 +1796,9 @@ static class Program
         // ---- Host / Join: a code copied out of a chat (made-up letters, no one's address)
         Check(PrivatePlay.CleanCode(" abcde-\r\n\x00A0fgh\x200Bjk") == "ABCDE-FGHJK", "room code: spaces, line breaks and invisible characters dropped");
         Check(PrivatePlay.CleanCode(null) == "", "room code: nothing pasted");
+        Check(PrivatePlay.RouterSays("203.0.113.7") == PrivatePlay.RouterAnswer.Opens && PrivatePlay.RouterSays("192.168.100.5") == PrivatePlay.RouterAnswer.BehindAnother && PrivatePlay.RouterSays("100.64.3.2") == PrivatePlay.RouterAnswer.BehindAnother, "router: one behind another is told from one on the internet");
+        Check(PrivatePlay.RouterSays("0.0.0.0") == PrivatePlay.RouterAnswer.Refuses && PrivatePlay.RouterSays(null) == PrivatePlay.RouterAnswer.Refuses, "router: no address outside, no port");
+        Check(Enumerable.Range(0, 200).All(_ => PrivatePlay.NewLobbyCode() is { Length: 7 } made && OnlineInput.LobbyCode(made) == made && !made.Any("01OIL".Contains)), "lobby code: a new one is as the game keeps it, with no letter to mix up");
         Check(PrivatePlay.FindCode("join me: 3z000-03f43, hurry") == "3Z000-03F43" && PrivatePlay.FindCode("3Z000\u201303F43") == "3Z000-03F43", "room code: found in a chat message, a long dash too");
         Check(PrivatePlay.FindCode(" 3z00003f43\n") == "3Z000-03F43" && PrivatePlay.FindCode("3Z000 03F\u200B43") == "3Z000-03F43", "room code: without its dash, or with a space for it");
         Check(PrivatePlay.FindCode("offer 12345 it") == null && PrivatePlay.FindCode("ZZZZZ-ZZZZZ") == null && PrivatePlay.FindCode(null) == null, "room code: two words, a code of no address and nothing are none");

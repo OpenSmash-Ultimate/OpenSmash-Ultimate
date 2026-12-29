@@ -77,13 +77,37 @@ public sealed partial class ClassicSurface
     public void RoomAskEnd(object asked) { if (RoomAsked(asked)) RoomStop(); }
     void RoomStop() { _roomAsking = null; _hover = ""; _sel = CodeOpen ? 2 : 0; InvalidateVisual(); }
 
-    /// <summary>a question about the answer: "yes", "mid" or "no"</summary>
-    public Task<string> RoomWarn(string title, string text, string yes, string mid = "", string small = "", bool main = false)
+    /// <summary>a question about the answer: "yes", "mid", "also" or "no"</summary>
+    public Task<string> RoomWarn(string title, string text, string yes, string mid = "", string small = "", bool main = false, string also = "")
     {
         var answer = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _modal = new Prompt { Title = title, Body = text, Small = small, Main = main, Yes = yes, Mid = mid, No = "Back", OnYes = () => answer.TrySetResult("yes"), OnMid = () => answer.TrySetResult("mid"), OnNo = () => answer.TrySetResult("no") };
+        _modal = new Prompt { Title = title, Body = text, Small = small, Main = main, Yes = yes, Mid = mid, Also = also, No = "Back", OnYes = () => answer.TrySetResult("yes"), OnMid = () => answer.TrySetResult("mid"), OnAlso = also == "" ? null : () => answer.TrySetResult("also"), OnNo = () => answer.TrySetResult("no") };
         UpdateNativeControls(); InvalidateVisual();
         return answer.Task;
+    }
+
+    /// <summary>hosting is not possible as things are: why, and what to do. "yes" a lobby code instead, "also" host anyway, "mid" that and no warning again, "no"</summary>
+    public Task<string> RouterWarn(bool behindAnother)
+    {
+        var answer = RoomWarn(behindAnother ? "Your router is behind another one" : "Your router did not open the port",
+            behindAnother ? "Your router opened the port, but your internet provider's box is in front of it and keeps friends out. A lobby code works without an open port." : "Friends outside your network may not be able to join. A lobby code works without an open port.",
+            "Use a lobby code", "Don't warn again",
+            behindAnother ? "To host here all the same: put that box in bridge mode, or forward UDP port 39420 in it to your router." : "To host here all the same: turn on UPnP in your router, or forward UDP port 39420 to this PC.", main: true, also: "Host anyway");
+        return answer;
+    }
+    /// <summary>Online mode on Private lobby, with the player's code or a new one, and what the friends have to do; the code, "" when it could not be set</summary>
+    public string UseLobbyCode()
+    {
+        if (!_settingsLoaded) LoadSettings();
+        ChangeSetting("lobby", "private");
+        string code = GetSetting("code").Replace(" ", "");
+        if (code == "") ChangeSetting("code", code = OpenSmash.Core.PrivatePlay.NewLobbyCode());
+        if (HasPrompt || GetSetting("lobby") != "private") return "";   // (it could not be saved, and that is said)
+        OnlineRow("code");
+        _modal = new Prompt { Title = "Your lobby code", Main = true, Body = OpenSmash.Launcher.UiLocale.Format("{0} is your lobby code, and it is copied: send it to your friends. They choose Settings > Online > Private lobby and type it too.", code),
+            Small = "Then everyone starts the game and goes to Local Wireless. If you don't see each other, choose the same Server region. Official servers brings you back to everyone's lobby." };
+        UpdateNativeControls(); InvalidateVisual();
+        return code;
     }
 
     /// <summary>opens the private room's menu under a panel's</summary>
