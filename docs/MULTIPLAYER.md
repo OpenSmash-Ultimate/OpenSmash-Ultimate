@@ -348,6 +348,8 @@ The public lobby's game server log names players by name, player ID and account 
 | `SSBU_NET_LAN=0` | Hosting, don't announce the room on the local network. |
 | `SSBU_NET_LAN_PORT`, `SSBU_NET_LAN_TEST=1` | Local tests: the announcements' port (default `39501`), and announcements to `127.0.0.1` only, the looking game listening there. |
 | `SSBU_NET_DIRECT=0` | Online, send all traffic through the lobby. `OpenSmash.exe` sets it when `online_direct.txt` says `off`. |
+| `SSBU_NET_RESCUE=0` | When a direct connection was tried and did not open, and the lobby then hears the game no more, the game goes back to it on a new connection within a few seconds and keeps its room. `0`: it does not, and the room is lost. |
+| `SSBU_NET_SEND_ERRORS=0` | Don't say in the log when the system refuses to send a packet (the first one of each reason is said, without any address). |
 | `SSBU_NET_ROOMS_RELAY=1` | On the official lobbies, the same as **Always use the relay** (`online_rooms_relay.txt`: `on`, or no file). `0`: rooms and arenas go direct when they can, whatever the file says. |
 | `SSBU_NET_PROTOCOL=3` | Being tried out: join the lobby in netplay version 3, which has the [room browser and matchmaking](#room-browser-and-matchmaking-being-tried-out). A lobby of version 2 says no, and the game joins it in version 2. `2`, the default, is version 2 only. Without it, `online_protocol.txt` decides (`3` or `2`; the settings' **Online → Netplay version** writes it). Hosting a private room is always version 2. |
 | `SSBU_NET_UPNP=0` | Leave the router alone: no UPnP for a hosted room, and online no port mapping (UPnP, NAT-PMP, PCP) of the game's port. |

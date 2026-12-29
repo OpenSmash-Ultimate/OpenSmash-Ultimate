@@ -153,12 +153,40 @@ static int local_network(u32 ip) {   /* (host order) private, link-local, multic
 #endif
 static int test_nat;   /* (below: SSBU_NET_TEST_NAT) */
 static SOCKET sim_out(SOCKET s, const struct sockaddr_in *to);
+static struct sockaddr_in relay_at;   /* (the client's lobby or relay, below) */
+/* A packet the system did not take: counted, and the first one of each reason is told - to whom in words, never an address.
+ * SSBU_NET_SEND_ERRORS=0: nothing said. */
+static volatile LONG unsent_lobby, unsent_players;
+static void send_failed(int err, int n, const struct sockaddr_in *to) {
+    static volatile LONG said[8];
+    int to_lobby = to->sin_addr.s_addr == relay_at.sin_addr.s_addr && to->sin_port == relay_at.sin_port;
+    LONG key = (LONG)err * 2 + to_lobby + 1;
+    InterlockedIncrement(to_lobby ? &unsent_lobby : &unsent_players);
+    for (int i = 0; i < (int)(sizeof said / sizeof *said); i++) {
+        LONG was = InterlockedCompareExchange(&said[i], key, 0);
+        if (was == key) return;
+        if (was) continue;
+        const char *off = getenv("SSBU_NET_SEND_ERRORS");
+        if (off && !strcmp(off, "0")) return;
+#ifdef _WIN32
+        fprintf(stderr, "[net] the system did not send a packet of %d bytes to %s: error %d\n", n, to_lobby ? "the lobby" : "another player", err);
+#else
+        fprintf(stderr, "[net] the system did not send a packet of %d bytes to %s: error %d (%s)\n", n, to_lobby ? "the lobby" : "another player", err, strerror(err));
+#endif
+        return;
+    }
+}
 static void send_udp(SOCKET s, const void *p, int n, const struct sockaddr_in *to) {
     if (test_nat) s = sim_out(s, to);   /* (tests: through the router simulated below) */
     if (sendto(s, (const char *)p, n, 0, (const struct sockaddr *)to, sizeof *to) >= 0) return;
+#ifdef _WIN32
+    int err = WSAGetLastError();
+#else
+    int err = errno;
+#endif
+    send_failed(err, n, to);
 #ifdef __APPLE__
     static volatile LONG told;
-    int err = errno;
     if ((err == EHOSTUNREACH || err == EPERM) && local_network(ntohl(to->sin_addr.s_addr)) && !InterlockedExchange(&told, 1)) {
         char ip[16];
         inet_ntop(AF_INET, &to->sin_addr, ip, sizeof ip);
@@ -933,12 +961,12 @@ static DWORD WINAPI upnp_thread(LPVOID unused) {
 }
 
 /* ---- the client ---------------------------------------------------------------------- */
-static SOCKET client_sock = INVALID_SOCKET;
-static struct sockaddr_in relay_at;
+static SOCKET client_sock = INVALID_SOCKET;   /* (relay_at: above, send_udp) */
 static volatile LONG joined;           /* WELCOME seen and not timed out */
 static volatile LONG lobby;            /* ...from a lobby */
 static volatile u32 my_ip;
 static u64 cookie, last_pong, unjoined_since;
+static int unanswered, rejoining;      /* (client thread) PINGs since the last PONG; rescue's JOIN has no answer yet */
 static volatile LONG members, rooms_open, ping_ms = -1;
 static volatile LONG lobby_flags;                         /* the last WELCOME's (W_*) */
 static volatile LONG key_searching = -1, code_players = -1;   /* version 3's PONG: players of this key searching; of the code */
@@ -2841,6 +2869,55 @@ static void lan_wait(void) {
     }
 }
 
+/* The socket the client talks to the lobby and to the players with. */
+static SOCKET client_socket(void) {
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) return s;
+#ifdef _WIN32
+    DWORD timeout = 100;
+#else
+    struct timeval timeout = {0, 100000};
+#endif
+    int big = 1 << 20;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+    no_connreset(s);
+    setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big);
+    big_sends(s);
+    return s;
+}
+
+/* A direct path was tried, none is there, and the lobby no longer answers this game's PINGs: whatever the try did to this
+ * connection, the room must not pay for it. A new socket takes over at once; its JOIN has the same nonce, so the lobby keeps
+ * this player's place, address and room (as when a router gives the game another port). No more direct paths until the next
+ * start. In time for the room's host, which lets a silent player go after 6 s. SSBU_NET_RESCUE=0: as before, the lobby is
+ * given up after TIMEOUT_MS. */
+#define MUTE_MS 2500
+static int muted(u64 t) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_NET_RESCUE"); on = !(e && !strcmp(e, "0")); }
+    if (!on || !lobby || !direct_ok || !stat_introduced || unanswered < 2 || t - last_pong < MUTE_MS) return 0;
+    for (int i = 0; i < npeers; i++) if (usable(&peers[i], t)) return 0;   /* (the players hear each other: it is the lobby that is away) */
+    return 1;
+}
+static void rescue(void) {
+    direct_ok = 0;
+    SOCKET s = client_socket();
+    if (s == INVALID_SOCKET) return;
+    if (bound_loopback) {   /* (as resolve_relay) */
+        struct sockaddr_in a = {0};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(s, (struct sockaddr *)&a, sizeof a);
+    }
+    clear_peers();
+    unanswered = 0;
+    rejoining = 1;
+    local_port = 0;     /* (the next PING says the new one) */
+    client_sock = s;    /* (the old one stays open: another thread may be sending with it) */
+    fprintf(stderr, "[net] the lobby does not hear this game since the direct try: a new connection to it, and no more direct paths "
+                    "(not sent by the system: %ld to the lobby, %ld to players)\n", (long)unsent_lobby, (long)unsent_players);
+}
+
 #define LOBBY_SILENT_MS 10000
 static DWORD WINAPI client_thread(LPVOID unused) {
     (void)unused;
@@ -2892,6 +2969,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             put16(p + 48, direct_now ? (u16)(trip / direct_now > 0 ? trip / direct_now : 1) : 0);
             send_udp(client_sock, p, sizeof p, &relay_at);
             last_ping = t;
+            unanswered++;
             if (lobby && local_port) map_start();
             if (lobby && probe_port && t - last_probe >= (seen_probe ? 20000u : 2000u)) {   /* (the lobby's PROBE port: a second port of the router's) */
                 u8 q[12];
@@ -2909,6 +2987,8 @@ static DWORD WINAPI client_thread(LPVOID unused) {
                 if (stat_introduced) fprintf(stderr, "[net] %s\n", line);
             }
         }
+        if (joined && muted(t)) { rescue(); last_join = 0; }
+        if (joined && rejoining && t - last_join >= 500) { send_join(); last_join = t; }
         if (joined && t - last_pong > TIMEOUT_MS) {
             unjoined_since = t;
             InterlockedExchange(&joined, 0);   /* the relay is gone: keep asking to join again */
@@ -2949,6 +3029,8 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             InterlockedExchange(&lobby_flags, buf[24]);
             read_members(buf + 25, n - 25);
             last_pong = now_ms();
+            unanswered = 0;
+            if (rejoining) { rejoining = 0; fprintf(stderr, "[net] the lobby hears this game again: same place, same room\n"); }
             last_ping = 0;   /* (a ping at once: a lobby answers nothing else until it has seen the cookie) */
             reject_say(0, "", "");
             if (!joined && lobby) fprintf(stderr, "[net] joined the lobby on %s as 10.13.%u.%u (lobby code %s)%s\n", relay_text, my_ip >> 8 & 255, my_ip & 255, room,
@@ -2957,7 +3039,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             InterlockedExchange(&joined, 1);
             break;
         case T_REJECT:
-            if (n >= 13 + 1 && get64(buf + 4) == nonce) {
+            if (n >= 13 + 1 && get64(buf + 4) == nonce && !(joined && rejoining)) {   /* (rescue's JOIN: the place is not given up for a no) */
                 if (fell_back && buf[2] == NET_PROTOCOL_V3) break;   /* (the answer to a JOIN of version 3, sent before) */
                 if (proto == NET_PROTOCOL_V3 && buf[12] == R_VERSION) {   /* a lobby or relay of version 2: join it in version 2 */
                     InterlockedExchange(&proto, NET_PROTOCOL);
@@ -2990,6 +3072,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
         case T_PONG:
             if (n >= 17) {
                 last_pong = now_ms();
+                unanswered = 0;
                 InterlockedExchange(&ping_ms, (LONG)(last_pong - get64(buf + 4)));
                 if (lobby) { InterlockedExchange(&members, get16(buf + 12)); InterlockedExchange(&rooms_open, get16(buf + 14)); }
                 if (proto == NET_PROTOCOL_V3 && n >= 21) {   /* (version 3's: players of this key searching, players of the code) */
@@ -3096,13 +3179,8 @@ static void start(void) {
                 else CloseHandle(CreateThread(NULL, 0, upnp_thread, NULL, 0, NULL));
             }
         }
-        client_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        client_sock = client_socket();
         if (client_sock != INVALID_SOCKET) {
-            setsockopt(client_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
-            no_connreset(client_sock);
-            int big = 1 << 20;
-            setsockopt(client_sock, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big);
-            big_sends(client_sock);
             CloseHandle(CreateThread(NULL, 0, client_thread, NULL, 0, NULL));
             atexit(leave);
         }
