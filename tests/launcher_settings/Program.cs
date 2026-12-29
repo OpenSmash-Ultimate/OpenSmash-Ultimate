@@ -234,7 +234,7 @@ static partial class Tests
             call("ReadSettings");
             Check(values["lobby"] == "auto" && values["code"] == "" && values["server"] == "" && values["direct"] == "off",
                   "official lobby: an old launcher.ini's code and server and an online_direct.txt 'on' are not shown");
-            Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name") && On("rooms_relay") && values["rooms_relay"] == "off", "official lobby: the name, the server region and Always use the relay (off) are shown");
+            Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name") && On("rooms_relay") && values["rooms_relay"] == "on", "official lobby: the name, the server region and Always use the relay (on, not asked yet) are shown");
             Check(File.ReadAllText(server) == "auto\n" && File.ReadAllText(direct) == "on\n", "reading writes nothing");
             Write("rooms_relay", "on");
             Check(File.ReadAllText(Path.Combine(config, "online_rooms_relay.txt")).Trim() == "on", "Always use the relay written for the game");

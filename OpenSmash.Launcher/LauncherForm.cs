@@ -2045,7 +2045,7 @@ namespace OpenSmash.Launcher
             string directFile = GameFolder.ConfigFile(_repo, "online_direct.txt");
             string direct = File.Exists(directFile) ? FirstLine(directFile) : SettingDefaults.OfFile("online_direct.txt");
             _iniValues["direct"] = direct.StartsWith("off", StringComparison.OrdinalIgnoreCase) ? "off" : "on";
-            _iniValues["rooms_relay"] = FirstLine(GameFolder.ConfigFile(_repo, OpenSmash.Core.OnlineSettings.RoomsRelayFile)).StartsWith("on", StringComparison.OrdinalIgnoreCase) ? "on" : "off";
+            _iniValues["rooms_relay"] = OpenSmash.Core.OnlineSettings.RoomsRelay(FirstLine(GameFolder.ConfigFile(_repo, OpenSmash.Core.OnlineSettings.RoomsRelayFile)));
             _iniValues["name"] = FirstLine(GameFolder.ConfigFile(_repo, "online_name.txt"));
             // (Europe, North America East or South America: "auto" shows as the region it plays on, written only when one is picked)
             _iniValues["region"] = OpenSmash.Core.OnlineSettings.RegionShown(_repo);

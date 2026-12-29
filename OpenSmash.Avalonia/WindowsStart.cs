@@ -87,7 +87,7 @@ static class WindowsStart
                 }
     }
 
-    /// <summary>--play: the game straight away, no window, until it ends. false: not built here, or HDR is to be left first, so the window opens.</summary>
+    /// <summary>--play: the game straight away, no window, until it ends. false: not built here, HDR is to be left first, or the player was not asked about direct rooms yet, so the window opens.</summary>
     public static bool Play(string[] args)
     {
         if (!args.Contains("--play")) return false;
@@ -97,10 +97,23 @@ static class WindowsStart
         var project = new Project(root, DesktopPlatform.Windows);
         if (!project.IsBuilt) return false;
         if (new HdrInstall(root).MustLeave) return false;   // (HDR played last: the window opens and presses Play itself, which leaves HDR first or says why it can't: MainWindow.Hdr.cs)
+        if (RoomsQuestion(project)) return false;   // (once: the window asks and plays, MainWindow.Play.cs RoomsAnswered)
         try { if (GameSource.Missing(root).Any(file => !File.Exists(file))) return false; }   // (the window asks where the game's file is now: MainWindow.GameSource.cs)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         PlayAsync(project).GetAwaiter().GetResult();
         return true;
+    }
+
+    /// <summary>this start is the first on the official servers since rooms can be direct</summary>
+    internal static bool RoomsQuestion(Project project)
+    {
+        try
+        {
+            string line = IniFile.FirstLine(project.ConfigFile("online_server.txt"));
+            return (line == "" || OnlineSettings.OfficialServer(OpenSmash.Launcher.SettingDefaults.LobbyFromLine(line).Item1))   // (none: PlayAsync makes it the official one)
+                && !OnlineSettings.RoomModeSaved(project.ConfigFile("launcher.ini")) && !OnlineSettings.RoomsAsked(project.ConfigFile(OnlineSettings.RoomsRelayFile));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }   // (it plays, on the relay)
     }
 
     static async Task PlayAsync(Project project)

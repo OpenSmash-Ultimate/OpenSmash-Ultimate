@@ -296,7 +296,7 @@ static class ArenaChecks
         Check(kept == true && Asked().EndsWith("First"), "a message does not take the place of a question: it comes after the answer");
         surface.Activate("modal:yes"); Check(Asked().EndsWith("Second"), "and the next one after it"); surface.Activate("modal:yes"); Check(!surface.HasPrompt, "then nothing is left");
         var shared = surface.ArenaSharedValues();
-        Check(shared.Keys.Order().SequenceEqual(["net_ping", "region", "reports"]), "only region, ping and crash reports are sent to SSBU Arena: " + string.Join(" ", shared.Keys));
+        Check(shared.Keys.Order().SequenceEqual(["net_ping", "region", "reports"]), "only region, ping and crash reports are sent to SSBU Arena before the message about rooms is answered: " + string.Join(" ", shared.Keys));
         string? changed = null; surface.ArenaSharedChanged += key => changed = key;
         string ping = surface.GetSetting("net_ping"); surface.ChangeSetting("net_ping", ping == "0" ? "1" : "0");
         Check(changed == "net_ping", "a changed ping is sent to SSBU Arena"); surface.ChangeSetting("net_ping", ping);

@@ -219,7 +219,7 @@ static u64 process_age_ms(void) { return rt_now_ns() / 1000000; }
  * the files the settings menu and the launcher write, where no SSBU_NET_* variable says them.
  * online_server.txt: "host:port [lobby code]" or "off"; online_name.txt: the name (one is picked
  * and kept there when it is missing); online_direct.txt: "off" for no direct connections;
- * online_rooms_relay.txt: "on" for none with the official lobby either. */
+ * online_rooms_relay.txt: "off" for direct ones with the official lobby too, once the player was told (configure). */
 /* (before the server regions, net_region.c: one lobby for every player)
  * online_server.txt "auto" (the default): the one public lobby, in Europe, which every player shares: matchmaking,
  * the game server and every GSP result (owner 2026-11-16). The North American
@@ -227,7 +227,7 @@ static u64 process_age_ms(void) { return rt_now_ns() / 1000000; }
  * server a player named is kept as it is. */
 /* (v0.5.0) "auto" is the official lobby: a signed-in player's lobby ticket in every JOIN. Quickplay and Ranked always through
  * its relay; from 0.6.4 the players of a Local Wireless room or a Battle Arena are introduced to each other unless one of them
- * says no (online_rooms_relay.txt "on"). Its address: net_region.c's (the server region, or an override). The older public lobbies' names mean it too. */
+ * did not say yes (online_rooms_relay.txt "off"). Its address: net_region.c's (the server region, or an override). The older public lobbies' names mean it too. */
 /* (OpenSmash 0.5.0) one official lobby a region (net_region.c): the one config/server_region.txt names, or with "auto"
  * the one that answers soonest; an override (the variable, the file) is that server and nothing else. Any region's
  * lobby in online_server.txt means "the official lobby": which one is the region setting's to say.
@@ -471,12 +471,14 @@ static BOOL CALLBACK configure_once(PINIT_ONCE once, void *param, void **ctx) {
     if (hosting || lan_mode) proto_wanted = NET_PROTOCOL;   /* (a private room's relay: version 2) */
     proto = proto_wanted;
     if (official_relay()) {   /* (v0.5.0: the account's name; 0.6.4: rooms and Battle Arenas straight between the players where it goes,
-         * the relay behind it; Quickplay and Ranked always through the relay - the lobby introduces nobody there. online_direct.txt is
+         * the relay behind it, once the player was told that the others then see the address and said yes: "off" in
+         * online_rooms_relay.txt, "Always use the relay". No file (not asked yet: an older launcher, or none), another word or a file
+         * that cannot be read: all through the relay. Quickplay and Ranked always are: the lobby introduces nobody there. online_direct.txt is
          * not read here: the launchers wrote "off" in it for the official lobby, a choice nobody made) */
         char v2[16];
         const char *e = getenv("SSBU_NET_ROOMS_RELAY");
         int relay = e && *e ? strcmp(e, "0") != 0
-                            : settings_line_read(config_path(CONFIG_ONLINE_ROOMS_RELAY), v2, sizeof v2) && !_strnicmp(v2, "on", 2);
+                            : !(settings_line_read(config_path(CONFIG_ONLINE_ROOMS_RELAY), v2, sizeof v2) && !_strnicmp(v2, "off", 3));
         official = 1;
         direct_ok = !relay;
         ticket_refresh();

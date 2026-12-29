@@ -245,6 +245,8 @@ public sealed partial class MainWindow
         _arenaStarting = true; _arenaStop = false;
         try
         {
+            if (!offline && !await RoomsAnswered(_arenaRoot)) return;   // (MainWindow.Play.cs; the answer goes along with ArenaShareAll)
+            _arenaSynced = _roomsJustAsked ? null : _arenaSynced; _roomsJustAsked = false;
             if (!await HdrLeave()) return;   // (Ranked is always without mods: nothing of HDR's workspace left on)
             // (the same screen as OpenSmash's own game has: Visuals/GameStart.cs)
             Surface.StartRanked = true; Surface.StartStopping = false; Surface.StartCanStop = true; Surface.StartingGame = true;
@@ -282,7 +284,7 @@ public sealed partial class MainWindow
         });
     }
 
-    // ---- the settings both games share (only region, ping and crash reports: ArenaShared.Rows, the decision of 03/12/2026):
+    // ---- the settings both games share (only region, ping, crash reports and Always use the relay: ArenaShared.Rows):
     // OpenSmash's own value is sent to SSBU Arena, never the other way. Nothing else of SSBU Arena's is written from here.
 
     bool ArenaTakesSettings => _arena != null && Surface.Arena.State is { Installed: true, Protocol: >= 2 } s && s.Kind != ArenaStateKind.Installing;

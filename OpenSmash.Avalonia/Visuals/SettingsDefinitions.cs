@@ -372,7 +372,7 @@ void InitializeSettings() {
             string directFile = Project.ConfigFile("online_direct.txt");
             string direct = File.Exists(directFile) ? FirstLine(directFile) : SettingDefaults.OfFile("online_direct.txt");
             _iniValues["direct"] = direct.StartsWith("off", StringComparison.OrdinalIgnoreCase) ? "off" : "on";
-            _iniValues["rooms_relay"] = FirstLine(Project.ConfigFile(OpenSmash.Core.OnlineSettings.RoomsRelayFile)).StartsWith("on", StringComparison.OrdinalIgnoreCase) ? "on" : "off";
+            _iniValues["rooms_relay"] = OpenSmash.Core.OnlineSettings.RoomsRelay(FirstLine(Project.ConfigFile(OpenSmash.Core.OnlineSettings.RoomsRelayFile)));
             _iniValues["name"] = FirstLine(Project.ConfigFile("online_name.txt"));
             // ("auto", no file and a region that is none: Closest)
             _iniValues["region"] = OpenSmash.Core.ServerRegion.Setting(Project.Root);

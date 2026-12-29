@@ -4,8 +4,9 @@
 //   is missing or has no line is made "auto" (EnsureLine). A line the player chose (offline, LAN, a private code, a server
 //   of one's own) is kept as it is;
 // - the official servers (the official lobby, and the private lobby: the official lobby with a code) have "Always use
-//   the relay" instead of "Direct connections", which is hidden there and written "off": off, the default, rooms and arenas
+//   the relay" instead of "Direct connections", which is hidden there and written "off": off, rooms and arenas
 //   connect the players straight to each other where it goes; on, everything through our servers (online_rooms_relay.txt,
+//   on until the player was asked (RoomsAsked: the launcher's message before the first online start, for SSBU Arena too),
 //   runtime/net_relay.c; Quickplay and Ranked always do). It is the player's choice: no change of mode resets it; the official lobby has no lobby code and no server of one's
 //   own: both are hidden AND reset (in the page and in launcher.ini's remembered copy), so no stale code or address can be
 //   sent; the private lobby has no server of one's own (reset too);
@@ -32,12 +33,23 @@ namespace OpenSmash.Core
     {
         public const string Official = "auto";
         public const string DirectDefault = "on";   // (online_direct.txt's default, runtime/net_relay.c)
-        public const string RoomsRelayFile = "online_rooms_relay.txt", RoomsRelayDefault = "off";   // (runtime/net_relay.c)
+        public const string RoomsRelayFile = "online_rooms_relay.txt", RoomsRelayDefault = "on";   // (runtime/net_relay.c: only "off" is direct)
         public const string YuzuRoom = "yuzu";       // (the launchers' Yuzu room choice: never in online_server.txt)
         public const string RoomModeKey = "online_mode";   // (launcher.ini [opensmash]: "yuzu" while Yuzu room is chosen)
 
         /// <summary>the Yuzu room's rows, in the order they show under Online mode</summary>
         public static readonly string[] RoomKeys = { "room_server", "room_nickname", "room_password", "room_format" };
+
+        /// <summary>online_rooms_relay.txt's first line as the row's value: anything but "off" is the relay</summary>
+        public static string RoomsRelay(string line) => (line ?? "").Trim().StartsWith("off", StringComparison.OrdinalIgnoreCase) ? "off" : "on";
+
+        /// <summary>the player answered the message about direct rooms, or set the row, here or in the game: the file has a word.
+        /// One that cannot be read is no answer (and the relay). Never throws.</summary>
+        public static bool RoomsAsked(string relayFile)
+        {
+            try { return IniFile.FirstLine(relayFile) is { } line && (line.StartsWith("off", StringComparison.OrdinalIgnoreCase) || line.StartsWith("on", StringComparison.OrdinalIgnoreCase)); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
+        }
 
         /// <summary>the lobby choices that play on an official server</summary>
         public static bool OfficialServer(string lobby) => lobby == Official || lobby == "private";

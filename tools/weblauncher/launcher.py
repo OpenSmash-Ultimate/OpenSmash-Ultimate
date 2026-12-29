@@ -218,7 +218,7 @@ CHOICES = {
     # the region it plays on and written only when one is picked)
     "region": [(r[0], {"eu": "Europe", "na-east": "North America East", "sa": "South America"}.get(r[0], r[1])) for r in server_region.REGIONS],
     "direct": [("on", "On"), ("off", "Off")],
-    "rooms_relay": [("off", "Off"), ("on", "On")],
+    "rooms_relay": [("on", "On"), ("off", "Off")],
     "keyboard_player": [(str(n), f"Player {n}") for n in range(1, 9)] + [("0", "None")],
     "background": [("1", "On"), ("0", "Off")],
 }
@@ -280,7 +280,7 @@ def read_settings(root):
     if not s["server"] and saved["server"] and not means_public_lobby(saved["server"]):   # (issue #389)
         s["server"] = saved["server"]
     s["direct"] = "off" if first_line(config_file(root, "online_direct.txt")).lower().startswith("off") else "on"
-    s["rooms_relay"] = "on" if first_line(config_file(root, "online_rooms_relay.txt")).lower().startswith("on") else "off"
+    s["rooms_relay"] = "off" if first_line(config_file(root, "online_rooms_relay.txt")).lower().startswith("off") else "on"   # (on until the player chose: runtime/net_relay.c)
     s["name"] = first_line(config_file(root, "online_name.txt"))
     # the official lobby's region: Europe, North America East or South America ("auto" shows as the region it plays on); region_shown: an
     # override's server

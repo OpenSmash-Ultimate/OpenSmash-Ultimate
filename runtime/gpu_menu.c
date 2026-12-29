@@ -439,7 +439,7 @@ static void net_load(void)
     char direct[16] = "";
     net.direct = !(settings_line_read(config_path(CONFIG_ONLINE_DIRECT), direct, sizeof direct) && !_strnicmp(direct, "off", 3));
     char relay[16] = "";   /* (net_relay.c reads it the same way) */
-    net.rooms_relay = settings_line_read(config_path(CONFIG_ONLINE_ROOMS_RELAY), relay, sizeof relay) && !_strnicmp(relay, "on", 2);
+    net.rooms_relay = !(settings_line_read(config_path(CONFIG_ONLINE_ROOMS_RELAY), relay, sizeof relay) && !_strnicmp(relay, "off", 3));   /* (on until the player chose) */
     char rollback[16] = "";   /* (net_relay.c's net_rollback_default reads it the same way) */
     net.rollback = !(settings_line_read(config_path(CONFIG_ONLINE_ROLLBACK), rollback, sizeof rollback) && !_strnicmp(rollback, "off", 3));   /* (on by default: net_relay.c) */
     char protocol[16] = "";   /* (net_relay.c reads it the same way) */

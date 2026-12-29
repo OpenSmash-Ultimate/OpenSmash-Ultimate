@@ -431,7 +431,7 @@ static class SettingsChecks
         bool On(string key) => (bool)typeof(ClassicSurface).GetMethod("SettingOn", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, new[] { Setting(s, key) })!;
         Check(s.GetSetting("lobby") == "auto" && s.GetSetting("code") == "" && s.GetSetting("server") == "" && s.GetSetting("direct") == "off",
               "official lobby: an old launcher.ini's code and server and an online_direct.txt 'on' are not shown");
-        Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name") && On("rooms_relay") && s.GetSetting("rooms_relay") == "off", "official lobby: the name, the server region and Always use the relay (off) are shown");
+        Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name") && On("rooms_relay") && s.GetSetting("rooms_relay") == "on", "official lobby: the name, the server region and Always use the relay (on, not asked yet) are shown");
         Check(Field<string[]>(Setting(s, "region"), "Values").SequenceEqual(new[] { "auto", "eu", "na-east", "sa" }) && Field<string[]>(Setting(s, "region"), "Labels").SequenceEqual(new[] { "Closest", "Europe", "North America East", "South America" }),
               "Server region: Closest, Europe, North America East and South America");
         Check(File.ReadAllText(server) == "auto\n" && File.ReadAllText(direct) == "on\n", "reading writes nothing");

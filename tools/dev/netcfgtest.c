@@ -73,6 +73,9 @@ static const Case CASES[] = {
     {"lan, Direct connections off", "lan\n", NULL, "--online", NULL, "smash", .direct = 0, .direct_file = "off\n"},
     {"lan, Direct connections on", "lan\n", NULL, "--online", NULL, "smash", .direct = 1, .direct_file = "on\n"},
     {"the official lobby, Direct connections off in the file: not this lobby's setting", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .direct_file = "off\n"},
+    {"the official lobby, a relay file that says nothing known", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = "yes\n"},
+    {"the official lobby, an empty relay file", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = ""},
+    {"SSBU_NET_ROOMS_RELAY=0: straight, whatever the file says", "auto\n", "SSBU_NET_ROOMS_RELAY=0", "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = "on\n"},
     {"the official lobby, Always use the relay on", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = "on\n"},
     {"the official lobby, Always use the relay off", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = "off\n"},
     {"SSBU_NET_ROOMS_RELAY=1: the same as the setting on", "auto\n", "SSBU_NET_ROOMS_RELAY=1", "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = ""},
@@ -197,7 +200,7 @@ int main(int argc, char **argv) {
         CHECK(!strcmp(got_address, want), "%s: the lobby address is '%s', wanted '%s'", t->name, got_address, want);
         CHECK(!strcmp(got_room, t->room), "%s: the lobby code is '%s', wanted '%s'", t->name, got_room, t->room);
         int official = t->address && (!strcmp(t->address, NET_OFFICIAL_LOBBY) || !strcmp(t->address, NA_LOBBY) || !strcmp(t->address, "lobby.example:39421"));
-        int relay = t->relay_file && (!strncmp(t->relay_file, "on", 2) || (t->env && !strcmp(t->env, "SSBU_NET_ROOMS_RELAY=1")));
+        int relay = t->env && !strncmp(t->env, "SSBU_NET_ROOMS_RELAY=", 21) ? t->env[21] != '0' : !(t->relay_file && !strncmp(t->relay_file, "off", 3));   /* (no file: not asked yet) */
         int direct = official ? !relay : t->direct;
         CHECK(atoi(got_direct) == direct, "%s: direct paths %s, wanted %d", t->name, got_direct, direct);
         if (t->kept_after) {   /* (Auto's pick kept for the next start: its region; "": no file) */

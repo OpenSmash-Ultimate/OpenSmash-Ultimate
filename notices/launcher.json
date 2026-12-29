@@ -6,7 +6,7 @@
       "id": "direct-rooms",
       "title": "Rooms and arenas now connect players directly",
       "subtitle": "Less delay with your friends",
-      "text": "In Local Wireless rooms and Battle Arenas your game now connects straight to the other players when it can: less delay. The people you play with there can see your internet (IP) address.\nTo keep it hidden, turn on \"Always use the relay\" in Settings, Online: everything then goes through our servers.\nQuickplay and Ranked always use our servers: nothing changes there."
+      "text": "In Local Wireless rooms and Battle Arenas your game can now connect straight to the other players: less delay. The people you play with there can then see your internet (IP) address.\nThe launcher asks you once, before your first online game. To keep your address hidden, choose \"Always use the relay\"; you can change it in Settings, Online.\nQuickplay and Ranked always use our servers: nothing changes there."
     },
     {
       "id": "opensmash-0.6.4",

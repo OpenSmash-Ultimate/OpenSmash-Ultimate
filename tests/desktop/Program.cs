@@ -10,7 +10,7 @@ if (args.Length == 2 && args[0] == "--go-on") { OddAnswerChecks.GoOnHere(args[1]
 if (args.Length == 1 && args[0] == SoundPlayerChecks.Stuck) { Thread.Sleep(60000); return; }   // (this program as a player that never ends)
 if (args.Length == 1 && args[0] == SoundPlayerChecks.Leaves) { SoundPlayerChecks.LeavesOne(); return; }
 if (args.Contains("--updated") && Environment.GetEnvironmentVariable(OddAnswerChecks.GoOnFile) is { } goesOn) { File.WriteAllText(goesOn, Environment.ProcessId + "|" + string.Join("|", args)); return; }   // (this program as the new launcher)
-MainWindow.AsksForController = false;   // (NewPlayerChecks.cs asks for it)
+MainWindow.AsksForController = MainWindow.AsksAboutRooms = false;   // (NewPlayerChecks.cs asks for them)
 MenuSounds.Heard = _ => { };   // (never start real afplay/pw-play during desktop tests)
 ClassicSurface.EmulatorsIn = (Path.Combine(Path.GetTempPath(), "opensmash-no-emulators"), Path.Combine(Path.GetTempPath(), "opensmash-no-emulators"));   // (not this PC's own: SetupChecks.cs)
 ClassicSurface.Motion = "full";   // (Pace.cs: --frame-rate leaves it to the launcher)
