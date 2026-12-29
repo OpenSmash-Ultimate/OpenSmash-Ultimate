@@ -139,7 +139,7 @@ class Routers(ClientTest):
         host, guest = self.room(3, 1)
         self.assert_direct(host, guest)
         self.assertTrue(any('next ones too' in line for line in guest.log), ''.join(guest.log))
-        self.assertTrue(any(re.search(r'Host: direct, via guessed', line) for line in guest.log), ''.join(guest.log))
+        self.assertTrue(any(re.search(r'Host: direct, via a guessed port', line) for line in guest.log), ''.join(guest.log))
 
     def test_ports_in_turn_without_a_nat_port_relays(self):
         """The same routers with a lobby that has no NAT port (as the lobbies before): nothing to guess from."""

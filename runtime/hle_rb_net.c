@@ -95,6 +95,14 @@ int rbn_local_get(uint32_t frame, RbnPad *out) {
     *out = local_pad[frame & MASK];
     return 1;
 }
+int rbn_delay_more(int n, int most) {
+    for (; n > 0 && delay < most && local_newest; n--) {
+        uint32_t f = local_newest + 1;
+        local_pad[f & MASK] = local_pad[local_newest & MASK]; local_at[f & MASK] = f;
+        local_newest = f; delay++;
+    }
+    return delay;
+}
 uint32_t rbn_local_newest(void) { return local_newest; }
 
 long long rbn_miss[5];   /* wrong guesses: buttons; left stick only; right stick only; triggers only; of the sticks', under 2048 apart */
