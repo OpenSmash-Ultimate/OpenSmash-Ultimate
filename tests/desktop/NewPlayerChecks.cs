@@ -111,8 +111,10 @@ static class NewPlayerChecks
             Check(!s.RoomsAsked && s.GetSetting("rooms_relay") == "on" && !s.ArenaSharedValues().ContainsKey("rooms_relay"), "rooms: not asked yet: the relay, and nothing sent to SSBU Arena");
             var asked = Rooms(); Check(s.HasPrompt, "rooms: asked before the first online start"); using (window.CaptureRenderedFrame()) { }
             s.Activate("modal:no"); Settle(asked); Check(!asked.Result && !File.Exists(relay), "rooms: Back does not start and is no answer");
+            asked = Rooms(); s.Navigate("settings"); Settle(asked);
+            Check(asked is { IsCompleted: true, Result: false } && !s.HasPrompt && !File.Exists(relay), "rooms: closed by another page is Back, and the start ends");
             asked = Rooms(); s.Activate("modal:mid"); Settle(asked);
-            Check(asked.Result && File.ReadAllText(relay).Trim() == "on" && s.GetSetting("rooms_relay") == "on" && s.ArenaSharedValues()["rooms_relay"] == "on", "rooms: Always use the relay, saved and for SSBU Arena too");
+            Check(asked.IsCompleted && asked.Result && File.ReadAllText(relay).Trim() == "on" && s.GetSetting("rooms_relay") == "on" && s.ArenaSharedValues()["rooms_relay"] == "on", "rooms: Always use the relay, saved and for SSBU Arena too");
             asked = Rooms(); Check(asked is { IsCompleted: true, Result: true } && !s.HasPrompt, "rooms: asked once");
             File.Delete(relay); asked = Rooms(); s.Activate("modal:yes"); Settle(asked);
             Check(asked.Result && File.ReadAllText(relay).Trim() == "off" && s.GetSetting("rooms_relay") == "off" && s.ArenaSharedValues()["rooms_relay"] == "off", "rooms: OK, play: direct, saved and for SSBU Arena too");

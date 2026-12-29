@@ -77,11 +77,11 @@ public sealed partial class ClassicSurface
     public void RoomAskEnd(object asked) { if (RoomAsked(asked)) RoomStop(); }
     void RoomStop() { _roomAsking = null; _hover = ""; _sel = CodeOpen ? 2 : 0; InvalidateVisual(); }
 
-    /// <summary>a question about the answer: "yes", "mid" or "no"</summary>
+    /// <summary>a question about the answer: "yes", "mid" or "no" (also when it is closed without one: another page)</summary>
     public Task<string> RoomWarn(string title, string text, string yes, string mid = "", string small = "", bool main = false)
     {
         var answer = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _modal = new Prompt { Title = title, Body = text, Small = small, Main = main, Yes = yes, Mid = mid, No = "Back", OnYes = () => answer.TrySetResult("yes"), OnMid = () => answer.TrySetResult("mid"), OnNo = () => answer.TrySetResult("no") };
+        _modal = new Prompt { Title = title, Body = text, Small = small, Main = main, Waits = true, Yes = yes, Mid = mid, No = "Back", OnYes = () => answer.TrySetResult("yes"), OnMid = () => answer.TrySetResult("mid"), OnNo = () => answer.TrySetResult("no") };
         UpdateNativeControls(); InvalidateVisual();
         return answer.Task;
     }
