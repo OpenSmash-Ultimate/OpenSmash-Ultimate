@@ -2137,6 +2137,7 @@ const char *pad_button_name(int npad) { return npad >= 0 && npad < 16 ? NPAD_BUT
 static DWORD WINAPI input_thread(LPVOID unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"input");
+    swap_wait_turn();   /* (a GameCube adapter and a Bluetooth pad are one game's at a time: the one played, hle_swap.c) */
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     HANDLE timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (!timer) timer = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);

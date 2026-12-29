@@ -30,6 +30,27 @@ On Windows a plugin is no longer turned into C and built into the game. The game
 
 What follows is the way with a build.
 
+## Mods without a restart (Windows)
+
+ARCropolis, the CSK Collection, Smashline and the plugins set the game up once, as it starts, and none of them can take a mod out or put one in later. So the running game is not changed. `runtime/hle_swap.c` starts a second one out of sight with the mods as they are on the disk now, and that one takes the first one's place. Nothing in it knows any plugin: what works at a start works here.
+
+1. The second game starts with no window, sound, controllers or network, and writes no save. Its log is `build/play.next.log` until it is the one played, then `build/play.log` as usual.
+2. It stops where the game opens its save. The mods are in by then: about 12 to 22 s, during which you go on playing, in a match too.
+3. Once you are in no match and on a menu or a select screen, it reads the save and goes to the main menu: about 8 to 10 s.
+4. It puts its window where the first one's is, and the first one ends. In a room, it then goes back into it (`runtime/hle_menu_walk.c`).
+
+If the save was written during step 3, the second game is dropped and another gets ready; the controllers rest during that one's step 3, so it is not dropped again. If the second game fails, the first goes on (in a room, for a mod that was asked for, it starts again as before). It takes 3 to 4.5 GB of memory for that time and is not tried with less than 6.5 GB free.
+
+| Variable | |
+| --- | --- |
+| `SSBU_SWAP_MODS=0` | Never: a restart, as before |
+| `SSBU_SWAP_NEED_MB=<n>` | The memory that must be free, in MB (6500) |
+| `SSBU_SWAP_YES=1`, `=0` | Tests: the question about a new mod answered |
+| `SSBU_SWAP_TEST=<s>[,<back>]` | Tests: one begins after `s` seconds, back to `menu`, `host` or `join` |
+| `SSBU_WALK_ON=<n>` | Tests: `n` more presses of A once in a room |
+
+`tests/test_swap.py` runs the handover with a made-up game.
+
 ## Plugin discovery probes
 
 `tools/skyline.py probe` uses a fresh temporary `SSBU_DATA_ROOT`, with no copied save,
