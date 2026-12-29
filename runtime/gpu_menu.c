@@ -181,7 +181,8 @@ static void private_play_notices(void)
         if (!connected)
         {
             connected = 1;
-            toast_for("Connected to host", 4000);
+            if (net_private_lobby()) toast_for("Connected. Your friend's room: Local Wireless > Rooms List", 8000);
+            else toast_for("Connected to host", 4000);
         }
         said = 0;
         old = 0;
@@ -195,11 +196,11 @@ static void private_play_notices(void)
     {
         said = now;
         if (state == NET_JOIN_UNREACHABLE)
-            toast_for("Can't reach the host, still trying", 6000);
+            toast_for(net_private_lobby() ? "Can't reach the online lobby, still trying" : "Can't reach the host, still trying", 6000);
         else
         {
             char t[480];
-            snprintf(t, sizeof t, "%s\n%s", ui_text("The host refused the connection:"), why);
+            snprintf(t, sizeof t, "%s\n%s", ui_text(net_private_lobby() ? "The online lobby refused the connection:" : "The host refused the connection:"), why);
             toast_for(t, 10000);
         }
     }

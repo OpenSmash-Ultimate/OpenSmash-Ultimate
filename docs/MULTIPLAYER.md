@@ -279,7 +279,7 @@ The announcement is a small UDP packet to the multicast group `239.255.13.13` an
 
 If your internet provider uses carrier-grade NAT, or your router sits behind another router, forwarding a port at home may not be enough. A virtual LAN, a relay on a server, or the [online lobby](#online-lobby) is usually easier.
 
-The launcher checks this when you press **Host** and says which one it is: a router that did not open the port, or a router behind another one (your internet provider's box, for example), where turning on UPnP doesn't help. **Use a lobby code** in that box makes a [lobby code](#friends-only-a-lobby-code), copies it and sets **Online mode** to **Private lobby**: your friends type the same code, and nobody needs an open port. To host all the same behind another router, put the provider's box in bridge mode, or forward **UDP 39420** in it to your own router.
+The launcher checks this when you press **Host** and says which one it is: a router that did not open the port, or a router behind another one (your internet provider's box, for example), where turning on UPnP doesn't help. **Host online** in that box starts the game at once, with a room in the official lobby of your server region instead of one on your PC: it needs no open port, and your settings stay as they are. The game copies a room code; your friends type it in the launcher's **Private room > Join** like any other, and their game starts in the same lobby. In the game, make the room in **Local Wireless > Create a Room**, and your friends find it in the **Rooms List**. Everyone needs to be signed in, and needs an OpenSmash that has this button. The code holds no internet address.
 
 ## If a room doesn't appear
 

@@ -30,6 +30,7 @@ public partial class LauncherForm
         string ini = GameFolder.ConfigFile(_repo, "launcher.ini");
         string code = IniValue(ini, "opensmash", "join_code") ?? "";
         bool host;
+        string? lobbyRoom = null;   // (a host's room in the official lobby: its code)
         while (true)
         {
             using (var dialog = new HostJoinForm(code, DeviceDpi / 96f))
@@ -41,7 +42,7 @@ public partial class LauncherForm
             if (!host) try { SetIni(ini, "opensmash", "join_code", code); } catch { }
             _startingPlay = true;
             bool go;
-            try { go = host ? await CheckRouter(ini) : await CheckHost(code); }
+            try { go = host ? await CheckRouter(ini, room => lobbyRoom = room) : OpenSmash.Core.PrivatePlay.IsLobbyRoom(code) || await CheckHost(code); }
             finally
             {
                 ClearLoad();
@@ -52,7 +53,7 @@ public partial class LauncherForm
         }
 
         string mode = _launchMode;
-        _privatePlay = OpenSmash.Core.PrivatePlay.Environment(host, code);
+        _privatePlay = OpenSmash.Core.PrivatePlay.Environment(host, host ? lobbyRoom ?? "" : code);
         _launchMode = hdr || withMods ? "mods" : "vanilla";   // (not written to launch_mode.txt: Play stays as it was)
         _hdrLaunch = hdr;
         _startingPlay = true;
@@ -69,7 +70,7 @@ public partial class LauncherForm
     }
 
     // Host: a router that opens no port may keep friends on the internet out (the game tries STUN then): said first.
-    async Task<bool> CheckRouter(string ini)
+    async Task<bool> CheckRouter(string ini, Action<string> inLobby)
     {
         if (string.Equals(IniValue(ini, "opensmash", "upnp_warn"), "off", StringComparison.OrdinalIgnoreCase)) return true;
         SetLoad("CHECKING THE ROUTER", -1);
@@ -77,6 +78,7 @@ public partial class LauncherForm
         ClearLoad();
         if (router == OpenSmash.Core.PrivatePlay.RouterAnswer.Opens) return true;
         bool behindAnother = router == OpenSmash.Core.PrivatePlay.RouterAnswer.BehindAnother;
+        var online = new TaskDialogButton(UiLocale.Text("Host online"));
         var go = new TaskDialogButton(UiLocale.Text("Host anyway"));
         var back = new TaskDialogButton(UiLocale.Text("Back"));
         var never = new TaskDialogVerificationCheckBox(UiLocale.Text("Don't warn me again"));
@@ -84,14 +86,20 @@ public partial class LauncherForm
         {
             Caption = "OpenSmash",
             Heading = UiLocale.Text(behindAnother ? "Your router is behind another one" : "Your router did not open the port"),
-            Text = UiLocale.Text(behindAnother ? "Your router opened the port, but your internet provider's box is in front of it and keeps friends out. What works without an open port: in Settings > Online choose Private lobby, type a lobby code, and have your friends do the same." : "Friends outside your network may not be able to join. What works without an open port: in Settings > Online choose Private lobby, type a lobby code, and have your friends do the same. Or turn on UPnP in the router, or forward UDP port 39420 to this PC."),
+            Text = UiLocale.Text(behindAnother ? "Your router opened the port, but your internet provider's box is in front of it and keeps friends out. Host online needs no open port: the game starts and copies a code for your friends." : "Friends outside your network may not be able to join. Host online needs no open port: the game starts and copies a code for your friends. Or turn on UPnP in the router, or forward UDP port 39420 to this PC."),
             Icon = TaskDialogIcon.Warning,
-            Buttons = { go, back },
-            DefaultButton = back,
+            Buttons = { online, go, back },
+            DefaultButton = online,
             Verification = never,
             AllowCancel = true
         };
-        if (TaskDialog.ShowDialog(this, page) != go) return false;
+        var chosen = TaskDialog.ShowDialog(this, page);
+        if (chosen == online)
+        {   // (a room in the official lobby, for this start only: it needs no open port, and friends type its code in Join)
+            inLobby(OpenSmash.Core.PrivatePlay.NewLobbyRoom(OpenSmash.Core.ServerRegion.Current(_repo)));
+            return true;
+        }
+        if (chosen != go) return false;
         if (never.Checked) try { SetIni(ini, "opensmash", "upnp_warn", "off"); } catch { }
         return true;
     }

@@ -86,7 +86,7 @@ internal sealed class HostJoinForm : Form
         var join = Big("join", "JOIN");
         join.Click += (_, _) =>
         {
-            if (!OpenSmash.Core.OnlineSettings.IsRoomCode(Code))
+            if (!OpenSmash.Core.OnlineSettings.IsRoomCode(Code) && !OpenSmash.Core.PrivatePlay.IsLobbyRoom(Code))
             {
                 UiLocale.Message("That is not a room code: it has 10 letters and digits, like XXXXX-XXXXX.", "OpenSmash");
                 code.Focus();

@@ -86,30 +86,15 @@ public sealed partial class ClassicSurface
         return answer.Task;
     }
 
-    /// <summary>hosting is not possible as things are: why, and what to do. "yes" a lobby code instead, "also" host anyway, "mid" that and no warning again, "no"</summary>
+    /// <summary>hosting is not possible as things are: why, and what to do. "yes" a room in the official lobby instead, "also" host anyway, "mid" that and no warning again, "no"</summary>
     public Task<string> RouterWarn(bool behindAnother)
     {
         var answer = RoomWarn(behindAnother ? "Your router is behind another one" : "Your router did not open the port",
-            behindAnother ? "Your router opened the port, but your internet provider's box is in front of it and keeps friends out. A lobby code works without an open port." : "Friends outside your network may not be able to join. A lobby code works without an open port.",
-            "Use a lobby code", "Don't warn again",
+            behindAnother ? "Your router opened the port, but your internet provider's box is in front of it and keeps friends out. Host online needs no open port: the game starts and copies a code for your friends." : "Friends outside your network may not be able to join. Host online needs no open port: the game starts and copies a code for your friends.",
+            "Host online", "Don't warn again",
             behindAnother ? "To host here all the same: put that box in bridge mode, or forward UDP port 39420 in it to your router." : "To host here all the same: turn on UPnP in your router, or forward UDP port 39420 to this PC.", main: true, also: "Host anyway");
         return answer;
     }
-    /// <summary>Online mode on Private lobby, with the player's code or a new one, and what the friends have to do; the code, "" when it could not be set</summary>
-    public string UseLobbyCode()
-    {
-        if (!_settingsLoaded) LoadSettings();
-        ChangeSetting("lobby", "private");
-        string code = GetSetting("code").Replace(" ", "");
-        if (code == "") ChangeSetting("code", code = OpenSmash.Core.PrivatePlay.NewLobbyCode());
-        if (HasPrompt || GetSetting("lobby") != "private") return "";   // (it could not be saved, and that is said)
-        OnlineRow("code");
-        _modal = new Prompt { Title = "Your lobby code", Main = true, Body = OpenSmash.Launcher.UiLocale.Format("{0} is your lobby code, and it is copied: send it to your friends. They choose Settings > Online > Private lobby and type it too.", code),
-            Small = "Then everyone starts the game and goes to Local Wireless. If you don't see each other, choose the same Server region. Official servers brings you back to everyone's lobby." };
-        UpdateNativeControls(); InvalidateVisual();
-        return code;
-    }
-
     /// <summary>opens the private room's menu under a panel's</summary>
     public void OpenRoomMenu(string panel) { if (!Busy) OpenPlayMenu(panel + "/room"); }
 
@@ -132,9 +117,9 @@ public sealed partial class ClassicSurface
 
     // (O is written 0, and I and L are 1, as the game reads them: no code has these letters)
     static string CodeOnly(string text) => string.Concat(OpenSmash.Core.PrivatePlay.CleanCode(text).Where(char.IsAsciiLetterOrDigit).Take(CodeLetters)).Replace('O', '0').Replace('I', '1').Replace('L', '1');
-    // The letters that cannot be right: U is in no code, and the first one is 0 to 7. With none of them it is all of it.
-    static bool BadLetter(string code, int i) => code[i] == 'U' || i == 0 && code[0] > '7';
-    static bool IsCode(string typed) => typed.Length == CodeLetters && OpenSmash.Core.PrivatePlay.ReadRoomCode(typed, out _, out _);
+    // The letters that cannot be right: U is in no code, and few can be the first. With none of them it is all of it.
+    static bool BadLetter(string code, int i) => code[i] == 'U' || i == 0 && !OpenSmash.Core.PrivatePlay.FirstLetter(code[0]);
+    static bool IsCode(string typed) => typed.Length == CodeLetters && (OpenSmash.Core.PrivatePlay.ReadRoomCode(typed, out _, out _) || OpenSmash.Core.PrivatePlay.IsLobbyRoom(typed));
     bool RoomRight()
     {
         if (IsCode(_roomTyped)) { _roomWrong = false; _roomSays = ""; return true; }
