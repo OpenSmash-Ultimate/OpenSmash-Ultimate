@@ -17,7 +17,9 @@ namespace OpenSmash.Core
         static readonly Regex Chain = new(@"errors in the certificate chain: ([A-Za-z]+(?:, [A-Za-z]+)*)", RegexOptions.CultureInvariant);
 
         /// <summary>a secure connection failed for its dates alone: a certificate that nobody vouches for as well (a router's own page,
-        /// a filter in the network) does not count. Python's words count too: OpenSSL looks at the dates once all else is right.</summary>
+        /// a filter in the network) does not count. Python's words count too: OpenSSL looks at the dates once all else is right.
+        /// Python alone can be wrong: it takes an old certificate that Windows only keeps. Where the tools asked again through curl
+        /// (tools/https.py, tools/msvc_deps.py) curl's answer counts, Windows' own.</summary>
         public static bool Wrong(string said)
         {
             said ??= "";
@@ -26,7 +28,7 @@ namespace OpenSmash.Core
                 string[] all = m.Groups[1].Value.Split(", ");
                 return all.Contains("NotTimeValid") && all.All(s => s is "NotTimeValid" or "CtlNotTimeValid");   // (Ctl: Windows' own list of roots, dated too)
             }
-            return Regex.IsMatch(said, "certificate verify failed: certificate (has expired|is not yet valid)", RegexOptions.CultureInvariant);
+            return said.Contains(Advice) || Regex.IsMatch(said, @"certificate verify failed: certificate (has expired|is not yet valid)(?!.*through curl)|SEC_E_CERT_EXPIRED", RegexOptions.CultureInvariant);
         }
 
         public static bool Wrong(Exception why)
