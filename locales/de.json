@@ -2124,6 +2124,15 @@
     "Your keys": "Deine Schlüssel",
     "The Vulkan part is missing": "Der Vulkan-Teil fehlt",
     "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "Der Vulkan-Teil von OpenSmash konnte weder heruntergeladen noch gebaut werden. Das Spiel läuft auch ohne ihn, aber langsamer, und online kann es darunter leiden. Auch die Vorbereitung der Shader dauert länger.\n\nPrüfe deine Internetverbindung und wähle dann in den Einstellungen unter Update „OpenSmash neu erstellen“.",
-    "Another program ended the build, perhaps an antivirus. Try again.": "Ein anderes Programm hat den Build beendet, vielleicht ein Virenschutz. Versuche es noch einmal."
+    "Another program ended the build, perhaps an antivirus. Try again.": "Ein anderes Programm hat den Build beendet, vielleicht ein Virenschutz. Versuche es noch einmal.",
+    "This is a test version. To help fix problems, it sends data to the developers by itself: how long installs take, how fast each session and fight ran, and the game's and the installer's logs.": "Dies ist eine Testversion. Um bei der Fehlersuche zu helfen, sendet sie von selbst Daten an die Entwickler: wie lange Installationen dauern, wie schnell jede Sitzung und jeder Kampf lief, und die Protokolle des Spiels und des Installers.",
+    "If the game crashed, also the place in the program that Windows noted in its event log, for crashes of the last 7 days too; if the graphics card stopped, whether and when Windows noted there that its driver had stopped responding. If the graphics card is lost during the game, also whether Smooth Motion, the Steam overlay, RivaTuner, OBS or the Discord overlay was running in the game: yes or no for each.": "Bei einem Absturz auch die Stelle im Programm, die Windows in seinem Ereignisprotokoll vermerkt hat, auch für Abstürze der letzten 7 Tage; falls die Grafikkarte ausfiel, ob und wann Windows dort vermerkt hat, dass ihr Treiber nicht mehr reagierte. Geht die Grafikkarte während des Spiels verloren, auch ob Smooth Motion, das Steam-Overlay, RivaTuner, OBS oder das Discord-Overlay im Spiel lief: jeweils ja oder nein.",
+    "If the game crashed, also its crash report, with the place in the program where it stopped.": "Bei einem Absturz auch der Absturzbericht mit der Stelle im Programm, an der es stehen blieb.",
+    "Player names, e-mail and internet addresses, room codes and folder names are taken out first.": "Spielernamen, E-Mail- und Internetadressen, Raumcodes und Ordnernamen werden vorher entfernt.",
+    "To turn it off: Settings > Send performance stats, Send crash reports, Send setup error reports.": "Abschalten: Einstellungen > Leistungsdaten senden, Absturzberichte senden, Einrichtungsfehler melden.",
+    "Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.": "Drücke Ausschalten, um nichts zu senden. Später: Schreibe off in telemetry.txt, crash_reports.txt und setup_reports.txt im Ordner config.",
+    "Your tester code: {0}": "Dein Testercode: {0}",
+    "Test version": "Testversion",
+    "Turn off": "Ausschalten"
   }
 }
