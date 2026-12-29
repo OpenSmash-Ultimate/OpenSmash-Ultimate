@@ -101,7 +101,7 @@ public sealed partial class MainWindow
     /// <summary>something the open Profile page shows has not come</summary>
     internal static bool ProfileLacks(Visuals.CommunityView c) =>
         c.Unreachable || c.RankedAsked && c.RankedFailed || c.TopMasteryAsked && c.TopMastery == null && Mastery.UiOn && Mastery.TopOn
-        || c.BoardFighter != null && c.FighterAsked && c.FighterRows == null || c.AccountMode && c.SignedIn && c.MasteryAsked && c.Mastery == null;
+        || c.BoardFighter != null && c.FighterAsked && c.FighterRows == null || c.SignedIn && c.MatchesAsked && c.Matches == null || c.AccountMode && c.SignedIn && c.MasteryAsked && c.Mastery == null;
 
     async Task ProfileHeal()
     {
@@ -114,6 +114,7 @@ public sealed partial class MainWindow
             await AccountAgain();
             // (one after the other, not all at once at a service that may be down)
             if (c.RankedAsked && c.RankedFailed) await RankedRefresh(force: true);
+            if (c.SignedIn && c.MatchesAsked && c.Matches == null) { _matchesOf = ""; await MatchesRefresh(); }
             if (c.TopMasteryAsked && c.TopMastery == null) await ServiceRefresh();
             if (c.BoardFighter != null && c.FighterAsked && c.FighterRows == null) await FighterRefresh();
             if (_communityRoot is { } root && AccountMode && c.SignedIn && c.MasteryAsked && c.Mastery == null) await AccountLoadGsp(root);
@@ -206,7 +207,7 @@ public sealed partial class MainWindow
     async Task RankedRefresh(bool force = false)
     {
         var c = Surface.Community;
-        _ = RankedMineRefresh();
+        _ = RankedMineRefresh(); _ = MatchesRefresh();
         // (the accounts service: at most every 5 minutes; an ask that failed sooner, but not at every visit)
         if (_rankedBusy || (!force && c.RankedAsked && (c.RankedFailed ? SteadyClock.UtcNow - _rankedAt < TimeSpan.FromSeconds(10) : CommunityPoll.Fresh(_rankedAt, SteadyClock.UtcNow, CommunityPoll.Interval)))) return;
         _rankedBusy = true;
@@ -258,6 +259,21 @@ public sealed partial class MainWindow
         var row = await RankedBoard.PlayerAsync(_account, me.Username, me.Tag);
         if (row == null || c.Me?.Display != me.Display) return;   // (no answer: what was known stays)
         c.RankedMine = row;
+        Surface.InvalidateVisual();
+    }
+
+    // The player's last ranked matches: at most once a minute, as the rest of the account.
+    string _matchesOf = "";
+    DateTime _matchesAt = DateTime.MinValue;
+    async Task MatchesRefresh()
+    {
+        var c = Surface.Community;
+        if (_account == null || !AccountMode || !c.SignedIn || c.Me is not { Username.Length: > 0 } me || !Visuals.ClassicSurface.CompetitiveOn) return;
+        if (_matchesOf == me.Display && SteadyClock.UtcNow - _matchesAt < TimeSpan.FromMinutes(1)) return;
+        (_matchesOf, _matchesAt) = (me.Display, SteadyClock.UtcNow);
+        var got = await RankedBoard.MatchesAsync(_account);
+        if (c.Me?.Display != me.Display) return;
+        (c.Matches, c.MatchesAsked) = (got ?? c.Matches, true);   // (no answer: what was known stays)
         Surface.InvalidateVisual();
     }
 
@@ -343,6 +359,7 @@ public sealed partial class MainWindow
             case "community:fighter": await FighterRefresh(); break;   // (a fighter was picked for the mastery board)
             // (a leaderboard that did not come: asked for again)
             case "community:retry:ranked": _rankedMineOf = ""; c.RankedAsked = c.RankedFailed = false; Surface.InvalidateVisual(); await RankedRefresh(force: true); break;
+            case "community:retry:matches": _matchesOf = ""; c.MatchesAsked = false; Surface.InvalidateVisual(); await MatchesRefresh(); break;
             case "community:retry:mastery": c.TopMasteryAsked = false; _boardAt = DateTime.MinValue; Surface.InvalidateVisual(); await ServiceRefresh(); break;
             case "community:retry:fighter": c.FighterAsked = false; Surface.InvalidateVisual(); await FighterRefresh(); break;
             case "community:arena-board": Commands.OpenPath(RankedBoard.LeaderboardPage); break;

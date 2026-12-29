@@ -164,6 +164,7 @@ public sealed partial class ClassicSurface
         "arena:origmenu" => "Start SSBU Arena with the game's own menu.",
         "arena:settings" => "Open SSBU Arena's own settings window.",
         "arena:logs" => "Open SSBU Arena's help page.",
+        "arena:logfolder" => "The folder with SSBU Arena's logs.",
         "arena:details" => "See what went wrong.",
         _ => "",
     };

@@ -36,6 +36,8 @@ public sealed class CommunityView
     public List<OpenSmash.Core.RankedRow>? RankedRows;
     public OpenSmash.Core.RankedRow? RankedMine;   // (the player's own row over every region, wherever it is)
     public bool RankedAsked, RankedFailed;
+    public List<OpenSmash.Core.RankedMatch>? Matches;   // (the player's last ranked matches; null with MatchesAsked: no answer)
+    public bool MatchesAsked;
     public int RankedRegion;
     // the mastery board of one fighter (null: every fighter, TopMastery); its rows null with FighterAsked: no answer yet
     public string? BoardFighter;

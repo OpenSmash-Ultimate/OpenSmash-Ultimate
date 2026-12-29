@@ -558,7 +558,14 @@ static class ArenaChecks
             string ran = Ran();
             check(end.Kind == ArenaStateKind.Ready && end.InstallDir == fake && end.Exe != null, "arena cli: installed (" + end + ")");
             check(ran.Contains(Path.Combine("v0.2.80", "src", "tools", "arena_cli", "arena.py")) && ran.Contains(os) && !ran.Contains("--install-dir"), "arena cli: by the archive's own program (" + ran + ")");
-            check(ArenaText.Buttons(new ArenaState { Kind = ArenaStateKind.Error }, new ArenaButtonInputs()).All(b => b.Id != "arena:logs"), "arena cli: no page to open, no button for it");
+            check(ArenaText.Buttons(new ArenaState { Kind = ArenaStateKind.Error }, new ArenaButtonInputs()).All(b => b.Id is not ("arena:logs" or "arena:logfolder")), "arena cli: no page to open, no button for it");
+            {
+                string home = Path.Combine(Path.GetTempPath(), "arena_logs_" + Guid.NewGuid().ToString("N")), logDir = OperatingSystem.IsWindows() ? Path.Combine(home, "build", "logs") : Path.Combine(home, "logs");
+                bool none = ArenaHandoff.LogsFolder(home) == null && ArenaHandoff.LogsFolder(null) == null;
+                Directory.CreateDirectory(home); bool whole = ArenaHandoff.LogsFolder(home) == home;
+                Directory.CreateDirectory(logDir); check(none && whole && ArenaHandoff.LogsFolder(home) == logDir, "arena logs: their folder, the install's before there is one, none without an install");
+                Directory.Delete(home, true);
+            }
 
             end = await a.InstallAsync();
             ran = Ran();

@@ -22,7 +22,7 @@ public sealed partial class ClassicSurface
         [
             .. _settings, new Setting { Key = "arena_about", Label = "Version" }, new Setting { Key = "arena_progress", Label = "Installing" },
             Button("arena_update", "Update SSBU Arena", "arena:update"),
-            Button("arena_remove", "Remove SSBU Arena", "arena:remove"), Button("arena_cancel", "Stop the setup", "arena:cancel"),
+            Button("arena_logs", "Logs", "arena:logfolder"), Button("arena_remove", "Remove SSBU Arena", "arena:remove"), Button("arena_cancel", "Stop the setup", "arena:cancel"),
         ];
     }
 
@@ -33,7 +33,7 @@ public sealed partial class ClassicSurface
         bool setup = s.Kind == ArenaStateKind.Installing;
         string[] rows = !RankedShown || !s.Installed && !setup ? []
             : setup ? ["arena_progress", "arena_cancel"]
-            : ["arena_about", .. s.Kind == ArenaStateKind.UpdateAvailable ? ["arena_update"] : Array.Empty<string>(), .. ArenaRowKeys(), "arena_remove"];
+            : ["arena_about", .. s.Kind == ArenaStateKind.UpdateAvailable ? ["arena_update"] : Array.Empty<string>(), .. ArenaRowKeys(), "arena_logs", "arena_remove"];
         int at = Array.FindIndex(_settingsTabs, t => t.Name == ArenaTab);
         if ((at < 0 ? [] : _settingsTabs[at].SettingKeys).SequenceEqual(rows)) return;
         string open = _settingsTabs[_settingsTab].Name;
@@ -192,19 +192,20 @@ public sealed partial class ClassicSurface
                 if (s.Kind != ArenaStateKind.Installing) return s.InstallDir ?? "";
                 return s.Progress is not { } p ? "" : UiLocale.Text(ArenaText.Phase(p.Phase, false));
             case "arena_update": return "A few minutes.";
+            case "arena_logs": return "The folder with SSBU Arena's logs.";
             case "arena_remove": return "Its folder and files, with or without its saves and replays. OpenSmash stays as it is.";
             case "arena_cancel": return "It goes on where it stopped next time.";
             default: return "";
         }
     }
 
-    bool ArenaSettingOn(string key) => key is "arena_about" or "arena_progress" or "arena_cancel" || !Arena.PlayBusy && !Arena.State.GameRunning;
+    bool ArenaSettingOn(string key) => key is "arena_about" or "arena_progress" or "arena_cancel" or "arena_logs" || !Arena.PlayBusy && !Arena.State.GameRunning;
 
     string ArenaAbout() => Arena.State is { Kind: ArenaStateKind.Installing } s
         ? s.Progress is { Indeterminate: false } p ? Math.Floor(p.Percent).ToString("0", CultureInfo.InvariantCulture) + "%" : "\u2026"
         : Arena.State.Version is { } version ? "v" + version : "";
 
-    string ArenaSettingButton(string key) => key switch { "arena_about" or "arena_progress" => ArenaAbout(), "arena:repair_files" => "Check", "arena:delete_shaders" => "Reset", _ when IsArenaRow(key) => "Start", "arena_update" => "Update", "arena_remove" => "Remove\u2026", _ => "Cancel" };
+    string ArenaSettingButton(string key) => key switch { "arena_about" or "arena_progress" => ArenaAbout(), "arena:repair_files" => "Check", "arena:delete_shaders" => "Reset", _ when IsArenaRow(key) => "Start", "arena_update" => "Update", "arena_logs" => "Open", "arena_remove" => "Remove\u2026", _ => "Cancel" };
 
     /// <summary>OpenSmash's values of the rows SSBU Arena has too, by OpenSmash's keys</summary>
     internal Dictionary<string, string> ArenaSharedValues()

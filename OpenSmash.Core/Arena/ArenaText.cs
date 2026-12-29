@@ -84,6 +84,7 @@ namespace OpenSmash.Core.Arena
                     // (an update that did not come, no connection say, leaves the game that was there: it plays on offline)
                     if (s.PlaysOffline && s.Operation == "update" && s.Offer is not (ArenaOffer.CloseArena or ArenaOffer.CloseGame)) list.Add(("arena:offline", "Play offline", false, i.CanPlay));
                     if (s.Installed && v2 && (s.Commands.Length == 0 || s.Has("page"))) list.Add(("arena:logs", "Send logs", false, true));
+                    else if (s.InstallDir != null) list.Add(("arena:logfolder", "Open logs", false, true));   // (no help page there)
                     if (!string.IsNullOrEmpty(s.Message)) list.Add(("arena:details", "Details", false, true));
                     break;
             }

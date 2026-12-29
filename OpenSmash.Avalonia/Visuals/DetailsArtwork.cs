@@ -86,7 +86,7 @@ public sealed partial class ClassicSurface
                 var set = vis[i];
                 int idx = Array.IndexOf(_settings, set);
                 string id = $"set:{idx}", val = ShownValue(set);
-                bool enabled = SettingOn(set), on = Lit(i), cards = set.Action != null && set.Key is not ("preload_shaders" or "arena_update" or "arena_remove" or "arena_cancel") && !IsArenaRow(set.Key);
+                bool enabled = SettingOn(set), on = Lit(i), cards = set.Action != null && set.Key is not ("preload_shaders" or "arena_update" or "arena_logs" or "arena_remove" or "arena_cancel") && !IsArenaRow(set.Key);
                 float ry = listTop + rowTops[i] - scrolled, since = on ? OptSince("row:" + set.Key) : 1;
                 bool inView = ry + bh > HeaderH * s && ry < listTop + viewH;
                 if (on)

@@ -1069,6 +1069,14 @@ static class Program
                   "ranked board: rows read (no name skipped, 3 fighters at most, colours checked, numeric ratings)");
             Check(RankedBoard.Parse("{\"message\":\"x\"}") == null && RankedBoard.Parse("[]")?.Count == 0, "ranked board: an error is no answer, an empty board is one");
             Check(await RankedBoard.TopAsync(null, null) == null, "ranked board: no accounts service, no answer");
+            var last = RankedBoard.ParseMatches("{\"username\":\"Vex\",\"recent\":[{\"match\":\"a\",\"at\":\"2026-12-28T20:15:00+01:00\",\"fighter\":\"Joker\",\"opponent\":\"Ann\",\"opponent_fighter\":\"Fox\"," +
+                                                "\"won\":true,\"rating_before\":\"1100.0\",\"rating_after\":1112.34,\"rating_delta\":12.34,\"counted\":true},{\"fighter\":\"Ike\",\"before\":1112,\"after\":1100,\"won\":false}," +
+                                                "{\"fighter\":\"Ike\",\"rating_before\":1100,\"rating_after\":1100,\"counted\":false},7]}");
+            Check(last != null && last.Count == 3 && last[0].Won && last[0].Opponent == "Ann" && last[0].OpponentFighter == "Fox" && last[0].At == new DateTime(2026, 12, 28, 19, 15, 0, DateTimeKind.Utc) && last[0].Rating == 1112.34
+                  && string.Join(" ", last.Select(RankedBoard.DeltaShown)) == "+12.3 \u221212.0 \u2013" && !last[1].Won && last[1].At == null && last[1].Rating == 1100, "ranked matches: rows read, both spellings of the ratings, one that did not count");
+            Check(RankedBoard.ParseMatches("{\"recent\":[" + string.Join(",", Enumerable.Repeat("{\"won\":true}", 14)) + "]}")?.Count == 10 && RankedBoard.ParseMatches("null")?.Count == 0 && RankedBoard.ParseMatches("{\"recent\":null}")?.Count == 0
+                  && RankedBoard.ParseMatches("{\"message\":\"x\"}") == null && RankedBoard.ParseMatches("[]") == null && RankedBoard.ParseMatches("<html>") == null && await RankedBoard.MatchesAsync(null) == null,
+                  "ranked matches: at most 10, none is an answer, an error is not");
             Check(RankedBoard.Player(rb, "vex", 7) == rb[0] && RankedBoard.Player(rb, "Vex", 8) == null && RankedBoard.Player(rb, "Ann", 0) == null && RankedBoard.Player(null, "Vex", 7) == null
                   && await RankedBoard.PlayerAsync(null, "Vex", 7) == null, "ranked board: a player's own row by name and number, once placed");
         }

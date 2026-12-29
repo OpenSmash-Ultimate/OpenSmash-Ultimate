@@ -171,6 +171,9 @@ public sealed partial class MainWindow
         {
             case "arena:look": await ArenaLook(); return;   // (the Play page was opened)
             case "arena:cancel": _arena.Cancel(); return;
+            case "arena:logfolder":
+                if (ArenaHandoff.LogsFolder(s.InstallDir) is { } logs) Surface.OpenOrSay(logs);
+                return;
             case "arena:details": Surface.Alert("SSBU Arena", ArenaText.Details(s, UiLocale.Text)); return;
         }
         ArenaNote("");

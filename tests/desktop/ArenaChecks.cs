@@ -77,7 +77,7 @@ static class ArenaChecks
         UiLocale.Select("en"); window.Width = 1440; window.Height = 810; now("ready");
         surface.ArenaRowsRead(Read(newer));
         Check(Keys().SequenceEqual(["arena_about", "arena:record_ranked", "arena:record_rooms", "arena:record_local", "arena:window", "arena:window_size", "arena:aspect", "arena:fps",
-            "arena:volume", "arena:stage_bg", "arena:shader_load", "arena:complete_save", "arena:keyboard", "arena:deadzone", "arena:outer_zone", "arena:trigger_threshold", "arena:rumble", "arena:gc_switch", "arena:later", "arena:repair_files", "arena:delete_shaders", "arena_remove"]),
+            "arena:volume", "arena:stage_bg", "arena:shader_load", "arena:complete_save", "arena:keyboard", "arena:deadzone", "arena:outer_zone", "arena:trigger_threshold", "arena:rumble", "arena:gc_switch", "arena:later", "arena:repair_files", "arena:delete_shaders", "arena_logs", "arena_remove"]),
             "SSBU Arena's settings are rows here: " + string.Join(" ", Keys()));
         var sent = new List<string>(); void Sent(string id, object value) => sent.Add(id + "=" + value); surface.ArenaRowChanged += Sent;
         surface.ArenaRowsRead(Read(Regex.Replace(newer, "\\{\"id\":\"later\".*?\\},", "")));   // (the pictures: only what SSBU Arena has today)
@@ -125,7 +125,7 @@ static class ArenaChecks
         Check(Keys().Contains("arena:invert_ly") && !Keys().Contains("arena:invert_lx"), "a rare setting is listed where it was changed before");
         surface.OpenArenaSettings(); Check(surface.CurrentView == "settings" && !surface.HasPrompt, "an error's Settings button opens this page");
         surface.ArenaRowChanged -= Sent; surface.ArenaRowsRead(null);
-        Check(Keys().SequenceEqual(["arena_about", "arena_remove"]), "no list read: its version and Remove");
+        Check(Keys().SequenceEqual(["arena_about", "arena_logs", "arena_remove"]), "no list read: its version and Remove");
     }
 
     public static void Run(string root, string? screenshotDir)
@@ -259,8 +259,8 @@ static class ArenaChecks
         surface.Navigate("settings");
         Tab("not-installed");
         Tab("installing", "arena_progress", "arena_cancel");
-        Tab("update-available", "arena_about", "arena_update", "arena_remove");
-        Tab("ready", "arena_about", "arena_remove");
+        Tab("update-available", "arena_about", "arena_update", "arena_logs", "arena_remove");
+        Tab("ready", "arena_about", "arena_logs", "arena_remove");
         Check(tabs()[Array.FindIndex(tabs(), t => t.Name == "SSBU Arena") - 1].Name == "Controls", "Settings > SSBU Arena comes after Controls");
         foreach (var (language, w, h) in new[] { ("en", 1440, 810), ("en", 800, 1000), ("de", 960, 540) })
             foreach (var state in new[] { "update-available", "installing" })
@@ -272,7 +272,7 @@ static class ArenaChecks
                 foreach (var id in hits.Select(x => x.Id).Where(id => id.StartsWith("set:") && id.Split(':').Length == 2).ToArray()) surface.Activate(id);
                 if (state == "installing") { Check(asked.Count == 0 && surface.HasPrompt, "Settings > SSBU Arena: Stop the setup asks first"); surface.Activate("modal:yes"); }
                 surface.ActionRequested -= asked.Add;
-                Check(asked.SequenceEqual(state == "installing" ? ["arena:cancel"] : ["arena:update", "arena:remove"]), $"Settings > SSBU Arena, {language} {w}x{h} {state}: {string.Join(" ", asked)}");
+                Check(asked.SequenceEqual(state == "installing" ? ["arena:cancel"] : ["arena:update", "arena:logfolder", "arena:remove"]), $"Settings > SSBU Arena, {language} {w}x{h} {state}: {string.Join(" ", asked)}");
                 if (surface.HasPrompt) surface.Activate("modal:no");
             }
         Rows(window, surface, Now, Frame, hits, tabs);

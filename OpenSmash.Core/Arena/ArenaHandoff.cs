@@ -100,6 +100,14 @@ namespace OpenSmash.Core.Arena
         string SystemName => Windows ? null : ArenaReleases.SystemName ?? "linux";      // (a test of the others on Windows)
         string LogPath(string installDir, string name) => Windows ? Path.Combine(installDir, "build", "logs", name) : Path.Combine(installDir, "logs", name);
 
+        /// <summary>the folder SSBU Arena's logs are in; null without one</summary>
+        public static string LogsFolder(string installDir)
+        {
+            if (string.IsNullOrEmpty(installDir)) return null;
+            string dir = OperatingSystem.IsWindows() ? Path.Combine(installDir, "build", "logs") : Path.Combine(installDir, "logs");
+            return Directory.Exists(dir) ? dir : Directory.Exists(installDir) ? installDir : null;
+        }
+
         void Say(string s) { try { Log?.Invoke(s); } catch { } }
 
         void Raise<T>(EventHandler<T> h, T arg)
