@@ -7,7 +7,7 @@
  *   words FOUND MB        nv_cache_setting_words: "words TEXT"
  *   setup DIR             nv_cache_vulkan_setup(DIR): "setup PROCESS|CRT", __GL_SHADER_DISK_CACHE_PATH as the
  *                         process and this program's C runtime see it after ("-": not set)
- *   used FILE             FILE kept open from here on, as the driver keeps a set's
+ *   used FILE             FILE kept open and locked from here on, as the driver keeps a set's
  *   behind                from here on this is a game that gets ready behind another
  *   check                 the driver's settings and folders, on the check's thread, waited for (its log lines on stderr) */
 #include "../../runtime/gpu_nvcache.c"
@@ -35,7 +35,8 @@ int main(int argc, char **argv) {
             printf("setup %s|%s\n", v, c ? c : "-");
         } else if (!strcmp(argv[i], "used") && i + 1 < argc) {
             HANDLE h = CreateFileA(argv[++i], GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-            printf("used %d\n", h != INVALID_HANDLE_VALUE);
+            OVERLAPPED all = {0};
+            printf("used %d\n", h != INVALID_HANDLE_VALUE && LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, ~0u, ~0u, &all));
         } else if (!strcmp(argv[i], "behind")) {
             behind = 1;
         } else if (!strcmp(argv[i], "check")) {

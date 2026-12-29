@@ -160,6 +160,30 @@ static int in_use(const char *path) {
 
 static int is_toc(const char *path) { const char *e = strrchr(path, '.'); return e && !_stricmp(e, ".toc"); }
 
+/* A copy of a file the driver has open. It locks a part of each, which a read (CopyFile's too) stops at and a view of the file does not. */
+static int copy_locked(const char *from, const char *to) {
+    HANDLE f = CreateFileA(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    LARGE_INTEGER size = {0};
+    int ok = 0;
+    HANDLE m = GetFileSizeEx(f, &size) && size.QuadPart ? CreateFileMappingA(f, NULL, PAGE_READONLY, size.HighPart, size.LowPart, NULL) : NULL;
+    const char *v = m ? MapViewOfFile(m, FILE_MAP_READ, 0, 0, (size_t)size.QuadPart) : NULL;
+    HANDLE t = v ? CreateFileA(to, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL) : INVALID_HANDLE_VALUE;
+    if (t != INVALID_HANDLE_VALUE) {
+        ok = 1;
+        for (LONGLONG at = 0; ok && at < size.QuadPart;) {
+            DWORD n = size.QuadPart - at > 8 << 20 ? 8 << 20 : (DWORD)(size.QuadPart - at), wrote = 0;
+            ok = WriteFile(t, v + at, n, &wrote, NULL) && wrote == n;
+            at += n;
+        }
+        CloseHandle(t);
+    }
+    if (v) UnmapViewOfFile(v);
+    if (m) CloseHandle(m);
+    CloseHandle(f);
+    return ok;
+}
+
 uint64_t nv_cache_copy_used(const char *from, const char *to) {
     NvFiles f = {0};
     list_files(from, &f, 0);
@@ -180,7 +204,7 @@ uint64_t nv_cache_copy_used(const char *from, const char *to) {
             if (snprintf(path, sizeof path, "%s%s", to, f.v[i].path + strlen(from)) >= (int)sizeof path) continue;
             for (char *p = path + strlen(to) + 1; (p = strchr(p, '\\')) != NULL; p++) { *p = 0; CreateDirectoryA(path, NULL); *p = '\\'; }
             snprintf(tmp, sizeof tmp, "%s.part", path);
-            if (CopyFileA(f.v[i].path, tmp, FALSE) && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) copied += f.v[i].size;
+            if (copy_locked(f.v[i].path, tmp) && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) copied += f.v[i].size;
             else DeleteFileA(tmp);
         }
     free(used);
