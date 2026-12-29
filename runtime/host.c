@@ -15,6 +15,7 @@
 #include <stdlib.h>
 
 #include "host.h"
+#include "swap.h"
 char rt_romfs_warning[320];   /* (hle_fs.c fills it: unconfirmed game data, for crash reports) */   /* (every platform) */
 #include "clock.h"
 #include "cpu_count.h"
@@ -1415,7 +1416,7 @@ static void marks_taken(char *out, size_t n) {   /* (why not: what lies there no
  * Returns only when there is no second start. */
 static void marks_again(int check, const char *why) {
     const char *e = getenv("SSBU_MARKS_AGAIN");
-    if (marks_second || (e && *e == '0')) return;
+    if (marks_second || swap_waiting() || (e && *e == '0')) return;   /* (behind another game: that one starts again instead, hle_swap.c) */
     wchar_t exe[MAX_PATH], *cmd = _wcsdup(GetCommandLineW());
     DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
     if (!cmd || !n || n >= MAX_PATH) { free(cmd); return; }
@@ -3212,6 +3213,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--game-library")) return game_open(1) ? 0 : 4;
 #endif
     if (!dir) { fprintf(stderr, "usage: ssbu <directory with *.reloc.bin images> [--trace]\n"); return 2; }
+    swap_child_start();   /* (this start gets ready behind a game being played: hle_swap.c) */
     display_dpi_aware();
 #ifdef _WIN32
     _setmaxstdio(2048);   /* (fopen's files open at once: 512 without this, mods and logs included) */

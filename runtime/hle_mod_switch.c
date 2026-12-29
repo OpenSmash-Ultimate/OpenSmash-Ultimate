@@ -22,6 +22,7 @@ extern char **environ;
 
 #include "host.h"
 #include "links.h"
+#include "swap.h"
 #include "mod_switch.h"
 
 static char root[1024];          /* the port's folder (no slash at its end) */
@@ -149,6 +150,8 @@ int mods_run_tool(const char *args, unsigned wait_ms) { return run_python(args, 
 /* Whether mods/ or skyline/plugins hold another folder or plugin than at the last apply, which lists them in
  * dump/skyline/folders.txt (tools/mods.py folders_seen: "m <mod>", "p <size> <plugin>"). Only where plugins run live:
  * elsewhere a new one has to be built, and the launcher asks. */
+static char *new_name;   /* (mods_folders_changed: the first one found new goes there) */
+static size_t new_size;
 static int folder_lines(const char *dir, const char *seen, int plugins) {   /* (their number; -1: one that is not in `seen`) */
     char pat[1300], line[700];
     WIN32_FIND_DATAA fd;
@@ -163,6 +166,7 @@ static int folder_lines(const char *dir, const char *seen, int plugins) {   /* (
         int isdir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         uint64_t size = (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
         if (!plugins && !isdir && l > 4 && (!_stricmp(nm + l - 4, ".zip") || !_stricmp(nm + l - 4, ".rar") || !_stricmp(nm + l - 3, ".7z"))) {
+            if (new_name) snprintf(new_name, new_size, "%s", nm);
             n = -1;   /* (a download put there as it is: os_mods.py take_in unpacks it) */
             break;
         }
@@ -174,7 +178,10 @@ static int folder_lines(const char *dir, const char *seen, int plugins) {   /* (
             if (l > 8 && !strcmp(nm + l - 8, ".hdr-old")) continue;
             snprintf(line, sizeof line, "\nm %s\n", nm);
         }
-        n = strstr(seen, line) ? n + 1 : -1;
+        if (!strstr(seen, line)) {
+            if (new_name) snprintf(new_name, new_size, "%s", nm);
+            n = -1;
+        } else n++;
     } while (n >= 0 && FindNextFileA(h, &fd));
     FindClose(h);
     return n;
@@ -192,6 +199,13 @@ static int folders_changed(void) {
     for (char *s = seen; *s; s++) lines += *s == '\n';   /* (it begins with an empty one) */
     free(seen);
     return mods < 0 || plugins < 0 || mods + plugins != lines;
+}
+int mods_folders_changed(char *name, size_t n) {   /* (hle_swap.c's thread, once the start's look is over) */
+    name[0] = 0;
+    new_name = name; new_size = n;
+    int changed = folders_changed();
+    new_name = NULL;
+    return changed;
 }
 void mod_share_start(const char *root);   /* (hle_mod_share.c) */
 void mods_start(const char *data_dir) {
@@ -230,6 +244,7 @@ void mods_start(const char *data_dir) {
     fprintf(stderr, "[mods] %d mod%s run; %s: %s%s\n", running, running == 1 ? "" : "s", MOD_SWITCH_CODE_TITLE, code_patches ? "on" : "off",
             setting < 0 && !(env && (*env == '0' || *env == '1')) ? " (on while a mod runs)" : "");
     mod_share_start(root);
+    swap_watch_start(root);
 }
 
 int rt_code_patches_on(void) {

@@ -67,6 +67,7 @@
 #include "gpu_vulkan.h"
 #include "gpu_watch.h"
 #include "gpu_window.h"
+#include "swap.h"
 #include "cpu_count.h"
 #include "debug_profile.h"
 #include "gpu_menu.h"
@@ -7034,9 +7035,10 @@ static void warm_noted(int careful) {
 }
 /* A group wanted after the warm threads ended (a pair: Fountain of Dreams picked late in a session): they start again.
  * (Threads still running take it themselves: the workers, or a resting one when no worker is left.) */
+static volatile LONG warm_swap_waits;   /* (warm_after_swap has not begun) */
 static void warm_wake(void) {
     if (!warm_ngroups || warm_running || warm_stopped || !warm_work_left()) return;
-    if (InterlockedCompareExchange(&warm_running, (LONG)warm_threads_all, 0) != 0) return;
+    if (warm_swap_waits || InterlockedCompareExchange(&warm_running, (LONG)warm_threads_all, 0) != 0) return;
     fprintf(stderr, "[vulkan] warm start: started again for a stage's pipelines\n");
     warm_threads_go(warm_threads_all, 0);
 }
@@ -7588,6 +7590,25 @@ void vk_match_wait(void) {
     memory_cleanup_start();   /* (never waited for) */
 }
 
+/* (A start behind a game being played, hle_swap.c: the driver's store of what it made is that game's, so the whole list would be made anew
+ * beside it, minutes of every processor, and held twice in memory. What the way to the menus draws is made as it is drawn, and the
+ * list is loaded once the other game is gone, behind the menus.) */
+static DWORD WINAPI warm_after_swap(void *tries) {
+    (void)tries;
+    swap_wait_turn();
+    if (pass_over_path[0]) suspects_open();
+    warm_bytes0 = private_bytes();
+    warm_t0 = rt_clock_ns();
+    fprintf(stderr, "[vulkan] warm start: begun now that the game before is gone\n");
+    InterlockedExchange(&warm_urgent, 1);   /* (every thread, for the seconds it takes: the player is at a menu) */
+    InterlockedExchange(&warm_running, (LONG)warm_threads_all);
+    InterlockedExchange(&warm_swap_waits, 0);
+    warm_threads_go(warm_threads_all, 1);
+    for (int i = 0; i < 400 && warm_running; i++) Sleep(50);
+    InterlockedExchange(&warm_urgent, 0);
+    return 0;
+}
+
 /* The start's last step (the makers run): the list opened, and the warm threads started on it. */
 static void warm_start(void) {
     char list[1100];
@@ -7724,7 +7745,14 @@ static void warm_start(void) {
     if (load_safe) load_safe_mark();
     if (pass_over_path[0]) {   /* (after warm_noted, which says 0 or 5 of them) */
         snprintf(at_driver_path, sizeof at_driver_path, "%s.at-driver%s", list, vk_warm_only() ? "-ahead" : "");
-        suspects_open();
+        if (!swap_waiting()) suspects_open();
+    }
+    if (swap_waiting()) {
+        warm_tries = tries;
+        InterlockedExchange(&warm_swap_waits, 1);
+        HANDLE t = CreateThread(NULL, 0, warm_after_swap, NULL, 0, NULL);
+        if (t) CloseHandle(t);
+        return;
     }
     InterlockedExchange(&warm_urgent, 1);   /* (until the first frame's shader loading: vk_warm_gate) */
     InterlockedExchange(&warm_running, (LONG)warm_threads_all);

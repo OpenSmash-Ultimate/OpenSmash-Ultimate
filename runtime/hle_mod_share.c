@@ -13,7 +13,7 @@
  * the PC (.exe, .bat ...), are never written, whatever the other game says.
  *
  * Windows (the plugins run live there: hle_live.c); elsewhere rooms go by the mods, as before.
- * Tests: SSBU_SHARE_YES=1 every question answered yes, =0 no; SSBU_SHARE_PICK=<folder> that mod picked;
+ * Tests: SSBU_SHARE_YES=1 every question answered yes, =0 no; SSBU_SHARE_PICK=<folder> that mod picked, 25 s after the way into a room;
  * SSBU_SHARE_STAY=1 no new start at the end; SSBU_SHARE_LOG=1 the messages counted, every five seconds; SSBU_MOD_SHARE=0
  * all of it off. */
 #define _CRT_SECURE_NO_WARNINGS
@@ -23,6 +23,7 @@
 
 #include "host.h"
 #include "links.h"
+#include "swap.h"
 #include "net.h"
 #include "gpu_menu.h"
 
@@ -557,12 +558,18 @@ static void get_done(void) {
     u32 hash = get.hash;
     get_close();
     settle(hash);   /* (this start does not have it yet: not asked about again) */
+    const char *stay = getenv("SSBU_SHARE_STAY");
+    int role = ldn_role();
+    if (!(stay && *stay == '1') && swap_begin(role == 1 ? "host" : "join")) {   /* (hle_swap.c: the game with it gets ready behind this one) */
+        snprintf(t, sizeof t, "%s is here. Getting it ready: about half a minute, then you are back in the room by yourself", folder);
+        SAY("%s", t);
+        menu_toast_for(t, 12000);
+        return;
+    }
     snprintf(t, sizeof t, "%s is ready. Back in the room in a moment...", folder);
     SAY("%s", t);
     menu_toast_for(t, 6000);
-    const char *stay = getenv("SSBU_SHARE_STAY");
     if (stay && *stay == '1') return;
-    int role = ldn_role();
     for (int i = 0; i < 40; i++) { serve_tick(); Sleep(50); }
     while (game_fight_on()) Sleep(200);
     SetEnvironmentVariableA("SSBU_SHARE_RETURN", role == 1 ? "host" : "join");   /* (hle_menu_walk.c; from the menus too: only a player in a room says what they picked) */
@@ -786,7 +793,7 @@ static DWORD WINAPI share_thread(void *unused) {
     snprintf(my_name, sizeof my_name, "%s", net_player_name() ? net_player_name() : "");
     read_mods();
     const char *pick = getenv("SSBU_SHARE_PICK");
-    u64 told = 0, picked = 0;
+    u64 told = 0, picked = 0, in_at = 0;
     int fought = 0;
     const char *log = getenv("SSBU_SHARE_LOG");
     u64 logged = 0;
@@ -803,8 +810,10 @@ static DWORD WINAPI share_thread(void *unused) {
             fought = fight;
             if (!fight && t - told > 3000) { tell_room(); told = t; }
             if (!ldn_role() && npicks) { AcquireSRWLockExclusive(&lock); npicks = 0; ReleaseSRWLockExclusive(&lock); }   /* (Training's, say: nobody's but its player's) */
+            if (!ldn_role()) in_at = 0;
+            else if (!in_at) in_at = t;
             if (!fight && t - picked > 1000) {
-                for (LONG i = 0; pick && *pick && ldn_role() && i < nmods; i++) if (!strcmp(mods[i].name, pick)) { AcquireSRWLockExclusive(&lock); pick_add(mods[i].hash); ReleaseSRWLockExclusive(&lock); }
+                for (LONG i = 0; pick && *pick && in_at && t - in_at > 25000 && i < nmods; i++) if (!strcmp(mods[i].name, pick)) { AcquireSRWLockExclusive(&lock); pick_add(mods[i].hash); ReleaseSRWLockExclusive(&lock); }
                 tell_picks();
                 picked = t;
             }

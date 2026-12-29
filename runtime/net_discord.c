@@ -39,6 +39,7 @@
 #include <time.h>
 
 #include "net_discord.h"
+#include "swap.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -539,6 +540,7 @@ static DWORD WINAPI web_thread(LPVOID unused) {
 static DWORD WINAPI discord_thread(LPVOID dll) {
 #define LOAD(ret, name, args) if (!(p_##name = (ret (*) args)(void *)GetProcAddress((HMODULE)dll, #name))) { fprintf(stderr, "[discord] the SDK has no %s: off\n", #name); return 0; }
     DISCORD_FUNCS(LOAD)
+    swap_wait_turn();
     started = now_s();
     p_Discord_Client_Init(&client);
     p_Discord_Client_SetApplicationId(&client, app_id);

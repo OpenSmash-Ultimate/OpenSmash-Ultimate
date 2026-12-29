@@ -27,6 +27,7 @@
 #include "gpu_texture_keep.h"
 #include "gpu_watch.h"
 #include "gpu_window.h"
+#include "swap.h"
 #include "kernel_watch.h"   /* (kernel_write_watch) */
 #include <ctype.h>
 #include <math.h>
@@ -448,6 +449,7 @@ static const char DECODE_HLSL[] =
 
 static void start_compilers(void);                 /* (see "shaders") */
 static DWORD WINAPI prewarm_main(void *unused);
+static DWORD WINAPI prewarm_after_swap(void *unused) { swap_wait_turn(); return prewarm_main(unused); }   /* (hle_swap.c: the game before holds its own till then) */
 static volatile LONG prewarm_listed = 2;   /* 0 listing the cache (prewarm_main), 1 queued, 2 none: the first present waits for 0 and 1 (prewarm_gate) */
 static int warm_mode;                              /* (see "first draws") 0 off, 1 the warm after the game, 2 also at start */
 static LUID warm_adapter;
@@ -930,7 +932,7 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
         fprintf(stderr, "[gfx] render scale %.3g%s: the game's 1920x1080 drawn at %ux%u\n", render_scale,
                 display_render_scale() == 0 ? " (auto)" : "", pw, ph);
     start_compilers();
-    if (warm_mode) warm_start();
+    if (warm_mode && !swap_waiting()) warm_start();
     /* The prewarm is for a driver that compiles a shader when it is created (NVIDIA's Direct3D:
      * 190 ms at first use). DXVK makes a Vulkan pipeline library per shader on its own workers
      * instead: once, with the whole cache at once, they stayed busy for minutes and the first
@@ -940,8 +942,9 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
      * keeps it from making every program of a full cache (a third of the PC's memory). */
     const char *prewarm = getenv("SSBU_SHADER_PREWARM");
     if (prewarm ? atoi(prewarm) != 0 : 1) {   /* (on by default, DXVK included: see above) */
-        prewarm_listed = 0;
-        HANDLE t = CreateThread(NULL, 0, prewarm_main, NULL, 0, NULL);
+        int later = swap_waiting();   /* (the first present waits for none of it then) */
+        if (!later) prewarm_listed = 0;
+        HANDLE t = CreateThread(NULL, 0, later ? prewarm_after_swap : prewarm_main, NULL, 0, NULL);
         if (t) CloseHandle(t); else prewarm_listed = 2;
     }
     else if (!prewarm) fprintf(stderr, "[gfx] prewarm: off (SSBU_SHADER_PREWARM=1 turns it on)\n");

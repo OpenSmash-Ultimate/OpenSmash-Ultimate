@@ -11,6 +11,7 @@
 
 #include "pad.h"
 #include "input_seq.h"
+#include "swap.h"
 
 enum { STYLE_FULLKEY = 1u << 0, STYLE_GC = 1u << 5 };
 enum { NPAD_NO1 = 0, NPAD_HANDHELD = 0x20 };
@@ -277,8 +278,8 @@ static void npad_state(u64 out, u32 id, u32 style) {
         }
         if (ph == NPAD_NO1 && !bench_on()) buttons |= scripted_buttons(&lx, &ly);
         if ((int)ph == keyboard_slot() && (!bench_on() || bench_pads())) buttons |= keyboard_buttons(&lx, &ly, &rx, &ry);
-        if (menu_blocks_input() || (input_gate && !bench_on() && !input_seq_on() && !getenv("SSBU_INPUT"))) {
-            buttons = 0; lx = ly = rx = ry = 0;   /* (the menu, or the shader preparation, has them; still connected) */
+        if (menu_blocks_input() || swap_holds() || (input_gate && !bench_on() && !input_seq_on() && !getenv("SSBU_INPUT"))) {
+            buttons = 0; lx = ly = rx = ry = 0;   /* (the menu, the next game (hle_swap.c) or the shader preparation has them; still connected) */
         }
         if (id == NPAD_NO1 && menu_walk_on()) menu_walk_pad(&buttons, &lx, &ly);
         web_modes_pad(id, &buttons);

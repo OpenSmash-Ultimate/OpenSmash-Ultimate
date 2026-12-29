@@ -30,6 +30,7 @@
  *   stats                  "stats OUT_DATA OUT_LOBBY IN_DIRECT IN_RELAYED IN_LOBBY SENT RECEIVED DROPPED"
  *   quit                   ends (net_relay.c's exit handler sends LEAVE)
  * Anything else: "error". */
+#include "noswap.h"
 #include "../../runtime/net_relay.c"
 #include "../../runtime/net_region.c"   /* (the server region: net_relay.c asks it for the official lobby) */
 #include "../../runtime/hle_rb_link.h"

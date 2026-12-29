@@ -53,6 +53,7 @@ static BOOL test_move(LPCSTR from, LPCSTR to, DWORD flags) {
     return r;
 }
 #define MoveFileExA test_move
+#include "noswap.h"
 #include "../../runtime/hle_fs.c"
 char rt_romfs_warning[320];   /* (host.c's, not linked here) */
 unsigned rt_romfs_blocks_open;   /* (debug_perf_session.c's) */

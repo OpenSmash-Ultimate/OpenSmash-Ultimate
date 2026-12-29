@@ -1,0 +1,68 @@
+/* runtime/hle_swap.c with a made-up game around it: the played one starts the next (itself, once more), which gets ready
+ * and takes its place. tests/test_swap.py runs it; the order of things is in what both print to the one log (stderr).
+ *   swaptest.exe <case>: ok, saved (the save is written in the last seconds), fight (a match goes on meanwhile), dies
+ *   (it ends on its way), late (as it takes over), fails (it does not get there), closed (the played game ends first), memory (not enough of it) */
+#include "../../runtime/hle_swap.c"
+#pragma comment(lib, "user32.lib")
+
+static const char *which;
+static volatile LONG fight, saves;
+u64 rt_now_ns(void) { return GetTickCount64() * 1000000ull; }
+int game_fight_on(void) { return fight; }
+void game_scene(char name[32]) { strcpy(name, swap_waiting() ? "SystemLoadSaveScene" : "MainMenuScene"); }
+void *gfx_window_handle(void) { return NULL; }
+int gfx_window_focused(void) { return 1; }
+void display_swap_place(const void *place, int mode, void *w) { (void)place; (void)w; if (!strcmp(which, "late")) ExitProcess(3); SAY("placed %d", mode); }
+void display_swap_front(int focus) { SAY("front %d", focus); }
+int display_mode_now(void) { return 2; }
+long fs_save_commits(void) { return saves; }
+int mods_folders_changed(char *names, size_t n) { (void)names; (void)n; return 0; }
+int ldn_role(void) { return 0; }
+void menu_walk_clock(void) {}
+void watchdog_pause(int on) { (void)on; }
+void menu_toast_for(const char *text, unsigned ms) {
+    (void)ms;
+    SAY("toast: %s", text);
+    if (!strcmp(which, "saved") && !saves && strstr(text, "a few seconds")) InterlockedIncrement(&saves);
+}
+int menu_ask(const char *text, const char *note) { (void)text; (void)note; return 0; }
+int menu_ask_answer(void) { return 0; }
+void perf_session_clean_exit(void) {}
+void settings_restart(void) { char b[16] = "-"; GetEnvironmentVariableA("SSBU_SHARE_RETURN", b, sizeof b); SAY("restart %s", b); ExitProcess(5); }
+int game_start_another(DWORD flags, PROCESS_INFORMATION *pi) {
+    char exe[MAX_PATH], line[MAX_PATH + 40];
+    STARTUPINFOA si = {sizeof si};
+    GetModuleFileNameA(NULL, exe, sizeof exe);
+    snprintf(line, sizeof line, "\"%s\" %s", exe, which);
+    return CreateProcessA(exe, line, NULL, NULL, TRUE, flags, NULL, NULL, &si, pi);
+}
+int main(int argc, char **argv) {
+    which = argc > 1 ? argv[1] : "ok";
+    swap_child_start();
+    if (swap_waiting()) {
+        const char *back = getenv("SSBU_SHARE_RETURN");
+        SAY("child back=%s", back ? back : "-");
+        Sleep(400);
+        if (!strcmp(which, "dies")) return 3;
+        if (!strcmp(which, "fails")) { swap_failed("made up"); Sleep(20000); return 4; }
+        if (!strcmp(which, "closed")) { Sleep(20000); return 4; }
+        swap_save_turn();
+        SAY("child reads the save");
+        Sleep(600);
+        swap_here();
+        swap_wait_turn();
+        SAY("child plays, waiting %d", swap_waiting());
+        return 0;
+    }
+    int room = !strcmp(which, "dies");
+    fight = !strcmp(which, "fight");
+    if (!strcmp(which, "memory")) _putenv("SSBU_SWAP_NEED_MB=100000000");
+    int made = swap_begin(room ? "host" : "menu");
+    SAY("begun %d on %d", made, swap_on());
+    if (!made) return 6;
+    if (!strcmp(which, "closed")) { Sleep(700); return 7; }
+    if (fight) { Sleep(2500); InterlockedIncrement(&saves); SAY("match over"); fight = 0; }
+    for (int i = 0; i < 200 && swap_on(); i++) Sleep(50);
+    SAY("still the first game, on %d, holds %d", swap_on(), swap_holds());
+    return 8;
+}

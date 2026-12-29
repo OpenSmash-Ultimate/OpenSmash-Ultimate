@@ -49,6 +49,7 @@
 #ifdef __APPLE__   /* (macos/platform.c has a menu_blocks_input of its own: the Mac program has no menu yet) */
 #define menu_blocks_input lobbymenutest_menu_blocks_input
 #endif
+#include "noswap.h"
 #include "../../runtime/gpu_menu.c"
 
 #ifdef _WIN32

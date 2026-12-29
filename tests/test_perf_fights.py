@@ -34,6 +34,7 @@ static void setup(int stage) { perf_fight_setup(0, 1, 0x11aabbccddull + stage); 
 extern unsigned long long gfx_stat_card_bytes, (*gfx_card_ask)(void);
 extern unsigned perf_stat_pipelines, rt_romfs_blocks_open;
 static unsigned long long card(void) { return 900ull << 20; }
+int swap_waiting(void) { return 0; }   /* (hle_swap.c) */
 int main(int argc, char **argv) {
     int cost = argc > 1 && !strcmp(argv[1], "cost");
     perf_fight_keys(key);

@@ -103,6 +103,7 @@ typedef int SOCKET;
 #include "config_folder.h"
 #include "host.h"
 #include "links.h"
+#include "swap.h"
 #include "mod_diff.h"
 #include "net.h"
 #include "room_code.h"
@@ -2798,10 +2799,16 @@ static void lan_wait(void) {
 }
 
 #define LOBBY_SILENT_MS 10000
+static void relay_open(void);
 static DWORD WINAPI client_thread(LPVOID unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"netplay client");
     static u8 buf[65536];
+    if (swap_waiting()) {   /* (one of a player's games at a time) */
+        swap_wait_turn();
+        unjoined_since = now_ms();
+        if (hosting) relay_open();
+    }
     if (lan_mode) { lan_listen(); lan_wait(); }   /* (LAN discovery: the relay is the host heard) */
     else
         while (!resolve_relay()) {
@@ -3005,6 +3012,39 @@ static void leave(void) {
     send_udp(client_sock, p, sizeof p, &relay_at);
 }
 
+/* This game's own relay (hosting): its port, and the threads that serve it. */
+static void relay_open(void) {
+#ifdef _WIN32
+    DWORD timeout = 100;
+#else
+    struct timeval timeout = {0, 100000};
+#endif
+    relay_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+#ifdef _WIN32   /* (not the restarted game's too, hle_settings.c settings_restart: the port stayed taken, and it hosted no room) */
+    SetHandleInformation((HANDLE)relay_sock, HANDLE_FLAG_INHERIT, 0);
+#endif
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    const char *only = getenv("SSBU_NET_BIND");   /* (an address to listen on alone, e.g. 127.0.0.1 for tests) */
+    if (only && *only) inet_pton(AF_INET, only, &a.sin_addr);
+    if (ntohl(a.sin_addr.s_addr) >> 24 == 127) lan_test = 1;   /* (a relay on loopback: announced to this PC's loopback only) */
+    if (relay_sock == INVALID_SOCKET || bind(relay_sock, (struct sockaddr *)&a, sizeof a)) {
+        snprintf(no_port, sizeof no_port, "cannot use port %u for the relay (in use?)", port);
+        fprintf(stderr, "[net] %s\n", no_port);
+    } else {
+        setsockopt(relay_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+        no_connreset(relay_sock);
+        big_sends(relay_sock);
+        CloseHandle(CreateThread(NULL, 0, relay_thread, NULL, 0, NULL));
+        fprintf(stderr, "[net] hosting the relay on UDP port %u, room %s\n", port, room);
+        lan_announce_start();   /* (before UPnP's share file, which says whether the room is announced) */
+        const char *upnp = getenv("SSBU_NET_UPNP");   /* 0: leave the router alone */
+        if (upnp && !strcmp(upnp, "0")) { lan_address(); upnp_state = 3; }
+        else CloseHandle(CreateThread(NULL, 0, upnp_thread, NULL, 0, NULL));
+    }
+}
+
 /* Started on first use (the overlay asks every frame), once Winsock is up. */
 static void start(void) {
     static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
@@ -3025,32 +3065,7 @@ static void start(void) {
         rand_s(&r1); rand_s(&r2);
         nonce = (u64)r1 << 32 | r2;
         unjoined_since = now_ms();
-        if (hosting) {
-            relay_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-#ifdef _WIN32   /* (not the restarted game's too, hle_settings.c settings_restart: the port stayed taken, and it hosted no room) */
-            SetHandleInformation((HANDLE)relay_sock, HANDLE_FLAG_INHERIT, 0);
-#endif
-            struct sockaddr_in a = {0};
-            a.sin_family = AF_INET;
-            a.sin_port = htons(port);
-            const char *only = getenv("SSBU_NET_BIND");   /* (an address to listen on alone, e.g. 127.0.0.1 for tests) */
-            if (only && *only) inet_pton(AF_INET, only, &a.sin_addr);
-            if (ntohl(a.sin_addr.s_addr) >> 24 == 127) lan_test = 1;   /* (a relay on loopback: announced to this PC's loopback only) */
-            if (relay_sock == INVALID_SOCKET || bind(relay_sock, (struct sockaddr *)&a, sizeof a)) {
-                snprintf(no_port, sizeof no_port, "cannot use port %u for the relay (in use?)", port);
-                fprintf(stderr, "[net] %s\n", no_port);
-            } else {
-                setsockopt(relay_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
-                no_connreset(relay_sock);
-                big_sends(relay_sock);
-                CloseHandle(CreateThread(NULL, 0, relay_thread, NULL, 0, NULL));
-                fprintf(stderr, "[net] hosting the relay on UDP port %u, room %s\n", port, room);
-                lan_announce_start();   /* (before UPnP's share file, which says whether the room is announced) */
-                const char *upnp = getenv("SSBU_NET_UPNP");   /* 0: leave the router alone */
-                if (upnp && !strcmp(upnp, "0")) { lan_address(); upnp_state = 3; }
-                else CloseHandle(CreateThread(NULL, 0, upnp_thread, NULL, 0, NULL));
-            }
-        }
+        if (hosting && !swap_waiting()) relay_open();
         client_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 #ifdef _WIN32
         SetHandleInformation((HANDLE)client_sock, HANDLE_FLAG_INHERIT, 0);

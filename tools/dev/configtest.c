@@ -16,6 +16,7 @@
  *       runtime/hle_config.c runtime/hle_settings.c runtime/linux/win32.c runtime/macos/memory.c \
  *       runtime/macos/platform.c -o configtest            (macOS; Linux: -lpthread -lm for the last two)
  * Exit code 0 when it did what it was asked. */
+#include "noswap.h"
 #include "../../runtime/hle_pad.c"
 #include "../../runtime/hle_padusb.c"
 #ifdef __APPLE__   /* (the game's: macos/gcadapter.c, which needs libusb; no adapter here) */

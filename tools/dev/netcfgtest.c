@@ -8,6 +8,7 @@
  *   build\netcfgtest.exe
  *
  * (tests/test_settings.py builds and runs it.) Exit code 0 when every check passes. */
+#include "noswap.h"
 #include "../../runtime/net_relay.c"
 #include "../../runtime/net_region.c"
 #include "../../runtime/hle_settings.c"

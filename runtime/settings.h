@@ -31,3 +31,7 @@ int settings_file_write(const char *path, const void *data, size_t size);
 /* Starts the game again, with the same command line and folder, and ends this one. With
  * --online, the SSBU_NET_* variables are dropped first, so the files' new values count. */
 void settings_restart(void);
+#ifdef _WIN32
+#include <windows.h>
+int game_start_another(DWORD flags, PROCESS_INFORMATION *pi);   /* another one beside this (hle_swap.c); its handles are the caller's to close */
+#endif

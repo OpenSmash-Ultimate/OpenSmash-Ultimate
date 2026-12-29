@@ -42,6 +42,7 @@
 #include "padusb.h"
 #include "padble.h"
 #include "settings.h"
+#include "swap.h"
 #ifdef SSBU_HAVE_SDL3
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_gamepad.h>
@@ -2195,7 +2196,7 @@ int pad_get(u32 slot, PadState *out) {
 }
 
 int pad_keyboard_slot(void) { pad_start(); return cfg.keyboard_slot; }
-int pad_background(void) { pad_start(); return cfg.background; }
+int pad_background(void) { pad_start(); return cfg.background && !swap_waiting(); }
 int pad_rumble_on(void) { pad_start(); return cfg.rumble; }
 int pad_gc_switch(void) { pad_start(); return gc_switch_on(); }   /* (SSBU_GC_SWITCH wins over the file, as for the sticks) */
 

@@ -19,6 +19,7 @@
 
 #include "host.h"
 #include "links.h"
+#include "swap.h"
 #include "arc_settings.h"
 #include "language.h"     /* (the save's text language) */
 #include "mod_refresh.h"
@@ -1576,9 +1577,12 @@ static int marker_is_mine(const char *marker, const char *pid) {
     return mine;
 }
 
+static volatile LONG save_commits;
+long fs_save_commits(void) { return save_commits; }   /* (hle_swap.c) */
 static u32 journal_commit(struct Mount *m) {
     char journal[1024], marker[1024], pid[16];
     if (writer_open(m->id)) return R_WRITE_FILE_OPEN;   /* ([sdk] FileSystemAccessor::Commit refuses too) */
+    if (swap_waiting()) return 0;   /* (behind the game being played, whose save it is: with the first commit after its turn) */
     SaveLock l = lock_saves(m->root);
     if (!saves_go_on(l, m->root, "the commit is refused")) return R_HOST_FAILURE;
     if (journal_apply(m->root) < 0) { unlock_saves(l); return R_HOST_FAILURE; }   /* (a decided commit first, whichever process made it) */
@@ -1632,7 +1636,7 @@ static u32 journal_commit(struct Mount *m) {
     if (!synced) fprintf(stderr, "[fs] commit of %s decided, but its flush failed (error %lu); applied later\n", m->root, (unsigned long)GetLastError());
     else if (journal_apply(m->root) >= 0) journal_done(m);
     unlock_saves(l);
-    if (!m->pending) fprintf(stderr, "[fs] save committed (%d changes)\n", changes);
+    if (!m->pending) { InterlockedIncrement(&save_commits); fprintf(stderr, "[fs] save committed (%d changes)\n", changes); }
     return m->pending ? R_HOST_FAILURE : 0;   /* (pending: every call on the mount tries it again first; the next mount finishes it) */
 }
 
@@ -1949,6 +1953,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         const char *leaf = rest;
         for (const char *s = rest; *s; s++) if (*s == '/' || *s == '\\' || *s == ':') leaf = s + 1;
         h.system_save = !(mode & OPEN_WRITE) && !_stricmp(leaf, "system_data.bin");
+        if (h.system_save) swap_save_turn();
         EnterCriticalSection(&jlock);   /* (held until the handle is in the table: Commit looks for writers there) */
         u32 r = save_open(m, rest, &h);
         if (r == R_PATH_NOT_FOUND && !h.host && h.system_save) {   /* (not there: save_open did not come to opening it) */

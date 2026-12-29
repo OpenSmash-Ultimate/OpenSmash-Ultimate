@@ -331,7 +331,8 @@ int settings_line_write(const char *path, const char *line) {
 static const char *const NET_VARS[] = {"SSBU_NET_RELAY", "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_PRIVATE_PLAY"};
 
 #ifdef _WIN32
-void settings_restart(void) {
+/* The game once more, with this one's command line, log and environment as it is now. */
+int game_start_another(DWORD flags, PROCESS_INFORMATION *pi) {
     if (online_files)
         for (u32 i = 0; i < sizeof NET_VARS / sizeof *NET_VARS; i++) SetEnvironmentVariableA(NET_VARS[i], NULL);
     wchar_t exe[MAX_PATH];
@@ -345,18 +346,20 @@ void settings_restart(void) {
     for (int i = 0; i < 3; i++)
         if (std[i] && std[i] != INVALID_HANDLE_VALUE) SetHandleInformation(std[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     wchar_t *cmd = _wcsdup(GetCommandLineW());
+    fflush(stderr);
+    fflush(stdout);
+    int made = cmd && CreateProcessW(exe, cmd, NULL, NULL, TRUE, flags, NULL, NULL, &si, pi);
+    if (!made) fprintf(stderr, "[settings] could not start the game again (error %lu)\n", GetLastError());
+    free(cmd);
+    return made;
+}
+void settings_restart(void) {
     PROCESS_INFORMATION pi;
     char me[16];
     snprintf(me, sizeof me, "%lu", GetCurrentProcessId());
     SetEnvironmentVariableA("SSBU_RESTART_FROM", me);   /* (the new game waits for this one to end: host.c) */
     fprintf(stderr, "[settings] starting the game again\n");
-    fflush(stderr);
-    fflush(stdout);
-    if (!CreateProcessW(exe, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
-        fprintf(stderr, "[settings] could not start the game again (error %lu)\n", GetLastError());
-        free(cmd);
-        return;
-    }
+    if (!game_start_another(0, &pi)) return;
     /* (0.6.4: the launcher follows it - OpenSmash.Launcher GameFolder.StartLogged - for its exit code: this process's is 0) */
     fprintf(stderr, "[settings] started again as process %lu\n", pi.dwProcessId);
     fflush(stderr);

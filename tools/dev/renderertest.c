@@ -14,6 +14,7 @@
  *   shape S M     the picture shape setting S names on a monitor of shape M: "shape S M -> A"
  *   settings      the display settings as read: "settings window M size WxH pacing P latency L cursor C overlay O
  *                 scale S renderer R aspect A view V uw_online U timer T gpu G" */
+#include "noswap.h"
 #include "../../runtime/gpu_display.c"
 #include "../../runtime/gpu_renderer.c"
 #include "../../runtime/gpu_vulkan.c"

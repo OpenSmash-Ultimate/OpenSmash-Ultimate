@@ -42,6 +42,7 @@
 #include "padusb.h"
 #include "settings.h"
 #include "sim_version.h"
+#include "swap.h"
 
 int gfx_window_focused(void);
 void gfx_closing(void); /* (gpu_d3d11.c) the game is about to end */
@@ -298,7 +299,7 @@ enum {
     R_RUMBLE, R_GC_SWITCH, R_KEYBOARD, R_BACKGROUND, R_PADS_FILE,
     R_NET_STATUS, R_NET_COPY_CODE, R_NET_MODE, R_NET_CODE, R_NET_SERVER, R_NET_NAME, R_NET_DIRECT, R_NET_PROTOCOL,
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
-    R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
+    R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_SWAP, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
     R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
     R_FRAMERATE, R_MOTION, R_KB_MOVE,
     R_PADSEL_FIRST = 300, /* + the controller's place (PAD_SLOTS at most): opens its settings */
@@ -902,6 +903,10 @@ static void mods_rows(int fresh)
         snprintf(r->note, sizeof r->note, "now %s", rt_code_patches_on() ? "on" : "off");
     if (on)
         add(R_MODS_OFF, K_ACTION, W_RESTART, "Turn every mod off", "Every mod off, for the game as it is (online: the vanilla game's players).");
+    if (swap_on())
+        add(R_NONE, K_INFO, W_NONE, "Getting your mods ready", "The game with the changes gets ready behind this one: go on playing. It takes over by itself at the main menu or a select screen.");
+    else if (restart_pending && swap_can())
+        add(R_SWAP, K_ACTION, W_NONE, "Load the changes now", "No restart: the game with the changes gets ready while you go on playing, about half a minute, and takes over at the main menu.");
     if (restart_pending)
         add(R_RESTART, K_ACTION, W_NONE, "Restart now", "Starts the game again, with the changes. A match in progress is lost.");
     for (int i = 0; i < nmenu_mods; i++)
@@ -2667,6 +2672,14 @@ static void action(const Row *row)
         menu_toast("controllers.ini opened in another window (changes there count at the next start)");
         break;
     }
+    case R_SWAP:
+        if (mods_switch_state(NULL, 0) == MODS_SWITCH_WORKING)
+            menu_toast("Still changing the last one: a moment");
+        else if (swap_begin("menu"))
+            menu_toast_for("Getting your mods ready: go on playing", 6000);
+        else
+            confirm = R_RESTART;
+        break;
     case R_RESTART:
     case R_QUIT:
         confirm = row->id;

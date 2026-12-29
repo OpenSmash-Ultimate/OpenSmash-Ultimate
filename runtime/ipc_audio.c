@@ -34,6 +34,7 @@
 #include "audio.h"
 #include "display.h"    /* (display_ini_path) */
 #include "settings.h"
+#include "swap.h"
 #include "gpu_menu.h"   /* (menu_toast_for) */
 #ifdef _WIN32
 #define COBJMACROS
@@ -592,7 +593,7 @@ static void append(u64 desc, u64 tag) {
             u32 at = (u32)((audio.mix + drop + done) % RING), k = (u32)(size - done);
             if (k > RING - at) k = RING - at;
             memcpy(audio.ring + at, src + done, k);
-            f32 gain = audio.volume * (f32)audio_master_volume() / 100.0f;
+            f32 gain = swap_waiting() ? 0.0f : audio.volume * (f32)audio_master_volume() / 100.0f;
             if (gain != 1.0f) {
                 i16 *s = (i16 *)(audio.ring + at);
                 for (u32 i = 0; i < k / 2; i++) {
