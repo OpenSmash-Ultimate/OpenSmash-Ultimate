@@ -51,8 +51,6 @@ HLE(getRegionAddress) {
 /* Every hook target, "<module> <offset>" a line in <data dir>/../skyline/hooks.txt: the next build
  * makes the ones the game also calls directly reach their hooks too (tools/recomp.py hookable). */
 int live_game(void);   /* (hle_live.c: game functions that plugins change run live) */
-#ifdef _WIN32
-#endif
 static void note_hook_target(u64 target) {
 #ifdef _WIN32
     if (live_game()) return;   /* (what plugins hook runs live: no build has anything to add) */
