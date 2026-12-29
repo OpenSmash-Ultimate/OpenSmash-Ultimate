@@ -16,10 +16,12 @@ import os
 import re
 import struct
 import sys
+import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arc as arc_mod  # noqa: E402
 import mods  # noqa: E402
+import msbt  # noqa: E402
 
 
 
@@ -157,6 +159,24 @@ def mod_files(folder):
     return out
 
 
+def mod_texts(folder, log=print):
+    """The texts a mod's .xmsbt files set, by label: label, 0, the text's size (u32), the text (UTF-16 and its 0)."""
+    out = {}
+    base = os.path.join(folder, "ui", "message")
+    for n in sorted(os.listdir(base)) if os.path.isdir(base) else ():
+        if not n.lower().endswith(".xmsbt"):
+            continue
+        try:
+            with open(os.path.join(base, n), "rb") as f:
+                entries = msbt.read_xmsbt(f.read())
+        except (msbt.Error, ValueError, ET.ParseError) as e:
+            log(f"{n} left out: {e}")
+            continue
+        for label, text in entries:
+            out[label] = text if isinstance(text, bytes) else text.encode("utf-16-le") + b"\0\0"
+    return b"".join(label.encode() + b"\0" + struct.pack("<I", len(t)) + t for label, t in out.items())
+
+
 class _Tree:
     def __init__(self, folder):
         self.mods = os.path.dirname(os.path.abspath(folder))
@@ -204,7 +224,8 @@ def add(work, folder, data_at, file_section, log=print):
         search.add_file(path)
     for like in table.like_paths:
         search.add_like(*like)
-    for name, data in (("new_table.bin", table.to_bytes()), ("new_search.bin", search.to_bytes())):
+    for name, data in (("new_table.bin", table.to_bytes()), ("new_search.bin", search.to_bytes()),
+                       ("new_texts.bin", mod_texts(folder, log))):
         with open(os.path.join(work, name), "wb") as f:
             f.write(data)
     with open(os.path.join(work, "new_files.txt"), "w", encoding="utf-8") as f:

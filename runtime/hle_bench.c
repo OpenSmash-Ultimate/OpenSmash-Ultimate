@@ -88,6 +88,11 @@ static DWORD WINAPI bench_watch(void *unused) {
 void bench_fighter_setup(u64 rec) {
     int entry = *P(u8, rec + 0xa7);
     if (!bench_on() || entry > 1 || !want[entry].name[0]) return;
+    if (!strcmp(want[entry].name, "picked")) {   /* (the select screen's own choice) */
+        LOG("set-up of entry %d: kind %d c%02u, as picked", entry, *P(i8, rec + 8), *P(u8, rec + 0x19));
+        if (setup_at < 0) setup_at = now_s();
+        return;
+    }
     if (want[entry].kind < 0) {
         want[entry].kind = skyline_fighter_kind(want[entry].name);
         if (want[entry].kind < 0) { LOG("no fighter called %s", want[entry].name); result("MENUS", "unknown fighter name"); }
@@ -186,7 +191,11 @@ u64 bench_buttons(i32 *lx, i32 *ly) {
     }
     double into = t - since;
     if (!strcmp(scene, "CharaSelectScene")) {
+        static double right = -1;   /* SSBU_BENCH_RIGHT=<s>: then the stick right, to a tile further along */
+        if (right < 0) right = getenv("SSBU_BENCH_RIGHT") ? atof(getenv("SSBU_BENCH_RIGHT")) : 0;
         into -= (int)(into / CSS_EVERY) * CSS_EVERY;
+        if (into >= 3.6 && into < 3.6 + right) stick(S_RIGHT, lx, ly);
+        into -= into > 3.6 ? into < 3.6 + right ? into - 3.6 : right : 0;
         for (u32 i = 0; i < sizeof CSS / sizeof *CSS; i++) {
             if (into < CSS[i].at || into >= CSS[i].at + CSS[i].hold) continue;
             if (CSS[i].button >= 0) buttons |= 1ull << CSS[i].button;

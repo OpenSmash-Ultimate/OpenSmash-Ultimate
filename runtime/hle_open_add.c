@@ -330,6 +330,59 @@ static void read_tables_again(Cpu *c) {
     fprintf(stderr, "[add] the select screen's tables: %llu ms\n", GetTickCount64() - t0);
 }
 
+/* A mod's texts (.xmsbt: a name on the select screen, a tip): every text the game shows is asked for by its label in one
+ * place (main+0x440, libms' LMS_GetTextByLabel: the open .msbt, the label), so the mods' labels are answered there. The
+ * .msbt files stay as they are, whichever is open or comes later. */
+#define TEXT_BY_LABEL (MAIN + 0x440)
+typedef struct Text { const char *label; u64 at; } Text;
+static Text *texts;   /* (by label) */
+static u32 text_n;
+static u64 text_original;
+static SRWLOCK text_lock = SRWLOCK_INIT;
+static int by_label(const void *a, const void *b) { return strcmp(((const Text *)a)->label, ((const Text *)b)->label); }
+static void text_by_label(Cpu *c) {
+    Text key = {P(const char, c->x[1]), 0}, *t;
+    AcquireSRWLockShared(&text_lock);
+    t = bsearch(&key, texts, text_n, sizeof *texts, by_label);
+    u64 at = t ? t->at : 0;
+    ReleaseSRWLockShared(&text_lock);
+    if (at) c->x[0] = at;
+    else rt_call(c, text_original);
+}
+static void add_texts(Cpu *c) {
+    char path[700];
+    u64 size = 0;
+    snprintf(path, sizeof path, "%s/new_texts.bin", work);
+    u8 *b = read_file(path, &size);   /* (label, 0, u32 size, the text; kept: the labels are used where they are) */
+    if (!b || !size) { free(b); return; }
+    u64 base = room(c, size * 2);
+    u8 *to = G2W(base, size * 2);
+    u32 n = 0, more = 0, used = 0;
+    for (u64 at = 0; at < size; more++) { at += strlen((char *)b + at) + 1; at += 4 + *(u32 *)(b + at); }
+    AcquireSRWLockExclusive(&text_lock);
+    Text *all = malloc((text_n + more) * sizeof *all);
+    for (u64 at = 0; at < size;) {
+        const char *label = (char *)b + at;
+        at += strlen(label) + 1;
+        u32 bytes = *(u32 *)(b + at);
+        memcpy(to + used, b + at + 4, bytes);
+        all[n++] = (Text){label, base + used};
+        used += (bytes + 1) & ~1u;
+        at += 4 + bytes;
+    }
+    for (u32 i = 0; i < text_n; i++) {   /* (a label two mods set: the later's) */
+        u32 k = 0;
+        while (k < more && strcmp(all[k].label, texts[i].label)) k++;
+        if (k == more) all[n++] = texts[i];
+    }
+    qsort(all, n, sizeof *all, by_label);
+    free(texts);
+    texts = all; text_n = n;
+    ReleaseSRWLockExclusive(&text_lock);
+    if (!text_original) text_original = rt_hook_function(TEXT_BY_LABEL, rt_native(text_by_label, "the mods' texts by label"));
+    fprintf(stderr, "[add] %u texts%s\n", more, text_original ? "" : ": the game's own could not be hooked");
+}
+
 /* SSBU_ADD_LOOK=1: how the added files are, every 5 s. */
 static void look(void) {
     static int once;
@@ -394,6 +447,7 @@ static void frame_end(Cpu *c, const u64 args[8], void *mod) {
             for (const char *p = m; *p; p++) if ((*p == '/' || *p == '\\') && p[1]) s = p + 1;
             fs_mod_added(s);
         }
+        add_texts(c);
         if (nro) { run_code(c); read_tables_again(c); }
     } else if (state == 3 && getenv("SSBU_ADD_LOOK")) look();
 }
