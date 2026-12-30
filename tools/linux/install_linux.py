@@ -1468,7 +1468,7 @@ def step_files(a):
 # ---- step 7: launchers ----------------------------------------------------------------------------------
 def step_opensmash_launcher(a):
     """(v0.5.0) the OpenSmash launcher (OpenSmash.Avalonia: Windows' launcher, with the account sign-in the official
-    lobbies need) into this folder: built here with the .NET SDK, else the newest release's (tools/launcher_fetch.py).
+    lobbies need) into this folder: the published one, or in a git checkout its own build (tools/launcher_fetch.py).
     Not needed to play: when neither works the web launcher stays, and nothing stops."""
     import launcher_fetch
     try:

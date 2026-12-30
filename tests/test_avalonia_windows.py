@@ -76,7 +76,8 @@ class WindowsLauncherTests(unittest.TestCase):
             self.skipTest('an OpenSmash launcher is open on this PC')
         self.dir = Path(tempfile.mkdtemp(prefix='opensmash-windows-')).resolve()
         self.env = dict(os.environ, OPENSMASH_SETTINGS_DIR=str(self.dir / 'settings'), OPENSMASH_SETUP_REPORTS='0',
-                        WEBVIEW2_USER_DATA_FOLDER=str(self.dir / 'webview'))   # (else the launchers' pages write into this PC's own)
+                        WEBVIEW2_USER_DATA_FOLDER=str(self.dir / 'webview'),   # (else the launchers' pages write into this PC's own)
+                        OPENSMASH_ARENA_INSTALL_PATH_FILE=str(self.dir / 'arena_install_path.txt'))   # (else SSBU Arena's install of this PC is updated)
         self.started = []
 
     def tearDown(self):
@@ -197,7 +198,9 @@ class WindowsLauncherTests(unittest.TestCase):
         self.close(p, window)
 
     def test_play_starts_the_game_without_a_window(self):
+        # (a player who answered the message about direct rooms: before the answer the window opens, the next test)
         root = self.project(built=True)
+        (root / 'online_rooms_relay.txt').write_text('on\n')   # (an install without config/version.ini keeps its settings in its folder)
         p = self.start(self.put(root, 'OpenSmash.exe'), '--play', PYTHONHOME=sys.base_prefix)
         seen = []
         end = time.time() + 60
@@ -207,6 +210,15 @@ class WindowsLauncherTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, self.said(root))
         self.assertEqual(seen, [])
         self.assertIn("made-up game ['--status', '30', '--online']", (root / 'build' / 'play.log').read_text())   # (as OpenSmash.exe names it: MainWindow.Play.cs GameLog)
+
+    def test_play_asks_about_direct_rooms_before_the_first_game(self):
+        # (the same install as in the test above but for the answer; what the window then asks: tests/desktop NewPlayerChecks.cs)
+        root = self.project(built=True)
+        p = self.start(self.put(root, 'OpenSmash.exe'), '--play', PYTHONHOME=sys.base_prefix)
+        self.window(p.pid, 'windows-play-asks-first')
+        time.sleep(5)
+        self.assertIsNone(p.poll())
+        self.assertFalse((root / 'build' / 'play.log').exists(), 'the game started before the answer')
 
     @unittest.skipUnless(OLD.exists(), 'needs OpenSmash.exe too (dotnet publish OpenSmash.Launcher into bin/publish)')
     def test_opensmash_exe_updates_itself_to_it(self):
@@ -232,8 +244,21 @@ class WindowsLauncherTests(unittest.TestCase):
         # (the error handling on, as on a player's PC, and this folder's reports off: nothing is sent)
         (root / 'config').mkdir()
         (root / 'config' / 'setup_reports.txt').write_text('off\n')
+        # (another file under that name, asked without opening it: one that is being read here cannot be renamed, and the launcher
+        # was refused by this test. Its content is compared at the end)
+
+        def number():
+            try:
+                return exe.stat().st_ino
+            except FileNotFoundError:
+                return None
+        before, was = time.time(), number()
         old = self.start(exe, OPENSMASH_RELEASE_DIR=str(release), OPENSMASH_SETUP_REPORTS='1')
-        self.wait('the new launcher in place', 90, lambda: exe.exists() and exe.read_bytes() == new.read_bytes())
+        try:
+            self.wait('the new launcher in place', 90, lambda: number() not in (None, was))
+        except AssertionError as e:
+            self.fail(f'{e}; in the folder: {sorted((f.name, f.stat().st_size) for f in root.glob("OpenSmash*"))}{self.said(root)}')
+        print(f'the new launcher in place after {time.time() - before:.1f} s', file=sys.stderr)
         # Its exit code is not checked: OpenSmash.exe ends with an unhandled .NET error (0xE0434352) here on GitHub's
         # Windows runner, for its own next version just as for the shared launcher. What counts is that it ends.
         code = old.wait(60)

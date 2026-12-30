@@ -365,9 +365,11 @@ void game_scene(char name[32]) { u32 hash; scene_now(name, &hash); }   /* (hle_m
  * top pose (under 1 on top), NAN not read. */
 #define CAMERA_SCALE 0x4110000041100000ull   /* (9.0f, 9.0f) */
 
-/* The camera part elsewhere in the game's memory: 9, 9 parts whose matrix is at the top pose (its depth aside: it
- * moves in as the menu comes up). Every match, not the first: a freed earlier copy keeps its look (freed memory is
- * not cleared), so the live one is told apart later by its moving. How many (at most CAMERA_MAX) put in out.
+/* The camera part elsewhere in the game's memory: 9, 9 parts whose matrix looks like the menu camera's (scale 5..15,
+ * depth -15000..-5000), at any pose: MainMenuScene can be entered on a sub-screen (Games & More after Training), where
+ * no part is at the top pose. Every match, not the first: the top screen and each sub-screen have one, all turned and
+ * moved together with the camera (game 13.0.5: six, only the top screen's is ever at the top pose), and a freed earlier
+ * copy keeps its look (freed memory is not cleared). How many (at most CAMERA_MAX) put in out.
  * (~0.25 s: the news thread only.) */
 #define CAMERA_MAX 32
 static int camera_search(u64 out[CAMERA_MAX]) {
@@ -389,13 +391,15 @@ static int camera_search(u64 out[CAMERA_MAX]) {
                 memcpy(&sc, buf + i + 0x48, 8);
                 if (sc != CAMERA_SCALE) continue;
                 memcpy(m, buf + i + 0x70, sizeof m);
-                if (fabsf(m[0] - 9) < 0.05f && fabsf(m[5] - 9) < 0.05f && fabsf(m[1]) < 0.05f && fabsf(m[4]) < 0.05f && fabsf(m[3] + 323) < 1 &&
-                    fabsf(m[7] - 326) < 1 && fabsf(m[10] - 1) < 0.05f) {
-                    u64 at = (u64)((u8 *)mi.BaseAddress + off + i - base);
-                    if (n_out && out[n_out - 1] == at) continue;   /* (the overlap seen twice) */
-                    out[n_out++] = at;
-                    if (n_out == CAMERA_MAX) return n_out;
-                }
+                int fin = 1;
+                for (int j = 0; j < 12; j++) if (!isfinite(m[j])) { fin = 0; break; }
+                if (!fin) continue;
+                u64 at = (u64)((u8 *)mi.BaseAddress + off + i - base);
+                float rsc = hypotf(m[0], m[1]);
+                if (rsc < 5 || rsc > 15 || m[11] > -5000 || m[11] < -15000) continue;
+                if (n_out && out[n_out - 1] == at) continue;   /* (the overlap seen twice) */
+                out[n_out++] = at;
+                if (n_out == CAMERA_MAX) return n_out;
             }
             if (n < sizeof buf) break;
         }
@@ -419,16 +423,18 @@ static float camera_off(u64 part, float m[12]) {
 }
 
 static int menu_top_now(float *v, int fresh) {
-    /* The parts camera_search found this visit, each with its matrix when found; live: the one seen moving (only the
-     * live camera moves: its depth eases in, it turns or slides off top), 0 until one has. */
-    static u64 cand[CAMERA_MAX], live;
-    static float first[CAMERA_MAX][12];
-    static int ncand, misses;
-    static ULONGLONG searched;   /* (when camera_search last ran; the wait before the next: 1 s for 4 misses, then doubled per miss up to 16 s) */
+    /* The parts camera_search found this visit. first: the matrix when found; moved: seen elsewhere since (a freed copy
+     * never is); was_top: seen at the top pose. Both: the top screen's own part, the one to go by. */
+    static struct { u64 at; float first[12]; u8 moved, was_top; } cand[CAMERA_MAX];
+    /* searched: when camera_search last ran. A search is a third of a second of one processor: half a second apart three
+     * times after the scene, its layout or the found parts change or first move; then every 2 s for a while when all that was
+     * found is off top, else 1 s for 4 misses and doubled up to 16 s; none while the top screen's own part is known. */
+    static int ncand, misses, tries, seen_b, off_top, moving;
+    static ULONGLONG searched;
     u64 q = 0, X = 0, S = 0, back = 0, s88 = 0, b = 0, part = 0, scale;
     float m[12];
     *v = NAN;
-    if (fresh) ncand = 0, live = 0, searched = 0, misses = 0;
+    if (fresh) ncand = 0, moving = 0, searched = 0, misses = 0, tries = 0, seen_b = 0, off_top = 0;
     if (scene_read(SCENE_ROOT, &q, 8) && scene_read(q + 0x20, &X, 8) && scene_read(X + 0x148, &S, 8) && scene_read(S + 0x78, &back, 8) &&
         back == X && scene_read(S + 0x88, &s88, 8) && scene_read(s88 + 0x58, &b, 8))
         for (int k = 0; k < 7 && !part; k++)
@@ -440,45 +446,55 @@ static int menu_top_now(float *v, int fresh) {
         *v = d;
         return d < 1;
     }
-    int k2 = 0;   /* (the found parts still 9, 9 stay) */
+    if (b && !seen_b) {   /* (the layout just appeared: looked at again at once) */
+        seen_b = 1;
+        if (!ncand) searched = 0, tries = 0;
+    }
+    int k2 = 0, own = 0;   /* (the found parts still 9, 9 stay) */
     for (int k = 0; k < ncand; k++)
-        if (scene_read(cand[k] + 0x48, &scale, 8) && scale == CAMERA_SCALE) {
-            cand[k2] = cand[k];
-            memcpy(first[k2], first[k], sizeof first[k]);
-            k2++;
-        } else if (cand[k] == live)
-            live = 0;
+        if (scene_read(cand[k].at + 0x48, &scale, 8) && scale == CAMERA_SCALE) {
+            own |= cand[k].moved && cand[k].was_top;
+            cand[k2++] = cand[k];
+        }
+    if (k2 < ncand) tries = 0;
     ncand = k2;
-    ULONGLONG now = GetTickCount64(), wait = misses < 4 ? 1000 : misses < 8 ? 1000ull << (misses - 3) : 16000;
-    if (!live && (!searched || now - searched >= wait)) {   /* (until one moves: the live part may not exist at the first search) */
+    ULONGLONG now = GetTickCount64(), wait = tries < 3 ? 500 : ncand && off_top ? (tries < 10 ? 2000 : 16000) : misses < 4 ? 1000 : misses < 8 ? 1000ull << (misses - 3) : 16000;
+    if (!own && (!searched || now - searched >= wait)) {   /* (the top screen's part may not exist at the first search) */
         searched = now;
         u64 got[CAMERA_MAX];
         int n = camera_search(got), added = 0;
+        if (tries < 10) tries++;
         for (int k = 0; k < n && ncand < CAMERA_MAX; k++) {
             int known = 0;
-            for (int j = 0; j < ncand; j++) known |= cand[j] == got[k];
-            if (!known && !isnan(camera_off(got[k], first[ncand]))) cand[ncand++] = got[k], added++;
+            for (int j = 0; j < ncand; j++) known |= cand[j].at == got[k];
+            if (known || isnan(camera_off(got[k], cand[ncand].first))) continue;
+            cand[ncand].at = got[k];
+            cand[ncand].moved = cand[ncand].was_top = 0;
+            ncand++, added++;
         }
-        fprintf(stderr, "[news] camera search: %d found, %d new, %d kept\n", n, added, ncand);
+        fprintf(stderr, "[news] camera search: %d found, %d new, %d kept, %llu ms\n", n, added, ncand, (unsigned long long)(GetTickCount64() - now));
         misses = added ? 0 : misses + 1;
     }
     if (!ncand) return 1;
-    /* With a live one: it alone. Before one has moved: the top screen when any found part is at the top pose (a
-     * freed copy caught mid-move would otherwise hold the tab off). */
-    float best = NAN;
+    /* With the top screen's own part: it alone. Before it is known: the top screen when any found part is at the top pose. */
+    float best = NAN, best_own = NAN;
+    int any = 0;
     for (int k = 0; k < ncand; k++) {
-        float d = camera_off(cand[k], m);
+        float d = camera_off(cand[k].at, m);
         if (isnan(d)) continue;
-        for (int i = 0; i < 12 && !live; i++)
-            if (fabsf(m[i] - first[k][i]) > 0.01f) {
-                live = cand[k];
-                fprintf(stderr, "[news] camera search: part %d of %d moves: the live one\n", k + 1, ncand);
-            }
+        for (int i = 0; i < 12 && !cand[k].moved; i++) cand[k].moved = fabsf(m[i] - cand[k].first[i]) > 0.01f;
+        if (d < 1) cand[k].was_top = 1;
+        any |= cand[k].moved;
         if (isnan(best) || d < best) best = d;
+        if (cand[k].moved && cand[k].was_top && (isnan(best_own) || d < best_own)) best_own = d;
     }
-    if (live) best = camera_off(live, m);
+    if (any && !moving) tries = 0;
+    if (!own && !isnan(best_own)) fprintf(stderr, "[news] camera search: the top screen's own part is known, %d kept\n", ncand);
+    moving = any;
+    if (!isnan(best_own)) best = best_own;
     if (isnan(best)) return 1;
     *v = best;
+    off_top = best >= 1;
     return best < 1;
 }
 

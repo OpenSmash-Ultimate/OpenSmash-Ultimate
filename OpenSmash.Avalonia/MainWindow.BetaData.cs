@@ -2,11 +2,13 @@
 // A pre-release's own data in the shared launcher (OpenSmash.Core BetaReport.cs: a stable version does nothing of it): the message at its
 // first start with its own way to turn it off (this launcher has no rows for those settings), an install, an update, a game.
 using OpenSmash.Core;
+using OpenSmash.Launcher;
 
 namespace OpenSmash;
 
 public sealed partial class MainWindow
 {
+    internal const string LaterOff = "Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.";
     BetaInstall? _beta;
 
     /// <summary>told once; told before: what waits is sent. After the opening's look for an update, and after another message on screen.</summary>
@@ -16,7 +18,7 @@ public sealed partial class MainWindow
         string root = _project.Root;
         try
         {
-            string? text = BetaReport.Notice("Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.");
+            string? text = BetaReport.Notice(LaterOff, UiLocale.Text);
             if (text == null) { _ = Task.Run(() => BetaReport.AtStartAsync(root, s => Updater.Log(root, s))); return; }
             _ = BetaAsk(root, text);
         }
@@ -27,7 +29,7 @@ public sealed partial class MainWindow
     {
         while (!_closed && (_openingHolds || _updateFirst || Surface.HasPrompt || Surface.OperationRunning)) await Task.Delay(100);
         if (_closed || _project?.Root != root || Surface.StartingGame || Surface.GameRunning) return;   // (the next start)
-        Surface.Choose("Test version", text, "OK", "Turn off", BetaReport.SetTold, () => { BetaReport.TurnOff(root); BetaReport.SetTold(); });
+        Surface.Choose(UiLocale.Text("Test version"), text, "OK", UiLocale.Text("Turn off"), BetaReport.SetTold, () => { BetaReport.TurnOff(root); BetaReport.SetTold(); });
     }
 
     void BetaStart(Project p, string flow) => _beta = _backgroundActions ? BetaInstall.Start(p.Root, flow, FirstLineOf(p.PathIn("version.txt"))) : null;

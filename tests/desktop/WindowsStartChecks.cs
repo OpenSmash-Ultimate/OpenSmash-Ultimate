@@ -60,7 +60,9 @@ static class WindowsStartChecks
         Put("mods/mods.json", """{"mods": {}}"""); Put("dump/hdr/protocol.json", "{}");
         check(!WindowsStart.Play(play), "--play opens the window when HDR's leaving was stopped half way");
         File.Delete(Path.Combine(plays, "dump", "hdr", "protocol.json"));
-        check(WindowsStart.Play(play), "--play starts by itself when HDR wasn't played last");
+        check(!WindowsStart.Play(play), "--play opens the window while the player was not asked about direct rooms");
+        File.WriteAllText(built.ConfigFile("online_rooms_relay.txt"), "on\n");
+        check(WindowsStart.Play(play), "--play starts by itself when HDR wasn't played last and the rooms' question has its answer");
 
         string commit = new('b', 40);
         string at = "https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/download/v9.0.0/", sum = new('c', 64);

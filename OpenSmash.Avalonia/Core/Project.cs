@@ -60,7 +60,7 @@ public sealed class Project
     public static string GameDirectory(string root) => Path.GetDirectoryName(new Project(root, CurrentPlatform).GameExecutable)!;
 
     public static readonly string[] ConfigNames =
-        ["display.ini", "controllers.ini", "online_name.txt", "online_server.txt", "online_direct.txt", "online_delay.txt", "launcher.ini", "join_code.txt", "upnp_warn_off.txt", "notices_seen.txt", "news_read.txt", "no_controller_ok.txt"];
+        ["display.ini", "controllers.ini", "online_name.txt", "online_server.txt", "online_direct.txt", "online_rooms_relay.txt", "online_delay.txt", "launcher.ini", "join_code.txt", "upnp_warn_off.txt", "notices_seen.txt", "news_read.txt", "no_controller_ok.txt"];
 
     public string Python
     {

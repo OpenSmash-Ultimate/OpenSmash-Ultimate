@@ -37,7 +37,7 @@ SCRIPTS = [ROOT / n for n in im.LAUNCHERS]
 def write(path, text, mode=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, newline='\n')
+    path.write_bytes(text.encode())
     if mode:
         path.chmod(mode)
     return path
@@ -1607,7 +1607,14 @@ class AheadTests(unittest.TestCase):
                 mock.patch.object(launcher_fetch, 'ensure', breaks):
             im.step_opensmash_launcher(args, im.launcher_ahead())
         self.assertIn('made up', said[-1])
-        with mock.patch.object(launcher_fetch, 'can_build', lambda root: True):   # (.NET: built at its step)
+        # (with .NET a git checkout builds it at its step; a player's folder, a zip of the sources too, takes the published one)
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(im, 'ROOT', root), mock.patch.object(im, 'info', said.append), \
+                mock.patch.object(launcher_fetch, 'can_build', lambda root: True), \
+                mock.patch.object(launcher_fetch, 'ensure', lambda root, how, log: log(f'{how}: there')):
+            ahead = im.launcher_ahead()
+            im.step_opensmash_launcher(args, ahead)
+            self.assertEqual(said[-1], 'release: there')
+            os.mkdir(os.path.join(root, '.git'))
             self.assertIsNone(im.launcher_ahead())
 
 

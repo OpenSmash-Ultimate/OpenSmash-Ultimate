@@ -99,6 +99,32 @@ static class NewPlayerChecks
             asked = Ask(); s.Activate("modal:yes"); Settle(asked); Check(asked.Result && s.GetSetting("keyboard_player") == "1", "Use the keyboard makes it player 1");
             asked = Ask(); Check(asked is { IsCompleted: true, Result: true }, "with the keyboard as a player nothing is asked");
         }
-        finally { MainWindow.AsksForController = false; window.Close(); }
+        finally { MainWindow.AsksForController = false; }
+        // (0.6.4) direct rooms: said once, before the first online start of either game; until then, and unsaved, both relay
+        string relay = project.ConfigFile(OnlineSettings.RoomsRelayFile); int told = 0;
+        Task<bool> Rooms() { var asked = (Task<bool>)typeof(MainWindow).GetMethod("RoomsAnswered", Any)!.Invoke(window, [root])!; Dispatcher.UIThread.RunJobs(); if (!asked.IsCompleted) told++; return asked; }
+        MainWindow.AsksAboutRooms = true;
+        try
+        {
+            File.WriteAllText(project.ConfigFile("online_server.txt"), "auto\n");
+            Check(OperatingSystem.IsWindows() is false || WindowsStart.RoomsQuestion(project), "rooms: --play without a window opens the window for the question");
+            Check(!s.RoomsAsked && s.GetSetting("rooms_relay") == "on" && !s.ArenaSharedValues().ContainsKey("rooms_relay"), "rooms: not asked yet: the relay, and nothing sent to SSBU Arena");
+            var asked = Rooms(); Check(s.HasPrompt, "rooms: asked before the first online start"); using (window.CaptureRenderedFrame()) { }
+            s.Activate("modal:no"); Settle(asked); Check(!asked.Result && !File.Exists(relay), "rooms: Back does not start and is no answer");
+            asked = Rooms(); s.Navigate("settings"); Settle(asked);
+            Check(asked is { IsCompleted: true, Result: false } && !s.HasPrompt && !File.Exists(relay), "rooms: closed by another page is Back, and the start ends");
+            asked = Rooms(); s.Activate("modal:mid"); Settle(asked);
+            Check(asked.IsCompleted && asked.Result && File.ReadAllText(relay).Trim() == "on" && s.GetSetting("rooms_relay") == "on" && s.ArenaSharedValues()["rooms_relay"] == "on", "rooms: Always use the relay, saved and for SSBU Arena too");
+            asked = Rooms(); Check(asked is { IsCompleted: true, Result: true } && !s.HasPrompt, "rooms: asked once");
+            File.Delete(relay); asked = Rooms(); s.Activate("modal:yes"); Settle(asked);
+            Check(asked.Result && File.ReadAllText(relay).Trim() == "off" && s.GetSetting("rooms_relay") == "off" && s.ArenaSharedValues()["rooms_relay"] == "off", "rooms: OK, play: direct, saved and for SSBU Arena too");
+            Check(!OperatingSystem.IsWindows() || !WindowsStart.RoomsQuestion(project), "rooms: --play starts without a window once it was answered");
+            s.ChangeSetting("rooms_relay", "on"); Check(File.ReadAllText(relay).Trim() == "on", "rooms: changed in Settings at any time");
+            File.Delete(relay); Directory.CreateDirectory(relay);   // (nothing can be written there)
+            asked = Rooms(); s.Activate("modal:yes"); Settle(asked);
+            Check(asked.Result && !s.RoomsAsked && !s.HasPrompt && !s.ArenaSharedValues().ContainsKey("rooms_relay"), "rooms: an answer that cannot be saved: the start goes on, both games on the relay"); Directory.Delete(relay);
+            File.WriteAllText(project.ConfigFile("online_server.txt"), "off\n"); Check(!OperatingSystem.IsWindows() || !WindowsStart.RoomsQuestion(project), "rooms: nothing is asked offline");
+        }
+        finally { MainWindow.AsksAboutRooms = false; window.Close(); }
     }
 }

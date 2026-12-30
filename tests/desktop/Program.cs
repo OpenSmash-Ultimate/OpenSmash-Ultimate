@@ -10,7 +10,7 @@ if (args.Length == 2 && args[0] == "--go-on") { OddAnswerChecks.GoOnHere(args[1]
 if (args.Length == 1 && args[0] == SoundPlayerChecks.Stuck) { Thread.Sleep(60000); return; }   // (this program as a player that never ends)
 if (args.Length == 1 && args[0] == SoundPlayerChecks.Leaves) { SoundPlayerChecks.LeavesOne(); return; }
 if (args.Contains("--updated") && Environment.GetEnvironmentVariable(OddAnswerChecks.GoOnFile) is { } goesOn) { File.WriteAllText(goesOn, Environment.ProcessId + "|" + string.Join("|", args)); return; }   // (this program as the new launcher)
-MainWindow.AsksForController = false;   // (NewPlayerChecks.cs asks for it)
+MainWindow.AsksForController = MainWindow.AsksAboutRooms = false;   // (NewPlayerChecks.cs asks for them)
 MenuSounds.Heard = _ => { };   // (never start real afplay/pw-play during desktop tests)
 ClassicSurface.EmulatorsIn = (Path.Combine(Path.GetTempPath(), "opensmash-no-emulators"), Path.Combine(Path.GetTempPath(), "opensmash-no-emulators"));   // (not this PC's own: SetupChecks.cs)
 ClassicSurface.Motion = "full";   // (Pace.cs: --frame-rate leaves it to the launcher)
@@ -85,6 +85,20 @@ if(args.Contains("--pad-menu"))
     try{PadMenuChecks.Run(only);SettingsChecks.Run(only);}finally{Directory.Delete(only,true);}
     return;
 }
+if(args.Contains("--profile"))
+{   // (only the Profile page, ProfileChecks.cs; a folder after it: its pictures)
+    string only=Directory.CreateTempSubdirectory("opensmash-profile-").FullName;
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{ProfileChecks.Run(only,args[^1]=="--profile"?null:args[^1]);}finally{Directory.Delete(only,true);}
+    return;
+}
+if(args.Contains("--notice"))
+{   // (only the test version's message, NoticeChecks.cs; a folder after it: its pictures. And the controllers before a folder is chosen)
+    string only=Directory.CreateTempSubdirectory("opensmash-notice-").FullName;
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{RemapChecks.NoFolder(only);NoticeChecks.Run(only,args[^1]=="--notice"?null:args[^1]);}finally{Directory.Delete(only,true);}
+    return;
+}
 if(args.Contains("--row-states"))
 {   // (only the rows of Settings that depend on another one, RowStateChecks.cs)
     string only=Directory.CreateTempSubdirectory("opensmash-row-states-").FullName;
@@ -152,6 +166,14 @@ if(args.Contains("--long-run"))
     string only=Directory.CreateTempSubdirectory("opensmash-long-run-").FullName;
     AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
     try{LongRunChecks.Run(only,args);}finally{Directory.Delete(only,true);}
+    return;
+}
+if(args.Contains("--setup-reports"))
+{   // (only the setup error reports, written to a file and never sent, SetupReportChecks.cs)
+    string only=Directory.CreateTempSubdirectory("opensmash-setup-reports-").FullName;
+    Environment.SetEnvironmentVariable(SetupReport.TestVariable,Path.Combine(only,"setup_report_test.json"));
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{SetupReportChecks.Run(only);}finally{Directory.Delete(only,true);}
     return;
 }
 if(args.Contains("--comfort"))
@@ -878,6 +900,7 @@ try
     SetupPadChecks.Run(root);
     CommunityChecks.Run(root);
     CommunityChecks.Render(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
+    NoticeChecks.Run(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     ProfileChecks.Run(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     ReplayPageChecks.Run(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     NewsChecks.Run(root,screenshot==null?null:Path.GetDirectoryName(screenshot));

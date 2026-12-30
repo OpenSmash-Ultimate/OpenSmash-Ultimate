@@ -87,6 +87,7 @@ public sealed partial class ClassicSurface
     {
         var tabs = new List<string>();
         if (CompetitiveOn) tabs.Add("ranked");
+        if (CompetitiveOn && Community is { AccountMode: true, SignedIn: true }) tabs.Add("matches");
         if (!Mastery.UiOn) tabs.Add("gsp");
         else if (Mastery.TopOn) tabs.Add("mastery");
         if (CompetitiveOn) tabs.Add("replays");   // (ReplaysArtwork.cs)
@@ -155,10 +156,11 @@ public sealed partial class ClassicSurface
         if (tab == "ranked") ids.AddRange(RankedBoard.Regions.Select((_, i) => "community:region:" + i.ToString(CultureInfo.InvariantCulture)));
         if (tab == "mastery" && c.AccountMode) ids.Add("comp:fighter");
         if (tab == "ranked" && c.RankedAsked && c.RankedFailed && c.RankedRows is not { Count: > 0 }) ids.Add("community:retry:ranked");
+        if (tab == "matches" && c.MatchesAsked && c.Matches == null) ids.Add("community:retry:matches");
         if (tab == "mastery" && !(c.AccountMode && c.BoardFighter != null) && c.TopMasteryAsked && c.TopMastery == null) ids.Add("community:retry:mastery");
         if (tab == "mastery" && c.AccountMode && c.BoardFighter != null && c.FighterAsked && c.FighterRows == null) ids.Add("community:retry:fighter");
         if (tab == "replays") ids.AddRange(ReplayIds());
-        else if (tab is not ("" or "me")) ids.Add(tab == "ranked" ? "community:arena-board" : "community:board");
+        else if (tab is not ("" or "me")) ids.Add(tab is "ranked" or "matches" ? "community:arena-board" : "community:board");
         _profIds = ids;
         if (_profViewAt != _viewAt) { _profViewAt = _viewAt; _profSel = ""; _profHover = _hover; }
         if (_hover != _profHover) { _profHover = _hover; if (!_fighterPickOpen && ids.Contains(_hover)) SelectProfile(_hover); }
@@ -723,7 +725,7 @@ public sealed partial class ClassicSurface
         string tab = tabs.Contains(_boardTab) ? _boardTab : tabs[0];
         var st = ProfileIn(g, 1);
         float tw = (cw - gap * (tabs.Count - 1)) / tabs.Count;
-        static (string Name, string Mark) Tab(string tab) => tab switch { "me" => ("You", "person"), "ranked" => ("Ranked", "arena"), "mastery" => ("Mastery", "medal"), "replays" => ("Replays", "replays"), _ => ("GSP", "board") };
+        static (string Name, string Mark) Tab(string tab) => tab switch { "me" => ("You", "person"), "ranked" => ("Ranked", "arena"), "matches" => ("Matches", "list"), "mastery" => ("Mastery", "medal"), "replays" => ("Replays", "replays"), _ => ("GSP", "board") };
         string[] names = tabs.Select(t => Tab(t).Name).ToArray();
         float tpx = stack ? 24 * s * Math.Min(1, (tw - 28 * s) / names.Max(n => NameWidth(UiLocale.Text(n), 24 * s))) : TileSize(40 * s, tw, names);
         foreach (int i in Enumerable.Range(0, tabs.Count).OrderBy(i => "comp:tab:" + tabs[i] == _profSel))   // (the selected one last: its frame lies over the others)
@@ -734,8 +736,8 @@ public sealed partial class ClassicSurface
         }
         PopFade(g, st);
         float y = top + tabH + (stack ? 29 : 34) * s;
-        bool asked = tab == "ranked" ? c.RankedAsked : tab == "replays" ? _replays != null || !ArenaSupported : tab == "gsp" ? c.Asked : tab != "mastery" || (c.BoardFighter != null ? c.FighterAsked : c.TopMasteryAsked);
-        int had = tab == "ranked" ? c.RankedRows?.Count ?? 0 : tab == "mastery" ? (c.BoardFighter != null ? c.FighterRows : c.TopMastery)?.Count ?? 0 : tab == "gsp" ? c.Top.Count : tab == "replays" ? _replayList.Count : 1;
+        bool asked = tab == "ranked" ? c.RankedAsked : tab == "matches" ? c.MatchesAsked : tab == "replays" ? _replays != null || !ReplaysHere : tab == "gsp" ? c.Asked : tab != "mastery" || (c.BoardFighter != null ? c.FighterAsked : c.TopMasteryAsked);
+        int had = tab == "ranked" ? c.RankedRows?.Count ?? 0 : tab == "mastery" ? (c.BoardFighter != null ? c.FighterRows : c.TopMastery)?.Count ?? 0 : tab == "gsp" ? c.Top.Count : tab == "matches" ? c.Matches?.Count ?? 0 : tab == "replays" ? _replayList.Count : 1;
         BoardShows(tab + (tab == "replays" ? _replayShow : tab == "ranked" ? c.RankedRegion.ToString(CultureInfo.InvariantCulture) : tab == "mastery" ? c.BoardFighter : "") + (had > 0 ? "." : asked ? "0" : "?"), tab == "me" ? 0 : had);
         OwnBelow(MeBelow(tab));
         if (tab == "me") { CardShows(); st = ProfileIn(g, 0, _boardSide, Math.Max(_vaultAt, _cardAt)); PaintAccount(g, x, y, cw, bottom); PopFade(g, st); return; }
@@ -767,18 +769,19 @@ public sealed partial class ClassicSurface
             ProfileChoice(g, "comp:fighter", boxX, y, boxW, pillH, 2 * s, () => PillLands(g, "fighter", c.BoardFighter ?? "", true, boxX, y, boxW, pillH, () => PaintPill(g, c.BoardFighter != null ? Mastery.FighterName(c.BoardFighter) : UiLocale.Text("All fighters"), boxX, y, boxW, pillH, true, true, arrow: true)));
             if (FighterIcon(c.BoardFighter) is { }) DrawFighter(g, c.BoardFighter, boxX + 8 * s, y + s, pillH - 2 * s);
         }
-        if (cw > 640 * s || tab != "ranked") PaintHeading(g, "Top 10", x, y, pillH, 26 * s, Color.White);
+        if (cw > 640 * s || tab != "ranked") PaintHeading(g, tab == "matches" ? "Last 10" : "Top 10", x, y, pillH, 26 * s, Color.White);
         PopFade(g, st);
 
         // the whole list on its site
         float fh = 44 * s, fy = bottom - fh;
         {
-            string id = tab == "ranked" ? "community:arena-board" : "community:board";
+            string id = tab is "ranked" or "matches" ? "community:arena-board" : "community:board";
             ProfileTile(g, id, "Full leaderboard", "board", x, fy, Math.Min(270 * s, cw), fh, false, 21 * s, 26 * s, 0, true);
             if (tab != "gsp" && cw > 520 * s && had > 0 && _fighterIcons.Values.Any(i => i != null)) ArtworkTheme.Label(g, "Stock icons by Max_Hamm", FB(12.5f * s), A(ArtworkTheme.Fade(Color.White, .75f)), x, fy, fh, 0, StringAlignment.Far, cw);
         }
         float rowsTop = y + pillH + 34 * s, rowsBottom = fy - 16 * s;
         if (tab == "ranked") PaintRankedRows(g, x, cw, rowsTop, rowsBottom);
+        else if (tab == "matches") PaintMatchRows(g, x, cw, rowsTop, rowsBottom);
         else PaintPointsRows(g, x, cw, rowsTop, rowsBottom, tab == "mastery");
         if (_fighterPickOpen && pick) { _fighterShutAt = Now; PaintFighterPick(g, boxX, y + pillH + 5 * s, boxW, bottom); }
         else if (pick && Lively && Now - _fighterShutAt < .1)
@@ -997,6 +1000,41 @@ public sealed partial class ClassicSurface
             ArtworkTheme.Label(g, RankedBoard.RatingShown(r), FB(17.5f * s, true), A(ArtworkTheme.Text), 0, y, h, 0, StringAlignment.Far, cRating);
         }, rows, mine, place);
     }
+
+    // The player's own last ranked matches, newest first: won or lost, who with and against whom, when, the points and the rating after.
+    void PaintMatchRows(Graphics g, float x, float cw, float top, float bottom)
+    {
+        float s = _s; var c = Community;
+        if (c.Matches is not { Count: > 0 } rows)
+        {
+            if (!c.MatchesAsked) BoardWait(g, x, cw, top, bottom);
+            else if (c.Matches == null) BoardNote(g, x, top - 18 * s, bottom, cw, "plug", "Can't load your matches", c.NoAnswer("Check your internet connection, then try again."), "community:retry:matches");
+            else BoardNote(g, x, top - 18 * s, bottom, cw, "arena", "No ranked matches yet", "Your last 10 ranked matches show up here.");
+            return;
+        }
+        bool narrow = cw < 560 * s;
+        float slab = 74 * s, icon = Math.Min(28 * s, TenRows(bottom - top).Row), vsW = ArtworkTheme.TextWidth(g, "vs", FB(13 * s, true), 0), cMine = x + slab + 8 * s, cVs = cMine + icon + 7 * s, cTheirs = cVs + vsW + 7 * s, cName = cTheirs + icon + 9 * s;
+        float Head(string name) => ArtworkTheme.TextWidth(g, name, FB(13 * s, true), 0) + 16 * s;
+        float cRating = x + cw - 18 * s, cPoints = cRating - Math.Max(74 * s, Head("Rating")), cWhen = cPoints - Math.Max(74 * s, Head("Points"));
+        BoardHead(g, top, ("Player", cName, false), ("Points", cPoints, true), ("Rating", cRating, true));
+        BoardRows(g, rows.Count, -1, x, cw, top, bottom, (g, i, y, h) =>
+        {
+            var m = rows[i];
+            // (its result where a place on the boards is, as on a replay)
+            Poly(g, m.Won ? WonGreen : LostGrey, (x, y), (x + slab, y), (x + slab - 12 * s, y + h), (x, y + h));
+            string result = UiLocale.Text(m.Won ? "Win" : "Loss"); float px = 18 * s; px *= Math.Min(1, (slab - 20 * s) / NameWidth(result, px));
+            PaintName(g, result, x + (slab - 10 * s) / 2, y + h / 2, px, Color.FromArgb(255, 20, 26, 24), 0, Color.Transparent);
+            DrawFighter(g, m.Fighter, cMine, y + (h - icon) / 2, icon); DrawFighter(g, m.OpponentFighter, cTheirs, y + (h - icon) / 2, icon);
+            ArtworkTheme.Label(g, "vs", FB(13 * s, true), A(ArtworkTheme.Muted), cVs, y, h);
+            string when = narrow || m.At is not { } at ? "" : at.ToLocalTime() is var here && here.Date == Today() ? ReplayTime(here) : ReplayDay(here.Date);
+            float ww = when == "" ? 0 : ArtworkTheme.Label(g, when, FB(14 * s), A(ArtworkTheme.Muted), 0, y, h, 0, StringAlignment.Far, cWhen) + 12 * s;
+            var nf = FB(16.5f * s, true);
+            DrawName(g, NewsFit(g, m.Opponent, nf, Math.Max(20 * s, cWhen - ww - cName)), nf, ArtworkTheme.Text, cName, y, h);
+            ArtworkTheme.Label(g, RankedBoard.DeltaShown(m), FB(15.5f * s, true), A(!m.Counted || Math.Round(m.Delta, 1) == 0 ? ArtworkTheme.Muted : m.Delta > 0 ? WonGreen : LostRed), 0, y, h, 0, StringAlignment.Far, cPoints);
+            ArtworkTheme.Label(g, Math.Round(m.Rating).ToString("N0", CultureInfo.InvariantCulture), FB(17.5f * s, true), A(ArtworkTheme.Text), 0, y, h, 0, StringAlignment.Far, cRating);
+        }, rows, Today());
+    }
+    static readonly Color LostRed = Color.FromArgb(255, 255, 128, 120);
 
     // The regions keep their short names in every language: a translated "NA East" is too long for the row.
     static string RegionName(int i) => i == 0 ? UiLocale.Text("All") : RankedBoard.RegionLabels[i].Replace("EAST", "East");

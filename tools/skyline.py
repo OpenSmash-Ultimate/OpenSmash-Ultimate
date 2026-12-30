@@ -1898,7 +1898,7 @@ NOT_BUILT = ("tools/modmanager/", "tools/weblauncher/", "tools/app_window.py", "
              "tools/skyline.py", "tools/shader_aot.py", "tools/find_python.bat", "tools/hdr.py", "tools/hdr_motion.py", "tools/hdr_menu.py",
              "tools/arc_workspace.py", "tools/nro_repair.py", "tools/boot_c.py",
              # (run on their own, beside the game or before and after its build: nothing of them is in the program)
-             "tools/hdr_queue.py", "tools/hdr_pin.json", "tools/online_files.py", "tools/discord_fetch.py",
+             "tools/hdr_queue.py", "tools/hdr_pin.json", "tools/https.py", "tools/online_files.py", "tools/discord_fetch.py",
              "tools/data_location.py", "tools/complete_save_masks.py", "tools/fighter_mod.py", "tools/fighter_skin.py",
              "tools/css_layout.py", "tools/shader_prewarm_list.py", "tools/shaderaot.c", "tools/trim.py")
 # (0.6.2) Another system's build files are not part of this one's program: 0.6.1 changed tools/linux/ only (and runtime

@@ -48,13 +48,17 @@ namespace OpenSmash.Core.Arena
                     break;
                 case ArenaStateKind.UpdateAvailable:
                     list.Add(("arena:update", "Update", true, !i.PlayBusy));
-                    if (!s.UpdateRequired && s.Ready) list.Add(("arena:play", "Play", false, i.CanPlay && (i.SignedIn || !i.AccountMode)));
+                    if (s.NeedsShaders) list.Add(("arena:shaders", "Prepare shaders", false, i.CanPlay));   // (an update that cannot be had: the way to play)
+                    else if (!s.UpdateRequired && s.Ready) list.Add(("arena:play", "Play", false, i.CanPlay && (i.SignedIn || !i.AccountMode)));
+                    else if (s.PlaysOffline) list.Add(("arena:offline", "Play offline", false, i.CanPlay));
                     break;
                 case ArenaStateKind.Ready:
+                    if (s.NeedsShaders) { list.Add(("arena:shaders", "Prepare shaders", true, i.CanPlay)); break; }
                     if (i.AccountMode && !i.SignedIn) list.Add(("arena:signin", "Sign in to play ranked", true, !i.SignInBusy));
                     else list.Add(("arena:play", "Play", true, i.CanPlay));
                     // (0.2.80, protocol 1, has no offline play: its --play-ranked opens SSBU Arena's own window on Ranked)
                     if (v2) list.Add(("arena:offline", "Play offline", false, i.CanPlay));
+                    if (s.Shaders == "failed") list.Add(("arena:shaders", "Try again", false, i.CanPlay));
                     break;
                 case ArenaStateKind.Error:
                     switch (s.Offer)
@@ -80,7 +84,11 @@ namespace OpenSmash.Core.Arena
                             if (v2) list.Add(("arena:offline", "Play offline", false, i.CanPlay));
                             break;
                     }
-                    if (s.Installed && v2) list.Add(("arena:logs", "Send logs", false, true));
+                    // (an update that did not come, no connection say, leaves the game that was there: it plays on offline)
+                    if (s.PlaysOffline && s.Operation == "update" && s.Offer is not (ArenaOffer.CloseArena or ArenaOffer.CloseGame))
+                        list.Add(s.NeedsShaders ? ("arena:shaders", "Prepare shaders", false, i.CanPlay) : ("arena:offline", "Play offline", false, i.CanPlay));
+                    if (s.Installed && v2 && (s.Commands.Length == 0 || s.Has("page"))) list.Add(("arena:logs", "Send logs", false, true));
+                    else if (s.InstallDir != null) list.Add(("arena:logfolder", "Open logs", false, true));   // (no help page there)
                     if (!string.IsNullOrEmpty(s.Message)) list.Add(("arena:details", "Details", false, true));
                     break;
             }
@@ -104,7 +112,8 @@ namespace OpenSmash.Core.Arena
             "build" => "Compiling the game",
             "finish" => "Finishing",
             "relink" => "Linking OpenSmash's game files",
-            "shaders" => "Preparing the shaders",
+            "shaders" => "Preparing shaders",
+            "stopping" => "Stopping\u2026",
             "ticket" => "Getting your online pass",
             "launch" => "Starting the game",
             "launcher" => "SSBU Arena's window is getting ready",
@@ -112,6 +121,19 @@ namespace OpenSmash.Core.Arena
             "uninstall" => "Removing SSBU Arena",
             _ => play ? "Starting SSBU Arena" : "Preparing",
         };
+
+        /// <summary>the time a job still takes, a text of the catalogs and its numbers; "" while it is not known</summary>
+        public static (string Text, object[] Args) Left(ArenaProgress p) => p?.EtaSeconds switch
+        {
+            null or <= 0 => ("", Array.Empty<object>()),
+            < 60 => ("less than a minute left", Array.Empty<object>()),
+            var t => ("about {0} min left", new object[] { (int)Math.Ceiling(t.Value / 60) }),
+        };
+
+        /// <summary>what is said of the shaders while Play waits for them, or after they could not be prepared ("": nothing)</summary>
+        public static string Shaders(ArenaState s) => s.NeedsShaders
+            ? s.Cancelled ? "The preparation was stopped. It goes on where it stopped." : "The shaders are prepared once before you play."
+            : s.Shaders == "failed" ? "The shaders could not be prepared. You can play, but it may stutter." : "";
 
         /// <summary>an error code's sentence for the player (SSBU Arena's own sentence is under Details)</summary>
         public static string Error(string name) => name switch
@@ -150,6 +172,7 @@ namespace OpenSmash.Core.Arena
             ("update", _) => "SSBU Arena is updated.",
             ("uninstall", "dry_run") => "",
             ("uninstall", _) => "SSBU Arena was removed.",
+            ("action:" + ArenaCard.PrepareShaders, _) => "",
             ({ } op, "up_to_date") when op.StartsWith("action:") => "Nothing to do: everything is in order.",
             ({ } op, _) when op.StartsWith("action:") => "Done.",
             _ => "",
@@ -206,21 +229,24 @@ namespace OpenSmash.Core.Arena
         /// <summary>OpenSmash's game (build\ssbu.exe of this folder) started by an earlier launcher. Read when Play is pressed
         /// (not at every paint).</summary>
         public static bool OpenSmashGame(string openSmashRoot) =>
-            Any(new[] { "ssbu" }, f => string.Equals(f, Path.GetFullPath(Path.Combine(openSmashRoot, "build", "ssbu.exe")), StringComparison.OrdinalIgnoreCase));
+            Any(new[] { "ssbu" }, f => string.Equals(f, Path.GetFullPath(Path.Combine(openSmashRoot, OpenSmashExe)), Paths));
+
+        static string OpenSmashExe => OperatingSystem.IsMacOS() ? "build-mac/OpenSmash.app/Contents/MacOS/ssbu" : OperatingSystem.IsLinux() ? "build-linux/ssbu" : @"build\ssbu.exe";
+        static StringComparison Paths => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         /// <summary>SSBU Arena's game: the last status (read every 30 s at most) or, read now, a game process under its install
         /// folder (started by SSBU Arena's own launcher since the last status)</summary>
         public static bool ArenaGame(ArenaState s)
         {
             if (s.GameRunning) return true;
-            if (string.IsNullOrEmpty(s.InstallDir) || !OperatingSystem.IsWindows()) return false;
-            string under = Path.GetFullPath(s.InstallDir).TrimEnd('\\') + "\\";
-            return Any(new[] { "ssbu_native", "ssbu_native_rb", "ssbu_ui_native" }, f => f.StartsWith(under, StringComparison.OrdinalIgnoreCase));
+            if (string.IsNullOrEmpty(s.InstallDir)) return false;
+            string under = Path.GetFullPath(s.InstallDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            return Any(new[] { "ssbu_native", "ssbu_native_rb", "ssbu_ui_native" }, f => f.StartsWith(under, Paths));
         }
 
         static bool Any(string[] names, Func<string, bool> match)
         {
-            if (!OperatingSystem.IsWindows()) return false;
+            if (!ArenaEdition.Here) return false;
             bool found = false;
             foreach (string n in names)
                 foreach (var p in Process.GetProcessesByName(n))

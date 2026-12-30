@@ -77,6 +77,9 @@ static class ReplayPageChecks
             string empty = Path.Combine(root, "empty"); Directory.CreateDirectory(Path.Combine(empty, "build", "config")); s.Arena.State = State(empty); Tab(); Frame("replays-none");
             File.WriteAllText(Path.Combine(empty, "build", "config", "launcher.ini"), "replay_matchmaking = off\nreplay_ldn = off\nreplay_local = off\n"); Tab(); Frame("replays-off"); Check(!(bool)Get("_replaysRecorded")!, "replays: recording that is switched off is said");
             s.ArenaSupported = false; s.Navigate("profile"); Draw(1); s.Activate("comp:tab:replays"); Draw(1); Frame("replays-not-here"); Check(Hits().Any(h => h.Id == "comp:tab:replays") && !Hits().Any(h => h.Id.StartsWith("replay:")), "replays: the tab is there where SSBU Arena is not yet, with nothing to press"); s.ArenaSupported = true;
+            // an install without SSBU Arena's windows (macOS, Linux; docs/ARENA.md, 10): Play is offered, its replays not yet
+            var cli = State(empty); typeof(ArenaState).GetProperty("Commands", Any)!.SetValue(cli, new[] { "play", "uninstall" }); s.Arena.State = cli; Tab(); Frame("replays-no-page");
+            Check(!(bool)typeof(ClassicSurface).GetProperty("ReplaysHere", Any)!.GetValue(s)! && !Hits().Any(h => h.Id.StartsWith("replay:")), "replays: an install without them: said, with nothing to press");
 
             s.Arena.State = State(install);
             foreach (var (w, h) in new[] { (1440, 810), (1280, 720), (960, 540), (960, 1040), (800, 1000) })

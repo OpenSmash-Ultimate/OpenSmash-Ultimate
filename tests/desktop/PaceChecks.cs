@@ -68,6 +68,22 @@ static class PaceChecks
             Since(5); WindowFrame.UseCard(true); double floats = Pace(); WindowFrame.UseCard(false); Check(floats is > 0 and < .02 && Pace() is > .03 and < .04, "what floats goes on at 60 frames a second at most, and at 30 without a graphics card");
             Since(60); typeof(ClassicSurface).GetMethod("KeepsMoving", Any)!.Invoke(s, null);
             Check(Pace() is > 0 and < .04, "a bar that runs by itself goes on when the page rests"); typeof(ClassicSurface).GetField("_movesAt", Any)!.SetValue(s, -9.0);
+            // (SSBU Arena's install, its shaders too: the light over its tile passes at 60 frames a second, or is not there at all)
+            var moves = typeof(ClassicSurface).GetField("_movesAt", Any)!; var arena = s.Arena.State; bool plain = s.Plain;
+            double Install(bool card, bool slowPc, string phase)
+            {
+                s.Arena.State = OpenSmash.Core.Arena.ArenaCard.Begin(arena, "install", new() { Phase = phase, Percent = 40 });
+                WindowFrame.UseCard(card); typeof(ClassicSurface).GetProperty("Plain", Any)!.SetValue(s, slowPc); Since(60); moves.SetValue(s, -9.0);
+                using var paper = new Bitmap(200, 100); using var g = Graphics.FromImage(paper);
+                typeof(ClassicSurface).GetMethod("WorkingLight", Any)!.Invoke(s, [g, new[] { (0f, 0f), (200f, 0f), (200f, 100f), (0f, 100f) }, 40f, false]); return Pace();
+            }
+            foreach (string phase in new[] { "build", "shaders" })
+            {
+                double seen = Install(true, false, phase), byProcessor = Install(false, false, phase); bool lit = (double)moves.GetValue(s)! > 0; double slowly = Install(true, true, phase);
+                Check(seen is > .016 and < .017 && byProcessor == .5 && slowly == .5 && !lit && (double)moves.GetValue(s)! < 0, $"Ranked, {phase}: the light moves at 60 frames a second, and is left out where the page is painted twice a second ({seen:0.000}, {byProcessor}, {slowly})");
+            }
+            Install(true, false, "build"); moves.SetValue(s, -9.0); Check(Pace() == .5, "Ranked: with nothing that moves the page rests beside the install");
+            s.Arena.State = arena; WindowFrame.UseCard(false); typeof(ClassicSurface).GetProperty("Plain", Any)!.SetValue(s, plain); moves.SetValue(s, -9.0);
             var running = typeof(ClassicSurface).GetField("_running", Any)!; var installer = typeof(ClassicSurface).GetProperty("IsInstaller")!; running.SetValue(s, true); installer.SetValue(s, true); double left = Pace(); Since(5); double working = Pace(); running.SetValue(s, false); installer.SetValue(s, false);
             Check(working == 1 && left == 1, "a build beside its page has the processor: one frame a second as soon as the page is left alone");
             // (the shaders are told of once a second, for minutes: neither the setup's page nor the Play page is kept awake by it)
@@ -86,6 +102,7 @@ static class PaceChecks
             void Come(int frames, double apart) { for (int i = 0; i < frames; i++) { at0.SetValue(s, (double)Of("Now")! - apart); judge.Invoke(s, null); } }
             void Fresh() { typeof(ClassicSurface).GetField("_frames", Any)!.SetValue(s, 0); typeof(ClassicSurface).GetField("_late", Any)!.SetValue(s, 0); }
             typeof(ClassicSurface).GetField("_shownAt", Any)!.SetValue(s, (double)Of("Now")! - 10); ClassicSurface.Motion = ""; Fresh();
+            s.Arena.State = OpenSmash.Core.Arena.ArenaCard.Begin(arena, "install"); Come(80, .03); Check(!s.Plain, "nor is a PC judged while it builds SSBU Arena"); s.Arena.State = arena; Fresh();
             Come(40, .008); bool quick = s.Plain; for (int i = 0; i < 10; i++) { Come(3, .008); Come(1, .06); } bool some = s.Plain; Come(40, .03); bool slow = s.Plain;
             Check(!quick && !some && slow, "only a PC whose frames nearly all come late does without what floats");
             Since(5); double still5 = Pace(); Since(.5); Check(still5 >= 2 && Pace() == 0 && (float)Of("Life")! == 0, "there a page rests as soon as its moves are done, and they still move");

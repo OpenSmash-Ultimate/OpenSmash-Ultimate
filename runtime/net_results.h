@@ -32,6 +32,7 @@ typedef struct {
                       * and the mode (the same for those players' next match: the lobby takes reports a minute apart) */
     int mode;        /* the match block's melee mode: 14 Quickplay, 20 Battle Arena, any other a Local Wireless room's */
     int players, seconds, rollback;
+    int path;        /* how its datagrams went (net_path_since): 1 straight, 2 the relay, 3 both, 0 not known */
     MatchMastery mastery;   /* (its "mastery" object; none when mastery.have is 0) */
 } MatchPlayed;
 /* (game thread) queued, sent by the results' thread (started here if it is not yet) to the official lobby the game

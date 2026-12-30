@@ -162,7 +162,8 @@ class BigFolderTests(unittest.TestCase):
         with open(top / "sparse.bin", "wb") as f:   # (over 4 GB: both halves of a size; no room taken)
             if WINDOWS:
                 subprocess.run(["fsutil", "sparse", "setflag", str(top / "sparse.bin")], capture_output=True)
-            f.truncate(5 * 2**30 + 3 if not WINDOWS or cls.sparse(top / "sparse.bin") else 3)
+            f.seek(5 * 2**30 + 2 if not WINDOWS or cls.sparse(top / "sparse.bin") else 2)   # (not truncate: on Windows it writes every zero, 5 GB)
+            f.write(b"\0")
         cls.top, cls.cache = top, cache
 
     @staticmethod

@@ -93,6 +93,14 @@ static class ProfileChecks
                 surface.ActionRequested-=Sent;surface.Activate("comp:pick:");
             }
             surface.Activate("comp:tab:ranked");Frame($"profile-new-ranked-{w}x{h}");Clear("ranked",w,h);Reach("ranked",w,h);
+            // the player's own last ranked matches: a tab of their own while signed in
+            {
+                c.MatchesAsked=false;c.Matches=null;surface.Activate("comp:tab:matches");Frame($"profile-new-matches-wait-{w}x{h}");
+                c.MatchesAsked=true;Frame($"profile-new-matches-failed-{w}x{h}");Check(hits.Any(x=>x.Id=="community:retry:matches"),"Profile: matches that did not come can be asked for again");
+                c.Matches=[];Frame($"profile-new-matches-none-{w}x{h}");Check(!hits.Any(x=>x.Id=="community:retry:matches"),"Profile: no ranked match yet is an answer");
+                c.Matches=Enumerable.Range(0,10).Select(i=>new RankedMatch{Fighter=i%3==0?"Mr. Game & Watch":"Joker",Opponent=Players[i].Name,OpponentFighter=Players[i].Fighters[0],Won=i%2==0,Counted=i!=7,Rating=1500-i*11.3,Delta=i%2==0?12.3:-9.8,At=DateTime.UtcNow.AddHours(-9*i)}).ToList();
+                Frame($"profile-new-matches-{w}x{h}");Clear("matches",w,h);Reach("matches",w,h);
+            }
             surface.Activate("comp:tab:mastery");Frame($"profile-new-mastery-{w}x{h}");Clear("mastery",w,h);Reach("mastery",w,h);
             surface.Activate("comp:fighter");Frame($"profile-new-fighters-{w}x{h}");
             Check(Mastery.FighterKeys.Take(5).All(k=>asked.Contains(Fighters.IconFolder(k)!)),"Profile: the fighter list shows stock icons");

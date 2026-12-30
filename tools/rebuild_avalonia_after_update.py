@@ -66,7 +66,11 @@ def main():
 
         try:
 
-            subprocess.run([sys.executable, str(root / "tools/build_avalonia.py"), "--rid", rid], cwd=root,
+            # (0.6.4) only a git checkout builds its own launcher: a player's folder takes the published one
+
+            tool = ["build_avalonia.py", "--rid", rid] if (root / ".git").exists() else ["launcher_fetch.py", "--release"]
+
+            subprocess.run([sys.executable, str(root / "tools" / tool[0]), *tool[1:]], cwd=root,
 
                            stdout=output, stderr=subprocess.STDOUT, check=True)
 

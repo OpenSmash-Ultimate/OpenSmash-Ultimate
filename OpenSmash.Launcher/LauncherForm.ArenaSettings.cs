@@ -87,6 +87,7 @@ namespace OpenSmash.Launcher
                 {
                     if (!_settingsLoaded) ReadSettings();
                     var mine = ArenaShared.Rows.ToDictionary(r => r.OpenSmashKey, r => _iniValues.GetValueOrDefault(r.OpenSmashKey, ""));
+                    if (!OpenSmash.Core.OnlineSettings.RoomsAsked(GameFolder.ConfigFile(_repo, OpenSmash.Core.OnlineSettings.RoomsRelayFile))) mine.Remove("rooms_relay");   // (not asked yet: SSBU Arena stays on the relay by itself)
                     var want = ArenaShared.Pending(got, mine);
                     if (want.Count > 0)
                     {

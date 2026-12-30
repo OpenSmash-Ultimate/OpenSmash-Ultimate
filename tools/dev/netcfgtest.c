@@ -41,10 +41,11 @@ typedef struct Case {
      * config/server_region.txt, config/server_region_auto.txt (Auto's last pick) and that file's first word afterwards,
      * a friend's Join from Discord ("<r|a> <lobby> <code> <target>", config/discord_join.txt) */
     const char *pings, *region, *kept, *kept_after, *join;
-    /* direct paths (net_relay.c direct_ok): never with a lobby server unless SSBU_NET_DIRECT=1; in a private room
+    /* direct paths (net_relay.c direct_ok): with the official lobby (rooms and arenas; not said case by case: main) unless relay_file,
+     * online_rooms_relay.txt, says on; with another lobby server never unless SSBU_NET_DIRECT=1; in a private room
      * (hosting, This network) on unless the Direct connections setting, online_direct.txt, says off */
     int direct;
-    const char *direct_file;
+    const char *direct_file, *relay_file;
 } Case;
 #define PINGS "eu=20,na-east=90"   /* (every case: nothing is sent to a lobby by this test) */
 #define NA_LOBBY "na.lobby.opensmashultimate.com:39421"
@@ -71,7 +72,14 @@ static const Case CASES[] = {
     {"hosting a private room, Direct connections off: through the host's game alone", "auto\n", "SSBU_NET_HOST=1", "--online", NULL, "smash", .direct = 0, .direct_file = "off\n"},
     {"lan, Direct connections off", "lan\n", NULL, "--online", NULL, "smash", .direct = 0, .direct_file = "off\n"},
     {"lan, Direct connections on", "lan\n", NULL, "--online", NULL, "smash", .direct = 1, .direct_file = "on\n"},
-    {"the official lobby, Direct connections on in the file: relay only all the same", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .direct = 0, .direct_file = "on\n"},
+    {"the official lobby, Direct connections off in the file: not this lobby's setting", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .direct_file = "off\n"},
+    {"the official lobby, a relay file that says nothing known", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = "yes\n"},
+    {"the official lobby, an empty relay file", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = ""},
+    {"SSBU_NET_ROOMS_RELAY=0: straight, whatever the file says", "auto\n", "SSBU_NET_ROOMS_RELAY=0", "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = "on\n"},
+    {"the official lobby, Always use the relay on", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = "on\n"},
+    {"the official lobby, Always use the relay off", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = "off\n"},
+    {"SSBU_NET_ROOMS_RELAY=1: the same as the setting on", "auto\n", "SSBU_NET_ROOMS_RELAY=1", "--online", NET_OFFICIAL_LOBBY, "smash", .relay_file = ""},
+    {"lan, Always use the relay on: not this room's setting", "lan\n", NULL, "--online", NULL, "smash", .direct = 1, .relay_file = "on\n"},
     {"a server of the player's own, Direct connections on in the file: not asked for by the file", "smash.example:39421 friends\n", NULL, "--online", "smash.example:39421", "friends", .direct = 0, .direct_file = "on\n"},
     {"lan and a room code in the file", "lan ourroom\n", NULL, "--online", NULL, "ourroom", .direct = 1},
     {"SSBU_NET_RELAY=lan", "auto\n", "SSBU_NET_RELAY=lan", "--online", NULL, "smash", .direct = 1},
@@ -124,7 +132,7 @@ static int child(int argc, char **argv) {
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--child")) return child(argc, argv);
-    static const char *const VARS[] = {"SSBU_NET_RELAY", "SSBU_NET_HOST", "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_OFFICIAL_LOBBY", "SSBU_EOS", "SSBU_EOS_FIRST"};   /* (SSBU_EOS*: gone in 0.5.0, cleared all the same) */
+    static const char *const VARS[] = {"SSBU_NET_RELAY", "SSBU_NET_HOST", "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_NET_ROOMS_RELAY", "SSBU_OFFICIAL_LOBBY", "SSBU_EOS", "SSBU_EOS_FIRST"};   /* (SSBU_EOS*: gone in 0.5.0, cleared all the same) */
     for (int v = 0; v < (int)(sizeof VARS / sizeof *VARS); v++) SetEnvironmentVariableA(VARS[v], NULL);
     char exe[MAX_PATH], base[MAX_PATH];
     GetModuleFileNameA(NULL, exe, sizeof exe);
@@ -158,6 +166,12 @@ int main(int argc, char **argv) {
             fputs(t->direct_file, f);
             fclose(f);
         }
+        if (t->relay_file) {
+            snprintf(file, sizeof file, "%s\\config\\online_rooms_relay.txt", dir);
+            FILE *f = fopen(file, "wb");
+            fputs(t->relay_file, f);
+            fclose(f);
+        }
         SetEnvironmentVariableA("SSBU_REGION_TEST_PINGS", t->pings ? t->pings : PINGS);
         char *eq = NULL;
         if (t->env) { snprintf(env, sizeof env, "%s", t->env); eq = strchr(env, '='); *eq = 0; SetEnvironmentVariableA(env, eq + 1); }
@@ -185,7 +199,10 @@ int main(int argc, char **argv) {
         const char *want = t->address ? t->address : "(none)";
         CHECK(!strcmp(got_address, want), "%s: the lobby address is '%s', wanted '%s'", t->name, got_address, want);
         CHECK(!strcmp(got_room, t->room), "%s: the lobby code is '%s', wanted '%s'", t->name, got_room, t->room);
-        CHECK(atoi(got_direct) == t->direct, "%s: direct paths %s, wanted %d", t->name, got_direct, t->direct);
+        int official = t->address && (!strcmp(t->address, NET_OFFICIAL_LOBBY) || !strcmp(t->address, NA_LOBBY) || !strcmp(t->address, "lobby.example:39421"));
+        int relay = t->env && !strncmp(t->env, "SSBU_NET_ROOMS_RELAY=", 21) ? t->env[21] != '0' : !(t->relay_file && !strncmp(t->relay_file, "off", 3));   /* (no file: not asked yet) */
+        int direct = official ? !relay : t->direct;
+        CHECK(atoi(got_direct) == direct, "%s: direct paths %s, wanted %d", t->name, got_direct, direct);
         if (t->kept_after) {   /* (Auto's pick kept for the next start: its region; "": no file) */
             char kept[64] = "", word[32] = "";
             snprintf(file, sizeof file, "%s\\config\\server_region_auto.txt", dir);
@@ -202,6 +219,8 @@ int main(int argc, char **argv) {
         snprintf(file, sizeof file, "%s\\online_server.txt", dir);
         DeleteFileA(file);
         snprintf(file, sizeof file, "%s\\config\\online_direct.txt", dir);
+        DeleteFileA(file);
+        snprintf(file, sizeof file, "%s\\config\\online_rooms_relay.txt", dir);
         DeleteFileA(file);
         snprintf(file, sizeof file, "%s\\config\\online_name.txt", dir);   /* (picked by the game when online) */
         DeleteFileA(file);

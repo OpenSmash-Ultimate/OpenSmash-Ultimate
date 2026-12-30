@@ -100,6 +100,7 @@ static class ModsChecks
             {
                 OpenSmash.Launcher.UiLocale.Select("de");
                 Check(Plain("a: b.zip: There is no mod for the game in it.\nc.zip: Something else") == "a: b.zip: Darin ist keine Mod für das Spiel.\nc.zip: Something else", "mods: why a file was not added, in the player's language");
+                Check(Plain("gamebanana.com: Check your PC's date and time.\nYou can still play. Press Play, then Play anyway.") == "gamebanana.com: Prüfe Datum und Uhrzeit deines PCs.\nDu kannst trotzdem spielen. Drücke auf Spielen, dann auf „Trotzdem spielen“.", "mods: why the plugins did not download and that the game can be played, in the player's language");
             }
             finally { OpenSmash.Launcher.UiLocale.Select(language); }
             Check(ClassicSurface.NotAddedText("a.zip: Broken.\nb.zip: Empty.\nc.zip: Broken.") == "Broken.\na.zip\nc.zip\n\nEmpty.\nb.zip" && ClassicSurface.NotAddedText("a.zip: Broken.") == "a.zip: Broken.",

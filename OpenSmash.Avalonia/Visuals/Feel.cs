@@ -180,7 +180,7 @@ public sealed partial class ClassicSurface
     /// <summary>a light that keeps passing over a tile while something is being done: over the part that is done, or all of it where that isn't known</summary>
     void WorkingLight(Graphics g, (float X, float Y)[] outline, float percent, bool curved)
     {
-        if (!Lively) return;
+        if (!Lively || JobRests) return;   // (Pace.cs)
         float far = percent < 0 ? 1 : Math.Clamp(percent, 0, 100) / 100f, l = outline.Min(p => p.X), r = outline.Max(p => p.X), t = outline.Min(p => p.Y), b = outline.Max(p => p.Y), h = b - t;
         KeepsMoving(); float p = (float)(Now % 2.2) / 1.3f; if (p >= 1 || far <= 0) return;
         using var path = PolyPath(outline); var st = g.Save(); g.SetClip(path, CombineMode.Intersect);

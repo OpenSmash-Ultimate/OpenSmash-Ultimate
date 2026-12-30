@@ -276,7 +276,7 @@ namespace OpenSmash.Core
         /// <summary>leftovers of the last self-update</summary>
         public static void CleanUp()
         {
-            foreach (var p in new[] { ExePath + ".old", ExePath + ".new" })
+            foreach (var p in new[] { ExePath + ".old", ExePath + ".new", ExePath + ".next", ExePath + ".back" })
                 try { if (File.Exists(p)) File.Delete(p); } catch { }
         }
 
@@ -287,15 +287,52 @@ namespace OpenSmash.Core
             byte[] exe = await Releases.DownloadCheckedAsync(r.Launcher[Releases.Platform], cancel, progress);
             string me = ExePath;
             File.WriteAllBytes(me + ".new", exe);
-            if (File.Exists(me + ".old")) File.Delete(me + ".old");
-            File.Move(me, me + ".old");
-            // (0.6.4: refused here - an antivirus reading the new one - there was no launcher left)
-            try { InstallFiles.Move(me + ".new", me, null, cancel); }
-            catch { RestoreOld(me); throw; }
+            await SwapAsync(me, cancel);
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(me, (UnixFileMode)0b111_101_101);
             foreach (var other in otherCopies.Where(o => o != null && File.Exists(o) && !string.Equals(Path.GetFullPath(o), Path.GetFullPath(me), StringComparison.OrdinalIgnoreCase)))
                 try { File.WriteAllBytes(other, exe); } catch { }
         }
+
+        /// <summary>(0.6.4) me.new in the place of me, and that one beside it as me.old. While another program has one of them open - an
+        /// antivirus reading what is new - Windows refuses to rename it: tried again, with InstallFiles' growing waits, about 14 s in all.
+        /// Any other error is thrown at once. Between two tries, and after the last, me is there and whole, the old one: a launcher that is
+        /// closed meanwhile leaves nothing half done. The waits do not hold the window up.</summary>
+        public static async Task SwapAsync(string me, CancellationToken cancel = default)
+        {
+            int wait = InstallFiles.FirstWaitMs;
+            for (int i = 1; ; i++)
+            {
+                try { Swap(me); return; }
+                catch (Exception e) when (i < InstallFiles.Attempts && InUse(e)) { }
+                await Task.Delay(wait, cancel);
+                wait = Math.Min(wait * 2, 2000);
+            }
+        }
+
+        static void Swap(string me)
+        {
+            // the new one first, to a name of its own: refused here, me was not touched
+            if (File.Exists(me + ".new")) File.Move(me + ".new", me + ".next", true);
+            if (File.Exists(me + ".old")) File.Delete(me + ".old");
+            File.Move(me, me + ".old");
+            try { File.Move(me + ".next", me); }
+            catch { PutBack(me); throw; }
+        }
+
+        static void PutBack(string me)
+        {
+            for (int i = 1; !File.Exists(me); i++)
+                try { File.Move(me + ".old", me); }
+                catch (Exception e) when (i < 100 && InUse(e))
+                {   // (who reads it lets it be read: a copy, whole before it has the name)
+                    try { File.Copy(me + ".old", me + ".back", true); File.Move(me + ".back", me); }
+                    catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Thread.Sleep(20); }
+                }
+            try { File.Delete(me + ".back"); } catch { }
+        }
+
+        /// <summary>Windows' refusals for a file another program has open: shared, locked, access denied</summary>
+        static bool InUse(Exception e) => e.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021) or unchecked((int)0x80070005);
 
         public static void StartUpdated(string args = "--updated")
         {

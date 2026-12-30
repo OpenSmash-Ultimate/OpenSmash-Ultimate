@@ -29,6 +29,10 @@ function Invoke-ReleaseLauncherFallback {
 
 $buildScript = Join-Path $Repo 'tools\build_launcher.ps1'
 try {
+    if (-not (Test-Path -LiteralPath (Join-Path $Repo '.git'))) {
+        # (0.6.4) only a git checkout builds its own launcher: a player's folder takes the published one, below
+        throw 'The published launcher could not be downloaded, or is not newer than this one.'
+    }
     if (-not (Test-Path -LiteralPath $buildScript -PathType Leaf)) {
         throw 'tools\build_launcher.ps1 is missing.'
     }
@@ -42,9 +46,9 @@ try {
 }
 catch {
     $reason = $_.Exception.Message
-    # The rebuild failed ("dotnet publish failed", a broken or missing .NET SDK): the latest release's OpenSmash.exe,
-    # checked against its published SHA-256, as on a PC without the SDK (install_opensmash.ps1 -LauncherOnly,
-    # Update-LauncherExe). A git checkout, a copy following main, or no download: the error below, as before.
+    # A player's folder, or a rebuild that failed ("dotnet publish failed", a broken or missing .NET SDK): the published
+    # OpenSmash.exe, checked against its SHA-256 (install_opensmash.ps1 -LauncherOnly, Update-LauncherExe). A git checkout,
+    # or no download: the error below, and the launcher here stays.
     if (Invoke-ReleaseLauncherFallback -Repo $Repo) {
         if (Test-Path -LiteralPath $PendingMarker) { Remove-Item -LiteralPath $PendingMarker -Force }
         if (Test-Path -LiteralPath $LauncherPath -PathType Leaf) {
@@ -55,7 +59,7 @@ catch {
     [IO.File]::WriteAllText($PendingMarker, [DateTime]::UtcNow.ToString('O'))
     Add-Type -AssemblyName System.Windows.Forms
     [void][Windows.Forms.MessageBox]::Show(
-        "OpenSmash could not rebuild the launcher.`n`n$reason`n`nThe current launcher will be reopened. Retry from its next startup prompt.",
+        "OpenSmash could not update the launcher.`n`n$reason`n`nThe current launcher will be reopened. Retry from its next startup prompt.",
         'OpenSmash update',
         [Windows.Forms.MessageBoxButtons]::OK,
         [Windows.Forms.MessageBoxIcon]::Error)

@@ -84,7 +84,8 @@ public sealed partial class MainWindow : Window
         try
         {
             if(args.Contains("--first-run"))root=null;
-            else root??=Project.AtLauncherLocation(launcherDirectory??AppContext.BaseDirectory);
+            else root??=Project.AtLauncherLocation(launcherDirectory??AppContext.BaseDirectory)
+                ??(enableBackgroundActions&&!OperatingSystem.IsWindows()?WindowsStart.FindInstall(launcherDirectory??AppContext.BaseDirectory):null);   // (Windows: WindowsStart.cs, before the window)
             if(root!=null)SetProject(root,args.Contains("--installer"));
         }
         catch(Exception error){Surface.Alert("Could not open project",error.Message);}
@@ -397,6 +398,7 @@ public sealed partial class MainWindow : Window
     static string PlainCause(string why)=>string.Join("\n",why.Split('\n').Select(PlainLine).Distinct());
     static string PlainLine(string why)
     {
+        if(OpenSmash.Launcher.UiLocale.Text(why) is var whole&&whole!=why)return whole;
         int at=why.LastIndexOf(": ",StringComparison.Ordinal);
         if(at>0&&OpenSmash.Launcher.UiLocale.Text(why[(at+2)..]) is var said&&said!=why[(at+2)..])return why[..(at+2)]+said;
         bool Says(params string[] signs)=>signs.Any(sign=>why.Contains(sign,StringComparison.OrdinalIgnoreCase));

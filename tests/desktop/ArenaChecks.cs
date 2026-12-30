@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using System.Reflection;
 using Avalonia.Headless;
+using Avalonia.Threading;
 using OpenSmash;
 using OpenSmash.Core;
 using OpenSmash.Core.Arena;
@@ -39,8 +40,22 @@ static class ArenaChecks
         ArenaState PlayError(string json) => ArenaCard.ApplyPlay(starting, Line(json));
         var signIn = ArenaCard.Failed(ArenaCard.BeginPlay(ready, "play", true), ArenaCodes.NoPass, "Sign in to OpenSmash to play SSBU Arena online (or play offline)");
         Set(signIn, "Offer", ArenaOffer.SignIn); Set(signIn, "Progress", null);
+        // the shaders, a step of their own before Play
+        ArenaState Shaders(string state, ArenaRelease? latest = null) => Installed(latest, status.Replace("\"ready\":true", "\"ready\":true,\"shaders_state\":\"" + state + "\""));
+        var preparing = ArenaCard.Begin(Shaders("needed"), "action:" + ArenaCard.PrepareShaders);
+        foreach (string at in new[] { "\"percent\":38.2,\"eta_s\":520", "\"percent\":37.0,\"eta_s\":900", "\"percent\":41.0,\"eta_s\":null" })   // (what a run says may go back: the card does not)
+            preparing = ArenaCard.Apply(preparing, Line("{\"v\":2,\"ev\":\"progress\",\"phase\":\"shaders\",\"title\":\"Preparing the shaders\"," + at + "}"));
+        var preparingEnd = ArenaCard.Apply(preparing, Line("{\"v\":2,\"ev\":\"progress\",\"phase\":\"shaders\",\"title\":\"Preparing the shaders\",\"percent\":97.4,\"eta_s\":31}"));
+        var stopped = Shaders("needed"); Set(stopped, "Cancelled", true);
         return new()
         {
+            ["shaders-needed"] = Shaders("needed"),
+            ["shaders-running"] = preparing,
+            ["shaders-running-end"] = preparingEnd,
+            ["shaders-stopped"] = stopped,
+            ["shaders-ready"] = Shaders("ready"),
+            ["shaders-failed"] = Shaders("failed"),
+            ["shaders-needed-update"] = Shaders("needed", Release(false)),
             ["checking"] = new ArenaState(),
             ["not-installed"] = none,
             ["not-installed-full-disk"] = full,
@@ -55,6 +70,7 @@ static class ArenaChecks
             ["error-arena-menu"] = PlayError("{\"v\":2,\"ev\":\"error\",\"ok\":false,\"code\":53,\"error\":\"arena_menu\",\"msg\":\"The Arena menu files are missing\",\"action\":\"repair-files\"}"),
             ["error-opensmash-data"] = PlayError("{\"v\":2,\"ev\":\"error\",\"ok\":false,\"code\":15,\"error\":\"opensmash_data_damaged\",\"msg\":\"OpenSmash's data.arc is not the one of its game update (13.0.5)\",\"action\":\"opensmash_files\"}"),
             ["error-disk-space"] = ArenaCard.Apply(installing, Line("{\"v\":1,\"ev\":\"error\",\"ok\":false,\"code\":13,\"error\":\"disk_space\",\"msg\":\"Not enough free space on D:\",\"need_gb\":9,\"free_gb\":3.2,\"drive\":\"D:\\\\\"}")),
+            ["error-update"] = ArenaCard.Failed(ArenaCard.Begin(Installed(Release(true)), "update"), ArenaCodes.DownloadFailed, "SSBU Arena could not be downloaded: no connection. Try again later."),
             ["error-sign-in"] = signIn,
             ["blocked-by-windows"] = Blocked(),
         };
@@ -75,8 +91,15 @@ static class ArenaChecks
         UiLocale.Select("en"); window.Width = 1440; window.Height = 810; now("ready");
         surface.ArenaRowsRead(Read(newer));
         Check(Keys().SequenceEqual(["arena_about", "arena:record_ranked", "arena:record_rooms", "arena:record_local", "arena:window", "arena:window_size", "arena:aspect", "arena:fps",
-            "arena:volume", "arena:stage_bg", "arena:shader_load", "arena:complete_save", "arena:keyboard", "arena:deadzone", "arena:outer_zone", "arena:trigger_threshold", "arena:rumble", "arena:gc_switch", "arena:later", "arena:repair_files", "arena:delete_shaders", "arena_remove"]),
+            "arena:volume", "arena:stage_bg", "arena:shader_load", "arena:complete_save", "arena:keyboard", "arena:deadzone", "arena:outer_zone", "arena:trigger_threshold", "arena:rumble", "arena:gc_switch", "arena:later", "arena:repair_files", "arena:delete_shaders", "arena_logs", "arena_remove"]),
             "SSBU Arena's settings are rows here: " + string.Join(" ", Keys()));
+        // Files is the last section and has one heading, also when SSBU Arena sends a section this launcher does not know
+        string[] Heads(string[] keys) => ((string[])typeof(ClassicSurface).GetMethod("ArenaHeadings", Any)!.Invoke(surface, [keys])!).Where(h => h != "").ToArray();
+        Check(Heads(Keys()).SequenceEqual(["Save replays", "Window", "Game", "Controllers", "Files"]), "each heading once, Files the last: " + string.Join(", ", Heads(Keys())));
+        surface.ArenaRowsRead(Read(newer.Replace("\"groups\":[", "\"groups\":[{\"id\":\"net\",\"title\":\"Online\",\"items\":[{\"id\":\"later_net\",\"label\":\"Something online\",\"type\":\"bool\",\"value\":true}]},")));
+        Check(Heads(Keys()).SequenceEqual(["Save replays", "Window", "Game", "Controllers", "Online", "Files"]) && Keys()[^5..].SequenceEqual(["arena:later_net", "arena:repair_files", "arena:delete_shaders", "arena_logs", "arena_remove"]),
+            "a new section comes before Files: " + string.Join(", ", Heads(Keys())) + " / " + string.Join(" ", Keys()[^5..]));
+        surface.ArenaRowsRead(Read(newer));
         var sent = new List<string>(); void Sent(string id, object value) => sent.Add(id + "=" + value); surface.ArenaRowChanged += Sent;
         surface.ArenaRowsRead(Read(Regex.Replace(newer, "\\{\"id\":\"later\".*?\\},", "")));   // (the pictures: only what SSBU Arena has today)
         int tab = Array.FindIndex(tabs(), t => t.Name == "SSBU Arena");
@@ -123,7 +146,7 @@ static class ArenaChecks
         Check(Keys().Contains("arena:invert_ly") && !Keys().Contains("arena:invert_lx"), "a rare setting is listed where it was changed before");
         surface.OpenArenaSettings(); Check(surface.CurrentView == "settings" && !surface.HasPrompt, "an error's Settings button opens this page");
         surface.ArenaRowChanged -= Sent; surface.ArenaRowsRead(null);
-        Check(Keys().SequenceEqual(["arena_about", "arena_remove"]), "no list read: its version and Remove");
+        Check(Keys().SequenceEqual(["arena_about", "arena_logs", "arena_remove"]), "no list read: its version and Remove");
     }
 
     public static void Run(string root, string? screenshotDir)
@@ -165,8 +188,13 @@ static class ArenaChecks
         Buttons("checking"); Buttons("playing");
         Buttons("not-installed", "arena:install"); Buttons("not-installed-full-disk", "arena:install", "arena:folder"); Buttons("incomplete", "arena:install");
         Buttons("installing", "arena:cancel"); Buttons("starting", "arena:cancel"); Buttons("starting-ticket", "arena:cancel");
-        Buttons("update-available", "arena:update", "arena:play"); Buttons("update-required", "arena:update");
+        Buttons("update-available", "arena:update", "arena:play"); Buttons("update-required", "arena:update", "arena:offline");
+        Buttons("error-update", "arena:retry", "arena:offline", "arena:logs", "arena:details");
         Buttons("ready", "arena:play", "arena:offline");
+        Buttons("shaders-needed", "arena:shaders"); Buttons("shaders-stopped", "arena:shaders"); Buttons("shaders-running", "arena:cancel"); Buttons("shaders-running-end", "arena:cancel");
+        Buttons("shaders-ready", "arena:play", "arena:offline"); Buttons("shaders-failed", "arena:play", "arena:offline", "arena:shaders");
+        Buttons("shaders-needed-update", "arena:update", "arena:shaders");
+        Check(states["shaders-running"].Progress is { Percent: 41.0, EtaSeconds: 520 }, "the shaders' percent does not go back and their time does not rise: " + states["shaders-running"]);
         Buttons("error-sign-in", "arena:signin", "arena:offline", "arena:logs", "arena:details");
         Buttons("error-disk-space", "arena:retry", "arena:details");
         // the two choices that stay in the launcher
@@ -219,6 +247,49 @@ static class ArenaChecks
         Now("installing"); Now("ready");
         Check(surface.Arena.Note == "SSBU Arena is installed.", "the end of an install is said on the card");
 
+        // the shaders follow by themselves, once; stopped by hand they wait for the button
+        var lookedFor = typeof(MainWindow).GetField("_arenaFollows", Any)!; var stay = typeof(MainWindow).GetField("_arenaShadersStay", Any)!;
+        int runs = 0; void Runs(object? _, ArenaState s) { if (s.Kind == ArenaStateKind.Error) runs++; }   // (no SSBU Arena here: the action begins and ends with an error)
+        arena.StateChanged += Runs;
+        void Follow(string name, int more, string what)
+        {
+            runs = 0; typeof(ArenaHandoff).GetField("state", Any)!.SetValue(arena, states[name]); Now(name); window.ArenaShadersFollow();
+            for (var until = DateTime.UtcNow.AddSeconds(more > 0 ? 20 : .3); runs < Math.Max(1, more) && DateTime.UtcNow < until; Thread.Sleep(10)) Dispatcher.UIThread.RunJobs();
+            for (var until = DateTime.UtcNow.AddSeconds(5); arena.Busy && DateTime.UtcNow < until; Thread.Sleep(10)) Dispatcher.UIThread.RunJobs();
+            Dispatcher.UIThread.RunJobs();
+            Check(runs == more, $"shaders: {what} ({runs})");
+        }
+        Follow("shaders-needed", 0, "nothing before the opening's own update had its turn"); lookedFor.SetValue(window, true);
+        Follow("shaders-ready", 0, "ready: nothing begins"); Follow("shaders-failed", 0, "failed twice: nothing begins, it can be played");
+        surface.GameRunning = true; Follow("shaders-needed", 0, "nothing while OpenSmash's game runs"); surface.GameRunning = false;
+        Follow("shaders-needed", 1, "needed: they are prepared by themselves"); Follow("shaders-needed", 0, "after an end without a word they wait for the button");
+        stay.SetValue(window, false); lookedFor.SetValue(window, false); arena.StateChanged -= Runs; if (surface.HasPrompt) surface.Activate("modal:yes");
+
+        // the forced update of the opening: begun once by itself; one that cannot be downloaded leaves the game to play offline
+        void Is(ArenaState s) => typeof(ArenaHandoff).GetField("state", Any)!.SetValue(arena, s);
+        void Opening() => typeof(MainWindow).GetField("_arenaOpened", Any)!.SetValue(window, false);
+        bool Ends(Task t) { for (var until = DateTime.UtcNow.AddSeconds(20); !t.IsCompleted && DateTime.UtcNow < until; Thread.Sleep(10)) Dispatcher.UIThread.RunJobs(); Dispatcher.UIThread.RunJobs(); return t.IsCompletedSuccessfully; }
+        string?[] set = ["OPENSMASH_UPDATE", "OPENSMASH_FORCED_UPDATE", "OPENSMASH_ARENA_RELEASE_DIR"], were = set.Select(n => Environment.GetEnvironmentVariable(n!)).ToArray();
+        try
+        {
+            Environment.SetEnvironmentVariable(set[0]!, null); Environment.SetEnvironmentVariable(set[1]!, null);
+            Environment.SetEnvironmentVariable(set[2]!, Path.Combine(root, "no_release"));   // (never GitHub)
+            foreach (var name in new[] { "ready", "not-installed", "incomplete" })
+            {
+                Opening(); Is(states[name]);
+                Check(Ends(window.ArenaForcedUpdate()) && arena.State == states[name], $"opening, {name}: nothing of SSBU Arena begins by itself");
+            }
+            Is(states["update-required"]); window.ArenaForcedUpdate().GetAwaiter().GetResult();
+            Check(arena.State == states["update-required"], "opening: only once for each");
+            Opening(); Environment.SetEnvironmentVariable(set[0]!, "off"); window.ArenaForcedUpdate().GetAwaiter().GetResult(); Environment.SetEnvironmentVariable(set[0]!, null);
+            Check(arena.State == states["update-required"], "opening: updates switched off, none of SSBU Arena's either");
+            Opening(); surface.OperationRunning = true; var waits = window.ArenaForcedUpdate(); Ends(Task.Delay(300));
+            Check(!waits.IsCompleted && arena.State == states["update-required"], "opening: SSBU Arena's update waits for OpenSmash's");
+            surface.OperationRunning = false;
+            Check(Ends(waits) && arena.State is { Kind: ArenaStateKind.Error, ErrorName: "download_failed", Operation: "update", PlaysOffline: true }, $"opening: it begins by itself, and without a connection the installed game stays ({arena.State})");
+        }
+        finally { for (int i = 0; i < set.Length; i++) Environment.SetEnvironmentVariable(set[i]!, were[i]); surface.OperationRunning = false; Is(states["ready"]); }
+
         // Settings > SSBU Arena: there only while it is installed or being set up
         var tabs = () => ((Array)typeof(ClassicSurface).GetField("_settingsTabs", Any)!.GetValue(surface)!).Cast<object>()
             .Select(t => (Name: (string)t.GetType().GetField("Name", Any)!.GetValue(t)!, Keys: (string[])t.GetType().GetField("SettingKeys", Any)!.GetValue(t)!)).ToArray();
@@ -231,8 +302,8 @@ static class ArenaChecks
         surface.Navigate("settings");
         Tab("not-installed");
         Tab("installing", "arena_progress", "arena_cancel");
-        Tab("update-available", "arena_about", "arena_update", "arena_remove");
-        Tab("ready", "arena_about", "arena_remove");
+        Tab("update-available", "arena_about", "arena_update", "arena_logs", "arena_remove");
+        Tab("ready", "arena_about", "arena_logs", "arena_remove");
         Check(tabs()[Array.FindIndex(tabs(), t => t.Name == "SSBU Arena") - 1].Name == "Controls", "Settings > SSBU Arena comes after Controls");
         foreach (var (language, w, h) in new[] { ("en", 1440, 810), ("en", 800, 1000), ("de", 960, 540) })
             foreach (var state in new[] { "update-available", "installing" })
@@ -244,7 +315,7 @@ static class ArenaChecks
                 foreach (var id in hits.Select(x => x.Id).Where(id => id.StartsWith("set:") && id.Split(':').Length == 2).ToArray()) surface.Activate(id);
                 if (state == "installing") { Check(asked.Count == 0 && surface.HasPrompt, "Settings > SSBU Arena: Stop the setup asks first"); surface.Activate("modal:yes"); }
                 surface.ActionRequested -= asked.Add;
-                Check(asked.SequenceEqual(state == "installing" ? ["arena:cancel"] : ["arena:update", "arena:remove"]), $"Settings > SSBU Arena, {language} {w}x{h} {state}: {string.Join(" ", asked)}");
+                Check(asked.SequenceEqual(state == "installing" ? ["arena:cancel"] : ["arena:update", "arena:logfolder", "arena:remove"]), $"Settings > SSBU Arena, {language} {w}x{h} {state}: {string.Join(" ", asked)}");
                 if (surface.HasPrompt) surface.Activate("modal:no");
             }
         Rows(window, surface, Now, Frame, hits, tabs);
@@ -267,8 +338,11 @@ static class ArenaChecks
         surface.Alert("SSBU Arena", "First"); surface.Alert("SSBU Arena", "Second"); surface.Activate("modal:yes");
         Check(kept == true && Asked().EndsWith("First"), "a message does not take the place of a question: it comes after the answer");
         surface.Activate("modal:yes"); Check(Asked().EndsWith("Second"), "and the next one after it"); surface.Activate("modal:yes"); Check(!surface.HasPrompt, "then nothing is left");
-        var shared = surface.ArenaSharedValues();
-        Check(shared.Keys.Order().SequenceEqual(["net_ping", "region", "reports"]), "only region, ping and crash reports are sent to SSBU Arena: " + string.Join(" ", shared.Keys));
+        string answer = Project.ConfigFile(root, "online_rooms_relay.txt"); string? given = File.Exists(answer) ? File.ReadAllText(answer) : null;   // (an earlier check of this folder may have answered)
+        File.Delete(answer); var shared = surface.ArenaSharedValues();
+        Check(shared.Keys.Order().SequenceEqual(["net_ping", "region", "reports"]), "only region, ping and crash reports are sent to SSBU Arena before the message about rooms is answered: " + string.Join(" ", shared.Keys));
+        File.WriteAllText(answer, "off"); Check(surface.ArenaSharedValues().ContainsKey("rooms_relay"), "answered: the choice about rooms is sent to SSBU Arena too");
+        if (given == null) File.Delete(answer); else File.WriteAllText(answer, given);
         string? changed = null; surface.ArenaSharedChanged += key => changed = key;
         string ping = surface.GetSetting("net_ping"); surface.ChangeSetting("net_ping", ping == "0" ? "1" : "0");
         Check(changed == "net_ping", "a changed ping is sent to SSBU Arena"); surface.ChangeSetting("net_ping", ping);
@@ -276,6 +350,6 @@ static class ArenaChecks
         foreach (var (key, value) in new[] { ("volume", "55"), ("window", "borderless"), ("window_size", "1920x1080"), ("aspect", "auto"), ("overlay", "0"), ("keyboard_player", "2"), ("complete_save", "off"), ("hide_cursor", "0") })
         { string own = surface.GetSetting(key); surface.ChangeSetting(key, value); surface.ChangeSetting(key, own); Check(changed == null, "SSBU Arena's own " + key + " is left alone when OpenSmash's changes"); }
         window.Close();
-        surface.ArenaSupported = OperatingSystem.IsWindows();
+        surface.ArenaSupported = ArenaEdition.Here;
     }
 }

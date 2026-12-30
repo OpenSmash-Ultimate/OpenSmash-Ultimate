@@ -192,6 +192,7 @@ class FolderTests(ConfigTestCase):
         self.assertEqual(got, {'display': self.config('display.ini'), 'controllers': self.config('controllers.ini'),
                                'launcher': self.config('launcher.ini'), 'online_server': 'online_server.txt',
                                'online_name': self.config('online_name.txt'), 'online_direct': self.config('online_direct.txt'),
+                               'online_rooms_relay': self.config('online_rooms_relay.txt'),
                                'online_protocol': self.config('online_protocol.txt'), 'online_rollback': self.config('online_rollback.txt'),
                                'online_delay': self.config('online_delay.txt')})
         self.assertEqual(sorted(tree(self.top)), ['config/version.ini'])

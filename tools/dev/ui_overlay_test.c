@@ -11,6 +11,7 @@ int game_fight_on(void) { return 0; }
 int net_peer_quality(NetPeerQ *out, int max) { (void)out; (void)max; return 0; }
 static int ping_on = 1, ping_fight;   /* (the ping overlay: display.ini net_ping, an online rollback fight of 2 players) */
 int display_net_ping(void) { return ping_on; }
+int rb_net_match_on(void) { return ping_fight; }
 int rb_net_ping_view(NetPingView *v) {
     memset(v, 0, sizeof *v);
     if (!ping_fight) return 0;

@@ -74,7 +74,7 @@ def load_build_mac(argv, toolchain):
 def write(path, text=''):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, newline='\n')
+    path.write_bytes(text.encode())
     return path
 
 

@@ -54,6 +54,36 @@ namespace OpenSmash.Launcher
             _arenaLookedAt = DateTime.UtcNow;
             try { await _arena.RefreshAsync(); }
             catch (Exception e) { Updater.Log(_repo, "SSBU Arena: look failed: " + e.Message); }
+            ArenaShadersFollow();
+        }
+
+        bool _arenaShadersStay;   // (stopped by hand, or ended without a word: not again by itself)
+
+        /// <summary>shaders that have to be prepared are prepared by themselves (MainWindow.Arena.cs of the Avalonia launcher does the same):
+        /// PLAY is offered when they are ready</summary>
+        void ArenaShadersFollow()
+        {
+            if (_arenaShadersStay || IsDisposed || _arena is not { Busy: false } arena || !arena.State.NeedsShaders || arena.State.GameRunning || arena.State.SetupRunning) return;
+            if (arena.State.Kind is not (ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable) || !ArenaCanPlay(out _) || ArenaPlayBusy) return;
+            Updater.Log(_repo, "SSBU Arena: its shaders are prepared before PLAY");
+            _ = ArenaPrepareShaders();
+        }
+
+        async Task ArenaPrepareShaders()
+        {
+            if (_arena == null) return;
+            _arenaShadersStay = true; _arenaNote = "";
+            ArenaState? end = null;
+            await ArenaRun(async () => end = await _arena.RunActionAsync(ArenaCard.PrepareShaders));
+            if (end is { Kind: not ArenaStateKind.Error, Cancelled: false }) _arenaShadersStay = false;
+        }
+
+        /// <summary>an install, an update or a repair has ended: its shaders follow</summary>
+        async Task ArenaThenShaders(Func<Task<ArenaState>> run)
+        {
+            await ArenaRun(run);
+            if (_arena is not { State.Cancelled: false, State.Kind: not ArenaStateKind.Error }) return;
+            _arenaShadersStay = false; ArenaShadersFollow();
         }
 
         void ArenaShow(ArenaState s)
@@ -141,6 +171,11 @@ namespace OpenSmash.Launcher
             _ = ArenaRun(async () =>
             {
                 await ArenaFixedBeforePlay();
+                if (_arena.State.Shaders != null)
+                {   // (a new graphics driver, a deleted cache: seen before every start, without starting the game)
+                    await _arena.RefreshAsync(checkRelease: false);
+                    if (_arena.State.NeedsShaders) { await ArenaPrepareShaders(); return _arena.State; }
+                }
                 return await _arena.PlayAsync(ArenaAccountNow(), o);
             });
         }
@@ -171,7 +206,7 @@ namespace OpenSmash.Launcher
         {
             if (_arena == null) return;
             _arenaNote = "";
-            _ = ArenaRun(() => _arena.InstallAsync());
+            _ = ArenaThenShaders(() => _arena.InstallAsync());
         }
 
         void ArenaUpdate()
@@ -179,7 +214,7 @@ namespace OpenSmash.Launcher
             if (_arena == null) return;
             if (_arenaState.GameRunning || ArenaPlayBusy) { _arenaNote = "Close SSBU Arena's game first."; Invalidate(); return; }
             _arenaNote = "";
-            _ = ArenaRun(() => _arena.UpdateAsync());
+            _ = ArenaThenShaders(() => _arena.UpdateAsync());
         }
 
         /// <summary>an action of SSBU Arena (repair, codecs...): when it was asked by a PLAY's error, PLAY again after it</summary>
@@ -189,6 +224,7 @@ namespace OpenSmash.Launcher
             _arenaNote = "";
             var end = await _arena.RunActionAsync(action);
             Invalidate();
+            if (end is { Cancelled: false, NeedsShaders: true }) { _arenaShadersStay = false; ArenaShadersFollow(); return; }
             if (thenPlay && end.Kind is ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable && !end.UpdateRequired) ArenaPlay(_arenaLastOffline);
         }
 
@@ -207,10 +243,10 @@ namespace OpenSmash.Launcher
 
         void ArenaChooseFolder()
         {
-            using var d = new FolderBrowserDialog { Description = UiLocale.Text("Where SSBU Arena is installed (about 4 GB)"), UseDescriptionForTitle = true, ShowNewFolderButton = true };
+            using var d = new FolderBrowserDialog { Description = UiLocale.Text("Where SSBU Arena is installed (about 5 GB)"), UseDescriptionForTitle = true, ShowNewFolderButton = true };
             if (d.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(d.SelectedPath) || _arena == null) return;
             string dir = d.SelectedPath;
-            _ = ArenaRun(() => _arena.InstallAsync(dir));
+            _ = ArenaThenShaders(() => _arena.InstallAsync(dir));
         }
 
         void ArenaDetails()
@@ -269,6 +305,7 @@ namespace OpenSmash.Launcher
                 case "arena:settings": ArenaOpenSettingsTab(); break;
                 case "arena:verify": _ = VerifyGameFilesAsync(); break;
                 case "arena:setup": ArenaStartInstall(); break;
+                case "arena:shaders": _ = ArenaPrepareShaders(); break;
                 case "arena:fix":
                     _ = ArenaFix(ArenaText.FixAction(s), thenPlay: s.Operation == "play");
                     break;
@@ -306,7 +343,7 @@ namespace OpenSmash.Launcher
                 case ArenaStateKind.NotSupported:
                     return ("RANKED 1V1", "SSBU Arena runs on Windows only.", "");
                 case ArenaStateKind.NotInstalled:
-                    return ("RANKED 1V1", "Official 1v1 ranked. It runs on SSBU Arena, built from your OpenSmash files: about 4 GB, 20-40 minutes in the background.",
+                    return ("RANKED 1V1", "Official 1v1 ranked. It runs on SSBU Arena, built from your OpenSmash files: about 5 GB, 10-40 minutes in the background.",
                         "Same account as OpenSmash. You can keep playing while it installs.");
                 case ArenaStateKind.Incomplete:
                     return ("INSTALL NOT FINISHED", s.Cancelled ? "The install was cancelled. It goes on where it stopped." : "The install of SSBU Arena did not finish. It goes on where it stopped.", "");
@@ -316,6 +353,7 @@ namespace OpenSmash.Launcher
                     {
                         "update" => "UPDATING SSBU ARENA",
                         "uninstall" => "REMOVING SSBU ARENA",
+                        "action:" + ArenaCard.PrepareShaders => "PREPARING SHADERS",
                         { } op when op.StartsWith("action:") => "SSBU ARENA IS WORKING",
                         _ => "INSTALLING SSBU ARENA",
                     };
@@ -328,7 +366,8 @@ namespace OpenSmash.Launcher
                 case ArenaStateKind.Ready:
                 {
                     string more = "";
-                    if (OpenSmashGameRunning) more = "Close OpenSmash's game to play SSBU Arena.";
+                    if (ArenaText.Shaders(s) is { Length: > 0 } shaders) more = shaders;
+                    else if (OpenSmashGameRunning) more = "Close OpenSmash's game to play SSBU Arena.";
                     else if (ArenaText.LastPlay(s) is { Length: > 0 } last) more = last;
                     else if (s.Protocol < 2) more = "This version opens SSBU Arena's own window first.";
                     else if (AccountMode && _account?.SignedIn != true) more = "Sign in to play online. Offline works without an account.";

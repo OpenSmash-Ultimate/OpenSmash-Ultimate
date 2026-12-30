@@ -85,11 +85,20 @@ namespace OpenSmash.Core
             get { try { string f = Path.Combine(Folder, "told.txt"); return File.Exists(f) && File.ReadAllText(f).Trim() == Version.ToString(); } catch (IOException) { return false; } }
         }
         public static void SetTold() { Directory.CreateDirectory(Folder); File.WriteAllText(Path.Combine(Folder, "told.txt"), Version + "\n"); }
-        /// <summary>what the player is told, once, at a pre-release's first start; null: nothing to tell</summary>
-        public static string Notice(string turnOff = null) => !Active || Told ? null :
-            "This is a test version. To help fix problems, it sends data to the developers by itself: how long installs take, how fast each session and fight ran, and the game's and the installer's logs. If the game crashed, also the place in the program that Windows noted in its event log, for crashes of the last 7 days too; if the graphics card stopped, whether and when Windows noted there that its driver had stopped responding. If the graphics card is lost during the game, also whether Smooth Motion, the Steam overlay, RivaTuner, OBS or the Discord overlay was running in the game: yes or no for each. " +
-            "Player names, e-mail and internet addresses, room codes and folder names are taken out first.\n\n" +
-            (turnOff ?? "To turn it off: Settings > Send performance summaries, Send crash reports, Send setup error reports.") + "\n\nYour tester code: " + TesterCode();
+        /// <summary>what the player is told, once, at a pre-release's first start; null: nothing to tell. say: a sentence in the
+        /// launcher's language; windows: null, this system (only Windows has the event log and those programs' names)</summary>
+        public static string Notice(string turnOff = null, Func<string, string> say = null, bool? windows = null)
+        {
+            if (!Active || Told) return null;
+            say ??= s => s;
+            return say("This is a test version. To help fix problems, it sends data to the developers by itself: how long installs take, how fast each session and fight ran, and the game's and the installer's logs.") + " " +
+                (windows ?? OperatingSystem.IsWindows()
+                    ? say("If the game crashed, also the place in the program that Windows noted in its event log, for crashes of the last 7 days too; if the graphics card stopped, whether and when Windows noted there that its driver had stopped responding. If the graphics card is lost during the game, also whether Smooth Motion, the Steam overlay, RivaTuner, OBS or the Discord overlay was running in the game: yes or no for each.")
+                    : say("If the game crashed, also its crash report, with the place in the program where it stopped.")) + " " +
+                say("Player names, e-mail and internet addresses, room codes and folder names are taken out first.") + "\n\n" +
+                say(turnOff ?? "To turn it off: Settings > Send performance stats, Send crash reports, Send setup error reports.") + "\n\n" +
+                string.Format(say("Your tester code: {0}"), TesterCode());
+        }
         /// <summary>the three settings off, as their rows write them (a launcher without those rows)</summary>
         public static void TurnOff(string root)
         {

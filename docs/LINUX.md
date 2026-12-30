@@ -449,8 +449,9 @@ players see and keeps it in `online_name.txt`.
 
 - To play offline, use `bash run-offline.sh`, or write `off` in `online_server.txt`. If the lobby
   doesn't answer, the game plays offline by itself after a few seconds.
-- The word `off` in `online_direct.txt` keeps all of a room's traffic going through the lobby,
-  as on Windows: no direct connections, so the other players don't learn your internet address.
+- **Always use the relay** in the settings (the word `on` in `config/online_rooms_relay.txt`, or no such file: the launcher asks before the first online game) keeps all
+  of a room's or an arena's traffic going through the lobby, as on Windows: no direct connections, so
+  the other players don't learn your internet address. Quickplay and Ranked always go through it.
 
 ## In a VMware virtual machine
 
