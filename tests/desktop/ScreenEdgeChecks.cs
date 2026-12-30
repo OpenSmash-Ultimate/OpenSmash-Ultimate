@@ -3,6 +3,7 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Headless;
 using Avalonia.Threading;
 using OpenSmash;
 using OpenSmash.Core;
@@ -73,6 +74,7 @@ static class ScreenEdgeChecks
             Check(error == null && window.Width >= 640 && window.Width <= area.Width && window.Height <= area.Height, $"screens: a remembered width of \"{width}\" opens a usable window: {error ?? window.Width + " x " + window.Height}");
             window.Close();
         }
+        Small(temporary);
         // the game's own window, from a file written by hand
         string game = Install(Path.Combine(temporary, "screen-edges"), ""), display = new Project(game, Project.CurrentPlatform).ConfigFile("display.ini");
         (string Window, string Pacing, string Size, int Sizes) Shown(params string[] lines)
@@ -91,6 +93,24 @@ static class ScreenEdgeChecks
         Game("a size without sense is the smallest the game makes", Shown("width = wide\nheight = -3\n"), ("windowed", "clock", "320x180", 6));
         Game("sizes of the in-game menu at 21:9 do not gather in the list", Shown("width = 1720\nheight = 720\n", "width = 2150\nheight = 900\n", "width = 2580\nheight = 1080\n"), ("windowed", "clock", "2580x1080", 6));
         if (failures > 0) throw new Exception($"{failures} of the checks of unusual screens failed");
+    }
+
+    // A window far smaller than the smallest the launcher asks for (a desktop, or a tool for windows, that makes it so): Play is drawn all the same.
+    static void Small(string temporary)
+    {
+        var window = new MainWindow([], Install(Path.Combine(temporary, "screen-edges"), ""), enableBackgroundActions: false) { MinWidth = 1, MinHeight = 1 }; window.Show();
+        var s = window.Surface; s.FrozenTime = 50; var wrong = new List<string>(); int drawn = 0;
+        foreach (string menu in new[] { "", "vanilla", "mods" })
+            foreach (var (w, h) in new[] { (640, 360), (400, 225), (240, 135), (136, 39), (120, 68), (64, 36), (640, 20), (30, 360), (8, 8), (1, 1) })
+                try
+                {
+                    window.MinWidth = window.MinHeight = 1; window.Width = w; window.Height = h; s.Navigate("play"); if (menu != "") s.OpenPlayMenu(menu);
+                    for (int i = 0; i < 2; i++) { s.FrozenTime += 5; s.InvalidateVisual(); Dispatcher.UIThread.RunJobs(); using (window.CaptureRenderedFrame()) { } }
+                    drawn++;
+                }
+                catch (Exception e) { wrong.Add($"{(menu == "" ? "Play" : menu)} at {w} x {h}: {e.Message}"); }
+        Check(wrong.Count == 0 && drawn == 30, $"screens: Play in a very small window is drawn ({drawn} of 30): {string.Join("; ", wrong.Take(3))}");
+        window.Close();
     }
 
     static Process Start(string program, string display, IEnumerable<string> args, params (string, string)[] environment)

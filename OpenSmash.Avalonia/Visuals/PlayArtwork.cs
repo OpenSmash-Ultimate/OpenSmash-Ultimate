@@ -1170,7 +1170,7 @@ public sealed partial class ClassicSurface
                 for (int i = 0; i <= 4; i++)
                 {
                     float y = top + (low - top) * i / 4;
-                    from = Math.Max(from, Across(inner, Math.Clamp(on.At(w / 2 + a, y).Y, y0, y1)).L - l - a); to = Math.Min(to, Across(inner, Math.Clamp(on.At(w / 2 + b, y).Y, y0, y1)).R - l - b);
+                    from = Math.Max(from, Across(inner, Within(on.At(w / 2 + a, y).Y, y0, y1)).L - l - a); to = Math.Min(to, Across(inner, Within(on.At(w / 2 + b, y).Y, y0, y1)).R - l - b);
                 }
             }
             if (!job) Room(mx, mx + broad, my, my + deep);
