@@ -37,16 +37,18 @@ public sealed partial class ClassicSurface
         // (the line under the two is about the one that is chosen)
         bool join = !RoomLooking && _playOpen == id && _sel == 1; string same = panel.Id == "mods" ? "Everyone in the room needs the same mods." : "";
         string trust = UiLocaleText("Send it only to people you trust: it holds your internet address.");
-        return new(id, "Private room", "", join ? "Your friend gets the code when they host." : "The game copies your room code when it starts.", RoomLooking ? [doing, stop] :
+        bool friends = !RoomLooking && _playOpen == id && _sel == 2;
+        return new(id, "Private room", "", friends ? "Invite or join a friend through your account." : join ? "Your friend gets the code when they host." : "The game copies your room code when it starts.", RoomLooking ? [doing, stop] :
         [
             new("play:room:host", "Host", "In the game: Local Wireless > Create a Room.", true, on),
             new("play:room:join", "Join", "Type or paste your friend's room code.", true, on),
-        ], join ? same : same != "" ? trust + "\n" + UiLocaleText(same) : trust);
+            new("play:room:friends", "Friends", "Invite a friend or join their room.", true, on),
+        ], friends ? "" : join ? same : same != "" ? trust + "\n" + UiLocaleText(same) : trust);
     }
 
     // Two buttons of the size of Vanilla's, one over the other, beside the logo in a head of the room's mark. The code's page is laid out alike, with its own mark whole.
     static MenuLook RoomLook => new(_ =>
-        [[(168, 106), (708, 144), (702, 316), (138, 292)], [(136, 314), (700, 338), (680, 498), (112, 496)]],
+        [[(168, 94), (708, 121), (702, 235), (148, 213)], [(146, 229), (700, 251), (686, 369), (129, 350)], [(127, 366), (684, 385), (670, 502), (110, 490)]],
         (13.5f, 17), (1022, 272), (35, 17), (1702, 240), 0, new(800, 40, 444, 464), .5f, new(66, 520, 770, 76), Big: .7f, Behind: "room");
     static MenuLook CodeLook => new(_ =>
         [[(158, 130), (836, 160), (826, 316), (134, 306)], [(132, 328), (470, 333), (452, 458), (114, 460)], [(496, 333), (824, 338), (814, 454), (478, 458)]],
@@ -161,6 +163,7 @@ public sealed partial class ClassicSurface
     {
         switch (id)
         {
+            case "play:room:friends": if (!Busy && _roomAsking == null) ActionRequested?.Invoke("room:friends"); return true;
             case "play:room:host": if (!Busy && _roomAsking == null) ActionRequested?.Invoke("room:host"); return true;
             case "play:room:join": if (_roomAsking == null) OpenRoomCode(); return true;
             case "play:room:stop": if (Now - _roomAskedAt > .6) RoomStop(); return true;   // (not by the second half of a double click on what was there)

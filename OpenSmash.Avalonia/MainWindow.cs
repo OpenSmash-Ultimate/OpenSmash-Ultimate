@@ -225,6 +225,7 @@ public sealed partial class MainWindow : Window
                     if(_bootstrapCancel is{IsCancellationRequested:false})Surface.Confirm("Cancel the download?","The project will be left untouched. You can download again later.",CancelDownload,"Stop","Keep going");break;
                 case "play":await Play();break;
                 case "play:stop":StopStart();break;   // (MainWindow.Play.cs)
+                case "room:friends":await OpenFriends();break;
                 case "room:host":case "room:join":await StartRoom(host:id=="room:host");break;   // (the private room's menu: MainWindow.HostJoin.cs)
                 case "room:playing":PresenceStop();break;   // (the Yuzu room's game shows its own, as Play's does)
                 case "room:over":PresenceStart();break;

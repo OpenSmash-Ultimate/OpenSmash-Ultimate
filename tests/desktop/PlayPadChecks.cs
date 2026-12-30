@@ -92,6 +92,7 @@ static class PlayPadChecks
         Go("RAA", "play:mods", "the preset played last"); Say(asked.Contains("play"), "the game is asked for");
 
         // ---- a private room ----
+        Go("DRADADDA", "play:room:friends", "opening the friends list"); Say(asked.Contains("room:friends"), "friends requested");
         Go("DRADAA", "play:room:host", "hosting a room"); Say(asked.Contains("room:host"), "the room is asked for");
         Go("DRADADA", "key:0", "joining starts on the keyboard for the code"); Say(Hint("B") == "Cancel", "with nothing typed back leaves it");
         Go("AB", "key:0", "back takes a letter away", home: false); Go("B", "play:room:code", "and leaves the empty keyboard", home: false); Go("B", "play:room:join", "then the page", home: false); Go("BB", "play:open:vanilla", "and so on to the panels", home: false);

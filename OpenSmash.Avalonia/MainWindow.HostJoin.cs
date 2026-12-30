@@ -65,17 +65,21 @@ public sealed partial class MainWindow
         return _account is { SignedIn: true };
     }
 
-    async Task StartRoom(bool host)
+    async Task StartRoom(bool host, FriendRoom? friends = null)
     {
         var p = RequireProject();
         if (Surface.GameRunning || Surface.IsInstalling || Surface.ModsRunning || Surface.OperationRunning || Surface.HasPrompt || ArenaInTheWay()) return;
         if (GameMissing(p)) return;   // (MainWindow.Play.cs)
-        string way = Surface.RoomPanel, code = host ? "" : Surface.RoomCode;   // ("vanilla", "mods" or "hdr"; a host's code: only of a room in the official lobby)
+        string way = Surface.RoomPanel, code = friends?.Code ?? (host ? "" : Surface.RoomCode);   // ("vanilla", "mods" or "hdr"; a host's code: only of a room in the official lobby)
         void Keep(string key, string value) { try { Directory.CreateDirectory(Path.GetDirectoryName(p.ConfigFile("launcher.ini"))!); IniFile.Set(p.ConfigFile("launcher.ini"), "opensmash", key, value); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
         var asked = Surface.RoomAsk(host ? "Checking your router" : "Looking for the host");
         try
         {
-            if (host)
+            if (friends != null)
+            {
+                if (!OpenSmash.Core.PrivatePlay.IsLobbyRoom(code) || !await SignedInForLobby()) return;
+            }
+            else if (host)
             {
                 var router = RouterWarningOff(p) ? OpenSmash.Core.PrivatePlay.RouterAnswer.Opens : await Task.Run(OpenSmash.Core.PrivatePlay.AskRouter);
                 if (!Surface.RoomAsked(asked)) return;   // (the menu was left meanwhile)
@@ -129,8 +133,10 @@ public sealed partial class MainWindow
             if (host) try { File.Delete(p.PathIn("netplay_address.txt")); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             if (host && code != "") try { if (Clipboard is { } clipboard) await clipboard.SetTextAsync(code); } catch (Exception) { }   // (the game copies it too, and says so)
             else if (host && !OperatingSystem.IsWindows()) _ = CopyRoomCode(p.PathIn("netplay_address.txt"), hosted.Token);
+            if (friends is { Host: true } && _account is { SignedIn: true } owner)
+                _publishFriendRoom = () => PublishRoom(owner, friends, hosted.Token);
             await Play();
         }
-        finally { hosted.Cancel(); Surface.PrivatePlay = null; Surface.HdrLaunch = false; Surface.InvalidateVisual(); }
+        finally { _publishFriendRoom = null; hosted.Cancel(); Surface.PrivatePlay = null; Surface.HdrLaunch = false; Surface.InvalidateVisual(); }
     }
 }

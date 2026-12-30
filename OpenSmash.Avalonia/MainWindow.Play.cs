@@ -79,7 +79,7 @@ public sealed partial class MainWindow
             try
             {
                 exit = await GameLaunch.Monitor(Commands.Play(p, true) with { Environment = WithShaderWord(WithHdr(WithPrivatePlay(ticket))) }, log,
-                    () => { opened = true; Surface.GameOpened(); _ = KeepTicket(); _ = HideForGame(); },
+                    () => { opened = true; Surface.GameOpened(); _ = KeepTicket(); if (_publishFriendRoom is { } publish) _ = publish(); _ = HideForGame(); },
                     nativeLog: p.Platform == DesktopPlatform.MacOS ? p.PathIn("build", "play.log") : null, Surface.StartCanStop ? stop.Token : default, LooksForUnseen(p), id => pid = id);
             }
             finally { AccountGameEnded(p.Root); }
