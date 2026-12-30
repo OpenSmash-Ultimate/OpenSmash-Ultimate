@@ -67,6 +67,9 @@ extern char **environ;
 
 /* host.c's crash blame asks hle_skyline.c (not linked here) whether a plugin was built for 13.0.4: never, in this test */
 int skyline_plugin_built_for_1304(const char *name, size_t n) { (void)name; (void)n; return 0; }
+/* host.c starts hle_movie.c's hook (not linked here: this test's made-up game plays no movie) */
+void movie_start(void);
+void movie_start(void) {}
 
 /* (runtime/macos: not in windows.h, the shim's own) */
 int rt_ww_fault(void *address);
