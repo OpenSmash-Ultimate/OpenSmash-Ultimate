@@ -314,7 +314,8 @@ class SystemTests(unittest.TestCase):
             il.step_packages(a)
         return calls
 
-    ALL = ('llvm', 'c++', 'bison', 'flex', 'sdl2', 'opus', 'vpx', 'python', 'python.h', 'vulkan', 'vulkaninfo', 'zenity', 'fontconfig', 'font')
+    ALL = ('llvm', 'c++', 'bison', 'flex', 'sdl2', 'opus', 'vpx', 'python', 'python.h', 'vulkan', 'vulkaninfo', 'zenity', 'fontconfig', 'font',
+           'avcodec')
 
     def test_what_is_there_under_another_name_is_not_installed(self):
         self.assertEqual(self.packages(have=self.ALL), [])
