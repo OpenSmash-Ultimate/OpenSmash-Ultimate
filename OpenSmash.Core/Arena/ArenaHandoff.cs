@@ -230,9 +230,9 @@ namespace OpenSmash.Core.Arena
                 archive = null;
                 string exe = ArenaInstall.Find(opt.InstallPathFile, rememberFile, Windows);
                 SemVer ver = exe != null && Windows ? ArenaInstall.FileVersion(exe) : null;
-                if (Windows ? exe == null || ver == null || ver < ArenaCard.MinHandoff : await NeedsArchiveAsync(exe))
+                if (Windows ? exe == null || ver == null || ver < ArenaCard.MinHandoff || await OlderThanReleaseAsync(ver) : await NeedsArchiveAsync(exe))
                 {
-                    // a new install, or one too old for the hand-off: the latest release's exe (an old install is updated where it is)
+                    // a new install, or one older than the latest release: that release's exe (an old install is updated where it is)
                     if (exe != null && installDir == null) installDir = Path.GetDirectoryName(exe);
                     ArenaRelease r;
                     try { r = await ArenaReleases.LatestAsync(cache, false, Say, opt.Http, stop.Token, SystemName); }
@@ -279,6 +279,17 @@ namespace OpenSmash.Core.Arena
             {
                 lock (gate) { running = null; proc = null; }
             }
+        }
+
+        /// <summary>(Windows) the install is of an older version than the latest release: the setup is run by the release's own launcher. The
+        /// installed one checks OpenSmash's files first, with its own rules: 0.2.93 and older refuse game data read in place from the encrypted
+        /// game file, at every Retry. No release that can be read (nor one in the cache): the installed launcher, as before</summary>
+        async Task<bool> OlderThanReleaseAsync(SemVer have)
+        {
+            ArenaRelease r;      // (asked for by hand: what GitHub has now, not an hour ago)
+            try { r = await ArenaReleases.LatestAsync(cache, true, Say, opt.Http, stop.Token, SystemName); }
+            catch (Exception) { r = ArenaReleases.Cached(cache); }
+            return r is { NotHere: false, ExeUrl: not null } && have < r.Version;
         }
 
         /// <summary>(macOS, Linux) whether an install or update is made with the latest release's archive. The install has no window that
