@@ -542,6 +542,24 @@ def spirv_names(exe, log=print):
     return m.group(0)
 
 
+def translator_again(exe):
+    """(Windows) The Vulkan translator is not there: the setup could not download it (0.6.4-rc.5, one PC without GitHub for a moment), Vulkan does
+    not start without it, and Direct3D 11's shaders were made instead, for hours. Fetched once more, unless Direct3D 11 was chosen."""
+    if LINUX or HOST_LINUX or sys.platform != "win32" or os.environ.get("SSBU_AOT_SPIRV") == "0" or os.environ.get("SSBU_AOT_BY_GAME") \
+            or os.environ.get("SSBU_AOT_EARLY") or renderer_is_d3d11():
+        return False
+    try:
+        import glslang_lib
+        dll = os.path.join(os.path.dirname(exe), glslang_lib.DLL_NAME)
+        if os.path.exists(dll):   # (there, and it does not answer: another fault)
+            return False
+        print("the Vulkan renderer's shader translator is not there (it could not be downloaded): once more", flush=True)
+        return bool(glslang_lib.ensure(dll, log=lambda m: print(m, flush=True)))
+    except (Exception, SystemExit) as e:
+        print(f"  not to be had: {type(e).__name__}: {e}", flush=True)
+        return False
+
+
 def tool_command(exe, pack, cache, *more):
     """shaderaot's command line, with --spirv when the SPIR-V is made too."""
     return [exe, pack, cache, *more, *(["--spirv"] if SPIRV else [])]
@@ -1081,6 +1099,8 @@ def prepare(a, tree, cache, t0):
     build_tool(exe)
     global SPIRV
     SPIRV = spirv_names(exe)
+    if not SPIRV and not a.dry and translator_again(exe):
+        SPIRV = spirv_names(exe)
     os.makedirs(cache, exist_ok=True)
     marker = os.path.join(cache, "complete.txt")   # (the launcher: every shader compiled once)
     # (a game's own preparation makes the Vulkan part alone, vulkan_part_only: what complete.txt says stays as it is)
@@ -1427,19 +1447,34 @@ def listed_more(cache, keys):
 EFFECT_OUTPUTS = 0xF   # (likely_keys: a program that reads at most these vertex outputs is made for each of its sets of them)
 
 
-def d3d11_listed_keys(path=None):
-    """The pixel programs the shipped Direct3D 11 list names (media/shader_prewarm.txt, "ps_<hash>_<outputs>_<tables>" lines:
+def d3d11_listed_keys(path=None, kind="ps"):
+    """The pixel programs (kind="vs": the vertex programs) the shipped Direct3D 11 list names (media/shader_prewarm.txt, "ps_<hash>_<outputs>_<tables>" lines:
     its own play of the menus and many fights), as keys; not those with jump tables."""
     found = set()
     try:
         with open(path or os.path.join(ROOT, "media", "shader_prewarm.txt"), encoding="utf-8", errors="replace") as f:
             for line in f:
                 p = line.strip().split("_")
-                if len(p) == 4 and p[0] == "ps" and p[3] == "0" * 16:
-                    found.add(key_of("ps", p[1].lower(), p[2].lower()))
+                if len(p) == 4 and p[0] == kind and p[3] == "0" * 16:
+                    found.add(key_of(kind, p[1].lower(), p[2].lower()))
     except OSError:
         pass
     return found
+
+
+def d3d11_known(cache, keys):
+    """(Windows) What Direct3D 11 gets before the game: the programs the game is known to draw with (known_first: play of every fighter and
+    stage) and those of Direct3D 11's own list, a third of the 65,000. Its compiler takes about a second for each: all of them took 4 h 45 min
+    on 4 processors, with Play shut (0.6.4-rc.5). The game makes any other at its first use, and keeps it. SSBU_SHADER_ALL=1 or
+    SSBU_SHADER_DXBC=1: all of them, as before."""
+    on = ("1", "on", "yes")
+    if HOST_LINUX or os.environ.get("SSBU_SHADER_ALL", "").strip().lower() in on or os.environ.get("SSBU_SHADER_DXBC", "").strip().lower() in on:
+        return keys
+    known, others = known_first(cache, keys)
+    if not others:
+        return keys
+    chosen = {k.key for k in known} | d3d11_listed_keys() | d3d11_listed_keys(kind="vs")
+    return [k for k in keys if k.key in chosen]
 
 
 def program_inputs(exe, pack, cache):
@@ -1767,6 +1802,38 @@ class Still:
         return self.seen
 
 
+END_S = 30.0       # (a process that was ended goes at once, or its driver holds it)
+
+
+def ended(p):
+    """The windowless start is ended: whether it went. One that hangs inside the graphics driver may not, and was waited for without end and
+    without a word (0.6.5: "made now" stood in the setup's window for 115 minutes)."""
+    p.kill()
+    try:
+        p.wait(END_S)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def wait_for_game(cache=None):
+    """Before the graphics driver's part: a game that is open is waited for, which is said here too, not in prepared.json alone. The setup's
+    own window waits SSBU_SHADER_GAME_WAIT seconds, then ends this step (as when it is closed: the launcher goes on with the rest)."""
+    if not game_running(cache):
+        return
+    since, most = time.time(), float(os.environ.get("SSBU_SHADER_GAME_WAIT") or 0)
+    print("the game is open: the rest of the shaders waits until it is closed", flush=True)
+    while game_running(cache):
+        if most and time.time() - since >= most:
+            print(f"the game is still open after {most / 60:.0f} minutes: this step ends here. Close the game (ssbu.exe in the Task Manager, if "
+                  "no window of it is there); OpenSmash.exe goes on with the shaders", flush=True)
+            raise KeyboardInterrupt
+        if RUN:
+            RUN.waiting("Waiting until the game is closed", since)
+        time.sleep(1.0)
+    print("the game is closed: going on", flush=True)
+
+
 def goes_with_us(p):
     """Windows: the process ends when this one does, however that comes about (a launcher that ends the whole run by force would leave
     the windowless game at work beside the next one). Linux: the game asks for it itself. Returns what has to be kept until then."""
@@ -1855,11 +1922,7 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
     said, lost, before, starts = -1, 0, 0, 0   # (before: what the starts until now made)
     died, clean = False, bool(RUN and not RUN.resumed)   # (clean: what an earlier run gave up is tried again)
     while True:
-        since = time.time()
-        while game_running():
-            if RUN:
-                RUN.waiting("Waiting until the game is closed", since)
-            time.sleep(1.0)
+        wait_for_game()
         starts += 1
         env.update(SSBU_VK_PASS_DIED="01"[died], SSBU_VK_PASS_CLEAN="01"[clean and starts == 1])
         if RUN:
@@ -1904,16 +1967,14 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
                     note_missing(result, line)
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
-        hung, stands = False, Still()
+        hung, gone, stands = False, True, Still()
         while True:
             try:
                 p.wait(timeout=1.0)
                 break
             except subprocess.TimeoutExpired:
                 if stands.of(result["at"]) >= still:
-                    hung = True
-                    p.kill()
-                    p.wait()
+                    hung, gone = True, ended(p)
                     break
             except BaseException:   # (Ctrl+C: it goes with this run)
                 p.kill()
@@ -1921,6 +1982,11 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
         reader.join(5.0)
         if tied:
             tied()
+        if not gone:
+            print(f"the graphics driver's pipelines: nothing finished for {still:.0f} s, and Windows could not end the pass: the graphics driver "
+                  "holds it. Restart the PC, then start OpenSmash.exe: it goes on from here", flush=True)
+            fail("driver", "the graphics driver holds the preparation and does not let it end")
+            return False
         before += result["fresh"]
         if p.returncode == 0 and "line" in result:
             print(result["line"].replace("[vulkan] warm only: ", "the graphics driver's pipelines: "), flush=True)
@@ -2157,7 +2223,8 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
             RUN.expect("pipelines", listed_count())
             if not dxbc_skip(cache):   # (Direct3D 11 draws here: its own files, an hour of work)
                 there = cached_keys(cache, spirv=SPIRV)
-                RUN.expect("direct3d11", len(keys), sum(1 for k in keys if cached(k, there)))
+                own = d3d11_known(cache, keys)
+                RUN.expect("direct3d11", len(own), sum(1 for k in own if cached(k, there)))
         compute = start_compute(exe, pack, cache)
         # (Linux: every core for these, some seconds that the player waits for; the rest leaves two free)
         made = run_spirv_pass(exe, pack, cache, first, max(jobs, min(os.cpu_count() or 1, 2 * default_jobs())) if HOST_LINUX else jobs)
@@ -2194,6 +2261,10 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
                   "the rest (SSBU_SHADER_DXBC=1: always made, as 0.6.3)", flush=True)
             return True
     have = cached_keys(cache, spirv=SPIRV)
+    whole, keys = keys, keys if dry or every else d3d11_known(cache, keys)
+    if len(keys) < len(whole):
+        print(f"Direct3D 11's shaders: the {len(keys):,} the game is known to draw with, which take longer than Vulkan's; it makes any of the other "
+              f"{len(whole) - len(keys):,} at its first use, and keeps it (SSBU_SHADER_ALL=1 makes them all)", flush=True)
     todo = [k for k in keys if not cached(k, have)]
     if dry:
         print(f"the cache has {len(have)} vertex/pixel keys; {len(have & {k.key for k in keys})} of them are among the {len(keys)} found here"

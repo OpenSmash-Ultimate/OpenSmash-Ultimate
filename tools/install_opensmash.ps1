@@ -2997,6 +2997,8 @@ function Step-Shaders {
     if ($DryRun -or -not $Built) { Write-Would 'prepare the shaders in this window'; return }
     $compact = Start-Compact
     # (high: every core at normal priority. Nobody is asked: the game waits for them)
+    # (a game that is open is waited for, ten minutes: then the launcher goes on. Without a word and without an end it stood here for 115, 0.6.5)
+    if (-not $env:SSBU_SHADER_GAME_WAIT) { $env:SSBU_SHADER_GAME_WAIT = '600' }
     $py = @((Join-Path $Root 'tools\shader_aot.py'), '--priority', 'high')
     if ((Invoke-Python $py) -ne 0) {
         Write-Warn 'the shaders are not all made (see above). What is made is kept; OpenSmash.exe goes on with them, or says what is wrong.'

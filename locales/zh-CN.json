@@ -2772,6 +2772,7 @@
     "The shaders could not be prepared.": "无法准备着色器。",
     "The shaders could not be prepared. Press to see why.": "无法准备着色器。点按查看原因。",
     "The game starts by itself when they are done.": "准备完成后，游戏会自动开始。",
+    "Direct3D 11's shaders take longer than Vulkan's.": "Direct3D 11 的着色器比 Vulkan 需要更长时间。",
     "Play opens when they are done.": "完成后即可开始游戏。",
     "The shaders are prepared after the build, before the first start: Play opens when they are done.": "着色器会在构建之后、首次启动之前准备。完成后即可开始游戏。",
     "Play anyway: missing shaders are made on the loading screens, which take longer then.": "仍然开始游戏：缺少的着色器会在加载画面中生成，加载时间会变长。",

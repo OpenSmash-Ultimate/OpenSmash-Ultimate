@@ -170,6 +170,32 @@ class LikelyTests(unittest.TestCase):
         self.assertEqual({k[0] for k in found}, {"ps"})
         self.assertEqual(S.d3d11_listed_keys("no such file"), set())
 
+    def d3d11(self, env=None, listed=None, host_linux=False):
+        keys = [key("vs", VS, 0), key("vs", OTHER, 0), *ps(PS, 0x3, 0x7)]
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SSBU_SHADER_ALL": "", "SSBU_SHADER_DXBC": "", "SSBU_SHADER_KNOWN_FIRST": "1", **(env or {})}), \
+                mock.patch.object(S, "HOST_LINUX", host_linux), mock.patch.object(S, "listed_keys", return_value={keys[0].key} if listed is None else listed), \
+                mock.patch.object(S, "drawn_keys", return_value=[]), \
+                mock.patch.object(S, "d3d11_listed_keys", side_effect=lambda kind="ps": {keys[3].key} if kind == "ps" else set()):
+            return [keys.index(k) for k in S.d3d11_known(d, keys)]
+
+    def test_direct3d_11_gets_the_known_ones_before_the_game(self):
+        """0.6.4-rc.5: all 65,308 of them, 4 h 45 min on 4 processors, with Play shut."""
+        self.assertEqual(self.d3d11(), [0, 3])
+        for env in ({"SSBU_SHADER_ALL": "1"}, {"SSBU_SHADER_DXBC": "1"}):
+            self.assertEqual(self.d3d11(env), [0, 1, 2, 3])
+        self.assertEqual(self.d3d11(listed=set()), [0, 1, 2, 3])   # (no list: nothing to choose by)
+        self.assertEqual(self.d3d11(host_linux=True), [0, 1, 2, 3])
+        self.assertGreater(len(S.d3d11_listed_keys(kind="vs")), 10000)
+
+    def test_the_translator_is_fetched_once_more_where_vulkan_may_draw(self):
+        import glslang_lib
+        for chosen, env, system, asked in ((False, {}, "win32", 1), (True, {}, "win32", 0), (False, {"SSBU_AOT_EARLY": "1"}, "win32", 0), (False, {}, "linux", 0)):
+            with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SSBU_AOT_SPIRV": "", "SSBU_AOT_BY_GAME": "", "SSBU_AOT_EARLY": "", **env}), \
+                    mock.patch.object(S, "LINUX", False), mock.patch.object(S, "HOST_LINUX", False), mock.patch.object(S.sys, "platform", system), \
+                    mock.patch.object(S, "renderer_is_d3d11", return_value=chosen), mock.patch.object(glslang_lib, "ensure", return_value=True) as ensure, \
+                    mock.patch("builtins.print"):
+                self.assertEqual((S.translator_again(os.path.join(d, "shaderaot.exe")), ensure.call_count), (bool(asked), asked))
+
     def only(self, env=None, there=()):
         keys, said = ps(PS, 0x3, 0x7F, 0x3F), []
         with mock.patch.dict(os.environ, {"SSBU_SHADER_ALL": "", **(env or {})}), mock.patch.object(S, "spirv_keys", return_value={keys[i].key for i in there}), \

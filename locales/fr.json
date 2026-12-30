@@ -2111,6 +2111,7 @@
     "The shaders could not be prepared.": "Les shaders n’ont pas pu être préparés.",
     "The shaders could not be prepared. Press to see why.": "Shaders non préparés. Appuyez pour savoir pourquoi.",
     "The game starts by itself when they are done.": "Le jeu démarre tout seul dès qu’ils sont prêts.",
+    "Direct3D 11's shaders take longer than Vulkan's.": "Les shaders de Direct3D 11 prennent plus de temps que Vulkan.",
     "Play opens when they are done.": "Vous pourrez jouer dès qu’ils seront prêts.",
     "The shaders are prepared after the build, before the first start: Play opens when they are done.": "Les shaders sont préparés après la compilation, avant le premier démarrage : vous pourrez jouer dès qu’ils seront prêts.",
     "Play anyway: missing shaders are made on the loading screens, which take longer then.": "Jouer quand même : les shaders manquants sont créés pendant les écrans de chargement, qui durent alors plus longtemps.",

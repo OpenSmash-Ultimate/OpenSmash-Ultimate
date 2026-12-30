@@ -165,6 +165,21 @@ class WarmTests(unittest.TestCase):
         stuck.kill.assert_called_once()
         self.assertTrue(any("finished nothing for 4 s" in str(c.args[0]) for c in said.call_args_list))
 
+    def test_one_the_driver_holds_is_not_waited_for(self):
+        held = mock.Mock(returncode=None)
+        held.wait.side_effect = S.subprocess.TimeoutExpired("x", 1)
+        self.assertFalse(S.ended(held))
+        held.wait.assert_called_once_with(S.END_S)
+
+    def test_an_open_game_is_said_and_the_setup_waits_only_so_long(self):
+        """0.6.5: the setup's window stood at "made now" for 115 minutes without a word."""
+        clock = iter(range(0, 100000, 200))
+        for env, game, says in (({}, [True, True, False], "going on"), ({"SSBU_SHADER_GAME_WAIT": "600"}, [True] * 99, "still open after 10 minutes")):
+            with mock.patch.dict(os.environ, {"SSBU_SHADER_GAME_WAIT": "", **env}), mock.patch.object(S, "game_running", side_effect=game), \
+                    mock.patch.object(S.time, "sleep"), mock.patch.object(S.time, "time", side_effect=lambda: next(clock)), mock.patch("builtins.print") as said:
+                self.assertRaises(KeyboardInterrupt, S.wait_for_game) if env else S.wait_for_game()
+            self.assertIn(says, said.call_args_list[-1].args[0])
+
     @unittest.skipUnless(os.name == "nt", "Linux: the game asks the system for it (prctl)")
     def test_the_windowless_game_goes_with_a_run_ended_by_force(self):
         code = ("import subprocess, sys, time; sys.path.insert(0, sys.argv[1]); import shader_aot as S; "
