@@ -209,7 +209,7 @@ static class SettingsChecks
         var window = new MainWindow([], root, enableBackgroundActions: false);
         var surface = window.Surface;
         foreach (var row in SettingDefaults.Table.Where(r => r.Key is not ("" or "ui_language" or "background")))
-            Check(surface.GetSetting(row.Key) == (row.Key == "renderer" ? SettingDefaults.Renderer(row.Default) : row.Default), $"fresh: {row.Key} shows the game's default {row.Default}");
+            Check(surface.GetSetting(row.Key) == (row.Key == "renderer" ? SettingDefaults.Renderer(row.Default) : row.Key == "volume" ? "25" : row.Default), $"fresh: {row.Key} shows {(row.Key == "volume" ? "a new install's 25" : "the game's default " + row.Default)}");   // (volume: Core/FirstVolume.cs)
         // (the official lobby is the launchers' default: an unset online_server.txt is written "auto", nothing else)
         Check(surface.GetSetting("lobby") == "auto" && surface.GetSetting("direct") == "off" && surface.GetSetting("code") == "" && surface.GetSetting("name") == "", "fresh: no online file is the official lobby, direct off");
         before = before.Append("online_server.txt").Order(StringComparer.Ordinal).ToArray();

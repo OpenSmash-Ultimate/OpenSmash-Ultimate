@@ -1343,19 +1343,16 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(r.stdout.strip(), 'F=')
         self.assertFalse((self.top / 'helper.txt').exists())
 
-    def test_name_dialog(self):
+    def test_name_without_a_dialog(self):
+        """The app never asks for a name (signed in, the account's is used): one is made up, kept, and shown to nobody here."""
         fake = FakeOsascript(self, ['=Zelda'])
         (self.top / 'online_server.txt').write_text('a.example:1\n')
         r = self.sh('go_online; echo "N=$SSBU_NET_NAME"', env=fake.env, gui=True)
-        self.assertEqual(r.stdout.strip(), 'N=Zelda')   # (and nothing else said: no window to say it in)
-        argv = fake.calls[0][0]
-        self.assertEqual(argv[0], 'Your online name')
-        self.assertRegex(argv[1], r'^Player\d{4}$')
-        fake = FakeOsascript(self, [''])                # cancelled: nothing starts
-        (self.top / 'online_name.txt').unlink()
-        r = self.sh('go_online; echo "not here"', env=fake.env, gui=True)
-        self.assertEqual((r.returncode, r.stdout), (0, ''))
-        self.assertFalse((self.top / 'online_name.txt').exists())
+        self.assertRegex(r.stdout, r'^N=Player\d{4}\n$')   # (and nothing else said: no window to say it in)
+        self.assertEqual(fake.calls, [])
+        self.assertEqual('N=' + (self.top / 'online_name.txt').read_text(), r.stdout)
+        again = self.sh('go_online; echo "N=$SSBU_NET_NAME"', env=fake.env, gui=True)
+        self.assertEqual((again.stdout, fake.calls), (r.stdout, []))   # (the same one the next time)
 
     def test_game_checks(self):
         r = self.sh('pick_game; echo "not here"')
