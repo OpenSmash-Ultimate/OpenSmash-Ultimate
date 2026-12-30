@@ -17,11 +17,15 @@ PS = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerS
 SCRIPT = ROOT / 'tools/install_opensmash.ps1'
 
 
+def USER_SID():
+    return subprocess.run(['whoami', '/user', '/fo', 'csv', '/nh'], capture_output=True, text=True, check=True).stdout.strip().rsplit('"', 2)[1]
+
+
 def ps_text(script):
     """What PowerShell prints running `script` with the installer's functions loaded (its host output)."""
     command = f". '{SCRIPT}'; {script}"
     r = subprocess.run([str(PS), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, errors='replace')
     return r.stdout + r.stderr
 
 
@@ -1254,6 +1258,35 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(places[0])), names, out)
             self.assertEqual(sorted(os.listdir(os.path.join(places[1], 'OpenSmash'))), names, out)
             self.assertIn('already there', ps_text(step % 'true'))
+
+    def test_a_shortcut_that_cannot_be_made_stops_nothing(self):
+        """(0.6.4: the setup stopped at step 8 on a desktop it could not write to)"""
+        for name in ('desk', 'Bureau é', 'デスクトップ', 'Рабочий стол'):
+            with self.subTest(name), tempfile.TemporaryDirectory() as root:
+                # (Windows' own maker of shortcuts, WScript.Shell, saves none under a name the PC's code page lacks: said too)
+                saves = name.encode('mbcs', 'replace').decode('mbcs') == name
+                desk, programs = os.path.join(root, name), os.path.join(root, 'Programs ' + name)
+                os.mkdir(desk)
+                os.mkdir(programs)
+                Path(root, 'OpenSmash.exe').write_bytes(b'MZ')
+                step = ("$Root = '%s'; function Get-DesktopFolder { '%s' }; function Get-ProgramsFolder { '%s' }; "
+                        "Step-Extras @{ Shortcut = $true; Firewall = $false }; Write-Host 'WENT ON'")
+                deny = ['icacls', desk, '/deny', f'*{USER_SID()}:(WD,AD)', '/q']
+                subprocess.run(deny, capture_output=True, check=True)
+                try:
+                    out = ps_text(step % (root, desk, programs))
+                finally:
+                    subprocess.run(['icacls', desk, '/remove:d', f'*{USER_SID()}', '/q'], capture_output=True, check=True)
+                self.assertIn('WENT ON', out)
+                self.assertEqual(out.count('could not be made'), 2 if saves else 4, out)
+                self.assertEqual(os.listdir(desk), [])
+                self.assertEqual(len(os.listdir(os.path.join(programs, 'OpenSmash'))), 2 if saves else 0, out)   # (the other place still has them)
+                out = ps_text(step % (root, desk, programs))   # (writable again)
+                self.assertIn('WENT ON', out)
+                self.assertEqual(len(os.listdir(desk)), 2 if saves else 0, out)
+        for desk in ('', 'Q:\\none\\Desktop'):   # (no desktop at all, or on a drive that is not there)
+            out = ps_text(step % (tempfile.gettempdir(), desk, ''))
+            self.assertIn('WENT ON', out)
 
     def test_sha256(self):
         with tempfile.TemporaryDirectory() as root:

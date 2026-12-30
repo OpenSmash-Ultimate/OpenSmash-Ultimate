@@ -2504,7 +2504,7 @@ function Step-Extras {
     # the desktop and in the Start menu's OpenSmash folder.
     $desk = Get-DesktopFolder
     $programs = Get-ProgramsFolder
-    $places = @($desk) + @(if ($programs) { Join-Path $programs 'OpenSmash' })
+    $places = @(if ($desk) { $desk }) + @(if ($programs) { "$programs\OpenSmash" })   # (no Join-Path: it stops on a drive that is not there)
     $launcher = Join-Path $Root 'OpenSmash.exe'
     $shortcuts = @(
         @{ Name = 'OpenSmash-Launcher.lnk'; Args = ''; What = 'OpenSmash launcher: play, settings and mods' },
@@ -2515,26 +2515,34 @@ function Step-Extras {
     } elseif ($DryRun) {
         Write-Would "put OpenSmash-Launcher and OpenSmash-Ultimate on the desktop and in the Start menu, pointing at OpenSmash.exe"
     } else {
-        $ws = New-Object -ComObject WScript.Shell
+        # (a shortcut is a convenience: one that Windows does not let be made never stops the setup. 0.6.4 stopped on a desktop it
+        # could not write to)
+        $ws = $null
+        try { $ws = New-Object -ComObject WScript.Shell } catch { Write-Warn "no shortcut could be made ($($_.Exception.Message)): start OpenSmash with $launcher" }
+        if (-not $ws) { $places = @() }
         foreach ($old in @('OpenSmash.lnk', 'Play SSBU.lnk')) {
-            $p = Join-Path $desk $old
+            $p = "$desk\$old"
             try {
-                if ((Test-Path -LiteralPath $p) -and ($ws.CreateShortcut($p).TargetPath -ieq $launcher)) { Remove-Item -LiteralPath $p -Force }
+                if ($desk -and $ws -and (Test-Path -LiteralPath $p) -and ($ws.CreateShortcut($p).TargetPath -ieq $launcher)) { Remove-Item -LiteralPath $p -Force }
             } catch { }
         }
         foreach ($place in $places) {
-            if (-not (Test-Path -LiteralPath $place)) { [void](New-Item -ItemType Directory -Force -Path $place) }
             foreach ($sc in $shortcuts) {
-                $lnk = Join-Path $place $sc.Name
-                if (Test-Path -LiteralPath $lnk) { Write-Info "shortcut: already there ($lnk)"; continue }
-                $s = $ws.CreateShortcut($lnk)
-                $s.TargetPath = $launcher
-                $s.Arguments = $sc.Args
-                $s.WorkingDirectory = $Root
-                $s.IconLocation = $launcher + ',0'
-                $s.Description = $sc.What
-                $s.Save()
-                Write-Info "shortcut: $lnk"
+                $lnk = "$place\$($sc.Name)"
+                try {
+                    if (-not (Test-Path -LiteralPath $place)) { [void](New-Item -ItemType Directory -Force -Path $place) }
+                    if (Test-Path -LiteralPath $lnk) { Write-Info "shortcut: already there ($lnk)"; continue }
+                    $s = $ws.CreateShortcut($lnk)
+                    $s.TargetPath = $launcher
+                    $s.Arguments = $sc.Args
+                    $s.WorkingDirectory = $Root
+                    $s.IconLocation = $launcher + ',0'
+                    $s.Description = $sc.What
+                    $s.Save()
+                    Write-Info "shortcut: $lnk"
+                } catch {
+                    Write-Warn "the shortcut $lnk could not be made ($($_.Exception.Message)): the setup goes on without it. OpenSmash starts with $launcher"
+                }
             }
         }
     }
