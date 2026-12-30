@@ -1844,7 +1844,6 @@ SAME_PROGRAM = {"tools/build_game.py": "8427910f79b032298f5fdee6fcaeb56ab4f56427
                 "tools/nca.py": "c4d97e8c153e126f6070f53afb39f0a7add4c0139e9b361f5c943a969f721019",   # (the game data's lists written in UTF-8)
                 "tools/plugin_eh.py": "50bb4753e62834f9e70ce7a7fd5cd6ab3a929a57eecc7348530c466b6de4f269",   # (a plugin that stopped the build: modcache.py SAME_C)
                 "tools/modcache.py": "2c0ef0ecdae6a755fe3ebe6b3077f06bd0fc0dc4a0079a90b6db2d8ff6396e93",
-                "tools/occ_build.py": "8025e524ba20242f64f319bba6d6dade58502f093828a86afb6d37b5478a2e4f",   # (clang gone: asked for again)
                 "tools/linux/install_linux.py": "3737e9af368b31fbadcdd8aef2194ed10a077f8ed4a52072cb6b1fafaad4108d"}
 
 

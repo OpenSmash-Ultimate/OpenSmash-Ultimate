@@ -177,9 +177,6 @@ def prepare(log=print):
             import occ_opt
             occ_opt.dll(anew=before is not None)
         except (OSError, RuntimeError, AttributeError) as e:
-            import patient
-            if isinstance(e, OSError) and patient.compiler_gone(e):   # (not ours that is stopped: clang, which makes it, is no longer there)
-                raise
             why = _reason(e)
     if why is not None:
         log("  OpenSmash's own fast compiler could not run on this PC, so this build uses the slower one and takes longer; "
