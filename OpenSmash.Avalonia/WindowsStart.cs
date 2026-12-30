@@ -98,6 +98,7 @@ static class WindowsStart
         if (!project.IsBuilt) return false;
         if (new HdrInstall(root).MustLeave) return false;   // (HDR played last: the window opens and presses Play itself, which leaves HDR first or says why it can't: MainWindow.Hdr.cs)
         if (RoomsQuestion(project)) return false;   // (once: the window asks and plays, MainWindow.Play.cs RoomsAnswered)
+        GameSource.FollowFolder(root);
         try { if (GameSource.Missing(root).Any(file => !File.Exists(file))) return false; }   // (the window asks where the game's file is now: MainWindow.GameSource.cs)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         PlayAsync(project).GetAwaiter().GetResult();

@@ -277,6 +277,88 @@ def romfs_cfg_ok(cfg):
     return True
 
 
+def moved_plain_copy(path, modules):
+    """(a folder moved or copied) path, the plain copy of an .nsz in some dump/nsz that is not there, as the same file in this
+    folder's own dump/nsz when it is there; else None. Never a player's file: only what lies in our dump/nsz is taken."""
+    parts = [p for p in re.split(r"[\\/]+", path) if p]
+    if len(parts) < 4 or [p.lower() for p in parts[-3:-1]] != ["dump", "nsz"] or os.path.lexists(path):
+        return None
+    here = os.path.join(os.path.dirname(os.path.abspath(modules)), "nsz", parts[-1])
+    return here if os.path.isfile(here) and not os.path.islink(here) else None
+
+
+def relocate_plain_copies(modules):
+    """The same for the plain copy of a game given as an .nsz (dump/nsz), which the game's data is read from in place: romfs.crypt and
+    the cfgs name it, and the runtime matches the two names, so both are changed. Cut short anywhere, the next run ends it: romfs.crypt
+    has the new place beside the old one first, the cfgs follow, and only then the old lines go (as OpenSmash.Core GameSource.cs
+    Relink, which does it for the launcher). A file that is not the same data is not taken. Returns the cfgs rewritten."""
+    crypt = os.path.join(modules, "romfs.crypt")
+    if not os.path.isfile(crypt):
+        return []
+    import nca
+    try:
+        lines = nca.crypt_lines(crypt)
+    except (OSError, nca.CryptDamaged):   # (damaged: romfs_cfg_ok says so)
+        return []
+    if any("\ufffd" in l for l in lines):   # (a name that is not UTF-8 would not be written back as it was)
+        return []
+    named = {l.split("\t")[0] for l in lines if "\t" in l}
+    moved = {n: here for n in sorted(named) for here in [moved_plain_copy(n, modules)] if here}
+    texts = {}
+    for name in ("romfs_base.cfg", "romfs_vanilla.cfg", "romfs.cfg"):   # (romfs.cfg last: it is what the game reads)
+        try:
+            with open(os.path.join(modules, name), encoding="utf-8-sig") as f:
+                texts[name] = f.read().splitlines()
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError):   # (it may name the file too, and romfs.crypt's lines for it must not go then)
+            return []
+    done = []
+    for old, here in moved.items():
+        def of(line, path):
+            return "\t" in line and nca._same(line.split("\t")[0]) == nca._same(path)
+        own = [l.split("\t", 1)[1] for l in lines if of(l, old)]
+        regions = [(int(p[0]), int(p[1]), int(p[2]), bytes.fromhex(p[3]), bytes.fromhex(p[4])) for p in (r.split("\t") for r in own) if len(p) == 5]
+        at = next((int(t[1]) for t in ([l.strip() for l in x] for x in texts.values())
+                   if len(t) > 1 and t[1].isdigit() and nca._same(t[0]) == nca._same(old)), None)
+        try:   # (long enough, and the data's header where the cfg has it: its size, 0x50)
+            if not regions or os.path.getsize(here) < max(r[1] for r in regions):
+                continue
+            if at is not None:
+                with contextlib.closing(nca.open_source(here, {nca._same(here): regions})) as f:
+                    f.seek(at)
+                    if f.read(8) != (0x50).to_bytes(8, "little"):
+                        log(f"  {here} is not the file the game's data was set up with: left out")
+                        continue
+        except OSError:
+            continue
+        try:
+            keep = crypt + ".before-move"
+            if not os.path.exists(keep):
+                shutil.copyfile(crypt, keep)
+            lines = [l for l in lines if not of(l, here)] + [f"{here}\t{r}" for r in dict.fromkeys(own)]
+            nca.write_crypt(crypt, lines)
+            for name, text in texts.items():
+                new = [here if l.strip() and nca._same(l.strip()) == nca._same(old) else l for l in text]
+                if new == text:
+                    continue
+                cfg = os.path.join(modules, name)
+                if not os.path.exists(cfg + ".before-move"):
+                    shutil.copyfile(cfg, cfg + ".before-move")
+                with open(cfg + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+                    f.write("\n".join(new) + "\n")
+                os.replace(cfg + ".tmp", cfg)
+                texts[name] = new
+                done.append(name)
+            lines = [l for l in lines if not of(l, old) or of(l, here)]
+            nca.write_crypt(crypt, lines)
+        except OSError as e:
+            log(f"  the game's data names its file by its old place and that could not be written ({e})")
+            break
+        log("  the folder was moved or copied: the game's data is read from the plain copy in dump\\nsz here now")
+    return done
+
+
 RELOCATED_CFGS = ("romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg")
 
 
@@ -315,11 +397,11 @@ def relocate_cfgs(modules=None, env=os.environ):
     (romfs_cfg_ok) and asked for the game files again - which the update's build cannot ask: "There is no folder ..."
     on 0.5.5's first day (17 PCs with a copied folder, BFDDE6B5/E21F9FFE). Each such line is pointed at this folder's
     dump/modules, when the file is there; the cfg as it was is kept beside it (<name>.before-move). Returns the cfgs
-    rewritten. SSBU_RELOCATE_CFG=0: nothing changed, as before."""
+    rewritten. SSBU_RELOCATE_CFG=0: nothing changed, as before. The plain copy of an .nsz in dump/nsz: relocate_plain_copies."""
     if env.get("SSBU_RELOCATE_CFG", "").strip() == "0":
         return []
     modules = modules or MODULES
-    done = []
+    done = relocate_plain_copies(modules)
     # (files read in place from the game's own encrypted file: romfs.crypt names them as romfs.cfg does, and the
     # runtime matches the two names - such a line is never rewritten, or its decryption would be lost)
     crypt = set()
@@ -370,7 +452,7 @@ def relocate_cfgs(modules=None, env=os.environ):
                 else f"  dump\\modules\\{name}: the same files, written as UTF-8 text now")
         except OSError as e:
             log(f"  dump\\modules\\{name} names its files by their old place and could not be written ({e})")
-    return done
+    return list(dict.fromkeys(done))
 
 
 def aoc_done(modules=None):

@@ -17,7 +17,7 @@ public partial class LauncherForm
     bool GameSourceReady(bool atStart = false)
     {
         List<string> missing;
-        try { missing = GameSource.Missing(_repo); }
+        try { GameSource.FollowFolder(_repo); missing = GameSource.Missing(_repo); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
         if (missing.Count == 0) return true;
         if (_sourceAsking) return false;
