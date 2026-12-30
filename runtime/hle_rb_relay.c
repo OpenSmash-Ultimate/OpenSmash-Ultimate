@@ -32,6 +32,7 @@ typedef int hle_rb_relay_unused;   /* (rollback netplay is written for Windows: 
 #include <string.h>
 #include "net.h"
 #include "hle_rb_link.h"
+#include "hle_rb_watch.h"
 #include "hle_rb_net.h"   /* (a HELLO names its sender's message version) */
 
 #define LP 8
@@ -81,6 +82,7 @@ static void seen_note(u32 ip, double at, int version, const RblMatch *said) {   
 static void sink(u32 src, const void *data, u32 len) {
     if (!open_now || !len || len > QBYTES) return;
     double at = clock_ms();
+    if (rbw_sink(src, data, len)) return;   /* (delayed spectating: its own messages) */
     if (len == RBL_HERE_BYTES && ((const u8 *)data)[0] == RBL_HERE_MSG && !memcmp((const u8 *)data + 1, "HERE", 4)) {
         int v = ((const u8 *)data)[5];
         seen_note(src, v == here_version ? at : 0, v, NULL);   /* (another rollback version: not one to wait for) */
@@ -158,6 +160,7 @@ static int rbr_number(void) {
 static void rbr_players(int n) { link_players = n < 2 ? 2 : n > LP ? LP : n; }
 static void rbr_send_to(int p, const void *buf, int len) {
     if (!open_now || p < 0 || p >= LP || len <= 0) return;
+    if (online && local >= link_players) return;   /* (a watcher says nothing to the players) */
     if (have[p]) { net_rb_send(peers[p], buf, (u32)len); sent++; return; }
     if (!is_host && p == 0 && numbered) { net_rb_send(0, buf, (u32)len); sent++; }   /* (the host not found yet: to every player of the room) */
 }

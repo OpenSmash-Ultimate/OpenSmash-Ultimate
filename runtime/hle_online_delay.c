@@ -146,18 +146,23 @@ static void arena_scene_end(Cpu *c, u64 self) {
     st8(self + 0x63, 0); st16(self + 0x64, 0); st16(self + 0x66, 0);   /* ("over" taken back: the call does nothing over an end asked) */
     static Cpu keep_c;
     keep_c = *c;
+    /* (a watcher whose match was cut off - player 1's game gone: code 2, as the step's own network checks ask it when a player is lost.
+     * Code 1 only says that the fight is done: with the arena still there the fight went on, with nobody in it, to its time limit) */
+    int rb_online_watch_cut(void);
+    u16 code = rb_online_watch_cut() ? 2 : 1;
     c->x[0] = self; c->x[1] = 1;
+    if (code != 1) c->x[1] = code;
     rt_call(c, SCENE_END);
     *c = keep_c;
-    if (ld8(self + 0x63) != 2 || ld16(self + 0x64) != 1) {
+    if (ld8(self + 0x63) != 2 || ld16(self + 0x64) != code) {
         fprintf(stderr, "[net] online step: a Battle Arena's match: the scene's end was not taken (end %u/%u, state %u): \"over\" as before\n",
                 ld8(self + 0x63), ld16(self + 0x64), ld8(self + 0x62));
         st16(self + 0x64, 0); st16(self + 0x66, 0x1E); st8(self + 0x63, 1);
         return;
     }
     rb_online_match_reported();   /* (reported at the fight's end; "over" took this, online_match_over) */
-    fprintf(stderr, "[net] online step: a Battle Arena's match: ended as the game's scene ends it (kind 2, code 1; state %u, logic frame %u)\n",
-            state, ld32(0x71052c5184ull));
+    fprintf(stderr, "[net] online step: a Battle Arena's match: ended as the game's scene ends it (kind 2, code %u; state %u, logic frame %u)\n",
+            code, state, ld32(0x71052c5184ull));
 }
 static int rb_sd_end_let(u64 self) {
     int rb_sd_hold_now(void);

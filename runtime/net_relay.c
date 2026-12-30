@@ -3188,6 +3188,15 @@ static void start(void) {
     InitOnceComplete(&once, 0, NULL);
 }
 
+/* The name of the player at this virtual address, as the lobby gave it; 0: not known. */
+int net_peer_name(u32 ip, char out[33]) {
+    out[0] = 0;
+    if (!configured || !joined || !ip) return 0;
+    AcquireSRWLockShared(&peers_lock);
+    for (int i = 0; i < npeers; i++) if (peers[i].ip == ip) snprintf(out, 33, "%s", peers[i].name);
+    ReleaseSRWLockShared(&peers_lock);
+    return out[0] != 0;
+}
 int net_peer_quality(NetPeerQ *out, int max) {
     if (!configured || !joined) return 0;
     u64 t = now_ms();

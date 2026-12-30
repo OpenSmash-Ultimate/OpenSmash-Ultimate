@@ -97,6 +97,20 @@ int menu_corner_hit(float x, float y)
     float top = 540 - y;
     return corner_on && x >= CORNER_X && x <= CORNER_X + corner_w && top >= CORNER_Y && top <= CORNER_Y + CORNER_H;
 }
+/* The arena's note (hle_rb_core.c online_arena_note): whether the people here can play and watch with rollback, over the player's card at the
+ * right, beside the Message button. Said again twice a second; gone 1.5 s after the last time (a match starts, the arena is left). kind: 0 red, 1 green, 2 grey. */
+static char arena_text[400]; /* (toast_lock) */
+static int arena_kind;
+static volatile ULONGLONG arena_until;
+void menu_arena_note(const char *text, int kind)
+{
+    AcquireSRWLockExclusive(&toast_lock);
+    snprintf(arena_text, sizeof arena_text, "%s", text ? text : "");
+    arena_kind = kind;
+    arena_until = text ? GetTickCount64() + 1500 : 0;
+    ReleaseSRWLockExclusive(&toast_lock);
+}
+static int arena_note_up(void) { return arena_until > GetTickCount64(); }
 void menu_toast_for(const char *text, unsigned ms) { toast_for(text, ms); }   /* (a longer message: hle_rb_core.c quit_watch) */
 
 int game_fight_on(void);      /* (hle_fight_test.c) */
@@ -3495,7 +3509,7 @@ static int news_tab_up(void)
     const News *n = news_now();
     return !open_ && !news_open_ && !osk_state && n && n->n > 0 && news_on_main_menu();
 }
-int menu_tab_visible(void) { return news_tab_up() || corner_on; }
+int menu_tab_visible(void) { return news_tab_up() || corner_on || arena_note_up(); }
 
 /* At each present, before the menu's own keys: opens the window when asked (not over the menu or the game's text box),
  * and while it is open takes the keys and the pads' presses. Returns 1 while it is open (the menu then gets nothing). */
@@ -4150,6 +4164,41 @@ static void draw_toast(float w, float h, float s)
     float x = (w - tw) / 2, y = h - th - 40 * s;
     box(x, y, tw, th, s);
     ovl_text(x + 24 * s, y + 14 * s, size, OVL_RGBA(240, 240, 240, 255), lines);
+}
+
+static void draw_arena_note(float w, float h, float s)
+{
+    static const unsigned COLOUR[] = {OVL_RGBA(255, 84, 84, 255), OVL_RGBA(120, 226, 130, 255), OVL_RGBA(190, 194, 206, 255)};
+    char t[400];
+    int kind;
+    if (!arena_note_up())
+        return;
+    AcquireSRWLockExclusive(&toast_lock);
+    snprintf(t, sizeof t, "%s", arena_text);
+    kind = arena_kind < 0 || arena_kind > 2 ? 2 : arena_kind;
+    ReleaseSRWLockExclusive(&toast_lock);
+    /* From the arena's Message button to the right end of the player's card, over the card (the arena's own places, of a 1920x1080
+     * picture in the middle of the window); every line as large as fits that width, more lines upwards. */
+    char *line[12];
+    float size[12], bw = 442 * s, pad = 12 * s, bh = 16 * s;
+    int n = 0;
+    for (char *at = t, *nl; at && n < 12; at = nl ? nl + 1 : NULL)
+    {
+        nl = strchr(at, '\n');
+        if (nl) *nl = 0;
+        float most = (n ? 25 : 36) * s, lw = text_w(at, most);
+        line[n] = at;
+        size[n] = lw > bw - 2 * pad ? most * (bw - 2 * pad) / lw : most;
+        bh += size[n++] + 4 * s;
+    }
+    float x = w / 2 + (1423 - 960) * s, y = h / 2 + (910 - 540) * s - bh;
+    ovl_rect(x, y, bw, bh, OVL_RGBA(8, 8, 12, 205));
+    y += 10 * s;
+    for (int i = 0; i < n; i++)
+    {
+        ovl_text(x + (bw - text_w(line[i], size[i])) / 2, y, size[i], i ? OVL_RGBA(240, 240, 245, 255) : COLOUR[kind], line[i]);
+        y += size[i] + 4 * s;
+    }
 }
 
 /* menu_corner's button: from the character select's title to the right, as wide as its text. */
@@ -4940,6 +4989,7 @@ void menu_draw(float w, float h)
         else if (news_tab_up() && k > 0)
             news_tab_draw(w, h, s, -(1 - k) * (48 * 1.35f * s + 4 * s));
         draw_corner(w, s);
+        draw_arena_note(w, h, s);
         draw_toast(w, h, s);
         return;
     }
