@@ -10,11 +10,12 @@ int game_fight_on(void) { return 0; }
 int ldn_role(void) { return (int)me; }
 int ldn_in_network(u32 ip) { return ip == 3 - me; }
 void menu_walk_start(void) {}
+int select_again(void) { return 0; }
 void settings_restart(void) { abort(); }
 int live_game(void) { return 1; }
 int net_configured(void) { return 1; }
 int net_share_on(void) { return 1; }
-int net_share_fast(void) { return 1; }
+int net_share_fast(u32 ip) { return 1; }
 void net_share_sink(NetRbSink s) {}
 int net_room_members(u32 *ids, int max) { ids[0] = 1; ids[1] = 2; return 2; }
 const char *net_player_name(void) { return my_name; }
@@ -62,6 +63,7 @@ int main(int argc, char **argv) {
     snprintf(my_name, sizeof my_name, "P%u", me);
     GetCurrentDirectoryA(sizeof root, root);
     get.answer = -1;
+    memset(&no_hash, 0xff, sizeof no_hash);
     read_mods();
     enabled = 1;
     room_members();
@@ -69,7 +71,30 @@ int main(int argc, char **argv) {
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\r\n")] = 0;
         if (!strcmp(line, "quit")) return 0;
-        if (!strncmp(line, "pick ", 5)) {
+        if (!strcmp(line, "check")) {
+            if (room.fighter != 0 || !room.accepted || availability(0) != SHARE_SAME) return 6;
+            u64 buttons = 0;
+            room.css = 1;
+            mod_room_pad(0, &buttons);
+            if (!(buttons & 1)) return 8;
+            puts(".");
+            fflush(stdout);
+            continue;
+        }
+        if (!strcmp(line, "list")) {
+            if (nmods != 1 || !prepare(mods)) return 9;
+            package_close(&mods[0].pack);  /* only the background fingerprint is available */
+            index_tick();
+        } else if (!strcmp(line, "request")) {
+            u64 cards[8] = {0}, buttons = 1;
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
+            if (mod_room_extras(cards, 8) != 1) return 10;
+            ShareTile tile = {cards[0], 0, 0};
+            mod_room_grid(&tile, 1, 144, 82);
+            mod_room_cards(cards, pads);
+            mod_room_pad(0, &buttons);
+            if (buttons || same(room.want, empty_hash)) return 11;
+        } else if (!strncmp(line, "pick ", 5)) {
             int i = atoi(line + 5);
             if (i < 0 || i >= nmods || !mods[i].nslots) return 3;
             Slot s = mods[i].slots[0];
@@ -83,12 +108,23 @@ int main(int argc, char **argv) {
             buttons = 1;
             mod_room_pad(0, &buttons);
             if (buttons) return 5;  /* no native lock-in until all peers acknowledge */
+            u32 first = room.serial;
+            buttons = 0;
+            mod_room_pad(0, &buttons);
+            buttons = 1;
+            mod_room_pad(0, &buttons);
+            if (buttons || room.serial != first) return 7;
             picks_look();
             if (picked != &mods[i]) return 4;
         } else if (!strcmp(line, "tick")) {
+            if (InterlockedExchange(&list_again, 0)) read_mods();
+            if (get.state == G_WAIT) get.asked_at = 0;
+            extras_tick();
             preview_tick();
             taker_tick();
             owner_tick();
+            /* Drive the worker to completion before the next virtual network tick. */
+            for (int i = 0; i < 4; i++) while (zips[i].state == Z_MAKING) Sleep(5);
             serve_tick();
         } else if (!strcmp(line, "leave")) leave_room();
         else {

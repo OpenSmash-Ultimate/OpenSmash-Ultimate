@@ -25,7 +25,7 @@ const unsigned char *overlay_coverage(unsigned *w, unsigned *h);
 /* The picture ovl_image asked for this frame (after overlay_quads): its parts' vertices (6 each: u, v 0..1, colour
  * the tint), pixels and version; returns the number of vertices, 0 when none. The first *under of them go under the
  * quads, the rest over them. */
-#define OVL_IMAGE_PARTS 24
+#define OVL_IMAGE_PARTS 512
 unsigned overlay_image(OverlayVertex v[OVL_IMAGE_PARTS * 6], unsigned *under, const unsigned char **rgba, unsigned *w, unsigned *h,
                        unsigned *version);
 #endif

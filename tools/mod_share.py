@@ -1,12 +1,17 @@
 """Selected movesets only. Local catalog, SHA-256 file manifests and clean installs for hle_mod_share.c."""
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import struct
 import sys
 import tempfile
+import time
 import unicodedata
 import xml.etree.ElementTree as ET
 import zlib
@@ -132,7 +137,7 @@ def portrait_info(folder, portraits, slots):
 
 
 def catalog(root):
-    """Only slot and identity metadata at boot. Read a moveset's bytes only when someone picks it."""
+    """Read slot and identity metadata independently of the background file comparison."""
     for name in mounted(root):
         if name.lower() in ("hdr", "hdr-assets", "hdr-stages", "hdr-motion") and (root / "dump/hdr/installed.json").exists():
             continue
@@ -173,8 +178,30 @@ def align(size):
     return (size + BLOCK - 1) // BLOCK * BLOCK
 
 
-def manifest(folder):
-    """Little endian count, then path length, UTF-8 path, byte count and SHA-256. No folder name or timestamps."""
+def load_hashes(root, name):
+    """What each file of the mod hashed to last time, {path: [size, modified, SHA-256]}, and the file that says it."""
+    path = root / "mods/.share-hashes" / (hashlib.sha256(name.encode()).hexdigest()[:24] + ".json")
+    try:
+        with path.open(encoding="utf-8") as f:
+            known = json.load(f)
+        return (known if isinstance(known, dict) else {}), path
+    except (OSError, ValueError):
+        return {}, path
+
+
+def save_hashes(path, known):
+    try:
+        path.parent.mkdir(exist_ok=True)
+        temp = path.with_suffix(f".{os.getpid()}")
+        temp.write_text(json.dumps(known, separators=(",", ":")), encoding="utf-8")
+        os.replace(temp, path)
+    except OSError as e:   # (only slower next time)
+        print(f"[share] {e}", file=sys.stderr)
+
+
+def manifest(folder, known=None):
+    """Little endian count, then path length, UTF-8 path, byte count and SHA-256. No folder name or timestamps.
+    known (load_hashes): a file of the same size and date there is not read again; it is left with what is here now."""
     paths = []
     for base, files in walk(folder):
         for filename in files:
@@ -187,25 +214,48 @@ def manifest(folder):
             paths.append(rel.encode())
     if not paths:
         raise ValueError("no files to share")
-    out = bytearray(struct.pack("<I", len(paths)))
-    size = 0
-    for rel in sorted(paths):
-        path = folder / rel.decode()
-        n = path.stat().st_size
-        size += align(n)
-        if size > MAX_BYTES or len(out) + 42 + len(rel) > MAX_LIST:
+    paths.sort()
+    old, found, size, length = known or {}, {}, 0, 4
+    for rel in paths:
+        info = (folder / rel.decode()).stat()
+        size += align(info.st_size)
+        length += 42 + len(rel)
+        if size > MAX_BYTES or length > MAX_LIST:
             raise ValueError("moveset too large")
-        out.extend(struct.pack("<H", len(rel)) + rel + struct.pack("<Q", n) + file_hash(path))
-    if align(len(out)) + size > MAX_BYTES:
+        was = old.get(rel.decode())
+        same = (isinstance(was, list) and was[:2] == [info.st_size, info.st_mtime_ns] and len(was) == 3
+                and isinstance(was[2], str) and re.fullmatch("[a-f0-9]{64}", was[2]))
+        found[rel.decode()] = [info.st_size, info.st_mtime_ns, was[2] if same else None]
+    if align(length) + size > MAX_BYTES:
         raise ValueError("moveset too large")
+    read = [rel for rel, entry in found.items() if entry[2] is None]
+    now = time.time_ns()
+    with ThreadPoolExecutor(4) as pool:
+        for rel, digest in zip(read, pool.map(lambda rel: file_hash(folder / rel), read)):
+            found[rel][2] = digest.hex()
+    out = bytearray(struct.pack("<I", len(paths)))
+    for rel in paths:
+        n, _, digest = found[rel.decode()]
+        out.extend(struct.pack("<H", len(rel)) + rel + struct.pack("<Q", n) + bytes.fromhex(digest))
+    if known is not None:
+        known.clear()   # (a file written a moment ago may be written again within the same tick of its date)
+        known.update((rel, entry) for rel, entry in found.items() if now - entry[1] > 3 * 10**9)
     return bytes(out)
 
 
-def entries(data, total):
-    at = align(len(data))
+def known_manifest(root, name):
+    known, path = load_hashes(root, name)
+    before = dict(known)
+    data = manifest(root / "mods" / name, known)
+    if known != before:
+        save_hashes(path, known)
+    return data
+
+
+def listed(data):
+    """[(path, size, SHA-256)] of a manifest, checked."""
     count, = struct.unpack_from("<I", data)
-    offset = 4
-    seen = set()
+    offset, seen, out = 4, set(), []
     for _ in range(count):
         length, = struct.unpack_from("<H", data, offset)
         offset += 2
@@ -213,42 +263,120 @@ def entries(data, total):
         offset += length
         size, digest = struct.unpack_from("<Q32s", data, offset)
         offset += 40
-        if not valid(rel) or rel.casefold() in seen or at + size > total:
+        if not valid(rel) or rel.casefold() in seen:
             raise ValueError("invalid or duplicate moveset file")
         seen.add(rel.casefold())
-        yield rel, at, size, digest
-        at += align(size)
-    if not count or offset != len(data) or at != total:
+        out.append((rel, size, digest))
+    if not count or offset != len(data):
         raise ValueError("incomplete moveset manifest")
+    return out
 
 
-def unpack(part, length, expected, stage):
-    """Check every file, including local copies and zero-length files, before touching the active folder."""
+def entries(data, packed, total):
+    """(path, where in the package, bytes there, size, SHA-256) of each file. packed: the package's list of bytes there."""
+    files = listed(data)
+    if len(packed) != 8 * len(files):
+        raise ValueError("incomplete moveset list")
+    at = align(len(data) + len(packed))
+    for (rel, size, digest), (n,) in zip(files, struct.iter_unpack("<Q", packed)):
+        if n > size or (size and not n) or at + n > total:
+            raise ValueError("invalid moveset file")
+        yield rel, at, n, size, digest
+        at += align(n)
+    if at != total:
+        raise ValueError("incomplete moveset package")
+
+
+def package(folder, data, out):
+    """What goes over the network: the manifest, how many bytes each file takes, then the files, each compressed when that
+    makes it smaller (a moveset to about a third) and starting on a block, so files the other player has can be left out."""
+    files = listed(data)
+
+    def pack(entry):
+        rel, size, digest = entry
+        raw = (folder / rel).read_bytes()
+        if len(raw) != size or hashlib.sha256(raw).digest() != digest:
+            raise ValueError(f"{rel} changed")
+        small = zlib.compress(raw, 6)
+        return small if len(small) < size else raw
+
+    packed = []
+    with out.open("wb") as f, ThreadPoolExecutor(max(2, min(8, (os.cpu_count() or 4) // 2))) as pool:
+        f.seek(align(len(data) + 8 * len(files)))
+        waiting, left = deque(), iter(files)
+        while True:
+            while len(waiting) < 16 and (entry := next(left, None)):
+                waiting.append(pool.submit(pack, entry))
+            if not waiting:
+                break
+            body = waiting.popleft().result()
+            packed.append(len(body))
+            f.write(body.ljust(align(len(body)), b"\0"))
+        f.truncate()
+        f.seek(0)
+        f.write(data + struct.pack(f"<{len(packed)}Q", *packed))
+
+
+def unpack(part, length, expected, stage, mine=None):
+    """Check every file, including local copies and zero-length files, before touching the active folder.
+    mine: the folder here and its manifest; a file that is the same there was not sent."""
     total = part.stat().st_size
     if not 4 <= length <= MAX_LIST or not length <= total <= MAX_BYTES:
         raise ValueError("invalid moveset size")
+    folder, here = (mine[0], set(listed(mine[1]))) if mine else (None, ())
     with part.open("rb") as source:
         data = source.read(length)
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError("moveset manifest changed")
         fighter = False
-        for rel, at, size, digest in entries(data, total):
+        for rel, at, packed, size, digest in entries(data, source.read(8 * struct.unpack_from("<I", data)[0]), total):
             fighter |= SLOT.match(rel) is not None
-            source.seek(at)
             dest = stage / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             with dest.open("xb") as f:
-                left = size
-                while left:
-                    chunk = source.read(min(left, 1 << 20))
-                    if not chunk:
-                        raise ValueError("incomplete moveset file")
-                    f.write(chunk)
-                    left -= len(chunk)
+                if (rel, size, digest) in here:
+                    with (folder / rel).open("rb") as own:
+                        shutil.copyfileobj(own, f, 1 << 20)
+                else:
+                    source.seek(at)
+                    if packed < size:
+                        inflate(source, packed, size, f, rel)
+                    else:
+                        copy(source, size, f)
             if file_hash(dest) != digest:
                 raise ValueError(f"wrong contents for {rel}")
         if not fighter:
             raise ValueError("no fighter in the moveset")
+
+
+def copy(source, left, f):
+    while left:
+        chunk = source.read(min(left, 1 << 20))
+        if not chunk:
+            raise ValueError("incomplete moveset file")
+        f.write(chunk)
+        left -= len(chunk)
+
+
+def inflate(source, packed, size, f, rel):
+    """Never more than the size the manifest gives, whatever the bytes say."""
+    stream = zlib.decompressobj()
+    data = b""
+    try:
+        while size and not stream.eof:
+            if not data:
+                data = source.read(min(packed, 1 << 20))
+                packed -= len(data)
+            out = stream.decompress(data, min(size, 1 << 20))
+            if not out and not data and not packed:
+                break
+            data = stream.unconsumed_tail
+            f.write(out)
+            size -= len(out)
+    except zlib.error as e:
+        raise ValueError(f"wrong contents for {rel}") from e
+    if size:
+        raise ValueError(f"wrong contents for {rel}")
 
 
 def install(tree, scratch, name, length, expected, previous, version=""):
@@ -259,17 +387,19 @@ def install(tree, scratch, name, length, expected, previous, version=""):
     with tempfile.TemporaryDirectory(dir=scratch) as temp:
         stage = Path(temp) / "mod"
         stage.mkdir()
-        unpack(scratch / "data.part", length, expected, stage)
-        if version and metadata(stage)[1] != version:
-            raise ValueError("info.toml does not match the offered version")
-        old = os.path.lexists(dest)
+        old, mine = os.path.lexists(dest), None
         if old and not dest.is_dir():
             raise ValueError("cannot replace a file or a broken link")
         if previous != "new":
-            if not old or name not in mounted(Path(tree.root)) or hashlib.sha256(manifest(dest)).hexdigest() != previous:
+            data = manifest(dest) if old and name in mounted(Path(tree.root)) else b""
+            if hashlib.sha256(data).hexdigest() != previous:
                 raise ValueError("your copy changed during the transfer")
+            mine = dest, data
         elif old:
             raise ValueError("another folder already has this name")
+        unpack(scratch / "data.part", length, expected, stage, mine)
+        if version and metadata(stage)[1] != version:
+            raise ValueError("info.toml does not match the offered version")
         state = tree.load()
         if state.get("hdr_only") or (name.lower() in mods.HDR_FOLDERS and (Path(tree.root) / "dump/hdr/installed.json").exists()):
             raise ValueError("cannot replace HDR files")
@@ -308,6 +438,16 @@ def install(tree, scratch, name, length, expected, previous, version=""):
             print(f"[share] previous copy saved in {backup}", file=sys.stderr)
 
 
+def background():
+    """The game that asked goes first."""
+    if os.name == "nt":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.SetPriorityClass.argtypes = ctypes.c_void_p, ctypes.c_uint32
+        kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000)   # BELOW_NORMAL_PRIORITY_CLASS
+
+
 def main(root, action, session, *args):
     if not re.fullmatch(r"[0-9a-f-]+", session):
         raise ValueError("invalid share session")
@@ -317,27 +457,38 @@ def main(root, action, session, *args):
     if action == "catalog":
         (scratch / "catalog").write_text("".join(catalog(root)), encoding="utf-8")
     elif action == "index":
-        # Private-room badges only. No file names or bytes leave this process.
+        # Private-room badges only: read ahead of any room, each one said as it is done. No file names or bytes leave this process.
+        background()
+        names = [row.split("\t")[1] for row in catalog(root) if row.startswith("M\t")]
         with (scratch / "index").open("w", encoding="utf-8", newline="\n") as out:
-            for row in catalog(root):
-                if not row.startswith("M\t"):
-                    continue
-                name = row.split("\t")[1]
+            for name in names:
                 try:
-                    digest = hashlib.sha256(manifest(root / "mods" / name)).hexdigest()
-                    out.write(f"{digest}\t{name}\n")
+                    data = known_manifest(root, name)
+                    size = align(len(data)) + sum(align(n) for _, n, _ in listed(data))
+                    out.write(f"{hashlib.sha256(data).hexdigest()}\t{size}\t{metadata(root / 'mods' / name)[1]}\t{name}\n")
                 except (OSError, ValueError) as e:
                     print(f"[share] cannot compare {name}: {e}", file=sys.stderr)
-    elif action == "pack":
-        name, = args
+                    out.write(f"{'f' * 64}\t0\t\t{name}\n")
+                out.flush()
+    elif action in ("pack", "zip"):
+        name, *expected = args
         check_name(name)
         if name not in mounted(root):
             raise ValueError("not an active standalone moveset")
-        folder = root / "mods" / name
-        data = manifest(folder)
-        # Local prefix only: the version for this pick, not part of the wire manifest.
-        version = metadata(folder)[1].encode("ascii")
-        (scratch / "manifest").write_bytes(struct.pack("<32s", version) + data)
+        data = known_manifest(root, name)
+        if action == "zip":
+            background()
+            if [hashlib.sha256(data).hexdigest()] != expected:
+                raise ValueError("your copy changed since it was picked")
+            try:
+                package(root / "mods" / name, data, scratch / "package")
+            except ValueError:   # (an edit that kept a file's size and date: read it all next time)
+                load_hashes(root, name)[1].unlink(missing_ok=True)
+                raise
+        else:
+            # Local prefix only: the version for this pick, not part of the wire manifest.
+            version = metadata(root / "mods" / name)[1].encode("ascii")
+            (scratch / "manifest").write_bytes(struct.pack("<32s", version) + data)
     elif action == "install":
         import mods
         name, length, expected, previous, version = args

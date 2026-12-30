@@ -85,17 +85,18 @@ The overlay shows the code after `Online`. A lobby code is not a password: anyon
 
 ### Sharing a selected moveset (Windows)
 
-In a private room, on LAN or in a lobby with a code, both players need a build with the same sharing protocol. Picking a fighter compares **only its active moveset folder**, including bundled `.nro` plugins. It does not send a list of your collection, standalone `skyline/plugins` files or unrelated mods. Install fighters from a multi-mod pack in separate folders to share them individually.
+Both players need a build with the same sharing protocol. The game checks active movesets in the background and caches file hashes locally. In a private Local Wireless room it automatically exchanges moveset fingerprints with the other players in that room. Missing fighters also share their names, versions, sizes and portrait previews. Install fighters from a multi-mod pack in separate folders to share them individually.
 
-- **Same files:** no prompt. Each file's relative path, size and SHA-256 count, so even a same-size edit is detected.
-- **Missing moveset:** you can ask the other player for it. A new install turns off mods occupying the same costume slots.
+- **Matching files** need no prompt. Each file's relative path, size and SHA-256 count. Files whose size and modification time are unchanged can reuse a cached hash.
+- **An up arrow** means another player needs your moveset. Pick the fighter to offer it.
+- **A down arrow** marks a fighter you can request. When the layout has room, missing fighters appear in grey at the end of the grid. Press A on one to ask for it, or Minus to ask again when another player has picked it. An install turns off mods occupying the same costume slots.
 - **Different copies:** the game suggests the newer numeric `version` from `info.toml` (`1.10` is newer than `1.9`), even if the person who picked the fighter has the older one. A folder name isn't proof of a version. If the versions are missing, equal or unclear, the player asked to choose can select **OK** to request the other copy or **Not Now** to get a second prompt offering their own. Decline both to change nothing.
 
 Both players must agree before files are sent. **Only accept movesets from someone you trust:** plugins are programs. Hashes verify that the files match, not that they're safe. Unchanged files are copied locally; only the file list and changed or missing files need downloading. The game verifies a fresh folder before replacing the old one. This removes obsolete files from play and saves the previous folder under `mods/.share-backups/`. For a linked moveset, the backup is the link; the external source stays untouched.
 
 A new fighter can often be [added without restarting](SKYLINE.md#mods-without-a-restart-windows). Replacing a loaded version needs a fresh game so the old plugin is no longer running. The game prepares it in the background or restarts if memory is low, then returns to the room. If the host updates, the room briefly closes and the host may have to let players back in. Wait for everyone to return before starting the match.
 
-The public lobby still requires matching mods. Through a lobby server, downloads are limited to about 200 KB/s. `SSBU_MOD_SHARE=0` turns sharing off.
+The game compresses files before sending them. For faster downloads in official private rooms, both players can turn off **Always use the relay** in **Online** and restart. A direct connection reveals your IP address to the other player. If either player prefers the relay or a direct connection fails, the lobby carries the download at about 300 KB/s in menus and 200 KB/s during play. The public lobby still requires matching mods. `SSBU_MOD_SHARE=0` turns sharing off.
 
 > **Tested so far:** two games on one PC. Not yet: two PCs over the internet.
 

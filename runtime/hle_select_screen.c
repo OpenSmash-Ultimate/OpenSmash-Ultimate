@@ -138,7 +138,40 @@ static void share_tiles(Cpu *c, Cpu entry, u64 layout, u64 screen, u64 begin, u6
     else mod_room_grid(grid, placed, grid[1].x - grid[0].x, grid[0].y - grid[cols].y);
     *c = saved;
 }
+#define NEW 0x710392e290ull   /* (align, size), the other half of FREE */
+#define UI_RANDOM 0xfd5f7fa78ull   /* ui_chara_random */
+/* In a private room, the other players' fighters that are not here (hle_mod_share.c) after the last one, before Random: the game
+ * places and picks out tiles of theirs as any other, and knows no more of them than their number. What they show is drawn over
+ * them (mod_share_draw.h), and A on one asks for it instead of taking it. Returns how many went in. */
+static u64 add_extras(Cpu *c, u64 vec, u64 begin, u64 n, u32 tiles) {
+    u64 ui[SHARE_EXTRAS];
+    u64 k = 0, most = tiles > n ? tiles - n : 0, count = mod_room_enabled() && n > 1 && most ? mod_room_extras(ui, most < SHARE_EXTRAS ? (unsigned)most : SHARE_EXTRAS) : 0;
+    for (u64 i = 0; i < count; i++) {
+        int here = 0;
+        for (u64 j = 0; j < n; j++) here |= (ld64(begin + 8 * j) & 0xffffffffffull) == ui[i];
+        if (!here) ui[k++] = ui[i];
+    }
+    if (!k) return 0;
+    Cpu saved = *c;
+    c->sp = (c->sp - 0x200) & ~0xFull;
+    c->x[0] = 0x10; c->x[1] = 8 * (n + k);
+    rt_call(c, NEW);
+    u64 to = c->x[0];
+    if (to) {
+        u64 last = ld64(begin + 8 * (n - 1)), first = ld64(begin), at = (last & 0xffffffffffull) == UI_RANDOM ? n - 1 : n;
+        for (u64 i = 0; i < at; i++) st64(to + 8 * i, ld64(begin + 8 * i));
+        for (u64 i = 0; i < k; i++) st64(to + 8 * (at + i), (first & ~0xffffffffffull) | ui[i]);
+        if (at < n) st64(to + 8 * (at + k), last);
+        st64(vec, to); st64(vec + 8, to + 8 * (n + k)); st64(vec + 16, to + 8 * (n + k));
+        c->x[0] = begin;
+        rt_call(c, FREE);
+        say("[css] %llu fighters of the other players at the end\n", (unsigned long long)k);
+    }
+    *c = saved;
+    return to ? k : 0;
+}
 #else
+static u64 add_extras(Cpu *c, u64 vec, u64 begin, u64 n, u32 tiles) { (void)c; (void)vec; (void)begin; (void)n; (void)tiles; return 0; }
 static void share_tiles(Cpu *c, Cpu entry, u64 layout, u64 screen, u64 begin, u64 n) {
     (void)c; (void)entry; (void)layout; (void)screen; (void)begin; (void)n;
 }
@@ -159,6 +192,10 @@ static void grid(Cpu *c) {
                 (unsigned long long)n, tiles, (unsigned long long)(n - tiles));
         }
         st64(vec + 8, begin + 8ull * tiles);
+    }
+    else if (layout && add_extras(c, vec, begin, n, tiles)) {
+        begin = ld64(vec); end = ld64(vec + 8);
+        n = (end - begin) / 8;
     }
     Cpu entry = *c;
     rt_call(c, orig_grid);

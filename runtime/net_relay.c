@@ -2224,7 +2224,15 @@ int net_share_on(void) {
     configure();
     return share_sink && !net_backend && !(official_relay() && !strcmp(room, "smash"));
 }
-int net_share_fast(void) { return joined && !lobby; }
+int net_share_fast(u32 ip) {
+    if (!joined || !lobby) return joined;
+    u64 t = now_ms();
+    int yes = 0;
+    AcquireSRWLockShared(&peers_lock);
+    for (int i = 0; i < npeers && !yes; i++) yes = peers[i].ip == ip && usable(&peers[i], t) && !doubtful(&peers[i], t);
+    ReleaseSRWLockShared(&peers_lock);
+    return yes;
+}
 void net_share_send(u32 dst, const void *data, u32 len) {
     if (joined && client_sock != INVALID_SOCKET && len && net_share_on()) net_send(my_ip, NET_SHARE_PORT, dst ? dst : NET_BROADCAST, NET_SHARE_PORT, data, len);
 }

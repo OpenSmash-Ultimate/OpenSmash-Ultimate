@@ -44,11 +44,8 @@ def fixture(root, version, plugin, name="Fighter"):
 
 def bundle(folder, scratch):
     data = share.manifest(folder)
-    payload = bytearray(data.ljust(share.align(len(data)), b"\0"))
-    for path in sorted(folder.rglob("*"), key=lambda x: x.relative_to(folder).as_posix().encode()):
-        if path.is_file():
-            payload.extend(path.read_bytes().ljust(share.align(path.stat().st_size), b"\0"))
-    write(scratch / "data.part", payload)
+    scratch.mkdir(parents=True, exist_ok=True)
+    share.package(folder, data, scratch / "data.part")
     return len(data), hashlib.sha256(data).hexdigest()
 
 
@@ -137,6 +134,27 @@ class Install(unittest.TestCase):
         write(self.old / "fighter/test/model/body/c80/skin.bin", b"change" * 3500)
         self.assertNotEqual(original, share.manifest(self.old))
 
+    def test_background_index_reuses_unchanged_files(self):
+        root = Path(self.tree.root)
+        for f in self.old.rglob("*"):
+            if f.is_file():
+                os.utime(f, (1, 1))
+        first = share.known_manifest(root, "Fighter")
+        with patch.object(share, "file_hash", wraps=share.file_hash) as read:
+            self.assertEqual(first, share.known_manifest(root, "Fighter"))
+            read.assert_not_called()
+            write(self.old / "plugin.nro", b"NEW")
+            self.assertNotEqual(first, share.known_manifest(root, "Fighter"))
+            read.assert_called_once_with(self.old / "plugin.nro")
+
+    def test_compressed_bundle_round_trip(self):
+        data = share.manifest(self.new)
+        part = self.scratch / "data.part"
+        self.assertLess(part.stat().st_size, (self.new / "fighter/test/model/body/c80/skin.bin").stat().st_size)
+        stage = self.scratch / "unpacked"
+        share.unpack(part, len(data), hashlib.sha256(data).hexdigest(), stage)
+        self.assertEqual(share.manifest(stage), data)
+
     def test_paths_and_duplicate_files(self):
         for bad in ["../plugin.nro", "a/.git/b", "x.dll", "a//b", "a:b", "x/COM1.txt", "x\\plugin.nro", "a/../b"]:
             self.assertFalse(share.valid(bad), bad)
@@ -144,7 +162,7 @@ class Install(unittest.TestCase):
             return struct.pack("<H", len(name)) + name + struct.pack("<Q32s", 0, hashlib.sha256(b"").digest())
         data = struct.pack("<I", 2) + entry(b"x") + entry(b"X")
         with self.assertRaisesRegex(ValueError, "duplicate"):
-            list(share.entries(data, share.BLOCK))
+            list(share.entries(data, bytes(16), share.BLOCK))
 
     def test_metadata_and_fallback(self):
         write(self.old / "info.toml", b'version = 1.10 # trailing zero matters\n')
@@ -176,13 +194,18 @@ class Peers(unittest.TestCase):
         self.addCleanup(d.cleanup)
         self.a, self.b = [Path(d.name) / name for name in ("A", "B")]
 
-    def exchange(self, responses=("1", "1"), damage=False, both=False, later_pick=None):
+    def exchange(self, responses=("1", "1"), damage=False, both=False, later_pick=None, check_both=False, from_grid=False):
         peers, logs = [], []
         for i, root in enumerate((self.a, self.b)):
             root.mkdir(parents=True, exist_ok=True)
             (root / "helper.py").write_text(
                 f"import sys\nsys.path.insert(0, {str(ROOT / 'tools')!r})\nsys.stdout=sys.stderr\n"
-                "from pathlib import Path\nimport mod_share, mods\nmods.apply=lambda *a, **kw: None\n"
+                "from pathlib import Path\nimport mod_share, mods\n"
+                "def apply(tree, *a, **kw):\n"
+                "    path=Path(tree.root)/'dump/skyline/mods.txt'\n"
+                "    path.parent.mkdir(exist_ok=True,parents=True)\n"
+                "    path.write_text(''.join(n+'\\n' for n,m in tree.load()['mods'].items() if m.get('enabled')))\n"
+                "mods.apply=apply\n"
                 "mod_share.main(Path.cwd(), *sys.argv[1:])\n", encoding="utf-8")
             log = (root / "log").open("w+b")
             logs.append(log)
@@ -196,11 +219,15 @@ class Peers(unittest.TestCase):
             self.addCleanup(p.wait, 5)
             self.addCleanup(p.kill)
         installed, sent = [], [[], []]
-        for tick in range(25):
+        for tick in range(35):
             for i, p in enumerate(peers):
                 cmd = "pick 0" if not tick and (not i or both) else "tick"
-                if tick == 8 and later_pick:
+                if from_grid:
+                    cmd = {(0, 0): "list", (4, 1): "request"}.get((tick, i), "tick")
+                if tick == 15 and later_pick:
                     cmd = later_pick(i) or cmd
+                if tick == 34 and check_both:
+                    cmd = "check"
                 p.stdin.write(cmd + "\n")
                 p.stdin.flush()
                 for line in p.stdout:
@@ -335,8 +362,11 @@ class Peers(unittest.TestCase):
 
     def test_new_moveset(self):
         a = fixture(self.a, "2.0", b"new")
-        installed, _, logs = self.exchange()
+        # The sender's original press completes, and the recipient's first pick
+        # after loading works without a second prompt or transfer.
+        installed, _, logs = self.exchange(later_pick=lambda i: "pick 0" if i else None, check_both=True)
         self.assertEqual(installed, [1], logs)
+        self.assertIn("loaded, telling the room it matches", logs[1])
         self.assertEqual(share.manifest(a), share.manifest(self.b / "mods/Fighter"))
 
     def test_owner_declines(self):
@@ -344,6 +374,14 @@ class Peers(unittest.TestCase):
         installed, sent, logs = self.exchange(("0", "1"))
         self.assertEqual((installed, sent), ([], [[], []]), logs)
         self.assertIn("declined", logs[1])
+
+    def test_request_from_guest_tile_without_owner_picking(self):
+        a = fixture(self.a, "1.0", b"new")
+        write(a / "ui/replace/chara/chara_7/chara_7_custom_00.bntx", b"tile")
+        installed, _, logs = self.exchange(from_grid=True)
+        self.assertEqual(installed, [1], logs)
+        self.assertIn("Ask P1 for this moveset", logs[1])
+        self.assertEqual(share.manifest(a), share.manifest(self.b / "mods/Fighter"))
 
 
 if __name__ == "__main__":

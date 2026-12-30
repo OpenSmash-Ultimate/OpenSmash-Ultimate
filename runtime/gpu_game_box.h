@@ -23,7 +23,7 @@ static GbRect gb_button(int yes, int chosen)
 
 #ifdef _WIN32
 #pragma comment(lib, "gdi32.lib")
-static struct { unsigned char *px; unsigned w, h, version; size_t cap; char key[900]; } gb;
+static struct { unsigned char *px; unsigned w, h, version; size_t cap; char key[4096]; } gb;
 static HFONT gb_fonts[2];
 static int gb_state;      /* 0 not tried, 1 the fonts are there, -1 not */
 static const wchar_t *gb_bold = L"Open Sans";

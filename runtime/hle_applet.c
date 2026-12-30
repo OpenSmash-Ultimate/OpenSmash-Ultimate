@@ -212,6 +212,16 @@ static void css_loop(Cpu *c) {
             pads[i] = card ? (int)ld32(card + 0x390) : -1;
             if (card) ui[i] = ld64(card + 0x200) & 0xffffffffffull;
         }
+        ShareHand at[8] = {0};
+        hands = ld64(css + 0xdf0);
+        for (int i = 0; hands && i < 8; i++) {
+            u64 hand = hands + 0x130ull * i;
+            if (!players || players + 16ull * i >= end || ld64(hand) != ld64(hands)) continue;
+            /* The remote card also has a hand record, but no visible glove. */
+            float y = *P(float, hand + 0xe4);
+            at[i] = (ShareHand){*P(float, hand + 0xe0), y, pads[i] >= 0 && pads[i] < 8, pads[i], y < -140};
+        }
+        mod_room_hands(at);
         mod_room_cards(ui, pads);
     }
 #endif

@@ -9,23 +9,40 @@ typedef struct Member {
     u32 revision;
     u64 pages;
     int complete, heard;             /* heard: their game speaks this version */
+    u8 has[MODS / 8], told[MODS / 8];   /* by OUR catalog: they have it (its hash may still be on its way); its name is to be told */
+    Request icon_req;                /* the picture of one of our fighters they lack, and its blocks still to send */
+    u64 icon_want;
     u8 face[FACE_BYTES];
 } Member;
 static Member members[PEERS];
+/* The other players' fighters that are not here: at the end of the select screen, to be asked for there. */
+enum { EXTRAS = 64 };
+typedef struct Extra {
+    Pick pick;                       /* its name and size, once told (named); sequence 0 */
+    int named, tries;
+    u32 revision;                    /* the list it was last in */
+    u64 asked, received;
+    u8 *face;
+} Extra;
+static Extra extras[EXTRAS];
+static int nextras;
+static u64 extras_changed;
 static struct {
     int live, seat, pad, fighter, pressed, pending, accepted, retry;
     int css, random;                 /* the select screen is up, by the game's scene; Random under the hand and it may not be */
-    u64 cards[8], frame, replay, since;
+    u64 cards[8], frame, replay, since, pressed_at;
     int pads[8], colors[8];
     u32 serial;
     ShareTile tiles[256];
     unsigned count;
     float dx, dy;
+    Digest want, over;               /* the extra fighter asked for with A, and the one under the hand */
+    int listed;                      /* the open screen has tiles of extra fighters */
+    ShareHand hands[8];
+    u64 moved;                       /* when this game's hand last moved */
 } room;
-static u32 room_epoch;
 static volatile LONG indexing;
 static u64 last_index;
-static Digest empty_hash;
 static u8 face_out[FACE_BYTES];
 static int face_ready;
 static u32 face_version;
@@ -36,6 +53,57 @@ static Member *member(u32 ip) {
     for (int i = 0; ip && i < PEERS; i++) if (members[i].ip == ip) return members + i;
     return NULL;
 }
+/* ---- the other players' fighters (lock held) ---- */
+static Extra *extra_of(u32 ip, Digest hash) {
+    for (int i = 0; i < nextras; i++) if (same(extras[i].pick.req.hash, hash) && (!ip || extras[i].pick.req.ip == ip)) return extras + i;
+    return NULL;
+}
+static void extra_drop(int i) {
+    free(extras[i].face);
+    memmove(extras + i, extras + i + 1, (size_t)(--nextras - i) * sizeof *extras);
+    memset(extras + nextras, 0, sizeof *extras);
+    face_version++;
+}
+static void extras_drop(u32 ip) {
+    for (int i = nextras - 1; i >= 0; i--) if (!ip || extras[i].pick.req.ip == ip) extra_drop(i);
+}
+static void extra_seen(u32 ip, const u8 *key, const u8 *hash, u32 rev) {
+    Digest k, h;
+    memcpy(k.b, key, 32); memcpy(h.b, hash, 32);
+    if (same(h, empty_hash) || same(h, no_hash)) return;
+    for (int i = 0; i < nextras; i++) if (same(extras[i].pick.item.key, k)) {
+        Extra *e = extras + i;
+        if (e->pick.req.ip != ip) return;   /* (two of them have it: one tile) */
+        e->revision = rev;
+        if (same(e->pick.req.hash, h)) return;
+        free(e->face);
+        *e = (Extra){.pick = {.req = {ip, 0, h}, .item = {.key = k}}, .revision = rev};
+        return;
+    }
+    if (nextras < EXTRAS) extras[nextras++] = (Extra){.pick = {.req = {ip, 0, h}, .item = {.key = k}}, .revision = rev};
+}
+static void extra_named(const Pick *p) {
+    Extra *e = extra_of(p->req.ip, p->req.hash);
+    if (!e || e->named || !same(e->pick.item.key, p->item.key)) return;
+    e->pick = *p;
+    e->named = 1; e->asked = 0; e->tries = 0;
+    extras_changed = now();
+    face_version++;
+    SAY("%s has %s", p->who, p->item.name);
+}
+static void extra_face_in(Request r, unsigned block, const u8 *data) {
+    Extra *e = extra_of(r.ip, r.hash);
+    if (!e || !e->named || (e->received >> block & 1)) return;
+    if (!e->face && !(e->face = calloc(1, FACE_BYTES))) return;
+    memcpy(e->face + BLOCK * block, data, BLOCK);
+    e->received |= 1ull << block;
+    if (e->received == FACE_ALL) face_version++;
+}
+static Extra *extra_ui(u64 ui) {
+    for (int i = 0; ui && i < nextras; i++) if (extras[i].named && extras[i].pick.item.ui == ui) return extras + i;
+    return NULL;
+}
+
 /* The active mod of a fighter on the screen; color: its costume, -1 any (a tile). A mod with a fighter of its own has every
  * costume of that fighter; one for a fighter of the game only the costumes it has files for. */
 static int ui_mod(u64 ui, int color) {
@@ -51,15 +119,17 @@ static int ui_mod(u64 ui, int color) {
     }
     return -1;
 }
+/* (their list is here, or its entry for this mod said it all) */
 static int availability(int id) {
     int status = SHARE_SAME;
     for (int i = 0; i < PEERS; i++) {
         Member *m = members + i;
         if (!m->ip) continue;
-        if (!m->complete || same(mods[id].index_hash, empty_hash)) {
+        int has = m->has[id / 8] >> id % 8 & 1;
+        if (!has && m->complete) return SHARE_MISSING;
+        if (!has || same(mods[id].index_hash, empty_hash) || same(m->files[id], empty_hash)) {
             if (!status) status = SHARE_CHECKING;
-        } else if (same(m->files[id], empty_hash)) return SHARE_MISSING;
-        else if (!same(m->files[id], mods[id].index_hash)) status = SHARE_DIFFERENT;
+        } else if (!same(m->files[id], mods[id].index_hash) || same(m->files[id], no_hash)) status = SHARE_DIFFERENT;
     }
     return status;
 }
@@ -74,7 +144,7 @@ static int room_members(void) {
     }
     if (!n) return 0;
     AcquireSRWLockExclusive(&lock);
-    if (!room.live) { room.fighter = room.pad = -1; room.live = 1; room.since = now(); room_epoch++; }
+    if (!room.live) { room.fighter = room.pad = -1; room.live = 1; room.since = now(); }
     for (int i = 0; i < PEERS; i++) {
         Member *m = members + i;
         if (!m->ip) continue;
@@ -84,6 +154,7 @@ static int room_members(void) {
         for (int j = 0; j < NOTICES; j++) if (peers[j].req.ip == m->ip) {
             memset(peers + j, 0, sizeof peers[j]); settled[j] = (Request){0};
         }
+        extras_drop(m->ip);
         memset(m, 0, sizeof *m);
         face_version++;
     }
@@ -106,53 +177,67 @@ static void room_send(const u8 *data, u32 len) {
     }
 }
 
-/* A separate, low priority worker hashes the active movesets for tile badges.
+/* A separate, low priority worker hashes the active movesets as the game starts and whenever they change, each one said as
+ * it is done; what a file hashed to is kept (tools/mod_share.py), so only the first time takes long. Never waits for a room.
  * A selected fighter takes priority and gets a fresh hash in prepare(). */
-static DWORD WINAPI index_worker(void *arg) {
-    u32 epoch = (u32)(uintptr_t)arg;
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-    char id[64], dir[1200], args[100], path[1300], line[200];
-    snprintf(id, sizeof id, "%lx-%llx-%x-0", GetCurrentProcessId(), (unsigned long long)now(), epoch);
-    snprintf(dir, sizeof dir, "%s/mods/.incoming/%s", root, id);
-    if (CreateDirectoryA(dir, NULL)) {
-        snprintf(args, sizeof args, "index %s", id);
-        snprintf(path, sizeof path, "%s/index", dir);
-        if (!mods_run_script("mod_share.py", args, 600000, NULL)) {
-            FILE *f = fopen(path, "rb");
-            AcquireSRWLockExclusive(&lock);
-            if (room.live && room_epoch == epoch && f) {
-                while (fgets(line, sizeof line, f)) {
-                    line[strcspn(line, "\r\n")] = 0;
-                    if (strlen(line) <= 65 || line[64] != '\t') continue;
-                    for (int j = 0; j < nmods; j++)
-                        if (!strcmp(line + 65, mods[j].item.name) && same(empty_hash, mods[j].index_hash))
-                            mods[j].index_hash = from_hex(line);
-                }
-                revision++;
-            }
-            ReleaseSRWLockExclusive(&lock);
-            if (f) fclose(f);
+static char index_dir[1200];
+static u32 index_epoch;
+static void index_read(unsigned ms) {
+    (void)ms;
+    char path[1300], line[300];
+    snprintf(path, sizeof path, "%s/index", index_dir);
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        size_t n = strlen(line);
+        if (!n || line[n - 1] != '\n') break;   /* (still being written) */
+        line[n - 1] = 0;
+        char *size = n > 66 && line[64] == '\t' ? line + 65 : NULL, *version = size ? strchr(size, '\t') : NULL, *name = version ? strchr(version + 1, '\t') : NULL;
+        if (!name) continue;
+        *version++ = 0; *name++ = 0;
+        AcquireSRWLockExclusive(&lock);
+        if (catalog_epoch != index_epoch) { ReleaseSRWLockExclusive(&lock); break; }
+        for (int j = 0; j < nmods; j++) if (!strcmp(name, mods[j].item.name) && same(empty_hash, mods[j].index_hash)) {
+            mods[j].index_hash = from_hex(line);
+            mods[j].item.size = strtoull(size, NULL, 10);
+            snprintf(mods[j].item.version, VER, "%s", version);
+            revision++;
         }
-        DeleteFileA(path);
-        RemoveDirectoryA(dir);
+        ReleaseSRWLockExclusive(&lock);
     }
+    fclose(f);
+}
+static DWORD WINAPI index_worker(void *arg) {
+    (void)arg;
+    char path[1300];
+    u64 t = now();
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    if (!apart("index", "", index_dir, index_read)) {
+        index_read(0);
+        SAY("movesets compared in %llu ms", (unsigned long long)(now() - t));
+    }
+    snprintf(path, sizeof path, "%s/index", index_dir);
+    DeleteFileA(path);
+    RemoveDirectoryA(index_dir);
     InterlockedExchange(&indexing, 0);
     return 0;
 }
+static void index_start(void) {
+    if (nmods <= 0 || index_epoch == catalog_epoch || InterlockedExchange(&indexing, 1)) return;
+    index_epoch = catalog_epoch;
+    HANDLE t = CreateThread(NULL, 0, index_worker, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+    else { index_epoch = 0; InterlockedExchange(&indexing, 0); }
+}
 enum { PAGE = 15 };
 static void index_tick(void) {
-    static u32 started, sent;
+    static u32 sent;
     u8 b[HEAD + 4 + PAGE * 64];
     if (nmods < 0) return;
-    if (nmods && started != room_epoch && !InterlockedExchange(&indexing, 1)) {
-        HANDLE t = CreateThread(NULL, 0, index_worker, (void *)(uintptr_t)room_epoch, 0, NULL);
-        if (t) { CloseHandle(t); started = room_epoch; }
-        else InterlockedExchange(&indexing, 0);
-    }
     AcquireSRWLockShared(&lock);
     u32 rev = revision;
     ReleaseSRWLockShared(&lock);
-    if (sent == rev && now() - last_index < 2500) return;
+    if (now() - last_index < (sent == rev ? 2500 : 250)) return;   /* (many are done at once while the index is made) */
     last_index = now(); sent = rev;
     for (int at = 0; at == 0 || at < nmods; at += PAGE) {
         int n = nmods - at < PAGE ? nmods - at : PAGE;
@@ -178,21 +263,103 @@ static void index_in(Member *m, u32 rev, const u8 *p, u32 len) {
         m->revision = rev;
         m->pages = m->complete = 0;
         memset(m->files, 0, sizeof m->files);
+        memset(m->has, 0, sizeof m->has);
     }
     for (u32 i = 0; i < n; i++) {
         const u8 *key = p + 4 + 64*i;
-        for (int j = 0; j < nmods; j++) if (!memcmp(key, mods[j].item.key.b, 32))
+        int here = 0;
+        for (int j = 0; j < nmods; j++) if (!memcmp(key, mods[j].item.key.b, 32)) {
             memcpy(m->files[j].b, key + 32, 32);
+            m->has[j / 8] |= (u8)(1 << j % 8);
+            here = 1;
+        }
+        if (!here) extra_seen(m->ip, key, key + 32, rev);
     }
     m->pages |= 1ull << (at / PAGE);
     m->complete = !total || m->pages == (1ull << ((total + PAGE - 1) / PAGE)) - 1;
+    for (int i = nextras - 1; m->complete && i >= 0; i--) if (extras[i].pick.req.ip == m->ip && extras[i].revision != rev) extra_drop(i);
 }
 
+/* Asks for the names of the others' fighters that are not here, then for their pictures one after another; answers the same. */
+static int extras_tick(void) {
+    u64 t = now();
+    int asks = 0, busy = 0;
+    u8 b[HEAD + 8];
+    for (int i = 0; i < EXTRAS; i++) {
+        int len = 0;
+        AcquireSRWLockExclusive(&lock);
+        Extra *e = extras + i;
+        u32 ip = i < nextras ? e->pick.req.ip : 0;
+        if (ip && t - e->asked >= 700 && asks < 16) {
+            if (!e->named) { head(b, M_ITEM_GET, e->pick.req); len = HEAD; }
+            else if (e->pick.face && e->received != FACE_ALL && e->tries < 40) {
+                head(b, M_FACE_GET, e->pick.req);
+                w64(b + HEAD, FACE_ALL ^ e->received);
+                len = HEAD + 8;
+                asks = 16;   /* (one picture at a time) */
+                e->tries++;
+            }
+            if (len) { e->asked = t; asks++; }
+        } else if (ip && e->named && e->pick.face && e->received != FACE_ALL && e->tries < 40) asks = 16;
+        ReleaseSRWLockExclusive(&lock);
+        if (len && ldn_in_network(ip)) net_share_send(ip, b, (u32)len);
+    }
+    for (int i = 0; i < PEERS; i++) {
+        Member *m = members + i;
+        for (int j = 0; m->ip && j < nmods; j++) {
+            AcquireSRWLockExclusive(&lock);
+            int tell = m->told[j / 8] >> j % 8 & 1;
+            u32 ip = m->ip;
+            m->told[j / 8] &= (u8)~(1 << j % 8);
+            ReleaseSRWLockExclusive(&lock);
+            if (tell && ldn_in_network(ip)) advertise(mods + j, ip, 0);
+        }
+        AcquireSRWLockShared(&lock);
+        Request r = m->icon_req;
+        int wants = m->ip && m->icon_want;
+        ReleaseSRWLockShared(&lock);
+        for (int j = 0; wants && j < nmods; j++) if (same(mods[j].index_hash, r.hash)) {
+            Mod *o = mods + j;
+            if (!o->face && !o->faceless) {
+                u8 *face = malloc(FACE_BYTES);
+                if (face && local_face(o, face)) o->face = face;
+                else { free(face); o->faceless = 1; }
+            }
+            break;
+        }
+        busy |= wants;
+    }
+    return busy;
+}
+
+/* The fighters to put at the end of a select screen that opens: those with a tile of their own that no mod here has. */
+unsigned mod_room_extras(u64 *ui, unsigned most) {
+    unsigned n = 0;
+    AcquireSRWLockExclusive(&lock);
+    for (int i = 0; room.live && i < nextras && n < most; i++) {
+        u64 u = extras[i].named ? extras[i].pick.item.ui : 0;
+        int here = !u || ui_mod(u, -1) >= 0;
+        for (unsigned j = 0; j < n; j++) here |= ui[j] == u;
+        if (!here) ui[n++] = u;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    return n;
+}
+void mod_room_hands(const ShareHand hands[8]) {
+    AcquireSRWLockExclusive(&lock);
+    for (int i = 0; i < 8; i++)
+        if (hands[i].there && hands[i].pad >= 0 && (hands[i].x != room.hands[i].x || hands[i].y != room.hands[i].y)) room.moved = now();
+    memcpy(room.hands, hands, sizeof room.hands);
+    ReleaseSRWLockExclusive(&lock);
+}
 void mod_room_grid(const ShareTile *tiles, unsigned count, float dx, float dy) {
     if (count > 256 || !(dx > 0 && dy > 0)) return;
     AcquireSRWLockExclusive(&lock);
     memcpy(room.tiles, tiles, count * sizeof *tiles);
+    extras_changed = 0;
     room.count = count; room.dx = dx; room.dy = dy;
+    room.listed = 0;
+    for (unsigned i = 0; i < count; i++) room.listed |= extra_ui(tiles[i].ui) && ui_mod(tiles[i].ui, -1) < 0;
     ReleaseSRWLockExclusive(&lock);
 }
 static void room_change(int id) {
@@ -200,6 +367,73 @@ static void room_change(int id) {
     room.fighter = id;
     room.pending = room.accepted = 0;
     room.replay = 0;
+}
+static void member_has(Member *m, int id, Digest hash) {
+    m->has[id / 8] |= (u8)(1 << id % 8);
+    m->files[id] = hash;
+}
+/* A live addition changes catalog indices, not room membership. Publish one complete snapshot.
+ * Retain the peers' picks so an outstanding request can be acknowledged without another press. */
+static void publish_mods(Mod *next, int count) {
+    int old[MODS], added = -1;
+    AcquireSRWLockExclusive(&lock);
+    for (int j = 0; j < count; j++) {
+        Mod *o = next + j;
+        old[j] = -1;
+        for (int k = 0; k < nmods; k++) if (!strcmp(o->item.name, mods[k].item.name) && same(o->item.key, mods[k].item.key)) {
+            old[j] = k;
+            o->shown = mods[k].shown;
+            o->index_hash = mods[k].index_hash;
+            o->item.size = mods[k].item.size;
+            memcpy(o->item.version, mods[k].item.version, VER);
+            break;
+        }
+        if (installed.req.ip && !strcmp(o->item.name, installed.item.name) && same(o->item.key, installed.item.key)) {
+            added = j;
+            o->index_hash = installed.req.hash;
+            o->item.size = installed.item.size;
+            memcpy(o->item.version, installed.item.version, VER);
+        }
+    }
+    for (int i = 0; i < PEERS; i++) {
+        Member *m = members + i;
+        if (!m->ip) continue;
+        Digest files[MODS];
+        u8 has[MODS / 8];
+        memcpy(files, m->files, sizeof files);
+        memcpy(has, m->has, sizeof has);
+        memset(m->files, 0, sizeof m->files);
+        memset(m->has, 0, sizeof m->has);
+        memset(m->told, 0, sizeof m->told);
+        for (int j = 0; j < count; j++) {
+            int k = old[j];
+            if (k >= 0 && (has[k / 8] >> (k % 8) & 1)) member_has(m, j, files[k]);
+        }
+        if (added >= 0 && m->ip == installed.req.ip) {
+            member_has(m, added, installed.req.hash);
+            Request r = peers[i].req;
+            if (!peers[i].hover && r.seq && same(r.hash, installed.req.hash)) {
+                settled[i] = m->matched = r;
+                m->face_asked = 0;
+            }
+        }
+    }
+    for (int k = 0; k < nmods; k++) { free(mods[k].slots); free(mods[k].face); package_close(&mods[k].pack); }
+    memcpy(mods, next, sizeof mods);
+    InterlockedExchange(&nmods, count);
+    for (int i = nextras - 1; i >= 0; i--) if (counterpart(&extras[i].pick.item)) extra_drop(i);
+    room.over = room.want = empty_hash;
+    room.listed = 0;
+    for (unsigned i = 0; i < room.count; i++) room.listed |= extra_ui(room.tiles[i].ui) && ui_mod(room.tiles[i].ui, -1) < 0;
+    room_change(-1);
+    picked = hovered = NULL;
+    face_ready = 0;
+    catalog_epoch++;
+    revision++;
+    last_index = 0;
+    ReleaseSRWLockExclusive(&lock);
+    if (added >= 0) SAY("%s loaded, telling the room it matches", installed.item.name);
+    installed = (Pick){0};
 }
 void mod_room_cards(const u64 ui[8], const int pads[8]) {
     AcquireSRWLockExclusive(&lock);
@@ -213,7 +447,13 @@ void mod_room_cards(const u64 ui[8], const int pads[8]) {
         }
         int fighter = -1, apart = 0;
         for (int j = 0; j < nmods; j++) apart |= mods[j].item.ui && availability(j) != SHARE_SAME;
+        apart |= room.listed;
         room.random = 0;
+        room.over = empty_hash;
+        for (int s = 0; s < 8; s++) if (pads[s] >= 0 && pads[s] < 8 && ui_mod(ui[s], -1) < 0) {
+            Extra *e = extra_ui(ui[s]);
+            if (e) { room.over = e->pick.req.hash; room.pad = pads[s]; break; }
+        }
         for (int s = 0; s < 8; s++) if (pads[s] >= 0 && pads[s] < 8) {
             int id = ui_mod(ui[s], room.colors[s]);
             if (id < 0 && ui[s] == UI_RANDOM && apart) { room.random = 1; room.pad = pads[s]; }
@@ -253,6 +493,16 @@ static int others_apart(u64 t) {
 /* By the scene, not by the time since its last frame: a screen that stutters (files read, the other game loading) reads
  * the press afterwards, and it has to have been held back. */
 static int room_up(u64 t) { return room.live && (room.css || t - room.frame < 500); }
+/* The hand is on its way over the other player's fighters: the tile under it is known a frame late. */
+static int near_extra(u64 t) {
+    if (!room.listed || t - room.moved > 60) return 0;
+    for (unsigned i = 0; i < room.count; i++) if (extra_ui(room.tiles[i].ui) && ui_mod(room.tiles[i].ui, -1) < 0)
+        for (int h = 0; h < 8; h++) if (room.hands[h].there && room.hands[h].pad >= 0) {
+            float x = room.hands[h].x - room.tiles[i].x, y = room.hands[h].y - room.tiles[i].y;
+            if (fabsf(x) < room.dx / 2 + 25 && fabsf(y) < room.dy / 2 + 25) return 1;
+        }
+    return 0;
+}
 /* Don't let a missing fighter lock in, including when a player confirms with
  * Plus. A fresh press is a new pick even when the cursor hasn't moved. */
 void mod_room_pad(u32 id, u64 *buttons) {
@@ -272,16 +522,28 @@ void mod_room_pad(u32 id, u64 *buttons) {
             break;
         }
         if (others_apart(t)) *buttons &= ~(u64)PLUS;
+        if (!same(room.over, empty_hash) && (int)id == room.pad) {   /* one of theirs: A asks for it */
+            if (hit & A) room.want = room.over;
+            *buttons &= ~(u64)(A | PLUS);
+        } else if (near_extra(t)) *buttons &= ~(u64)A;
         if (room.random && room.fighter < 0 && (int)id == room.pad) *buttons &= ~(u64)(A | PLUS);
         if (room.fighter >= 0 && (int)id == room.pad) {
             if (hit & B) room_change(room.fighter);
             if (!room.accepted) {
-                if (hit & (A | PLUS)) {
+                /* Keep the sequence stable while the first comparison and its reply are in flight. */
+                if ((hit & (A | PLUS)) && (!room.pending || t - room.pressed_at >= 1500)) {
                     room_change(room.fighter);
+                    room.pressed_at = t;
                     room.pending = 1;
                 }
                 *buttons &= ~(u64)(A | PLUS);
-            } else if (room.replay > t && !(down & B)) *buttons |= A;
+            } else if (room.replay && !(down & B)) {
+                /* Start the press on the first pad poll after confirmation. The game can be
+                 * busy reopening fighter select for longer than the whole press. */
+                if (room.replay == 1) room.replay = t + 85;
+                if (room.replay > t) *buttons |= A;
+                else room.replay = 0;
+            }
         }
     }
     ReleaseSRWLockExclusive(&lock);
@@ -290,21 +552,40 @@ static void room_accepted(Request r) {
     Member *m = member(r.ip);
     if (!m || !room.pending || r.seq != room.serial || room.fighter < 0 || !same(r.hash, mods[room.fighter].index_hash)) return;
     m->ok = r;
-    m->files[room.fighter] = r.hash;
+    member_has(m, room.fighter, r.hash);
     for (int i = 0; i < PEERS; i++) if (members[i].ip &&
         (members[i].ok.seq != r.seq || !same(members[i].ok.hash, r.hash))) return;
     if (!room.accepted) {
         room.accepted = 1;
-        room.replay = now() + 85;
+        room.replay = 1;
+        SAY("all players have %s (selection %u)", mods[room.fighter].item.name, r.seq);
     }
 }
 
 /* Preview requests are just a mask of missing thumbnail blocks. They cannot
  * select a path, read a package block, or grant permission for a download. */
 static int preview_send(u8 *out, u32 *ip) {
-    if (!face_ready || !hovered) return 0;
     int have = 0;
     AcquireSRWLockExclusive(&lock);
+    for (int i = 0; i < PEERS && !have; i++) {   /* (a fighter of the list, nobody's pick: extras_tick has its picture) */
+        Member *m = members + i;
+        if (!m->ip || !m->icon_want) continue;
+        const u8 *face = NULL;
+        for (int j = 0; j < nmods; j++) if (same(mods[j].index_hash, m->icon_req.hash)) {
+            if (mods[j].faceless) m->icon_want = 0;
+            face = mods[j].face;
+        }
+        if (!face || !m->icon_want) continue;
+        unsigned block = 0;
+        while (!(m->icon_want >> block & 1)) block++;
+        m->icon_want &= ~(1ull << block);
+        head(out, M_FACE, m->icon_req);
+        out[HEAD] = (u8)block;
+        memcpy(out + HEAD + 1, face + BLOCK * block, BLOCK);
+        *ip = m->ip;
+        have = 1;
+    }
+    if (have || !face_ready || !hovered) { ReleaseSRWLockExclusive(&lock); return have; }
     for (int i = 0; i < PEERS; i++) {
         Member *m = members + i;
         if (!m->ip || !m->face_want || m->face_req.seq != sequence || sequence != room.serial) continue;
@@ -363,8 +644,20 @@ int mod_room_view(ShareView *v) {
     for (int j = 0; j < nmods; j++) status[j] = availability(j);
     for (int i = 0; i < PEERS; i++) silent |= members[i].ip && !members[i].heard;
     v->dx = room.dx; v->dy = room.dy;
+    memcpy(v->hand, room.hands, sizeof v->hand);
+    /* Once locked in, the glove moves to Ready to Fight. The game's hand
+     * record still points at the token on the grid. */
+    if (room.accepted && room.seat >= 0 && room.seat < 8 && !room.replay) v->hand[room.seat].there = 0;
     for (unsigned i = 0; i < room.count; i++) {
         int id = ui_mod(room.tiles[i].ui, -1);
+        Extra *e = id < 0 ? extra_ui(room.tiles[i].ui) : NULL;
+        if (e && v->nextra < SHARE_EXTRAS) {
+            v->extra[v->nextra].x = room.tiles[i].x;
+            v->extra[v->nextra].y = room.tiles[i].y;
+            v->extra[v->nextra].ui = e->pick.item.ui;
+            snprintf(v->extra[v->nextra].name, sizeof v->extra[0].name, "%s", e->pick.item.label[0] ? e->pick.item.label : e->pick.item.name);
+            v->nextra++;
+        }
         if (id < 0 || !status[id]) continue;
         v->tile[v->ntiles].x = room.tiles[i].x;
         v->tile[v->ntiles].y = room.tiles[i].y;
@@ -381,6 +674,12 @@ int mod_room_view(ShareView *v) {
             v->card[i].status = differ ? SHARE_DIFFERENT : SHARE_MISSING;
             snprintf(v->card[i].name, sizeof v->card[i].name, "%s", p->item.label[0] ? p->item.label : p->item.name);
         } else if (id >= 0 && room.pads[i] >= 0) v->card[i].status = status[id];
+        else if (id < 0 && room.listed && extra_ui(room.cards[i])) {   /* (one of theirs under a hand: the game here has no picture of it) */
+            Pick *p = &extra_ui(room.cards[i])->pick;
+            v->card[i].preview = 1;
+            v->card[i].status = SHARE_MISSING;
+            snprintf(v->card[i].name, sizeof v->card[i].name, "%s", p->item.label[0] ? p->item.label : p->item.name);
+        }
     }
     if (room.fighter >= 0 && !room.accepted) {
         int st = status[room.fighter];
@@ -393,18 +692,36 @@ int mod_room_view(ShareView *v) {
     if (room.random && room.fighter < 0) v->msg = "Random is off: you two don't have the same fighters";
     if (retry && !(room.fighter >= 0 && room.pending && !room.accepted))
         v->msg = differ ? "Your copy of this fighter is different  Minus: ask again" : "You don't have this fighter  Minus: ask for it";
+    if (!same(room.over, empty_hash)) {
+        Extra *e = extra_of(0, room.over);
+        static char say[120];
+        if (e) snprintf(say, sizeof say, "%s has this fighter and you don't  A: ask for it", e->pick.who);
+        if (e) v->msg = say;
+    }
     ReleaseSRWLockShared(&lock);
     return 1;
 }
+static void face_rgba(const u8 *face, unsigned char *rgba) {
+    for (int i = 0; i < FACE_W * FACE_H; i++) {
+        unsigned v = r16(face + 2 * i);
+        for (int c = 0; c < 4; c++) *rgba++ = (u8)(((v >> (4 * c)) & 15) * 17);
+    }
+}
+int mod_room_extra_face(u64 ui, unsigned char *rgba) {
+    AcquireSRWLockShared(&lock);
+    Extra *e = extra_ui(ui);
+    int there = e && e->received == FACE_ALL;
+    if (there) face_rgba(e->face, rgba);
+    ReleaseSRWLockShared(&lock);
+    return there;
+}
 int mod_room_face(int seat, unsigned char *rgba) {
     AcquireSRWLockShared(&lock);
+    u64 ui = room.cards[seat];
     int from = preview_slot(seat);
     Member *m = from < 0 ? NULL : member(peers[from].req.ip);
     int there = m && m->received == FACE_ALL;
-    for (int i = 0; there && i < FACE_W * FACE_H; i++) {
-        unsigned v = r16(m->face + 2 * i);
-        for (int c = 0; c < 4; c++) *rgba++ = (u8)(((v >> (4 * c)) & 15) * 17);
-    }
+    if (there) face_rgba(m->face, rgba);
     ReleaseSRWLockShared(&lock);
-    return there;
+    return there || (from < 0 && mod_room_extra_face(ui, rgba));
 }

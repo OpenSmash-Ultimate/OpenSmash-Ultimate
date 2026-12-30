@@ -47,6 +47,7 @@ u64 find_pane(Cpu *c, u64 layout, u64 fmt, u32 k) {
 u32 layout_tiles(Cpu *c, u64 layout) { (void)c; (void)layout; return layout_n; }
 void say(const char *fmt, ...) { (void)fmt; }
 int ss_log(void) { return 0; }
+u64 add_extras(Cpu *c, u64 vec, u64 begin, u64 n, u32 tiles) { return 0; }
 void share_tiles(Cpu *c, Cpu entry, u64 layout, u64 screen, u64 begin, u64 n) { (void)c; (void)entry; (void)layout; (void)screen; (void)begin; (void)n; }
 %(function)s
 /* argv: tiles in the layout, entries in the vector (fighters + Random), tile size, then the rows' counts */
