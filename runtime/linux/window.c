@@ -33,6 +33,15 @@ static int cursor_hidden;
 static Uint64 mouse_moved_at;
 
 void gfx_hotkey(int n);   /* (gpu_d3d11.c) F1 + n was pressed */
+void pad_sdl_lock(int on);   /* (hle_pad.c) */
+
+/* An event taken while the input thread leaves SDL alone (pad_sdl_lock says why). */
+static int next_event(SDL_Event *e) {
+    pad_sdl_lock(1);
+    int got = SDL_PollEvent(e);
+    pad_sdl_lock(0);
+    return got;
+}
 
 /* ---- display.ini's window ----------------------------------------------------------------- */
 static void note_size(void) {   /* the window's inside, in pixels, for the swap chain */
@@ -238,7 +247,11 @@ void rt_window_loop(int every, void (*status)(void)) {
     Uint64 last = SDL_GetTicks64();
     for (;;) {
         SDL_Event e;
-        int got = window ? SDL_WaitEventTimeout(&e, 8) : (SDL_Delay(50), 0);
+        int got = 0;
+        if (window) {
+            SDL_WaitEventTimeout(NULL, 8);   /* (NULL: it stays in the queue, so the wait needs no lock) */
+            got = next_event(&e);
+        } else SDL_Delay(50);
         while (got) {
             switch (e.type) {
             case SDL_QUIT:
@@ -293,7 +306,7 @@ void rt_window_loop(int every, void (*status)(void)) {
                 }
                 break;
             }
-            got = SDL_PollEvent(&e);
+            got = next_event(&e);
         }
         Uint64 now = SDL_GetTicks64();
         int asked = display_take_mode();   /* (the settings menu) */
