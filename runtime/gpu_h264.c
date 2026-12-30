@@ -524,6 +524,8 @@ void h264_drain(H264Picture got, void *user) {
     (void)got; (void)user;
     if (ff.state > 0) ff.flush_buffers(ff.ctx);
 }
+void h264_open_ahead(const char *folder) { (void)folder; }   /* (opened when a movie needs it: nothing slow to do ahead) */
+void h264_ahead_closed(void) {}
 #else
 #include <stdio.h>
 int h264_decode(const uint8_t *data, uint32_t size, uint64_t tag, H264Picture got, void *user) {
