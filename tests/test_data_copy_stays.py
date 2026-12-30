@@ -18,20 +18,23 @@ UPDATE = {**GAME, "kind": "update", "title_id": "01006A800016E800", "name": "u.n
 
 
 class DataCopyStays(unittest.TestCase):
-    def commands(self, program, copy=None, in_place="1"):
+    def commands(self, program, copy=None, in_place="1", nsz=False):
         with tempfile.TemporaryDirectory() as d:
             modules = os.path.join(d, "dump", "modules")
             os.makedirs(modules)
             if copy is not None:
                 Path(modules, "program-01006a800016e000.nca").write_bytes(b"x" * copy)
+            # (nsz: the game was an .nsz, and is read from the plain copy of it in dump/nsz)
+            game = {**GAME, "path": os.path.join(d, "dump", "nsz", "Game.nsp")} if nsz else GAME
+            program = game if program is GAME else program
             ran = []
             with mock.patch.multiple(B, MODULES=modules, ROOT=d, log=lambda *_a: None, romfs_checked=lambda: True,
                                      run=lambda argv, _why, **_k: ran.append(argv)), \
                     mock.patch.object(game_version, "scan_problem", return_value=None), \
-                    mock.patch.object(gamefiles, "base_program", return_value=GAME), \
+                    mock.patch.object(gamefiles, "base_program", return_value=game), \
                     mock.patch.object(gamefiles, "where", side_effect=lambda r: r["path"]), \
                     mock.patch.object(B.DataCheck, "wanted", return_value=False), \
-                    mock.patch.dict(os.environ, {"SSBU_DATA_IN_PLACE": in_place}):
+                    mock.patch.dict(os.environ, {"SSBU_DATA_IN_PLACE": in_place or ""}):
                 B.write_romfs_cfg(d, "keys", lambda: (program["path"], "", program, {"contents": []}))
             return [("decrypt" if "decrypt" in a else "in place" if "--in-place" in a else "copy" if str(a[3]).endswith("e000.nca") else "other")
                     for a in ran if a[1].endswith("nca.py")]
@@ -49,6 +52,13 @@ class DataCopyStays(unittest.TestCase):
         for program in (GAME, UPDATE):
             self.assertEqual(self.commands(program, in_place="0"), ["decrypt", "copy"])
             self.assertEqual(self.commands(program, copy=100, in_place="0"), ["copy"])
+
+    def test_off_the_plain_copy_of_an_nsz_is_read_and_no_second_one_made(self):
+        for program in (GAME, UPDATE):
+            self.assertEqual(self.commands(program, in_place=None), ["decrypt", "copy"])               # (an .xci: as ever)
+            self.assertEqual(self.commands(program, in_place=None, nsz=True), ["in place"])
+            self.assertEqual(self.commands(program, copy=100, in_place=None, nsz=True), ["copy"])      # (made already: read)
+            self.assertEqual(self.commands(program, in_place="0", nsz=True), ["decrypt", "copy"])      # (by hand)
 
 
 if __name__ == "__main__":

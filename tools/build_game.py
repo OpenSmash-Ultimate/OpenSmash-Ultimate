@@ -1441,7 +1441,7 @@ def write_romfs_cfg(game, keys, the_program):
         run([sys.executable, os.path.join("tools", "nca.py"), "romfs-cfg", *nca_ref(program), "--keys", keys, "--out", cfg],
             f"The game data inside {gamefiles.where(program)} can't be read in place (see above). Put the game's data in "
             f"{game} as romfs.bin: unencrypted, with the 13.0.5 update applied (setup guide part 2).")
-    elif state == "encrypted" and data_in_place() and not decrypted_copy(program):   # (no decrypted copy: read where it is, decrypted as read)
+    elif state == "encrypted" and (data_in_place() or plain_copy_of_ours(program)) and not decrypted_copy(program):   # (no decrypted copy: read where it is, decrypted as read)
         log(f"  {gamefiles.where(program)}: the game's data read in place, decrypted as it is read (SSBU_DATA_IN_PLACE=1: "
             "no copy; the file must stay where it is)")
         run([sys.executable, os.path.join("tools", "nca.py"), "romfs-cfg", *nca_ref(program), "--keys", keys, "--out", cfg, "--in-place"],
@@ -1459,7 +1459,7 @@ def write_romfs_cfg(game, keys, the_program):
                          f"OpenSmash also needs the game itself (its program .nca, or its .nsp) in {game}, next to it."
                          + (" " + hint if hint else ""))
         base_cfg = os.path.join("dump", "modules", "romfs_base.cfg")
-        if base["romfs"] != "plain" and data_in_place() and not decrypted_copy(base):   # (the base read where it is: no decrypted copy of it)
+        if base["romfs"] != "plain" and (data_in_place() or plain_copy_of_ours(base)) and not decrypted_copy(base):   # (the base read where it is: no decrypted copy of it)
             log(f"  {gamefiles.where(base)}: the game's own data read in place, decrypted as it is read (SSBU_DATA_IN_PLACE=1: "
                 "no copy; the file must stay where it is)")
             base_ref = [*nca_ref(base), "--in-place"]
@@ -1522,6 +1522,16 @@ def data_in_place():
     stay where it was at install (as a romfs.bin read in place must), and each read costs its decryption (AES
     instructions: measured per GB in the handoff)."""
     return os.environ.get("SSBU_DATA_IN_PLACE", "").strip() == "1"
+
+
+def plain_copy_of_ours(record):
+    """Whether the game was given as an .nsz, and this NCA lies in the plain copy tools/nsz.py made of it (dump/nsz). That copy is
+    OpenSmash's own and stays, so with "Save disk space" off too the data is read from it: a decrypted copy beside it was
+    14 GB more, and nothing read the first one again. SSBU_DATA_IN_PLACE=0, by hand: decrypted all the same."""
+    if os.environ.get("SSBU_DATA_IN_PLACE", "").strip() == "0":
+        return False
+    ours = os.path.normcase(os.path.realpath(os.path.join(ROOT, "dump", "nsz"))) + os.sep
+    return os.path.normcase(os.path.realpath(record["path"])).startswith(ours)
 
 
 def unverified_warning(report):
