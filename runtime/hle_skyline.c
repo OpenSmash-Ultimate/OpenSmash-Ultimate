@@ -171,10 +171,12 @@ static void cover(u64 at) {
 static void cover(u64 at) { (void)at; }
 #endif
 
+static void csk_add_under(u64 target);
 HLE(A64HookFunction) {
     u64 asked = c->x[0], target = rt_moved_in_13_0_5(asked), replace = c->x[1], result = c->x[2];
     char a[96], b[96], m[96];
     note_hook_target(target);
+    csk_add_under(target);
     u64 original = rt_hook_function(target, replace);
     if (target != asked) LOG("A64HookFunction at %s: a 13.0.4 address, moved", rt_describe(asked, m, sizeof m));
     if (target != asked && plugin_version_warn()) {   /* (plugin_version.h: the plugin of the replacement, else the one calling) */
@@ -338,6 +340,7 @@ static void csk_adding(void);
 static int env_int(const char *name, int otherwise);
 static void csk_record_added(Cpu *c);   /* (the entry's color_start_index: the match's costume) */
 static void csk_keep(u64 entry);
+static u64 csk_add_inner;   /* (csk_add_under) */
 static void csk_add_traced(Cpu *c) {
     char who[96];
     static int delay = -1;
@@ -347,7 +350,7 @@ static void csk_add_traced(Cpu *c) {
     fprintf(stderr, "[skyline] t=%.3f thread %lu: a character added to the CSK Collection by %s\n", rt_now_ns() / 1e9,
             (unsigned long)GetCurrentThreadId(), rt_describe(c->x[30] - 4, who, sizeof who));
     csk_record_added(c);   /* (the real function keeps the entry; this notes which costume the match must use) */
-    csk_keep(c->x[0]);
+    if (!csk_add_inner) csk_keep(c->x[0]);
     rt_call(c, csk_add_original);
 }
 /* Whether a place rt_describe named ("module+0x...") is in the CSK Collection. A copy of it that a mod brings in
@@ -360,6 +363,25 @@ static int csk_place(const char *described) {
     if (strncmp(described, CSK_NAME, n)) return 0;
     while (described[n] == '_') n++;
     return described[n] == '+';
+}
+/* Every character on its way into the CSK Collection's list, as it ends up there: its add goes on in a function of its own,
+ * which Dionysus hooks as it loads. That gives a character without a base one, and adds the ones of its own mods (Blaziken's)
+ * straight to what it hooked, so none of the hooks on the export sees those. This one goes under Dionysus': before the first
+ * hook on anything in the CSK Collection (target), or as the plugins are loaded (0). */
+static void csk_add_kept(Cpu *c) {
+    csk_keep(c->x[0]);
+    rt_call(c, csk_add_inner);
+}
+static void csk_add_under(u64 target) {
+    static int done;
+    char where[96];
+    if (done || (target && !csk_place(rt_describe(target, where, sizeof where)))) return;
+    u64 add = rt_symbol("add_chara_db_entry_info");
+    if (!add) return;
+    done = 1;
+    u32 first = *P(u32, add);
+    if (first >> 26 == 5) add += (u64)(i64)((i32)(first << 6) >> 4);   /* (b: the export is one jump) */
+    csk_add_inner = rt_hook_function(add, rt_native(csk_add_kept, "csk add, under the other hooks"));
 }
 static void csk_trace_hook(u64 at, u64 callback) {   /* (rt_inline_hook: each CSK hook's first run) */
     static u64 seen[64];
@@ -1886,12 +1908,13 @@ void csk_give_again(Cpu *c) {
             *PW(u64, at + m->at) = maps[i] + m->size - (mask + 1 + 16);
         }
         c->x[0] = at;
-        rt_call(c, csk_add_original);
+        rt_call(c, csk_add_inner ? csk_add_inner : csk_add_original);
         *c = was;
         for (int i = 0; i < e->maps; i++) { rt_callsym(c, "free", 1, maps[i]); *c = was; }   /* (it copied them) */
         rt_callsym(c, "free", 1, at);
         *c = was;
     }
+    LOG("%u characters given to the CSK Collection again", kept_chara_n);
 }
 
 HLE(add_chara_db_entry_info) {
@@ -2330,6 +2353,7 @@ void skyline_load_plugins(Cpu *c) {
         else { fprintf(stderr, "[skyline] probe done\n"); fflush(stderr); ExitProcess(0); }
     }
     fprintf(stderr, "[skyline] plugins installed %u acmd scripts, %u status scripts, %u line callbacks\n", acmd_n, status_n, line_n);
+    csk_add_under(0);
     u64 csk_add = rt_symbol("add_chara_db_entry_info");
     if (csk_add && !csk_add_original) csk_add_original = rt_hook_function(csk_add, rt_native(csk_add_traced, "csk add_chara_db_entry_info"));
     memcpy(c->x, saved, sizeof saved);

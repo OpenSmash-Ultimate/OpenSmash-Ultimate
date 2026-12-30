@@ -45,7 +45,8 @@ class NewGame(Exception):
 READ_LATER = re.compile(r"(fighter/(?!common/)|effect/(?!system/)|camera/fighter/|stage/|assist/|item/|pokemon/|boss/|enemy/|sp_enemy/|"
                         r"standard/|snapshot/|finding/|ui/replace(_patch)?/|ui/param/standard/standard_route_|sound/bank/(?!common/|narration/|menu/|system/)|stream:/|prebuilt:/movie/)")
 # ... what a mode reads as the player goes into it, once: not while the player is in it
-IN_A_MODE = {"ui/param/standard/standard_common.prc"}   # (Classic Mode's routes: main 13.0.5, f_71023e8db0)
+IN_A_MODE = {"ui/param/standard/standard_common.prc",   # (Classic Mode's routes: main 13.0.5, f_71023e8db0)
+             "ui/layout/info/info_melee/info_melee/layout.arc"}   # (a match's damage meters)
 # ... and what may stay the game's until its next start: nothing is missing without it
 CAN_WAIT = {"ui/param/database/ui_tips_db.prc"}
 # Folders in a mod that some plugin reads as the game starts (Dionysus' fighters: database/*.json)

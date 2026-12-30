@@ -885,10 +885,48 @@ static int hidden_from_arcropolis(const char *dir, const char *name) {
     return 0;
 }
 
+/* Which mods have a folder of the game's (fighter/kamui), looked up again every second: a mod's plugin may ask for a file of
+ * each fighter's every costume (Potemkin's: 24,000, most in no mod), and with 30 mods each such file was 30 questions to
+ * Windows - half a minute in which the plugins after it had not run, so their fighters missed the select screen. */
+enum { FOLDER_MODS = 512 };
+typedef struct { char name[60]; int mods; u64 when; u64 has[FOLDER_MODS / 64]; } ModFolder;
+static ModFolder mod_folders[512];
+static SRWLOCK mod_folders_lock = SRWLOCK_INIT;
+static int mods_with_folder(const char *rest, int mods, u64 *has) {   /* 0: not a path with two folders, every mod is to be asked */
+    ModFolder f = {0};
+    rest += strspn(rest, "/");
+    const char *end = strchr(rest, '/');
+    end = end ? strchr(end + 1, '/') : NULL;
+    if (!end || !end[1] || (size_t)(end - rest) >= sizeof f.name || strstr(rest, "..") || strstr(rest, "//")) return 0;
+    u32 h = 2166136261u;
+    for (int i = 0; i < end - rest; i++) h = (h ^ (u8)(f.name[i] = rest[i])) * 16777619u;
+    ModFolder *slot = &mod_folders[(h ^ h >> 16) % 512];
+    u64 now = GetTickCount64();
+    AcquireSRWLockShared(&mod_folders_lock);
+    int known = slot->mods == mods && now - slot->when < 1000 && !strcmp(slot->name, f.name);
+    if (known) memcpy(has, slot->has, sizeof f.has);
+    ReleaseSRWLockShared(&mod_folders_lock);
+    if (known) return 1;
+    for (int i = 0; i < mods && i < FOLDER_MODS; i++) {
+        char at[1300], path[1400];
+        snprintf(path, sizeof path, "%s/%s", mod_place(at, sizeof at, mods_list[i]), f.name);
+        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) f.has[i / 64] |= 1ull << i % 64;
+    }
+    f.mods = mods;
+    f.when = now;
+    memcpy(has, f.has, sizeof f.has);
+    AcquireSRWLockExclusive(&mod_folders_lock);
+    *slot = f;
+    ReleaseSRWLockExclusive(&mod_folders_lock);
+    return 1;
+}
 static void mods_path(char *out, size_t n, const char *rest) {
+    u64 has[FOLDER_MODS / 64];
     load_mods_list();
-    for (int i = mods_count; i-- > 0;) {
+    int mods = __atomic_load_n(&mods_count, __ATOMIC_ACQUIRE), sure = mods_with_folder(rest, mods, has);
+    for (int i = mods; i-- > 0;) {
         char at[1300];
+        if (sure && i < FOLDER_MODS && !(has[i / 64] >> i % 64 & 1)) continue;
         snprintf(out, n, "%s/%s", mod_place(at, sizeof at, mods_list[i]), rest);
         if (GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES) return;
     }

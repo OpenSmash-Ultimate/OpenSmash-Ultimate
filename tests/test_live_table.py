@@ -147,6 +147,9 @@ class OpenGameTests(unittest.TestCase):
     def test_one_with_classic_modes_routes_can(self):
         self.check(self.files('Thwomp', ['ui/param/standard/standard_common.prcx', 'ui/param/standard/standard_route_dossun.prc'], self.MOVESET))
 
+    def test_one_with_its_own_damage_meters_can(self):
+        self.check(self.files('Potemkin', ['fighter/kamui/model/body/c128/model.numdlb', 'ui/layout/info/info_melee/info_melee/layout.arc'], self.MOVESET))
+
     def test_what_the_game_reads_as_it_starts_cannot(self):
         for path in ('ui/layout/menu/main_menu/main_menu/layout.arc', 'ui/message/msg_name.msbt', 'ui/param/database/ui_chara_db.prcxml',
                      'fighter/common/param/fighter_param.prcxml', 'database/fighter.json', 'ui/message/msg_menu+us_en.msbt'):
