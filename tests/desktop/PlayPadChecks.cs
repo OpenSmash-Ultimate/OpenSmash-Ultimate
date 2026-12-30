@@ -93,6 +93,27 @@ static class PlayPadChecks
 
         // ---- a private room ----
         Go("DRADADDA", "play:room:friends", "opening the friends list"); Say(asked.Contains("room:friends"), "friends requested");
+        // Verify themed in-app Friends page and Back returning to Private Room
+        s.OpenFriendsPage("mods", "Cesar#0001");
+        s.SetFriendsState(
+        [
+            new FriendEntry("Alex#1042", "friend", true, true, "N4K2M-9P3QT", true, "invite", "pending", true, false, "N4K2M-9P3QT"),
+            new FriendEntry("Daniel#7721", "friend", true, false, "E2ABC-DEFGN", false, "invite", "accepted", false, true, "E2ABC-DEFGN"),
+            new FriendEntry("Carlos#3310", "friend", true, true, null, false, null, null, false, false, null),
+            new FriendEntry("Miguel#5504", "friend", true, false, null, false, null, null, false, false, null),
+            new FriendEntry("Sofia#8890", "received", false, false, null, false, null, null, false, false, null),
+            new FriendEntry("Mateo#4120", "friend", false, false, null, false, null, null, false, false, null),
+        ], "Paired with Daniel#7721 as Host. Start when ready!", false, false, true, true,
+        new FriendPairState(true, "E2ABC-DEFGN", "Daniel#7721", false, "invite", false));
+        Step(); Step();
+        Say(s.CurrentView == "friends", "themed friends page opens");
+        if (Environment.GetEnvironmentVariable("SSBU_TEST_PICTURES") is { Length: > 0 } friendsPicDir)
+        {
+            Directory.CreateDirectory(friendsPicDir);
+            using var ff = window.CaptureRenderedFrame();
+            ff?.Save(Path.Combine(friendsPicDir, "friends-themed.png"));
+        }
+        Go("B", "play:room:friends", "back from themed friends returns to Private Room", home: false);
         Go("DRADAA", "play:room:host", "hosting a room"); Say(asked.Contains("room:host"), "the room is asked for");
         Go("DRADADA", "key:0", "joining starts on the keyboard for the code"); Say(Hint("B") == "Cancel", "with nothing typed back leaves it");
         Go("AB", "key:0", "back takes a letter away", home: false); Go("B", "play:room:code", "and leaves the empty keyboard", home: false); Go("B", "play:room:join", "then the page", home: false); Go("BB", "play:open:vanilla", "and so on to the panels", home: false);

@@ -110,7 +110,7 @@ public sealed partial class ClassicSurface
                     PaintSign(g, before, x - off - l, cy, tall); PaintSign(g, after, x + navW + off, cy, tall); break;
                 }
             }
-            string active = _view switch { "play" => "nav:play", "news" => "nav:news", "settings" or "rooms" => "nav:settings", "profile" or "replay" => "", _ => "nav:mods" };
+            string active = _view switch { "play" or "friends" => "nav:play", "news" => "nav:news", "settings" or "rooms" => "nav:settings", "profile" or "replay" => "", _ => "nav:mods" };
             for (int i = 0; i < ids.Length; i++)
             {
                 float w = ArtworkTheme.TextWidth(g, names[i], nf) + lead;

@@ -1,9 +1,9 @@
-# Launcher friends service
+# Friends backend migration
 
-The launcher calls the authenticated **os_friends** RPC on its existing account server. A service maintainer must review and apply [friends.sql](friends.sql) before enabling real accounts. The migration expects Supabase auth users with UUID IDs and public profiles with the same ID, username and numeric tag. No account credentials belong in this checkout.
+`friends.sql` adds the `opensmash_social` schema and `public.os_friends(op, target, lobby)` RPC to the OpenSmash Supabase account database alongside `public.profiles(id, username, tag)`.
 
-To test locally, install `@electric-sql/pglite@0.6.4` in a temporary directory, copy [test_friends.mjs](test_friends.mjs) there and run it with Node from the repository root. The test creates three synthetic accounts in an in-memory PostgreSQL database.
+- Friend requests, friendships, blocks, online/in-game presence, open friend rooms, and pre-launch Host/Guest room pairings (invites and join requests) are stored in `opensmash_social` with direct table access revoked from `public`, `anon`, and `authenticated`.
+- Only regional official lobby codes (`[ENS][2-9]...`) are accepted; direct IP room codes are rejected at the database constraint level.
+- Presence expires automatically after 90 seconds; room pairings expire after 10 minutes unless renewed.
 
-Friends can request, accept, remove and block one another by exact display name. The list starts offline. Selecting Go online refreshes a 90-second presence lease while the list is open. Hosting from this list publishes a regional lobby code to all accepted friends or to the selected invitee while the launcher monitors the game. A lost connection lets the lease expire. Ordinary Host and Join never publish codes here.
-
-Visibility controls who receives the code. The relay still admits anyone holding a valid code. Enforcing membership after a code has been forwarded needs relay-side support. The launcher does not publish direct-IP host codes. A host can be choosing rules when a guest sees the invitation.
+Run `node server/test_friends.mjs` against `@electric-sql/pglite` to verify the schema and RPCs locally.

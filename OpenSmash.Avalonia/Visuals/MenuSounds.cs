@@ -227,6 +227,7 @@ public sealed partial class ClassicSurface
         // (the buttons of the pages without rows count as well)
         "settings" => $"{_settingsTab}|{InColumn}|{_sel}|{_soundAt}|{_help}|{_openDropdownKey}{(_openDropdownKey != null ? _dropdownHoverIndex : 0)}|{ButtonAt("update:", "dlc:", "storage:")}",
         "rooms" => ButtonAt("rooms:"),
+        "friends" => ButtonAt("friends:"),
         "replay" => _keys ? "" : ButtonAt("replay:"),
         "profile" => $"{_profSel}|{_fighterPickOpen}{(_fighterPickOpen ? _fighterSel : 0)}",
         _ => _sel + "|" + _soundAt + "|" + _help,

@@ -334,7 +334,7 @@ public sealed partial class ClassicSurface
     {
         if (StartPress is not { } start) { if (_modal == null && _presetAsk is "new" or "rename") { Refuse(Key.Right); return true; } return false; }
         if (!HasPrompt && _cornerPage != PageNow) return false;
-        if (_settingEdit.IsFocused || RoomFieldFocused || _username.IsFocused || _presetName is { IsFocused: true }) { CommitEdit(); Focus(); }   // (what is typed counts)
+        if (_settingEdit.IsFocused || RoomFieldFocused || FriendsFieldFocused || _username.IsFocused || _presetName is { IsFocused: true }) { CommitEdit(); Focus(); }   // (what is typed counts)
         _inputAt = Now; Activate(start.Id); return true;
     }
     /// <summary>the button that has it on it in this frame (for the checks)</summary>

@@ -253,6 +253,7 @@ public sealed partial class ClassicSurface
             "settings" when _settingsOpen => Joined(T("Settings"), T(TabLabel(_settingsTab)), T(_settingsTabs[_settingsTab].Name switch { "Update" => _updateMessage, "Storage" => _storageText, _ => "" })),
             "settings" => T("Settings"),
             "rooms" => Sentences([T("Yuzu room"), T(_roomStatus)]),
+            "friends" => Sentences([T("Friends"), T(_friendsStatus)]),
             "replay" when _replay is { Frames.Count: > 0 } r => Sentences([T("Replay"), Joined([.. r.Players.Select((p, i) => Joined(ReplayName(r, i), FighterOf(p)))]), OpenSmash.Core.Arena.ReplayNames.Stage(r.Stage), _replayPlays ? "" : ReplayLength(ReplayFrameNow) + " / " + ReplayLength(r.Frames.Count)]),
             "replay" => Sentences([T("Replay"), T(_replayTrouble)]),
             "presets" => T("Presets"), "mods_browser" => T("Browse mods"), "setup_modding" => T("Plugins"), DownloadsPage => T("Downloads"),

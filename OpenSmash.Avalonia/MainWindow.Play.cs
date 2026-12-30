@@ -76,13 +76,22 @@ public sealed partial class MainWindow
             if (!StartedGameStops(p)) Surface.StartCanStop = false;
             if (OperatingSystem.IsLinux()) PowerSession.BeforeGame();
             Surface.GivePads();   // (Visuals/PadMenu.cs)
+            using var inGameFriends = new CancellationTokenSource();
+            var friendRoomForSession = _runningFriendRoom;
+            string? hostedLobbyForSession = HostedLobbyCodeFromEnv(Surface.PrivatePlay);
             try
             {
                 exit = await GameLaunch.Monitor(Commands.Play(p, true) with { Environment = WithShaderWord(WithHdr(WithPrivatePlay(ticket))) }, log,
-                    () => { opened = true; Surface.GameOpened(); _ = KeepTicket(); if (_publishFriendRoom is { } publish) _ = publish(); _ = HideForGame(); },
+                    () =>
+                    {
+                        opened = true; Surface.GameOpened(); _ = KeepTicket();
+                        if (_account is { SignedIn: true } signed && AccountMode)
+                            _ = RunInGameFriendsBridge(p, signed, friendRoomForSession, hostedLobbyForSession, inGameFriends.Token);
+                        _ = HideForGame();
+                    },
                     nativeLog: p.Platform == DesktopPlatform.MacOS ? p.PathIn("build", "play.log") : null, Surface.StartCanStop ? stop.Token : default, LooksForUnseen(p), id => pid = id);
             }
-            finally { AccountGameEnded(p.Root); }
+            finally { inGameFriends.Cancel(); AccountGameEnded(p.Root); }
             if (_unseenEnded) exit = 0;   // (MainWindow.Unseen.cs: the player ended it, that is no crash)
             string said = p.Platform == DesktopPlatform.MacOS ? p.PathIn("build", "play.log") : log;
             // (v0.5.5: the report the game wrote, or one made from its exit code when it crashed without one; MainWindow.Account.cs)

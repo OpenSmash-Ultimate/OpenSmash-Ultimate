@@ -72,7 +72,7 @@ public sealed partial class MainWindow : Window
             Surface.Focus();
             OpenAtSize();   // (MainWindow.Size.cs)
         };
-        Closed+=(_,_)=>{_closed=true;_modQueueLook?.Stop();KeepSize();_=_fileCheckCancel?.CancelAsync();ArenaClosed();CommunityStop();Surface.CancelChangePrompt();_shaderCancel?.Cancel();_store?.Cancel();};
+        Closed+=(_,_)=>{_closed=true;_friendsTimer?.Stop();_modQueueLook?.Stop();KeepSize();_=_fileCheckCancel?.CancelAsync();ArenaClosed();CommunityStop();Surface.CancelChangePrompt();_shaderCancel?.Cancel();_store?.Cancel();};
         if(enableBackgroundActions)Activated+=(_,_)=>{if(_opened)_=CheckExternalChanges();};
         if(enableBackgroundActions){Surface.FilesChosen=()=>Dispatcher.UIThread.Post(()=>_=LookAtFiles());Activated+=(_,_)=>LookAgain();}   // (MainWindow.FileCheck.cs)
         if(enableBackgroundActions)Activated+=(_,_)=>_=ArenaLook();   // (installed, updated or started by SSBU Arena itself meanwhile)
@@ -226,6 +226,7 @@ public sealed partial class MainWindow : Window
                 case "play":await Play();break;
                 case "play:stop":StopStart();break;   // (MainWindow.Play.cs)
                 case "room:friends":await OpenFriends();break;
+                case var fr when fr.StartsWith("friends:"):await FriendsAction(fr);break;
                 case "room:host":case "room:join":await StartRoom(host:id=="room:host");break;   // (the private room's menu: MainWindow.HostJoin.cs)
                 case "room:playing":PresenceStop();break;   // (the Yuzu room's game shows its own, as Play's does)
                 case "room:over":PresenceStart();break;
