@@ -358,6 +358,23 @@ namespace OpenSmash.Core
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
         }
 
+        // Options > Online: the game opens this page by itself the first time a save goes online, and goes on only once it was saved. What
+        // the page's Save writes when nothing was changed on it (the block after the profile icon, and two marks), as SSBU Arena's
+        // launcher writes it (tools/launcher/arena/BaseSave.cs). Only in the save the game has just made (CompleteFirst), and only over
+        // the values it makes it with: options a player chose are never touched.
+        public const int OnlineOptions = 0x424082;
+        public static readonly int[] OnlineOptionsMarks = { 0x482964, 0x55EBE4 };
+        static readonly byte[] OnlineOptionsNew = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0 },
+                               OnlineOptionsSaved = { 9, 0, 5, 0x24, 0x2E, 0x16, 0x3F, 0x4F, 0x30, 0x42, 1, 0, 0, 1, 0, 0 };
+        /// <summary>the page's own values written in a save where it was never saved; whether they were</summary>
+        public static bool OnlineOptionsIn(byte[] d)
+        {
+            if (OnlineOptionsMarks.Any(o => d[o] != 0) || !d.AsSpan(OnlineOptions, 16).SequenceEqual(OnlineOptionsNew)) return false;
+            OnlineOptionsSaved.CopyTo(d, OnlineOptions);
+            foreach (int o in OnlineOptionsMarks) d[o] = 1;
+            return true;
+        }
+
         /// <summary>the save the game made in data, its own folder, completed as root's settings say; what was done</summary>
         public static string CompleteFirst(string root, string data)
         {
@@ -365,8 +382,9 @@ namespace OpenSmash.Core
             string why = NotKnown(d);
             if (why != null) return why;
             var c = Enabled(root) ? CompleteIn(d, DateTime.Now) : UnlockEnabled(root) ? UnlockFightersIn(d, DateTime.Now) : new Changes();
-            if (c.Total > 0) File.WriteAllBytes(SaveFile(data), d);
-            return c.ToString();
+            bool options = OnlineOptionsIn(d);
+            if (c.Total > 0 || options) File.WriteAllBytes(SaveFile(data), d);
+            return c + (options ? ", Options > Online as its Save leaves it" : "");
         }
 
         /// <summary>the save the game made in data, completed as the settings say, becomes the player's first one: file by file, the save

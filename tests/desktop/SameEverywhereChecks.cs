@@ -200,10 +200,12 @@ static class SameEverywhereChecks
             // where it is typed
             Open(() => s.Navigate("mods")); ToKeys(); Typing("Mods, nothing searched", false); Step();
             Open(() => { s.Navigate("mods"); Set("_modBar", ""); Set("_sel", 4); }); ToKeys(); window.KeyTextInput("mod"); Step(); Typing("the search of Mods", true); window.KeyTextInput("7"); Step(); Check((string)Get("_modFind")! == "mod 7", $"Space is a space in the search of Mods (\"{Get("_modFind")}\")"); typeof(ClassicSurface).GetMethod("ModsFilterOff", Any)!.Invoke(s, []);
+            var signed = c.Me; c.Me = null;   // (signed in, the name is the account's and has no box: below)
             Open(() => { Settings("Online", true); }); ToKeys();
             {
                 var rows = (Array)Get("_settings")!; int name = Array.FindIndex(rows.Cast<object>().ToArray(), r => (string)r.GetType().GetField("Key")!.GetValue(r)! == "name"); Settings("Online", true); Step(); s.Activate("set:" + name + ":dd"); Step(); var box2 = (Avalonia.Controls.TextBox)Get("_settingEdit")!;
                 if (!box2.IsFocused) throw new Exception("FAIL same everywhere: the name's box is not open"); box2.Text = "a"; box2.CaretIndex = 1; Typing("a name in Settings", true); window.KeyTextInput("b"); Check(box2.Text == "a b", $"and in a name (\"{box2.Text}\")"); window.KeyPressQwerty(PhysicalKey.Escape, 0); Step();
+                c.Me = signed; Step(); s.Activate("set:" + name); Step(); s.Activate("set:" + name + ":dd"); Step(); Check((string?)Get("_editingKey") != "name", "signed in, the name is the account's: no box for another one");
             }
             Open(pages.First(p => p.Name == "Yuzu room").Open); { s.Focus(); var server = s.RoomField("server"); server.Focus(); server.Text = "a"; server.CaretIndex = 1; Typing("a server's address", true); Check(server.Text == "a ", "and in a server's address"); s.Focus(); }
             Open(() => { s.Navigate("play"); s.OpenPlayMenu("vanilla/room/code"); }); ToKeys(); window.KeyTextInput("3z0"); Step(); asked = ""; Typing("a room's code", true); Check(asked == "" && (string)Get("_roomTyped")! == "3Z0", $"a room's code goes on being typed ({Get("_roomTyped")})");

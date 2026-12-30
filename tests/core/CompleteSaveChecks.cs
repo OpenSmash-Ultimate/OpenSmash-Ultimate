@@ -208,6 +208,20 @@ static class CompleteSaveChecks
             check(CompleteSave.Apply(root) == "", "first save: and the start itself has nothing more to do");
             CompleteSave.SetSetting(root, false); CompleteSave.SetUnlockSetting(root, false); Directory.Delete(CompleteSave.SaveDir(root), true);
             CompleteSave.TakeFirst(root, ownData); check(File.ReadAllBytes(file).SequenceEqual(save), "first save: with both settings off it stays as the game madeFile it");
+            {   // Options > Online: answered in a save the game has just made, never where a player answered
+                var made = (byte[])save.Clone(); new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0 }.CopyTo(made, CompleteSave.OnlineOptions); foreach (int o in CompleteSave.OnlineOptionsMarks) made[o] = 0;
+                File.WriteAllBytes(madeFile, made); said = CompleteSave.CompleteFirst(root, ownData); var got = File.ReadAllBytes(madeFile);
+                int changed = Enumerable.Range(0, got.Length).Count(i => got[i] != made[i]);
+                check(said.Contains("Options > Online") && Convert.ToHexString(got, CompleteSave.OnlineOptions, 16) == "090005242E163F4F3042010000010000" && CompleteSave.OnlineOptionsMarks.All(o => got[o] == 1) && changed == 14, $"first save: Options > Online is answered ({changed} bytes)");
+                foreach (int o in new[] { CompleteSave.OnlineOptions, CompleteSave.OnlineOptions + 5 }.Concat(CompleteSave.OnlineOptionsMarks))
+                {
+                    var own = (byte[])made.Clone(); own[o] = 3; File.WriteAllBytes(madeFile, own); CompleteSave.CompleteFirst(root, ownData);
+                    check(File.ReadAllBytes(madeFile).SequenceEqual(own), $"first save: a player's own Options > Online stay (0x{o:X})");
+                }
+                File.WriteAllBytes(file, made); CompleteSave.SetSetting(root, true); CompleteSave.Apply(root); got = File.ReadAllBytes(file);
+                check(got.AsSpan(CompleteSave.OnlineOptions, 16).SequenceEqual(made.AsSpan(CompleteSave.OnlineOptions, 16)) && got[0x482964] == 0, "first save: and a save that was there is left as it is");
+                CompleteSave.SetSetting(root, false);
+            }
             CompleteSave.SetSetting(root, true); CompleteSave.SetUnlockSetting(root, true);
             File.WriteAllBytes(Path.Combine(root, "dump", "exefs", "main"), new byte[0x100]);
             File.WriteAllBytes(file, save);
