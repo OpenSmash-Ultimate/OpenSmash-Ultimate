@@ -54,6 +54,7 @@ const char *config_path(enum ConfigFile file) { (void)file; return "none.txt"; }
 void vsock_deliver(u32 src_ip, u16 src_port, u32 dst_ip, u16 dst_port, const void *data, u32 len) {
     (void)src_ip; (void)src_port; (void)dst_ip; (void)dst_port; (void)data; (void)len;   /* (the game's sockets: none here) */
 }
+int rbw_sink(unsigned src, const void *data, unsigned len) { (void)src; (void)data; (void)len; return 0; }   /* (hle_rb_watch.c: none of its messages here) */
 int ldn_in_network(u32 ip) { (void)ip; return 1; }
 void ldn_listing(u32 seq, u32 owner, const u8 *info) { (void)seq; (void)owner; (void)info; }
 void ldn_list_end(u32 seq) { (void)seq; }

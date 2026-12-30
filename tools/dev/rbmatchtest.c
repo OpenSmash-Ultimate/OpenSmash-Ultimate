@@ -79,6 +79,44 @@ int main(void) {
     more[1] = says(more[1], RBL_MATCH_LEFT, RBM_WATCHER, 0, key, 10);
     is("  this match's", rbm_refused(more, 3, 1, key), RBM_OTHER + RBM_WATCHER);
     for (int i = 1; i < RBM_REASONS; i++) if (!rbm_word(i) || !*rbm_word(i) || !*rbm_word(RBM_OTHER + i)) { wrong++; printf("WRONG: no word for %d\n", i); }
+    {   /* (the arena's note) */
+        char t[400], small[24];
+        RbmHere h[3] = {{"Ann", RBH_FULL}, {"", RBH_NO_WATCH}, {"Bob", RBH_NONE}};
+        is("note: nobody else", rbm_arena_note(h, 0, t, sizeof t), -1);
+        is("  one, all of it", rbm_arena_note(h, 1, t, sizeof t), 1);
+        is("  one, rollback but no watching: enough for a 1v1", rbm_arena_note(h + 1, 1, t, sizeof t), 1);
+        is("  one without", rbm_arena_note(h + 2, 1, t, sizeof t), 0);
+        is("  and it names them", strstr(t, "Bob: ") != NULL, 1);
+        is("  two, one can't watch", rbm_arena_note(h, 2, t, sizeof t), 0);
+        is("  who has no name", strstr(t, "Someone: Needs an Update") != NULL && !strstr(t, "Ann"), 1);
+        is("  three", rbm_arena_note(h, 3, t, sizeof t), 0);
+        is("  a small buffer", rbm_arena_note(h, 3, small, sizeof small) == 0 && strlen(small) < sizeof small, 1);
+        h[2].state = RBH_OFF;
+        is("  one has it off", rbm_arena_note(h, 3, t, sizeof t) == 0 && strstr(t, "Bob: Rollback Set to OFF") != NULL, 1);
+        h[1].state = RBH_ASKING;
+        is("  one not heard yet", rbm_arena_note(h, 2, t, sizeof t), 2);
+        h[1].state = RBH_FULL;
+        is("  two, all of it", rbm_arena_note(h, 2, t, sizeof t), 1);
+    }
+    {   /* (the arena's places by rollback's players) */
+        unsigned t[RBM_PLACES]; unsigned char m[RBM_PLACES]; int at[RBM_PLACES];
+        for (int a = 0; a < RBM_PLACES; a++) for (int b = a + 1; b < RBM_PLACES; b++) for (int own = 0; own < RBM_PLACES; own++) {
+            int seen = 0;
+            for (int i = 0; i < RBM_PLACES; i++) { t[i] = i == a || i == b ? 0 : RBM_NONE; m[i] = i == own; }
+            if (rbm_ring(t, m, at) != (own == a ? 0 : own == b ? 1 : 2) || at[0] != a || at[1] != b) { wrong++; printf("WRONG: the arena's places %d and %d, own %d\n", a, b, own); }
+            for (int i = 0; i < RBM_PLACES; i++) seen |= 1 << at[i];
+            if (seen != 255) { wrong++; printf("WRONG: places %d and %d: not every place once\n", a, b); }
+            cases++;
+        }
+        for (int i = 0; i < RBM_PLACES; i++) { t[i] = i < 3 ? 0 : RBM_NONE; m[i] = i == 1; }
+        is("the arena's places: three fight", rbm_ring(t, m, at), -1);
+        t[1] = t[2] = RBM_NONE;
+        is("  one alone", rbm_ring(t, m, at), -1);
+        t[1] = 0; m[0] = 1;
+        is("  both marked as this game's", rbm_ring(t, m, at), -1);
+        m[0] = m[1] = 0;
+        is("  no place marked: it looks on", rbm_ring(t, m, at), 2);
+    }
     is("a reason from a newer game", rbm_word(RBM_OTHER + 63)[0], 'o');
     {   /* (the record put back after the fight: the fighter's number stays the fight's, all the rest is the game's own) */
         unsigned char own[0x260], now[0x260], want[0x260];

@@ -67,9 +67,14 @@ class OnlineMatch(unittest.TestCase):
         self.assertIn('f_71017880c0_orig(c);', core, 'the game\'s own record built again from its panel')
         self.assertIn('memcpy(online_rec[idx], P(u8, rec), ONLINE_REC); online_rec_have[idx] = 1;', core)
         # (the results page lost the loser's card and the names: the record's + 0xc, the fighter's number, stays the fight's)
-        self.assertIn('rbm_record_back(G2W(rec, ONLINE_REC), online_rec[p], ONLINE_REC, keep); n++;', core)
+        self.assertIn('rbm_record_back(G2W(rec, ONLINE_REC), online_rec[from], ONLINE_REC, keep); n++;', core)
+        self.assertIn('int from = ring_on ? ring_at[p] : p;', core, 'each its own record, but for an arena pair moved to the first two')
+        self.assertIn('if (ring_on) ring_results(rec, p, p < 2 ? p : -1);', core, 'the pair stays the first two for the results')
+        self.assertIn('    if (!net_online) return;\n    ring_places_back();', core, 'and goes back to its arena places after them')
         self.assertIn('getenv("SSBU_RB_KEEP_FIGHTER"); keep = !(e && *e == \'0\');', core)
-        self.assertNotIn('ONLINE_REC), online_rec[p], ONLINE_REC)', core)
+        restore = core[core.index('static void online_restore(void) {'):core.index('static void online_forget(')]
+        self.assertNotIn('ONLINE_REC), online_rec[p], ONLINE_REC)', restore)
+        self.assertNotIn('ONLINE_REC), online_rec[from], ONLINE_REC)', restore)
         self.assertIn('online_restore();   /* (an Online match: the game\'s own set-up back for its results) */', core)
         self.assertIn('if (all || (k != 9 && k != 0xa) || now == online_hdr_rb[k]) { st8(MELEE_INFO + k, online_hdr[k]); undone++; continue; }', core,
                       'the header put back but for a sudden death: + 9 and + 0xa kept (Wuhu Island crashed at the results with + 0xa back to 0)')

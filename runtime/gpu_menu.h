@@ -13,6 +13,7 @@ int menu_tab_visible(void);          /* (not menu_visible) only the NEWS tab on 
  * a 1920x1080 picture, y up, as the game's hands). */
 void menu_corner(const char *modes, int lit);
 int menu_corner_hit(float x, float y);
+void menu_arena_note(const char *text, int kind);   /* (hle_rb_core.c) can the people here play and watch with rollback; NULL: no note */
 
 /* The window's thread (Win32 window procedure, Linux's SDL loop): keys while the menu is open
  * (Esc also while it is closed), and typed characters (printable ASCII). */

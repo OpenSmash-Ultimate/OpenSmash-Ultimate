@@ -8,6 +8,7 @@
 #ifndef HLE_RB_MATCH_H
 #define HLE_RB_MATCH_H
 #include "hle_rb_link.h"   /* (RblMatch) */
+#include <stdio.h>
 #include <string.h>
 
 /* why a match is not played with rollback here: the word goes to a pre-release's data (perf_fight_left) and, as its number,
@@ -20,6 +21,33 @@ static const char *rbm_word(int why) {
                                                "other_no_answer", "other_no_agreement", "other_version"};
     if (why >= RBM_OTHER) return O[why - RBM_OTHER < RBM_REASONS ? why - RBM_OTHER : 0];
     return W[why > 0 && why < RBM_REASONS ? why : 0];
+}
+
+/* An arena or a room before its next match: does everyone in it play, or look on, with rollback? What this game knows of each other
+ * game there, and the note for it. n others. -1: nothing to say, 0: no rollback (red), 1: rollback (green), 2: not known yet. */
+enum { RBH_ASKING, RBH_OFF, RBH_NONE, RBH_NO_WATCH, RBH_NEWER, RBH_FULL };   /* (OFF: it said so; NONE: not a word of rollback from it, or an older
+ * version's; NO_WATCH: rollback, but only for a 1v1 alone in the arena; NEWER: a later version of rollback than this game's) */
+typedef struct RbmHere { char name[33]; int state; } RbmHere;
+static int rbm_arena_note(const RbmHere *p, int n, char *out, size_t size) {
+    static const char *const WHY[] = {"Rollback Set to OFF", "Needs an Update", "Has a Newer Version"};
+    size_t k = 0;
+    int bad = 0, asking = 0;
+    if (size) out[0] = 0;
+    if (n <= 0 || !size) return -1;
+    for (int i = 0; i < n; i++) {
+        asking += p[i].state == RBH_ASKING;
+        bad += p[i].state != RBH_ASKING && p[i].state != RBH_FULL && !(n == 1 && p[i].state == RBH_NO_WATCH);
+    }
+    if (!bad) { snprintf(out, size, asking ? "Rollback: Checking..." : "Rollback: Enabled!"); return asking ? 2 : 1; }
+    k = (size_t)snprintf(out, size, "Rollback: Disabled");
+    for (int w = 0; w < 3; w++) {   /* (off; to be updated; newer) */
+        for (int i = 0; i < n && k < size; i++) {
+            int of = p[i].state == RBH_OFF ? 0 : p[i].state == RBH_NONE || p[i].state == RBH_NO_WATCH ? 1 : p[i].state == RBH_NEWER ? 2 : -1;
+            if (of != w) continue;
+            k += (size_t)snprintf(out + k, size - k, "\n%s: %s", p[i].name[0] ? p[i].name : "Someone", WHY[w]);   /* (Someone: neither the game's list nor its own word has the name yet) */
+        }
+    }
+    return 0;
 }
 
 #define RBM_PLACES 8
@@ -53,6 +81,17 @@ static unsigned rbm_key(const unsigned type[RBM_PLACES], const unsigned long lon
         for (int k = 0; k < 8; k++) h = (h ^ (unsigned)(v >> 8 * k & 255)) * 16777619u;
     }
     return h ? h : 1;
+}
+/* (a Battle Arena) Its places are the arena's members, not its fighters: with the first member looking on, a 1v1 is at places 1 and 2
+ * (from 0), and any two can be. at: the places by rollback's players, the two fighters first, in the places' order, then the empty ones.
+ * mark: the places the game marks as its own. Returns this game's player, 0 or 1; 2: it looks on; -1: not a match of two, or not to be told. */
+static int rbm_ring(const unsigned type[RBM_PLACES], const unsigned char mark[RBM_PLACES], int at[RBM_PLACES]) {
+    int n = 0, two;
+    for (int i = 0; i < RBM_PLACES; i++) if (type[i] != RBM_NONE) at[n++] = i;
+    two = n == 2;
+    for (int i = 0; i < RBM_PLACES; i++) if (type[i] == RBM_NONE) at[n++] = i;
+    if (!two || (mark[at[0]] && mark[at[1]])) return -1;
+    return mark[at[0]] ? 0 : mark[at[1]] ? 1 : 2;
 }
 
 typedef struct RbmPeer {
