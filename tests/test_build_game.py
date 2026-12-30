@@ -846,7 +846,7 @@ class CompilerDownloadTests(unittest.TestCase):
             with self.assertRaisesRegex(self.ns['Failed'], 'could not build'):
                 self.ns['check_tools']()
 
-    def update_with_an_old_compiler(self, compiles, accept=False, asks='', download=0):
+    def update_with_an_old_compiler(self, compiles, accept=False, asks='', download=0, version=(10, 'clang version 10.0.0')):
         """build_with_newer after the soft check, with a made-up recomp.py that stops before its first compile as
         cc.want_newer does: (its runs' exit codes, the error or None)"""
         import cc
@@ -858,7 +858,8 @@ class CompilerDownloadTests(unittest.TestCase):
         self.deps.result = download
         env = {'SSBU_COMPILER_CHECK_SOFT': '1', 'OPENSMASH_ASKS_LICENSE': asks}
         self.ns['NO_INPUT'] = True
-        with mock.patch.dict(os.environ, env), mock.patch.object(cc, 'clang_version', lambda clang: (10, 'clang version 10.0.0')), \
+        with mock.patch.dict(os.environ, env), mock.patch.object(cc, 'clang_version', lambda clang: version), \
+                mock.patch.object(cc, 'WINSYSROOT', None), \
                 mock.patch('importlib.reload', lambda module: module), mock.patch.object(subprocess, 'run', recomp), \
                 mock.patch('sys.stdout', new_callable=io.StringIO) as out:
             for name in ('SSBU_CLANG', 'SSBU_COMPILER_OLD'):
@@ -887,6 +888,20 @@ class CompilerDownloadTests(unittest.TestCase):
             self.assertEqual(self.update_with_an_old_compiler(True, **kw), ([old, 0], None), kw)   # (it goes on, with the warning)
             for word in ('WARNING', 'clang version 10.0.0', 'ARCropolis'):
                 self.assertIn(word, self.said, kw)
+
+    def test_an_update_with_a_broken_visual_studio(self):
+        """(0.6.4: its Windows SDK gone, the check failed, the build went on, and every file of the game's C failed)"""
+        import cc
+        old = cc.COMPILER_OLD
+        for version in ((19, 'clang version 19.1.5'), (None, '')):   # (the second: no compiler there at all)
+            self.deps.accepted.clear()
+            self.assertEqual(self.update_with_an_old_compiler(False, accept=True, version=version), ([0], None))
+            self.assertEqual(self.deps.accepted, [])
+            self.assertEqual(self.update_with_an_old_compiler(True, accept=True, version=version), ([old, 0], None))
+            self.assertEqual(self.deps.accepted, [True])
+            codes, error = self.update_with_an_old_compiler(True, accept=True, download=OSError('no network'), version=version)
+            self.assertEqual(codes, [old])
+            self.assertIn('does not work', error)
 
     def test_the_launcher_asks_for_the_license(self):
         import cc

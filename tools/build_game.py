@@ -447,8 +447,10 @@ def check_tools(fetch=True, accept=False):
         # install_opensmash.ps1 Test-SoftCompilerCheck. Nothing downloaded; a compile that fails says why.)
         log(f"  the compiler check failed; going on, as the update's build may compile nothing: {problem.splitlines()[0]}")
         major, _version = cc.clang_version(cc.CLANG)
-        if major and major < cc.MIN_CLANG:
-            os.environ["SSBU_COMPILER_OLD"] = "1"   # (cc.want_newer: one of ours once something is to be compiled, build_with_newer)
+        if (major and major < cc.MIN_CLANG) or not cc.WINSYSROOT:
+            # (cc.want_newer: one of ours once something is to be compiled, build_with_newer. 0.6.4: also in place of a Visual Studio
+            # whose Windows SDK is gone, "'windows.h' file not found": the whole game's C failed instead. Ours was mended already.)
+            os.environ["SSBU_COMPILER_OLD"] = "1"
         return None
     if not fetch or os.environ.get("SSBU_CLANG"):
         raise Failed(problem)
@@ -531,7 +533,7 @@ def build_with_newer(recomp, accept):
         if str(e) != old:
             raise
     del os.environ["SSBU_COMPILER_OLD"]
-    version = cc.clang_version(cc.CLANG)[1]
+    major, version = cc.clang_version(cc.CLANG)
     import msvc_deps
     accept = accept or bool((msvc_deps.read_record(msvc_deps.MSVC_DIR) or {}).get("license_accepted"))
     if not accept and not can_ask() and os.environ.get("OPENSMASH_ASKS_LICENSE") == "1":
@@ -546,6 +548,9 @@ def build_with_newer(recomp, accept):
         download.finish()
     except Failed as e:
         log(f"  no newer compiler: {str(e).splitlines()[0]}")
+        if not major or major >= cc.MIN_CLANG:   # (not old: broken)
+            raise Failed(f"The compiler on this PC does not work, and OpenSmash's own could not be downloaded: {str(e).splitlines()[0]}. Open "
+                         "Setup and press Set up and build again.") from e
         log(f"  WARNING: going on with {version}, older than the clang {cc.MIN_CLANG} OpenSmash needs. Mods may stop working: "
             "ARCropolis, which loads them, does not compile with it. To mend it, open Setup and press Set up and build again.")
     return run(args, failure, by_code)
