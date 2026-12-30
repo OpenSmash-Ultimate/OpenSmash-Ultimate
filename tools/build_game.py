@@ -1025,6 +1025,8 @@ def usable_folders(game, keys, saved):
             found = find_program(game, keys_dir, quick=True)   # (set up already: no plain copy of an .nsz for this)
         except Failed as e:
             problem = str(e).split("\n")[0]
+    if found and not problem and update_gone(found[2]):   # (0.6.4's 0CB30B71: the base game still reads, its update was deleted)
+        problem = f"the game's {(set_up_from()[1] + ' update').strip()} is not in {game} any more"
     if problem:
         log(f"  the game files are not read again ({problem}): not needed, the game is set up already "
             "(dump\\exefs, dump\\modules). DLC added since the last build is turned on once the folders are there again")
@@ -1144,15 +1146,32 @@ def same_game(was, now):
     return w[:2] == n[:2] and (w[2] == n[2] or "-" in (w[2], n[2]))
 
 
+def set_up_from():
+    """(the game_identity line, the version shown) this folder was set up from (dump/game_source.txt), or two empty ones."""
+    if not os.path.isfile(SOURCE):
+        return "", ""
+    with open(SOURCE, encoding="utf-8") as f:
+        return f.readline().strip(), f.readline().split("\t")[0].strip()
+
+
+def update_gone(rec):
+    """Whether the folder was set up from the game's update and the game folder now has only the base game of the same title:
+    the update's file was deleted or moved. Not a base with the update already merged in, nor another update: another copy."""
+    import game_version
+    w, n = (set_up_from()[0].split() + ["-", "-"])[:2], game_identity(rec).split()[:2]
+    return w[1] == "update" and n[1] == "base" and w[0] == n[0] and rec.get("data_version") != game_version.REQUIRED
+
+
 def check_same_game(rec):
     """This folder was set up from one copy of the game's files (dump/game_source.txt); refuse to
     mix in another: its program, data and fighters would no longer match."""
-    if not os.path.isfile(SOURCE):
-        return
-    with open(SOURCE, encoding="utf-8") as f:
-        was = f.readline().strip()
-        was_display = f.readline().split("\t")[0].strip()
+    was, was_display = set_up_from()
     now = game_identity(rec)
+    if update_gone(rec):
+        import game_version
+        version = was_display or game_version.REQUIRED
+        raise Failed(f"The game folder has the game, but no longer its {version} update, and the update is needed again. "
+                     f"Put the {version} update (.nsp) back in that folder. This OpenSmash folder stays as it is: no new one is needed.")
     if was and not same_game(was, now):
         raise Failed(f"This OpenSmash folder was set up from {describe_identity(was, was_display)}, but the game "
                      f"folder now has {describe_identity(now, rec['display_version'])} to build from. One folder is "

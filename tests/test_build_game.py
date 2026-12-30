@@ -138,6 +138,51 @@ class BuildStepsTests(unittest.TestCase):
         self.assertEqual(call[call.index('--app') + 1], '01006A800016E000')
         self.assertTrue(any('arc.py' in ' '.join(c) for c in self.calls))   # and on to the fighters
 
+    # ---- the update's file is gone from the game folder (0.6.4's setup report 0CB30B71)
+    BASE_ONLY = {'path': 'base.xci', 'name': 'base.nca', 'container': 'base.xci', 'app': '01006A800016E000', 'kind': 'base',
+                 'version': 0, 'display_version': '1.0.0', 'title_id': '01006A800016E000', 'data_version': None}
+
+    def launcher_update(self, now, romfs=True):
+        """The launcher's build after an update (--no-input), in a folder set up from the 13.0.5 update; now: what the game folder holds."""
+        before = {k: self.ns[k] for k in ('check_same_game', 'NO_INPUT', 'aoc_done', 'find_program', 'romfs_cfg_ok', 'FOLDERS')}
+        self.addCleanup(self.ns.update, before)
+        Path(self.ns['SOURCE']).write_text('01006A800016E000 update 2031616\n13.0.5\tupdate.nsp\tprog.nca\n', encoding='utf-8')
+        real = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_steps')['check_same_game']
+        real.__globals__.update(SOURCE=self.ns['SOURCE'])
+        asked = []
+        self.ns.update(check_same_game=real, NO_INPUT=True, aoc_done=lambda: True, romfs_cfg_ok=lambda cfg: romfs,
+                       FOLDERS=dict(self.ns['FOLDERS'], keys=(*self.ns['FOLDERS']['keys'][:2], lambda d: None)),
+                       write_romfs_cfg=lambda *_a: asked.append('romfs'),
+                       find_program=lambda game, keys, quick=False: (now['path'], BASE, now, {'contents': [now]}))
+        real.__globals__['Failed'] = self.ns['Failed']
+        self.ns['build'](self.args)
+        return asked
+
+    def test_update_deleted_after_the_set_up_is_not_needed(self):
+        self.assertEqual(self.launcher_update(self.BASE_ONLY), [])
+        said = '\n'.join(self.logged)
+        self.assertIn("the game files are not read again (the game's 13.0.5 update is not in", said)
+        self.assertIsNone(self.aoc_call())   # (nothing of that folder is used)
+        self.assertTrue(any('arc.py' in ' '.join(c) for c in self.calls))   # and on to the fighters
+
+    def test_whole_game_folder_is_read_as_before(self):
+        self.launcher_update(dict(self.program, display_version='13.0.5'))
+        self.assertNotIn('are not read again', '\n'.join(self.logged))
+
+    def test_another_copy_of_the_game_is_still_refused(self):
+        for other in (dict(self.program, version=1966080, display_version='13.0.4'),            # another update
+                      dict(self.BASE_ONLY, version=2031616, display_version='13.0.5', data_version='13.0.5')):   # a base with it merged in
+            with self.subTest(other['kind']):
+                with self.assertRaises(self.ns['Failed']) as e:
+                    self.launcher_update(other)
+                self.assertIn('set up the other one in a new OpenSmash folder', str(e.exception))
+
+    def test_damaged_data_asks_for_the_update_not_for_a_new_folder(self):
+        with self.assertRaises(self.ns['Failed']) as e:
+            self.launcher_update(self.BASE_ONLY, romfs=False)
+        self.assertIn('Put the 13.0.5 update (.nsp) back in that folder', str(e.exception))
+        self.assertNotIn('set up the other one in a new', str(e.exception))
+
     def test_data_still_checked_that_cannot_be_read_is_checked_first(self):
         # (a merged base whose bad block is data.arc's own header: its version reads wrong until the block is found)
         (self.top / 'port' / 'dump' / 'modules').mkdir(parents=True, exist_ok=True)
