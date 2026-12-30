@@ -640,7 +640,7 @@ public sealed partial class ClassicSurface : Control
         AnswerShaders(null);ContainerOver();_modal=null;_toldLate.Clear();_running=false;_jobEnd=SteadyClock.UtcNow;_setupEndAt=Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;_halted=!_succeeded&&exit==130;_stopping=false;_shadersStopped=false;SetupWaits=_succeeded&&_jobKind=="install"&&!_jobDry&&ShaderGate()!=null;if(!SetupWaits)Sound(_succeeded?MenuSound.Land:_halted?MenuSound.Back:MenuSound.Bump);   // (MenuSounds.cs; SetupWaits: SetupMenu.cs)
         foreach(var step in _steps.Where(s=>s.State=="run"))SetStepState(step,_succeeded?"done":_halted?"stop":"fail",null,"");
         _errShown=_succeeded||_halted?"":SetupTrouble();   // (SetupProgressArtwork.cs)
-        if(_halted){_errHint="";if(!_noContainer)_errMsg="";}else if(!_succeeded&&_errMsg=="")_errMsg=$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.";
+        if(_halted){_errHint="";if(!_noContainer)_errMsg="";}else if(!_succeeded&&_errMsg=="")_errMsg=exit!=0?$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.":Unfinished();
         _status=_succeeded?"The game is built. Press Continue to open the launcher.":_errMsg;InvalidateVisual();
     }
     // the build prints its bar again and again ("[####----]  40%  about 25 min left  (...)"): the log keeps the newest, and the footer has only the words, as the page has a bar

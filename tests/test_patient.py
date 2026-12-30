@@ -116,6 +116,32 @@ class Patient(Base):
                 self.assertEqual(slept[:6], [0.25, 0.5, 1, 2, 4, 4])
                 self.assertLess(sum(slept), patient.WAIT + 0.2)
 
+    def test_an_antivirus_is_named_with_its_file(self):
+        """Windows' errors 225 and 226 (0.6.4, a Dutch PC): the file, and where to give it back; nothing is waited for or tried again."""
+        root = str(Path(patient.__file__).resolve().parent.parent)
+        for call in (lambda: subprocess.run([os.path.join(root, 'build', 'ssbu.exe'), 'x'], capture_output=True),
+                     lambda: subprocess.run([os.path.join(root, 'build', 'ssbu.exe')], stdin=subprocess.DEVNULL)):
+            virus = OSError(22, 'De bewerking is niet voltooid')
+            virus.winerror = 225
+            with mock.patch('subprocess.' + ('_winapi.CreateProcess' if os.name == 'nt' else '_fork_exec'), side_effect=virus):
+                try:   # (assertRaises clears the frames that name the program)
+                    said = call()
+                except OSError as e:
+                    said = patient.blocked(e)
+            self.assertIn('An antivirus blocked ' + os.path.join('build', 'ssbu.exe') + ' (Windows error 225', said)
+        gone = OSError(22, 'x', os.path.join(root, 'build', 'ssbu.exe.new'))
+        gone.winerror = 226
+        self.assertIn(os.path.join('build', 'ssbu.exe') + ' (Windows error 226', patient.blocked(gone))
+        self.assertIsNone(patient.blocked(PermissionError(13, 'x')))
+        calls = []
+
+        def refused():
+            calls.append(1)
+            raise gone
+        with self.assertRaises(OSError):
+            patient.again(refused, 'x', self.log)
+        self.assertEqual((len(calls), self.said), (1, []))
+
     def test_other_failures_are_told_at_once(self):
         began = time.monotonic()
         with self.assertRaises(FileNotFoundError):

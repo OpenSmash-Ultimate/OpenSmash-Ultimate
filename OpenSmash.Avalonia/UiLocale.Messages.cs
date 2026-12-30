@@ -28,6 +28,7 @@ public static partial class UiLocale
         ("{0} failed (exit {1}).", []),
         ("Setup stopped (exit {0}). See the log, fix the problem, then resume.", []),
         ("Preparation failed (exit {0}). Open the setup log for details.", []),
+        (OpenSmash.Core.Antivirus.Advice, [0]),
         ("Could not start: {0}", [0]),
         ("Saved settings could not be read: {0}", [0]),
         ("Room connection failed: {0}", []),

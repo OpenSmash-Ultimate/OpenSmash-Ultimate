@@ -5,6 +5,8 @@ can get past. Its exit code is the tool's; everything it prints is seen as it co
   it is waited for (tools/patient.py), and once it is free the tool begins again and goes on where it stopped, TRIES times at most. Still
   held after patient.WAIT seconds: the last line names the file, and the program where Windows tells, and the exit code is KEPT.
 
+  A file an antivirus blocks as a virus: the last line names it, and the exit code is VIRUS. Nothing is tried again or around it.
+
   A value that cannot be, in the middle of the work (one player's PC, 0.6.4: "required argument is not an integer" in code that only
   ever has integers): the tool is run once more, in a new process: every step of it and every check, as the first time. The same fault
   twice is a mistake of OpenSmash's; none, or another, points at the PC's memory or processor.
@@ -22,7 +24,7 @@ import traceback
 
 import patient
 
-HELD, KEPT, FAULT = 41, 42, 43   # (exit codes: disk_room.EXIT is 28, cc.LINK_FAILED 29, cc.COMPILER_OLD 30)
+HELD, KEPT, FAULT, VIRUS = 41, 42, 43, 44   # (exit codes: disk_room.EXIT is 28, cc.LINK_FAILED 29, cc.COMPILER_OLD 30)
 FAULTS = (struct.error, TypeError, ValueError, KeyError, IndexError, AttributeError, OverflowError, ZeroDivisionError)
 TRIES = 5   # (for held files)
 BEFORE = "OPENSMASH_FAULT_FILE"   # (a file that keeps the first run's fault for the second)
@@ -76,6 +78,11 @@ def once(argv):
     try:
         runpy.run_path(script, run_name="__main__")
     except OSError as e:
+        blocked = patient.blocked(e)
+        if blocked:   # (an antivirus: said, and nothing is tried again)
+            traceback.print_exc()
+            print("ERROR: " + blocked, file=sys.stderr, flush=True)
+            sys.exit(VIRUS)
         if not (isinstance(e, PermissionError) or getattr(e, "winerror", None) in patient.HELD):
             raise
         traceback.print_exc()

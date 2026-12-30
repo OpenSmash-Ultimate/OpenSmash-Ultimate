@@ -327,6 +327,12 @@ static class Program
         Check(SmartAppControl.Blocked(new InvalidOperationException("x", new IOException("An Application Control policy has blocked this file."))), "sac: the message, inside");
         Check(SmartAppControl.Mentions("PermissionError: [WinError 4551] An Application Control policy has blocked this file: 'clang-cl.exe'") && !SmartAppControl.Mentions("error 455") && !SmartAppControl.Mentions(null), "sac: in a log");
         Check(SmartAppControl.On(1) && !SmartAppControl.On(0) && !SmartAppControl.On(2) && !SmartAppControl.On(null), "sac: on is 1 only");
+        // (0.6.5) an antivirus: Windows' 225 and 226, the file it was about
+        Check(Antivirus.Blocked(new System.ComponentModel.Win32Exception(225)) && Antivirus.Blocked(new InvalidOperationException("x", new IOException("y", unchecked((int)0x800700E1)))) && !Antivirus.Blocked(new System.ComponentModel.Win32Exception(5)), "antivirus: 225 and 0x800700E1");
+        string[] av = { "the prebuilt runtime of v0.6.4 could not be put in place ([WinError 225] De bewerking is niet voltooid): the runtime is compiled here", "OSError: [WinError 225] De bewerking" };
+        Check(av.All(Antivirus.Mentions) && !Antivirus.Mentions("[WinError 2250] x") && !Antivirus.Mentions("perhaps an antivirus. Try again.") && !Antivirus.Mentions(null), "antivirus: in a log");
+        Check(Antivirus.File(av) == @"build\ssbu.exe" && Antivirus.File(av[1..]) == Antivirus.SomeFile, "antivirus: the release's program, or a file");
+        Check(Antivirus.File(new[] { av[0], @"ERROR: An antivirus blocked deps\llvm\bin\clang-cl.exe (Windows error 225: a virus or unwanted software). Look", "ERROR: An antivirus blocked a file of OpenSmash (the message above names it)." }) == @"deps\llvm\bin\clang-cl.exe", "antivirus: the file named");
         int? state = SmartAppControl.State();
         Check(!OperatingSystem.IsWindows() || state == null || state is 0 or 1 or 2, "sac: the registry read (" + state + ")");
 

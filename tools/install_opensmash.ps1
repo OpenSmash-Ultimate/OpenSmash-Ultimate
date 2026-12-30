@@ -2562,7 +2562,19 @@ function Invoke-PluginBuild {
     <# The plugins built into the game, and their check in it (tools\skyline.py build). #>
     $sky = @((Join-Path $Root 'tools\skyline.py'), 'build')
     if ($Jobs) { $sky += @('--jobs', "$Jobs") }
-    if ((Invoke-Python $sky) -ne 0) { Write-Warn 'building the plugins in stopped (see above); the game itself is built' }
+    $code = Invoke-Python $sky
+    if ($code -eq 44) { throw $AntivirusAdvice }   # (tools\again.py VIRUS: the game was built, but it is not allowed to start)
+    if ($code -ne 0) { Write-Warn 'building the plugins in stopped (see above); the game itself is built' }
+}
+
+$AntivirusAdvice = 'An antivirus blocked a file of OpenSmash (the message above names it). If you trust OpenSmash, restore the file in the antivirus''s protection history (Windows Security > Virus & threat protection > Protection history), then set up again: it carries on where it stopped.'
+
+function Assert-GameStillThere {
+    <# The program that was just built, taken away again: that is an antivirus. Said here, not after the shaders. #>
+    if (-not (Test-Path -LiteralPath (Join-Path $Root 'build\ssbu.exe') -PathType Leaf)) {
+        Write-Host 'ERROR: An antivirus blocked build\ssbu.exe (the game was built, and its program was taken away).' -ForegroundColor Red
+        throw $AntivirusAdvice
+    }
 }
 
 function Step-Build {
@@ -3003,6 +3015,7 @@ function Main {
             if (-not $env:SSBU_SHADERS_EARLY) { $env:SSBU_SHADERS_EARLY = '1' }
         }
         $built = Step-Build $answers
+        if ($built -and -not $DryRun -and -not $SkipBuild) { Assert-GameStillThere }
         if ($built) { Step-StaleShaders }
         # the launcher before the shaders (an hour or more on some PCs): the game can be played while they compile,
         # and the launcher can go on with them later (Prepare Shaders). OPENSMASH_SHADERS_FIRST=1: the old order.

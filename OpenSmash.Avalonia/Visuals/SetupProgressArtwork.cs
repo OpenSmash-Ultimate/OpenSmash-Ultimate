@@ -125,8 +125,13 @@ public sealed partial class ClassicSurface
     string SetupTrouble()
     {
         var said = _log.Skip(Math.Max(0, _log.Count - 400)).Append(_errMsg).ToList();
+        if (!Installed && said.Any(OpenSmash.Core.Antivirus.Mentions) || OpenSmash.Core.Antivirus.Mentions(_errMsg)) return OpenSmash.Core.Antivirus.Advice.Replace("{0}", OpenSmash.Core.Antivirus.File(said));
         return said.Any(OpenSmash.Core.SmartAppControl.Mentions) ? "Windows' Smart App Control blocked part of the build. Turn it off in Windows Security, under App & browser control, then resume." : said.Any(DriveFull) ? "The drive is full. Free some space, then resume." : "";
     }
+    // (0.6.5) The setup came to its end with no error, and the game is not there: never only "exit 0".
+    string Unfinished() => Project is { } p && p.Platform == OpenSmash.Core.DesktopPlatform.Windows && !System.IO.File.Exists(p.PathIn("build", "ssbu.exe"))
+        ? "The setup came to its end, but the game's program (build\\ssbu.exe) is not there. An antivirus may have taken it away: look in its protection history, then resume."
+        : "The setup came to its end, but the game is not ready. The log says more. Resume goes on from what is missing.";
     internal static bool DriveFull(string line) => new[] { "No space left on device", "[Errno 28]", "WinError 112", "not enough space on the disk" }.Any(words => line.Contains(words, StringComparison.OrdinalIgnoreCase));
 
     // What stopped it, on a red card. Returns where it ends.

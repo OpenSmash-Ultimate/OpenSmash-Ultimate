@@ -40,6 +40,7 @@ public sealed partial class MainWindow
             +(ended.At.Length>0?"\n\n"+OpenSmash.Launcher.UiLocale.Format("It stopped here: {0}",ended.At.Length>160?ended.At[..160]:ended.At):"");
         string[] lines=message.Replace("\r","").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
         if(lines.Length>0&&lines[0].EndsWith("(exit -1).",StringComparison.Ordinal))return OpenSmash.Launcher.UiLocale.Text("Another program ended the build, perhaps an antivirus. Try again.");
+        if(OpenSmash.Core.Antivirus.Mentions(message))return OpenSmash.Launcher.UiLocale.Format(OpenSmash.Core.Antivirus.Advice,OpenSmash.Launcher.UiLocale.Text(OpenSmash.Core.Antivirus.File(lines)));
         if(lines.Length<3)return message;
         if(ClassicSurface.DriveFull(message))return PlainLine(message);
         string said=LastError(lines);if(said.Length==0)return lines[0]+"\n"+string.Join("\n",lines[^2..]);

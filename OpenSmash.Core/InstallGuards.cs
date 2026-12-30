@@ -70,6 +70,42 @@ namespace OpenSmash.Core
         }
     }
 
+    /// <summary>(0.6.5) an antivirus that holds a file of OpenSmash for a virus or unwanted software: Windows' errors 225 and 226. The player is
+    /// told which file and where to give it back; nothing here tries again by itself, works around it or changes a setting of it.</summary>
+    public static class Antivirus
+    {
+        public const string Advice = "An antivirus blocked {0}. If you trust OpenSmash, open Windows Security > Virus & threat protection > Protection history (or your antivirus's own list), restore the file, then try again.";
+        /// <summary>in place of a file that nothing names</summary>
+        public const string SomeFile = "a file of OpenSmash";
+
+        static readonly System.Text.RegularExpressions.Regex Named = new(@"An antivirus blocked (?<f>[^\r\n]+?) \(");
+        static readonly System.Text.RegularExpressions.Regex Words = new(@"WinError 22[56]\b|Win32Exception \(22[56]\)|0?x?800700E[12]\b|\ban antivirus blocked ", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        public static bool Mentions(string text) => !string.IsNullOrEmpty(text) && Words.IsMatch(text);
+
+        /// <summary>an exception (or one inside it) is Windows' 225 or 226</summary>
+        public static bool Blocked(Exception e)
+        {
+            for (var x = e; x != null; x = x.InnerException)
+                if (x is Win32Exception { NativeErrorCode: 225 or 226 } || unchecked((uint)x.HResult) is 0x800700E1 or 0x800700E2 || Mentions(x.Message)) return true;
+            return false;
+        }
+
+        /// <summary>the file these lines name (tools/patient.py says it so), the last one; the release's own program when only that could not be
+        /// put in place; else SomeFile</summary>
+        public static string File(System.Collections.Generic.IEnumerable<string> lines)
+        {
+            string file = null;
+            foreach (string line in lines)
+            {
+                if (line == null || !Mentions(line)) continue;
+                if (Named.Match(line) is { Success: true } m && m.Groups["f"].Value != SomeFile) file = m.Groups["f"].Value;
+                else if (line.Contains("prebuilt runtime", StringComparison.OrdinalIgnoreCase)) file ??= @"build\ssbu.exe";
+            }
+            return file ?? SomeFile;
+        }
+    }
+
     public static class InstallFiles
     {
         /// <summary>attempts and the first wait of Move's retries (the wait doubles, at most 2 s): about 10 s in all</summary>

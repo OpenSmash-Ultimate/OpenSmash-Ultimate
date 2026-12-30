@@ -95,6 +95,7 @@ public sealed partial class MainWindow
         {
             string why = FetchError(error.Message);
             if (SmartAppControl.Blocked(error)) why = SmartAppControl.Advice;
+            if (Antivirus.Blocked(error)) why = OpenSmash.Launcher.UiLocale.Format(Antivirus.Advice, "ssbu.exe");
             if (!_closed) Surface.ShowGameFailure(new("The game didn't start", why, ""), () => Surface.OpenOrSay(p.PathIn("build")), again: Surface.PrivatePlay == null);
             ShowAfterGame();
         }

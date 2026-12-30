@@ -1840,7 +1840,7 @@ OTHER_SYSTEMS = {"windows": ("tools/linux/", "tools/mac/", "runtime/linux/", "ru
 # Tools that do decide what the program is, and whose bytes named here (SHA-256, lines ending in \n) decide it as the release's before
 # did: an update to them is no reason to build the game again. Any later edit is one, until it is looked at and named here
 # (tests/test_same_program.py says when the list is behind). 0.6.5: how a step is begun again, the messages, what a check leaves.
-SAME_PROGRAM = {"tools/build_game.py": "c5ad5b5cea550e8b51c9ecf99c409dc948fcc0bb52b54937cd73a8bc51bea00d",
+SAME_PROGRAM = {"tools/build_game.py": "e132a46f5e70f53fbb9e82fa0407853b7df1aaf0db68f2943d05f0e3f42ddd9e",
                 "tools/nca.py": "c4d97e8c153e126f6070f53afb39f0a7add4c0139e9b361f5c943a969f721019",   # (the game data's lists written in UTF-8)
                 "tools/linux/install_linux.py": "3737e9af368b31fbadcdd8aef2194ed10a077f8ed4a52072cb6b1fafaad4108d"}
 

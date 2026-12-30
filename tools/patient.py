@@ -15,6 +15,31 @@ WAIT, PAUSE, LONGEST, SAY = 30, 0.25, 4, 2
 HELD = (5, 32, 33, 145, 1224)
 
 
+# What Windows answers when an antivirus holds a file for a virus or unwanted software, or has taken it away for that. Never waited for,
+# never tried in another way: whether to give the file back is the player's to say, in the antivirus.
+VIRUS = (225, 226)
+
+
+def blocked(e):
+    """The sentence for the player about a file or program an antivirus blocked, None for another error. The launcher knows it by its
+    first words and shows it in the player's language (OpenSmash.Core/InstallGuards.cs Antivirus)."""
+    if getattr(e, "winerror", None) not in VIRUS:
+        return None
+    name, at = e.filename2 or e.filename, e.__traceback__
+    while not name and at:   # (a program that was to start is not named by the error)
+        code, those = at.tb_frame.f_code, at.tb_frame.f_locals
+        if code.co_name == "__init__" and os.path.basename(code.co_filename) == "subprocess.py" and those.get("args"):
+            name = those.get("executable") or (those["args"] if isinstance(those["args"], str) else those["args"][0])
+        at = at.tb_next
+    name = os.fsdecode(name) if name else "a file of OpenSmash"
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if os.path.isabs(name) and os.path.normcase(name).startswith(os.path.normcase(root) + os.sep):
+        name = name[len(root) + 1:]
+    return (f"An antivirus blocked {name[:-4] if name.endswith('.new') else name} (Windows error {e.winerror}: a virus or unwanted software). "
+            "Look in the antivirus's protection history (Windows Security > Virus & threat protection > Protection history): if you trust "
+            "OpenSmash, restore the file there, then run this again; it carries on where it stopped.")
+
+
 class Refused(PermissionError):
     """Still refused after WAIT seconds: str() is the sentence for the player."""
 

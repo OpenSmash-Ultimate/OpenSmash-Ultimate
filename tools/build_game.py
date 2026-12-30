@@ -176,6 +176,9 @@ def run(args, failure, by_code=None):
         if code == again.KEPT:
             raise Failed("Another program has a file of OpenSmash open (the message above names it). Close it, or wait until an antivirus is "
                          "done, then go on: it carries on where it stopped.")
+        if code == again.VIRUS:
+            raise Failed("An antivirus blocked a file of OpenSmash (the message above names it). If you trust OpenSmash, restore the file in the "
+                         "antivirus's protection history, then go on: it carries on where it stopped.")
         raise Failed((by_code or {}).get(code) or
                      (disk_room.said(ROOT) or (disk_room.FULL if MACOS else None) if code == disk_room.EXIT else None) or failure)
 
