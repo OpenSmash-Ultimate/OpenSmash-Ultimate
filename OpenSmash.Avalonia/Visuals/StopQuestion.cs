@@ -9,10 +9,10 @@ public sealed partial class ClassicSurface
     bool HdrCanStop => HdrJob != "" && HdrPercent >= 0 && !HdrStopping;
     bool ArenaInstalls => Arena.State.Kind == ArenaStateKind.Installing;
 
-    // (a start of its game is stopped at once)
+    // (a start of its game is stopped at once, and so are the shaders, which go on from where they were)
     void ArenaStop()
     {
-        if (!ArenaInstalls) ActionRequested?.Invoke("arena:cancel");
+        if (!ArenaInstalls || Arena.State.Operation?.StartsWith("action:") == true) ActionRequested?.Invoke("arena:cancel");
         else AskStop(Arena.State.Operation == "update", "Nothing that finished is lost. You can go on later.", () => ArenaInstalls, () => ActionRequested?.Invoke("arena:cancel"));
     }
 

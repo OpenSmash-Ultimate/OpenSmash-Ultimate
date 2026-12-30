@@ -45,6 +45,7 @@ static class WindowChecks
         var states = new List<WindowState>(); window.PropertyChanged += (_, e) => { if (e.Property == Window.WindowStateProperty) states.Add(window.WindowState); };
         void Loop(int ms) { using var over = new CancellationTokenSource(ms); Avalonia.Threading.Dispatcher.UIThread.MainLoop(over.Token); }
         void Look() { states.Clear(); typeof(MainWindow).GetMethod("FillWhenMaximized", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [1]); }
+        if (OperatingSystem.IsLinux()) Loop(3500);   // (there the window looks by itself four times in the two seconds after it opens: one of those right after ours took it out of maximized once more)
         Look(); Loop(900); Check(states.Count == 0, "window: one that is not maximized is left alone");
         IniFile.Set(ini, "opensmash", "window_maximized", "");   // (nobody has chosen yet)
         window.WindowState = WindowState.Maximized; Jobs(); bool little = window.ClientSize.Width < area.Width * .9; Look();

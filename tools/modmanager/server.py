@@ -235,6 +235,7 @@ def download(url, progress, log):
     tmp = tempfile.mkdtemp(prefix="opensmash-dl-")
     try:
         import certs
+        import https
         certs.use_system()
         ctx = ssl.create_default_context()
         try:
@@ -242,7 +243,7 @@ def download(url, progress, log):
             ctx = ssl.create_default_context(cafile=certifi.where())
         except ImportError:
             pass
-        with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        with https.open_url(req, 60, ctx) as r:
             name = None
             cd = r.headers.get("Content-Disposition") or ""
             m = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", cd)

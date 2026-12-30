@@ -481,6 +481,10 @@ static class OddAnswerChecks
         foreach (var (said, wrong) in new[] { ("because of errors in the certificate chain: NotTimeValid", true), ("because of errors in the certificate chain: NotTimeValid, CtlNotTimeValid", true), ("because of errors in the certificate chain: NotTimeValid, UntrustedRoot", false), ("because of errors in the certificate chain: UntrustedRoot", false),
             ("because of errors in the certificate chain: PartialChain", false), ("because of errors in the certificate chain: NotTimeValid, Revoked", false), ("according to the validation procedure: RemoteCertificateNameMismatch, RemoteCertificateChainErrors", false) })
             Check(PcDate.Wrong(new HttpRequestException("The SSL connection could not be established, see inner exception.", new System.Security.Authentication.AuthenticationException(start + said))) == wrong, $"date: \"{said}\" is {(wrong ? "" : "not ")}the PC's date");
+        const string python = "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1081)";
+        foreach (var (said, wrong) in new[] { ($"<urlopen error {python}>", true), ($"Python could not check the certificate of github.com ({python}): downloading through curl.exe (Windows' own HTTPS) instead\nclang-cl failed", false),
+            ("curl could not download https://x/: curl: (60) schannel: SEC_E_CERT_EXPIRED (0x80090328)", true), ("HDR didn't download (github.com: Check your PC's date and time.): try again", true) })
+            Check(PcDate.Wrong(said) == wrong, $"date: \"{said}\" is {(wrong ? "" : "not ")}the PC's date");
         if (!OperatingSystem.IsLinux()) { Console.WriteLine("note: real certificates with other dates are checked on Linux, where a program can be told which root to trust"); return; }
         Directory.CreateDirectory(root); string trusted = Path.Combine(root, "root.pem"); File.WriteAllText(trusted, "");
         var info = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardError = true };

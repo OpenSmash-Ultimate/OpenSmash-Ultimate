@@ -18,7 +18,7 @@ function onlineBadge(o, showSafe = false) {
 function onlineBanner(o) {
   if (!o || o.level === "unknown") return "";
   const head = { unsafe: "Not online safe", same: "Online, everyone needs it", caution: "Check before playing online", safe: "Online safe" }[o.level];
-  const body = o.level === "unsafe" ? "Don't use it in public online lobbies (Quickplay, Elite, public arenas): " + o.reasons.join("; ") + ". Offline, or online with friends who have the same mods, it's fine."
+  const body = o.level === "unsafe" ? "Don't use it in public online lobbies (Quickplay, public arenas): " + o.reasons.join("; ") + ". Offline, or online with friends who have the same mods, it's fine."
     : o.level === "same" ? "It changes more than the fighter's look: " + o.reasons.join("; ") + ". " + SAME_TIP
     : o.level === "caution" ? "It may not be safe in public online lobbies: " + o.reasons.join("; ") + "." : (o.reasons[0] || "") + ".";
   return `<div class="online-banner ${o.level}"><div class="ic">${o.level === "safe" ? "✅" : o.level === "unsafe" ? "⛔" : o.level === "same" ? "👥" : "⚠️"}</div><div><b>${head}</b><span>${esc(body)}</span></div></div>`;

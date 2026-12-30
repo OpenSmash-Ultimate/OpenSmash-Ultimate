@@ -261,7 +261,7 @@ static class OptionEdgeChecks
             foreach (string value in key == "volume" ? ["0", "35", "100"] : p.Values(key).Where(v => (key, v) != ("renderer", "direct3d11") || ClassicSurface.RowsOf != DesktopPlatform.MacOS))   // (no Renderer row on a Mac: that value shows as auto)
             {
                 if (value is "yuzu") continue;   // (Windows only: RoomsChecks.cs)
-                if (key == "direct") p.S.ChangeSetting("lobby", "lan"); else if (key == "region") p.S.ChangeSetting("lobby", "auto");
+                if (key == "direct") p.S.ChangeSetting("lobby", "lan"); else if (key is "region" or "rooms_relay") p.S.ChangeSetting("lobby", "auto");
                 p.S.ChangeSetting(key, value); if (key == "lobby" && value == "private") p.S.ChangeSetting("code", "abc"); if (key == "lobby" && value == "custom") p.S.ChangeSetting("server", "10.0.0.2:39420");
                 p.S.Navigate("play"); p.S.Navigate("settings"); tried++;
                 if (p[key] != value) lost.Add($"{key} {value} is {p[key]}");

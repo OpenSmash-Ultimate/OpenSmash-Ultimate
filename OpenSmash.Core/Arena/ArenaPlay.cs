@@ -216,7 +216,7 @@ namespace OpenSmash.Core.Arena
 
         async Task<ArenaState> PlayRunAsync(IArenaAccount account, ArenaPlayOptions o)
         {
-            if (!Windows) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
+            if (!Here) { Set(ArenaCard.FromInstall(null, null, null, null, false)); return State; }
             var s = State;
             if (s.Exe == null || s.Kind == ArenaStateKind.Checking || s.Kind == ArenaStateKind.Error)
             {
@@ -341,6 +341,7 @@ namespace OpenSmash.Core.Arena
             }
             ArenaLine last = null;
             using (p)
+            using (var watch = WatchShaders(p, () => playCancelled))      // (an SSBU Arena that prepares its shaders before the game, 0.2.92 always)
             {
                 try
                 {
@@ -351,6 +352,7 @@ namespace OpenSmash.Core.Arena
                     {
                         var l = ArenaLine.Parse(raw);
                         if (l == null) { if (raw.Trim() != "") Say("SSBU Arena: " + raw); continue; }
+                        watch.Heard();
                         Raise(Line, l);
                         if (l.Ev != "progress") Say("SSBU Arena: " + l.Raw);
                         if (l.Ev == "done" || l.Ev == "error") last = l;
@@ -435,7 +437,7 @@ namespace OpenSmash.Core.Arena
             {
                 Set(look);
                 return (Fail(exitCode > 0 ? exitCode : ArenaCodes.Internal, "SSBU Arena's play stopped without saying why (exit code " + exitCode + ")" +
-                             (look.InstallDir != null ? ": its log is " + Path.Combine(look.InstallDir, "build", "logs", "os_play.log") : "")), false);
+                             (look.InstallDir != null ? ": its log is " + LogPath(look.InstallDir, "os_play.log") : "")), false);
             }
             look.Operation = "play";
             Set(look);

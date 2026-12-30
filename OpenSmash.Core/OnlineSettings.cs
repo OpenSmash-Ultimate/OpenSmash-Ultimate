@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Online settings' rules, the same in every launcher (WinForms, Avalonia; tools/weblauncher/launcher.py mirrors them):
-// - the official lobby ("auto": the server region's official lobby, relay only) is the default: an online_server.txt that
+// - the official lobby ("auto": the server region's official lobby) is the default: an online_server.txt that
 //   is missing or has no line is made "auto" (EnsureLine). A line the player chose (offline, LAN, a private code, a server
 //   of one's own) is kept as it is;
-// - the official servers (the official lobby, and the private lobby: the official lobby with a code) are relay only:
-//   "Direct connections" is hidden there and written "off"; the official lobby has no lobby code and no server of one's
+// - the official servers (the official lobby, and the private lobby: the official lobby with a code) have "Always use
+//   the relay" instead of "Direct connections", which is hidden there and written "off": off, rooms and arenas
+//   connect the players straight to each other where it goes; on, everything through our servers (online_rooms_relay.txt,
+//   on until the player was asked (RoomsAsked: the launcher's message before the first online start, for SSBU Arena too),
+//   runtime/net_relay.c; Quickplay and Ranked always do). It is the player's choice: no change of mode resets it; the official lobby has no lobby code and no server of one's
 //   own: both are hidden AND reset (in the page and in launcher.ini's remembered copy), so no stale code or address can be
 //   sent; the private lobby has no server of one's own (reset too);
 // - leaving the official servers for a server of one's own or the LAN shows those rows again: the code and the server
@@ -17,7 +20,7 @@
 //   room's address, nickname, password and format: config/yuzu_client.json, the password never saved) replace the
 //   OpenSmash netplay rows, which do not apply to it.
 // Keys of the values: "lobby" (auto, private, custom, host, lan, offline; yuzu in the launchers only), "code", "server",
-// "direct" (on/off), "region", and the room's "room_server", "room_nickname", "room_password", "room_format".
+// "direct" (on/off), "rooms_relay" (on/off), "region", and the room's "room_server", "room_nickname", "room_password", "room_format".
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -30,13 +33,25 @@ namespace OpenSmash.Core
     {
         public const string Official = "auto";
         public const string DirectDefault = "on";   // (online_direct.txt's default, runtime/net_relay.c)
+        public const string RoomsRelayFile = "online_rooms_relay.txt", RoomsRelayDefault = "on";   // (runtime/net_relay.c: only "off" is direct)
         public const string YuzuRoom = "yuzu";       // (the launchers' Yuzu room choice: never in online_server.txt)
         public const string RoomModeKey = "online_mode";   // (launcher.ini [opensmash]: "yuzu" while Yuzu room is chosen)
 
         /// <summary>the Yuzu room's rows, in the order they show under Online mode</summary>
         public static readonly string[] RoomKeys = { "room_server", "room_nickname", "room_password", "room_format" };
 
-        /// <summary>the lobby choices that play on an official server (relay only)</summary>
+        /// <summary>online_rooms_relay.txt's first line as the row's value: anything but "off" is the relay</summary>
+        public static string RoomsRelay(string line) => (line ?? "").Trim().StartsWith("off", StringComparison.OrdinalIgnoreCase) ? "off" : "on";
+
+        /// <summary>the player answered the message about direct rooms, or set the row, here or in the game: the file has a word.
+        /// One that cannot be read is no answer (and the relay). Never throws.</summary>
+        public static bool RoomsAsked(string relayFile)
+        {
+            try { return IniFile.FirstLine(relayFile) is { } line && (line.StartsWith("off", StringComparison.OrdinalIgnoreCase) || line.StartsWith("on", StringComparison.OrdinalIgnoreCase)); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
+        }
+
+        /// <summary>the lobby choices that play on an official server</summary>
         public static bool OfficialServer(string lobby) => lobby == Official || lobby == "private";
 
         /// <summary>a server of one's own as the game takes it: host:port, or a friend's room code (XXXXX-XXXXX,
@@ -54,6 +69,7 @@ namespace OpenSmash.Core
             "code" => lobby == "private" || lobby == "custom" || lobby == "host",
             "server" => lobby == "custom",
             "direct" => OwnRoom(lobby),
+            "rooms_relay" => OfficialServer(lobby),
             "region" => OfficialServer(lobby) && !regionOverride,
             _ => true,
         };
@@ -63,7 +79,7 @@ namespace OpenSmash.Core
         /// a Yuzu room) so picking a mode never collapses the rest of the tab</summary>
         public static bool Listed(string key, string lobby, bool regionOverride = false) => key switch
         {
-            "code" or "server" or "direct" or "region" or "room_server" or "room_nickname" or "room_password" or "room_format" => Shown(key, lobby, regionOverride),
+            "code" or "server" or "direct" or "rooms_relay" or "region" or "room_server" or "room_nickname" or "room_password" or "room_format" => Shown(key, lobby, regionOverride),
             _ => true,
         };
 

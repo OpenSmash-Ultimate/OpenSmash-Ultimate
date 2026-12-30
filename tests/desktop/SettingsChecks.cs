@@ -431,11 +431,15 @@ static class SettingsChecks
         bool On(string key) => (bool)typeof(ClassicSurface).GetMethod("SettingOn", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(s, new[] { Setting(s, key) })!;
         Check(s.GetSetting("lobby") == "auto" && s.GetSetting("code") == "" && s.GetSetting("server") == "" && s.GetSetting("direct") == "off",
               "official lobby: an old launcher.ini's code and server and an online_direct.txt 'on' are not shown");
-        Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name"), "official lobby: only the name and the server region are shown");
+        Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name") && On("rooms_relay") && s.GetSetting("rooms_relay") == "on", "official lobby: the name, the server region and Always use the relay (on, not asked yet) are shown");
         Check(Field<string[]>(Setting(s, "region"), "Values").SequenceEqual(new[] { "auto", "eu", "na-east", "sa" }) && Field<string[]>(Setting(s, "region"), "Labels").SequenceEqual(new[] { "Closest", "Europe", "North America East", "South America" }),
               "Server region: Closest, Europe, North America East and South America");
         Check(File.ReadAllText(server) == "auto\n" && File.ReadAllText(direct) == "on\n", "reading writes nothing");
+        string relay = Path.Combine(config, "online_rooms_relay.txt");
+        s.ChangeSetting("rooms_relay", "on");
+        Check(File.ReadAllText(relay).Trim() == "on", "Always use the relay written for the game");
         s.ChangeSetting("lobby", "custom");
+        Check(!On("rooms_relay"), "your own server: Direct connections in place of Always use the relay");
         Check(s.GetSetting("code") == "" && s.GetSetting("server") == "" && s.GetSetting("direct") == "on" && On("code") && On("server") && On("direct") && !On("region"),
               "your own server: code, server and direct connections shown again, empty, direct on");
         Check(File.ReadAllText(server) == "auto\n" && IniOf("code") == "" && IniOf("server") == "", "no made-up address written; launcher.ini's stale code and server reset");
@@ -452,6 +456,7 @@ static class SettingsChecks
         var s2 = again.Surface;
         s2.Navigate("settings");
         Check(s2.GetSetting("lobby") == "auto" && s2.GetSetting("region") == "na-east" && s2.GetSetting("code") == "", "after a restart: the official lobby, North America East, nothing stale");
+        Check(s2.GetSetting("rooms_relay") == "on" && File.ReadAllText(relay).Trim() == "on", "Always use the relay stays the player's choice through the other lobbies and a restart");
         s2.ChangeSetting("region", "eu");
         Check(OpenSmash.Core.ServerRegion.Setting(root) == "eu" && OpenSmash.Core.OfficialLobby.Current(root) == OpenSmash.Core.ServerRegion.ById("eu").Lobby, "Europe picked: saved and played on");
         s2.ChangeSetting("lobby", "private");

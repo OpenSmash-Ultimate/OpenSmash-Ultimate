@@ -463,7 +463,7 @@ namespace OpenSmash.Launcher
                 string what = UiLocale.Text(ArenaPhaseText(p.Phase, a.Kind == ArenaStateKind.Starting));
                 string pct = p.Indeterminate ? "" : "  " + Math.Floor(p.Percent).ToString("0", CultureInfo.InvariantCulture) + " %";
                 var bits = new List<string>();
-                if (p.EtaSeconds is double eta && eta > 0) bits.Add(eta < 90 ? UiLocale.Text("less than 2 min left") : UiLocale.Format("about {0} min left", Math.Round(eta / 60)));
+                if (ArenaText.Left(p) is { Text: not "" } left) bits.Add(UiLocale.Format(left.Text, left.Args));
                 if (!string.IsNullOrEmpty(p.Detail)) bits.Add(p.Detail);
                 float py = textTop;
                 Theme.DrawText(g, what + pct, FB(16 * s, true), A(Theme.Text), ix, py, iw, 22 * s, localize: false);

@@ -153,12 +153,40 @@ static int local_network(u32 ip) {   /* (host order) private, link-local, multic
 #endif
 static int test_nat;   /* (below: SSBU_NET_TEST_NAT) */
 static SOCKET sim_out(SOCKET s, const struct sockaddr_in *to);
+static struct sockaddr_in relay_at;   /* (the client's lobby or relay, below) */
+/* A packet the system did not take: counted, and the first one of each reason is told - to whom in words, never an address.
+ * SSBU_NET_SEND_ERRORS=0: nothing said. */
+static volatile LONG unsent_lobby, unsent_players;
+static void send_failed(int err, int n, const struct sockaddr_in *to) {
+    static volatile LONG said[8];
+    int to_lobby = to->sin_addr.s_addr == relay_at.sin_addr.s_addr && to->sin_port == relay_at.sin_port;
+    LONG key = (LONG)err * 2 + to_lobby + 1;
+    InterlockedIncrement(to_lobby ? &unsent_lobby : &unsent_players);
+    for (int i = 0; i < (int)(sizeof said / sizeof *said); i++) {
+        LONG was = InterlockedCompareExchange(&said[i], key, 0);
+        if (was == key) return;
+        if (was) continue;
+        const char *off = getenv("SSBU_NET_SEND_ERRORS");
+        if (off && !strcmp(off, "0")) return;
+#ifdef _WIN32
+        fprintf(stderr, "[net] the system did not send a packet of %d bytes to %s: error %d\n", n, to_lobby ? "the lobby" : "another player", err);
+#else
+        fprintf(stderr, "[net] the system did not send a packet of %d bytes to %s: error %d (%s)\n", n, to_lobby ? "the lobby" : "another player", err, strerror(err));
+#endif
+        return;
+    }
+}
 static void send_udp(SOCKET s, const void *p, int n, const struct sockaddr_in *to) {
     if (test_nat) s = sim_out(s, to);   /* (tests: through the router simulated below) */
     if (sendto(s, (const char *)p, n, 0, (const struct sockaddr *)to, sizeof *to) >= 0) return;
+#ifdef _WIN32
+    int err = WSAGetLastError();
+#else
+    int err = errno;
+#endif
+    send_failed(err, n, to);
 #ifdef __APPLE__
     static volatile LONG told;
-    int err = errno;
     if ((err == EHOSTUNREACH || err == EPERM) && local_network(ntohl(to->sin_addr.s_addr)) && !InterlockedExchange(&told, 1)) {
         char ip[16];
         inet_ntop(AF_INET, &to->sin_addr, ip, sizeof ip);
@@ -188,10 +216,13 @@ static void big_sends(SOCKET s) {
 static int configured = -1, hosting, logging;
 static char relay_text[256], room[NAME_LEN + 1] = "smash", name[NAME_LEN + 1] = "Player";
 static u16 port = NET_DEFAULT_PORT;
-static int direct_ok = 0, test_nat;   /* SSBU_NET_DIRECT=1 (never with the official lobby: v0.5.0; on in a private room: configure); SSBU_NET_TEST_NAT (tests) */
+static int direct_ok = 0, test_nat;   /* SSBU_NET_DIRECT=1 (on in a private room; with the official lobby the rooms' setting: configure); SSBU_NET_TEST_NAT (tests) */
 static int learn_ok = 1;              /* SSBU_NET_TEST_LEARN=0 (tests): as before, no address learnt from a hello */
 static volatile LONG sim_upnp;        /* SSBU_NET_TEST_UPNP=1 (tests), or a port mapping made: the simulated router forwards the game's port */
 static int proto_wanted = NET_PROTOCOL;   /* SSBU_NET_PROTOCOL: the version asked for first (proto: spoken now) */
+static int official;                   /* (the official lobby: configure) */
+static u64 test_lose_at = ~0ull, test_lose_to = ~0ull;   /* SSBU_NET_TEST_LOSE (tests): direct packets vanish meanwhile, nothing said */
+static char test_lose_file[MAX_PATH];
 static u64 test_block_at = ~0ull;     /* SSBU_NET_TEST_BLOCK (tests): no direct packets from then on */
 static int lan_mode, lan_test, lan_announce = 1, room_named;   /* relay "lan"; SSBU_NET_LAN_TEST; SSBU_NET_LAN; a room asked for */
 static u16 lan_port = NET_LAN_PORT;                            /* SSBU_NET_LAN_PORT (tests) */
@@ -215,15 +246,16 @@ static u64 process_age_ms(void) { return rt_now_ns() / 1000000; }
 /* Started with --online (Play SSBU.bat; settings.h): the lobby, name and direct connections from
  * the files the settings menu and the launcher write, where no SSBU_NET_* variable says them.
  * online_server.txt: "host:port [lobby code]" or "off"; online_name.txt: the name (one is picked
- * and kept there when it is missing); online_direct.txt: "off" for no direct connections. */
+ * and kept there when it is missing); online_direct.txt: "off" for no direct connections;
+ * online_rooms_relay.txt: "off" for direct ones with the official lobby too, once the player was told (configure). */
 /* (before the server regions, net_region.c: one lobby for every player)
  * online_server.txt "auto" (the default): the one public lobby, in Europe, which every player shares: matchmaking,
  * the game server and every GSP result (owner 2026-11-16). The North American
  * lobby is gone: "na", "eu" and its address (with or without a lobby code, which is kept) mean this one; any other
  * server a player named is kept as it is. */
-/* (v0.5.0) "auto" is the official lobby: relay only (it never introduces games to each other, so no player's
- * internet address reaches another game), a signed-in player's lobby ticket in every JOIN, and no direct paths
- * with it. Its address: net_region.c's (the server region, or an override). The older public lobbies' names mean it too. */
+/* (v0.5.0) "auto" is the official lobby: a signed-in player's lobby ticket in every JOIN. Quickplay and Ranked always through
+ * its relay; from 0.6.4 the players of a Local Wireless room or a Battle Arena are introduced to each other unless one of them
+ * did not say yes (online_rooms_relay.txt "off"). Its address: net_region.c's (the server region, or an override). The older public lobbies' names mean it too. */
 /* (OpenSmash 0.5.0) one official lobby a region (net_region.c): the one config/server_region.txt names, or with "auto"
  * the one that answers soonest; an override (the variable, the file) is that server and nothing else. Any region's
  * lobby in online_server.txt means "the official lobby": which one is the region setting's to say.
@@ -436,6 +468,16 @@ static BOOL CALLBACK configure_once(PINIT_ONCE once, void *param, void **ctx) {
         u64 age = process_age_ms(), at = (u64)(atof(v) * 1000);
         test_block_at = now_ms() + (at > age ? at - age : 0);
     }
+    /* SSBU_NET_TEST_LOSE=<seconds>[,<seconds>]: from the first to the second after the game started (without it: for good) direct
+     * packets vanish both ways and neither game is told, as when a router drops the path in a fight; =@<file>: while it exists */
+    if ((v = getenv("SSBU_NET_TEST_LOSE")) && *v == '@') snprintf(test_lose_file, sizeof test_lose_file, "%s", v + 1);
+    else if (v && *v) {
+        double from = 0, to = 0;
+        int got = sscanf(v, "%lf,%lf", &from, &to);
+        u64 age = process_age_ms(), a = (u64)(from * 1000), b = (u64)(to * 1000), t = now_ms();
+        if (got >= 1) test_lose_at = t + (a > age ? a - age : 0);
+        if (got == 2) test_lose_to = t + (b > age ? b - age : 0);
+    }
     /* LAN discovery (below): SSBU_NET_LAN=0, no beacons when hosting; (tests) SSBU_NET_LAN_PORT, the beacons' port, and
      * SSBU_NET_LAN_TEST=1, beacons to 127.0.0.1 only (unicast, where multicast loopback is not to be counted on) */
     if ((v = getenv("SSBU_NET_LAN")) && !strcmp(v, "0")) lan_announce = 0;
@@ -469,9 +511,17 @@ static BOOL CALLBACK configure_once(PINIT_ONCE once, void *param, void **ctx) {
     else if (configured && !hosting) proto_wanted = protocol_from_file(proto_wanted);
     if (hosting || lan_mode) proto_wanted = NET_PROTOCOL;   /* (a private room's relay: version 2) */
     proto = proto_wanted;
-    if (official_relay()) {   /* (v0.5.0: relay only, and the account's name) */
-        if (direct_ok) fprintf(stderr, "[net] direct paths stay off with the official lobby\n");
-        direct_ok = 0;
+    if (official_relay()) {   /* (v0.5.0: the account's name; 0.6.4: rooms and Battle Arenas straight between the players where it goes,
+         * the relay behind it, once the player was told that the others then see the address and said yes: "off" in
+         * online_rooms_relay.txt, "Always use the relay". No file (not asked yet: an older launcher, or none), another word or a file
+         * that cannot be read: all through the relay. Quickplay and Ranked always are: the lobby introduces nobody there. online_direct.txt is
+         * not read here: the launchers wrote "off" in it for the official lobby, a choice nobody made) */
+        char v2[16];
+        const char *e = getenv("SSBU_NET_ROOMS_RELAY");
+        int relay = e && *e ? strcmp(e, "0") != 0
+                            : !(settings_line_read(config_path(CONFIG_ONLINE_ROOMS_RELAY), v2, sizeof v2) && !_strnicmp(v2, "off", 3));
+        official = 1;
+        direct_ok = !relay;
         ticket_refresh();
         InterlockedExchange(&no_ticket, !ticket[0]);
         if (!ticket[0]) fprintf(stderr, "[net] no lobby ticket, the official lobby takes signed-in players only: %s\n", no_ticket_hint());
@@ -924,12 +974,12 @@ static DWORD WINAPI upnp_thread(LPVOID unused) {
 }
 
 /* ---- the client ---------------------------------------------------------------------- */
-static SOCKET client_sock = INVALID_SOCKET;
-static struct sockaddr_in relay_at;
+static SOCKET client_sock = INVALID_SOCKET;   /* (relay_at: above, send_udp) */
 static volatile LONG joined;           /* WELCOME seen and not timed out */
 static volatile LONG lobby;            /* ...from a lobby */
 static volatile u32 my_ip;
 static u64 cookie, last_pong, unjoined_since;
+static int unanswered, rejoining;      /* (client thread) PINGs since the last PONG; rescue's JOIN has no answer yet */
 static volatile LONG members, rooms_open, ping_ms = -1;
 static volatile LONG lobby_flags;                         /* the last WELCOME's (W_*) */
 static volatile LONG key_searching = -1, code_players = -1;   /* version 3's PONG: players of this key searching; of the code */
@@ -1025,6 +1075,9 @@ void net_rb_counts(NetRbCounts *out) {
 #define PEER_SIZE (4 + NAME_LEN + 1 + 4 + 2 + 4 + 2 + 8)
 #define PUNCH_SIZE (4 + 8 + 4 + 4 + 1 + 8)
 #define DIRECT_HEAD (4 + 8)
+#define PE_ARENA 8        /* PEERS entry's flags: a player of this one's Battle Arena, not of a room */
+#define PE_ROLLBACK 16    /* rollback's messages may go straight to it (the official lobby's word; other lobbies: always) */
+#define QUIET_MS 150      /* nothing straight from a player this long, or its ack late: to it on both ways, until it is back or USABLE_MS is over */
 #define PUNCH_MS 5000     /* punching this long without an answer: through the lobby */
 #define USABLE_MS 1200    /* a direct path is used while its last ack is younger than this */
 #define GUESSES 16        /* ports guessed when a router hands them out in turn: those between its two, then its next ones */
@@ -1040,13 +1093,14 @@ typedef struct Candidate {   /* an address a player may be reached at */
 } Candidate;
 typedef struct Peer {
     u32 ip;
-    char name[NAME_LEN + 1];
+    char name[NAME_LEN + 1], tag[NAME_LEN + 1];       /* (tag: how the log calls it: with the official lobby no names there) */
     int flags, introduced, state, via, ncand, nlob, acks, rounds, guessed, why, ever_direct, given_up;   /* via: the candidate that answers; nlob: the lobby's */
     u16 port2;                                        /* (the port the lobby saw its PROBE at; 0 unknown) */
     u64 secret, t0, last_ack, next_hello, acks_at, learnt_at, next_retry;
     LONG rtt;
     Candidate cand[CANDS];                            /* the lobby's, its guessed ports, then the one learnt */
     volatile LONG in_direct, in_relayed, out_direct, out_relayed, dropped;
+    volatile LONG64 last_in;                          /* (the last packet straight from it) */
 } Peer;
 static SRWLOCK peers_lock = SRWLOCK_INIT;   /* (never held while calling hle_net, or printing) */
 static Peer peers[PEERS_MAX];
@@ -1094,15 +1148,28 @@ static void note(Notes *ns, const char *fmt, ...) {
 }
 static void print_notes(const Notes *ns) { for (int i = 0; i < ns->n; i++) fprintf(stderr, "[net] %s\n", ns->line[i]); }
 
-static const char *addr_text(const struct sockaddr_in *a, char *buf) {   /* (buf: 24 bytes) */
-    char ip[16];
-    inet_ntop(AF_INET, &a->sin_addr, ip, sizeof ip);
-    snprintf(buf, 24, "%s:%u", ip, ntohs(a->sin_port));
-    return buf;
-}
 static u64 random64(void) { unsigned int a, b; rand_s(&a); rand_s(&b); return (u64)a << 32 | b; }
 
 static int usable(const Peer *q, u64 t) { return q->state == P_DIRECT && t - q->last_ack < USABLE_MS && t < test_block_at; }
+/* (0.6.4) a usable path that may just have broken: what goes to that player goes through the relay as well meanwhile (the game's
+ * netcode and rollback's both take a datagram that comes twice once), so a path lost in a fight costs it no more than a hiccup */
+static int doubtful(const Peer *q, u64 t) { return t - (u64)q->last_in >= QUIET_MS || t - q->last_ack >= 350 + (u64)q->rtt; }
+static int losing(u64 t) {
+    if (test_lose_file[0]) {
+        static volatile LONG lost;
+        static volatile u64 looked;
+        if (t - looked >= 50) { looked = t; lost = GetFileAttributesA(test_lose_file) != INVALID_FILE_ATTRIBUTES; }
+        return lost;
+    }
+    return t >= test_lose_at && t < test_lose_to;
+}
+static int rb_straight(const Peer *q) { return !official || (q->flags & PE_ROLLBACK); }
+/* rollback's paths lost so far (straight, then through the relay: a longer trip): its delay follows (hle_rb_core.c) */
+static volatile LONG rb_path_losses;
+long net_rb_path_losses(void) { return rb_path_losses; }
+/* the game's own datagrams to other players since the start: straight alone, through the relay (or both ways) */
+static volatile LONG64 game_straight, game_relayed;
+static LONG64 path_mark[2];
 /* (before OpenSmash 0.5.0) the port of Epic Online Services' ids and hellos between two players of a lobby: an older
  * game with SSBU_EOS=1 may still send its id there, through the lobby or straight. Dropped, never the game's. */
 #define OLD_EOS_PORT 7702
@@ -1132,7 +1199,7 @@ static int why_relayed(const Peer *q, char *out, size_t n) {
     }
     if (theirs) {
         snprintf(out, n, "%s's router changes ports (symmetric NAT) and yours lets in only what it sent to: UPnP or NAT-PMP on in %s's router lets it through",
-                 q->name, q->name);
+                 q->tag, q->tag);
         return WHY_THEIRS;
     }
     snprintf(out, n, "a router or firewall blocks it");
@@ -1140,7 +1207,7 @@ static int why_relayed(const Peer *q, char *out, size_t n) {
 }
 
 static void send_punch(Peer *q, int c, int ack, u64 word, u64 t) {   /* (word: a hello's nonce, or the one an ack echoes) */   /* (peers_lock held exclusively) */
-    if (t >= test_block_at) return;
+    if (t >= test_block_at || losing(t)) return;
     u8 p[PUNCH_SIZE];
     header(p, T_PUNCH);
     put64(p + 4, q->secret);
@@ -1185,14 +1252,13 @@ static Peer *peer_learn(u64 secret, u32 ip, const struct sockaddr_in *from, u64 
         for (int k = 0; k < q->ncand; k++) if (q->cand[k].kind == C_LEARNT) c = k;
         if (c < q->ncand && ((q->state == P_DIRECT && q->via == c) || t - q->learnt_at < 2000)) return NULL;
         if (c >= CANDS) return NULL;
-        char at[24];
         memset(&q->cand[c], 0, sizeof q->cand[c]);
         q->cand[c].at = *from;
         q->cand[c].kind = C_LEARNT;
         if (c == q->ncand) q->ncand++;
         q->learnt_at = t;
         *cand = c;
-        note(ns, "%s's hellos come from %s, not the address the lobby saw (its router changes ports): answering there", q->name, addr_text(from, at));
+        note(ns, "%s's hellos come from another port than the lobby saw (its router changes ports): answering there", q->tag);
         return q;
     }
     return NULL;
@@ -1236,6 +1302,8 @@ static void read_peers(const u8 *p, int n) {
         Peer *q = &next[i];
         q->ip = get32(e);
         for (int k = 0; k < NAME_LEN; k++) q->name[k] = e[4 + k] && e[4 + k] < 0x20 ? '?' : (char)e[4 + k];
+        if (official) snprintf(q->tag, sizeof q->tag, "player %u.%u", q->ip >> 8 & 255, q->ip & 255);   /* (its address in the lobby's own network) */
+        else memcpy(q->tag, q->name, sizeof q->tag);
         q->flags = e[4 + NAME_LEN];
         q->secret = get64(a + 12);
         q->introduced = (q->flags & 1) && q->secret && get32(a) && get16(a + 4) && direct_ok;
@@ -1266,7 +1334,7 @@ static void read_peers(const u8 *p, int n) {
         same2 &= same;
         if (old) {
             q->in_direct = old->in_direct; q->in_relayed = old->in_relayed; q->dropped = old->dropped;
-            q->out_direct = old->out_direct; q->out_relayed = old->out_relayed; q->rtt = old->rtt;
+            q->out_direct = old->out_direct; q->out_relayed = old->out_relayed; q->rtt = old->rtt; q->last_in = old->last_in;
         }
         if (same) {   /* (the same player at the same addresses: its path kept; a new PROBE port only changes the guesses) */
             q->state = old->state; q->via = old->via; q->t0 = old->t0; q->last_ack = old->last_ack;
@@ -1285,17 +1353,21 @@ static void read_peers(const u8 *p, int n) {
                     q->t0 = t;
                     q->guessed = 0;
                 }
-                if (q->ncand > q->nlob) note(&ns, "%s's router hands out ports in turn: trying its next ones too", q->name);
+                if (q->ncand > q->nlob) note(&ns, "%s's router hands out ports in turn: trying its next ones too", q->tag);
             }
         } else if (q->introduced) {
-            char at[24];
             q->state = P_PUNCHING;
             q->t0 = q->next_hello = t;
             InterlockedIncrement(&stat_introduced);
-            note(&ns, "%s: introduced, at %s%s%s; punching through", q->name, addr_text(&q->cand[0].at, at),
-                 q->ncand > 1 && q->cand[1].kind == C_LAN ? " (or on this network)" : "",
+            note(&ns, "%s: introduced%s%s%s; punching through", q->tag, q->flags & PE_ARENA ? " (Battle Arena)" : "",
+                 q->ncand > 1 && q->cand[1].kind == C_LAN ? " (perhaps on this network)" : "",
                  q->ncand > q->nlob ? " (its router hands out ports in turn: its next ones too)" : "");
         } else q->state = P_RELAYED;
+    }
+    for (int j = 0; j < npeers; j++) {   /* (a path in use taken back: the player gone, or the lobby's word) */
+        int kept = !usable(&peers[j], t);
+        for (int i = 0; i < count && !kept; i++) kept = next[i].ip == peers[j].ip && next[i].state == P_DIRECT;
+        if (!kept) InterlockedIncrement(&rb_path_losses);
     }
     memcpy(peers, next, sizeof next);
     npeers = count;
@@ -1314,19 +1386,20 @@ static void peers_tick(u64 t) {
         if (!q->introduced) continue;
         if (q->state == P_DIRECT && t - q->last_ack >= USABLE_MS) {
             q->state = P_RELAYED;
-            q->t0 = t;   /* (and hellos every 400 ms for a while: it may come back) */
-            note(&ns, "direct path to %s went quiet; using the relay", q->name);
+            q->t0 = q->next_hello = t;   /* (and hellos every 400 ms for a while: it may come back) */
+            InterlockedIncrement(&rb_path_losses);
+            note(&ns, "direct path to %s went quiet; using the relay", q->tag);
         } else if (q->state == P_PUNCHING && t - q->t0 >= PUNCH_MS) {
             char why[240];
             q->state = P_RELAYED;
             q->why = why_relayed(q, why, sizeof why);
             q->next_retry = t + RETRY_MS;
             if (!q->ever_direct && !q->given_up) { q->given_up = 1; InterlockedIncrement(&stat_relayed[q->why]); }
-            note(&ns, "no direct path to %s: %s; through the lobby's relay (you -> the lobby -> %s: a longer ping)", q->name, why, q->name);
-            if (q->guessed) note(&ns, "(%d hellos to %s's guessed ports)", q->guessed, q->name);
+            note(&ns, "no direct path to %s: %s; through the lobby's relay (you -> the lobby -> %s: a longer ping)", q->tag, why, q->tag);
+            if (q->guessed) note(&ns, "(%d hellos to %s's guessed ports)", q->guessed, q->tag);
         }
         if (t >= q->next_hello) {
-            q->next_hello = t + (q->state == P_PUNCHING ? 200 : q->state == P_DIRECT || t - q->t0 < PUNCH_MS ? 400 : 5000);
+            q->next_hello = t + (q->state == P_PUNCHING || (q->state == P_DIRECT && q->rtt < 300) ? 200 : q->state == P_DIRECT || t - q->t0 < PUNCH_MS ? 400 : 5000);
             q->rounds++;
             int retry = q->state == P_RELAYED && t >= q->next_retry;
             if (q->state == P_DIRECT) hello(q, q->via, t);
@@ -1346,7 +1419,7 @@ static void peers_tick(u64 t) {
         for (int i = 0; i < npeers; i++) {
             char st[48];
             const Peer *q = &peers[i];
-            note(&ns, "peer %s: %s; in %ld direct + %ld relayed, out %ld direct + %ld relayed, %ld dropped", q->name,
+            note(&ns, "peer %s: %s; in %ld direct + %ld relayed, out %ld direct + %ld relayed, %ld dropped", q->tag,
                  peer_state(q, t, st), (long)q->in_direct, (long)q->in_relayed, (long)q->out_direct, (long)q->out_relayed, (long)q->dropped);
         }
     }
@@ -1358,24 +1431,26 @@ static void peers_tick(u64 t) {
 static void direct_packet(const u8 *p, int n, const struct sockaddr_in *from) {
     u64 t = now_ms();
     int c = 0;
-    if (t >= test_block_at || !lobby || n < DIRECT_HEAD) return;
+    if (t >= test_block_at || losing(t) || !lobby || n < DIRECT_HEAD) return;
     u64 secret = get64(p + 4);
     if (p[3] == T_DIRECT && n >= DIRECT_HEAD + 12) {
         const u8 *b = p + DIRECT_HEAD;
         u32 src = get32(b), dst = get32(b + 4);
         u16 sport = get16(b + 8), dport = get16(b + 10);
-        int ok = 0;
+        int ok = 0, arena = 0;
         AcquireSRWLockShared(&peers_lock);
         Peer *q = peer_from(secret, from, &c);
         if (q) {
+            arena = (q->flags & PE_ARENA) && dst == my_ip;   /* (the lobby's word that it is of this one's arena: no room to ask) */
             ok = q->ip == src && (dst == my_ip || dst == NET_BROADCAST || dst == 0xFFFFFFFFu) &&
                  sport != NET_LDN_PORT && dport != NET_LDN_PORT;
             InterlockedIncrement(ok ? &q->in_direct : &q->dropped);
+            if (ok) InterlockedExchange64(&q->last_in, (LONG64)t);
         }
         ReleaseSRWLockShared(&peers_lock);
         if (ok && dport == OLD_EOS_PORT) return;
         if (ok && rb_take(src, dport, b + 12, (u32)(n - DIRECT_HEAD - 12), &rb_in_direct)) return;   /* (rollback's: the pair's secret is the proof) */
-        if (ok && ldn_in_network(src)) vsock_deliver(src, sport, dst, dport, b + 12, (u32)(n - DIRECT_HEAD - 12));
+        if (ok && (arena || ldn_in_network(src))) vsock_deliver(src, sport, dst, dport, b + 12, (u32)(n - DIRECT_HEAD - 12));
         else if (ok) InterlockedIncrement(&direct_not_in_room);
         return;
     }
@@ -1388,6 +1463,7 @@ static void direct_packet(const u8 *p, int n, const struct sockaddr_in *from) {
     Peer *q = peer_from(secret, from, &c);
     if (!q && !ack && to_ip == my_ip) q = peer_learn(secret, from_ip, from, t, &c, &ns);   /* (a hello from a port the lobby never saw) */
     if (q && q->ip == from_ip && to_ip == my_ip) {
+        InterlockedExchange64(&q->last_in, (LONG64)t);
         Candidate *k = &q->cand[c];
         if (ack) {   /* (an answer to one of our latest hellos there, from there: the path works both ways) */
             u64 asked = echo == k->nonce ? k->asked : echo == k->prev ? k->prev_asked : 0;
@@ -1396,18 +1472,18 @@ static void direct_packet(const u8 *p, int n, const struct sockaddr_in *from) {
                 q->rtt = (LONG)(t - asked);
                 q->last_ack = t;
                 if (q->state != P_DIRECT || (k->kind == C_LAN && q->cand[q->via].kind != C_LAN)) {   /* (its own network's address rather than through the router) */
-                    char at[24];
-                    static const char *const kinds[] = {"public", "LAN", "its own port at", "learnt", "guessed"};
+                    static const char *const kinds[] = {"its public address", "this network", "its own port", "the port its hellos come from", "a guessed port"};
                     if (!q->ever_direct) {
                         q->ever_direct = 1;
                         InterlockedIncrement(&stat_direct);
                         if (q->given_up) InterlockedDecrement(&stat_relayed[q->why]);   /* (it opened later: direct after all) */
                     }
-                    if (q->state == P_RELAYED) note(&ns, "%s: the direct path opened (mid-match): off the relay", q->name);
+                    if (q->state == P_RELAYED) note(&ns, "%s: the direct path opened (mid-match): off the relay", q->tag);
                     q->state = P_DIRECT;
+                    q->next_hello = t;   /* (relayed, the next one can be 5 s away: without answers meanwhile it went quiet again) */
                     q->via = c;
                     q->why = WHY_NONE;
-                    note(&ns, "%s: direct, via %s %s (%ld ms)", q->name, kinds[k->kind], addr_text(&k->at, at), (long)q->rtt);
+                    note(&ns, "%s: direct, via %s (%ld ms)", q->tag, kinds[k->kind], (long)q->rtt);
                 }
             }
         } else {
@@ -1450,15 +1526,17 @@ void net_send(u32 src_ip, u16 src_port, u32 dst_ip, u16 dst_port, const void *da
     put16(body + 8, src_port);
     put16(body + 10, dst_port);
     memcpy(body + 12, data, len);
-    int n = 12 + (int)len, broadcast = dst_ip == NET_BROADCAST || dst_ip == 0xFFFFFFFFu, nd = 0, relayed = 0;
-    struct { struct sockaddr_in at; u64 secret; u32 ip; } direct[PEERS_MAX];
+    int n = 12 + (int)len, broadcast = dst_ip == NET_BROADCAST || dst_ip == 0xFFFFFFFFu, nd = 0, relayed = 0, both = 0;
+    struct { struct sockaddr_in at; u64 secret; u32 ip; int sure; } direct[PEERS_MAX];
     if (src_port != NET_LDN_PORT && dst_port != NET_LDN_PORT) {   /* (local wireless's own: always through the lobby) */
         u64 t = now_ms();
         AcquireSRWLockShared(&peers_lock);
         for (int i = 0; i < npeers; i++) {
             Peer *q = &peers[i];
-            if (!broadcast && q->ip != dst_ip) continue;
-            if (usable(q, t)) {
+            if (broadcast ? (q->flags & PE_ARENA) != 0 : q->ip != dst_ip) continue;   /* (a broadcast is a room's) */
+            if (usable(q, t) && (dst_port != NET_RB_PORT || rb_straight(q))) {
+                direct[nd].sure = !doubtful(q, t);
+                both += !direct[nd].sure;
                 direct[nd].at = q->cand[q->via].at;
                 direct[nd].secret = q->secret;
                 direct[nd++].ip = q->ip;
@@ -1469,19 +1547,21 @@ void net_send(u32 src_ip, u16 src_port, u32 dst_ip, u16 dst_port, const void *da
             }
         }
         ReleaseSRWLockShared(&peers_lock);
+        if (dst_ip != NET_GATEWAY) InterlockedIncrement64(nd && !relayed && !both ? &game_straight : &game_relayed);
     }
-    for (int i = 0; i < nd; i++) {
+    for (int i = 0; i < nd && !losing(now_ms()); i++) {
         h = body - DIRECT_HEAD;
         header(h, T_DIRECT);
         put64(h + 4, direct[i].secret);
         send_udp(client_sock, h, n + DIRECT_HEAD, &direct[i].at);
     }
-    if (!nd || (broadcast && relayed)) {
-        if (nd) {   /* (a broadcast some players got directly: the lobby leaves those out) */
-            h = body - (5 + 4 * nd);
+    if (!nd || both || (broadcast && relayed)) {
+        int sure = nd - both;
+        if (broadcast && sure) {   /* (a broadcast some players got directly: the lobby leaves those out) */
+            h = body - (5 + 4 * sure);
             header(h, T_BCAST);
-            h[4] = (u8)nd;
-            for (int i = 0; i < nd; i++) put32(h + 5 + 4 * i, direct[i].ip);
+            h[4] = (u8)sure;
+            for (int i = 0, k = 0; i < nd; i++) if (direct[i].sure) put32(h + 5 + 4 * k++, direct[i].ip);
         } else {
             h = body - 4;
             header(h, T_DATA);
@@ -1495,9 +1575,31 @@ void net_send(u32 src_ip, u16 src_port, u32 dst_ip, u16 dst_port, const void *da
 static int is_room_peer(u32 ip) {   /* (the lobby: a player of this player's Local Wireless room) */
     int yes = 0;
     AcquireSRWLockShared(&peers_lock);
-    for (int i = 0; i < npeers && !yes; i++) yes = peers[i].ip == ip;
+    for (int i = 0; i < npeers && !yes; i++) yes = peers[i].ip == ip && !(peers[i].flags & PE_ARENA);
     ReleaseSRWLockShared(&peers_lock);
     return yes;
+}
+static int is_straight(u32 ip) {   /* (rollback's messages to it take a direct path now) */
+    u64 t = now_ms();
+    int yes = 0;
+    AcquireSRWLockShared(&peers_lock);
+    for (int i = 0; i < npeers && !yes; i++) yes = peers[i].ip == ip && usable(&peers[i], t) && rb_straight(&peers[i]);
+    ReleaseSRWLockShared(&peers_lock);
+    return yes;
+}
+int net_rb_straight_now(void) {   /* (net.h) */
+    u64 t = now_ms();
+    int yes = 0;
+    AcquireSRWLockShared(&peers_lock);
+    for (int i = 0; i < npeers; i++) yes |= usable(&peers[i], t) && rb_straight(&peers[i]);
+    ReleaseSRWLockShared(&peers_lock);
+    return yes;
+}
+/* (net.h) how the game's datagrams went since the last call: 0 not known (none), 1 straight, 2 through the relay, 3 both */
+int net_path_since(void) {
+    LONG64 a = game_straight, b = game_relayed, s = a - path_mark[0], r = b - path_mark[1];
+    path_mark[0] = a; path_mark[1] = b;
+    return s + r < 60 ? 0 : r * 50 <= s ? 1 : s * 50 <= r ? 2 : 3;   /* (a second's worth at least; 2 % the other way is none) */
 }
 static void rb_lobby_send(u32 dst, const void *data, u32 len);
 static int lobby_has_rb(void);
@@ -1514,7 +1616,7 @@ void net_rb_send(u32 dst, const void *data, u32 len) {
         InterlockedIncrement64(&rb_out_data);
         return;
     }
-    int rb = lobby_has_rb(), in_room = dst ? is_room_peer(dst) : 1;
+    int rb = lobby_has_rb(), in_room = dst ? is_room_peer(dst) || is_straight(dst) : 1;   /* (or of this one's Battle Arena, straight) */
     if (in_room || !rb) {   /* (straight there, or the lobby's DATA within the room) */
         net_send(my_ip, NET_RB_PORT, to, NET_RB_PORT, data, len);
         InterlockedIncrement64(&rb_out_data);
@@ -1562,7 +1664,7 @@ int net_room_members(u32 *out, int max) {
     if (lobby) {
         all[n++] = my_ip;
         AcquireSRWLockShared(&peers_lock);
-        for (int i = 0; i < npeers; i++) all[n++] = peers[i].ip;
+        for (int i = 0; i < npeers; i++) if (!(peers[i].flags & PE_ARENA)) all[n++] = peers[i].ip;
         ReleaseSRWLockShared(&peers_lock);
     } else {
         AcquireSRWLockShared(&members_lock);
@@ -1865,7 +1967,7 @@ static void map_start(void) {   /* (client thread: joined a lobby, local_port kn
     u32 lobby_ip = ntohl(relay_at.sin_addr.s_addr);
     int testing = gw && *gw;
     int nearby = bound_loopback || (lobby_ip >> 24) == 127 || (lobby_ip >> 24) == 10 || (lobby_ip >> 20) == 0xAC1 || (lobby_ip >> 16) == 0xC0A8;
-    if (!direct_ok || (!testing && ((u && !strcmp(u, "0")) || nearby))) { map_state = 3; return; }
+    if (!direct_ok || official || (!testing && ((u && !strcmp(u, "0")) || nearby))) { map_state = 3; return; }
     map_state = 1;
     CloseHandle(CreateThread(NULL, 0, map_thread, NULL, 0, NULL));
 }
@@ -2780,6 +2882,55 @@ static void lan_wait(void) {
     }
 }
 
+/* The socket the client talks to the lobby and to the players with. */
+static SOCKET client_socket(void) {
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) return s;
+#ifdef _WIN32
+    DWORD timeout = 100;
+#else
+    struct timeval timeout = {0, 100000};
+#endif
+    int big = 1 << 20;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+    no_connreset(s);
+    setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big);
+    big_sends(s);
+    return s;
+}
+
+/* A direct path was tried, none is there, and the lobby no longer answers this game's PINGs: whatever the try did to this
+ * connection, the room must not pay for it. A new socket takes over at once; its JOIN has the same nonce, so the lobby keeps
+ * this player's place, address and room (as when a router gives the game another port). No more direct paths until the next
+ * start. In time for the room's host, which lets a silent player go after 6 s. SSBU_NET_RESCUE=0: as before, the lobby is
+ * given up after TIMEOUT_MS. */
+#define MUTE_MS 2500
+static int muted(u64 t) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_NET_RESCUE"); on = !(e && !strcmp(e, "0")); }
+    if (!on || !lobby || !direct_ok || !stat_introduced || unanswered < 2 || t - last_pong < MUTE_MS) return 0;
+    for (int i = 0; i < npeers; i++) if (usable(&peers[i], t)) return 0;   /* (the players hear each other: it is the lobby that is away) */
+    return 1;
+}
+static void rescue(void) {
+    direct_ok = 0;
+    SOCKET s = client_socket();
+    if (s == INVALID_SOCKET) return;
+    if (bound_loopback) {   /* (as resolve_relay) */
+        struct sockaddr_in a = {0};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(s, (struct sockaddr *)&a, sizeof a);
+    }
+    clear_peers();
+    unanswered = 0;
+    rejoining = 1;
+    local_port = 0;     /* (the next PING says the new one) */
+    client_sock = s;    /* (the old one stays open: another thread may be sending with it) */
+    fprintf(stderr, "[net] the lobby does not hear this game since the direct try: a new connection to it, and no more direct paths "
+                    "(not sent by the system: %ld to the lobby, %ld to players)\n", (long)unsent_lobby, (long)unsent_players);
+}
+
 #define LOBBY_SILENT_MS 10000
 static DWORD WINAPI client_thread(LPVOID unused) {
     (void)unused;
@@ -2797,7 +2948,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
     u64 last_join = 0, last_ping = 0, last_tick = 0, last_probe = 0, last_stats = now_ms();
     u64 first_join = 0;   /* (once a start: a lobby that never answered a JOIN is said in the log, 2124-0300) */
     int heard = 0, said_silent = 0;
-    if (!direct_ok) fprintf(stderr, "[net] direct connections off (SSBU_NET_DIRECT=0): all through the relay\n");
+    if (official) fprintf(stderr, direct_ok ? "[net] rooms and Battle Arenas: straight to the other players where it goes, else through the relay\n"
+                                            : "[net] rooms and Battle Arenas: through the relay alone (the setting)\n");
+    else if (!direct_ok) fprintf(stderr, "[net] direct connections off (SSBU_NET_DIRECT=0): all through the relay\n");
     for (;;) {
         u64 t = now_ms();
         if (!joined && t - last_join >= 500) { send_join(); last_join = t; if (!first_join) first_join = t; }
@@ -2807,26 +2960,29 @@ static DWORD WINAPI client_thread(LPVOID unused) {
                     relay_text, LOBBY_SILENT_MS / 1000);
         }
         if (joined && t - last_ping >= 1000) {
-            u8 p[PING_EXT_SIZE + 4];
+            u8 p[PING_EXT_SIZE + 8];
             header(p, T_PING);
             put64(p + 4, nonce);
             put64(p + 12, t);
             put64(p + 20, cookie);
             put16(p + 28, ping_ms < 0 || ping_ms > 0xFFFF ? 0xFFFF : (u16)ping_ms);
             if (!local_port) local_address();
-            int direct_now = 0;
+            int direct_now = 0, trip = 0;
             AcquireSRWLockShared(&peers_lock);
-            for (int i = 0; i < npeers; i++) direct_now += usable(&peers[i], t);
+            for (int i = 0; i < npeers; i++) if (usable(&peers[i], t)) { direct_now++; trip += (int)peers[i].rtt; }
             put32(p + 30, peers_version);
             ReleaseSRWLockShared(&peers_lock);
             put32(p + 34, local_ip);
             put16(p + 38, local_port);
-            p[40] = (u8)direct_ok;
+            p[40] = (u8)(direct_ok | 2);   /* (2: this game knows PEERS' Battle Arena entries) */
             p[41] = (u8)direct_now;
             p[42] = 'N'; p[43] = 'P';   /* (the router's outside port for this game's: map_thread) */
             put16(p + 44, map_state == 2 ? (u16)map_port : 0);
+            p[46] = 'D'; p[47] = 'R';   /* (its direct paths' round trip: what they save, in the lobby's totals) */
+            put16(p + 48, direct_now ? (u16)(trip / direct_now > 0 ? trip / direct_now : 1) : 0);
             send_udp(client_sock, p, sizeof p, &relay_at);
             last_ping = t;
+            unanswered++;
             if (lobby && local_port) map_start();
             if (lobby && probe_port && t - last_probe >= (seen_probe ? 20000u : 2000u)) {   /* (the lobby's PROBE port: a second port of the router's) */
                 u8 q[12];
@@ -2844,6 +3000,8 @@ static DWORD WINAPI client_thread(LPVOID unused) {
                 if (stat_introduced) fprintf(stderr, "[net] %s\n", line);
             }
         }
+        if (joined && muted(t)) { rescue(); last_join = 0; }
+        if (joined && rejoining && t - last_join >= 500) { send_join(); last_join = t; }
         if (joined && t - last_pong > TIMEOUT_MS) {
             unjoined_since = t;
             InterlockedExchange(&joined, 0);   /* the relay is gone: keep asking to join again */
@@ -2884,6 +3042,8 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             InterlockedExchange(&lobby_flags, buf[24]);
             read_members(buf + 25, n - 25);
             last_pong = now_ms();
+            unanswered = 0;
+            if (rejoining) { rejoining = 0; fprintf(stderr, "[net] the lobby hears this game again: same place, same room\n"); }
             last_ping = 0;   /* (a ping at once: a lobby answers nothing else until it has seen the cookie) */
             reject_say(0, "", "");
             if (!joined && lobby) fprintf(stderr, "[net] joined the lobby on %s as 10.13.%u.%u (lobby code %s)%s\n", relay_text, my_ip >> 8 & 255, my_ip & 255, room,
@@ -2892,7 +3052,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             InterlockedExchange(&joined, 1);
             break;
         case T_REJECT:
-            if (n >= 13 + 1 && get64(buf + 4) == nonce) {
+            if (n >= 13 + 1 && get64(buf + 4) == nonce && !(joined && rejoining)) {   /* (rescue's JOIN: the place is not given up for a no) */
                 if (fell_back && buf[2] == NET_PROTOCOL_V3) break;   /* (the answer to a JOIN of version 3, sent before) */
                 if (proto == NET_PROTOCOL_V3 && buf[12] == R_VERSION) {   /* a lobby or relay of version 2: join it in version 2 */
                     InterlockedExchange(&proto, NET_PROTOCOL);
@@ -2925,6 +3085,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
         case T_PONG:
             if (n >= 17) {
                 last_pong = now_ms();
+                unanswered = 0;
                 InterlockedExchange(&ping_ms, (LONG)(last_pong - get64(buf + 4)));
                 if (lobby) { InterlockedExchange(&members, get16(buf + 12)); InterlockedExchange(&rooms_open, get16(buf + 14)); }
                 if (proto == NET_PROTOCOL_V3 && n >= 21) {   /* (version 3's: players of this key searching, players of the code) */
@@ -3031,13 +3192,8 @@ static void start(void) {
                 else CloseHandle(CreateThread(NULL, 0, upnp_thread, NULL, 0, NULL));
             }
         }
-        client_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        client_sock = client_socket();
         if (client_sock != INVALID_SOCKET) {
-            setsockopt(client_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
-            no_connreset(client_sock);
-            int big = 1 << 20;
-            setsockopt(client_sock, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big);
-            big_sends(client_sock);
             CloseHandle(CreateThread(NULL, 0, client_thread, NULL, 0, NULL));
             atexit(leave);
         }
@@ -3052,6 +3208,7 @@ int net_peer_quality(NetPeerQ *out, int max) {
     AcquireSRWLockShared(&peers_lock);
     for (int i = 0; i < npeers && n < max; i++) {
         const Peer *q = &peers[i];
+        if (q->flags & PE_ARENA) continue;   /* (a room's players, as before) */
         NetPeerQ *o = &out[n++];
         snprintf(o->name, sizeof o->name, "%s", q->name);
         int direct = usable(q, t);

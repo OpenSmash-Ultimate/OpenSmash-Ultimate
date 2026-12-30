@@ -1302,7 +1302,7 @@ class Region(MenuTest):
         return m
 
     def test_official_lobby_is_the_default_and_eos_reads_as_it(self):
-        """(#448 on main named the default 'public (worldwide, Epic)'. Here "auto" is the official lobby, relay only,
+        """(#448 on main named the default 'public (worldwide, Epic)'. Here "auto" is the official lobby,
         shown as the launchers name it: Official servers. Epic Online Services are gone (0.5.0): an "eos" line reads as the official lobby.)"""
         m = self.online()
         self.assertEqual(m.row('Online mode')['value'], 'Official servers')
@@ -1348,6 +1348,20 @@ class Region(MenuTest):
                               ('na.lobby.opensmashultimate.com:39421', True), ('off', False), ('lan', False), ('10.0.0.2:39420', False)):
             m = self.online(server)
             self.assertEqual('Server region' in m.labels(), shown, server)
+
+    def test_always_use_the_relay(self):
+        """(0.6.4) On the official servers only, on until the player chose, kept in online_rooms_relay.txt as the launchers write it."""
+        for server, shown in (('auto', True), ('auto friends', True), ('off', False), ('lan', False), ('10.0.0.2:39420', False)):
+            self.assertEqual('Always use the relay' in self.online(server).labels(), shown, server)
+        m = self.online()
+        r = m.row('Always use the relay')
+        self.assertEqual((r['value'], m.file('config/online_rooms_relay.txt') or m.file('online_rooms_relay.txt')), ('On', None))
+        self.assertIn('IP', r['help'])
+        m.go_to('Always use the relay')
+        for value, saved in (('Off', 'off'), ('On', 'on')):
+            m.key('RIGHT')
+            self.assertEqual((m.row('Always use the relay')['value'], m.file('online_rooms_relay.txt')), (value, saved))
+        self.assertEqual(self.online(files={'online_rooms_relay.txt': 'off\n'}).row('Always use the relay')['value'], 'Off')
 
     def test_an_install_with_its_own_official_server(self):
         m = self.online(files={'config/server_region.txt': 'na-east\n'}, SSBU_OFFICIAL_LOBBY='lobby.example:39421')

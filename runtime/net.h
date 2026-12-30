@@ -18,6 +18,8 @@
  *   SSBU_NET_NAME           player name
  *   SSBU_NET_DIRECT=0       no direct connections: all of a room's traffic through the lobby, and the
  *                           lobby gives this player's internet address to nobody
+ *   SSBU_NET_ROOMS_RELAY=1  with the official lobby: Local Wireless rooms and Battle Arenas through its relay alone, nobody
+ *                           is given this player's internet address (so does online_rooms_relay.txt, unless it says "off"; 0: straight)
  *   SSBU_NET_LOG=1          log every socket/network call (debugging)
  *   SSBU_NET_PROTOCOL=3     (being tried out) join the lobby in protocol version 3, which has a room browser
  *                           and matchmaking; a lobby or a private room's relay of version 2 says no, and the
@@ -179,6 +181,12 @@ void net_note_peer(u32 ip);
 int net_recent_peers(u32 *out, int max, u32 within_ms);
 typedef struct NetRbCounts { long long out_data, out_lobby, in_direct, in_relayed, in_lobby; } NetRbCounts;
 void net_rb_counts(NetRbCounts *out);
+/* (0.6.4, rooms and Battle Arenas on the official lobby) how the game's datagrams to other players went since the last call:
+ * 0 not known (hardly any), 1 straight, 2 through the relay, 3 some each way. */
+int net_path_since(void);
+/* How many times a direct path in use was lost: from then on rollback's messages take the relay's longer way. */
+long net_rb_path_losses(void);
+int net_rb_straight_now(void);   /* 1: some player's rollback messages go straight now */
 
 /* One line about the connection for the overlay (empty when netplay is off). */
 void net_status(char *out, size_t n);

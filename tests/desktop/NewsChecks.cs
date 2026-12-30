@@ -43,7 +43,7 @@ static class NewsChecks
         Check(asked == "newslink" && surface.NewsLink.StartsWith("https://github.com/"), "a post's button opens its link where its page is not available");
         surface.ArenaSupported = true; surface.Activate("news:open");
         Check(surface.CurrentView == "play", "a post about ranked opens the Play page where SSBU Arena is available");
-        surface.ArenaSupported = OperatingSystem.IsWindows();
+        surface.ArenaSupported = OpenSmash.Core.ArenaEdition.Here;
         surface.Activate("nav:news"); surface.Activate("news:1"); Frame("news-second");
         Check(hits.Any(h => h.Id == "news:ok") && !hits.Any(h => h.Id == "news:open"), "a post without a link has only OK");
         Check(Notices.Seen(read).SetEquals(["test-one", "test-two"]) && !Unseen(), "with every post opened nothing is marked unread");
@@ -71,7 +71,7 @@ static class NewsChecks
         Check(asked == "newsagain" && hits.Any(h => h.Id == "news:again"), "a failed fetch can be tried again");
         surface.SetNews([new Notice { Id = "test-one", Title = "A post with a picture", Text = "Made-up text.", Image = "images/test.png" }], pictures: true); Frame("news-picture-loading");
         surface.SetNewsImage("test-one", null); Frame("news-picture-missing");
-        surface.ActionRequested -= Asked; surface.ArenaSupported = OperatingSystem.IsWindows();
+        surface.ActionRequested -= Asked; surface.ArenaSupported = OpenSmash.Core.ArenaEdition.Here;
         // more posts than fit: the list scrolls to the one the arrows reach
         surface.SetNews(Enumerable.Range(0, 11).Select(i => new Notice { Id = "many-" + i, Title = i % 3 == 0 ? $"OpenSmash 0.{9 - i / 3}.0 is out" : i % 3 == 1 ? "Ranked 1v1 is on SSBU Arena" : "A made-up post with a title too long for its card", Subtitle = "Made-up line " + i, Text = "Made-up text.", Page = i % 3 == 1 ? "ranked" : "" }).ToList());
         surface.Activate("nav:news"); Frame("news-many");
@@ -160,7 +160,7 @@ static class NewsChecks
             window.Hide(); window.NewsPageRequest();
             Check(window.IsVisible && surface.CurrentView == "play" && !File.Exists(request), "game news: its button brings the launcher back on Ranked");
         }
-        finally { Directory.Delete(folder, true); surface.ArenaSupported = OperatingSystem.IsWindows(); }
+        finally { Directory.Delete(folder, true); surface.ArenaSupported = OpenSmash.Core.ArenaEdition.Here; }
     }
 
     // A card as the game puts it together, nothing chosen: the buttons (runtime/gpu_menu.c news_buttons) with their words.

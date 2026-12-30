@@ -13,7 +13,7 @@ It is the merge of [WindowSmash](https://github.com/OpenSmash-Ultimate/WindowSma
 
 Play online from the launcher or the game's own menus. The **[website](https://denkishi.github.io/opensmash-site/)** shows who is playing right now, the open rooms and arenas, and the GSP leaderboard, overall and per fighter.
 
-- **A server near you.** Official lobby servers by region (EU, NA East and South America; **Auto** picks the one that answers soonest). They relay every match, so no player's internet address reaches another player, and they take signed-in players: sign in once in the launcher (Discord, or e-mail and password). Epic Online Services is still there for those who choose it (`eos` in `online_server.txt`).
+- **A server near you.** Official lobby servers by region (EU, NA East and South America; **Auto** picks the one that answers soonest). Quickplay and Ranked always go through them, so no player's internet address reaches another player; rooms and arenas connect the players straight to each other for less delay, unless you turn on **Always use the relay**. They take signed-in players: sign in once in the launcher (Discord, or e-mail and password). Epic Online Services is still there for those who choose it (`eos` in `online_server.txt`).
 - **Rollback netplay** for fights, with no router setup.
 - **GSP ranked** matches and a public leaderboard. Sign in with Discord on the website to see your own GSP and rank and to choose whether your name is shown.
 - **Discord Rich Presence** with Join: friends can see what you play and join your room.

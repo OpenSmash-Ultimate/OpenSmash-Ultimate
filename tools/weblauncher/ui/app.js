@@ -300,7 +300,7 @@ function fillSettings(s, choices, all) {
   filled = after;
 }
 /* The Online rows (OpenSmash.Core/OnlineSettings.cs, the same in every launcher): the official servers (the official lobby,
-   the private lobby) are relay only - no Direct connections; the official lobby has no code and no server of one's own,
+   the private lobby) have "Always use the relay" instead of Direct connections; the official lobby has no code and no server of one's own,
    the private lobby no server of one's own: hidden and emptied, so nothing stale is saved. Leaving them for a server of
    one's own or the LAN shows those rows again, empty, with Direct connections back to "On". */
 const OFFICIAL_SERVERS = ["public", "private"];
@@ -310,6 +310,7 @@ function lobbyFields() {
   $(".lobby-code").hidden = !(lobby === "private" || lobby === "custom" || lobby === "host");
   $(".lobby-server").hidden = lobby !== "custom";
   $(".lobby-region").hidden = !OFFICIAL_SERVERS.includes(lobby) || !!(state && state.settings.region_shown);   // (an override: no regions)
+  $(".lobby-relay").hidden = !OFFICIAL_SERVERS.includes(lobby);
   $(".lobby-direct").hidden = !["custom", "lan", "host"].includes(lobby);
   if (lobby === "host" && shownLobby && shownLobby !== "host") { codeBeforeHost = f.code.value; f.code.value = ""; }   // (host: not another lobby's code)
   else if (lobby === "private" && shownLobby === "host" && !f.code.value) f.code.value = codeBeforeHost;

@@ -15,7 +15,7 @@ namespace OpenSmash.Launcher
         {
             try
             {
-                string? text = BetaReport.Notice();
+                string? text = BetaReport.Notice(say: UiLocale.Text);
                 if (text == null) return false;
                 if (owner == null) UiLocale.Message(text, "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 else UiLocale.Message(owner, text, "OpenSmash", MessageBoxButtons.OK, MessageBoxIcon.Information);

@@ -108,7 +108,7 @@ public sealed partial class MainWindow
         _standingPass?.Dispose(); _standingPass = null;
         new OnlinePass(_account, root).Remove();
         c.Me = null; c.BoardId = null; c.Rank = 0; c.FighterRanks = new(); c.Records = new(); c.Error = ""; c.Shown = true;
-        c.Mastery = null; c.MasteryAsked = false; c.RankedMine = null; _rankedMineOf = "";
+        c.Mastery = null; c.MasteryAsked = false; c.RankedMine = null; _rankedMineOf = ""; c.Matches = null; c.MatchesAsked = false; _matchesOf = "";
         Surface.InvalidateVisual();
         return signedOut;
     }
@@ -119,6 +119,7 @@ public sealed partial class MainWindow
         if (!AccountMode || _account == null || !_account.SignedIn) return;
         var c = Surface.Community; var player = c.Me;
         _accountLoadedAt = SteadyClock.UtcNow;
+        if (Surface.CurrentView == "profile") _ = MatchesRefresh();   // (signed in while the page is open)
         string? ticket = await AccountTicket(root);
         var lobbies = OfficialLobby.All(root);
         // (mastery: the accounts service, the source, with the account's place; /mastery/me of the lobbies summed only when
