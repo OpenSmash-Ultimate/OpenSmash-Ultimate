@@ -130,7 +130,7 @@ static class BootstrapChecks
             using var bytes=new MemoryStream();
             using(var zip=new ZipArchive(bytes,ZipArchiveMode.Create,true))
             {
-                string[] files=incomplete?["readme.txt"]:["runtime/fixture.txt","tools/os_mods.py","tools/recomp.py","tools/install_opensmash.ps1","tools/linux/install.sh","tools/mac/install.sh"];
+                string[] files=incomplete?["readme.txt"]:["runtime/fixture.txt","tools/os_mods.py","tools/recomp.py","tools/install_opensmash.ps1","tools/linux/install.sh","tools/mac/install.sh","tests/desktop/NativeWindowChecks.cs","ssbu-recomp/tests/plat_selftest.c"];
                 if(legacy)files=files.Select(f=>f.Replace("tools/install_opensmash.ps1","tools/install_windowsmash.ps1").Replace("tools/linux/install.sh","install-windowsmash.sh").Replace("tools/mac/install.sh","Install WindowSmash.command")).ToArray();
                 if(legacy)files=files.Concat(["tools/linux/install_linux.py","tools/mac/install_mac.py","opensmash-launcher.sh","OpenSmash Launcher.command","OpenSmash Launcher.desktop"]).ToArray();
                 foreach(string file in files)
@@ -156,6 +156,7 @@ static class BootstrapChecks
             check(result.ProjectFolder==Path.Combine(parent,"OpenSmash")&&Project.IsProject(result.ProjectFolder),"bootstrap accepts "+(prefix==""?"release":"GitHub")+" archive layout into the selected OpenSmash folder");
             check(File.ReadAllText(result.Launcher!)=="synthetic launcher"&&progress.Any(p=>p.Phase=="extract"),"bootstrap copies the launcher and reports real download/extract progress");
             check(File.Exists(Path.Combine(result.ProjectFolder,"tools","linux","install.sh"))&&File.Exists(Path.Combine(result.ProjectFolder,"tools","mac","install.sh")),"downloaded source uses internal setup scripts");
+            check(!Directory.Exists(Path.Combine(result.ProjectFolder,"tests"))&&File.Exists(Path.Combine(result.ProjectFolder,"ssbu-recomp","tests","plat_selftest.c")),"the project's own tests stay in the archive, and only they");
             check(File.Exists(Path.Combine(result.ProjectFolder,"install-windowsmash.sh"))==legacy&&File.Exists(Path.Combine(result.ProjectFolder,"Install WindowSmash.command"))==legacy,"legacy downloaded setup wrappers are preserved");
             if(legacy)
             {

@@ -139,6 +139,11 @@ public sealed class ProjectBootstrap(HttpClient client)
         using var zip = ZipFile.OpenRead(archive);
         if (zip.Entries.Count > 250_000) throw new InvalidDataException("The archive contains too many files.");
         long expanded = 0, done = 0; var clock = Stopwatch.StartNew();
+        // (0.6.5) The project's tests\ stays in the archive: nothing a player runs reads it, the Windows update leaves it out too, and
+        // an antivirus that refused one of its files (tests\desktop\NativeWindowChecks.cs) ended the whole first install.
+        // Only the project's own folder of that name, not another one deeper in it.
+        string top = zip.Entries.Count == 0 ? "" : zip.Entries[0].FullName.Replace('\\', '/').Split('/')[0] + "/";
+        string tests = zip.Entries.All(e => e.FullName.Replace('\\', '/').StartsWith(top, StringComparison.Ordinal)) ? top + "tests/" : "tests/";
         progress(new("extract", 0, zip.Entries.Count));
         foreach (var entry in zip.Entries)
         {
@@ -150,7 +155,8 @@ public sealed class ProjectBootstrap(HttpClient client)
             if (!path.StartsWith(boundary, comparison)) throw new InvalidDataException("The download contains an unsafe archive path.");
             expanded = checked(expanded + entry.Length);
             if (expanded > MaxExpanded) throw new InvalidDataException("The expanded project is unexpectedly large.");
-            if (name.EndsWith('/')) Directory.CreateDirectory(path);
+            if (name.StartsWith(tests, StringComparison.OrdinalIgnoreCase)) { }
+            else if (name.EndsWith('/')) Directory.CreateDirectory(path);
             else
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
