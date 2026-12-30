@@ -1552,7 +1552,7 @@ def write_romfs_cfg(game, keys, the_program):
     path, _title, program, result = the_program()
     problem = game_version.scan_problem(program)   # (told by the scan: no decrypting a version that can't be used)
     if problem:
-        raise Failed(problem)
+        raise Failed(problem + gamefiles.other_update(result["contents"]))
     cfg = os.path.join("dump", "modules", "romfs.cfg")
     state = program["romfs"]
     if state == "plain":   # readable in place

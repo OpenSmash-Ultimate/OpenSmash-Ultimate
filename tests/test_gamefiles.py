@@ -21,6 +21,16 @@ def record(name, kind, app=APP, type='program', container=None, version=None):
             'romfs': 'plain', 'content_id': None, 'size': 1, 'display_version': None, 'game': None}
 
 
+class OtherUpdateTests(unittest.TestCase):
+    def test_another_games_update_is_named(self):
+        """13.0.5 is asked for and the folder has another game's update (0.6.4): said, with its file. Not when the game's own is there too."""
+        other = record('u.nca', 'update', 0x0100152000022000, container='someone.nsp')
+        said = gamefiles.other_update([record('b.nca', 'base'), other])
+        self.assertIn("The update that is there, someone.nsp, is another game's (0100152000022000), not Super Smash Bros. Ultimate's (01006A800016E000).", said)
+        self.assertEqual(gamefiles.other_update([record('b.nca', 'base'), record('v.nca', 'update'), other]), '')
+        self.assertEqual(gamefiles.other_update([record('b.nca', 'base'), record('c.nca', 'base', 0x0100152000022000)]), '')
+
+
 class TitleIdTests(unittest.TestCase):
     def test_kinds(self):
         self.assertEqual(gamefiles.kind_of(APP), 'base')

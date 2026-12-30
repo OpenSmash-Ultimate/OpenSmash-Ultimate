@@ -110,10 +110,10 @@ class InstallerDownload(Base):
     def test_standstill_is_said_and_tried_again(self):
         for way in ('stuck', 'mute'):
             s = self.server(way, 'ok')
-            out = self.run_it(s)
+            out = self.run_it(s, stall=5)   # (the line that says it comes once a second: a busy PC has five chances, not two)
             self.whole(out)
             self.assertIn('nothing new for', out)
-            self.assertIn('OpenSmash abc1234: nothing came for 2 s; trying again over a new connection (2 of 3)', out)
+            self.assertIn('OpenSmash abc1234: nothing came for 5 s; trying again over a new connection (2 of 3)', out)
             self.assertEqual(s.asked, 2)
 
     def test_always_stuck_ends_with_a_clear_message(self):

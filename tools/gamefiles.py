@@ -397,6 +397,16 @@ def folder_problem(result, program, app=APP_ID):
     return None
 
 
+def other_update(contents, app=APP_ID):
+    """A sentence to add when the 13.0.5 update is asked for and the folder has an update of another game (0.6.4: Mario Kart 8's,
+    given for this one's), or ""."""
+    theirs = [c for c in contents if c["kind"] == "update" and int(c["app"], 16) != app]
+    if not theirs or any(c["kind"] == "update" and int(c["app"], 16) == app for c in contents):
+        return ""
+    return (f" The update that is there, {theirs[0]['container'] or theirs[0]['name']}, is another game's ({theirs[0]['app']}), "
+            f"not Super Smash Bros. Ultimate's ({app:016X}).")
+
+
 def summary(result, app=APP_ID):
     """Lines for a person: the game's contents, then what else the folder holds."""
     contents = result["contents"]
@@ -445,7 +455,9 @@ def main():
     result = scan(a.folder, a.keys, convert_nsz=a.convert_nsz)
     try:
         program = pick_program(result["contents"])
-        problem = folder_problem(result, program) or game_version.scan_problem(program)
+        problem = folder_problem(result, program)
+        if not problem and (problem := game_version.scan_problem(program)):
+            problem += other_update(result["contents"])
         if problem:   # (the installer's window then says so, before the build starts)
             program = None
     except Error as e:
