@@ -167,15 +167,17 @@ public sealed partial class ClassicSurface
         if (_logTab) PaintSetupLog(g, x, top, w, by - 26 * s - top);
         else
         {
-            var steps = _steps.Select(st => new SetupStep(st.Title, st.State, st.State switch
+            // (while the build's own steps are shown, the installer's that come after it stand under them: the shaders, minutes of it, came out of nowhere)
+            var listed = _outer == null ? _steps : _steps.Concat(_outer.SkipWhile(st => st.State != "run").Skip(1));
+            var steps = listed.Select(st => new SetupStep(st.Title, st.State, st.State switch
             {
                 "run" when st.Total > 0 && !st.EstP => st.Msg == "MB" ? Megabytes($"{OpenSmash.Launcher.UiLocale.Number(st.Done)} / {OpenSmash.Launcher.UiLocale.Number(st.Total)}") : $"{OpenSmash.Launcher.UiLocale.Number(st.Done)} / {OpenSmash.Launcher.UiLocale.Number(st.Total)}", "run" when st.T0 != null => FmtDur((OpenSmash.Core.SteadyClock.UtcNow - st.T0.Value).TotalSeconds),
                 "skip" => "Skipped", "dry" => "Would run", "fail" or "stop" => "Stopped", "done" when st.Secs >= 1 => FmtDur(st.Secs), _ => "",
             }, st.Id == "shaders" ? (float)st.Share : st.Total > 0 ? (float)(st.Done / st.Total) : -1)).ToList();
             string left = "", took = Working ? OpenSmash.Launcher.UiLocale.Format("Elapsed {0}", FmtDur((OpenSmash.Core.SteadyClock.UtcNow - _jobStart).TotalSeconds)) : _jobEnd > _jobStart ? OpenSmash.Launcher.UiLocale.Format("Took {0}", FmtDur((_jobEnd - _jobStart).TotalSeconds)) : "";
             var now = Working ? _steps.FirstOrDefault(st => st.State == "run") : null;
-            if (now is { Share: >= 0 }) { if (now.Left is double said) left = FmtLeft(said + ShadersToCome(now)); }   // (the build knows its files and this computer's pace)
-            else if (now is { Total: > 0, Done: > 0, T0: { } from })
+            if (now is { Share: >= 0, Left: double said }) left = FmtLeft(said + ShadersToCome(now));   // (the build knows its files and this computer's pace)
+            else if (now is { Total: > 0, Done: > 0, T0: { } from } && (now.Share < 0 || IsShaders(now)))
             {
                 double part = Math.Clamp(now.Done / now.Total, 0, .999), gone = (OpenSmash.Core.SteadyClock.UtcNow - from).TotalSeconds;
                 if (part >= .03 && gone >= 8) left = FmtLeft(gone * (1 - part) / part);

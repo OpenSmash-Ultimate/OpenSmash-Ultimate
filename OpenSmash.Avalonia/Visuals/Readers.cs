@@ -65,7 +65,7 @@ public sealed partial class ClassicSurface
         bool ours = IsFocused || VisualChildren.OfType<Spot>().Any(p => p.IsFocused);
 
         void Box(TextBox? box, string name) { if (box is { IsVisible: true }) AutomationProperties.SetName(box, UiLocaleText(name)); }
-        Box(_username, "Your name"); Box(_presetName, "Presets"); Box(_roomServer, "Server"); Box(_roomNick, "Nickname"); Box(_roomPassword, "Password");
+        Box(_presetName, "Presets"); Box(_roomServer, "Server"); Box(_roomNick, "Nickname"); Box(_roomPassword, "Password");
         if (_editingKey is { } editing) Box(_settingEdit, _settings.FirstOrDefault(s => s.Key == editing)?.Label ?? "");
 
         var fresh = order.Where(id => !_spots.ContainsKey(id)).Select(id => new Spot(this, id)).ToArray();

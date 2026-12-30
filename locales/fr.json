@@ -2137,6 +2137,12 @@
     "Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.": "Appuyez sur Désactiver pour ne rien envoyer. Plus tard : écrivez off dans telemetry.txt, crash_reports.txt et setup_reports.txt dans le dossier config.",
     "Your tester code: {0}": "Votre code de testeur : {0}",
     "Test version": "Version de test",
-    "Turn off": "Désactiver"
+    "Turn off": "Désactiver",
+    "Sign in to OpenSmash?": "Se connecter à OpenSmash ?",
+    "With an account you play online and Ranked under your own name, and your points are kept. You can also do it later, under Profile.": "Avec un compte, vous jouez en ligne et en Ranked sous votre propre nom, et vos points sont conservés. Vous pouvez aussi le faire plus tard, dans Profil.",
+    "Not now": "Pas maintenant",
+    "You are signed in as {0}.": "Vous êtes connecté en tant que {0}.",
+    "Your account's name is used while you are signed in.": "Tant que vous êtes connecté, le nom de votre compte est utilisé.",
+    "Making your save file": "Création de votre sauvegarde"
   }
 }

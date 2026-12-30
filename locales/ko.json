@@ -2136,6 +2136,12 @@
     "Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.": "아무것도 보내지 않으려면 끄기를 누르세요. 나중에 바꾸려면 config 폴더의 telemetry.txt, crash_reports.txt, setup_reports.txt에 off라고 쓰세요.",
     "Your tester code: {0}": "테스터 코드: {0}",
     "Test version": "테스트 버전",
-    "Turn off": "끄기"
+    "Turn off": "끄기",
+    "Sign in to OpenSmash?": "OpenSmash에 로그인할까요?",
+    "With an account you play online and Ranked under your own name, and your points are kept. You can also do it later, under Profile.": "계정이 있으면 온라인과 Ranked를 내 이름으로 플레이하고 포인트도 저장됩니다. 나중에 프로필에서 해도 됩니다.",
+    "Not now": "나중에",
+    "You are signed in as {0}.": "{0}(으)로 로그인했습니다.",
+    "Your account's name is used while you are signed in.": "로그인 중에는 계정의 이름이 사용됩니다.",
+    "Making your save file": "저장 데이터를 만드는 중"
   }
 }

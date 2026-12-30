@@ -2803,6 +2803,12 @@
     "Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.": "按“关闭发送”则不发送任何数据。以后如需更改：在 config 文件夹的 telemetry.txt、crash_reports.txt 和 setup_reports.txt 中写入 off。",
     "Your tester code: {0}": "你的测试者代码：{0}",
     "Test version": "测试版本",
-    "Turn off": "关闭发送"
+    "Turn off": "关闭发送",
+    "Sign in to OpenSmash?": "要登录 OpenSmash 吗？",
+    "With an account you play online and Ranked under your own name, and your points are kept. You can also do it later, under Profile.": "有了账号，你可以用自己的名字进行联机和 Ranked 对战，积分也会保留。之后也可以在个人资料中登录。",
+    "Not now": "以后再说",
+    "You are signed in as {0}.": "你已以 {0} 的身份登录。",
+    "Your account's name is used while you are signed in.": "登录期间使用你的账号名称。",
+    "Making your save file": "正在创建存档"
   }
 }

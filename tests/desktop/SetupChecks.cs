@@ -41,7 +41,7 @@ static class SetupChecks
         public void Step() { S.FrozenTime += 1 / 60.0; S.InvalidateVisual(); Avalonia.Threading.Dispatcher.UIThread.RunJobs(); using (Window.CaptureRenderedFrame()) { } S.PollMenuPads(); Avalonia.Threading.Dispatcher.UIThread.RunJobs(); using (Window.CaptureRenderedFrame()) { } }
         public void Key(PhysicalKey key) { S.Focus(); Window.KeyPressQwerty(key, RawInputModifiers.None); Step(); }
         public void Press(string control) { Pad.Held.Add(control); Step(); Pad.Held.Remove(control); Step(); }
-        public static bool Choice(string id) => id.StartsWith("pick:") || id.StartsWith("clear:") || id.StartsWith("opt:") || id.StartsWith("act:") || id.StartsWith("bootstrap:") || id is "setup:name" or "setup:terms" or "setup:guide" or "project:choose" or "log";
+        public static bool Choice(string id) => id.StartsWith("pick:") || id.StartsWith("clear:") || id.StartsWith("opt:") || id.StartsWith("act:") || id.StartsWith("bootstrap:") || id is "setup:terms" or "setup:guide" or "project:choose" or "log";
 
         /// <summary>every choice of the page is reached from the first one with the arrows, or with a pad's</summary>
         public void Reach(string name, Action<string> go)
@@ -228,16 +228,6 @@ static class SetupChecks
         typeof(ClassicSurface).GetProperty("Project")!.SetValue(p.S, new Project(root, DesktopPlatform.Windows)); p.Step(); p.Clear("files on Windows"); p.Reach("files on Windows", w => p.Key(Arrow(w)));
         typeof(ClassicSurface).GetProperty("Project")!.SetValue(p.S, here); p.Step();
 
-        p.Set("_setupSel", "setup:name"); p.Press("south"); Check(p.S.BoardText != null, "setup: a pad types the username on the on-screen keyboard"); p.Press("start"); p.Step();
-        Check(p.S.BoardText == null, "setup: the on-screen keyboard closes again");
-        p.Set("_setupSel", "setup:name"); p.Key(PhysicalKey.Enter); Check(p.Get<Avalonia.Controls.TextBox>("_username").IsFocused, "setup: Enter goes into the username's box");
-        using (var frame = p.Window.CaptureRenderedFrame()!) using (var file = new MemoryStream())
-        {   // (the theme's own look of a box with the focus is black)
-            frame.Save(file); file.Position = 0; using var seen = SkiaSharp.SKBitmap.Decode(file); var box = p.Get<Avalonia.Rect>("_nameRect"); var inside = seen.GetPixel((int)box.Right - 6, (int)box.Center.Y);
-            Check(inside.Red > 200 && inside.Green > 200 && inside.Blue > 200, $"setup: the username's box stays light while it is written in ({inside})");
-        }
-        p.Window.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.None); p.Step(); Check(!p.Get<Avalonia.Controls.TextBox>("_username").IsFocused && p.Chosen is "pick:firmware" or "clear:firmware", "setup: the arrows leave the username's box");
-
         Folders(p, keys);
         p.Key(PhysicalKey.PageDown); Check(p.Chosen == "opt:shortcuts", "setup: PgDn opens the options"); p.Clear("options"); p.Reach("options", w => p.Key(Arrow(w)));
         p.Set("_setupSel", "opt:shortcuts"); bool was = p.Get<bool>("_optShortcuts");
@@ -261,7 +251,10 @@ static class SetupChecks
         Check(Rows() == "Game Missing  False, Update 13.0.5 Update.nsp True", "setup: Check files says what is missing: " + Rows()); p.Key(PhysicalKey.Enter); Check(p.Chosen == "pick:game", "setup: after a check that failed, the game's folder is chosen");
         Known(p, games, keys, Need);
         p.S.SetFolder("game", games);
-        p.S.SetFolder("keys", games); Need("pick:keys", "the missing keys"); p.S.SetFolder("keys", keys); p.Get<Avalonia.Controls.TextBox>("_username").Text = ""; Need("setup:name", "the missing username"); p.Get<Avalonia.Controls.TextBox>("_username").Text = "Player";
+        p.S.SetFolder("keys", games); Need("pick:keys", "the missing keys"); p.S.SetFolder("keys", keys);
+        // the name is never asked for: one chosen before is kept, else a neutral one
+        Check(!p.Hits.Any(h => h.Id.Contains("name")) && System.Text.RegularExpressions.Regex.IsMatch(p.S.Username, "^Player[1-9][0-9]{3}$") && p.S.Username == p.S.Username, "setup: no name is asked for, a neutral one stands in (" + p.S.Username + ")");
+        p.Set("_ownName", "Chosen"); Check(p.S.Username == "Chosen", "setup: a name chosen before is kept"); p.Set("_ownName", "");
         p.Set("_setupSel", "act:install"); p.Asked.Clear(); p.Press("south"); Check(p.Asked.Contains("act:install"), "setup: a pad starts the build");
     }
 

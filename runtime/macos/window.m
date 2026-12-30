@@ -236,7 +236,7 @@ int rt_window_init(void) {
             height = (int)(height * fit);
         }
     }
-    window = SDL_CreateWindow("Super Smash Bros. Ultimate (native)", width, height,
+    window = SDL_CreateWindow("Super Smash Bros. Ultimate", width, height,
                               SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!window) {
         fprintf(stderr, "[gfx] cannot create the window: %s\n", SDL_GetError());
@@ -454,6 +454,6 @@ static void set_title(void *text) {
 }
 void gfx_set_status(const char *text) {
     char *title = NULL;
-    if (!window || asprintf(&title, "Super Smash Bros. Ultimate (native)%s%s", text && *text ? "  -  " : "", text ? text : "") < 0) return;
+    if (!window || asprintf(&title, "Super Smash Bros. Ultimate%s%s", text && *text ? "  -  " : "", text ? text : "") < 0) return;
     if (!SDL_RunOnMainThread(set_title, title, false)) free(title);
 }

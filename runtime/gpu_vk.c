@@ -10599,7 +10599,8 @@ const GfxBackend *vk_backend_start(char *why, size_t size, int automatic) {
         }
         if (trial_count(trial_path) < 0 && trial_count(trial_old) >= TRIAL_STRIKES)
             fprintf(stderr, "[vulkan] renderer = auto: an earlier version gave Vulkan up on this PC, and it counted starts that had not failed: its count is set to zero, Vulkan is tried again\n");
-        if (vk_warm_only() || getenv("SSBU_SKYLINE_PROBE")) {}   /* (Prepare Shaders' pass, the plugins' test: no start that failed) */
+        if (vk_warm_only() || getenv("SSBU_SKYLINE_PROBE") || getenv("SSBU_MAKES_SAVE")) {}   /* (Prepare Shaders' pass, the plugins' test, the launcher's
+                                                                                               * first save, FirstSave.cs: no start that failed) */
         else if (trial_write(trial_before + 1)) trial_open = 1;
         else fprintf(stderr, "[vulkan] renderer = auto: %s could not be written: a crash of the Vulkan renderer will not be noticed next time\n", trial_path);
     }

@@ -2136,6 +2136,12 @@
     "Press Turn off to send nothing. Later: write off in telemetry.txt, crash_reports.txt and setup_reports.txt in the config folder.": "何も送信しない場合は「オフにする」を押してください。後から変更するには、configフォルダーのtelemetry.txt、crash_reports.txt、setup_reports.txtにoffと書いてください。",
     "Your tester code: {0}": "テスターコード：{0}",
     "Test version": "テスト版",
-    "Turn off": "オフにする"
+    "Turn off": "オフにする",
+    "Sign in to OpenSmash?": "OpenSmashにログインしますか？",
+    "With an account you play online and Ranked under your own name, and your points are kept. You can also do it later, under Profile.": "アカウントがあれば、オンラインとRankedを自分の名前でプレイでき、ポイントも保存されます。あとからプロフィールでもできます。",
+    "Not now": "あとで",
+    "You are signed in as {0}.": "{0}としてログインしました。",
+    "Your account's name is used while you are signed in.": "ログイン中はアカウントの名前が使われます。",
+    "Making your save file": "セーブデータを作成しています"
   }
 }

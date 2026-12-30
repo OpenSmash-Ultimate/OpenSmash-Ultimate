@@ -13,10 +13,11 @@ public sealed partial class ClassicSurface
     double _setupEndAt = -9;   // (when the work ended, well or not)
     readonly Dictionary<string, (string State, double At)> _stepSeen = [];   // (each step's state, and since when)
     bool SetupBusy => IsInstaller && (Working || _bootstrapBusy);
-    // Seconds between two frames while something is downloaded, built or prepared (Pace.cs). A build needs the processor itself, and
-    // the shaders the graphics card too: as soon as the moves after a key or a new step are over the page is drawn once a second, which
-    // is as often as the time on it changes, and nothing on it breathes, turns or shines (Life). The first download: four times.
-    double SetupPace(double since, bool front) => since < Full ? front ? 0 : 1 / 30.0 : Working || !front ? 1 : .25;
+    // Seconds between two frames while something is downloaded, built or prepared (Pace.cs). In front and drawn by the graphics card the
+    // page moves as any other: drawn once a second, with a gear that stood still, it looked for minutes as if the launcher hung. Behind other
+    // windows, painted by the processor or on a slow PC a build needs all there is: there it is drawn once a second as soon as the moves after
+    // a key or a new step are over, and nothing on it breathes, turns or shines (Life). The first download there: four times.
+    double SetupPace(double since, bool front) => since < Full ? front ? 0 : 1 / 30.0 : front && !JobRests ? 1 / 60.0 : Working || !front ? 1 : .25;
     /// <summary>a download or a build says how far it is: seen with the next frame, but it does not set a resting page moving again</summary>
     void SetupTold() { if (FrozenTime != null || !_resting) base.InvalidateVisual(); }
 
@@ -55,7 +56,7 @@ public sealed partial class ClassicSurface
                 foreach (var one in _outer.Where(one => one.State == "run")) SetStepState(one, "done", null, "");
                 var all = _outer.ToList(); _outer = null; _steps.Clear(); _steps.AddRange(all);
             }
-            step = AddStep("shaders", "Prepare the shaders", ShaderSeconds);
+            step = GetStep("shaders") ?? AddStep("shaders", "Prepare the shaders", ShaderSeconds);
         }
         _shadersStopped = gate.Now == OpenSmash.Core.ShaderGate.Phase.Failed;
         SetStepState(step, _shadersStopped ? "fail" : "run", null, "");
@@ -97,7 +98,7 @@ public sealed partial class ClassicSurface
     }
     string SetupFirst(string page) => page switch
     {
-        "setup0" => _setupWas == "setup1" || _gameOk != true ? "pick:game" : _keysOk != true ? "pick:keys" : _fwOk == false ? "pick:firmware" : Username == "" ? "setup:name" : "act:install",
+        "setup0" => _setupWas == "setup1" || _gameOk != true ? "pick:game" : _keysOk != true ? "pick:keys" : _fwOk == false ? "pick:firmware" : "act:install",
         "setup1" => "opt:shortcuts",
         "build" => _running ? "act:stop" : _succeeded ? SetupDone : StoppedAtFiles ? "act:back" : "act:resume",
         "log" => "log",
@@ -107,7 +108,7 @@ public sealed partial class ClassicSurface
     string SetupDone => _jobKind == "install" && !_jobDry ? "act:continue" : "act:back";
 
     // What can be chosen: everything that can be clicked but the tabs, the way back and the window's buttons.
-    static bool SetupItem(string id) => id.StartsWith("pick:") || id.StartsWith("clear:") || id.StartsWith("opt:") || id.StartsWith("act:") || id.StartsWith("bootstrap:") || id is "setup:name" or "setup:terms" or "setup:guide" or "project:choose" or "log";
+    static bool SetupItem(string id) => id.StartsWith("pick:") || id.StartsWith("clear:") || id.StartsWith("opt:") || id.StartsWith("act:") || id.StartsWith("bootstrap:") || id is "setup:terms" or "setup:guide" or "project:choose" or "log";
     static string SetupOwner(string id) => id.StartsWith("jobs:") ? "opt:jobs" : id;
     bool Sel(string id) => _setupSel == id && _modal == null;
     /// <summary>the thing under the pointer is the chosen one, and stays it when the pointer moves off</summary>
@@ -209,11 +210,11 @@ public sealed partial class ClassicSurface
     {
         CheckFolders();
         (_setupNeed, _setupNeedText) = _gameOk != true ? ("pick:game", VerdictHere is { Ok: false } v ? v.Told : "Choose your game files first.") : _keysOk != true ? ("pick:keys", "Choose the folder with prod.keys first.") : _fwOk == false ? ("pick:firmware", _fwStatus == "Folder not found" ? "This folder is gone. Choose another or clear it." : "Choose another folder or clear it.")
-            : build && Username == "" ? ("setup:name", "Type your name first.") : build && Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows && !_optLicense ? ("opt:license", "Building needs Microsoft's license terms accepted.") : ("", "");
+            : build && Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows && !_optLicense ? ("opt:license", "Building needs Microsoft's license terms accepted.") : ("", "");
         if (_setupNeed == "") return false;
         _view = "setup"; _setupTab = 0; UpdateNativeControls(); (_setupSel, _hover) = (_setupNeed, ""); Refuse(Key.Right); return true;
     }
-    bool SetupMissing(string id) => _setupNeed == id && id switch { "pick:game" => _gameOk != true, "pick:keys" => _keysOk != true, "pick:firmware" => _fwOk == false, "setup:name" => Username == "", _ => !_optLicense };
+    bool SetupMissing(string id) => _setupNeed == id && id switch { "pick:game" => _gameOk != true, "pick:keys" => _keysOk != true, "pick:firmware" => _fwOk == false, _ => !_optLicense };
 
     // Setup's own clicks.
     bool ActivateSetup(string id)
@@ -237,18 +238,6 @@ public sealed partial class ClassicSurface
         }
         if (id == "setup:guide") { OpenGuide(); return true; }
         void OpenGuide() => OpenOrSay("https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/blob/main/docs/" + (Project?.Platform switch { OpenSmash.Core.DesktopPlatform.MacOS => "MACOS.md", OpenSmash.Core.DesktopPlatform.Linux => "LINUX.md", _ => "INSTALL.md" }));
-        if (id != "setup:name") return false;
-        if (_used == UsedLast.Pad || _padKey) OpenBoard("Your name", Username, _username.MaxLength, false, text => _username.Text = text.Trim());
-        else { _username.Focus(); _username.SelectAll(); }
-        return true;
-    }
-    void InitializeSetup()
-    {
-        _username.GotFocus += (_, _) => { _setupSel = "setup:name"; InvalidateVisual(); };
-        _username.KeyDown += (_, e) =>
-        {   // (Enter and the arrows leave the box, on to the next thing)
-            if (e.Key is not (Key.Enter or Key.Escape or Key.Up or Key.Down)) return;
-            Focus(); e.Handled = true; if (e.Key != Key.Escape) HandleSetupKey(e.Key == Key.Up ? Key.Up : Key.Down); InvalidateVisual();
-        };
+        return false;
     }
 }

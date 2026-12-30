@@ -18,7 +18,6 @@ public sealed partial class ClassicSurface
     // Setup opens as Play does: the mark lands on black. Then a round hole opens round it and the first page comes in behind.
     const float SetupLead = .85f, SetupOpens = .34f;
     // The page draws the name itself, so that it moves with its row; the box shows it only while it is written in.
-    bool NameWritten => _username.IsFocused && (!Lively || SettingsIn(3) >= 1 && !Opening);
     bool Opening => IsInstaller && _lead > 0 && Lively && Lead >= 0 && Lead < _lead + SetupOpens;
     /// <summary>a press while the first page is still covered opens it at once, and does nothing on the page</summary>
     bool SkipOpening()
@@ -132,7 +131,7 @@ public sealed partial class ClassicSurface
         float s = _s; var (down, foot) = SetupSpan(H); var (x, w) = SetupColumn(W);
         PaintSetupHead(g, W, Installed ? "Rebuild the game" : "Set up the game", Installed ? SetupParent : null, ["Your files", "Options"], _setupTab);
         bool windows = Project?.Platform == OpenSmash.Core.DesktopPlatform.Windows, mac = Project?.Platform == OpenSmash.Core.DesktopPlatform.MacOS, files = _setupTab == 0;
-        int n = (files ? windows ? 5 : 4 : mac ? 3 : 4) + (!files && SaveDiskSupported ? 1 : 0); float h = (n > 5 ? 56 : n > 4 ? 59 : 68) * s, gap = (n > 5 ? 12 : n > 4 ? 13 : 18) * s;
+        int n = (files ? windows ? 4 : 3 : mac ? 3 : 4) + (!files && SaveDiskSupported ? 1 : 0); float h = (n > 5 ? 56 : n > 4 ? 59 : 68) * s, gap = (n > 5 ? 12 : n > 4 ? 13 : 18) * s;
         string note = files ? windows ? "Building downloads Microsoft's compiler, about 570 MB." : "Missing build tools are installed first. Your system may ask for your password."
             : mac ? "If your firewall is on, macOS asks once about connections when you host a room: choose Allow." : "The shaders are prepared after the build: Play opens when they are done.";
         bool tight = files && ShortOfSpace, doubt = files && !tight && _unconfirmed;
@@ -146,7 +145,6 @@ public sealed partial class ClassicSurface
             rows.Add(("game", (ry, k) => PaintPathRow(g, "game", "opt:card", "Game files", _gamePath, _gameStatus, CheckingFiles && VerdictHere == null ? null : _gameOk, VerdictHere is { Ok: false, Problem.Length: > 0 } v ? char.ToUpperInvariant(v.Problem[0]) + v.Problem[1..] : GameHint, x, ry, w, h)));
             rows.Add(("keys", (ry, k) => PaintPathRow(g, "keys", "opt:key", "Keys", _keysPath, _keysStatus, _keysOk, KeysHint, x, ry, w, h)));
             rows.Add(("firmware", (ry, k) => PaintPathRow(g, "firmware", "opt:chip", "Firmware", _fwPath, _fwStatus, _fwOk, FirmwareHint, x, ry, w, h)));
-            rows.Add(("name", (ry, k) => PaintNameRow(g, x, ry, w, h, k)));
             if (windows) rows.Add(("license", (ry, k) => PaintOption(g, "opt:license", "opt:page", "Microsoft license terms", "Decline", "Accept", "Accepts the license terms for the C runtime and Windows SDK.", x, ry, w, h)));
         }
         else
@@ -228,22 +226,6 @@ public sealed partial class ClassicSurface
         var (sf, text) = FitNav(g, status, (chosen ? 14.5f : 16.5f) * s, end - pw - 22 * s - left, false);
         if (text != status) (sf, text) = FitNav(g, status, 14 * s, end - pw - 22 * s - left, false);   // (all of it, a little smaller, before any of it is cut off)
         ArtworkTheme.Label(g, text, sf, A(tone), left, line - 12 * s, 24 * s);
-    }
-
-    Avalonia.Rect _nameRect;   // (where the text box goes: ClassicSurface.cs ArrangeOverride)
-    void PaintNameRow(Graphics g, float x, float y, float w, float h, int k)
-    {
-        float s = _s, bh = 42 * s, from = SetupRow(g, Sel("setup:name"), "person", "Your name", x, y, w, h, x + Math.Min(330 * s, w * .34f), "Shown to other players online."), bw = x + w - 22 * s - from;
-        using (new Scheme(ArtworkTheme, Color.White, OptInk, Slate)) SettingsBox(g, from, y + (h - bh) / 2, bw, bh, 0, _username.IsFocused);
-        if (SetupMissing("setup:name")) using (var pen = new Pen(A(SetupRed), 3 * s)) g.DrawRectangle(pen, from, y + (h - bh) / 2, bw, bh);
-        if (!NameWritten || string.IsNullOrEmpty(_username.Text))
-        {
-            string shown = string.IsNullOrEmpty(_username.Text) ? OpenSmash.Launcher.UiLocale.Text("Shown to other players online") : _username.Text;
-            ArtworkTheme.DrawText(g, shown, FB(16 * s), A(string.IsNullOrEmpty(_username.Text) ? Color.FromArgb(255, 94, 102, 109) : OptInk), from + 11 * s, y, bw, h, localize: false);
-        }
-        Says("setup:name", "Your name", _username.Text ?? ""); AddHit("setup:name", x, y, w, h);
-        var r = new Avalonia.Rect((from + 12 * s) / _pixelScale, (y + (h - bh) / 2 + 4 * s) / _pixelScale, Math.Max(1, (bw - 24 * s) / _pixelScale), (bh - 8 * s) / _pixelScale);
-        if (r != _nameRect || NameWritten != _username.Opacity > .5) { _nameRect = r; Avalonia.Threading.Dispatcher.UIThread.Post(() => { UpdateNativeControls(); InvalidateArrange(); }); }
     }
 
     // Off and On (or the license terms' two answers) beside each other, as in Settings.

@@ -227,7 +227,30 @@ public sealed partial class MainWindow
     /// <summary>the ticket's file for a game that may start before the ticket has come: the last one is in it while it is good, the
     /// next one goes there</summary>
     IReadOnlyDictionary<string, string>? AccountPassLater(string root) => !AccountMode || _account is not { } a || !a.SignedIn && !a.HasSession ? null
-        : new Dictionary<string, string> { ["SSBU_ONLINE_TICKET_FILE"] = new OnlinePass(a, root).File };
+        : WithAccountName(a, new() { ["SSBU_ONLINE_TICKET_FILE"] = new OnlinePass(a, root).File });
+
+    /// <summary>signed in, the game's online name is the account's, in every kind of room; config/online_name.txt keeps the player's own
+    /// for when nobody is signed in</summary>
+    internal static Dictionary<string, string> WithAccountName(Account account, Dictionary<string, string> environment)
+    {
+        if (OnlineInput.Name(account.Me?.Username ?? "") is { Length: > 0 } name) environment["SSBU_NET_NAME"] = name;
+        return environment;
+    }
+
+    /// <summary>the game has just been set up and nobody is signed in: said once, and nothing waits for the answer</summary>
+    void OfferSignIn()
+    {
+        if (!AccountMode || _account is not { SignedIn: false, HasSession: false } || Surface.Community is { SignedIn: true } or { Busy: true }) return;
+        Surface.AskAfter("Sign in to OpenSmash?", "With an account you play online and Ranked under your own name, and your points are kept. You can also do it later, under Profile.", "Sign in", "Not now", () => _ = SignInOffered());
+    }
+    async Task SignInOffered()
+    {
+        var c = Surface.Community;
+        await CommunityAction("community:signin");
+        if (_closed) return;
+        if (c.SignedIn) Surface.TellAfter("Signed in", UiLocale.Format("You are signed in as {0}.", c.Me!.Username));
+        else if (c.Error != "") Surface.TellAfter("Sign in", c.Error);
+    }
 
     /// <summary>signed in: the ticket written now and kept fresh while the launcher is open, so a game started without the
     /// launcher has one too (before this, only Play here wrote it: a player signed in here and starting Play SSBU had

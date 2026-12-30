@@ -310,7 +310,6 @@ public sealed partial class MainWindow : Window
         if(Surface.CheckingFiles){Surface.BuildWaits=true;await Task.WhenAny(_fileCheck,Task.Delay(15000));Surface.BuildWaits=false;if(_closed||Surface.IsInstalling)return;}   // (its answer is seconds away; Python's first set-up is the build's to do)
         if(Surface.FilesWrong){Surface.SayFilesWrong();return;}
         if(!Surface.CheckFolders()){Surface.Alert("Fix these folders","Choose your game files and keys. The line under each folder says what is missing.");return;}
-        if(Surface.Username==""){Surface.Alert("Your name","Type your name first.");return;}
         if(p.Platform==DesktopPlatform.Windows&&!Surface.AcceptLicense){Surface.Alert("License terms","Accept Microsoft's license terms in Options before installing the compiler, or install the build tools yourself first.");return;}
         if(Surface.AskForSpace())return;
         if(!_blockAsked&&p.Platform==DesktopPlatform.Windows&&SmartAppControl.On(SmartAppControl.State()))
@@ -341,6 +340,11 @@ public sealed partial class MainWindow : Window
             exit=ready!=0?ready:await ProcessRunner.Run(Commands.Install(p,options),Line,_installerCancel.Token,
                 logPath:p.PathIn("build","logs","installer_window.log"),inputReady:writer=>_installerInput=writer,
                 environment:environment,started:alone.Runs);
+            if(exit==0&&FirstSave.Needed(p))
+            {   // (everything unlocked from the first start on: Core/FirstSave.cs. The setup has worked, whatever comes of it)
+                Surface.SaveStep();
+                try{Updater.Log(p.Root,await FirstSave.Make(p,_installerCancel.Token));}catch(OperationCanceledException){}
+            }
             // (the shaders after it, with the bar at the bottom and Play shut until they are done: MainWindow.ShaderGate.cs)
         }
         catch(OperationCanceledException){exit=130;Surface.ReceiveInstallLine("Build stopped. Completed work is kept; press Resume to continue.");}
@@ -352,6 +356,7 @@ public sealed partial class MainWindow : Window
         if(exit==0&&!_closeAfterInstall)Surface.SayUnconfirmed();   // (after AskShaders: the shaders first, then the message)
         if(exit==0&&!_closeAfterInstall)Surface.SayKeep();
         if(exit==0&&!_closeAfterInstall)Surface.SayNoVulkan();
+        if(exit==0&&!_closeAfterInstall)OfferSignIn();   // (MainWindow.Account.cs)
     }
     Task<string> Python(string script,params string[] args)=>Python(script,args,null);
     async Task<string> Python(string script,string[] args,Action<string>? observe,CancellationToken cancellation=default)

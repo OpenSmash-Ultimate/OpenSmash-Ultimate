@@ -186,12 +186,16 @@ public sealed partial class ClassicSurface
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // (not remembered)
         }
     }
-    /// <summary>as loud as the game is set, and quiet beside it (SoundLevel.cs)</summary>
+    /// <summary>as loud as the game is set, and quiet beside it (SoundLevel.cs). A quarter until the player has set Volume once: the game
+    /// itself starts at 100, which is loud for a menu</summary>
+    const double UnsetVolume = .25;
+    bool _volumeSet;   // (display.ini has a volume)
+    double SoundVolume => !_volumeSet && !_changedSettings.Contains("volume") ? UnsetVolume : int.TryParse(GetSetting("volume"), out int v) ? Math.Clamp(v, 0, 100) / 100.0 : 1;
     internal void Sound(MenuSound sound)
     {
         _sounded = true; if (sound != MenuSound.Edge) _edge = "";
         double held = Held(sound); if (held == 0 || !Awake || !SoundsOn || GameRunning && !StartingGame) return;
-        _soundedAt = Now; MenuSounds.Play(sound, held * (int.TryParse(GetSetting("volume"), out int v) ? Math.Clamp(v, 0, 100) / 100.0 : 1));
+        _soundedAt = Now; MenuSounds.Play(sound, held * SoundVolume);
     }
     double _soundedAt = -9;
     // A direction, a value or a key that is held down comes about 12 (a pad) to 30 times a second: too much to hear each. What comes

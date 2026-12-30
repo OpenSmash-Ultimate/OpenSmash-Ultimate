@@ -220,7 +220,6 @@ public sealed partial class ClassicSurface
             }
         }
         if (_settingEdit.IsFocused || RoomFieldFocused) { CommitEdit(); Focus(); }
-        if (_username.IsFocused) Focus();
         _padKey = true;
         try { RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, Source = this }); }
         finally { _padKey = false; }

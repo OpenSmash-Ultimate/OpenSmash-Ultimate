@@ -36,7 +36,12 @@ public sealed partial class ClassicSurface : Control
     public string GameFolder => _gamePath;
     public string KeysFolder => _keysPath;
     public string FirmwareFolder => _fwPath;
-    public string Username => OpenSmash.Core.OnlineInput.Name(_username.Text);
+    /// <summary>the name for a player who is not signed in: the one chosen before, else a neutral one. It is never asked for: signed in, the
+    /// account's name is used everywhere (MainWindow.Account.cs), and this one is there again after signing out</summary>
+    public string Username => OpenSmash.Core.OnlineInput.Name(_ownName) is { Length: > 0 } own ? own : _neutralName ??= "Player" + Random.Shared.Next(1000, 10000);
+    string _ownName = ""; string? _neutralName;
+    /// <summary>the signed-in account's name, else ""</summary>
+    string AccountName => Community.SignedIn ? OpenSmash.Core.OnlineInput.Name(Community.Me?.Username ?? "") : "";
     public bool Shortcuts => _optShortcuts;
     public bool Firewall => _optFirewall;
     public bool Updates => _optUpdates;
@@ -58,8 +63,6 @@ public sealed partial class ClassicSurface : Control
         set {_frozenTime=value;if(value.HasValue){_lastTick=value.Value;_pendingDt=0;}}
     }
 
-    readonly TextBox _username = new() { MaxLength=32,
-        Background=Avalonia.Media.Brushes.Transparent, BorderThickness=new Thickness(0), Padding=new Thickness(1,0), MinHeight=0, VerticalContentAlignment=Avalonia.Layout.VerticalAlignment.Center };
     readonly Stopwatch _clock = Stopwatch.StartNew();
     bool _animating;
     WindowFrame? _frame;
@@ -156,11 +159,10 @@ public sealed partial class ClassicSurface : Control
     {
         Focusable=true;
         SizeChanged+=(_,_)=>UpdateNativeControls();
-        _username.FontFamily=new Avalonia.Media.FontFamily("avares://OpenSmash.Avalonia/Assets/MPLUS1p-Medium.ttf#M PLUS 1p");   // (as the row round it)
         _settingEdit.FontFamily=new Avalonia.Media.FontFamily("avares://OpenSmash.Avalonia/Assets/MPLUS1p-ExtraBold.ttf#M PLUS 1p ExtraBold");   // (as the row shows it when it is not being typed)
         ClipToBounds=true;
-        LogicalChildren.Add(_username); VisualChildren.Add(_username);
-        TakeTapsOnText();ApplyLook();LettersEarly();InitializeDetails();InitializeSetup();   // (ApplyLook: Look.cs)
+        
+        TakeTapsOnText();ApplyLook();LettersEarly();InitializeDetails();   // (ApplyLook: Look.cs)
         // One step per compositor frame: a 15 ms timer beats against a 60 Hz display and moves the field unevenly.
         AttachedToVisualTree+=(_,_)=>{if(!_animating){_animating=true;_resting=false;NextFrame();}};
         foreach(var input in new Avalonia.Interactivity.RoutedEvent[]{KeyDownEvent,KeyUpEvent,PointerWheelChangedEvent,PointerReleasedEvent})
@@ -316,8 +318,8 @@ public sealed partial class ClassicSurface : Control
             foreach(string fw in new[]{Path.Combine(dir,"nand","system","Contents","registered"),Path.Combine(dir,"bis","system","Contents","registered")}) if(_fwPath==""&&!without&&ChosenFolders.Firmware(fw)==ChosenFolders.Look.Fine)_fwPath=fw;
         }
         if(_keysPath==""&&File.Exists(Path.Combine(home,".switch","prod.keys")))_keysPath=Path.Combine(home,".switch");
-        string online=Project.ConfigFile("online_name.txt"); if(File.Exists(online))_username.Text=Reading(()=>File.ReadAllText(online).Trim(),_username.Text);
-        if(Username==""&&saved.TryGetValue("name",out string? called))_username.Text=called;
+        string online=Project.ConfigFile("online_name.txt"); if(File.Exists(online))_ownName=Reading(()=>File.ReadAllText(online).Trim(),_ownName);
+        if(_ownName==""&&saved.TryGetValue("name",out string? called))_ownName=called;
         CheckFolders();
     }
     public bool CheckFolders()
@@ -342,19 +344,19 @@ public sealed partial class ClassicSurface : Control
     {
         SetupMoved();   // (SetupMenu.cs)
         UpdateMarketplace();SetupTitle();
-        _username.IsVisible=IsInstaller&&_view=="setup"&&_setupTab==0&&!HasPrompt;_username.Opacity=NameWritten?1:0;   // (InstallerArtwork.cs)
+        
         if(IsInstaller||_view!="settings"||HasPrompt)_settingEdit.IsVisible=false;
         UpdateRoomControls();   // rooms: RoomsArtwork.cs
         UpdatePresetControls();   // PresetsArtwork.cs
         float s=(float)(Bounds.Height>0?PageScale(Bounds.Width,Bounds.Height):1);
-        _username.FontSize=16*s;_username.Width=_nameRect.Width;_username.Height=_nameRect.Height;
+        
     }
-    protected override Avalonia.Size MeasureOverride(Avalonia.Size available) { _username.Measure(available);_settingEdit.Measure(available);_marketplace?.Measure(available);return new(double.IsInfinity(available.Width)?1280:available.Width,double.IsInfinity(available.Height)?720:available.Height); }
+    protected override Avalonia.Size MeasureOverride(Avalonia.Size available) { _settingEdit.Measure(available);_marketplace?.Measure(available);return new(double.IsInfinity(available.Width)?1280:available.Width,double.IsInfinity(available.Height)?720:available.Height); }
     // One unit: 1/720 of the height. Setup's rows need their width, so a narrow window draws them smaller.
     double PageScale(double width,double height)=>IsInstaller?Math.Min(height/720,width/1000):height/720;
     protected override Avalonia.Size ArrangeOverride(Avalonia.Size final)
     {
-        _username.Arrange(_nameRect);_settingEdit.Arrange(_settingRect);ArrangeMarketplace(final);ArrangeRooms();ArrangePresets();return final;
+        _settingEdit.Arrange(_settingRect);ArrangeMarketplace(final);ArrangeRooms();ArrangePresets();return final;
     }
 
     public override void Render(Avalonia.Media.DrawingContext context)
@@ -495,7 +497,7 @@ public sealed partial class ClassicSurface : Control
         base.OnKeyDown(e);if(!_padKey&&e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Enter or Key.Escape or Key.PageUp or Key.PageDown or Key.Delete or Key.Home or Key.End or Key.Space or Key.Back or (>= Key.A and <= Key.Z) or (>= Key.D0 and <= Key.D9))_used=UsedLast.Keys;
         if(_board!=null){if(e.Key!=Key.Space||_padKey){BoardKeyDown(e.Key);e.Handled=e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Enter or Key.Escape or Key.Back;}return;}   // (PadBoard.cs)
         if(_folders!=null){FolderKeyDown(e.Key);e.Handled=true;return;}   // (FolderBoard.cs)
-        if(_username.IsFocused||_settingEdit.IsFocused)return;   // (a Settings text box keeps its arrows: they bubbled up and moved the rows or the tab under it)
+        if(_settingEdit.IsFocused)return;   // (a Settings text box keeps its arrows: they bubbled up and moved the rows or the tab under it)
         if(_pluginPrompt||_newModsPrompt||_rebuildPrompt||_shaderPrompt||_updatePrompt)
         {
             if(HandleFocusKey(e.Key)){}   // (PadMenu.cs)

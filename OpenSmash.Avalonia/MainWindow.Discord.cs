@@ -63,6 +63,7 @@ public sealed partial class MainWindow
             _communityRoot = _project.Root;
             c.HasApp = DiscordAccount.AppId(_communityRoot) != "";
             c.Account = null; c.Avatar = null; c.Rank = 0; c.Records = new(); c.FighterRanks = new(); c.Error = "";
+            if (_backgroundActions && !Surface.IsInstalling && _project is { } here) _ = Task.Run(() => FirstSave.Clean(here));
             AccountInit(_communityRoot);   // (v0.5.0: MainWindow.Account.cs; the account replaces the Discord token)
             c.Shown = AccountMode || DiscordAccount.ShowsName(_communityRoot);   // (a signed-in account is listed by default)
             bool discord = c.HasApp && !AccountMode, region = _backgroundActions;

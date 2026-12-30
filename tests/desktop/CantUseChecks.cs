@@ -168,6 +168,13 @@ static class CantUseChecks
         string With(string volume, string sounds) { p.S.ChangeSetting("volume", volume); p.S.ChangeSetting("menu_sounds", sounds); p.Frame(); return Point(p, id); }
         Check(With("50", "on") == "", "Menu sounds: nothing to say while they are heard", Help(p)); Check(With("0", "off") == "", "Menu sounds: nor while they are off", Help(p));
         Check(With("0", "on") == "Silent while Volume is 0.", "Menu sounds: on, with Volume at 0, the help bar says that they are silent", Help(p)); p.Shot("menu-sounds");
+        // (never set: the menus begin at a quarter, the game's own row still says what the game does)
+        double Loud() => (double)p.S.GetType().GetProperty("SoundVolume", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(p.S)!;
+        string display = p.S.Project!.ConfigFile("display.ini"), was = File.Exists(display) ? File.ReadAllText(display) : "";
+        void Reads(string ini) { File.WriteAllText(display, ini); p.Call("ReadSettings"); }
+        Reads("overlay = 0\n"); Check(Loud() == .25 && p.S.GetSetting("volume") == "100", "Menu sounds: a quarter as loud until Volume was set once, and the game's Volume stays 100", Loud() + ", " + p.S.GetSetting("volume"));
+        p.S.ChangeSetting("volume", "100"); Check(Loud() == 1, "Menu sounds: Volume set to 100 is 100", Loud().ToString());
+        Reads("volume = 60\n"); Check(Loud() == .6, "Menu sounds: who had set a Volume keeps it", Loud().ToString()); Reads(was);
     }
 
     // Without a mouse and without a controller: every thing of a page is reached by the arrows, Tab leaves the choice where it is, and
@@ -192,11 +199,13 @@ static class CantUseChecks
             Home(); open(); s.Focus(); p.Frame(); p.Frame(); string place = s.CurrentView; bool Column() => place == "settings" && s.InColumn; string At() => Column() ? "tab" : s.ReaderAt(); var seen = new HashSet<string>(); var lost = new List<string>(); var random = new Random(3);
             bool grey(string id) => id.StartsWith("set:") && !(bool)p.Call("SettingOn", ((Array)p.Get("_settings")).GetValue(int.Parse(id.Split(':')[1])))!;
             string[] Never() => [.. ((List<(string Id, RectangleF R)>)p.Get("_hits")).Select(h => h.Id).Distinct().Where(id => s.Spoken(id) && !id.EndsWith(":block") && !id.StartsWith("nav:") && !id.StartsWith("tab") && !id.StartsWith("setup:tab") && !id.StartsWith("vol:") && !id.StartsWith("news:open") && !id.Contains(":opt:") && !id.StartsWith("keys:key:") && id is not ("keys:less" or "news:before" or "news:after" or "jobs:-" or "jobs:+" or "min" or "max" or "close" or "brand" or "play:back")).Where(id => !seen.Contains(id) && !grey(id))];
+            // (a way not yet tried from where one is comes first: chance alone went 22 times to a button and never once left from there)
+            var tried = new HashSet<(string, int)>(); int Untried() { string at = At(); int from = random.Next(4), way = Enumerable.Range(0, 4).Select(n => (from + n) % 4).FirstOrDefault(n => !tried.Contains((at, n)), from); tried.Add((at, way)); return way; }
             for (int i = 0; i < 1200 && (i < 40 || Never().Length > 0); i++)
             {
-                p.Press(Column() ? PhysicalKey.ArrowRight : ways[i < 48 ? i / 12 : random.Next(4)]); if (s.CurrentView != place) { lost.Add("the arrows left it"); break; }
+                p.Press(Column() ? PhysicalKey.ArrowRight : ways[i < 48 ? i / 12 : Untried()]); if (s.CurrentView != place) { lost.Add("the arrows left it"); break; }
                 seen.Add(At());
-                if (i % 20 == 5 && Focused() is not Avalonia.Controls.TextBox) { string at = At(); p.Press(PhysicalKey.Tab); if (Focused() is Avalonia.Controls.TextBox ? !(At().StartsWith("rooms:field:") || At() == "setup:name") : At() != at || Focused() != s) { lost.Add($"Tab went from {at} to {At()} ({Focused()?.GetType().Name})"); s.Focus(); } }
+                if (i % 20 == 5 && Focused() is not Avalonia.Controls.TextBox) { string at = At(); p.Press(PhysicalKey.Tab); if (Focused() is Avalonia.Controls.TextBox ? !At().StartsWith("rooms:field:") : At() != at || Focused() != s) { lost.Add($"Tab went from {at} to {At()} ({Focused()?.GetType().Name})"); s.Focus(); } }
                 if (Focused() is Avalonia.Controls.TextBox) { p.Press(place == "rooms" ? PhysicalKey.ArrowDown : PhysicalKey.Escape); if (Focused() != s) { lost.Add("the keys stay in a text box"); s.Focus(); } }
             }
             string[] never = Never(); Check(never.Length == 0, $"keys: everything on {name} is reached by the arrows ({seen.Count})", "not " + string.Join(" ", never)); Check(lost.Count == 0, $"keys: Tab and Esc lose nothing on {name}", string.Join("; ", lost.Distinct()));

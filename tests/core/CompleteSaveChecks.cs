@@ -196,6 +196,19 @@ static class CompleteSaveChecks
             check(File.ReadAllText(CompleteSave.LogFile(root)).Contains("complete save: 66 fighters"), "apply: logged");
             check(CompleteSave.Apply(root) == "" && File.ReadAllBytes(file).SequenceEqual(after) && Directory.GetFiles(Path.Combine(root, "save_backups")).Length == 1,
                   "apply: again, nothing written, no new copy");
+            // the first save, which the game madeFile on a folder of its own (OpenSmash.Avalonia/Core/FirstSave.cs)
+            string ownData = Path.Combine(root, "build", "first_save"), madeFile = CompleteSave.SaveFile(ownData);
+            check(!CompleteSave.Made(ownData), "first save: nothing there yet");
+            Directory.CreateDirectory(Path.GetDirectoryName(madeFile)); File.WriteAllBytes(madeFile, save); File.WriteAllText(Path.Combine(Path.GetDirectoryName(madeFile), "other.bin"), "o");
+            File.WriteAllText(CompleteSave.SaveDir(ownData) + ".commit", "x"); check(!CompleteSave.Made(ownData), "first save: not while the game still writes it");
+            File.Delete(CompleteSave.SaveDir(ownData) + ".commit"); check(CompleteSave.Made(ownData), "first save: made");
+            check(CompleteSave.TakeFirst(root, ownData).Contains("there is a save already") && File.ReadAllBytes(file).SequenceEqual(after), "first save: never over the player's own");
+            Directory.Delete(CompleteSave.SaveDir(root), true); said = CompleteSave.TakeFirst(root, ownData); var firstBytes = File.ReadAllBytes(file);
+            check(said.Contains("66 fighters") && CompleteSave.CompleteIn(firstBytes, DateTime.Now).Total == 0 && File.Exists(Path.Combine(Path.GetDirectoryName(file), "other.bin")), "first save: complete before the first start (" + said + ")");
+            check(CompleteSave.Apply(root) == "", "first save: and the start itself has nothing more to do");
+            CompleteSave.SetSetting(root, false); CompleteSave.SetUnlockSetting(root, false); Directory.Delete(CompleteSave.SaveDir(root), true);
+            CompleteSave.TakeFirst(root, ownData); check(File.ReadAllBytes(file).SequenceEqual(save), "first save: with both settings off it stays as the game madeFile it");
+            CompleteSave.SetSetting(root, true); CompleteSave.SetUnlockSetting(root, true);
             File.WriteAllBytes(Path.Combine(root, "dump", "exefs", "main"), new byte[0x100]);
             File.WriteAllBytes(file, save);
             check(CompleteSave.Apply(root).Contains("not 13.0.5") && File.ReadAllBytes(file).SequenceEqual(save), "apply: another game version built here, nothing");

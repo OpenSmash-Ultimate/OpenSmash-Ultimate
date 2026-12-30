@@ -46,7 +46,8 @@
 // (game closed, lock free, backup save_backups/system_data.bin.before-unlock-<time>, nothing to do: nothing written).
 // On by default; config/unlock_fighters.txt "off" turns it off; SSBU_UNLOCK_FIGHTERS=1 / 0 wins. With the complete save
 // on the fighters are always unlocked (they are part of it).
-// A first start without a save: the game makes it; the next start completes it.
+// A first start without a save: OpenSmash.Avalonia/Core/FirstSave.cs has the game make one first, on a folder of its own, and TakeFirst
+// completes it and gives it to the player. Where that does not work the game makes it itself, and the next start completes it.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -350,12 +351,61 @@ namespace OpenSmash.Core
             return said;
         }
 
+        /// <summary>the game that uses data as its data folder has written its new save, and nothing of it is still to be finished</summary>
+        public static bool Made(string data)
+        {
+            try { return new FileInfo(SaveFile(data)) is { Exists: true, Length: Size } && !File.Exists(SaveDir(data) + ".commit") && !Directory.EnumerateFiles(Path.Combine(data, "save"), User + ".journal.*").Any(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+
+        /// <summary>the save the game made in data, its own folder, completed as root's settings say; what was done</summary>
+        public static string CompleteFirst(string root, string data)
+        {
+            byte[] d = File.ReadAllBytes(SaveFile(data));
+            string why = NotKnown(d);
+            if (why != null) return why;
+            var c = Enabled(root) ? CompleteIn(d, DateTime.Now) : UnlockEnabled(root) ? UnlockFightersIn(d, DateTime.Now) : new Changes();
+            if (c.Total > 0) File.WriteAllBytes(SaveFile(data), d);
+            return c.ToString();
+        }
+
+        /// <summary>the save the game made in data, completed as the settings say, becomes the player's first one: file by file, the save
+        /// itself last. Never over a save that is there. What was done.</summary>
+        public static string TakeFirst(string root, string data)
+        {
+            byte[] d = File.ReadAllBytes(SaveFile(data));
+            string why = NotKnown(d);
+            if (why != null) return "first save: not taken, " + why;
+            var c = Enabled(root) ? CompleteIn(d, DateTime.Now) : UnlockEnabled(root) ? UnlockFightersIn(d, DateTime.Now) : new Changes();
+            string from = SaveDir(data), to = SaveDir(root), last = SaveFile(root);
+            Directory.CreateDirectory(to);
+            using (var held = LockSaves(root))
+            {
+                if (held == null) return "first save: not taken, the save is being written by another process";
+                if (File.Exists(last) || File.Exists(to + ".commit")) return "first save: not taken, there is a save already";
+                foreach (string f in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+                {
+                    string at = Path.Combine(to, Path.GetRelativePath(from, f));
+                    if (at == last) continue;
+                    Directory.CreateDirectory(Path.GetDirectoryName(at));
+                    File.Copy(f, at, true);
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(last));
+                string tmp = last + ".complete.tmp";
+                using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None)) { f.Write(d, 0, d.Length); f.Flush(true); }
+                File.Move(tmp, last, false);
+            }
+            string said = "first save: made by the game, " + c;
+            Log(root, said);
+            return said;
+        }
+
         static string ApplyCore(string root, bool complete, bool unlock)
         {
             if (!complete && !unlock) return "";
             string what = complete ? "complete save" : "unlock fighters";
             string file = SaveFile(root);
-            if (!File.Exists(file)) return "";      // (the game makes its save at its first start; the next start completes it)
+            if (!File.Exists(file)) return "";      // (the game makes its save at its first start: FirstSave.cs)
             string id = MainBuildId(root);
             if (id != BuildId1305) return what + ": not applied, the game built here is not 13.0.5 (main " + (id == "" ? "unreadable" : id.Substring(0, Math.Min(16, id.Length))) + ")";
             if (File.Exists(SaveDir(root) + ".commit")) return what + ": not applied, a save the game was writing is still to be finished (its next start does it)";
