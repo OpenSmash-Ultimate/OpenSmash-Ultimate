@@ -539,7 +539,7 @@
     "Direct connections": "Direkte Verbindungen",
     "Input delay": "Eingabeverzögerung",
     "Max ping in Quickplay": "Maximaler Ping in Quickplay",
-    "Quickplay skips players above this ping. After 5 minutes, it takes everyone.": "Quickplay überspringt Spieler über diesem Ping. Nach 5 Minuten nimmt es alle.",
+    "Only opponents whose own ping is up to this. After 5 minutes it opens to everyone.": "Nur Gegner, deren eigener Ping höchstens so hoch ist. Nach 5 Minuten ist die Suche für alle offen.",
     "Max ping %d: opens to everyone in %d:%02d": "Maximaler Ping %d: offen für alle in %d:%02d",
     "Rollback netcode": "Rollback-Netcode",
     "Room code": "Raumcode",

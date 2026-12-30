@@ -1,12 +1,13 @@
-/* "Max ping" (0.6.6, config/online_max_ping.txt: "off" or 25 .. 200 ms): the ping a player accepts in the Quickplay search.
+/* "Max ping" (0.6.6, config/online_max_ping.txt: "off" or 25 .. 200 ms): the most ping of their own an opponent may have in the
+ * Quickplay search. The player's own ping does not count in their own limit; the other player's limit counts it.
  * The lobby's server does the choosing; this game says its limit and its search with each PING and reads what the server
  * answers. A limit holds for 5 minutes of a search at most, by the server's clock; then the search is open to everyone, as
  * with no limit. Rooms and Battle Arenas are never limited. Plain C with no Windows calls: tests/test_max_ping.py checks
  * this file alone.
  *
  * On the wire, big endian, at the END of messages that exist already; a lobby that does not know it reads none of it:
- *   PING, last 8 bytes: 'M' 'L' version u8 (1) limit u16 search u8 elapsed u16. limit: ms of one's own part of the way (the
- *     ping the game shows, net_ping.h), 0 off, sent always; search: 0 not searching, else 1 .. 255, another for each search
+ *   PING, last 8 bytes: 'M' 'L' version u8 (1) limit u16 search u8 elapsed u16. limit: the other player's own ping in ms (as
+ *     the game shows it at their place, net_ping.h), 0 off, sent always; search: 0 not searching, else 1 .. 255, another for each search
  *     the player begins; elapsed: seconds since it began.
  *   PONG, last 7 bytes, only as the answer to such a PING: 'M' 'L' version u8 (1) limit in force u16 (0 none) seconds left u16.
  *   PONG, the 4 bytes before those, only while the lobby wants this game to search again: 'M' 'S' version u8 (1) wish u8. The

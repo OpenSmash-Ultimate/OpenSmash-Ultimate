@@ -1837,6 +1837,8 @@ static void runs_text(char *s, size_t n, int v) {
     snprintf(s, n, "%s, %s, %s processor%s, mods %s, build %s", sys[v & 3], isa[v >> 2 & 3], maker[v >> 4 & 3], v >> 6 & 1 ? " with FMA" : " without FMA",
              v >> 7 & 1 ? "on" : "off", build);
 }
+static int peer_runs[RBN_PLAYERS];   /* (what each other game runs on, as its hello said: a desync's record) */
+static void desync_first(int p, u32 f, u32 ours, u32 theirs, u32 key);   /* (below) */
 static int net_hello_heard(const RbnHello *h) {
     int p = h->player;
     if (h->version != RBN_VERSION) return 0;
@@ -1849,6 +1851,7 @@ static int net_hello_heard(const RbnHello *h) {
         if (rbl_accept(p) < 0) return 0;
     }
     if (net_local == 0) { hs_heard_ms[p] = now_ms(); hs_peer_cost[p] = h->cost; }
+    peer_runs[p] = h->runs;
     static int runs_said[RBN_PLAYERS];
     if (runs_said[p] != h->runs + 1) {   /* (once a player, and again when another one comes) */
         char a[160], b[160];
@@ -2394,7 +2397,7 @@ static void net_compare(u32 key) {
             if ((u32)net_final[i] == net_peer_check[p][i]) { if (f > net_last_good) net_last_good = f; if (f > net_last_bad && net_alike_from <= net_last_bad) net_alike_from = f; }
             else if (f > net_last_bad) net_last_bad = f;
             if ((u32)net_final[i] != net_peer_check[p][i]) {
-                if (!net_desyncs) net_first_desync = f;
+                if (!net_desyncs) { net_first_desync = f; desync_first(p, f, (u32)net_final[i], net_peer_check[p][i], key); }
                 if (net_desyncs++ < 3) {   /* (the first few, each with this game's fields: M6) */
                     fprintf(stderr, "[rb] net mode: DESYNC with player %d at logic frame %u (ours %08x, theirs %08x)%s\n", p + 1, f, (u32)net_final[i],
                             net_peer_check[p][i], net_checks <= 1 ? ": the games did not start the same match (characters, colours, stage, rules or the seed differ)" : "");
@@ -2457,7 +2460,7 @@ static void net_receive(u32 key) {
                 if ((u32)net_final[i] == net_peer_check[p][i]) { if (m.check_frame > net_last_good) net_last_good = m.check_frame; if (m.check_frame > net_last_bad && net_alike_from <= net_last_bad) net_alike_from = m.check_frame; }
                 else if (m.check_frame > net_last_bad) net_last_bad = m.check_frame;
                 if ((u32)net_final[i] != net_peer_check[p][i]) {
-                    if (!net_desyncs) net_first_desync = m.check_frame;
+                    if (!net_desyncs) { net_first_desync = m.check_frame; desync_first(p, m.check_frame, (u32)net_final[i], net_peer_check[p][i], key); }
                     if (net_desyncs++ < 3) {
                         fprintf(stderr, "[rb] net mode: DESYNC with player %d at logic frame %u (ours %08x, theirs %08x)\n", p + 1, m.check_frame, (u32)net_final[i],
                                 net_peer_check[p][i]);
@@ -6149,10 +6152,13 @@ int rb_net_ping_view(NetPingView *v) {
     double t = now_ms();
     v->players = n; v->local = local; v->delay = net_delay; v->delay_how = net_delay_how;
     int server = net_rb_straight_now() ? -1 : net_server_ping();   /* (the server's only while the match goes through it) */
+    int longest = -1;
     for (int p = 0; p < NET_PING_PLAYERS; p++) {
         v->ms[p] = p >= n || p == local ? -2 : net_ping_shown(&ping_hist[p], t);
-        v->own[p] = v->ms[p] == -2 ? -2 : net_ping_own(v->ms[p], server);
+        v->part[p] = v->ms[p] == -2 ? -2 : net_ping_theirs(v->ms[p], server);
+        if (v->ms[p] > longest) longest = v->ms[p];
     }
+    v->part[local] = net_ping_own(longest, server);   /* (straight to several players: half the longest way) */
     return n;
 }
 /* (the ping overlay) an online rollback match, from its set-up - the loading and the entrance included - to its last fight's end */
@@ -6337,6 +6343,53 @@ static void perf_net_over(void) {
     n.impossible = net_impossible; n.unguarded = (long long)io_row;
     in_fields(&n);
     perf_fight_net(&n);
+}
+/* (0.6.6) A desync's own short record: the lines "[desync]", at the first difference of a fight, for the first few fights of a
+ * session that have one. A report's log is cut to its start and its end, and a desync's lines were in the part left out: the
+ * launcher looks for these in the whole log and puts them before everything else (OpenSmash.Core/CrashReport.cs DesyncPart).
+ * So they hold by themselves what a desync's cause is looked for in: when, the two games' versions and systems, whether their
+ * mods agree, the last rollbacks, whether this game's own frames came out alike when run again. No name and no address. */
+#define DESYNC_RECORDS 4
+static ModPlay online_mods[2];                 /* (the match's: this game's, the other's) */
+static int online_mods_word, online_mods_have;   /* (mod_play_word; bit 0 this game's read, bit 1 the other's said) */
+static const char *const MODS_WORD[MOD_PLAY_WORDS] = {"not known", "the same", "the same where they change the game, not where they may", "DIFFERENT"};
+static void desync_first(int p, u32 f, u32 ours, u32 theirs, u32 key) {
+    static int records;
+    void perf_rb_desync_mods(int word);   /* (debug_perf_session.c) */
+    int word = net_online ? online_mods_word : MOD_PLAY_UNKNOWN, have = net_online ? online_mods_have : 0;
+    perf_rb_desync_mods(word);
+    if (records >= DESYNC_RECORDS) return;
+    records++;
+    char a[200], b[200], t[600];
+    size_t at = 0;
+    long long good = net_last_good >= net_key0 ? (long long)net_last_good - (long long)net_key0 : -1;
+    fprintf(stderr, "[desync] fight %lld: the first difference at fight frame %lld (logic frame %u, found at %u) with player %d: ours %08x, theirs %08x; %lld frames compared, the last alike %lld%s\n",
+            (long long)S.fights, (long long)f - (long long)net_key0, f, key, p + 1, ours, theirs, net_checks, good, good < 0 ? " (none: the games did not start the same match)" : "");
+    fprintf(stderr, "[desync] match %016llx%s: %d players, this game player %d; input delay %d; %s, round trip %d ms; %lld rollbacks, %lld frames run again, %lld wrong guesses with no state to go back to; stage %#x\n",
+            hs_agreed && hs_seed ? net_mix(hs_seed, 0x6265746164617461ull) : 0ull, hs_agreed ? "" : " (NO agreed seed)", net_n, net_local + 1, net_delay,
+            net_rb_straight_now() ? "straight" : "through the server", net_ping_shown(&ping_hist[p], now_ms()), net_rollbacks, net_rerun, net_impossible, ld32(MELEE_INFO + 0x420));
+    runs_text(a, sizeof a, rb_runs()); runs_text(b, sizeof b, peer_runs[p]);
+    const char *build = rt_build_commit();
+    fprintf(stderr, "[desync] this game: build %.8s, %s\n", build ? build : "not known", a);
+    if (have & 2 && online_mods[1].build) fprintf(stderr, "[desync] the other's: build %08x, %s\n", online_mods[1].build, b);
+    else fprintf(stderr, "[desync] the other's: build not said (0.6.5 or older, or a private room's), %s\n", b);
+    at = (size_t)snprintf(t, sizeof t, "mods: %s", MODS_WORD[word]);
+    for (int k = 0; k < 2 && at < sizeof t - 120; k++) {
+        const ModPlay *m = &online_mods[k];
+        if (have >> k & 1) at += (size_t)snprintf(t + at, sizeof t - at, "; %s: %u files that change the game (%016llx), %u that may (%016llx)", k ? "the other's" : "this game's",
+                                                  m->ngame, (unsigned long long)m->game, m->nmaybe, (unsigned long long)m->maybe);
+        else at += (size_t)snprintf(t + at, sizeof t - at, "; %s: not known", k ? "the other's" : "this game's");
+    }
+    fprintf(stderr, "[desync] %s\n", t);
+    at = 0; t[0] = 0;
+    for (long long k = rb_hist_n > 12 ? rb_hist_n - 12 : 0; k < rb_hist_n && at < sizeof t - 40; k++) {
+        int i = (int)(k % RB_HIST);
+        at += (size_t)snprintf(t + at, sizeof t - at, " %u->%u%s", rb_hist[i].at, rb_hist[i].to, rb_hist[i].older ? "(older)" : "");
+    }
+    fprintf(stderr, "[desync] the last rollbacks, by logic frame:%s\n", at ? t : " none");
+    if (in_own.diff) fprintf(stderr, "[desync] frames run again with the same pads here: %lld alike, %lld NOT (%lld of them after a resync), the first at fight frame %lld: %s\n", in_own.same, in_own.diff, in_own.rs_diff,
+                             (long long)in_own.frame - (long long)net_key0, in_own.what >= 0 && in_own.what < (int)(sizeof IN_WHAT / sizeof *IN_WHAT) ? IN_WHAT[in_own.what] : "?");
+    else fprintf(stderr, "[desync] frames run again with the same pads here: %lld, all alike\n", in_own.same);
 }
 /* ... and while it runs, once a second: a copy in this program's memory, for a fight that a crash cuts off */
 static void perf_net_live(void) {
@@ -6959,7 +7012,14 @@ static volatile LONG mods_error_due;   /* (queued by the game's own thread: mods
 static int online_mods_differ(u32 ip, int arena) {
     ModPlay theirs;
     const ModPlay *mine = mod_play_own();
-    int v = mine && rbl_relay_mods_said(ip, &theirs) ? mod_play_verdict(mine, &theirs) : MOD_PLAY_GO;
+    int said = rbl_relay_mods_said(ip, &theirs), v = mine && said ? mod_play_verdict(mine, &theirs) : MOD_PLAY_GO;
+    void perf_rb_mods(int word);   /* (debug_perf_session.c) */
+    memset(online_mods, 0, sizeof online_mods);   /* (kept for a desync's record: desync_first) */
+    if (mine) online_mods[0] = *mine;
+    if (said) online_mods[1] = theirs;
+    online_mods_have = (mine != NULL) | (said ? 2 : 0);
+    online_mods_word = mod_play_word(mine, said ? &theirs : NULL);
+    perf_rb_mods(online_mods_word);
     if (v == MOD_PLAY_GO) return 0;
     fprintf(stderr, "[mods] online: the other game's mods are not this one's: %u files that change the game here, %u there (%s); %u that may here, %u there (%s): %s\n",
             mine->ngame, theirs.ngame, mine->game == theirs.game ? "the same" : "DIFFERENT", mine->nmaybe, theirs.nmaybe, mine->maybe == theirs.maybe ? "the same" : "different",

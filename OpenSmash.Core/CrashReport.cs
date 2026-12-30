@@ -40,9 +40,14 @@ namespace OpenSmash.Core
             return Math.Clamp(kb, 64, MaxLog / 1024) * 1024;
         }
 
-        /// <summary>what of play.log is sent: with a limit, its start and end within it (HeadAndTail); with 0, its last MaxLog bytes</summary>
-        public static string LogPart(string path, int limit) =>
-            limit > 0 ? HeadAndTail(path, limit, Math.Min(LogHead, limit / 4)) : Tail(path, MaxLog);
+        /// <summary>what of play.log is sent: with a limit, its start and end within it (HeadAndTail); with 0, its last MaxLog bytes.
+        /// Before either: the record of its first online fights out of sync (DesyncPart), wherever in the log it is</summary>
+        public static string LogPart(string path, int limit)
+        {
+            string desync = DesyncPart(path);
+            int room = Encoding.UTF8.GetByteCount(desync);
+            return desync + (limit > 0 ? HeadAndTail(path, limit - room, Math.Min(LogHead, limit / 4)) : Tail(path, MaxLog - room));
+        }
         static readonly string[] Kinds = { "crash", "freeze", "rollback" }, KindsStopped = { "crash", "freeze", "rollback", Stopped };
         /// <summary>stopped_*.txt: the game ended itself and said why (runtime/host.c rt_fatal, exit code 3): the graphics device lost,
         /// a file it needs missing. Sent by a pre-release only (BetaReport.cs).</summary>
@@ -118,6 +123,29 @@ namespace OpenSmash.Core
             t = Regex.Replace(t, @"\b(?!10\.)(?!0\.0\.0\.0\b)(?!127\.0\.0\.1\b)\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", "<address>");
             t = Regex.Replace(t, @"\b[0-9a-fA-F:]*:[0-9a-fA-F:]*:[0-9a-fA-F:]+\b(?=[^0-9a-fA-F]|$)", m => m.Value.Count(c => c == ':') >= 3 ? "<address>" : m.Value);
             return Regex.Replace(t, @"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "<email>");
+        }
+
+        public const int MaxDesync = 8 * 1024;   // bytes of a log's desync record sent at most (a fight's is about 1.5 KB; the game writes four)
+        const string DesyncMark = "[desync] ";
+
+        /// <summary>the record the game keeps of its first online fights out of sync: the lines "[desync] ..." of a log (runtime/hle_rb_core.c
+        /// desync_first), the first ones, whole lines, MaxDesync bytes at most, between two lines that say what they are; "" when it has
+        /// none. The whole log is looked through: on a player's PC a desync is mostly in the part that is not sent.</summary>
+        public static string DesyncPart(string path)
+        {
+            var part = new StringBuilder();
+            int size = 0;
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16))
+            using (var rd = new StreamReader(fs, Encoding.UTF8))
+                for (string l; (l = rd.ReadLine()) != null;)
+                {
+                    int at = l.IndexOf(DesyncMark, 0, Math.Min(l.Length, 32), StringComparison.Ordinal);
+                    if (at != 0 && at != 13) continue;   // (the line's start, or after its time "hh:mm:ss.mmm ")
+                    size += Encoding.UTF8.GetByteCount(l) + 1;
+                    if (size > MaxDesync) break;
+                    part.Append(l).Append('\n');
+                }
+            return part.Length == 0 ? "" : "=== the first fights out of sync (from the whole log) ===\n" + part + "=== the log ===\n";
         }
 
         public static string Tail(string path, int max)

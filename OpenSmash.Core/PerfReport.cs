@@ -59,6 +59,7 @@ namespace OpenSmash.Core
                     if (e.Name.Length <= 8 && e.Value.ValueKind == JsonValueKind.Number && e.Value.TryGetInt64(out long n)) hist[e.Name] = n;
                 p["hist"] = hist;
             }
+            if (Mods(j) is { } mods) p["settings"] = mods;
             p["crashed"] = !(j.TryGetProperty("clean_exit", out var c) && c.ValueKind == JsonValueKind.True);
             if (pc != null) foreach (var kv in pc) if (kv.Value != null) p[kv.Key] = kv.Value;
             if (log != null)
@@ -68,6 +69,23 @@ namespace OpenSmash.Core
             }
             p.Remove("gpus"); p.Remove("gpu_from");   // (a pre-release's own: this summary has the fields it always had)
             return p;
+        }
+
+        static readonly string[] ModWords = { "unknown", "same", "near", "different" };   // (runtime/mod_play.h MOD_PLAY_UNKNOWN ..)
+        /// <summary>the session's online matches by whether the two games' mods were the same ("near": where they change the game), and the
+        /// word of the first one out of sync; null when it had none. Counts and these words alone, in the column "settings".</summary>
+        static Dictionary<string, object> Mods(JsonElement j)
+        {
+            var r = new Dictionary<string, object>();
+            if (j.TryGetProperty("mods_online", out var m) && m.ValueKind == JsonValueKind.Object)
+            {
+                var n = new Dictionary<string, long>();
+                foreach (string w in ModWords)
+                    if (m.TryGetProperty(w, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long k) && k > 0) n[w] = k;
+                if (n.Count > 0) r["mods_online"] = n;
+            }
+            if (j.TryGetProperty("desync_mods", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetInt32(out int at) && at >= 0 && at < ModWords.Length) r["desync_mods"] = ModWords[at];
+            return r.Count > 0 ? r : null;
         }
 
         static string Short(string s, int n) { s = (s ?? "").Trim(); return s.Length > n ? s.Substring(0, n) : s; }

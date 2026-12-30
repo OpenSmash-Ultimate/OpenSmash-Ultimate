@@ -105,7 +105,7 @@ typedef int SOCKET;
 #include "mod_diff.h"
 #include "net.h"
 #include "net_maxping.h"
-#include "net_ping.h"   /* (NetPingHist, net_ping_own: the ping shown is this player's own part) */
+#include "net_ping.h"   /* (NetPingHist, net_ping_own and net_ping_theirs: the pings shown are each one's own part) */
 #include "room_code.h"
 #include "settings.h"
 #include "sim_version.h"
@@ -1200,9 +1200,9 @@ static LONG64 path_mark[2];
  * game with SSBU_EOS=1 may still send its id there, through the lobby or straight. Dropped, never the game's. */
 #define OLD_EOS_PORT 7702
 
-/* (buf: 48 bytes; shown: for the screen, this player's own part of the way. The log has the whole round trip) */
+/* (buf: 48 bytes; shown: for the screen, that player's own part of the way. The log has the whole round trip) */
 static const char *peer_state(const Peer *q, u64 t, char *buf, int shown) {
-    if (usable(q, t)) { snprintf(buf, 48, "direct %ld ms", shown ? (long)net_ping_own((int)q->rtt, -1) : (long)q->rtt); return buf; }
+    if (usable(q, t)) { snprintf(buf, 48, "direct %ld ms", shown ? (long)net_ping_theirs((int)q->rtt, -1) : (long)q->rtt); return buf; }
     if (q->introduced && q->state == P_PUNCHING) return "relayed (trying direct)";
     if (q->introduced)
         return q->why == WHY_MINE ? "relayed (your router changes ports)" : q->why == WHY_THEIRS ? "relayed (their router changes ports)"
@@ -3259,7 +3259,7 @@ int net_server_ping(void) { return configured && joined && lobby && !net_backend
 int net_peer_quality(NetPeerQ *out, int max) {
     if (!configured || !joined) return 0;
     u64 t = now_ms();
-    int n = 0, server = net_server_ping();
+    int n = 0;
     AcquireSRWLockShared(&peers_lock);
     for (int i = 0; i < npeers && n < max; i++) {
         const Peer *q = &peers[i];
@@ -3268,7 +3268,7 @@ int net_peer_quality(NetPeerQ *out, int max) {
         snprintf(o->name, sizeof o->name, "%s", q->name);
         int direct = usable(q, t);
         o->relayed = !direct;
-        o->rtt_ms = direct ? net_ping_own((int)q->rtt, -1) : server;
+        o->rtt_ms = direct ? net_ping_theirs((int)q->rtt, -1) : -1;   /* (through the server: their own ping to it is theirs alone to know until the fight measures the whole way) */
         /* (good: a direct path under 60 ms; so-so: up to 120 ms, or through the lobby's relay; poor: slower, or
          * nothing heard from them for over 2 s) */
         int quiet = q->last_ack && t - q->last_ack > 2000 && direct;

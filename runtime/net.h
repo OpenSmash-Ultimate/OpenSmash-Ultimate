@@ -200,7 +200,7 @@ int net_server_ping(void);       /* this game's own ping to the lobby's server, 
 void net_status(char *out, size_t n);
 
 /* The other players of this player's room, for the ping badge (gpu_overlay.c, after saad-script's
- * ssbu-online-deluxe idea): name, this player's own part of the way in ms (net_ping.h; -1 not known), relayed, and the quality
+ * ssbu-online-deluxe idea): name, that player's own part of the way in ms (net_ping.h; -1 not known: relayed), relayed, and the quality
  * 0 good (green), 1 so-so (yellow), 2 poor (red). Returns how many (0 when not in a room). */
 typedef struct NetPeerQ { char name[40]; int rtt_ms, relayed, quality; } NetPeerQ;
 int net_peer_quality(NetPeerQ *out, int max);

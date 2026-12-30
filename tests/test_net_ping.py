@@ -62,9 +62,12 @@ int main(void) {
     CHECK(net_ping_bars(20) == 4 && net_ping_bars(21) == 3 && net_ping_bars(40) == 3 && net_ping_bars(65) == 2);
     CHECK(net_ping_bars(66) == 1 && net_ping_bars(-1) == 0);
     net_ping_text(t, sizeof t, 48); CHECK(!strcmp(t, "48"));
-    /* the number shown is one's own part: the server's ping through it, else half the way; nothing heard: not known */
+    /* the numbers shown are each one's own part: through the server the ping to it and what is left of the way, else half each */
     CHECK(net_ping_own(80, 30) == 30 && net_ping_own(80, 0) == 0 && net_ping_own(80, -1) == 40 && net_ping_own(81, -1) == 41);
-    CHECK(net_ping_own(-1, 30) == -1 && net_ping_own(-1, -1) == -1 && net_ping_own(0, -1) == 0);
+    CHECK(net_ping_own(-1, 30) == 30 && net_ping_own(-1, -1) == -1 && net_ping_own(0, -1) == 0);
+    CHECK(net_ping_theirs(80, 30) == 50 && net_ping_theirs(80, -1) == 40 && net_ping_theirs(81, -1) == 40 && net_ping_theirs(-1, 30) == -1);
+    CHECK(net_ping_theirs(20, 25) == 0 && net_ping_theirs(-1, -1) == -1);
+    for (int trip = 0; trip < 300; trip++) CHECK(net_ping_own(trip, -1) + net_ping_theirs(trip, -1) == trip);
     net_ping_text(t, sizeof t, 5000); CHECK(!strcmp(t, "999"));
     net_ping_text(t, sizeof t, -1); CHECK(!strcmp(t, "--"));
     net_ping_delay_text(t, sizeof t, 2, NET_DELAY_AUTO); CHECK(!strcmp(t, "2f auto"));
@@ -134,7 +137,7 @@ class NetPingWiring(unittest.TestCase):
         ovl, core = read('runtime/gpu_overlay.c'), read('runtime/hle_rb_core.c')
         self.assertLess(ovl.index('if (ping_match(t) && ping_steady()) return 0;'), ovl.index('return badge_n > 0 && !game_fight_on();'))
         self.assertIn('#define NET_PING_DIGITS 3 ', read('runtime/net_ping.h'))
-        self.assertIn('net_ping_width(h, ping_steady() ? NET_PING_DIGITS : fp.tlen[i], fp.dlen)', ovl)
+        self.assertIn('net_ping_width(h, ping_steady() ? NET_PING_DIGITS : fp.tlen[i], mine ? 0 : fp.dlen)', ovl)
         self.assertIn('int rb_net_match_on(void) { return 0; }', core)   # (no rollback: none)
         self.assertRegex(core, r'net_armed = c->x\[30\] == MATCH_SETUP_CALLER; net_armed_at = S\.fights;')
 
@@ -149,13 +152,16 @@ class NetPingWiring(unittest.TestCase):
         self.assertIn('b[7] = (uint8_t)(h->delay_how == 1 || h->delay_how == 2 ? h->delay_how : 0);', net)
 
     def test_own_part_shown(self):
-        """The screen has this player's own part of the way, and its colours go by it; the delay and the log keep the whole round trip."""
+        """Each player's place has that player's own part of the way, and its colours go by it; the delay and the log keep the whole round trip."""
         ovl, core, relay = read('runtime/gpu_overlay.c'), read('runtime/hle_rb_core.c'), read('runtime/net_relay.c')
-        self.assertIn('net_ping_text(fp.t[i], sizeof fp.t[i], v.own[i]);', ovl)
-        self.assertIn('fp.ms[i] = v.own[i];', ovl)   # (level and bars)
+        self.assertIn('net_ping_text(fp.t[i], sizeof fp.t[i], v.part[i]);', ovl)
+        self.assertIn('fp.ms[i] = v.part[i];', ovl)   # (level and bars)
         self.assertIn('int server = net_rb_straight_now() ? -1 : net_server_ping();', core)
-        self.assertNotIn('own[', read('runtime/hle_rb_net.c'))
-        self.assertIn('o->rtt_ms = direct ? net_ping_own((int)q->rtt, -1) : server;', relay)
+        self.assertIn('v->part[local] = net_ping_own(longest, server);', core)
+        self.assertIn('v->part[p] = v->ms[p] == -2 ? -2 : net_ping_theirs(v->ms[p], server);', core)
+        self.assertNotIn('part[', read('runtime/hle_rb_net.c'))
+        self.assertIn('o->rtt_ms = direct ? net_ping_theirs((int)q->rtt, -1) : -1;', relay)
+        self.assertIn('badge_own = badge_n ? net_server_ping() : -1;', ovl)
         self.assertIn('peers[i].name, peer_state(&peers[i], t, st, 1));', relay)
 
     def test_launchers(self):

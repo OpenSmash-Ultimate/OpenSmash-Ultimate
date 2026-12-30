@@ -1402,6 +1402,10 @@ static class Program
               (bool)pp["crashed"] == false && !pp.ContainsKey("path") && !pp.ContainsKey("name") && ((Dictionary<string, long>)pp["hist"])[">=100"] == 2, "performance summary payload");
         Check(!System.Text.Json.JsonSerializer.Serialize(pp).Contains("someone"), "performance summary: unknown fields dropped");
         Check(PerfReport.Payload(perf.Replace("\"session_s\":300", "\"session_s\":20"), null, null, "0.5.0", "abc") == null, "performance summary: short sessions are not sent");
+        Check(!pp.ContainsKey("settings"), "performance summary: no online match, no word of mods");
+        var pm = PerfReport.Payload(perf.Insert(1, "\"mods_online\":{\"same\":3,\"different\":1,\"near\":0,\"someone\":7},\"desync_mods\":3,"), null, null, "0.6.6", "abc");
+        Check(System.Text.Json.JsonSerializer.Serialize(pm["settings"]) == "{\"mods_online\":{\"same\":3,\"different\":1},\"desync_mods\":\"different\"}", "performance summary: the matches by the two games' mods, counts and its own words alone");
+        Check(!PerfReport.Payload(perf.Insert(1, "\"mods_online\":\"x\",\"desync_mods\":9,"), null, null, "0.6.6", "abc").ContainsKey("settings"), "performance summary: nonsense about mods dropped");
         Check(PerfReport.Payload("not json", null, null, "0.5.0", "abc") == null, "performance summary: not a summary");
         // the card is the one the game drew with, not the first of the PC's list (a processor's own graphics beside a card: a tester's rows, 23/12)
         var two = new Dictionary<string, object> { ["gpus"] = "AMD Radeon(TM) Graphics; NVIDIA GeForce RTX 3060 Ti", ["gpu_from"] = "list" };
@@ -1866,6 +1870,25 @@ static class Program
             string smallLog = Path.Combine(logDir, "small.log");
             File.WriteAllText(smallLog, "[gpu] x\nshort\n");
             Check(CrashReport.LogPart(smallLog, 256 * 1024) == "[gpu] x\nshort\n", "crash log: a short one sent whole");
+            // a desync's own record, in the middle of a long log: sent first, within the same limit, in every kind of log sent
+            foreach (string eol in new[] { "\n", "\r\n" })
+            {
+                string[] record = { "[desync] fight 2: the first difference at fight frame 811 (made up)", "20:01:02.345 [desync] mods: DIFFERENT; made up é" };
+                string filler = string.Concat(Enumerable.Range(0, 30000).Select(i => "[frame] line " + i + " of a long session, no [desync] here" + eol));
+                string log = Path.Combine(logDir, "desync.log");
+                File.WriteAllText(log, "[boot] first" + eol + filler + string.Concat(record.Select(l => l + eol)) + filler + "[end] last" + eol);
+                string want = "=== the first fights out of sync (from the whole log) ===\n" + string.Join("\n", record) + "\n=== the log ===\n";
+                Check(CrashReport.DesyncPart(log) == want, "desync record: its lines alone, with or without a time before them");
+                foreach (int limit in new[] { 64 * 1024, 256 * 1024, 0 })
+                {
+                    string got = CrashReport.LogPart(log, limit);
+                    int most = limit > 0 ? limit : CrashReport.MaxLog;
+                    Check(got.StartsWith(want) && got.EndsWith("[end] last" + eol) && Encoding.UTF8.GetByteCount(got) <= most && Encoding.UTF8.GetByteCount(got) > most - 200, "desync record: first in a cut log, the limit kept (" + limit + ")");
+                }
+                File.WriteAllText(log, string.Concat(Enumerable.Range(0, 500).Select(i => "[desync] made-up line " + i.ToString("0000") + eol)));
+                string many = CrashReport.DesyncPart(log);
+                Check(many.Contains("line 0000\n") && !many.Contains("line 0499") && Encoding.UTF8.GetByteCount(many) <= CrashReport.MaxDesync + 100, "desync record: too many lines, the first ones");
+            }
         }
         finally { try { Directory.Delete(logDir, true); } catch { } }
 

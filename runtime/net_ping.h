@@ -8,15 +8,16 @@
  * least too); the number shown is the median of the last NET_PING_SAMPLES windows (SSBU Arena's SSBU_PING_SMOOTH: the
  * median of the last 5 round trips), so one late packet is no spike. Nothing heard for NET_PING_STALE_MS: "--".
  *
- * ONE'S OWN PART (0.6.6). The number on the screen is never the whole way between the two players, only this player's own
- * part of it (net_ping_own): through the lobby's server, this game's ping to that server; straight, or in a private room, half
- * the round trip. The colour and the bars go by that number, as in SSBU Arena; the automatic delay is worked out from the whole
- * round trip, as before (hle_rb_net.c).
+ * EACH PLAYER'S OWN PART (0.6.6). The whole way between two players is never on the screen: each player's place has that
+ * player's own part of it. Through the lobby's server: this game's ping to that server at its own player's place
+ * (net_ping_own), and what is left of the round trip, the other's ping to it, at the other's (net_ping_theirs). Straight, or
+ * in a private room, there is one way with nothing in between: half of it each. The colour and the bars go by the number
+ * shown, as in SSBU Arena; the automatic delay is worked out from the whole round trip, as before (hle_rb_net.c).
  *
  * WHAT IS DRAWN. Per player: a signal icon of four bars and the number, both in the colour of the quality (green up to
  * 30 ms, yellow up to 60, red above or nothing heard), bars lit 4 up to 20 ms, 3 up to 40, 2 up to 65, else 1; then the
  * input delay as "<n>f" and how it was chosen ("auto": from the round trip at the handshake; "fixed": set by hand), in
- * the light text. A 2-player fight: left of the other player's stock icons (SSBU Arena's place, measured on the game's
+ * the light text. A 2-player fight: left of each player's stock icons, the delay with the other player's (SSBU Arena's place, measured on the game's
  * 2-player HUD at 1280x720: the HUD's 16:9 part, its right end at 24.3 % / 62.8 % of the width, its bottom at 97.8 % of
  * the height). 3 or 4 players: one row at the top's middle, "P2 <bars> 48   P3 <bars> 60   2f auto" (the frame-rate
  * overlay has the top left, the timer the top right). Only online rollback fights (Windows: rollback runs there alone). */
@@ -72,9 +73,14 @@ static inline int net_ping_shown(const NetPingHist *h, double now_ms) {
     return v[k / 2];
 }
 
-/* The number for the screen: trip, the whole round trip between the two games (-1: nothing heard); server, this game's own
- * ping to the lobby's server where the match goes through it (-1: it goes straight, or not measured). */
-static inline int net_ping_own(int trip, int server) { return trip < 0 ? -1 : server >= 0 ? server : (trip + 1) / 2; }
+/* The numbers for the screen: trip, the whole round trip between the two games (-1: nothing heard); server, this game's own
+ * ping to the lobby's server where the match goes through it (-1: it goes straight, or not measured). own: this player's part;
+ * theirs: the other's (the two are measured each on its own, so never under 0). */
+static inline int net_ping_own(int trip, int server) { return server >= 0 ? server : trip < 0 ? -1 : (trip + 1) / 2; }
+static inline int net_ping_theirs(int trip, int server) {
+    int left = trip - net_ping_own(trip, server);
+    return trip < 0 ? -1 : left > 0 ? left : 0;
+}
 
 /* How the match's input delay was chosen: the host's word (HELLO byte 7); 0 from a game older than the overlay. */
 enum { NET_DELAY_UNKNOWN = 0, NET_DELAY_AUTO = 1, NET_DELAY_FIXED = 2 };
@@ -83,7 +89,7 @@ enum { NET_DELAY_UNKNOWN = 0, NET_DELAY_AUTO = 1, NET_DELAY_FIXED = 2 };
 typedef struct NetPingView {
     int players, local;              /* the match's players; this game's (0-based) */
     int ms[NET_PING_PLAYERS];        /* each other player's round trip (net_ping_shown), -1 not known; -2 this game's own slot or none */
-    int own[NET_PING_PLAYERS];       /* the number shown: this player's own part of it (net_ping_own); -1, -2 as above */
+    int part[NET_PING_PLAYERS];      /* the number shown at each player's place: that player's own part of the way; -1 not known, -2 no such player */
     int delay, delay_how;            /* the input delay in frames (-1 not chosen yet), NET_DELAY_* */
 } NetPingView;
 

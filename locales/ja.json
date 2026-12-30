@@ -539,7 +539,7 @@
     "Direct connections": "直接接続",
     "Input delay": "入力遅延",
     "Max ping in Quickplay": "Quickplayの最大Ping",
-    "Quickplay skips players above this ping. After 5 minutes, it takes everyone.": "Quickplayでは、このPingを超える相手を除外します。5分たつと全員が対象になります。",
+    "Only opponents whose own ping is up to this. After 5 minutes it opens to everyone.": "相手自身のPingがこの値以下の場合だけ対戦します。5分たつと全員が対象になります。",
     "Max ping %d: opens to everyone in %d:%02d": "最大Ping %d：全員が対象になるまで %d:%02d",
     "Rollback netcode": "ロールバック",
     "Room code": "ルームコード",

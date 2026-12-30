@@ -96,10 +96,12 @@ int main(void) {
     unsigned char m[MOD_PLAY_BYTES + 4] = {0};
     ModPlay r;
     a.maybe = 0x0123456789abcdefull; a.nmaybe = 70000;
+    a.build = 0xc0ffee12u;
     mod_play_put(m, 12, &a);
     CHECK(mod_play_get(m, MOD_PLAY_BYTES, 12, &r) && r.game == a.game && r.maybe == a.maybe && r.ngame == 2 && r.nmaybe == 0xffff);
     CHECK(mod_play_get(m, sizeof m, 12, &r));                                   /* (a later version's longer one) */
-    CHECK(!mod_play_get(m, MOD_PLAY_BYTES - 1, 12, &r) && !mod_play_get(m, MOD_PLAY_BYTES, 11, &r));
+    CHECK(r.build == a.build && mod_play_get(m, MOD_PLAY_LEAST, 12, &r) && !r.build);   /* (one that ends before the build) */
+    CHECK(!mod_play_get(m, MOD_PLAY_LEAST - 1, 12, &r) && !mod_play_get(m, MOD_PLAY_BYTES, 11, &r));
     m[1] = 'X'; CHECK(!mod_play_get(m, MOD_PLAY_BYTES, 12, &r));
     printf("ok\n");
     return 0;
@@ -110,6 +112,7 @@ READER = r'''#include <stdio.h>
 #include "host.h"
 #include "hle_mod_play.h"
 const char *rt_data_dir;
+const char *rt_build_commit(void) { return NULL; }
 int main(int argc, char **argv) {
     (void)argc; rt_data_dir = argv[1];
     mod_play_start();

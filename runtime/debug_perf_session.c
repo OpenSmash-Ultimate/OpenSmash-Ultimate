@@ -34,6 +34,7 @@ static unsigned ft[FT_BUCKETS], rbt[FT_BUCKETS];
 static unsigned long long frames, hist[HIST_N], stutters, late, shader_waits, rb_rollbacks, rb_frames_again;
 static double ft_max, shader_wait_ms, refresh_ms = 1000.0 / 60.0;
 static unsigned rb_fights, rb_desyncs, rb_depth_max;
+static unsigned rb_mods[4]; static int rb_desync_mods = -1;   /* (mod_play.h's words: the matches with each, and the first desync's) */
 static unsigned long long rb_over;   /* (catch-ups longer than a refresh) */
 static unsigned long long commit_peak_mb, avail_min_mb = ~0ull;
 static volatile LONG busy;
@@ -404,6 +405,9 @@ void perf_session_write(int clean) {
         fprintf(f, "\"rb_fights\":%u,\"rb_rollbacks\":%llu,\"rb_frames_again\":%llu,\"rb_depth_max\":%u,\"rb_tick_p50\":%.2f,\"rb_tick_p99\":%.2f,\"rb_over_pct\":%.3f,\"rb_desyncs\":%u,",
                 rb_fights, rb_rollbacks, rb_frames_again, rb_depth_max, pct(rbt, rb_n, 0.50), pct(rbt, rb_n, 0.99),
                 rb_n ? 100.0 * (double)rb_over / (double)rb_n : 0.0, rb_desyncs);
+        if (rb_mods[0] | rb_mods[1] | rb_mods[2] | rb_mods[3])   /* (the online matches by what the two games' mods were) */
+            fprintf(f, "\"mods_online\":{\"unknown\":%u,\"same\":%u,\"near\":%u,\"different\":%u},", rb_mods[0], rb_mods[1], rb_mods[2], rb_mods[3]);
+        if (rb_desync_mods >= 0) fprintf(f, "\"desync_mods\":%d,", rb_desync_mods);
         fprintf(f, "\"commit_peak_mb\":%llu,\"ram_avail_min_mb\":%llu}\n", commit_peak_mb, avail_min_mb == ~0ull ? 0 : avail_min_mb);
         fclose(f);
 #ifdef _WIN32
@@ -570,6 +574,9 @@ void perf_rb_catch(int depth, double ms) {
         if (ms > 1000.0 / 60.0) cur.over++;
     }
 }
+/* hle_rb_core.c: an online match is set up, and what the two games' mods are (MOD_PLAY_UNKNOWN ..); and in the first fight that goes out of sync */
+void perf_rb_mods(int word) { rb_mods[word & 3]++; }
+void perf_rb_desync_mods(int word) { if (rb_desync_mods < 0) rb_desync_mods = word & 3; }
 /* hle_rb_core.c: a rollback fight is over, with so many frames found different from the other game's */
 void perf_rb_fight(int desyncs) {
     if (!is_on()) return;

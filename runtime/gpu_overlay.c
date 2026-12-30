@@ -313,10 +313,11 @@ static void hud(const char *detail);
 int game_fight_on(void);   /* (hle_fight_test.c) */
 
 /* The other players' ping in a room, top right, outside fights (on the character select, the stage vote, the
- * results): a dot coloured by the connection's quality and the round trip. After saad-script's
+ * results): a dot coloured by the connection's quality and each one's own part of the way (net_ping.h), this player's own
+ * ping on the first line. After saad-script's
  * ssbu-online-deluxe (its idea; nothing taken from its code). Returns 1 when something is to be drawn. */
 static NetPeerQ badge_peers[4];
-static int badge_n;
+static int badge_n, badge_own;   /* (badge_own: this player's own ping to the lobby's server, -1: no such server, or not known) */
 /* The pings sit still in a rollback match (SSBU_NET_PING_STEADY, on by default; 0: as before): the room's badge stays away
  * from the match's set-up to some seconds after its last fight, a new number comes once a second at most, and the icon
  * keeps its place whatever the digits. The log counts, match by match, how often the place changed. */
@@ -352,9 +353,10 @@ static int badge_wanted(void) {
         int was = badge_n;
         next = t + 500;
         badge_n = net_peer_quality(badge_peers, 4);
+        badge_own = badge_n ? net_server_ping() : -1;
         if (badge_n && !was)
-            fprintf(stderr, "[net] ping badge: %d player%s (%s: %d ms%s, quality %d)\n", badge_n, badge_n == 1 ? "" : "s", badge_peers[0].name,
-                    badge_peers[0].rtt_ms, badge_peers[0].relayed ? ", relayed" : "", badge_peers[0].quality);
+            fprintf(stderr, "[net] ping badge: %d player%s (%s: %d ms%s, quality %d; this game's own ping %d)\n", badge_n, badge_n == 1 ? "" : "s", badge_peers[0].name,
+                    badge_peers[0].rtt_ms, badge_peers[0].relayed ? ", relayed" : "", badge_peers[0].quality, badge_own);
     }
     if (ping_match(t) && ping_steady()) return 0;
     return badge_n > 0 && !game_fight_on();
@@ -384,8 +386,16 @@ static void search_draw(float w) {
 static void badge(float w) {
     static const unsigned dot[3] = {OVL_RGBA(90, 220, 110, 255), OVL_RGBA(250, 210, 70, 255), OVL_RGBA(240, 80, 70, 255)};
     float size = 18, row = size + 6, bw = 300, x = w - bw - 12, y = 12;
+    int own = badge_own >= 0;
     pc.top += pc.in;
-    rect(x - 8, y - 6, bw + 8, row * badge_n + 6, OVL_RGBA(0, 0, 0, 150));
+    rect(x - 8, y - 6, bw + 8, row * (badge_n + own) + 6, OVL_RGBA(0, 0, 0, 150));
+    if (own) {
+        char line[64];
+        snprintf(line, sizeof line, "%.40s  %d ms", menu_text("You"), badge_own);
+        rect(x, y + 4, size - 6, size - 6, dot[net_ping_level(badge_own)]);
+        text_sized(x + size + 2, y, size, OVL_RGBA(235, 235, 235, 255), line);
+        y += row;
+    }
     for (int i = 0; i < badge_n; i++) {
         const NetPeerQ *p = &badge_peers[i];
         char line[96];
@@ -396,8 +406,8 @@ static void badge(float w) {
         text_sized(x + size + 2, y + row * i, size, OVL_RGBA(235, 235, 235, 255), line);
     }
 }
-/* The ping in an online rollback fight (net_ping.h has the rules; SSBU Arena's look): each other player's ping (this
- * player's own part of the way) and the input delay in use, by a 2-player fight's stock icons or in a list at the top left. The numbers and their text are
+/* The ping in an online rollback fight (net_ping.h has the rules; SSBU Arena's look): at each player's place that
+ * player's own part of the way, and the input delay in use, by a 2-player fight's stock icons or in a row at the top. The numbers and their text are
  * taken once a second (rb_net_ping_view; twice while there is none); a frame only makes the quads from that text: nothing is formatted or
  * allocated per frame. Off (SSBU_NET_PING=0, display.ini net_ping = 0): nothing is asked or drawn. */
 int rb_net_ping_view(NetPingView *v);   /* (hle_rb_core.c) */
@@ -417,16 +427,19 @@ static int fight_ping_wanted(void) {
         next = t + (ping_steady() && fp.n ? 1000 : 500);
         if (fp.n) {
             fp.local = v.local;
-            for (int i = 0; i < fp.n; i++) { fp.ms[i] = v.own[i]; net_ping_text(fp.t[i], sizeof fp.t[i], v.own[i]); fp.tlen[i] = (int)strlen(fp.t[i]); }
+            for (int i = 0; i < fp.n; i++) { fp.ms[i] = v.part[i]; net_ping_text(fp.t[i], sizeof fp.t[i], v.part[i]); fp.tlen[i] = (int)strlen(fp.t[i]); }
             net_ping_delay_text(fp.delay, sizeof fp.delay, v.delay, v.delay_how);
             fp.dlen = (int)strlen(fp.delay);
             if (!was || strcmp(said, fp.delay)) {   /* (a line as the fight's overlay starts, and when the delay changes) */
                 char pings[96] = "";
                 size_t k = 0;
                 for (int i = 0; i < fp.n && k + 16 < sizeof pings; i++)
-                    if (v.ms[i] != -2) k += (size_t)snprintf(pings + k, sizeof pings - k, "%sP%d %d", k ? ", " : "", i + 1, v.ms[i]);   /* (the log: the whole round trip) */
-                fprintf(stderr, "[net] ping overlay: in the fight: %d players, this game P%d; pings %s; input delay %s\n", fp.n, fp.local + 1,
-                        pings[0] ? pings : "none", fp.delay[0] ? fp.delay : "not chosen yet");
+                    if (v.ms[i] != -2) k += (size_t)snprintf(pings + k, sizeof pings - k, "%sP%d %d", k ? ", " : "", i + 1, v.ms[i]);   /* (the log: the whole round trip too) */
+                char parts[96] = "";
+                k = 0;
+                for (int i = 0; i < fp.n && k + 16 < sizeof parts; i++) k += (size_t)snprintf(parts + k, sizeof parts - k, "%sP%d %s", k ? ", " : "", i + 1, fp.t[i]);
+                fprintf(stderr, "[net] ping overlay: in the fight: %d players, this game P%d; round trip %s; each one's own part, as shown: %s; input delay %s\n", fp.n, fp.local + 1,
+                        pings[0] ? pings : "none", parts, fp.delay[0] ? fp.delay : "not chosen yet");
                 snprintf(said, sizeof said, "%s", fp.delay);
             }
         }
@@ -468,16 +481,18 @@ static void ping_item(float x, float y, float h, int ms, const char *t, int tlen
 }
 static void fight_ping(float w, float h) {
     float dot = net_ping_dot(h), size = net_ping_size(h);
-    if (fp.n == 2) {   /* left of the other player's stock icons */
-        int i = 1 - fp.local;
-        float right, bottom;
-        net_ping_anchor(w, h, i, &right, &bottom);
-        float x = right - net_ping_width(h, ping_steady() ? NET_PING_DIGITS : fp.tlen[i], fp.dlen);
-        ping_seen(x, bottom);
-        ping_item(x, bottom - 7 * dot, h, fp.ms[i], fp.t[i], ping_steady() ? NET_PING_DIGITS : fp.tlen[i], fp.delay);
+    if (fp.n == 2) {   /* left of each player's stock icons; the delay with the other player's */
+        for (int i = 0; i < 2; i++) {
+            float right, bottom;
+            int mine = i == fp.local;
+            net_ping_anchor(w, h, i, &right, &bottom);
+            float x = right - net_ping_width(h, ping_steady() ? NET_PING_DIGITS : fp.tlen[i], mine ? 0 : fp.dlen);
+            if (!mine) ping_seen(x, bottom);
+            ping_item(x, bottom - 7 * dot, h, fp.ms[i], fp.t[i], ping_steady() ? NET_PING_DIGITS : fp.tlen[i], mine ? "" : fp.delay);
+        }
         return;
     }
-    /* 3 or more players: one row at the top's middle ("P2 <bars> 48   P3 <bars> 60   2f auto"; the frame-rate overlay
+    /* 3 or more players: one row at the top's middle ("P1 <bars> 20   P2 <bars> 48   P3 <bars> 60   2f auto"; the frame-rate overlay
      * has the top left, the timer the top right) */
     float o = dot / 2 > 1 ? dot / 2 : 1, cw = size / 2, label = 3 * cw, sep = 4 * cw, total = 0;
     int digits = ping_steady() ? NET_PING_DIGITS : 0;

@@ -1691,7 +1691,7 @@ static void build(void)
         {   /* (net_maxping.h, config/online_max_ping.txt: the launchers' too) */
             int most = net_max_ping_setting();
             r = add(R_NET_MAX_PING, K_CHOICE, W_NOW, "Max ping in Quickplay",
-                    "Quickplay skips players above this ping. After 5 minutes, it takes everyone.");
+                    "Only opponents whose own ping is up to this. After 5 minutes it opens to everyone.");
             if (most) snprintf(r->value, sizeof r->value, "%d ms", most);
             else snprintf(r->value, sizeof r->value, "%s", ui_text("Off"));
         }

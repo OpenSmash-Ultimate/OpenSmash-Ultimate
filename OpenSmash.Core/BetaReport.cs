@@ -343,8 +343,12 @@ namespace OpenSmash.Core
             return a;
         }
 
-        /// <summary>a log's text: whole up to MaxLog, else its first quarter, the rollback fights' own lines and its end</summary>
-        static string LogText(string path) => CrashReport.HeadAndTail(path, MaxLog, MaxLog / 4, CrashReport.FightLines);
+        /// <summary>a log's text: the record of its first fights out of sync, then the log: whole up to MaxLog, else its first quarter, the rollback fights' own lines and its end</summary>
+        static string LogText(string path)
+        {
+            string desync = CrashReport.DesyncPart(path);
+            return desync + CrashReport.HeadAndTail(path, MaxLog - Encoding.UTF8.GetByteCount(desync), MaxLog / 4, CrashReport.FightLines);
+        }
         internal static Item LogItem(string name, string session, string text, bool cut, bool crashed, bool? ok = null)
         {
             string t = SetupReport.Bound(text, MaxLog);

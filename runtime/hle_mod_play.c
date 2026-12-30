@@ -200,6 +200,13 @@ static DWORD WINAPI read_own(LPVOID arg) {
         if (t && !strcmp(t, "maybe")) { m.maybe ^= 0x6d6f64; m.nmaybe++; }
         if (t && *t) fprintf(stderr, "[mods] SSBU_TEST_MOD_PLAY=%s: said as if they were others\n", t);
     }
+    {
+        const char *rt_build_commit(void);   /* (hle_build_commit.c) */
+        char head[9] = "";
+        const char *b = rt_build_commit();
+        if (b) { memcpy(head, b, 8); head[8] = 0; }
+        m.build = (uint32_t)strtoul(head, NULL, 16);
+    }
     own = m;
     InterlockedExchange(&own_ready, 1);
     return 0;
