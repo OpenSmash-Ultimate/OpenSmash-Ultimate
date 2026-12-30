@@ -1138,6 +1138,32 @@ class RelocateCfgTests(unittest.TestCase):
         self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), [])
         self.assertEqual(self.cfg.read_bytes(), raw)
 
+    @unittest.skipUnless(os.name == 'nt', "Windows' own code page")
+    def test_a_name_in_windows_code_page(self):
+        # as 0.6.4 and before wrote it under C:\\Users\\Jos\u00e9: the game ran on it, the tools stopped ("UnicodeDecodeError")
+        here = self.modules.parent.parent.parent / 'Jos\u00e9 \u00f1 \u00fc' / 'dump' / 'modules'
+        shutil.copytree(self.modules, here)
+        lines = ['layered', str(here / 'romfs.layers'), str(here / 'base-0100' / 'romfs.bin'), str(here / 'romfs_update.bin')]
+        cfg = here / 'romfs.cfg'
+        try:
+            raw = ('\n'.join(lines) + '\n').encode('mbcs', 'strict')
+        except UnicodeEncodeError:
+            self.skipTest("these letters are not in this Windows' code page")
+        cfg.write_bytes(raw)
+        with self.assertRaises(UnicodeDecodeError):
+            cfg.read_text(encoding='utf-8-sig')
+        self.assertEqual(self.ns['relocate_cfgs'](str(here), env={}), ['romfs.cfg'])
+        self.assertEqual(cfg.read_bytes().decode('utf-8').splitlines(), lines)
+        self.assertEqual((here / 'romfs.cfg.before-move').read_bytes(), raw)
+        self.assertTrue(self.ns['romfs_cfg_ok'](str(cfg)))
+        self.assertEqual(self.ns['relocate_cfgs'](str(here), env={}), [])   # (once)
+
+    def test_an_editors_mark_goes(self):
+        lines = ['layered', str(self.modules / 'romfs.layers'), str(self.modules / 'base-0100' / 'romfs.bin')]
+        self.cfg.write_text('\n'.join(lines) + '\n', encoding='utf-8-sig')
+        self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), ['romfs.cfg'])
+        self.assertEqual(self.cfg.read_bytes().decode('utf-8').splitlines(), lines)
+
     def test_switch_off(self):
         self.write(f'{self.old}\\base-0100\\romfs.bin', '0')
         self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={'SSBU_RELOCATE_CFG': '0'}), [])

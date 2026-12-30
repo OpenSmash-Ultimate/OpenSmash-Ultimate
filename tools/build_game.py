@@ -288,6 +288,19 @@ def moved_path(path, modules):
     return candidate if os.path.isfile(candidate) else None
 
 
+def windows_text(raw):
+    """The lines of a cfg written in Windows' own code page (0.6.4 and before, when a name in it has a letter such as "é": the
+    game found the dump/modules files by itself, the tools stopped on it), when every file they name is there; else None."""
+    if os.name != "nt":
+        return None
+    try:
+        lines = raw.decode("mbcs").splitlines()
+    except UnicodeDecodeError:
+        return None
+    files = [l.strip() for l in lines if l.strip() and l.strip() != "layered" and not l.strip().isdigit()]
+    return lines if files and all(os.path.isfile(f) for f in files) else None
+
+
 def relocate_cfgs(modules=None, env=os.environ):
     """(SSBU_RELOCATE_CFG, on unless 0) The game data's cfgs (romfs.cfg, romfs_base.cfg, romfs_vanilla.cfg) name their
     files by full path. In a folder that was moved, or copied from another PC, the dump/modules files they name are
@@ -317,10 +330,13 @@ def relocate_cfgs(modules=None, env=os.environ):
             continue
         try:   # (strict: a cfg in another encoding is left as it is, so no other line of it is changed by the rewrite)
             lines = raw.decode("utf-8-sig").splitlines()
+            other = raw.startswith(b"\xef\xbb\xbf")   # (an editor's mark before the first word: the game does not know the word then)
         except UnicodeDecodeError:
-            if b"modules" in raw:
-                log(f"  dump\\modules\\{name} is not UTF-8 text: left as it is")
-            continue
+            lines, other = windows_text(raw), True
+            if lines is None:
+                if b"modules" in raw:
+                    log(f"  dump\\modules\\{name} is not UTF-8 text: left as it is")
+                continue
         changed = False
         out = []
         for line in lines:
@@ -333,7 +349,7 @@ def relocate_cfgs(modules=None, env=os.environ):
                     changed = True
                     continue
             out.append(line)
-        if not changed:
+        if not changed and not other:
             continue
         try:
             keep = cfg + ".before-move"
@@ -343,7 +359,8 @@ def relocate_cfgs(modules=None, env=os.environ):
                 f.write("\n".join(out) + "\n")
             os.replace(cfg + ".tmp", cfg)
             done.append(name)
-            log(f"  dump\\modules\\{name}: the folder was moved or copied: its files are named by their place here now")
+            log(f"  dump\\modules\\{name}: the folder was moved or copied: its files are named by their place here now" if changed
+                else f"  dump\\modules\\{name}: the same files, written as UTF-8 text now")
         except OSError as e:
             log(f"  dump\\modules\\{name} names its files by their old place and could not be written ({e})")
     return done
