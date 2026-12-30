@@ -114,6 +114,11 @@ static const Case CASES[] = {
     {"SSBU_EOS_FIRST=1 means nothing now: the official lobby", "auto\n", "SSBU_EOS_FIRST=1", "--online", NET_OFFICIAL_LOBBY, "smash"},
     {"SSBU_EOS=1 and a server of the player's own: that server", "smash.example:39421\n", "SSBU_EOS=1", "--online", "smash.example:39421", "smash"},
     {"hosting a private room, eos in the file: no lobby", "eos\n", "SSBU_NET_HOST=1", "--online", NULL, "smash", .direct = 1},
+    /* ---- the launcher's Host / Join: a room in an official lobby, for this start only, whatever the settings say */
+    {"Host in a lobby: the code's region and the code", "off\n", "SSBU_PRIVATE_PLAY=host:N7KM0-TQ31W", "--online", NA_LOBBY, "N7KM0-TQ31W", NULL, "eu\n", NULL, ""},
+    {"Join with such a code", "smash.example:39421 friends\n", "SSBU_PRIVATE_PLAY=n7km0-tq31w", "--online", NA_LOBBY, "N7KM0-TQ31W", NULL, "eu\n", NULL, ""},
+    {"Join in Europe, no settings and no --online", NULL, "SSBU_PRIVATE_PLAY=E2ABC-DEFGN", "", NET_OFFICIAL_LOBBY, "E2ABC-DEFGN", "eu=90,na-east=20"},
+    {"Host on this PC stays as it was: no lobby", "auto\n", "SSBU_PRIVATE_PLAY=host", "--online", NULL, "smash", .direct = 1},
     {"an older game's Join over EOS: the official lobby, its lobby code", "auto\n", NULL, "--online", NET_OFFICIAL_LOBBY, "abc", NULL, NULL, NULL, NULL, "r eos abc 10.13.0.7"},
 };
 
@@ -132,7 +137,7 @@ static int child(int argc, char **argv) {
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--child")) return child(argc, argv);
-    static const char *const VARS[] = {"SSBU_NET_RELAY", "SSBU_NET_HOST", "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_NET_ROOMS_RELAY", "SSBU_OFFICIAL_LOBBY", "SSBU_EOS", "SSBU_EOS_FIRST"};   /* (SSBU_EOS*: gone in 0.5.0, cleared all the same) */
+    static const char *const VARS[] = {"SSBU_NET_RELAY", "SSBU_NET_HOST", "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_NET_ROOMS_RELAY", "SSBU_PRIVATE_PLAY", "SSBU_OFFICIAL_LOBBY", "SSBU_EOS", "SSBU_EOS_FIRST"};   /* (SSBU_EOS*: gone in 0.5.0, cleared all the same) */
     for (int v = 0; v < (int)(sizeof VARS / sizeof *VARS); v++) SetEnvironmentVariableA(VARS[v], NULL);
     char exe[MAX_PATH], base[MAX_PATH];
     GetModuleFileNameA(NULL, exe, sizeof exe);

@@ -21,10 +21,11 @@ namespace OpenSmash.Core
 
         const string Digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-        /// <summary>the environment of one game start: this start only, the saved settings stay as they are</summary>
+        /// <summary>the environment of one game start: this start only, the saved settings stay as they are. A host's code: the room
+        /// is in an official lobby (NewLobbyRoom); none: this PC is the server</summary>
         public static Dictionary<string, string> Environment(bool host, string code) => new()
         {
-            [Variable] = host ? "host" : (code ?? "").Replace(" ", ""),
+            [Variable] = !host ? (code ?? "").Replace(" ", "") : IsLobbyRoom(code) ? "host:" + code : "host",
         };
 
         public const string Variable = "SSBU_PRIVATE_PLAY";
@@ -48,7 +49,7 @@ namespace OpenSmash.Core
                 {
                     if (between == @"\s" && plain.Trim().Length != m.Length) continue;   // (two words of a sentence are no code)
                     string code = (m.Groups[1].Value + "-" + m.Groups[2].Value).ToUpperInvariant().Replace('O', '0').Replace('I', '1').Replace('L', '1');
-                    if (ReadRoomCode(code, out _, out _)) return code;
+                    if (ReadRoomCode(code, out _, out _) || IsLobbyRoom(code)) return code;
                 }
             return null;
         }
@@ -123,37 +124,67 @@ namespace OpenSmash.Core
             return HostAnswer.Silent;
         }
 
-        /// <summary>whether the router opens the hosting port by UPnP and its own address is on the internet. Windows
-        /// only (elsewhere: true, nothing to warn of). Slow (seconds): off the window's thread.</summary>
-        public static bool RouterOpensPorts()
+        /// <summary>Opens: friends on the internet reach a hosted room. BehindAnother: the router opened the port, but its own address
+        /// is not on the internet (the provider's box, or its shared addresses, in front of it). Refuses: no port opened</summary>
+        public enum RouterAnswer { Opens, BehindAnother, Refuses }
+
+        // A room in an official lobby, for a host whose router lets nobody in: a code typed where a room code goes, which holds the
+        // lobby's region and no address (runtime/room_code.h lobby_room_read).
+        static readonly Dictionary<char, string> LobbyLetters = new() { ['E'] = "eu", ['N'] = "na-east", ['S'] = "sa" };
+
+        /// <summary>a new code of a room in that region's official lobby, XXXXX-XXXXX</summary>
+        public static string NewLobbyRoom(ServerRegion region)
         {
-            if (!OperatingSystem.IsWindows()) return true;
+            char first = LobbyLetters.FirstOrDefault(l => l.Value == region?.Id).Key;
+            string code = (first == 0 ? 'E' : first) + "" + Digits[RandomNumberGenerator.GetInt32(2, 10)] + string.Concat(Enumerable.Range(0, 7).Select(_ => Digits[RandomNumberGenerator.GetInt32(32)]));
+            code += LobbyCheck(code);
+            return code[..5] + "-" + code[5..];
+        }
+        static char LobbyCheck(string nine) => Digits[nine.Select((c, i) => (2 * i + 1) * Digits.IndexOf(c)).Sum() & 31];
+        /// <summary>whether a room code's first letter can be this one: an address's is 0 to 7, a lobby's its region's</summary>
+        public static bool FirstLetter(char c) => c is >= '0' and <= '7' || LobbyLetters.ContainsKey(c);
+        /// <summary>whether it is the code of a room in an official lobby</summary>
+        public static bool IsLobbyRoom(string text)
+        {
+            string code = string.Concat((text ?? "").Where(c => c != '-' && c != ' ')).ToUpperInvariant().Replace('O', '0').Replace('I', '1').Replace('L', '1');
+            return code.Length == 10 && code.All(c => Digits.Contains(c)) && LobbyLetters.ContainsKey(code[0]) && code[1] is >= '2' and <= '9' && code[9] == LobbyCheck(code[..9]);
+        }
+
+        /// <summary>whether the router opens the hosting port by UPnP and its own address is on the internet. Windows
+        /// only (elsewhere: Opens, nothing to warn of). Slow (seconds): off the window's thread.</summary>
+        public static RouterAnswer AskRouter()
+        {
+            if (!OperatingSystem.IsWindows()) return RouterAnswer.Opens;
             try
             {
                 var type = Type.GetTypeFromProgID("HNetCfg.NATUPnP");
-                if (type == null) return false;
+                if (type == null) return RouterAnswer.Refuses;
                 object nat = Activator.CreateInstance(type);
                 object maps = Get(nat, "StaticPortMappingCollection");
-                if (maps == null) return false;   // (no UPnP router)
+                if (maps == null) return RouterAnswer.Refuses;   // (no UPnP router)
                 object map = null;
                 bool ours = false;
                 try { map = Get(maps, "Item", Port, "UDP"); } catch { }   // (none yet)
                 if (map == null)
                 {
                     string local = LocalAddress();
-                    if (local == null) return false;
+                    if (local == null) return RouterAnswer.Refuses;
                     map = maps.GetType().InvokeMember("Add", BindingFlags.InvokeMethod, null, maps,
                         new object[] { Port, "UDP", Port, local, true, "SSBU netplay relay" });
                     ours = true;
                 }
-                if (map == null) return false;
+                if (map == null) return RouterAnswer.Refuses;
                 string outside = Get(map, "ExternalIPAddress") as string;
                 if (ours)
                     maps.GetType().InvokeMember("Remove", BindingFlags.InvokeMethod, null, maps, new object[] { Port, "UDP" });
-                return Reachable(outside);
+                return RouterSays(outside);
             }
-            catch { return false; }
+            catch { return RouterAnswer.Refuses; }
         }
+
+        /// <summary>the answer of a router that opened the port, by the address it says it has outside</summary>
+        public static RouterAnswer RouterSays(string outside) => Reachable(outside) ? RouterAnswer.Opens
+            : IPAddress.TryParse(outside ?? "", out var ip) && ip.AddressFamily == AddressFamily.InterNetwork && !ip.Equals(IPAddress.Any) ? RouterAnswer.BehindAnother : RouterAnswer.Refuses;
 
         static object Get(object target, string name, params object[] args) =>
             target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, args);

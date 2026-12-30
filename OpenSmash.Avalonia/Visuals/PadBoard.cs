@@ -31,7 +31,8 @@ public sealed partial class ClassicSurface
         OpenBoard("Room code", _roomTyped, CodeLetters, false, v => { if (v == _roomTyped) return; if (_roomTyped != "") RoomErase(true); RoomType(v); });
         _board!.Code = true;
     }
-    static bool CodeKey(TextBoard b, char small) => b.Text.Length != 0 || small <= '7';   // (the first one is 0 to 7)
+    static bool CodeKey(TextBoard b, char small) => b.Text.Length != 0 || FirstKey(small);
+    static bool FirstKey(char small) => OpenSmash.Core.PrivatePlay.FirstLetter(char.ToUpperInvariant(small));   // (few letters can be the first)
 
     void BoardType(string text)
     {
@@ -39,7 +40,7 @@ public sealed partial class ClassicSurface
         {
             foreach (char c in CodeOnly(text).ToLowerInvariant())
             {
-                if (!BoardCode.Any(r => r.Contains(c)) || !CodeKey(b, c) || b.Text.Length == CodeLetters && c > '7') { Refuse(Key.Right); continue; }
+                if (!BoardCode.Any(r => r.Contains(c)) || !CodeKey(b, c) || b.Text.Length == CodeLetters && !FirstKey(c)) { Refuse(Key.Right); continue; }
                 Sound(MenuSound.Type); b.Text = (b.Text.Length == CodeLetters ? "" : b.Text) + char.ToUpperInvariant(c);   // (over a whole code a new one begins)
                 if (b.Text.Length == CodeLetters) _hover = "key:done";
             }

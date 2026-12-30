@@ -1841,6 +1841,13 @@ static class Program
         // ---- Host / Join: a code copied out of a chat (made-up letters, no one's address)
         Check(PrivatePlay.CleanCode(" abcde-\r\n\x00A0fgh\x200Bjk") == "ABCDE-FGHJK", "room code: spaces, line breaks and invisible characters dropped");
         Check(PrivatePlay.CleanCode(null) == "", "room code: nothing pasted");
+        Check(PrivatePlay.RouterSays("203.0.113.7") == PrivatePlay.RouterAnswer.Opens && PrivatePlay.RouterSays("192.168.100.5") == PrivatePlay.RouterAnswer.BehindAnother && PrivatePlay.RouterSays("100.64.3.2") == PrivatePlay.RouterAnswer.BehindAnother, "router: one behind another is told from one on the internet");
+        Check(PrivatePlay.RouterSays("0.0.0.0") == PrivatePlay.RouterAnswer.Refuses && PrivatePlay.RouterSays(null) == PrivatePlay.RouterAnswer.Refuses, "router: no address outside, no port");
+        // (a room in an official lobby: the same codes as tools/dev/roomcodetest.c reads)
+        Check(PrivatePlay.IsLobbyRoom("E2ABC-DEFGN") && PrivatePlay.IsLobbyRoom("n7km0-tq31w") && PrivatePlay.IsLobbyRoom("S9ZZ0 Y4HW1"), "lobby room: a code of each region is one, however it is typed");
+        Check(ServerRegion.All.All(r => Enumerable.Range(0, 200).All(_ => PrivatePlay.NewLobbyRoom(r) is { Length: 11 } made && PrivatePlay.IsLobbyRoom(made) && !PrivatePlay.ReadRoomCode(made, out var _, out var _) && PrivatePlay.FindCode("join me: " + made.ToLowerInvariant() + "!") == made)), "lobby room: a new code is found in a message and is no address");
+        Check(!PrivatePlay.IsLobbyRoom("3Z000-03F43") && !PrivatePlay.IsLobbyRoom("E2ABC-DEFGZ") && !PrivatePlay.IsLobbyRoom("STRAWBERRY") && !PrivatePlay.IsLobbyRoom("") && !PrivatePlay.IsLobbyRoom(null), "lobby room: an address's code, a letter wrong, a word and nothing are none");
+        Check(PrivatePlay.Environment(true, "")["SSBU_PRIVATE_PLAY"] == "host" && PrivatePlay.Environment(true, "E2ABC-DEFGN")["SSBU_PRIVATE_PLAY"] == "host:E2ABC-DEFGN" && PrivatePlay.Environment(false, "E2ABC-DEFGN")["SSBU_PRIVATE_PLAY"] == "E2ABC-DEFGN", "lobby room: what the game is told");
         Check(PrivatePlay.FindCode("join me: 3z000-03f43, hurry") == "3Z000-03F43" && PrivatePlay.FindCode("3Z000\u201303F43") == "3Z000-03F43", "room code: found in a chat message, a long dash too");
         Check(PrivatePlay.FindCode(" 3z00003f43\n") == "3Z000-03F43" && PrivatePlay.FindCode("3Z000 03F\u200B43") == "3Z000-03F43", "room code: without its dash, or with a space for it");
         Check(PrivatePlay.FindCode("offer 12345 it") == null && PrivatePlay.FindCode("ZZZZZ-ZZZZZ") == null && PrivatePlay.FindCode(null) == null, "room code: two words, a code of no address and nothing are none");
