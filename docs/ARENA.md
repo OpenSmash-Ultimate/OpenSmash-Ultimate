@@ -530,7 +530,7 @@ nothing is written.
 
 | state | how to know | show |
 |---|---|---|
-| Not installed | no `install_path.txt` install, or `--os-status` exit 40 | "Ranked runs on SSBU Arena. Install it from your OpenSmash files: about 5 GB, 10-40 min of building in the background." Button **Install** (after a free-space hint: 9 GB on the drive of the OpenSmash folder) |
+| Not installed | no `install_path.txt` install, or `--os-status` exit 40 | "Ranked runs on SSBU Arena. Install it from your OpenSmash files: about 4 GB, 10-25 min of building in the background." Button **Install** (after a free-space hint: 9 GB on the drive of the OpenSmash folder) |
 | Installing | a running `--setup-from-opensmash` | phase title, a bar from `percent`, "about N min left" from `eta_s` (hide when `null`), the player may keep playing OpenSmash. Button **Cancel** = end the process (it resumes next time) |
 | Error | last line `ev:error` | `msg` and the offer of 5.2 / its `action`; **Retry** runs the same command again |
 | Update available | installed `version` < latest release `version` | **Update** = `--setup-from-opensmash` again; when `required` is true, only `--play --offline` stays. It begins by itself when the launcher opens, once each time, after OpenSmash's own update; when it fails, the installed game plays offline |

@@ -42,7 +42,7 @@ public sealed partial class ClassicSurface
                     4 => [.. Row(t, mid, .58f, .42f), .. Row(mid + gap, low, .44f, .56f)],
                     _ => [.. Row(t, mid, .58f, .42f), .. Row(mid + gap, low, [.. Enumerable.Repeat(1f / (n - 2), n - 2)])],
                 };
-            }, (HandleL, HandleLow), (sheet, 616), (HandleR, HandleLow), (1280, 616), -1, new(0, 0, 450, 616), .3f, strip, Shade: .2f, Big: .47f, Above: 2.7f);
+            }, (HandleL, HandleLow), (sheet, 616), (HandleR, HandleLow), (1280, 616), -1, new(0, 0, 450, 616), .3f, strip, Shade: .2f, Big: .47f, Above: 2.7f, Paper: new(1040, 380, 240, 236));   // (Paper: outside the sheet's lower right corner)
         }
     }
 }

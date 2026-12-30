@@ -88,7 +88,7 @@ public sealed partial class ClassicSurface
     }
 
     // The player's picture in a disc; without one, the name's first letter on the accent, or a figure when signed out.
-    void PaintAvatar(Graphics g, float x, float y, float a)
+    void PaintAvatar(Graphics g, float x, float y, float a, Color? disc = null)
     {
         var c = Community;
         using var clip = new GraphicsPath();
@@ -99,8 +99,8 @@ public sealed partial class ClassicSurface
             return;
         }
         string name = c.SignedIn ? c.ShownName ?? "" : "";
-        using (var b = new SolidBrush(A(name != "" ? ArtworkTheme.Accent : ArtworkTheme.Fade(ArtworkTheme.Text, 0.16f)))) g.FillPath(b, clip);
-        if (name != "") { ArtworkTheme.Label(g, FirstLetter(name), FB(a * .5f, true), A(OnAccent), x, y, a, 0, StringAlignment.Center, a); return; }
+        using (var b = new SolidBrush(A(name != "" ? disc ?? ArtworkTheme.Accent : ArtworkTheme.Fade(ArtworkTheme.Text, 0.16f)))) g.FillPath(b, clip);
+        if (name != "") { ArtworkTheme.Label(g, FirstLetter(name), FB(a * .5f, true), A(disc == null ? OnAccent : ArtworkTheme.Text), x, y, a, 0, StringAlignment.Center, a); return; }
         using var ink = new SolidBrush(A(ArtworkTheme.Text));
         g.FillEllipse(ink, x + a * .36f, y + a * .2f, a * .28f, a * .28f);
         using var body = new GraphicsPath();

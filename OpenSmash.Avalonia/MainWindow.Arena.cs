@@ -239,7 +239,7 @@ public sealed partial class MainWindow
 
     async Task ArenaChooseFolder()
     {
-        if (await PickFolder(UiLocale.Text("Where SSBU Arena is installed (about 5 GB)"), "SSBU Arena") is { } folder) await ArenaInstall(folder);
+        if (await PickFolder(UiLocale.Text("Where SSBU Arena is installed (about 4 GB)"), "SSBU Arena") is { } folder) await ArenaInstall(folder);
     }
 
     async Task ArenaInstall(string? folder = null)

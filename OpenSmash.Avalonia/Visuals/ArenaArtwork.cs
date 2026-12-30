@@ -89,7 +89,7 @@ public sealed partial class ClassicSurface
             case ArenaStateKind.NotInstalled:
                 return DiskTooSmall(s)
                     ? UiLocale.Format("Needs {0} GB free on {1} ({2} GB free)", ArenaState.NeedGbNew, s.HintDrive!.TrimEnd('\\'), Math.Floor(s.HintFreeGb!.Value))
-                    : UiLocale.Text("About 5 GB and 10 to 40 minutes. You can keep playing meanwhile.");
+                    : UiLocale.Text("About 4 GB and 10 to 25 minutes. You can keep playing meanwhile.");
             case ArenaStateKind.Incomplete:
                 return UiLocale.Text(s.Cancelled ? "The install was cancelled. It goes on where it stopped." : "The install of SSBU Arena did not finish. It goes on where it stopped.");
             case ArenaStateKind.UpdateAvailable:

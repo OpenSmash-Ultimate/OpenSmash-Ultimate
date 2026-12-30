@@ -764,11 +764,12 @@ public sealed partial class ClassicSurface
     // Pattern a mark that lies faintly in the corners of the large tiles, Dark how much black is in the other tiles.
     // Big is how much of its room the picture's mark takes; a PicturePart of -1 is all of the mark. A tile up to Above times as wide as high has its mark above its name, a wider one beside it.
     // Narrow is its tiles in a narrow window (its width, from, to) where they are not simply one under the other.
+    // Paper is another part of the page where the mark's white is printed as the picture's paper is.
     // Behind is the mark behind the menu where it is not just the panel's own; Sloped tiles have four corners and may curve between them.
     // Each menu's own is in its file: PlayVanilla.cs, PlayModded.cs, PlayHdr.cs, PlayRanked.cs.
     sealed record MenuLook(Func<int, List<(float X, float Y)[]>> Tiles, (float X, float Y) Mark1, (float X, float Y) Page1, (float X, float Y) Mark2, (float X, float Y) Page2,
         int PicturePart, RectangleF Picture, float Middle, RectangleF Strip, float Shade = .5f, Color? Lit = null, string? Pattern = null, float Dark = .84f,
-        float Big = .86f, float Above = 1.75f, Func<float, float, float, List<(float X, float Y)[]>>? Narrow = null, string? Behind = null, bool Sloped = false);
+        float Big = .86f, float Above = 1.75f, Func<float, float, float, List<(float X, float Y)[]>>? Narrow = null, string? Behind = null, bool Sloped = false, RectangleF? Paper = null);
     MenuLook LookOf(string id) => MenuKind(id) switch { "room" => RoomLook, "join" => CodeLook, "vanilla" => VanillaLook, "mods" => ModdedLook(ClientSize.Width / Math.Max(1, _s) / 1280), "hdr" => HdrLook, ModsHome => ModsHomeLook, _ => RankedLook };
 
     Turn MenuMark(string id, float W, float top, float bottom)
@@ -1033,6 +1034,13 @@ public sealed partial class ClassicSurface
         var mark = MenuMark(id, W, top, bottom);
         var clip = g.Save(); g.SetClip(new RectangleF(0, top, W, h));
         DrawMark(g, LookOf(id).Behind ?? id, mark.At, Color.White);
+        if (LookOf(id) is { Paper: { } paper } look)
+        {   // (the picture's own paper, as large as there, its lower right end in this corner)
+            float f = W / 1280f, v = h / 616, pw = look.Picture.Width * f + 1 + 30 * s, ph = look.Picture.Height * v; var room = new RectangleF(paper.X * f, top + paper.Y * v, paper.Width * f, paper.Height * v);
+            using var path = new GraphicsPath(); path.Holes(); foreach (var line in Mark(look.Behind ?? id)[0]) path.AddPolygon(line.Select(p => mark.At(p.X, p.Y)).ToArray());
+            g.SetClip(room); g.SetClip(path, CombineMode.Intersect);
+            var image = SceneImage(c, pw, ph, look.Middle, look.Big, false); g.DrawImage(image, new RectangleF(MathF.Round(room.Right - image.Width), MathF.Round(room.Bottom - image.Height), image.Width, image.Height), _alpha);
+        }
         g.Restore(clip);
     }
     void PaintMenuPicture(Graphics g, string id, Color c, int W, float top, float bottom, float shown, float drift = 0, Func<Bitmap>? around = null)

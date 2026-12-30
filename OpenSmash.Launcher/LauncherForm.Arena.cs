@@ -243,7 +243,7 @@ namespace OpenSmash.Launcher
 
         void ArenaChooseFolder()
         {
-            using var d = new FolderBrowserDialog { Description = UiLocale.Text("Where SSBU Arena is installed (about 5 GB)"), UseDescriptionForTitle = true, ShowNewFolderButton = true };
+            using var d = new FolderBrowserDialog { Description = UiLocale.Text("Where SSBU Arena is installed (about 4 GB)"), UseDescriptionForTitle = true, ShowNewFolderButton = true };
             if (d.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(d.SelectedPath) || _arena == null) return;
             string dir = d.SelectedPath;
             _ = ArenaThenShaders(() => _arena.InstallAsync(dir));
@@ -343,7 +343,7 @@ namespace OpenSmash.Launcher
                 case ArenaStateKind.NotSupported:
                     return ("RANKED 1V1", "SSBU Arena runs on Windows only.", "");
                 case ArenaStateKind.NotInstalled:
-                    return ("RANKED 1V1", "Official 1v1 ranked. It runs on SSBU Arena, built from your OpenSmash files: about 5 GB, 10-40 minutes in the background.",
+                    return ("RANKED 1V1", "Official 1v1 ranked. It runs on SSBU Arena, built from your OpenSmash files: about 4 GB, 10-25 minutes in the background.",
                         "Same account as OpenSmash. You can keep playing while it installs.");
                 case ArenaStateKind.Incomplete:
                     return ("INSTALL NOT FINISHED", s.Cancelled ? "The install was cancelled. It goes on where it stopped." : "The install of SSBU Arena did not finish. It goes on where it stopped.", "");
