@@ -369,6 +369,7 @@ static void search_step_install(void) {   /* (at the first wish: a game never as
 void online_search_frame(void) {
     static u32 n;
     if (n++ % 15) return;
+    if (n > 600) { void rbw_off_tick(void); rbw_off_tick(); }   /* (hle_rb_watch.c) */
     search_step_install();
     u64 t = GetTickCount64();
     int in = penalty_session_state() == 2, match = step_seen_ms && t - step_seen_ms < 2000;

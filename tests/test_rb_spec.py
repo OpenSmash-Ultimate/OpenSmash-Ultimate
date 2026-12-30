@@ -2,6 +2,7 @@
 rollback queues (hle_rb_net.c) over a lossy link, watchers follow it from player 1's stream over a worse one. A watcher plays every
 frame with the players' final pads, and the players' run is the same with no watcher and with several."""
 import concurrent.futures
+import re
 import shutil
 import subprocess
 import tempfile
@@ -51,6 +52,17 @@ class Source(unittest.TestCase):
     def test_a_game_that_does_not_know_it_keeps_the_old_way(self):
         core = (ROOT / 'runtime' / 'hle_rb_core.c').read_text(encoding='utf-8')
         self.assertIn('if (online_up.p[i].heard <= RBM_ARENA_MS && !rbw_can_said(seen[i], 30000)) others = 0;', core)
+
+    def test_no_two_messages_share_a_number(self):
+        """(12 was the mods' message and the watchers' pads at once: whoever looks first at what comes takes the other's)"""
+        numbers = {}
+        for name in ('hle_rb_net.h', 'hle_rb_link.h', 'hle_rb_spec.h', 'hle_rb_watch.c'):
+            text = (ROOT / 'runtime' / name).read_text(encoding='utf-8')
+            for word, value in re.findall(r'\b(RBN_MSG_[A-Z]+|RBS_MSG_[A-Z]+) = (\d+)|\Z', text) + re.findall(r'#define (RBL_[A-Z]+_MSG|RBW_MSG) +(\d+)', text):
+                if word:
+                    numbers.setdefault(int(value), []).append(word)
+        self.assertGreater(len(numbers), 13)
+        self.assertEqual({k: v for k, v in numbers.items() if len(v) > 1}, {})
 
 
 if __name__ == '__main__':

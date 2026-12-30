@@ -15,7 +15,7 @@
 #define RBS_CHECKS 64
 /* type | players | flags (1: the end is known) | runs | match u32 | first u32 | count u16 | 0 u16 | end u32 | check_frame u32 | check u32 |
  * runs x (frames u8 | a pad per player, 20 bytes each) */
-enum { RBS_MSG_PADS = 12, RBS_MSG_ACK = 13 };
+enum { RBS_MSG_PADS = 15, RBS_MSG_ACK = 13 };   /* (12 is the mods' message, hle_rb_link.h RBL_MODS_MSG; 14 hle_rb_watch.c's) */
 #define RBS_HEAD 28
 #define RBS_ACK_BYTES 16           /* type | 0 x3 | match u32 | have u32 | played u32 */
 

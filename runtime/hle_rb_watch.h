@@ -11,6 +11,8 @@ int rbw_sink(unsigned src, const void *data, unsigned len);      /* (the network
 void rbw_can_send(unsigned ip);
 int rbw_can_said(unsigned ip, double within_ms);
 void rbw_name_send(unsigned ip);
+void rbw_off_here(void);                                         /* (rollback's start) it is off in this game */
+void rbw_off_tick(void);                                         /* (the game's thread) then rbw_say_off, once */
 void rbw_say_off(void);                                          /* rollback is off here: the others are told, for their arena's note */
 int rbw_off_said(unsigned ip, double within_ms);
 int rbw_name_of(unsigned ip, char out[33]);                      /* 1: it has said its player's name */

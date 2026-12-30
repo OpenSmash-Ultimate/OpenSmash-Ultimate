@@ -203,7 +203,7 @@ __attribute__((constructor)) static void rb_init(void) {
         if (!(l && *l == '0')) perf_fight_left("kernel", 0, 0);   /* (a word of its own in a pre-release's data, not "off") */
     }
 #endif
-    if (!rb_on) { void rbw_say_off(void); int net_configured(void); if (net_configured()) rbw_say_off(); }
+    if (!rb_on) { void rbw_off_here(void); rbw_off_here(); }
     if (!rb_on) return;   /* (off: no hook, no line; the wraps only call the game's functions) */
     rb_log = log && *log && *log != '0';
     if (q && *q) quiet_limit_ms = atof(q);
@@ -7397,6 +7397,7 @@ static int online_watch(const u32 *seen, int peers, u32 key) {
             rbw_watch_begin(watch_host, watch_match_id(1), net_n);
             net_wait_say(NULL);
             fprintf(stderr, "[rbw] watching: the match's set-up from player 1's game after %.1f s\n", (now_ms() - t0) / 1000);
+            online_mods_differ(watch_host, 1);   /* (its fight may look different here: said, and watched) */
             return 1;
         }
         if (host < 0 && !waits && now_ms() - t0 > ONLINE_WAIT_MS) break;

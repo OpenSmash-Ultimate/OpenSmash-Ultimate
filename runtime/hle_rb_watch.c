@@ -165,6 +165,7 @@ void rbw_name_send(unsigned ip) { if (rbw_on()) name_send(ip, RBW_NAME); }   /* 
 void rb_off_note(void);   /* (hle_rb_core.c) */
 static DWORD WINAPI off_thread(LPVOID a) {
     (void)a;
+    if (!net_configured()) return 0;
     for (;;) {
         u32 ips[8];
         rb_off_note();
@@ -174,6 +175,11 @@ static DWORD WINAPI off_thread(LPVOID a) {
         for (int i = 0, n = net_recent_peers(ips, 8, 3000); i < n; i++) name_send(ips[i], RBW_OFF);
     }
 }
+/* (each frame's end, hle_online_delay.c online_search_frame: the network is started by the game's own calls, not by a constructor,
+ * which runs before the settings are read) */
+static volatile LONG off_here;
+void rbw_off_here(void) { off_here = 1; }
+void rbw_off_tick(void) { if (off_here && InterlockedExchange(&off_here, 0)) rbw_say_off(); }
 void rbw_say_off(void) { HANDLE t = CreateThread(NULL, 0, off_thread, NULL, 0, NULL); if (t) CloseHandle(t); }
 int rbw_off_said(unsigned ip, double within_ms) {
     int r = 0;
@@ -223,7 +229,7 @@ void rbw_host_fight(unsigned match, int players) {
         ok = rbs_host_begin(&t->h, match, players);
         t->n = 0; t->ended = 0;
         for (int i = 0; ok && i < set.n; i++) join_stream(t, set.ip[i]);
-    }
+    } else if (!st[cur].h.end) { st[cur].n = 0; st[cur].h.match = 0; }   /* (Quickplay after an arena's match left in the middle: nothing is kept) */
     int n = set.n;
     ReleaseSRWLockExclusive(&lock);
     if (ok) { pump_start(); fprintf(stderr, "[rbw] this fight is kept for watchers (match %08x, %d so far)\n", match, n); }
