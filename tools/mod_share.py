@@ -287,17 +287,79 @@ def entries(data, packed, total):
         raise ValueError("incomplete moveset package")
 
 
-def package(folder, data, out):
+PACK_CACHE_LIMIT = 512 << 20
+PACK_CACHE_MIN = 16384
+
+
+def trim_packages(cache, limit=PACK_CACHE_LIMIT):
+    """Bound the shared compression cache, oldest used first. Races are cache misses."""
+    try:
+        if linked(cache):
+            return
+        files = []
+        for path in cache.glob("*.deflate"):
+            if re.fullmatch("[a-f0-9]{64}", path.stem):
+                info = path.stat()
+                files.append((info.st_mtime_ns, info.st_size, path))
+        total = sum(size for _, size, _ in files)
+        for _, size, path in sorted(files):
+            if total <= limit:
+                break
+            path.unlink(missing_ok=True)
+            total -= size
+    except OSError:
+        pass
+
+
+def compressed(raw, digest, cache):
+    # Read and hash the source even on a hit. Never send data merely because
+    # size and mtime happened to match. Check cached streams with bounded output.
+    if cache is None or not PACK_CACHE_MIN <= len(raw) <= PACK_CACHE_LIMIT:
+        return zlib.compress(raw, 6)
+    path = cache / (digest.hex() + ".deflate")
+    try:
+        if path.stat().st_size < len(raw) and not linked(path):
+            body = path.read_bytes()
+            decoder = zlib.decompressobj()
+            if decoder.decompress(body, len(raw)+1) == raw and decoder.eof and not decoder.unused_data:
+                os.utime(path, None)
+                return body
+    except (OSError, zlib.error):
+        pass
+    body = zlib.compress(raw, 6)
+    if len(body) < len(raw):
+        try:
+            with tempfile.NamedTemporaryFile(dir=cache, delete=False) as f:
+                temp = Path(f.name)
+                f.write(body)
+            os.replace(temp, path)
+        except OSError:
+            if "temp" in locals():
+                try:
+                    temp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+    return body
+
+
+def package(folder, data, out, cache=None):
     """What goes over the network: the manifest, how many bytes each file takes, then the files, each compressed when that
     makes it smaller (a moveset to about a third) and starting on a block, so files the other player has can be left out."""
     files = listed(data)
+    if cache is not None:
+        try:
+            cache.mkdir(parents=True, exist_ok=True)
+            if linked(cache):
+                cache = None
+        except OSError:
+            cache = None
 
     def pack(entry):
         rel, size, digest = entry
         raw = (folder / rel).read_bytes()
         if len(raw) != size or hashlib.sha256(raw).digest() != digest:
             raise ValueError(f"{rel} changed")
-        small = zlib.compress(raw, 6)
+        small = compressed(raw, digest, cache)
         return small if len(small) < size else raw
 
     packed = []
@@ -481,7 +543,11 @@ def main(root, action, session, *args):
             if [hashlib.sha256(data).hexdigest()] != expected:
                 raise ValueError("your copy changed since it was picked")
             try:
-                package(root / "mods" / name, data, scratch / "package")
+                cache = root / "mods/.share-compressed"
+                try:
+                    package(root / "mods" / name, data, scratch / "package", cache)
+                finally:
+                    trim_packages(cache)
             except ValueError:   # (an edit that kept a file's size and date: read it all next time)
                 load_hashes(root, name)[1].unlink(missing_ok=True)
                 raise

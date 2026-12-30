@@ -155,6 +155,25 @@ class Install(unittest.TestCase):
         share.unpack(part, len(data), hashlib.sha256(data).hexdigest(), stage)
         self.assertEqual(share.manifest(stage), data)
 
+    def test_repeat_transfer_reuses_verified_compressed_data(self):
+        data = share.manifest(self.new)
+        out, cache = self.scratch / "repeat", self.scratch / "cache"
+        share.package(self.new, data, out, cache)
+        expected = out.read_bytes()
+        with patch.object(share.zlib, "compress", wraps=share.zlib.compress) as pack:
+            share.package(self.new, data, out, cache)
+            self.assertTrue(all(len(call.args[0]) < share.PACK_CACHE_MIN for call in pack.call_args_list))
+        self.assertEqual(out.read_bytes(), expected)
+        path, = cache.glob("*.deflate")
+        path.write_bytes(b"damaged")
+        share.package(self.new, data, out, cache)
+        self.assertEqual(out.read_bytes(), expected)
+        write(self.new / "fighter/test/model/body/c80/skin.bin", b"edited" * 3500)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            share.package(self.new, data, out, cache)
+        share.trim_packages(cache, 0)
+        self.assertFalse(path.exists())
+
     def test_paths_and_duplicate_files(self):
         for bad in ["../plugin.nro", "a/.git/b", "x.dll", "a//b", "a:b", "x/COM1.txt", "x\\plugin.nro", "a/../b"]:
             self.assertFalse(share.valid(bad), bad)
