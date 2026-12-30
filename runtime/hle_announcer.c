@@ -49,7 +49,9 @@ static u64 csk(void) {
     static const struct { u32 at, word; } KNOWN[] = {{0xeaaa8, 0xf9450ee8}, {0xeaae0, 0xf9454908}, {0xeab48, 0xb901ad28}, {0xeabf8, 0x9128a35a},
         {0xeb5c8, 0x912d4108}, {0xeb74c, 0xb94a6b56}, {0xedd6c, 0xf9453388}, {0xee438, 0xf9459908}, {0xef1f4, 0xf9459508}};
     u64 at = rt_symbol("parse_nus3");
-    if (!at || (at & 0xFFF) != (PARSE_NUS3 & 0xFFF)) return 0;
+    char where[128], known[24];
+    snprintf(known, sizeof known, "+0x%x", PARSE_NUS3);
+    if (!at || !strstr(rt_describe(at, where, sizeof where), known)) return 0;
     at -= PARSE_NUS3;
     for (size_t i = 0; i < sizeof KNOWN / sizeof *KNOWN; i++) if (r32(at + KNOWN[i].at) != KNOWN[i].word) return 0;
     return at;
@@ -77,15 +79,16 @@ static u64 call(Cpu *c, u64 fn, u64 a, u64 b, u64 x2, u64 x3, u64 x4) {
     return r;
 }
 
-/* The names from the `from`-th on put in the list of labels the hook made. (None made yet: it makes it with all of them.) */
-static int add_labels(Cpu *c, u64 csk_at, u64 holder, u64 from) {
+/* All the names put in the list of labels the hook made: the ones it has too, for a name whose file came only now moves the
+ * ones after it. (None made yet: it makes it with all of them.) */
+static int add_labels(Cpu *c, u64 csk_at, u64 holder) {
     u64 all = count_of(csk_at + SAID), old = r64(csk_at + LABELS + 8);
     if (!count_of(csk_at + LABELS)) return 1;
-    u32 n = r32(old + 8), more = (u32)(all - from);
+    u32 n = r32(old + 8), more = (u32)all;
     u64 to = call(c, GUEST_ALLOC, 0x10, 12 + 16ull * (n + more), 0, 0, 0);
     if (!to) return 0;
     memcpy(G2W(to, 12 + 16ull * (n + more)), G2H(old), 12 + 16ull * n);
-    for (u64 i = from; i < all; i++) {
+    for (u64 i = 0; i < all; i++) {
         u64 name = r64(csk_at + SAID + 8) + 24 * i, hash = hash40(P(const char, r64(name + 8)), r64(name + 16));
         u32 at = 0;
         while (at < n && r64(to + 12 + 16ull * at) < hash) at++;
@@ -144,7 +147,7 @@ void announcer_again(Cpu *c, u64 before) {
     w64(at + LOADING, loading);
     u64 now = count_of(at + SAID);
     if (!r64(bank) || r32(bank + 8) == ~0u) { SAY("the names could not be loaded again: he says none until the next start"); return; }
-    if (now > said && !add_labels(c, at, r64(sound + 0x3b8), said)) { SAY("no room for the new names"); return; }
+    if (now && !add_labels(c, at, r64(sound + 0x3b8))) { SAY("no room for the new names"); return; }
     SAY("%llu -> %llu names of new fighters, bank %u, %llu ms", (unsigned long long)said, (unsigned long long)now, n, GetTickCount64() - t0);
 }
 #endif
