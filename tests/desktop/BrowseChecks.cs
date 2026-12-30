@@ -101,6 +101,15 @@ static class BrowseChecks
             static Exception? Thrown(Action what) { try { what(); return null; } catch (Exception e) { return e; } }
             Check(!ClassicSurface.IsWebViewStart(Thrown(() => throw new System.Runtime.InteropServices.COMException("x", unchecked((int)0x80004004)))!), "browse: an error from somewhere else is still an error");
 
+            // Windows does not let the web view have the keyboard as the window comes back: the launcher stays open (it closed)
+            foreach (var (no, what) in new[] { (0x80070718, "not enough quota"), (0x80040154, "class not registered") })
+            {
+                bool asked = false; var web = new BrowseView { PassingFocus = () => { asked = true; throw new System.Runtime.InteropServices.COMException(what, unchecked((int)no)); } };
+                var error = Thrown(() => web.RaiseEvent(new Avalonia.Input.FocusChangedEventArgs(Avalonia.Input.InputElement.GotFocusEvent)));
+                Check(asked && error == null && web.IsFocused, $"browse: the web view without the keyboard ({what}) is no crash: asked {asked}, {error?.GetType().Name ?? "no error"}");
+            }
+            Check(((Func<Exception?>)(() => Thrown(() => new BrowseView { PassingFocus = () => throw new NullReferenceException() }.RaiseEvent(new Avalonia.Input.FocusChangedEventArgs(Avalonia.Input.InputElement.GotFocusEvent)))))() is NullReferenceException, "browse: a fault of the launcher's own there is still an error");
+
             // the keyboard on the screen offers fighters
             s.Navigate("mods_browser"); Step(); s.MarketplaceType(""); Step(); string[] Offers() => ((List<(string Id, System.Drawing.RectangleF R)>)Get("_hits")!).Where(h => h.Id.StartsWith("key:offer:")).Select(h => h.Id).ToArray();
             Check(s.BoardText == "" && Offers().Length == 0, "browse: the search opens the keyboard"); s.Activate("key:m"); s.Activate("key:a"); Step();

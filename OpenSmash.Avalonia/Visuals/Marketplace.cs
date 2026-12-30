@@ -168,7 +168,7 @@ public sealed partial class ClassicSurface
             var available = candidates.Select(Avalonia.Platform.WebViewAdapterInfo.GetAdapterInfo).ToArray();
             if (!available.Any(info => info.IsInstalled))
                 throw new InvalidOperationException(string.Join(" ", available.Select(info => info.UnavailableReason)));
-            var view = new NativeWebView
+            var view = new BrowseView
             {
                 Background = Avalonia.Media.Brushes.Transparent,
                 AdapterPreference = available.Where(info => info.IsInstalled).Select(info => info.Type).ToArray()
