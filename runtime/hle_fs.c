@@ -780,9 +780,19 @@ const char *fs_run_folder(void) {
 /* mods/.characters is made again whenever the mods change (tools/mods.py), also while the game is open, and ARCropolis took the
  * sizes of its files as the game started: this game reads the copy it started with. */
 static char characters_at[1200];
+/* Write once, before publishing each newly mounted mod to the readers. */
+static const char *session_mods[256];
+static int session_count;
 static const char *mod_place(char *out, size_t n, const char *root) {   /* (a mod's folder on the disk) */
     if (characters_at[0] && !strcmp(root, ".characters")) snprintf(out, n, "%s", characters_at);
-    else snprintf(out, n, "%s/../../mods/%s", rt_data_dir, root);
+    else {
+        int count = __atomic_load_n(&session_count, __ATOMIC_ACQUIRE);
+        for (int i = 0; i < count; i++) if (!strcmp(root, session_mods[i])) {
+            snprintf(out,n,"%s/borrowed/files/%s",fs_run_folder(),root);
+            return out;
+        }
+        snprintf(out, n, "%s/../../mods/%s", rt_data_dir, root);
+    }
     return out;
 }
 static void keep_characters(void) {
@@ -828,11 +838,15 @@ const char *fs_mod_listed(int i, int *since) {   /* (hle_open_add.c, hle_mod_swi
 
 /* (hle_open_add.c) a mod added to the open game: its files are in mods: from now on, over the others'. (Other threads may be
  * reading the list: they get the longer one, or the one before.) */
-void fs_mod_added(const char *folder) {
+void fs_mod_added(const char *folder, int temporary) {
     load_mods_list();
     char **more = malloc((mods_count + 1) * sizeof *more), *name = _strdup(folder);
     if (!more || !name) return;
     if (mods_count) memcpy(more, mods_list, mods_count * sizeof *more);
+    if (temporary && session_count < 256) {
+        session_mods[session_count] = name;
+        __atomic_store_n(&session_count, session_count + 1, __ATOMIC_RELEASE);
+    }
     more[mods_count] = name;
     __atomic_store_n(&mods_list, more, __ATOMIC_RELEASE);
     __atomic_store_n(&mods_count, mods_count + 1, __ATOMIC_RELEASE);

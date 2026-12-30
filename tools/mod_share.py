@@ -136,12 +136,12 @@ def portrait_info(folder, portraits, slots):
     return key, hash40("ui_chara_" + fighter), fighter_label(folder, fighter), pics[0][2] if pics else ""
 
 
-def catalog(root):
+def catalog(root, temporary=None):
     """Read slot and identity metadata independently of the background file comparison."""
-    for name in mounted(root):
+    for name in (mounted(root) if temporary is None else sorted(os.listdir(temporary))):
         if name.lower() in ("hdr", "hdr-assets", "hdr-stages", "hdr-motion") and (root / "dump/hdr/installed.json").exists():
             continue
-        folder = root / "mods" / name
+        folder = (root / "mods" if temporary is None else temporary) / name
         try:
             check_name(name)
             slots = set()
@@ -159,7 +159,10 @@ def catalog(root):
                             portraits.append((p[1], p[2].lower(), int(p[3]), path))
             if slots:
                 key, ui, label, portrait = portrait_info(folder, portraits, slots)
-                yield f"M\t{name}\t{key}\t{ui:x}\t{label}\t{portrait}\n"
+                tiles = sorted((color, path) for kind, fid, color, path in portraits
+                               if kind == "7" and hash40("ui_chara_" + fid) == ui)
+                icon = tiles[0][1] if tiles else ""
+                yield f"M\t{name}\t{key}\t{ui:x}\t{label}\t{portrait}\t{icon}\n"
                 for fighter, slot in sorted(slots):
                     yield f"S\t{hash40('ui_chara_' + fighter):x}\t{hash40('fighter_kind_' + fighter):x}\t{slot}\n"
         except (OSError, ValueError) as e:
@@ -510,14 +513,120 @@ def background():
         kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000)   # BELOW_NORMAL_PRIORITY_CLASS
 
 
+def session_dir(root, session):
+    pid = int(session.split("-")[0], 16)
+    if not 0 < pid <= 0xffffffff:
+        raise ValueError("invalid game process")
+    return root / "dump/skyline/run" / str(pid) / "borrowed"
+
+
+def encrypted(path):
+    return bool(getattr(path.stat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_ENCRYPTED)
+
+
+def session_start(root, session):
+    """Prepare a private, per-process EFS directory before requesting any blocks."""
+    import ctypes
+    import subprocess
+    if os.name != "nt":
+        raise OSError("session sharing requires Windows EFS")
+    base = session_dir(root, session)
+    if linked(base.parent) or linked(base.parent.parent):
+        raise ValueError("invalid game folder")
+    if not base.exists():
+        base.mkdir()
+        try:
+            if not ctypes.windll.advapi32.EncryptFileW(str(base)) or not encrypted(base):
+                raise OSError("Windows file encryption unavailable")
+            if not ctypes.windll.kernel32.SetFileAttributesW(str(base), stat.FILE_ATTRIBUTE_HIDDEN):
+                raise OSError("could not hide session directory")
+            (base / "files").mkdir()
+            # The game may be terminated without running any shutdown hooks.
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "expire", session, str(root.resolve())],
+                             cwd=Path(__file__).resolve().parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        except Exception:
+            shutil.rmtree(base)
+            raise
+    if linked(base) or not encrypted(base) or linked(base / "files") or not encrypted(base / "files"):
+        raise OSError("invalid encrypted session directory")
+    part = base / "data.part"
+    with part.open("xb"):
+        if not encrypted(part):
+            raise OSError("download would be unencrypted")
+
+
+def expire(root, session):
+    import ctypes
+    base = session_dir(root, session)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel.OpenProcess(0x100000, 0, int(base.parent.name))
+    if handle:
+        proc = ctypes.c_void_p(handle)
+        result = kernel.WaitForSingleObject(proc, 0xffffffff)
+        kernel.CloseHandle(proc)
+        if result:
+            return
+    elif ctypes.get_last_error() != 87:
+        return
+    # Never follow a path replaced during play, or remove another process's session.
+    for _ in range(8):
+        try:
+            if linked(base.parent) or linked(base) or not encrypted(base):
+                return
+            shutil.rmtree(base)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.25)
+
+
+def borrow(root, session, name, length, expected, previous, version):
+    check_name(name)
+    base = session_dir(root, session)
+    part = base / "data.part"
+    if previous != "new" or os.path.lexists(root / "mods" / name):
+        raise ValueError("a session copy cannot replace an installed mod")
+    if any(linked(p) or not encrypted(p) for p in (base, base / "files", part)):
+        raise ValueError("invalid session storage")
+    with tempfile.TemporaryDirectory(dir=base) as temp:
+        stage = Path(temp)
+        unpack(part, int(length), expected, stage)
+        if version and metadata(stage)[1] != version:
+            raise ValueError("moveset version changed")
+        if any(not encrypted(p) for p in stage.rglob("*")):
+            raise ValueError("unencrypted moveset")
+        stage.rename(base / "files" / name)
+
+
 def main(root, action, session, *args):
     if not re.fullmatch(r"[0-9a-f-]+", session):
         raise ValueError("invalid share session")
     scratch = root / "mods/.incoming" / session
     if linked(scratch.parent) or linked(scratch):
         raise ValueError("invalid incoming folder")
-    if action == "catalog":
-        (scratch / "catalog").write_text("".join(catalog(root)), encoding="utf-8")
+    if action == "session":
+        session_start(root, session)
+    elif action == "expire":
+        expire(root, session)
+    elif action == "discard":
+        name, = args
+        check_name(name)
+        folder = session_dir(root, session) / "files" / name
+        if not linked(folder) and encrypted(folder):
+            shutil.rmtree(folder)
+    elif action == "borrow":
+        borrow(root, session, *args)
+    elif action == "catalog":
+        result = "".join(catalog(root))
+        if args == ("borrowed",):
+            files = session_dir(root, session) / "files"
+            if linked(files) or not encrypted(files):
+                raise ValueError("invalid session directory")
+            result += "".join(catalog(root, files))
+        (scratch / "catalog").write_text(result, encoding="utf-8")
     elif action == "index":
         # Private-room badges only: read ahead of any room, each one said as it is done. No file names or bytes leave this process.
         background()
@@ -564,4 +673,4 @@ def main(root, action, session, *args):
 
 
 if __name__ == "__main__":
-    main(Path(__file__).resolve().parents[1], *sys.argv[1:])
+    main(Path(sys.argv[3]) if sys.argv[1] == "expire" else Path(__file__).resolve().parents[1], *sys.argv[1:])

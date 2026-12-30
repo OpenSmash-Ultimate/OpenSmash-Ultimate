@@ -300,6 +300,14 @@ class SelectScreen(unittest.TestCase):
             self.assertEqual(mods.select_screen(tree, ['new'], FakeTable(), folder, said.append), [])
             self.assertFalse(os.path.exists(folder))
 
+    def test_private_slots_without_installed_fighters(self):
+        with tempfile.TemporaryDirectory() as d:
+            tree = self.tree(d, 0)
+            made = mods.select_screen(tree, ["new"], FakeTable(), os.path.join(tree.work, "ss"),
+                                      lambda line: None, private_slots=64)
+            with open(made[1][1], "rb") as f:
+                self.assertEqual(len(rows_of(f.read(), "normal_layout_param")), 155)
+
     def test_mods_own_arrangement(self):
         with tempfile.TemporaryDirectory() as d:
             tree = self.tree(d, 9, arranged=True)

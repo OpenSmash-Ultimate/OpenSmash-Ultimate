@@ -1,86 +1,12 @@
-/* The private room's marks, previews and line of text on the character select. In gpu_menu.c alone, after gpu_game_box.h: the
- * overlay has one picture a frame, so the cards and the line are one picture (gb), and what goes on (a download) is said in
- * that line instead of in the box at the bottom. */
+/* Native CSS texture content. Placement, clipping, animation and draw order
+ * belong to the game layout generated in tools/css_layout.py. */
 #pragma once
-#include "mod_share_hand.h"
-
-/* ---- under the players' hands ----
- * All this is drawn over the finished picture, and the hands belong on top of it: what a hand covers is left out. Its outline is
- * cut in rows (mod_share_hand.h, for 1920x1080 and from the hand's own point); a shape is cut along them. */
-static struct { float x, y, s; int pose; } share_hands[8];   /* (their point in the window) */
-static int share_nhands;
-
-/* calls draw with each part of the rectangle no hand covers */
-static void share_cut(int hand, float x, float y, float w, float h, void (*draw)(float x, float y, float w, float h, void *with), void *with)
-{
-    if (w <= 0 || h <= 0) return;
-    for (; hand < share_nhands; hand++)
-    {
-        const ShareHandShape *o = &share_hand_shapes[share_hands[hand].pose];
-        float s = share_hands[hand].s, ox = share_hands[hand].x, top = share_hands[hand].y + (float)o->top * s, row = SHARE_HAND_ROW * s;
-        if (y + h <= top || y >= top + row * (float)o->rows || x + w <= ox + (float)o->left * s || x >= ox + (float)o->right * s) continue;
-        if (y < top) { share_cut(hand + 1, x, y, w, top - y, draw, with); h -= top - y; y = top; }
-        for (int r = (int)((y - top) / row); h > 0; r++)
-        {
-            float to = r < o->rows ? top + row * (float)(r + 1) : y + h, part = to - y < h ? to - y : h, from = x;
-            if (r >= 0 && r < o->rows)
-            {
-                float a = ox + (float)o->span[r][0] * s, b = ox + (float)o->span[r][1] * s;
-                if (b > from && a < x + w) {
-                    share_cut(hand + 1, from, y, a - from, part, draw, with);
-                    from = b;
-                }
-            }
-            share_cut(hand + 1, from, y, x + w - from, part, draw, with);
-            y += part; h -= part;
-        }
-        return;
-    }
-    draw(x, y, w, h, with);
-}
-static void share_rect_part(float x, float y, float w, float h, void *with) { ovl_rect(x, y, w, h, *(unsigned *)with); }
-static void share_rect(float x, float y, float w, float h, unsigned color) { share_cut(0, x, y, w, h, share_rect_part, &color); }
-typedef struct ShareImage { float dx, dy; } ShareImage;   /* (from the window to the picture, which is as large as it is drawn) */
-static void share_image_part(float x, float y, float w, float h, void *with)
-{
-    const ShareImage *m = with;
-    ovl_image_tint(gb.px, gb.w, gb.h, gb.version, x + m->dx, y + m->dy, w, h, x, y, w, h, 0xFFFFFFFFu, 0);
-}
-static void share_image(float sx, float sy, float w, float h, float x, float y)
-{
-    ShareImage m = {sx - x, sy - y};
-    share_cut(0, x, y, w, h, share_image_part, &m);
-}
-
-static void share_badge(float right, float y, float d, int status, int receive)
-{
-    unsigned ink = OVL_RGBA(20, 22, 31, 255);
-    unsigned fill = status == SHARE_CHECKING ? OVL_RGBA(172, 182, 194, 245) : status == SHARE_DIFFERENT ? OVL_RGBA(255, 177, 36, 255) : OVL_RGBA(67, 221, 255, 255);
-    float x = right - d, u = d / 16;
-    share_rect(x, y, d, d, ink);
-    share_rect(x + u, y + u, d - 2 * u, d - 2 * u, fill);
-    if (status == SHARE_DIFFERENT)
-    {
-        share_rect(x + 7 * u, y + 3 * u, 2 * u, 6 * u, ink);
-        share_rect(x + 7 * u, y + 11 * u, 2 * u, 2 * u, ink);
-    }
-    else if (status == SHARE_CHECKING)
-        for (int i = 0; i < 3; i++) share_rect(x + (float)(3 + 4 * i) * u, y + 7 * u, 2 * u, 2 * u, ink);
-    else
-    {   /* an arrow up from a tray (they need yours), or down into it (you need theirs) */
-        for (int i = 0; i < 5; i++) share_rect(x + (float)(7 - i) * u, y + (float)(receive ? 10 - i : 3 + i) * u, (float)(2 + 2 * i) * u, u, ink);
-        share_rect(x + 7 * u, y + (receive ? 3 : 7) * u, 2 * u, 4 * u, ink);
-        share_rect(x + 3 * u, y + 12 * u, 10 * u, 1.5f * u, ink);
-    }
-}
 
 /* a fighter's picture on its ground, the name as the game writes it. grey: a tile's, of a fighter that is not here */
 static void share_card(const unsigned char *face, const char *title, const unsigned char ground[3], int grey, float left, float top, float w, float h, float size, float s)
 {
     int W = (int)w, H = (int)h;
-    /* (the tile shows the middle of the card's picture) */
-    float cover = w / h > (float)SHARE_FACE_W / SHARE_FACE_H ? w / SHARE_FACE_W : h / SHARE_FACE_H;
-    float kx = grey ? 1 / cover : SHARE_FACE_W / w, ky = grey ? 1 / cover : SHARE_FACE_H / h;
+    float kx = SHARE_FACE_W / w, ky = SHARE_FACE_H / h;
     float ax = (SHARE_FACE_W - w * kx) / 2, ay = grey ? 0 : (SHARE_FACE_H - h * ky) / 2;
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
     {
@@ -121,80 +47,91 @@ static void share_card(const unsigned char *face, const char *title, const unsig
     else gb_line(name, 1, size, left + w - 22 * s - wide, top + h - 32 * s, 1, OVL_RGBA(255, 255, 255, 255), (int)(4 * s + 0.5f), 0);
 }
 
-/* Returns 1 when `title` (what goes on; part: its share done, < 0 none) was said here. */
-static int share_draw(float w, float h, const char *title, float part)
-{
-    static ShareView v;
-    if (!mod_room_view(&v)) return 0;
-    /* (the game's picture keeps 16:9 in the middle of the window) */
-    float s = h / 1080 < w / 1920 ? h / 1080 : w / 1920, left = (w - 1920 * s) / 2, up = (h - 1080 * s) / 2;
-    if (s <= 0) return 0;
-    share_nhands = 0;
-    for (int i = 0; i < 8; i++) if (v.hand[i].there)
-    {
-        share_hands[share_nhands].x = left + (960 + v.hand[i].x) * s; share_hands[share_nhands].y = up + (540 - v.hand[i].y) * s;
-        share_hands[share_nhands].s = s; share_hands[share_nhands++].pose = v.hand[i].pose;
-    }
-    for (int i = 0; i < v.ntiles; i++)
-        share_badge(left + (960 + v.tile[i].x + v.dx / 2 - 3) * s, up + (540 - v.tile[i].y - v.dy / 2 + 3) * s, v.dy * 0.33f * s, v.tile[i].status, 0);
-    float cw = floorf(449 * s), ch = floorf(245 * s), lw = floorf(890 * s), lh = floorf(60 * s);
-    int cards = 0, first[4];
-    for (int i = 0; i < 4; i++) first[i] = v.card[i].preview ? cards++ : -1;
-    const char *say = title ? title : v.msg;
-    int pct = !title || part < 0 ? -1 : part > 1 ? 100 : (int)(part * 100);
-    /* the others' fighters: as many tiles beside each other as the picture's width takes */
-    float tw = floorf(v.dx * s + 0.5f), th = floorf(v.dy * s + 0.5f), wide = cards && cw > lw ? cw : lw;
-    int across = tw > 0 && wide >= tw ? (int)(wide / tw) : 1;
-    if (cards || say || v.nextra)
-    {
-        static char key[4096];
-        static unsigned char face[SHARE_FACE_W * SHARE_FACE_H * 4];
-        char line[260];
-        snprintf(line, sizeof line, pct < 0 ? "%s" : "%s  %d%%", say ? say : "", pct);
-        for (char *c = line; *c; c++) if (*c == '\n') *c = ' ';
-        int at = snprintf(key, sizeof key, "room %.4f %.0f %.0f %u %s", s, tw, th, v.faces, line);
-        for (int i = 0; i < 4; i++) at += snprintf(key + at, sizeof key - (size_t)at, "\n%s", v.card[i].preview ? v.card[i].name : "");
-        for (int i = 0; i < v.nextra; i++) at += snprintf(key + at, sizeof key - (size_t)at, "\n%s", v.extra[i].name);
-        float top = ch * (float)cards, tiles = top + lh;
-        int made = gb_begin(key, wide, tiles + th * (float)((v.nextra + across - 1) / across));
-        if (made > 0)
-        {
-            static const unsigned char COLOR[4][3] = {{186, 34, 62}, {30, 98, 200}, {206, 148, 16}, {28, 140, 84}}, TILE[3] = {90, 100, 130};
-            memset(gb.px, 0, (size_t)gb.w * gb.h * 4);
-            for (int i = 0; i < 4; i++) if (v.card[i].preview)
-                share_card(mod_room_face(i, face) ? face : NULL, v.card[i].name, COLOR[i], 0, 0, ch * (float)first[i], cw, ch, 42 * s, s);
-            for (int i = 0; i < v.nextra; i++)
-                share_card(mod_room_extra_face(v.extra[i].ui, face) ? face : NULL, v.extra[i].name, TILE, 1, tw * (float)(i % across), tiles + th * (float)(i / across), tw - 1, th - 1, v.dy * 0.24f * s, s);
-            if (say)
-            {
-                wchar_t t[260] = L"";
-                gb_fill(0, top, lw, lh, GB_BLACK);
-                gb_fill(3 * s, top + 3 * s, lw - 6 * s, lh - 6 * s, GB_PALE);
-                if (pct >= 0) gb_fill(3 * s, top + lh - 11 * s, (lw - 6 * s) * (float)pct / 100, 8 * s, GB_ORANGE);
-                MultiByteToWideChar(CP_UTF8, 0, line, -1, t, 259);
-                float size = 32 * s, long_ = gb_line(t, 0, size, 0, 0, 0, 0, 0, 1), most = lw - 36 * s;
-                if (long_ > most) size *= most / long_;
-                gb_line(t, 0, size, lw / 2, top + lh / 2 - (pct >= 0 ? 3 * s : 0), 0, GB_BLACK, 0, 0);
+/* A custom layout may omit these materials. Keep normal system prompts
+ * available until the renderer has actually sampled the native texture. */
+static ULONGLONG share_sampled;
+static int share_native_active(void) {
+    return share_sampled && GetTickCount64() - share_sampled < 450 && mod_room_visible();
+}
+
+/* The CSS materials sample this atlas in the game's own draw pass. */
+const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
+    static GamePicture atlas;
+    static u64 seen = ~0ull;
+    if (frame != seen) {
+        seen = frame;
+        ShareView v;
+        mod_room_view(&v);
+        char title[200], detail[200], toast[480], line[460] = "";
+        float part = -1;
+        int going = going_now(title, detail, sizeof title, &part);
+        int question = confirm == R_ASK && ask_opened;
+        if (going) snprintf(line,sizeof line,"%s  %s",title,detail);
+        else if (toast_now(toast, sizeof toast)) snprintf(line,sizeof line,"%s",toast);
+        else if (v.msg) snprintf(line,sizeof line,"%s",v.msg);
+        for (char *q=line; *q; q++) if (*q=='\n') *q=' ';
+        char key[8192];
+        int at = snprintf(key,sizeof key,"atlas %u",v.faces);
+        for (int i=0; i<v.nextra; i++)
+            at += snprintf(key+at,sizeof key-(size_t)at,"/%llx:%s",v.extra[i].ui,v.extra[i].name);
+        for (int i=0;i<4;i++)
+            at += snprintf(key+at,sizeof key-(size_t)at,"/%d/%d/%s",v.card[i].preview,v.card[i].status,v.card[i].name);
+        snprintf(key+at,sizeof key-(size_t)at,"/%s/%d/%d/%s/%s",line,(int)(part*100),question?ask_yes+3*ask_scope:-1,
+                 question?ask_q:"",question?ask_detail:"");
+        static char portraits[6400];
+        int fresh = !atlas.px || strncmp(portraits,key,(size_t)at) || portraits[at];
+        GamePicture saved = gb;
+        gb = atlas;
+        if (gb_begin(key,2048,1728)>0) {
+            static const unsigned char tile[3]={90,100,130};
+            unsigned char face[SHARE_FACE_W*SHARE_FACE_H*4];
+            size_t offset = fresh ? 0 : 792;
+            memset(gb.px + offset*gb.w*4,0,(gb.h-offset)*gb.w*4);
+            if (fresh) {
+                memcpy(portraits,key,(size_t)at);
+                portraits[at]=0;
+                for(int i=0;i<v.nextra;i++){
+                    float x=(float)(i%12*160), y=(float)(i/12*90);
+                    share_card(mod_room_extra_face(v.extra[i].ui,face)?face:NULL,v.extra[i].name,tile,1,x,y,160,90,21,1);
+                    unsigned ink=OVL_RGBA(20,22,31,255);
+                    gb_fill(x+131,y+3,26,26,ink);
+                    gb_fill(x+133,y+5,22,22,OVL_RGBA(67,221,255,255));
+                    gb_fill(x+142,y+8,4,8,ink);
+                    for(int k=0;k<5;k++) gb_fill(x+137+k,y+14+k,14-2*k,2,ink);
+                    gb_fill(x+137,y+21,14,2,ink);
+                }
+                static const unsigned char colors[4][3]={{186,34,62},{30,98,200},{206,148,16},{28,140,84}};
+                for(int i=0;i<4;i++) if(v.card[i].preview)
+                    share_card(mod_room_face(i,face)?face:NULL,v.card[i].name,colors[i],0,(float)(i*452),544,449,245,42,1);
+            }
+            if (*line) {
+                wchar_t label[460]=L"";
+                MultiByteToWideChar(CP_UTF8,0,line,-1,label,460);
+                gb_fill(0,792,890,64,GB_BLACK);
+                gb_fill(3,795,884,58,GB_PALE);
+                if (going && part >= 0) gb_fill(3,845,884*fminf(part,1),8,GB_ORANGE);
+                float width=gb_line(label,0,32,0,0,0,0,0,1);
+                gb_line(label,0,width>854?32*854/width:32,445,going && part>=0?820:824,0,GB_BLACK,0,0);
+            }
+            if (question) {
+                static GamePicture dialog;
+                GamePicture target=gb;
+                gb=dialog;
+                char text[620];
+                const char *names[3];
+                gb_choices(names);
+                snprintf(text,sizeof text,"%s\n\n%s",ui_text(ask_q),ui_text(ask_detail));
+                if (gb_question(text,names,ask_yes,1)>=0)
+                    for (unsigned i=0;i<GB_H;i++)
+                        memcpy(target.px+(864+i)*2048*4,gb.px+i*GB_W*4,GB_W*4);
+                dialog=gb;
+                gb=target;
             }
         }
-        if (made >= 0)
-        {
-            for (int i = 0; i < 4; i++) if (v.card[i].preview)
-                share_image(0, ch * (float)first[i], cw, ch, floorf(left + (9 + 457 * (float)i) * s), floorf(up + 691 * s));
-            for (int i = 0; i < v.nextra; i++)
-                share_image(tw * (float)(i % across), tiles + th * (float)(i / across), tw - 1, th - 1,
-                            floorf(left + (960 + v.extra[i].x) * s - tw / 2 + 0.5f), floorf(up + (540 - v.extra[i].y) * s - th / 2 + 0.5f));
-            if (say) share_image(0, top, lw, lh, floorf(left + 1000 * s), floorf(up + 6 * s));
-        }
-        else if (say)
-        {   /* (no font: the menu's letters) */
-            ovl_rect(left + 1000 * s, up + 6 * s, lw, lh, GB_BLACK);
-            ovl_text(left + 1016 * s, up + 22 * s, 26 * s, OVL_RGBA(255, 255, 255, 255), line);
-        }
+        atlas=gb;
+        gb=saved;
     }
-    for (int i = 0; i < v.nextra; i++)
-        share_badge(left + (960 + v.extra[i].x + v.dx / 2 - 3) * s, up + (540 - v.extra[i].y - v.dy / 2 + 3) * s, v.dy * 0.33f * s, SHARE_MISSING, 1);
-    for (int i = 0; i < 4; i++) if (v.card[i].status)
-        share_badge(left + (453 + 457 * (float)i) * s, up + 695 * s, 48 * s, v.card[i].status, v.card[i].preview);
-    return title != NULL;
+    if (atlas.px) share_sampled = GetTickCount64();
+    *version=atlas.version;
+    return atlas.px;
 }

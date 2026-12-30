@@ -72,4 +72,5 @@ int menu_picks_busy(void);
 /* A question over the game, any thread's: 1 when it is up (0: another one is, or the player types), then menu_ask_answer until it
  * is not -1: 1 yes, 0 no (also when the menu is closed). */
 int menu_ask(const char *question, const char *detail);
+int menu_ask_share(const char *question, const char *detail); /* 0 no, 1 permanent, 2 session */
 int menu_ask_answer(void);

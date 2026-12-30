@@ -966,7 +966,14 @@ static GuestFn *pane_place_orig, *pane_calc_orig;
  * (Pane::Calculate, f_7100058700, with x3 = 1 at a root: its whole tree recomputed), so a panel that never
  * changes takes the new shape at once. Only then: a fight's loading places everything fresh anyway. */
 static volatile u64 hud_again_until;
+#ifdef _WIN32
+int select_screen_marks(u64 panel);
+#endif
 static void pane_calc(Cpu *c) {
+#ifdef _WIN32
+    if (*P(char, c->x[0] + 0xb0) == 'c' && !strcmp(P(char, c->x[0] + 0xb0), "chr_s_btn") &&
+        select_screen_marks(c->x[0])) c->x[3] |= 1;
+#endif
     if (!*P(u64, c->x[0] + 0x18)) {
         static float placed_for;   /* (0: no fight's scene) */
         float now = *P(u64, 0x71052b8f00ull) ? display_aspect() : 0;

@@ -89,6 +89,67 @@ static u32 layout_tiles(Cpu *c, u64 layout) {
 }
 
 #ifdef _WIN32
+/* Native layout children from css_layout.sharing_marks. Resolve them from
+ * this frame's parent. Never hold guest pointers across a screen reload. */
+static int visible(u64 pane, int on) {
+    u8 before = ld8(pane + 0x58), after = (before & 0xfe) | !!on;
+    if (before != after) st8(pane + 0x58, after);
+    return before != after;
+}
+static int place(u64 p, float x, float y, float sx, float sy) {
+    if (*P(float,p+0x30)==x && *P(float,p+0x34)==y &&
+        *P(float,p+0x48)==sx && *P(float,p+0x4c)==sy) return 0;
+    *PW(float,p+0x30)=x; *PW(float,p+0x34)=y;
+    *PW(float,p+0x48)=sx; *PW(float,p+0x4c)=sy;
+    return 1;
+}
+int select_screen_marks(u64 panel) {
+    u64 head = panel + 0x20, node = ld64(head);
+    if (node == head || strncmp(P(char, node - 8 + 0xb0), "oss_mark", 8)) return 0;
+    ShareView v;
+    int n = mod_room_view(&v) ? v.ntiles : 0, changed = 0;
+    for (int i = 0; i < 64 && node != head; ++i, node = ld64(node)) {
+        u64 p = node - 8;
+        if (strncmp(P(char, p + 0xb0), "oss_mark", 8)) break;
+        if (i >= n) {
+            if (ld8(p + 0x58) & 1) { visible(p, 0); changed = 1; }
+            continue;
+        }
+        int state = v.tile[i].status;
+        float scale = v.dy / 80.0f;
+        float x = v.tile[i].x + v.dx / 2 - 16 * scale;
+        float y = v.tile[i].y + v.dy / 2 - 16 * scale;
+        u64 child = ld64(p + 0x28);
+        if (child == p + 0x20) continue;
+        int k = 0;
+        for (; k < 13 && child != p + 0x20; k++, child = ld64(child + 8)) {
+            int on = k == 0 || (k == 1 || (k >= 4 && k <= 7) ? state == SHARE_MISSING :
+                     k == 2 || k == 8 || k == 9 ? state == SHARE_DIFFERENT : state == SHARE_CHECKING);
+            changed |= visible(child - 8, on);
+        }
+        changed |= visible(p, k == 13);
+        changed |= place(p,x,y,scale,scale);
+    }
+    const char *panels[] = {"oss_question","oss_status","oss_card3","oss_card2","oss_card1","oss_card0"};
+    for (int k = 0; k < 6 && node != head; k++, node = ld64(node)) {
+        u64 p = node - 8;
+        if (strcmp(P(char, p + 0xb0), panels[k])) return changed;
+        int on = v.dy > 0 && (k < 2 || v.card[5-k].preview);
+        if ((ld8(p+0x58) & 1) != on) { visible(p, on); changed = 1; }
+    }
+    for (int i = 0; i < 64 && node != head; ++i, node = ld64(node)) {
+        u64 p = node - 8;
+        if (strncmp(P(char, p + 0xb0), "oss_face", 8)) break;
+        int j = 63-i;
+        if (j >= v.nextra) {
+            if (ld8(p+0x58) & 1) { visible(p,0); changed = 1; }
+            continue;
+        }
+        changed |= place(p,v.extra[j].x,v.extra[j].y,(v.dx-2)/160,(v.dy-2)/90);
+        changed |= visible(p,1);
+    }
+    return changed;
+}
 #define MAIN_DB     0x710532f730ull
 #define UI_KIND     0x7103262cc0ull   /* (the fighters' table, ui_chara): how it is on the screen, 0 to 4 */
 #define UI_PARTNER  0x7103263030ull   /* (the same): the fighter it goes with */

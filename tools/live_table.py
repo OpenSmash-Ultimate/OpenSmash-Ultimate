@@ -367,15 +367,23 @@ def add(root, work, data_at, file_section, log=print):
             if line.strip():
                 names[line[0]].append(line[2:].rstrip("\r\n"))
     running = [n for n in names["s"] + names["l"] if not n.startswith(".")]
-    new = [Mod(tree.mods, n) for n in names["n"]]
-    check(tree, new, running, screen_tiles([os.path.join(os.path.dirname(os.path.abspath(work)), "characters")]   # (runtime/hle_fs.c fs_run_folder)
-                                           + [os.path.join(tree.mods, *n.split("/")) for n in reversed(running)]))
+    run = os.path.dirname(os.path.abspath(work))
+    temporary = os.path.basename(run) == "borrowed"
+    if temporary:
+        run = os.path.dirname(run)
+    borrowed = os.path.join(run, "borrowed", "files")
+    normal = tree.mods
+    new = [Mod(borrowed if temporary else tree.mods, n) for n in names["n"]]
+    check(tree, new, running, screen_tiles([os.path.join(run, "characters")]   # (runtime/hle_fs.c fs_run_folder)
+                                           + [os.path.join(normal, *n.split("/")) for n in reversed(running)]))
     with open(os.path.join(work, "table.bin"), "rb") as f:
         table = LiveTable(MemoryArc(f.read(), file_section))
     with open(os.path.join(work, "search.bin"), "rb") as f:
         search = memory_search(f.read())
     before = {n: table.count(n) for n in mods.TABLES}
     mods.ONE_SLOT_PLUGIN = True   # (the plugins run: a costume's own effect file goes in as ARCropolis adds it)
+    if temporary:
+        tree.mods = borrowed
     config = mods.mod_config(tree, names["n"])
     if config["new-fighters"]:
         raise NewGame("a fighter under a name of its own")
@@ -388,7 +396,8 @@ def add(root, work, data_at, file_section, log=print):
         out = []
         stem, ext = os.path.splitext(path)
         for n in running:
-            at = os.path.join(tree.mods, *n.split("/"), *path.replace("stream:/", "stream;/").split("/"))
+            source = borrowed if os.path.isdir(os.path.join(borrowed, n)) else normal
+            at = os.path.join(source, *n.split("/"), *path.replace("stream:/", "stream;/").split("/"))
             if os.path.isfile(at):
                 out.append(("whole", at))
             for e, of in mods.PATCHES.items():

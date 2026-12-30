@@ -62,17 +62,20 @@ typedef struct Mod {
     Slot *slots;
     int nslots;
     Package pack;
-    char portrait[401];
+    char portrait[401], icon[401];
     Digest index_hash;
     int shown;                   /* the costume its fighter's card showed last */
     u8 *face;                    /* its picture, once somebody asked for it */
-    int faceless;
+    int faceless, borrowed;
 } Mod;
+const char *fs_run_folder(void);
+static int has_borrowed;
 static char root[1024], my_name[33], session[64], scratch[1200];
 static Mod mods[MODS];
 static volatile LONG nmods = -1, list_again;
 static Pick peers[NOTICES];
 static SRWLOCK lock = SRWLOCK_INIT;
+static HANDLE share_wake;
 static int auto_answer = -1;
 static volatile LONG heard_n;
 static Mod *picked, *hovered;
@@ -212,6 +215,10 @@ static int parse_manifest(Package *p, const u8 *data, u32 len) {
     return at == len;
 }
 static int prepare(Mod *m) {
+    if (m->borrowed) {
+        m->pack.hash = m->index_hash;
+        return !same(m->index_hash, empty_hash);
+    }
     /* Recheck on each new selection, not on every retransmitted notice. A moveset
      * can change on disk while we're still in the same room. */
     Package was = m->pack, *p = &m->pack;
@@ -254,8 +261,8 @@ static Mod *counterpart(const Item *item) {
 static Pick installed;   /* verified on disk, waiting for mods_are_in() before announcing it */
 static void publish_mods(Mod *next, int count);
 static int read_mods(void) {
-    char path[1400] = "", line[800];
-    FILE *f = generated("catalog", NULL, "catalog", path);
+    char path[1400] = "", line[1400];
+    FILE *f = generated("catalog", has_borrowed ? "borrowed" : NULL, "catalog", path);
     if (!f) { SAY("could not read movesets"); tidy(); return 0; }
     static Mod next[MODS];
     memset(next, 0, sizeof next);
@@ -276,11 +283,19 @@ static int read_mods(void) {
             char *portrait = strchr(++label, '\t');
             if (!portrait) continue;
             *portrait++ = 0;
+            char *icon = strchr(portrait, '\t');
+            if (icon) *icon++ = 0;
             m = &next[n++];
+            if (has_borrowed) {
+                char dir[1400];
+                snprintf(dir,sizeof dir,"%s/borrowed/files/%s",fs_run_folder(),name);
+                m->borrowed = GetFileAttributesA(dir) != INVALID_FILE_ATTRIBUTES;
+            }
             snprintf(m->item.name, NAME, "%s", name);
             m->item.key = from_hex(key);
             m->item.ui = strtoull(id, NULL, 16);
             snprintf(m->item.label, LABEL, "%s", *label ? label : name);
+            if (icon && *icon && mod_share_path_ok(icon)) snprintf(m->icon, sizeof m->icon, "%s", icon);
             if (*portrait && mod_share_path_ok(portrait)) snprintf(m->portrait, sizeof m->portrait, "%s", portrait);
         } else if (m && line[0] == 'S') {
             Slot s;
@@ -323,14 +338,18 @@ void mod_share_picture(unsigned long long chara, unsigned long long kind, unsign
 
 /* ---- questions ------------------------------------------------------------------------------------------------------ */
 /* -1 not yet, 0 no, 1 yes. One at a time, never over a fight. */
-enum { BY_TAKER = 1, BY_OWNER, BY_OLD_ROOM };
+enum { BY_TAKER = 1, BY_OWNER, BY_OLD_ROOM, BY_SESSION };
 static int asking;   /* (whose question is up) */
 static char sending[200];   /* (the progress of a mod going out) */
 static int ask(int by, const char *q, const char *detail) {
-    if (auto_answer >= 0) { SAY("%s (%s): %s", q, detail, auto_answer ? "yes" : "no"); return auto_answer; }
+    if (auto_answer >= 0) {
+        int ans = auto_answer == 2 && by != BY_SESSION ? 1 : auto_answer;
+        SAY("%s (%s): %s", q, detail, ans == 2 ? "session" : ans ? "yes" : "no");
+        return ans;
+    }
     if (asking && asking != by) return -1;
     if (!asking) {
-        if (game_fight_on() || !menu_ask(q, detail)) return -1;
+        if (game_fight_on() || !(by == BY_SESSION ? menu_ask_share(q, detail) : menu_ask(q, detail))) return -1;
         asking = by;
         SAY("asked: %s (%s)", q, detail);
     }
@@ -433,7 +452,7 @@ static int package_block(Digest hash, u32 block, u8 out[BLOCK], float *part) {
 }
 typedef struct Answer { Request req; int yes; u32 attempt; u64 offer_at, offer_until; } Answer;
 static Answer answers[PEERS];
-typedef struct Want { Request req; char who[33]; u32 attempt; } Want;
+typedef struct Want { Request req; char who[33]; u32 attempt; int session_ok; } Want;
 static Want wants[16], pending;
 static int nwants;
 typedef struct Get { Request req; u32 block; } Get;
@@ -463,7 +482,7 @@ static void advertise(Mod *m, u32 ip, u32 seq) {
     memcpy(b + HEAD + 72 + VER + NAME, m->item.label, LABEL);
     w64(b + NOTICE - 10, m->item.ui);
     b[NOTICE - 2] = (u8)pick_seat;
-    b[NOTICE - 1] = (u8)(list ? m->portrait[0] && !m->faceless : !ip && face_ready);
+    b[NOTICE - 1] = (u8)(list ? m->icon[0] && !m->faceless : !ip && face_ready);
     if (ip) net_share_send(ip, b, sizeof b);
     else room_send(b, sizeof b);
 }
@@ -490,7 +509,7 @@ static void picks_look(void) {
         }
     }
     if (!pressed && t - changed < 180) return;
-    if (m && !face_ready && m->portrait[0] && !told) face_ready = local_face(m, face_out);
+    if (m && !face_ready && m->portrait[0] && !told) face_ready = local_face(m, face_out, 0);
     if (t - told < 900) return;
     AcquireSRWLockShared(&lock);
     int current = serial == room.serial;
@@ -527,26 +546,27 @@ static void owner_tick(void) {
         for (LONG i = 0; i < nmods && !m; i++) if (!same(r.hash, empty_hash) && same(mods[i].index_hash, r.hash)) m = &mods[i];
         if (m && (!prepare(m) || !same(m->pack.hash, r.hash))) m = NULL;
     }
+    if (m && m->borrowed) m = NULL;
     int a = permission(r);
     for (int i = 0; i < PEERS; i++) if (matches(answers[i].req, r) && answers[i].attempt &&
         answers[i].attempt != pending.attempt) a = -1;
-    if (asking == BY_OWNER && (!here || !m)) {
+    if ((asking == BY_OWNER || asking == BY_SESSION) && (!here || !m)) {
         if (menu_ask_answer() < 0) return;
         asking = 0;
     }
-    if (here && a < 0 && m && ((m == picked && r.seq == sequence) || !r.seq || asking == BY_OWNER)) {
+    if (here && a < 0 && m && ((m == picked && r.seq == sequence) || !r.seq || asking == BY_OWNER || asking == BY_SESSION)) {
         const char *who = pending.who[0] ? pending.who : "A player";
         char q[200], d[300], s[32];
         snprintf(q, sizeof q, "%s wants your moveset!", who);
         snprintf(d, sizeof d, "Send %s %s (%s), including its plugins?", m->item.name, m->item.version, size_text(m->item.size, s, sizeof s));
-        if ((a = ask(BY_OWNER, q, d)) < 0) return;
+        if ((a = ask(pending.session_ok ? BY_SESSION : BY_OWNER, q, d)) < 0) return;
         remember(r, a)->attempt = pending.attempt;
         if (!a) menu_say("Sharing declined. Pick another fighter or try again.", 5000);
         if (a) { snprintf(sending, sizeof sending, "Sending %s to %s", m->item.name, who); menu_progress(sending, "", 0, 4000); }
     }
     u8 p[HEAD + 16];
-    int yes = a == 1 && m && here, ready = yes ? sender_ready(m) : 0;
-    head(p, M_ANSWER, r); p[HEAD] = (u8)(ready < 0 ? 2 : yes);
+    int yes = (a == 1 || a == 2) && m && here, ready = yes ? sender_ready(m) : 0;
+    head(p, M_ANSWER, r); p[HEAD] = (u8)(ready < 0 ? 2 : yes && a == 2 ? 3 : yes);
     w32(p + HEAD + 1, pending.attempt);
     net_share_send(r.ip, p, HEAD + 5);
     if (yes && ready > 0) {
@@ -610,7 +630,7 @@ static int serve_tick(void) {
         ReleaseSRWLockExclusive(&lock);
         if (!there) break;
         float part = 0;
-        if (permission(g.req) != 1 || !ldn_in_network(g.req.ip) || !package_block(g.req.hash, g.block, b + HEAD + 4, &part)) continue;
+        if (permission(g.req) <= 0 || !ldn_in_network(g.req.ip) || !package_block(g.req.hash, g.block, b + HEAD + 4, &part)) continue;
         head(b, M_BLOCK, g.req); w32(b + HEAD, g.block);
         net_share_send(g.req.ip, b, sizeof b);
         sent++;
@@ -636,7 +656,7 @@ static struct {
     char name[NAME], part[1400];
     u32 manifest_len, count, blocks, limit, next, got, reused;
     u64 total, asked_at, heard, sent_at;
-    int answer, info;
+    int answer, info, temporary;
     HANDLE file, map;
     u8 *data, *have;                         /* 1 asked for, 2 present */
     struct { u32 block; u64 at; } *fly;
@@ -680,8 +700,18 @@ static int get_open(void) {
         get.total > get.pick.item.size + aligned(8ull * get.count) || !workspace()) return 0;
     ULARGE_INTEGER room;
     if (GetDiskFreeSpaceExA(scratch, &room, NULL, NULL) && room.QuadPart < get.total + get.pick.item.size + (1ull << 30)) return 0;
-    snprintf(get.part, sizeof get.part, "%s/data.part", scratch);
-    get.file = CreateFileA(get.part, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (get.temporary) {
+        const char *run = fs_run_folder();
+        char args[100];
+        snprintf(args,sizeof args,"session %s",session);
+        if (!run || get.local || mods_run_script("mod_share.py",args,30000,NULL)) return 0;
+        snprintf(get.part,sizeof get.part,"%s/borrowed/data.part",run);
+        DWORD attrs = GetFileAttributesA(get.part);
+        if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_ENCRYPTED) ||
+            (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+    } else snprintf(get.part, sizeof get.part, "%s/data.part", scratch);
+    get.file = CreateFileA(get.part, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                           get.temporary ? OPEN_EXISTING : CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     LARGE_INTEGER end = {.QuadPart = (long long)get.total};
     if (get.file == INVALID_HANDLE_VALUE || !SetFilePointerEx(get.file, end, NULL, FILE_BEGIN) || !SetEndOfFile(get.file)) return 0;
     get.map = CreateFileMappingA(get.file, NULL, PAGE_READWRITE, 0, 0, NULL);
@@ -743,10 +773,26 @@ static void get_done(void) {
     hex_digest(expected, get.pick.req.hash);
     if (get.local) hex_digest(previous, get.previous);
     unmap();
-    snprintf(args, sizeof args, "install %s \"%s\" %u %s %s \"%s\"", session, folder, get.manifest_len, expected, previous, get.pick.item.version);
+    snprintf(args, sizeof args, "%s %s \"%s\" %u %s %s \"%s\"", get.temporary ? "borrow" : "install", session, folder, get.manifest_len, expected, previous, get.pick.item.version);
     snprintf(t, sizeof t, "Installing %s", folder);
     menu_progress(t, "Checking files and plugins...", 0.12f, 60000);
     if (mods_run_script("mod_share.py", args, 600000, NULL)) { get_fail("could not verify or install the moveset"); return; }
+    if (get.temporary) {
+        if (!swap_borrow(folder)) {
+            snprintf(args,sizeof args,"discard %s \"%s\"", session,folder);
+            mods_run_script("mod_share.py",args,30000,NULL);
+            get_fail("this moveset cannot be loaded for this session");
+            return;
+        }
+        has_borrowed = 1;
+        installed = get.pick;
+        get_close();
+        mod_share_again();
+        menu_progress(NULL,NULL,0,0);
+        menu_say("Ready for this session only.",6000);
+        select_again();
+        return;
+    }
     SAY("%s verified and installed", folder);
     installed = get.pick;
     snprintf(installed.item.name, NAME, "%s", folder);
@@ -773,36 +819,41 @@ static void get_done(void) {
     settings_restart();
 }
 static void get_ask_blocks(void) {
-    u8 p[HEAD + 2 + 4 * 256];
-    u32 want[256];
-    int n = 0, lost = 0;
-    AcquireSRWLockExclusive(&lock);
-    u64 t = now(), wait = (u64)(get.rtt * 4 < 250 ? 250 : get.rtt * 4);
-    int k = 0;
-    for (int i = 0; i < get.nfly; i++) {
-        if (get.have[get.fly[i].block] == 2) continue;
-        if (t - get.fly[i].at > wait) {
-            lost++;
-            if (n < 256) { want[n++] = get.fly[i].block; get.fly[i].at = t; }
+    for (int round = 0; round < 4; round++) {
+        u8 p[HEAD + 2 + 4 * 256];
+        u32 want[256];
+        int n = 0, lost = 0, more = 0;
+        AcquireSRWLockExclusive(&lock);
+        u64 t = now(), wait = (u64)(get.rtt * 4 < 250 ? 250 : get.rtt * 4);
+        int k = 0;
+        for (int i = 0; i < get.nfly; i++) {
+            if (get.have[get.fly[i].block] == 2) continue;
+            if (t - get.fly[i].at > wait) {
+                lost++;
+                if (n < 256) { want[n++] = get.fly[i].block; get.fly[i].at = t; }
+            }
+            get.fly[k++] = get.fly[i];
         }
-        get.fly[k++] = get.fly[i];
+        get.nfly = k;
+        /* (a few at a time: a request a block would be as many messages as the blocks themselves) */
+        double step = get.window > 64 ? get.window / 8 : 8;
+        if (!lost && k && get.window - k < step && t - get.sent_at < 15) { ReleaseSRWLockExclusive(&lock); return; }
+        if (lost && t - get.cut_at > wait) { get.window = get.window * 0.7 < 16 ? 16 : get.window * 0.7; get.cut_at = t; }
+        while (n < 256 && get.nfly < (int)get.window && get.nfly < FLY && get.next < get.limit) {
+            if (get.have[get.next] == 2) { get.next++; continue; }
+            get.have[get.next] = 1;
+            get.fly[get.nfly].block = get.next; get.fly[get.nfly++].at = t;
+            want[n++] = get.next++;
+        }
+        more = n == 256 && get.nfly < (int)get.window && get.nfly < FLY && get.next < get.limit;
+        ReleaseSRWLockExclusive(&lock);
+        if (!n) return;
+        get.sent_at = t;
+        head(p, M_GET, get.pick.req); w16(p + HEAD, (u32)n);
+        for (int i = 0; i < n; i++) w32(p + HEAD + 2 + 4 * i, want[i]);
+        net_share_send(get.pick.req.ip, p, (u32)(HEAD + 2 + 4 * n));
+        if (!more) return;
     }
-    get.nfly = k;
-    /* (a few at a time: a request a block would be as many messages as the blocks themselves) */
-    if (!lost && k && get.window - k < get.window / 4 && t - get.sent_at < 30) { ReleaseSRWLockExclusive(&lock); return; }
-    if (lost && t - get.cut_at > wait) { get.window = get.window * 0.7 < 16 ? 16 : get.window * 0.7; get.cut_at = t; }
-    while (n < 256 && get.nfly < (int)get.window && get.nfly < FLY && get.next < get.limit) {
-        if (get.have[get.next] == 2) { get.next++; continue; }
-        get.have[get.next] = 1;
-        get.fly[get.nfly].block = get.next; get.fly[get.nfly++].at = t;
-        want[n++] = get.next++;
-    }
-    ReleaseSRWLockExclusive(&lock);
-    if (!n) return;
-    get.sent_at = t;
-    head(p, M_GET, get.pick.req); w16(p + HEAD, (u32)n);
-    for (int i = 0; i < n; i++) w32(p + HEAD + 2 + 4 * i, want[i]);
-    net_share_send(get.pick.req.ip, p, (u32)(HEAD + 2 + 4 * n));
 }
 /* The non-picker chooses on a tie. If both picked the same moveset at once, only
  * one side asks, to avoid exchanging copies in opposite directions. */
@@ -886,6 +937,7 @@ static int taker_tick(void) {
     const char *who = get.pick.who, *ver = get.pick.item.version;
     Request req = get.pick.req;
     if (!ldn_in_network(req.ip) && asking != BY_TAKER) { get_fail("the other player left"); return 0; }
+    if (get.local && get.local->borrowed) { get_fail("a temporary moveset cannot be replaced or shared"); return 0; }
     if (get.state == G_ASK || get.state == G_OFFER) {
         const char *local = get.local ? get.local->item.version : "";
         if (get.state == G_OFFER) {
@@ -932,13 +984,13 @@ static int taker_tick(void) {
     }
     if (get.state == G_WAIT) {
         AcquireSRWLockExclusive(&lock);
-        int declined = get.answer == 0, failed = get.answer == 2, waits = get.answer == 1, ready = waits && get.info;
-        if (ready) get.state = G_TAKE;
+        int declined = get.answer == 0, failed = get.answer == 2, waits = get.answer == 1 || get.answer == 3, ready = waits && get.info;
+        if (ready) { get.state = G_TAKE; get.temporary = get.answer == 3; }
         ReleaseSRWLockExclusive(&lock);
         if (declined) { snprintf(d, sizeof d, "%s declined", who); get_fail(d); return 0; }
         if (failed) { get_fail("the other player's game could not send it"); return 0; }
         if (ready) {
-            if (!get_open()) get_fail("there is no room for it, or it is too big");
+            if (!get_open()) get_fail(get.temporary ? "encrypted session storage unavailable" : "there is no room for it, or it is too big");
             else if (!net_share_fast(req.ip)) menu_say("This goes through the lobby server, which is slow.\nTo be faster next time, both players can turn off \"Always use the relay\" in the Online settings. The other player can then see your IP address.", 12000);
             return 1;
         }
@@ -948,11 +1000,13 @@ static int taker_tick(void) {
         }
         if (t - get.began > (waits ? 900000 : 180000)) { get_fail("no answer"); return 0; }
         if (t - get.asked_at > 1000) {
-            u8 p[HEAD + 36];
+            u8 p[HEAD + 37];
             head(p, M_WANT, req);
             memcpy(p + HEAD, my_name, 32);
             w32(p + HEAD + 32, attempt);
-            net_share_send(req.ip, p, sizeof p);
+            /* Older owners ignore the extension. Retry in their original format. */
+            p[HEAD + 36] = 1;
+            net_share_send(req.ip, p, HEAD + 36 + (!get.local && t-get.began < 5000));
             get.asked_at = t;
         }
         return 0;
@@ -1033,6 +1087,7 @@ static void message(u32 src, const void *data, u32 len) {
     if (!room.live || !sender) { ReleaseSRWLockExclusive(&lock); return; }
     sender->heard = 1;
     Pick *notice = peers + (sender - members);
+    int wake = 0;
     switch (p[3]) {
     case M_INDEX:
         index_in(sender, r.seq, p + HEAD, len - HEAD);
@@ -1044,9 +1099,11 @@ static void message(u32 src, const void *data, u32 len) {
         if (len == HEAD + 8 && !r.seq) {
             sender->icon_req = r;
             sender->icon_want = r64(p + HEAD) & FACE_ALL;
+            wake = 1;
         } else if (len == HEAD + 8 && r.seq == room.serial && room.fighter >= 0) {
             sender->face_req = r;
             sender->face_want = r64(p + HEAD) & FACE_ALL;
+            wake = 1;
         }
         break;
     case M_FACE:
@@ -1096,29 +1153,35 @@ static void message(u32 src, const void *data, u32 len) {
         break;
     }
     case M_WANT:
-        if (len == HEAD + 36 && r32(p + HEAD + 32)) {
+        if ((len == HEAD + 36 || (len == HEAD + 37 && p[HEAD+36] == 1)) && r32(p + HEAD + 32)) {
             int have = 0;
             for (int i = 0; i < nwants; i++) have |= matches(wants[i].req, r);
             if (!have && nwants < 16) {
                 wants[nwants].req = r;
+                wants[nwants].session_ok = len == HEAD + 37;
                 wants[nwants].attempt = r32(p + HEAD + 32);
                 text_in(wants[nwants++].who, 33, p + HEAD, 32);
             }
         }
         break;
     case M_ANSWER:
-        if (len == HEAD + 5 && get.state == G_WAIT && matches(r, get.pick.req) && r32(p + HEAD + 1) == attempt)
+        if (len == HEAD + 5 && get.state == G_WAIT && matches(r, get.pick.req) && r32(p + HEAD + 1) == attempt) {
             get.answer = p[HEAD];
+            wake = 1;
+        }
         break;
     case M_INFO:
         if (len == HEAD + 16 && get.state == G_WAIT && matches(r, get.pick.req)) {
             get.manifest_len = r32(p + HEAD); get.total = r64(p + HEAD + 8); get.count = r32(p + HEAD + 4); get.info = 1;
+            wake = 1;
         }
         break;
     case M_GET:
-        if (len >= HEAD + 2 && len == HEAD + 2 + 4 * r16(p + HEAD))
+        if (len >= HEAD + 2 && len == HEAD + 2 + 4 * r16(p + HEAD)) {
             for (u32 i = 0, n = r16(p + HEAD); i < n && get_in - get_out < GETS; i++)
                 gets[get_in++ % GETS] = (Get){r, r32(p + HEAD + 2 + 4 * i)};
+            wake = 1;
+        }
         break;
     case M_BLOCK:
         if (len == HEAD + 4 + BLOCK && get.data && get.have && matches(r, get.pick.req)) {
@@ -1140,11 +1203,13 @@ static void message(u32 src, const void *data, u32 len) {
                 /* More on its way only makes it wait longer once the way is full, and the match's own messages with it. */
                 if (get.rtt > get.least + 150) { if (get.window > 16) get.window -= 0.25; }
                 else if (get.window < FLY) get.window += get.cut_at ? 4 / get.window : 1;
+                if (get.got == get.limit || get.got == get.blocks || !(get.got & 15)) wake = 1;
             }
         }
         break;
     }
     ReleaseSRWLockExclusive(&lock);
+    if (wake && share_wake) SetEvent(share_wake);
 }
 
 static void leave_room(void) {
@@ -1178,6 +1243,7 @@ static DWORD WINAPI share_thread(void *unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"mod share");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    share_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
     get.answer = -1;
     memset(&no_hash, 0xFF, sizeof no_hash);
     room.serial = sequence = revision = (u32)now() | 1;
@@ -1242,7 +1308,8 @@ static DWORD WINAPI share_thread(void *unused) {
         }
         if (asking == BY_OLD_ROOM && menu_ask_answer() >= 0) asking = 0;
         follow_host();
-        Sleep(busy ? 1 : 25);
+        if (share_wake) WaitForSingleObject(share_wake, busy ? 2 : 25);
+        else Sleep(busy ? 1 : 25);
     }
 }
 
@@ -1252,7 +1319,7 @@ void mod_share_start(const char *at) {
     if ((e && *e == '0') || !live_game() || root[0]) return;
     snprintf(root, sizeof root, "%s", at);
     for (char *s = root; *s; s++) if (*s == '\\') *s = '/';
-    if (yes && (*yes == '0' || *yes == '1')) auto_answer = *yes == '1';
+    if (yes && (*yes == '0' || *yes == '1' || *yes == '2')) auto_answer = *yes - '0';
     net_share_sink(message);
     HANDLE t = CreateThread(NULL, 0, share_thread, NULL, 0, NULL);
     if (t) CloseHandle(t);

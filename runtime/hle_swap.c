@@ -339,6 +339,16 @@ static void add_goes_on(float part, const char *detail) {
     if (part > most_shown) most_shown = part;
     menu_progress(t, detail, what_from + (1 - what_from) * most_shown, 1500);
 }
+/* A session grant is only for this game. Never fall through to a restart. */
+int swap_borrow(const char *name) {
+    if (InterlockedCompareExchange(&begun,1,0)) return 0;
+    most_shown = 0;
+    swap_name(name,0.18f);
+    int ok = open_add_try(name,add_goes_on);
+    swap_name("",0);
+    InterlockedExchange(&begun,0);
+    return ok;
+}
 static int into_this_one(void) {
     static char names[16384];
     char scene[32];

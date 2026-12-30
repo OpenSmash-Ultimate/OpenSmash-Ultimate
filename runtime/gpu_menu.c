@@ -393,6 +393,7 @@ static int restart_pending;
 static volatile LONG ask_state;
 static char ask_q[200], ask_detail[400];
 static int ask_opened;
+static int ask_scope;
 static int ask_yes = 1;   /* (the button chosen: OK, or Not Now) */
 #define R_ASK 9001   /* (confirm's, no row of a page) */
 static int *overlay_on;           /* the frame-rate overlay's switch (gpu_d3d11.c) */
@@ -432,22 +433,25 @@ static int osk_max = 32, osk_min, osk_scripted; /* (osk_scripted: SSBU_MENU_OSK'
 /* The game's page of switches (menu_picks_run, hle_applet.c's web pages): asked from the game's thread, shown as the
  * P_PICKS page and answered here, as the keyboard is. 0 none, 1 asked, 2 open, 3 Play, 4 backed out. */
 static volatile LONG picks_state;
-int menu_ask(const char *question, const char *detail)
+static int ask_begin(const char *question, const char *detail, int scope)
 {
     if (ask_state || osk_state || picks_state)
         return 0;
+    ask_scope = scope;
     snprintf(ask_q, sizeof ask_q, "%s", question);
     snprintf(ask_detail, sizeof ask_detail, "%s", detail);
     InterlockedExchange(&ask_state, 1);
     return 1;
 }
+int menu_ask(const char *question, const char *detail) { return ask_begin(question, detail, 0); }
+int menu_ask_share(const char *question, const char *detail) { return ask_begin(question, detail, 1); }
 int menu_ask_answer(void)
 {
     LONG a = ask_state;
     if (a < 3)
         return -1;
     InterlockedExchange(&ask_state, 0);
-    return a == 3;
+    return a == 5 ? 2 : a == 3;
 }
 static char picks_title[160];
 static const MenuPick *picks_toggles, *picks_cycle;
@@ -3009,7 +3013,7 @@ static void move_cursor(int dir)
 /* ---- the pointer ------------------------------------------------------------------------------ */
 /* What can be pointed at, as the last draw placed it (menu_draw notes it, so the layout has one home).
  * Same thread as the rest of the menu: menu_frame and menu_draw run at the present. */
-enum { HIT_PAGE = 1, HIT_ROW, HIT_GRID, HIT_YES, HIT_NO, HIT_RESTART, HIT_QUIT, HIT_PREV, HIT_NEXT, HIT_NEWS };
+enum { HIT_PAGE = 1, HIT_ROW, HIT_GRID, HIT_YES, HIT_NO, HIT_SESSION, HIT_RESTART, HIT_QUIT, HIT_PREV, HIT_NEXT, HIT_NEWS };
 typedef struct Hit
 {
     float x0, y0, x1, y1, value_x, value_mid;
@@ -3064,8 +3068,8 @@ static void mouse_hover(void)
     const Hit *t = hit_at(NULL);
     if (!t)
         return;
-    if (confirm == R_ASK && (t->kind == HIT_YES || t->kind == HIT_NO))
-        ask_yes = t->kind == HIT_YES;
+    if (confirm == R_ASK && (t->kind == HIT_YES || t->kind == HIT_NO || t->kind == HIT_SESSION))
+        ask_yes = t->kind == HIT_SESSION ? 2 : t->kind == HIT_YES;
     else if (t->kind == HIT_GRID)
     {
         grid_r = t->a;
@@ -3092,7 +3096,7 @@ static void event(int ev, unsigned ch)
     if (confirm)
     {
         if (confirm == R_ASK && (ev == EV_LEFT || ev == EV_RIGHT))
-            ask_yes = ev == EV_RIGHT;
+            ask_yes = ask_scope ? (ask_yes + (ev == EV_RIGHT ? 1 : 2)) % 3 : ev == EV_RIGHT;
         else if (confirm == R_ASK && !ask_yes && (ev == EV_A || ev == EV_ENTER))
             event(EV_B, 0);
         else if (ev == EV_A || ev == EV_ENTER)
@@ -3101,7 +3105,7 @@ static void event(int ev, unsigned ch)
             confirm = 0;
             if (what == R_ASK)
             {
-                InterlockedExchange(&ask_state, 3);
+                InterlockedExchange(&ask_state, ask_yes == 2 ? 5 : 3);
                 if (ask_opened)
                     close_menu();
                 return;
@@ -3275,8 +3279,9 @@ static void mouse_press(int v)
     case HIT_NEXT:
         event(h.kind == HIT_PREV ? EV_PREV : EV_NEXT, 0);
         break;
+    case HIT_SESSION:
     case HIT_YES:
-        ask_yes = 1;
+        ask_yes = h.kind == HIT_SESSION ? 2 : 1;
         event(EV_A, 0);
         break;
     case HIT_NO:
@@ -3583,9 +3588,6 @@ static int news_tab_up(void)
     return !open_ && !news_open_ && !osk_state && n && n->n > 0 && news_on_main_menu();
 }
 int menu_tab_visible(void) {
-#ifdef _WIN32
-    if (mod_room_visible()) return 1;
-#endif
     return news_tab_up() || corner_on;
 }
 
@@ -5009,11 +5011,20 @@ static void confirm_draw(float w, float h, float s)
 {
     if (confirm == R_ASK)
     { /* (as the game asks) */
-        GbRect at[2];
+        GbRect at[3];
         nhits = 0;
+#ifdef _WIN32
+        if (share_native_active()) {
+            float zoom = fminf(w / 1920, h / 1080);
+            for (int k=0;k<2+ask_scope;k++) {
+                GbRect b=gb_button(k,k==ask_yes);
+                at[k]=(GbRect){w/2+(b.x-GB_W/2)*zoom,h/2+(b.y-GB_H/2)*zoom,b.w*zoom,b.h*zoom};
+            }
+        } else
+#endif
         gb_ask(w, h, ask_q, ask_detail, ask_yes, at);
-        for (int k = 0; k < 2; k++)
-            hit_add(at[k].x, at[k].y, at[k].w, at[k].h, k ? HIT_YES : HIT_NO, 0, 0);
+        for (int k = 0; k < 2 + ask_scope; k++)
+            hit_add(at[k].x, at[k].y, at[k].w, at[k].h, k == 2 ? HIT_SESSION : k ? HIT_YES : HIT_NO, 0, 0);
         return;
     }
     const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(150, 155, 170, 255), AMBER = OVL_RGBA(245, 190, 90, 255);
@@ -5097,7 +5108,7 @@ void menu_draw(float w, float h)
         float part = -1;
         int going = !news_open_ && !game_fight_on() && going_now(title, detail, sizeof title, &part);
 #ifdef _WIN32
-        if (!news_open_ && !news_tab_up() && mod_room_visible() && share_draw(w, h, going ? title : NULL, part))
+        if (share_native_active())
             return;
 #endif
         if (going)

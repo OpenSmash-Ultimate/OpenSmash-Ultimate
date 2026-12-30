@@ -39,7 +39,7 @@ int open_add_try(const char *names, void (*progress)(float part, const char *det
 
 u64 open_add_next(void);
 u64 rt_guest_room(u64 size);           /* (host.c) */
-void fs_mod_added(const char *folder);
+void fs_mod_added(const char *folder, int temporary);
 const char *fs_mod_listed(int i, int *since);   /* (the i-th mods folder the game reads, NULL past the last; since: added while it is open) */
 const char *fs_run_folder(void);       /* a folder of this game's own, gone after it */
 int live_game(void);
@@ -105,6 +105,7 @@ static u8 *read_file(const char *path, u64 *size) {
 
 enum { NRO_MAX = 32 };
 static char work[700];
+static int borrowing;
 static volatile LONG state;   /* 0 none, 1 made, 2 being put in, 3 in, -1 failed */
 static u8 *new_table, *new_search;
 static u64 table_size, search_size;
@@ -508,7 +509,7 @@ static void frame_end(Cpu *c, const u64 args[8], void *unused) {
         char path[800];
         snprintf(path, sizeof path, "%s/new_data.bin", work);
         ok = open_add_data(path) && put_in(c);
-        for (int i = 0; ok && i < adds_n; i++) fs_mod_added(adds[i].name);
+        for (int i = 0; ok && i < adds_n; i++) fs_mod_added(adds[i].name, borrowing);
         ok = ok && add_texts(c) && add_reads(c);
         names = announcer_names();
     } else if (k <= adds_n) {
@@ -566,7 +567,8 @@ static int make(const char *names) {
     if (!(new_search = read_file(path, &search_size)) || search_size < 0x14) return 0;
     if (!read_waits()) return 0;
     for (int i = 0; i < adds_n; i++) {
-        snprintf(path, sizeof path, "%s/mods/%s/plugin.nro", mods_root(), adds[i].name);
+        if (borrowing) snprintf(path,sizeof path,"%s/borrowed/files/%s/plugin.nro",fs_run_folder(),adds[i].name);
+        else snprintf(path, sizeof path, "%s/mods/%s/plugin.nro", mods_root(), adds[i].name);
         adds[i].code = read_file(path, &adds[i].size);
         if (!adds[i].code && GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return 0;
     }
@@ -580,8 +582,13 @@ int open_add_try(const char *names, void (*progress)(float part, const char *det
     if (!open_add_can() || !run || !ready()) return 0;
     say_part = progress;
     progress(0.02f, "You can keep playing while it goes on.");
-    snprintf(work, sizeof work, "%s/add%d", run, ++tries);
-    CreateDirectoryA(work, NULL);
+    char session_path[1200];
+    snprintf(session_path,sizeof session_path,"%s/borrowed/files/%s",run,names);
+    DWORD attr = GetFileAttributesA(session_path);
+    borrowing = attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_ENCRYPTED);
+    if (snprintf(work,sizeof work,"%s/%sadd%d",run,borrowing ? "borrowed/" : "",++tries) >= (int)sizeof work ||
+        !CreateDirectoryA(work,NULL)) return 0;
+    if (borrowing && !(GetFileAttributesA(work) & FILE_ATTRIBUTE_ENCRYPTED)) return 0;
     ULONGLONG t0 = GetTickCount64();
     int made = make(names);
     SAY("%s in %.1f s", made ? "the longer tables are made" : "not in the open game: looked", (double)(GetTickCount64() - t0) / 1000);

@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -96,6 +97,16 @@ class Install(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "offered version"):
             share.install(*self.args, version="9.99")
         self.assertEqual((self.old / "plugin.nro").read_bytes(), b"old")
+
+    def test_roster_icon_and_card_are_independent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = fixture(root, "1", b"plugin")
+            for kind in (3, 7, 1):
+                write(folder / f"ui/replace/chara/chara_{kind}/chara_{kind}_custom_00.bntx", b"image")
+            card, icon = next(share.catalog(root)).rstrip().split("\t")[-2:]
+            self.assertIn("/chara_1/", card)
+            self.assertIn("/chara_7/", icon)
 
     def test_catalog_skips_inactive_mods_and_whole_packs(self):
         root = Path(self.tree.root)
@@ -393,6 +404,21 @@ class Peers(unittest.TestCase):
         installed, sent, logs = self.exchange(("0", "1"))
         self.assertEqual((installed, sent), ([], [[], []]), logs)
         self.assertIn("declined", logs[1])
+
+    def test_session_copy_never_installed(self):
+        fixture(self.a, "1.0", b"new")
+        installed, _, logs = self.exchange(("2", "1"))
+        self.assertFalse((self.b / "mods/Fighter").exists())
+        self.assertFalse((self.b / "mods/mods.json").exists())
+        if "encrypted session storage unavailable" in logs[1]:
+            self.skipTest("EFS unavailable")
+        self.assertEqual(installed, [1], logs)
+        self.assertIn("verified encrypted session mod Fighter", logs[1])
+        for _ in range(100):
+            if not list(self.b.glob("dump/skyline/run/*/borrowed")):
+                break
+            time.sleep(0.05)
+        self.assertFalse(list(self.b.glob("dump/skyline/run/*/borrowed")))
 
     def test_request_from_guest_tile_without_owner_picking(self):
         a = fixture(self.a, "1.0", b"new")

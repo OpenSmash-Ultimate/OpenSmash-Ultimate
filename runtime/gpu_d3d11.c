@@ -4966,6 +4966,15 @@ static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, fl
     u64 size = d.type == TIC_3D ? texture_3d_size(&d) : texture_layer_size(&d) * layers;
     int watch = watched(g, size);
     u64 sh = watch ? 0 : sample_hash(g, size);
+#ifdef _WIN32
+    const u8 *atlas = NULL;
+    if (d.width == 8 && d.height == 8 && layers == 1 && size >= 32 &&
+        !memcmp(P(u8,g), "\xffO\0\0\0\0\0\0\xffS\0\0\0\0\0\0\xffS\0\0\0\0\0\0\xff" "4\0\0\0\0\0\0", 32)) {
+        extern const u8 *menu_share_atlas(u64 frame, u64 *version);
+        atlas = menu_share_atlas(gfx_stat_presented, &sh);
+        if (atlas) watch = 0;
+    }
+#endif
     Texture *free_slot = NULL, *lru = NULL, *hit = texture_find(g, tic);
     if (hit) {
         if (watch) texture_ask(hit);
@@ -4990,6 +4999,17 @@ static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, fl
     if (t != hit) { t->guest = g; memcpy(t->tic, tic, 32); texture_index_add(t); }
     t->dec = NULL;   /* (a slot's pending decode was cancelled above when it had one) */
     if (watch) watch_written(g, size, &t->seen);   /* (before reading: a write meanwhile is news next frame) */
+    if (atlas) {
+        D3D11_TEXTURE2D_DESC desc = {2048,1728,1,1,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,{1,0},D3D11_USAGE_IMMUTABLE,D3D11_BIND_SHADER_RESOURCE,0,0};
+        D3D11_SUBRESOURCE_DATA init = {atlas, 2048*4, 0};
+        if (FAILED(ID3D11Device_CreateTexture2D(dev,&desc,&init,&t->tex))) return NULL;
+        if (FAILED(ID3D11Device_CreateShaderResourceView(dev,(ID3D11Resource *)t->tex,NULL,&t->srv))) {
+            ID3D11Texture2D_Release(t->tex); t->tex=NULL; return NULL;
+        }
+        t->guest=g; t->size=size; t->bytes=2048*1728*4; t->watched=0; t->stale=0;
+        t->sample_hash=sh; t->used=++tick; t->asked=gfx_stat_presented;
+        return t->srv;
+    }
     if (d.type == TIC_3D) {   /* level 0 only, which is all a lookup table has */
         D3D11_TEXTURE3D_DESC td = {d.width, d.height, d.depth, 1, d.dxgi, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
         u32 rowb = DIV_UP_(d.width, d.bw) * d.bytes, rows = DIV_UP_(d.height, d.bh);

@@ -3,6 +3,24 @@
 #include "../../runtime/hle_mod_share.c"
 #include "noswap.h"
 
+const char *fs_run_folder(void) {
+    static char run[1200];
+    CreateDirectoryA("dump", NULL);
+    CreateDirectoryA("dump/skyline", NULL);
+    CreateDirectoryA("dump/skyline/run", NULL);
+    snprintf(run,sizeof run,"dump/skyline/run/%lu",GetCurrentProcessId());
+    CreateDirectoryA(run,NULL);
+    return run;
+}
+int swap_borrow(const char *name) {
+    char path[1400];
+    snprintf(path,sizeof path,"%s/borrowed/files/%s/plugin.nro",fs_run_folder(),name);
+    DWORD a = GetFileAttributesA(path);
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_ENCRYPTED)) return 0;
+    fprintf(stderr,"verified encrypted session mod %s\n", name);
+    printf("installed %s\n",name);
+    return 1;
+}
 static u32 me;
 static const char *responses;
 static const char *python;
@@ -28,9 +46,10 @@ void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned versi
                float x, float y, float dw, float dh) {}
 void swap_name(const char *what, float part) { printf("installed %s\n", what); }
 int menu_ask(const char *q, const char *detail) { return 1; }
+int menu_ask_share(const char *q, const char *detail) { return 1; }
 int menu_ask_answer(void) {
     if (!*responses) abort();
-    return *responses++ == '1';
+    return *responses++ - '0';
 }
 int mods_run_script(const char *script, const char *args, unsigned wait_ms, void (*tick)(unsigned ms)) {
     char cmd[2400];

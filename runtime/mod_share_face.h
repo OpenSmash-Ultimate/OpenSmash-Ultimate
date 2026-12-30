@@ -1,11 +1,11 @@
-/* Included only in hle_mod_share.c. Decode a LOCAL chara_1 texture (the select card's; chara_3 for a mod without one), never one
+/* Included only in hle_mod_share.c. Decode LOCAL chara_7 icons and a chara_1 texture (the select card's; chara_3 for a mod without one), never one
  * supplied by the network. The only preview format on the wire is a fixed
  * 240x128 RGBA4444 thumbnail, with no paths, compression or executable data. */
 #include "../ssbu-recomp/runtime/tex_decode.h"
 enum { FACE_W = SHARE_FACE_W, FACE_H = SHARE_FACE_H, FACE_BYTES = FACE_W * FACE_H * 2, FACE_BLOCKS = FACE_BYTES / BLOCK };
 #define FACE_ALL ((1ull << FACE_BLOCKS) - 1)
 
-static int thumbnail(const u8 *src, u32 n, u8 *out) {
+static int thumbnail(const u8 *src, u32 n, u8 *out, int icon) {
     if (n < 128 || memcmp(src, "BNTX", 4)) return 0;
     u32 at = 0;
     while (at <= n - 128 && memcmp(src + at, "BRTI", 4)) at++;
@@ -28,6 +28,14 @@ static int thumbnail(const u8 *src, u32 n, u8 *out) {
         ok = raw || tex_decode_rgba8(fmt == 0x20 ? 0x4d : fmt == 0x1c ? 0x44 : 0x42, linear, w, h, rgba) == 0;
     }
     if (ok) {
+        if (icon) {   /* chara_7 has its own framing. Keep the entire tile. */
+            for (int y = 0; y < FACE_H; y++) for (int x = 0; x < FACE_W; x++) {
+                unsigned sx = (2*x+1)*w/(2*FACE_W), sy = (2*y+1)*h/(2*FACE_H);
+                const u8 *p = rgba + (sy*w+sx)*4;
+                w16(out + (y*FACE_W+x)*2, (p[0] >> 4) | (p[1] & 240) | ((p[2] & 240) << 4) | ((p[3] & 240) << 8));
+            }
+            goto done;
+        }
         if (w == h) {   /* chara_1, as the game puts it on the card: 1:1 at 1080p, the card's 449x245 from (21, 73) of its 512x512 */
             float k = (float)w / 512;
             for (int y = 0; y < FACE_H; y++) for (int x = 0; x < FACE_W; x++) {
@@ -74,15 +82,17 @@ done:
     return ok;
 }
 
-static int local_face(const Mod *m, u8 *out) {
-    if (!m->portrait[0]) return 0;
+static int local_face(const Mod *m, u8 *out, int icon) {
+    const char *source = icon ? m->icon : m->portrait;
+    if (!source[0]) return 0;
     char path[1800];
-    snprintf(path, sizeof path, "%s/mods/%s/%s", root, m->item.name, m->portrait);
+    if (m->borrowed) snprintf(path,sizeof path,"%s/borrowed/files/%s/%s",fs_run_folder(),m->item.name,source);
+    else snprintf(path, sizeof path, "%s/mods/%s/%s", root, m->item.name, source);
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     long n = !fseek(f, 0, SEEK_END) ? ftell(f) : 0;
     u8 *data = n > 0 && n <= (64 << 20) ? malloc((size_t)n) : NULL;
-    int ok = data && !fseek(f, 0, SEEK_SET) && fread(data, 1, n, f) == (size_t)n && thumbnail(data, n, out);
+    int ok = data && !fseek(f, 0, SEEK_SET) && fread(data, 1, n, f) == (size_t)n && thumbnail(data, n, out, icon);
     fclose(f);
     free(data);
     return ok;

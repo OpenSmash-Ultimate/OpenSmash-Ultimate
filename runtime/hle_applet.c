@@ -219,7 +219,7 @@ static void css_loop(Cpu *c) {
             if (!players || players + 16ull * i >= end || ld64(hand) != ld64(hands)) continue;
             /* The remote card also has a hand record, but no visible glove. */
             float y = *P(float, hand + 0xe4);
-            at[i] = (ShareHand){*P(float, hand + 0xe0), y, pads[i] >= 0 && pads[i] < 8, pads[i], y < -140};
+            at[i] = (ShareHand){*P(float, hand + 0xe0), y, pads[i] >= 0 && pads[i] < 8, pads[i]};
         }
         mod_room_hands(at);
         mod_room_cards(ui, pads);

@@ -322,7 +322,7 @@ static int extras_tick(void) {
             Mod *o = mods + j;
             if (!o->face && !o->faceless) {
                 u8 *face = malloc(FACE_BYTES);
-                if (face && local_face(o, face)) o->face = face;
+                if (face && local_face(o, face, 1)) o->face = face;
                 else { free(face); o->faceless = 1; }
             }
             break;
@@ -644,10 +644,6 @@ int mod_room_view(ShareView *v) {
     for (int j = 0; j < nmods; j++) status[j] = availability(j);
     for (int i = 0; i < PEERS; i++) silent |= members[i].ip && !members[i].heard;
     v->dx = room.dx; v->dy = room.dy;
-    memcpy(v->hand, room.hands, sizeof v->hand);
-    /* Once locked in, the glove moves to Ready to Fight. The game's hand
-     * record still points at the token on the grid. */
-    if (room.accepted && room.seat >= 0 && room.seat < 8 && !room.replay) v->hand[room.seat].there = 0;
     for (unsigned i = 0; i < room.count; i++) {
         int id = ui_mod(room.tiles[i].ui, -1);
         Extra *e = id < 0 ? extra_ui(room.tiles[i].ui) : NULL;
@@ -694,9 +690,8 @@ int mod_room_view(ShareView *v) {
         v->msg = differ ? "Your copy of this fighter is different  Minus: ask again" : "You don't have this fighter  Minus: ask for it";
     if (!same(room.over, empty_hash)) {
         Extra *e = extra_of(0, room.over);
-        static char say[120];
-        if (e) snprintf(say, sizeof say, "%s has this fighter and you don't  A: ask for it", e->pick.who);
-        if (e) v->msg = say;
+        if (e) snprintf(v->hover, sizeof v->hover, "%s has this fighter and you don't  A: ask for it", e->pick.who);
+        if (e) v->msg = v->hover;
     }
     ReleaseSRWLockShared(&lock);
     return 1;

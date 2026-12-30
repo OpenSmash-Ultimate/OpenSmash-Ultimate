@@ -4049,6 +4049,15 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
     u64 size = is3d ? texture_3d_size(&d) : texture_layer_size(&d) * layers;
     int watch = watched(g, size);
     u64 sh = watch ? 0 : sample_hash(g, size);
+#ifdef _WIN32
+    const u8 *atlas = NULL;
+    if (d.width == 8 && d.height == 8 && layers == 1 && size >= 32 &&
+        !memcmp(P(u8,g), "\xffO\0\0\0\0\0\0\xffS\0\0\0\0\0\0\xffS\0\0\0\0\0\0\xff" "4\0\0\0\0\0\0", 32)) {
+        extern const u8 *menu_share_atlas(u64 frame, u64 *version);
+        atlas = menu_share_atlas(gfx_stat_presented, &sh);
+        if (atlas) watch = 0;
+    }
+#endif
 #ifdef __linux__
     u64 guest_at = g;
     if (gpu_apart_on && !watch) gpu_apart_missed(g, size);
@@ -4131,6 +4140,14 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
         warn_texture(&d);
         return VK_NULL_HANDLE;
     }
+#ifdef _WIN32
+    if (atlas) {
+        d.width = 2048; d.height = 1728; levels = 1;
+        format = VK_FORMAT_R8G8B8A8_SRGB;
+        map = (VkComponentMapping){0};
+        d.bw = d.bh = 1; d.bytes = 4;
+    }
+#endif
     if (want1d) cube = 0;
     VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0,
                              is3d ? VK_IMAGE_TYPE_3D : want1d ? VK_IMAGE_TYPE_1D : VK_IMAGE_TYPE_2D, format,
@@ -4164,6 +4181,10 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
         return VK_NULL_HANDLE;
     }
     for (u32 i = 0; i < nregions; i++) {
+#ifdef _WIN32
+        if (atlas) memcpy(data, atlas, (size_t)d.width*d.height*4);
+        else
+#endif
         if (is3d) texture_read_3d(&d, TEX_FROM, data + regions[i].bufferOffset);
         else if (rgba) { memcpy(data + regions[i].bufferOffset, rgba[i], (size_t)regions[i].imageExtent.width * regions[i].imageExtent.height * 4); free(rgba[i]); }
         else texture_read(&d, TEX_FROM, i / levels, i % levels, data + regions[i].bufferOffset);

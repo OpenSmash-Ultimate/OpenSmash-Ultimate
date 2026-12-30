@@ -15,15 +15,26 @@ enum { GB_W = 1346, GB_H = 804, GB_BAR_W = 860, GB_BAR_H = 136 };   /* (1080p pi
 
 typedef struct GbRect { float x, y, w, h; } GbRect;
 /* the two buttons in the box (yes: right), larger when it is the one chosen */
+static void gb_choices(const char *names[3]) {
+    names[0] = ui_text(ask_scope ? "No" : "Not Now");
+    names[1] = ui_text(ask_scope ? "Yes" : "OK");
+    names[2] = ask_scope ? "Yes (this session only)" : "";
+}
 static GbRect gb_button(int yes, int chosen)
 {
+    if (ask_scope) {
+        float w = (yes == 2 ? 640 : 236) + (chosen ? 40 : 0);
+        float h = chosen ? 123 : 94, cx = yes == 1 ? 198 : yes == 2 ? 673 : 1148;
+        return (GbRect){cx-w/2,686-h/2,w,h};
+    }
     float w = chosen ? 583 : 531, h = chosen ? 123 : 94, cx = yes ? 988 : 358, cy = 686;
     return (GbRect){cx - w / 2, cy - h / 2, w, h};
 }
 
 #ifdef _WIN32
 #pragma comment(lib, "gdi32.lib")
-static struct { unsigned char *px; unsigned w, h, version; size_t cap; char key[4096]; } gb;
+typedef struct { unsigned char *px; unsigned w, h, version; size_t cap; char key[8192]; } GamePicture;
+static GamePicture gb;
 static HFONT gb_fonts[2];
 static int gb_state;      /* 0 not tried, 1 the fonts are there, -1 not */
 static const wchar_t *gb_bold = L"Open Sans";
@@ -214,23 +225,10 @@ static void gb_plain(float x, float y, float w, float h, float s)   /* (no pictu
     ovl_rect(x + 3 * s, y + 3 * s, w - 6 * s, h - 6 * s, GB_PALE);
 }
 
-/* The question, over everything: yes 1 when OK is the one chosen. at[0], at[1]: where the No and Yes buttons are. */
-static void gb_ask(float w, float h, const char *q, const char *detail, int yes, GbRect at[2])
-{
-    float s = h / 1080;
-    if (w / s < GB_W + 80) s = w / (GB_W + 80);
-    float bw = GB_W * s, bh = GB_H * s, x = floorf((w - bw) / 2), y = floorf((h - bh) / 2);
-    const char *names[2] = {ui_text("Not Now"), ui_text("OK")};
-    ovl_rect(0, 0, w, h, OVL_RGBA(255, 255, 255, 110));
-    gb_shadow(x, y, bw, bh, s);
-    for (int k = 0; k < 2; k++)
-    {
-        GbRect r = gb_button(k, k == yes);
-        at[k] = (GbRect){x + r.x * s, y + r.y * s, r.w * s, r.h * s};
-    }
-    char text[620];
-    snprintf(text, sizeof text, "%s\n\n%s", ui_text(q), ui_text(detail));
 #ifdef _WIN32
+static int gb_question(const char *text, const char *names[3], int yes, float s)
+{
+    float bw = GB_W * s, bh = GB_H * s;
     char key[900];
     snprintf(key, sizeof key, "ask %d %.4f %s %s\n%s", yes, s, names[0], names[1], text);
     int made = gb_begin(key, bw, bh);
@@ -241,7 +239,7 @@ static void gb_ask(float w, float h, const char *q, const char *detail, int yes,
         int n = gb_lines(text, 0, size * s, 0, 0, 0, 1180 * s, 0, 0, NULL);
         if (n > 9) { size *= 9.0f / (float)n; step *= 9.0f / (float)n; n = gb_lines(text, 0, size * s, 0, 0, 0, 1180 * s, 0, 0, NULL); }
         gb_lines(text, 0, size * s, bw / 2, (322 - step * (float)(n - 1) / 2) * s, step * s, 1180 * s, 0, 1, NULL);
-        for (int k = 0; k < 2; k++)
+        for (int k = 0; k < 2 + ask_scope; k++)
         {
             GbRect r = gb_button(k, k == yes);
             wchar_t t[80] = L"";
@@ -253,17 +251,40 @@ static void gb_ask(float w, float h, const char *q, const char *detail, int yes,
                 gb_fill((r.x + 17) * s, (r.y + 17) * s, (r.w - 34) * s, (r.h - 34) * s, GB_ORANGE);
             }
             else gb_fill(r.x * s, r.y * s, r.w * s, r.h * s, GB_GREY);
-            gb_line(t, 1, 50 * s, (r.x + r.w / 2) * s, (r.y + r.h / 2) * s, 0, k == yes ? OVL_RGBA(255, 255, 255, 255) : OVL_RGBA(226, 227, 228, 255),
+            gb_line(t, 1, (k == 2 ? 38 : 50) * s, (r.x + r.w / 2) * s, (r.y + r.h / 2) * s, 0, k == yes ? OVL_RGBA(255, 255, 255, 255) : OVL_RGBA(226, 227, 228, 255),
                     k == yes ? (int)(5 * s + 0.5f) : 0, 0);
         }
     }
+    return made;
+}
+#endif
+
+/* The question, over everything: yes 1 when OK is the one chosen. at[0], at[1]: where the No and Yes buttons are. */
+static void gb_ask(float w, float h, const char *q, const char *detail, int yes, GbRect at[3])
+{
+    float s = h / 1080;
+    if (w / s < GB_W + 80) s = w / (GB_W + 80);
+    float bw = GB_W * s, bh = GB_H * s, x = floorf((w - bw) / 2), y = floorf((h - bh) / 2);
+    const char *names[3];
+    gb_choices(names);
+    ovl_rect(0, 0, w, h, OVL_RGBA(255, 255, 255, 110));
+    gb_shadow(x, y, bw, bh, s);
+    for (int k = 0; k < 2 + ask_scope; k++)
+    {
+        GbRect r = gb_button(k, k == yes);
+        at[k] = (GbRect){x + r.x * s, y + r.y * s, r.w * s, r.h * s};
+    }
+    char text[620];
+    snprintf(text, sizeof text, "%s\n\n%s", ui_text(q), ui_text(detail));
+#ifdef _WIN32
+    int made = gb_question(text, names, yes, s);
     if (made >= 0) { gb_show(x, y); return; }
 #endif
     gb_plain(x, y, bw, bh, s);
     char lines[700];
     wrap(text, (int)(1180 / 20), lines, sizeof lines);
     ovl_text(x + 86 * s, y + 90 * s, 40 * s, GB_BLACK, lines);
-    for (int k = 0; k < 2; k++)
+    for (int k = 0; k < 2 + ask_scope; k++)
     {
         ovl_rect(at[k].x, at[k].y, at[k].w, at[k].h, k == yes ? GB_BLACK : GB_GREY);
         if (k == yes) ovl_rect(at[k].x + 9 * s, at[k].y + 9 * s, at[k].w - 18 * s, at[k].h - 18 * s, GB_ORANGE);

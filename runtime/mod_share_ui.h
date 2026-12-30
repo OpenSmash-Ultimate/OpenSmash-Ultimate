@@ -1,22 +1,22 @@
 /* Private Local Wireless only. The game thread supplies the actual select cards
  * and grid; the sharing thread owns files, prompts and network sends; the
- * present thread draws a copy of what they say (mod_share_draw.h). */
+ * layout and its materials use snapshots of that state. */
 #pragma once
 #ifdef _WIN32
 typedef struct ShareTile { u64 ui; float x, y; } ShareTile;
-/* a player's hand on the screen (the tiles' measure): what is drawn over the game's picture goes under it */
-typedef struct ShareHand { float x, y; int there, pad, pose; } ShareHand;
+/* Native cursor positions for hit testing. */
+typedef struct ShareHand { float x, y; int there, pad; } ShareHand;
 enum { SHARE_SAME, SHARE_CHECKING, SHARE_MISSING, SHARE_DIFFERENT };
-enum { SHARE_FACE_W = 240, SHARE_FACE_H = 128, SHARE_EXTRAS = 32 };
+enum { SHARE_FACE_W = 240, SHARE_FACE_H = 128, SHARE_EXTRAS = 64 };
 typedef struct ShareView {
     float dx, dy;                                     /* the tiles' size and their marks (the game's 1920x1080, middle 0, up +) */
     int ntiles;
     struct { float x, y; int status; } tile[256];
     int nextra;                                       /* the others' fighters that are not here: their tiles at the end */
     struct { float x, y; u64 ui; char name[64]; } extra[SHARE_EXTRAS];
-    ShareHand hand[8];
     struct { int status, preview; char name[64]; } card[4];   /* preview: draw the other player's fighter there */
     unsigned faces;                                   /* changes with the previews' pictures */
+    char hover[120];
     const char *msg;
 } ShareView;
 int mod_room_enabled(void);

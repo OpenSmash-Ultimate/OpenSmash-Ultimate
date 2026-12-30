@@ -47,7 +47,7 @@ NORMAL_COLS, NORMAL_ROWS = 13, 7                # what fits at size 07 (1868 x 5
 COMPE_W = 7 * 138.0                             # the tournament screen: 13 rows of 7 at size 08 (138 x 82)
 MAX_ROWS = 13                                   # the game keeps 13 row counts (object + 0x1d4)
 MAX_TILES = 1000                                # (they fit at the smallest size, the tournament screen too; chara_num a u16 past 255)
-VERSION = 1                                     # (tools/mods.py makes the files again when this changes)
+VERSION = 3                                     # (tools/mods.py makes the files again when this changes)
 CHR, CHR_BG = "set_parts_chr_s_{:02d}", "set_parts_chr_bg_s_{:02d}"
 
 
@@ -308,14 +308,159 @@ def add_rows(data, tiles):
 
 
 # ---- the two files -----------------------------------------------------------------------------
-def make_layout(arc, tiles):
+def sharing_texture(data):
+    # Reserve the original 512 bytes for an 8x8 RGBA8 texture and its alignment padding.
+    start = 0
+    while (start := data.find(b"BRTI", start+1)) >= 0:
+        if start+128 > len(data):
+            break
+        def ptr(at):
+            return struct.unpack_from("<Q", data, at)[0]
+        name = ptr(start+0x60)+2
+        if not data.startswith(b"com_white32^s\0", name):
+            continue
+        if struct.unpack_from("<I4xII", data, start+28) != (0x1d01,32,32):
+            break
+        table = ptr(start+112)
+        if table+8 > len(data) or ptr(table)+512 > len(data):
+            break
+        at = ptr(table)
+        tag = b"".join(bytes((255,c))+bytes(6) for c in b"OSS4")
+        # Guest shaders honour the BNTX component selectors. A stock mask
+        # reads (1,1,1,R), the dynamic texture is full colour.
+        body = bytearray(data)
+        struct.pack_into("<I4xII", body, start+28, 0x0b06, 8, 8)
+        body[start+88:start+92] = bytes((2,3,4,5))
+        body[at:at+len(tag)] = tag
+        return bytes(body)
+    return data
+
+
+def sharing_marks(lyt, atlas=False):
+    """Add a pool of hidden status signs to the grid, below the native cursors.
+    Each sign has a coloured back and an arrow, dots or exclamation mark.
+    No new texture files. Only use layouts with the expected grid and white texture."""
+    head, secs = sections(lyt)
+    names = [pane_name(s) for s in secs]
+    if "chr_s_btn" not in names or "oss_mark00" in names:
+        return lyt
+    start = names.index("chr_s_btn")
+    if secs[start + 1][:4] != b"pas1":
+        return lyt
+    depth = 1
+    for end in range(start + 2, len(secs)):
+        depth += (secs[end][:4] == b"pas1") - (secs[end][:4] == b"pae1")
+        if not depth:
+            break
+    if depth or CHR.format(0) not in names[start:end]:
+        return lyt
+    textures = next((s for s in secs if s[:4] == b"txl1"), None)
+    if not textures:
+        return lyt
+    offsets = struct.unpack_from("<%dI" % struct.unpack_from("<H", textures, 8)[0], textures, 12)
+    white = next((j for j, a in enumerate(offsets) if textures[12+a:].startswith(b"com_white32^s\0")), None)
+    if white is None:
+        return lyt
+    if atlas:
+        # The stock white material uses the equivalent 16px texture. Keep the
+        # 32px texture exclusively for the panes below.
+        atlas_index = len(offsets)
+        a = offsets[white]+12
+        textures[a:a+13] = b"com_white16^s"
+        textures[12:12+4*len(offsets)] = struct.pack(f"<{len(offsets)+1}I", *(a+4 for a in offsets),len(textures)-8)
+        textures.extend(b"com_white32^s\0\0\0")
+        struct.pack_into("<IH",textures,4,len(textures),len(offsets)+1)
+    mat = next(s for s in secs if s[:4] == b"mat1")
+    count = struct.unpack_from("<H", mat, 8)[0]
+    offsets = list(struct.unpack_from(f"<{count}I", mat, 12)) + [len(mat)]
+    template = next((mat[a:b] for a, b in zip(offsets, offsets[1:])
+                     if b-a == 84 and mat[a+28:a+32] == b"\x15\0\0\0" and
+                     struct.unpack_from("<H", mat, a+44)[0] == white), None)
+    if template is None:
+        return lyt
+    set_name(template, 0, "oss_ink", 28)
+    template[40:44] = bytes([255]*4)
+    more = [template]
+    if atlas:
+        image = template.copy()
+        set_name(image, 0, "oss_atlas", 28)
+        struct.pack_into("<H", image, 44, atlas_index)
+        more.append(image)
+    indices = offsets[:-1] + [len(mat)+i*len(template) for i in range(len(more))]
+    mat[12:12+4*count] = struct.pack(f"<{len(indices)}I", *(a+4*len(more) for a in indices))
+    mat.extend(b"".join(more))
+    struct.pack_into("<IH", mat, 4, len(mat), len(indices))
+    ink, cyan, gold, grey = (20,22,31), (67,221,255), (255,177,36), (172,182,194)
+    marks = []
+    for j in range(64):
+        def pane(name, x, y, w, h, color=None, angle=0):
+            sec = bytearray(136 if color else 84)
+            struct.pack_into("<4sIBBBB", sec, 0, b"pic1" if color else b"pan1", len(sec),
+                             3 if color else 2, 0, 255, 0)
+            set_name(sec, 12, f"oss_{name}{j:02d}", 24)
+            struct.pack_into("<10f", sec, 44, x,y,0,0,0,angle,1,1,w,h)
+            if color:
+                sec[84:100] = bytes((*color,255))*4
+                struct.pack_into("<HBB8f", sec, 100, count,1,0,0,0,1,0,0,1,1,1)
+            marks.append(sec)
+        pane("mark", 0,0,24,24)
+        marks.append(struct.pack("<4sI",b"pas1",8))
+        pane("edge",0,0,24,24,ink)
+        pane("blue",0,0,21,21,cyan)
+        pane("gold",0,0,21,21,gold)
+        pane("grey",0,0,21,21,grey)
+        pane("left",-3,3,10,3,ink,45)
+        pane("right",3,3,10,3,ink,-45)
+        pane("shaft",0,0,3,12,ink)
+        pane("bar",0,7,3,3,ink)
+        pane("bang",0,3,3,10,ink)
+        pane("dot",0,-6,3,3,ink)
+        for k in range(3):
+            pane(f"wait{k}",(k-1)*5,0,3,3,ink)
+        marks.append(struct.pack("<4sI",b"pae1",8))
+    if atlas:
+        pictures = []
+        def picture(name, u, v, w, h, x=0, y=0):
+            sec = bytearray(136)
+            struct.pack_into("<4sIBBBB", sec, 0, b"pic1",136,2,0,255,0)
+            set_name(sec,12,name,24)
+            struct.pack_into("<10f",sec,44,x,y,0,0,0,0,1,1,w,h)
+            sec[84:100] = bytes([255]*16)
+            l,r,t,b = (u+.5)/2048,(u+w-.5)/2048,(v+.5)/1728,(v+h-.5)/1728
+            struct.pack_into("<HBB8f",sec,100,count+1,1,0,l,t,r,t,l,b,r,b)
+            pictures.append(sec)
+        for i in range(64):
+            picture(f"oss_face{i:02d}", i%12*160,i//12*90,160,90)
+        for i in range(4):
+            picture(f"oss_card{i}", i*452,544,449,245,-726.5+457*i,-273.5)
+        picture("oss_status",0,792,890,64,485,502)
+        picture("oss_question",0,864,1346,804)
+        marks = pictures + marks
+    secs[end:end] = marks
+    body = b"".join(secs)
+    hdr = bytearray(head)
+    struct.pack_into("<IH", hdr, 12, len(hdr)+len(body), len(secs))
+    return bytes(hdr+body)
+
+
+def make_layout(arc, tiles, *, sharing=False):
     files = sarc_read(arc)
     by = {name: i for i, (name, _b, _a) in enumerate(files)}
     for need in (MAIN, INFO, SIZE_ANIM.format(BASE_SIZE)):
         if need not in by:
             raise Error(f"the layout archive has no {need}")
     name, body, align = files[by[MAIN]]
-    files[by[MAIN]] = (name, add_tiles(body, tiles)[0], align)
+    body = add_tiles(body, tiles)[0]
+    tex = by.get("timg/__Combined.bntx")
+    if sharing and tex is not None:
+        tn, raw, ta = files[tex]
+        tagged = sharing_texture(raw)
+        if tagged is not raw and b"com_white16^s\0" in raw:
+            marked = sharing_marks(body, True)
+            if marked != body:
+                files[tex] = (tn, tagged, ta)
+                body = marked
+    files[by[MAIN]] = (name, body, align)
     base = files[by[SIZE_ANIM.format(BASE_SIZE)]][1]
     names = []
     for size in range(FIRST_SIZE, FIRST_SIZE + SIZES):
@@ -332,15 +477,15 @@ def make_layout(arc, tiles):
     return sarc_write(files)
 
 
-def make(tiles, layout, arrangement):
+def make(tiles, layout, arrangement, *, sharing=False):
     """(layout.arc, chara_icon_arrangement.prc) for `tiles` tiles, from the game's (or a mod's) two."""
     if not GAME_TILES < tiles <= MAX_TILES:
         raise Error(f"{tiles} tiles: {GAME_TILES + 1} to {MAX_TILES}")
-    return make_layout(layout, tiles), add_rows(arrangement, tiles)
+    return make_layout(layout, tiles, sharing=sharing), add_rows(arrangement, tiles)
 
 
-def write_mod(folder, tiles, layout, arrangement):
-    lay, arr = make(tiles, layout, arrangement)
+def write_mod(folder, tiles, layout, arrangement, *, sharing=False):
+    lay, arr = make(tiles, layout, arrangement, sharing=sharing)
     for path, data in ((LAYOUT, lay), (ARRANGEMENT, arr)):
         out = os.path.join(folder, *path.split("/"))
         os.makedirs(os.path.dirname(out), exist_ok=True)

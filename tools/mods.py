@@ -2789,7 +2789,7 @@ def select_screen_count(tree, on):
     return max(len(entries), len(new)) + len(mod_config(tree, on)["new-fighters"]), arranged
 
 
-def select_screen(tree, on, table, folder, log):
+def select_screen(tree, on, table, folder, log, *, private_slots=0):
     """The select screen for as many fighters as the mods add (tools/css_layout.py): the game's holds 91
     tiles and its own fighters fill 87, so past 4 new fighters its layout and table are made again for
     91 + their number of tiles, smaller tiles the more there are, into `folder` (the game's layout, or a
@@ -2800,12 +2800,12 @@ def select_screen(tree, on, table, folder, log):
     import css_layout
     extra, arranged = select_screen_count(tree, on)
     paths = [css_layout.LAYOUT, css_layout.ARRANGEMENT]
-    if extra <= GAME_ROOM or arranged:
+    if (extra <= GAME_ROOM and not private_slots) or arranged:
         if arranged and extra > GAME_ROOM:
             log(f"{extra} new fighters: a mod's own select screen arrangement is used")
         shutil.rmtree(folder, ignore_errors=True)
         return []
-    tiles = min(css_layout.GAME_TILES + extra, css_layout.MAX_TILES)
+    tiles = min(css_layout.GAME_TILES + extra + private_slots, css_layout.MAX_TILES)
     base = None
     for name in on:   # (a mod's own copy of the screen's layout - a theme -: the last one, as it would win)
         for root in find_roots(os.path.join(tree.mods, name)) or [os.path.join(tree.mods, name)]:
@@ -2818,7 +2818,7 @@ def select_screen(tree, on, table, folder, log):
     else:
         layout = table.original(*table.file_targets(css_layout.LAYOUT)[0])
     arrangement = table.original(*table.file_targets(css_layout.ARRANGEMENT)[0])
-    key = hashlib.sha1(layout + arrangement + str((tiles, css_layout.VERSION)).encode()).hexdigest()
+    key = hashlib.sha1(layout + arrangement + str((tiles, bool(private_slots), css_layout.VERSION)).encode()).hexdigest()
     stamp = os.path.join(folder, "made.txt")
     files = [(p, os.path.join(folder, *p.split("/"))) for p in paths]
     try:
@@ -2828,7 +2828,7 @@ def select_screen(tree, on, table, folder, log):
         same = False
     if not same:
         shutil.rmtree(folder, ignore_errors=True)
-        css_layout.write_mod(folder, tiles, layout, arrangement)
+        css_layout.write_mod(folder, tiles, layout, arrangement, sharing=bool(private_slots))
         with open(stamp, "w", encoding="utf-8") as f:
             f.write(key + "\n")
     log(f"{extra} new fighters: the select screen made for {tiles} tiles" + (f" (on {os.path.relpath(base, tree.mods)})" if base else ""))
@@ -2842,7 +2842,9 @@ def select_screen_arcropolis(tree, on, log):
     try:
         arc_at = next(o for p, o, s in romfs_entries(image) if p == "data.arc")
         table = Table(Arc(lambda off, n: image.read(arc_at + off, n)))
-        made = select_screen(tree, on, table, os.path.join(tree.work, "select_screen"), log)
+        # Windows private rooms can list fighters before the first live install.
+        reserve = 64 if os.name == "nt" and os.environ.get("SSBU_MOD_SHARE") != "0" else 0
+        made = select_screen(tree, on, table, os.path.join(tree.work, "select_screen"), log, private_slots=reserve)
     finally:
         close_image(image)
     if not made:
