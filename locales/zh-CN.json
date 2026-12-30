@@ -398,6 +398,7 @@
     "In a room on this network: Local Wireless > Rooms List": "已进入局域网房间：本地无线联机 > 房间列表",
     "Input delay": "输入延迟",
     "Max ping in Quickplay": "Quickplay 最高延迟",
+    "Your opponent left. Searching for a new one...": "对手已离开。正在寻找新的对手...",
     "Only opponents whose own ping is up to this. After 5 minutes it opens to everyone.": "只匹配自身延迟不超过此值的对手。5 分钟后对所有人开放。",
     "Max ping %d: opens to everyone in %d:%02d": "最高延迟 %d：%d:%02d 后对所有人开放",
     "Install": "安装",

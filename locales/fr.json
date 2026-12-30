@@ -539,6 +539,7 @@
     "Direct connections": "Connexions directes",
     "Input delay": "Délai des commandes",
     "Max ping in Quickplay": "Ping maximal en Quickplay",
+    "Your opponent left. Searching for a new one...": "Votre adversaire est parti. Recherche d'un nouvel adversaire...",
     "Only opponents whose own ping is up to this. After 5 minutes it opens to everyone.": "Seulement les adversaires dont le ping ne dépasse pas cette valeur. Après 5 minutes, la recherche s'ouvre à tous.",
     "Max ping %d: opens to everyone in %d:%02d": "Ping maximal %d : ouvert à tous dans %d:%02d",
     "Rollback netcode": "Code réseau avec rollback",

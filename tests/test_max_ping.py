@@ -117,7 +117,8 @@ class MaxPingWiring(unittest.TestCase):
         """Read at every frame's end, with and without rollback; the Online step running is a match, not a search."""
         self.assertIn('online_search_frame();', read('runtime/hle_fight_test.c'))
         step = read('runtime/hle_online_delay.c')
-        self.assertIn('net_search_now(penalty_session_state() == 2, step_seen_ms && t - step_seen_ms < 2000);', step)
+        self.assertIn('int in = penalty_session_state() == 2, match = step_seen_ms && t - step_seen_ms < 2000;', step)
+        self.assertIn('    if (!in) search_met = 0;\n    else if (match) search_met = 1;\n    net_search_now(in, match);', step)
         self.assertEqual(step.count('step_seen_ms = GetTickCount64();'), 1)
 
     def test_again(self):

@@ -632,7 +632,8 @@ def write_if_changed(path, text):
     """Leave an identical file untouched so its object stays up to date. A changed one is
     written as a new file (modcache.replace_file)."""
     if os.path.exists(path):
-        with open(path, encoding="utf-8", newline="") as f:
+        # (undecodable: a file a full disk or a PC that went off left damaged is another one, no reason to stop - 0.6.5)
+        with open(path, encoding="utf-8", errors="replace", newline="") as f:
             if f.read() == text:
                 return False
     modcache.replace_file(path, text)

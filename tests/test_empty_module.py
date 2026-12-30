@@ -30,6 +30,17 @@ def table(symbols=(), relocs=()):
     return recomp.module_table(mod, 'tool', 0x7200000000, [(0x100, 0x140)], [])[0]
 
 
+class Damaged(unittest.TestCase):
+    def test_a_damaged_file_is_written_again(self):
+        """(0.6.5: "'utf-8' codec can't decode byte 0x8b in position 2" stopped the build at every try)"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, 'g0000.c')
+            src.write_bytes(b'\x00\x00\x8b\x00')
+            self.assertTrue(recomp.write_if_changed(str(src), 'int x;\n'))
+            self.assertEqual(src.read_bytes(), b'int x;\n')
+            self.assertFalse(recomp.write_if_changed(str(src), 'int x;\n'))
+
+
 class Table(unittest.TestCase):
     def test_words(self):
         self.assertIn('import_weak[] = {0};', table())
@@ -46,10 +57,10 @@ class Table(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_the_fingerprint_stays(self):
-        now, before = modcache.SAME_C['recomp.py'][0]
-        data = (ROOT / 'tools' / 'recomp.py').read_bytes().replace(b'\r\n', b'\n')
-        self.assertEqual(data.count(now.encode()), 1)
-        old = data.replace(now.encode(), before.encode())
+        data = old = (ROOT / 'tools' / 'recomp.py').read_bytes().replace(b'\r\n', b'\n')
+        for now, before in modcache.SAME_C['recomp.py']:
+            self.assertEqual(data.count(now.encode()), 1)
+            old = old.replace(now.encode(), before.encode())
         ast.parse(old)
         self.assertEqual(modcache.as_before('recomp.py', data), old)
 

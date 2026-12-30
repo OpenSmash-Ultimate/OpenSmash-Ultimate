@@ -2692,7 +2692,9 @@ function Step-Build {
     }
     if ($SkipBuild) { Write-Info 'the program, fonts, data, DLC and fighters; not the build itself (-SkipBuild)' }
     else { Write-Info 'the program, fonts, data, DLC and fighters, then the build and the shaders: about 10 minutes on a PC with 6 cores, longer on a slower one' }
-    if ($Script:CompilerLater -or ($BuildAfterUpdate -and $AcceptLicense)) { $build += '--accept-license' }   # (the second: LauncherForm.cs asked)
+    # (the second: the launcher asked. The third: they were accepted when the compiler was set up here, as Repair-CompilerForUpdate goes by;
+    # 0.6.5 asked again after a compiler folder left half deleted, and a no then stopped every update)
+    if ($Script:CompilerLater -or ($BuildAfterUpdate -and ($AcceptLicense -or (Get-CompilerRepairEvidence $Root)))) { $build += '--accept-license' }
     # (before the build, not after: the game is current from its link on, and build_game.py goes on for some time after that)
     if (-not $SkipBuild) { $null = New-Item -ItemType File -Path $checkOpen -Force -ErrorAction SilentlyContinue }   # (tools\skyline.py build takes it away at its end)
     $code = Invoke-Python $build

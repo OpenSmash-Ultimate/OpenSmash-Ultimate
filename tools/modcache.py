@@ -138,7 +138,9 @@ def meaning(name, data):
 # Edits to a generator source that change nothing it wrote before, only what it stopped on: (the text now, the text before), taken for
 # the text before in the fingerprint, so that no player's modules or plugins are written and compiled again for them.
 SAME_C = {"recomp.py": (('    out.append("    0\\n};\\nstatic const u8 import_weak[] = {" + "".join(f"{int(w)}," for _i, w in imports.values()) + "0};\\n")\n',
-                          '    out.append("    0\\n};\\nstatic const u8 import_weak[] = {" + ",".join(str(int(w)) for _i, w in imports.values()) + ",0};\\n")\n'),),   # (0.6.6: a module with no imports had "{,0}" there, which does not compile)
+                          '    out.append("    0\\n};\\nstatic const u8 import_weak[] = {" + ",".join(str(int(w)) for _i, w in imports.values()) + ",0};\\n")\n'),   # (0.6.6: a module with no imports had "{,0}" there, which does not compile)
+                         ('        with open(path, encoding="utf-8", errors="replace", newline="") as f:\n            if f.read() == text:\n',   # (0.6.6: a damaged file stopped it)
+                          '        with open(path, encoding="utf-8", newline="") as f:\n            if f.read() == text:\n')),
           "plugin_eh.py": (("    if v < 0:\n        raise ValueError(f\"uleb: {v} is negative\")\n", ""),   # (0.6.5: a negative one never ended)
                            ("    if delta and cfa >= 0:\n", "    if delta:\n"))}   # (0.6.5: a negative one ended in uleb)
 _MEANINGS = {}

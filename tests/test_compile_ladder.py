@@ -215,6 +215,8 @@ class CrashSignTests(unittest.TestCase):
                                  (0xC00000FD, '', 'exception 0xC00000FD'),        # clang-cl crashing outright
                                  (254, driver, 'Segmentation fault: 11'),           # clang's driver, its cc1 crashed
                                  (1, 'LLVM ERROR: out of memory\nAllocation failed\n', 'out of memory'),
+                                 (1, "error: unable to rename temporary 'g.obj.tmp' to output file 'g.obj': 'no such file or directory'\n1 error generated.\n",
+                                  'another program took away the file it had written'),
                                  (70, 'fatal error: error in backend: x\nclang: error: clang frontend command failed with '
                                       'exit code 70\n', 'a crash')] + signals:
             with self.subTest(cause=cause):

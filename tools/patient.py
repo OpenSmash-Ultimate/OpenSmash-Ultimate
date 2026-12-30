@@ -6,6 +6,8 @@ Windows refuses to rename the file, or any folder it is in, and may refuse to de
 Other systems rename open files: there the first answer counts."""
 import os
 import shutil
+import stat
+import sys
 import time
 
 # (seconds: tried for so long; the first pause, each the double of the one before up to the longest; said once it lasts so long)
@@ -133,9 +135,19 @@ def remove(path, log=print):
     return again(lambda: os.remove(path), "deleting " + os.path.join(os.path.basename(os.path.dirname(path)), os.path.basename(path)), log, path)
 
 
+def _writable(do, path, error):
+    """(shutil.rmtree's, for what it could not delete) A file marked "read-only" is refused with the same "access denied" as one
+    another program holds, for as long as one waits: the mark is taken away and it is deleted."""
+    e = error[1] if isinstance(error, tuple) else error
+    if os.name != "nt" or not isinstance(e, PermissionError) or not os.lstat(path).st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+        raise e
+    os.chmod(path, stat.S_IWRITE)
+    do(path)
+
+
 def rmtree(folder, log=print):
     """The folder and all in it deleted; nothing when it is not there."""
     def go():
         if os.path.lexists(folder):
-            shutil.rmtree(folder)
+            shutil.rmtree(folder, **{"onexc" if sys.version_info >= (3, 12) else "onerror": _writable})
     again(go, "deleting " + os.path.basename(folder), log)

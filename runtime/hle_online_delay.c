@@ -332,6 +332,11 @@ static u64 step_seen_ms;
  * nothing is under way (+0x30, +0x60, +0x70) and does it when nobody else is in the room (+0xa000, a bit for each player).
  * That happens once a search. When the lobby asks, the time is set as if it were over, and the step does the rest as ever. */
 #define SEARCH_STEP 0x7101686850ull
+/* The lobby asks too, once, when the opponent goes away after a match ("Rematch?"): who stayed waited alone in the room, with nothing
+ * said. search_met: a match was played in the gathering the player is still in. */
+static int search_met;
+void menu_toast_for(const char *text, unsigned ms);   /* (gpu_menu.c) */
+const char *menu_text(const char *source);
 static GuestFn *search_step_orig;
 static void search_step_hook(Cpu *c) {
     if (net_search_again(0)) {
@@ -339,7 +344,9 @@ static void search_step_hook(Cpu *c) {
         u32 who = ld32(m + 0xa000);
         if (who && !(who & (who - 1)) && !ld64(m + 0x30) && !ld64(m + 0x60) && !ld32(m + 0x70)) {
             net_search_again(1);
-            fprintf(stderr, "[net] search: alone in the waiting room (state %u, the game's own time %u s): searching again\n", ld32(m + 0x269c0), ld32(m + 0x26a50));
+            fprintf(stderr, "[net] search: alone in the waiting room (state %u, the game's own time %u s%s): searching again\n", ld32(m + 0x269c0), ld32(m + 0x26a50), search_met ? "; the opponent left after the match" : "");
+            if (search_met) menu_toast_for(menu_text("Your opponent left. Searching for a new one..."), 10000);
+            search_met = 0;
             st32(m + 0x26a50, 1);
             st64(m + 0x26a48, 1);
         }
@@ -359,7 +366,10 @@ void online_search_frame(void) {
     if (n++ % 15) return;
     search_step_install();
     u64 t = GetTickCount64();
-    net_search_now(penalty_session_state() == 2, step_seen_ms && t - step_seen_ms < 2000);
+    int in = penalty_session_state() == 2, match = step_seen_ms && t - step_seen_ms < 2000;
+    if (!in) search_met = 0;
+    else if (match) search_met = 1;
+    net_search_now(in, match);
 }
 static u64 penalty_match_k6;   /* (the time of the kind 6 record this online session added: penalty_settle replaces only it) */
 void online_penalty_watch(const char *where) {

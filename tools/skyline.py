@@ -1864,7 +1864,7 @@ OTHER_SYSTEMS = {"windows": ("tools/linux/", "tools/mac/", "runtime/linux/", "ru
 SAME_PROGRAM = {"tools/build_game.py": "ff2f1e26fd1d7dc43b77d4ffe2863e6a25c187f3c2602f2cca4e0fe1eaa3f273",
                 "tools/nca.py": "c4d97e8c153e126f6070f53afb39f0a7add4c0139e9b361f5c943a969f721019",   # (the game data's lists written in UTF-8)
                 "tools/plugin_eh.py": "50bb4753e62834f9e70ce7a7fd5cd6ab3a929a57eecc7348530c466b6de4f269",   # (a plugin that stopped the build: modcache.py SAME_C)
-                "tools/modcache.py": "7e0593acf92b31ddbf5de9dbc13d74249ae56576be2ace7d0f06739841620e27",
+                "tools/modcache.py": "0c5655b16c9ce0687161073688a12bd40b4b016c8054c4cb072de8c9eaadf064",
                 "tools/linux/install_linux.py": "9f2a70632931b4429d4e6df1154b92be66b297993fd6fc72891844c33fa15ea3"}
 
 

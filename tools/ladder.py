@@ -96,6 +96,8 @@ REPORT, TIMES_FILE = "ladder_report.txt", "compile_times.json"
 RETRY = {"/O2": ("/O2", "/O1"), "/O1": ("/O1", "/O1"), "/Od": ("/Od", "/Od"),
          "-O2": ("-O2", "-O1"), "-O1": ("-O1", "-O1"), "-O0": ("-O0", "-O0")}
 CRASH_SIGNS = ("PLEASE submit a bug report", "Stack dump:", "frontend command failed", "LLVM ERROR:")
+# (0.6.5: what clang had just written was gone when it was to get its name, taken by an antivirus most likely. Compiled again, as after a crash)
+TAKEN = "unable to rename temporary"
 OUT_OF_MEMORY = ("LLVM ERROR: out of memory", "std::bad_alloc", "Cannot allocate memory")
 # a function the lifter wrote (tools/lift.py): its definition, a line for each instruction (and the
 # registers it keeps in locals) indented, its labels not, then the brace that ends it
@@ -162,13 +164,15 @@ def duration(seconds):
 # ---- crashes ----------------------------------------------------------------------------------------------
 def crashed(code, out):
     """Whether a failed compile (exit code, output) was the compiler crashing."""
-    return code < 0 or code >= 0xC0000000 or any(sign in out for sign in CRASH_SIGNS)
+    return code < 0 or code >= 0xC0000000 or any(sign in out for sign in (*CRASH_SIGNS, TAKEN))
 
 
 def crash_cause(code, out):
     """A crash's cause in a few words, for the build's log."""
     if any(sign in out for sign in OUT_OF_MEMORY):
         return "out of memory"
+    if TAKEN in out:
+        return "another program took away the file it had written"
     found = re.search(r"Exception Code: (0x[0-9A-Fa-f]+)", out)
     if found:
         return f"exception {found.group(1)}"

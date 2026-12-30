@@ -35,6 +35,7 @@ Exit status: 0 done, 1 failed, 2 Microsoft's license was declined (nothing was d
 """
 import argparse
 import datetime
+import filecmp
 import hashlib
 import json
 import os
@@ -536,8 +537,41 @@ def store(folder):
         log(f"  (not stored compressed: {e})")
 
 
+def merge(new, old):
+    """The files of new put over old's, its record last. One that Windows refuses to replace stays when it is the same, byte for byte."""
+    record = os.path.join(old, RECORD)
+    if os.path.exists(record):
+        patient.remove(record, log)
+    for d, _dirs, files in os.walk(new):
+        to = os.path.join(old, os.path.relpath(d, new))
+        os.makedirs(to, exist_ok=True)
+        for name in files:
+            if d == new and name == RECORD:
+                continue
+            here, there = os.path.join(d, name), os.path.join(to, name)
+            try:
+                os.replace(here, there)
+            except PermissionError:
+                try:
+                    same = filecmp.cmp(here, there, False)
+                except OSError:
+                    same = False
+                if not same:
+                    patient.replace(here, there, log=log)
+    if os.path.exists(os.path.join(new, RECORD)):
+        patient.replace(os.path.join(new, RECORD), record, log=log)
+    patient.rmtree(new, log)
+
+
 def put_in_place(partial, final):
-    patient.rmtree(final, log)
+    """What was unpacked in the folder's place. An old folder that cannot be deleted whole (0.6.5, two PCs: one header of
+    deps/msvc, refused at every try, so every update stopped there) gets the new files over its own."""
+    try:
+        patient.rmtree(final, log)
+    except patient.Refused as e:
+        log(f"  {e}")
+        log("  the new files are put over those that are there")
+        return merge(partial, final)
     patient.replace(partial, final, "putting " + os.path.join("deps", os.path.basename(final)) + " in place", log)
 
 
