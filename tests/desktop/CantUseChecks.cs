@@ -184,7 +184,7 @@ static class CantUseChecks
     // A new install: Volume is 25 before the setup, during it, and in the file the game finds at its first start; then as the player likes.
     static void NewVolume(string root)
     {
-        Directory.CreateDirectory(Path.Combine(root, "tools")); Directory.CreateDirectory(Path.Combine(root, "runtime"));
+        Directory.CreateDirectory(Path.Combine(root, "tools")); Directory.CreateDirectory(Path.Combine(root, "runtime")); File.WriteAllText(Path.Combine(root, "tools", "os_mods.py"), "");
         var project = new Project(root, DesktopPlatform.Windows); string display = Path.Combine(root, "display.ini"); const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         (double Loud, string Shown) Opened() { var s = new ClassicSurface(); s.SetProject(new Project(root, DesktopPlatform.Windows)); return ((double)typeof(ClassicSurface).GetProperty("SoundVolume", Any)!.GetValue(s)!, s.GetSetting("volume")); }
         void Set(string volume) { var s = new ClassicSurface(); s.SetProject(new Project(root, DesktopPlatform.Windows)); s.ChangeSetting("volume", volume); }

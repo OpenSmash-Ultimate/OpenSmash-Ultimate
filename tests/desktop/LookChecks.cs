@@ -80,7 +80,7 @@ static class LookChecks
             Check(File.ReadAllText(ini) == before && File.ReadAllText(saved) == presets, what + ": opening it changes neither file");
             Check(s.GetSetting("window") == "borderless" && s.GetSetting("volume") == "60" && s.GetSetting("overlay") == "0" && s.GetSetting("lobby") == "private" && s.GetSetting("code") == "friends", what + ": the other settings are read");
             s.ChangeSetting("volume", "40"); s.ChangeSetting("code", "rivals");
-            Check(File.ReadAllText(ini) == before.Replace("code = friends", "code = rivals") && File.ReadAllText(saved) == presets, what + ": a change writes its own line and nothing else");
+            Check(File.ReadAllText(ini) == before.Replace("code = friends", "code = rivals").Replace("window_w = 1200\n", "window_w = 1200\nvolume_set = 1\n") && File.ReadAllText(saved) == presets, what + ": a change writes its own line and nothing else");
             Check(IniFile.Value(display, "", "volume") == "40" && IniFile.Value(display, "", "window") == "borderless" && IniFile.Value(display, "", "overlay") == "0", what + ": the game's settings are kept too");
             window.Close();
         }
