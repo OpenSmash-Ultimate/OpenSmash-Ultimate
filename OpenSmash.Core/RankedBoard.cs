@@ -7,7 +7,9 @@
 //          total}]
 // as ssbuarena.com's leaderboard reads it (arena-website src/lib/ranked-account.ts). Aggregates only: no account ids.
 //   POST /rest/v1/rpc/my_ranked()  signed in -> {..., recent [{match, at, fighter, opponent, opponent_fighter, won, rating_before,
-//        rating_after, rating_delta, counted}]}, the player's last 10 ranked matches, newest first
+//        rating_after, rating_delta, counted}]}, the player's last 10 ranked matches, newest first; and how the player stands this
+//        season: season {name}, placement_games, ranked_fighters [{fighter, rating, games, wins, losses, placed, tier, tier_family,
+//        tier_division, tier_color, region, region_rank}], one rating a fighter, the placed ones first and the highest of them first
 // A failure is no answer (null): the page shows that quietly and asks again later; an empty board is an answer.
 using System;
 using System.Collections.Generic;
@@ -46,6 +48,27 @@ namespace OpenSmash.Core
         public DateTime? At;   // (UTC)
         public bool Won, Counted = true;   // Counted false: one too many against the same player, no points either way
         public double Rating, Delta;       // the rating after it, and what it brought
+    }
+
+    /// <summary>one of the signed-in player's fighters this season: ranked is played for each fighter apart</summary>
+    public sealed class RankedOwn
+    {
+        public string Fighter = "", Tier = "", TierFamily = "", Region = "";
+        public int Games, Wins, Losses;
+        public int? TierDivision;
+        public string TierColor;   // "#RRGGBB" or null
+        public double Rating;
+        public bool Placed;
+    }
+
+    /// <summary>how the signed-in player stands in ranked this season</summary>
+    public sealed class RankedMe
+    {
+        public string Season = "";
+        public int Placements = 5;   // (the matches with a fighter before it has a tier)
+        public List<RankedOwn> Fighters = new List<RankedOwn>();
+        /// <summary>the fighter to show first: the highest that has a tier, else the one furthest in its placement matches; null: none played yet</summary>
+        public RankedOwn Best => Fighters.FirstOrDefault(f => f.Placed) ?? Fighters.Where(f => f.Games > 0).OrderByDescending(f => f.Games).FirstOrDefault();
     }
 
     public static class RankedBoard
@@ -175,6 +198,45 @@ namespace OpenSmash.Core
                 return list;
             }
             catch (JsonException) { return null; }
+        }
+
+        // (the highest tier is Grandmaster, also where an older answer calls it by its first name)
+        static string TierName(string t) => t == "Elite" ? "Grandmaster" : t;
+
+        /// <summary>my_ranked()'s season and fighters; null when the answer has none (an older service)</summary>
+        public static RankedMe ParseMe(string json)
+        {
+            try
+            {
+                using var d = JsonDocument.Parse(json);
+                var o = d.RootElement;
+                if (o.ValueKind != JsonValueKind.Object || !o.TryGetProperty("ranked_fighters", out var fighters) || fighters.ValueKind != JsonValueKind.Array) return null;
+                var me = new RankedMe();
+                if (o.TryGetProperty("season", out var season) && season.ValueKind == JsonValueKind.Object) me.Season = Mastery.Clean(Str(season, "name", 40));
+                if (Int(o, "placement_games") is > 0 and <= 50 and var n) me.Placements = n;
+                foreach (var f in fighters.EnumerateArray())
+                {
+                    if (f.ValueKind != JsonValueKind.Object || Str(f, "fighter") is not { Length: > 0 } name) continue;
+                    long div = Long(f, "tier_division"); string region = Str(f, "region");
+                    me.Fighters.Add(new RankedOwn
+                    {
+                        Fighter = name, Rating = Num(f, "rating"), Games = Math.Max(0, Int(f, "games")), Wins = Math.Max(0, Int(f, "wins")), Losses = Math.Max(0, Int(f, "losses")),
+                        Placed = f.TryGetProperty("placed", out var p) && p.ValueKind == JsonValueKind.True, Tier = TierName(Str(f, "tier", 24)),
+                        TierFamily = TierName(Str(f, "tier_family", 24)), TierColor = Color(Str(f, "tier_color", 7)), TierDivision = div >= 1 && div <= 3 ? (int)div : (int?)null,
+                        Region = Regions.Contains(region) ? region : "",
+                    });
+                }
+                return me;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        /// <summary>the signed-in player's last ranked matches, and how they stand this season; both null when the service did not answer with them</summary>
+        public static async Task<(List<RankedMatch> Matches, RankedMe Me)> MineAsync(Account account)
+        {
+            if (account == null || !account.Service.Configured) return (null, null);
+            try { string json = await account.RestAsync("POST", "/rest/v1/rpc/my_ranked", "{}"); return (ParseMatches(json), ParseMe(json)); }
+            catch (Exception e) when (e is AccountException || e is HttpRequestException || e is TaskCanceledException || e is InvalidOperationException) { return (null, null); }
         }
 
         /// <summary>the signed-in player's last ranked matches; null when the service did not answer with them</summary>

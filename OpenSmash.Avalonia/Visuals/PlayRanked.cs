@@ -5,7 +5,8 @@ namespace OpenSmash.Visuals;
 public sealed partial class ClassicSurface
 {
     // As RankedMenu() (ArenaArtwork.cs) last filled the menu: it has a line to say, its first tile is a job's progress.
-    bool _rankedSays, _rankedJob;
+    // It is installed: Play and the player's rank beside it (RankCard.cs).
+    bool _rankedSays, _rankedJob, _rankedHome;
 
     const float HandleL = 34.6f, HandleR = 42.8f, HandleTop = 9, HandleLow = 19;   // (the opening in the right handle)
     static (float X, float Y)[] Trophy()
@@ -20,6 +21,7 @@ public sealed partial class ClassicSurface
     {
         get
         {
+            if (_rankedHome) return RankedHomeLook;
             const float sheet = 262, l = sheet + 40, r = 1240, t = 74, gap = 18, turn = 134;   // (40 inside the sheet's own corners, so that both curve alike)
             float low = _rankedSays ? 500 : 576, mid = t + (low - t) * .52f;
             var strip = new RectangleF(l + 24, 520, r - l - 24, 60);

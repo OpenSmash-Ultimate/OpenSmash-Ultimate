@@ -126,7 +126,7 @@ public sealed partial class ClassicSurface
             if (!p.Indeterminate) percent = (int)Math.Floor(p.Percent);
             if (ArenaText.Left(p) is { Text: not "" } left) detail = UiLocale.Format(left.Text, left.Args);
         }
-        else if (state.Kind is ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable && MyRankedRow() is { } mine)   // (the player's own tier and rating once they are on the board)
+        else if (state.Kind is ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable && !Community.AccountMode && MyRankedRow() is { } mine)   // (the player's own tier and rating once they are on the board)
         {
             detail = (mine.Tier != "" ? mine.Tier : UiLocale.Text("Unranked")) + "  \u00B7  " + RankedBoard.RatingShown(mine);
             if (line == "") (line, detail) = (detail, "");
@@ -145,6 +145,7 @@ public sealed partial class ClassicSurface
             items.Add(new("play:arena:settings", "Settings", "Change, update or remove SSBU Arena."));
         }
         _rankedSays = line != "";
+        _rankedHome = !_rankedJob && state.Kind is ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable or ArenaStateKind.Playing or ArenaStateKind.Error && state.InstallDir != null;
         return new("arena", "Ranked", "Play ranked 1v1 in SSBU Arena.", line, [.. items], detail, percent);
     }
 

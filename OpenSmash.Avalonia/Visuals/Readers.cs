@@ -246,7 +246,7 @@ public sealed partial class ClassicSurface
         if (IsInstaller) return Joined(T(SetupWaits && _view == "build" ? "Preparing the shaders" : _view == "build" ? "Building the game" : "Set up the game"), Working ? (int)(Progress * 10) * 10 + "%" : _succeeded ? T("Done") : "", _errShown != "" ? T(_errShown) : _errMsg != "" ? T(_errMsg) : "");
         string page = _view switch
         {
-            "play" when _playOpen != "" && MenuOf(_playOpen, PlayMenus()) is { } menu => Sentences([T(menu.Title), T(menu.Line), T(menu.Detail), menu.Percent >= 0 ? menu.Percent / 10 * 10 + "%" : ""]),
+            "play" when _playOpen != "" && MenuOf(_playOpen, PlayMenus()) is { } menu => Sentences([T(menu.Title), T(menu.Line), T(menu.Detail), menu.Percent >= 0 ? menu.Percent / 10 * 10 + "%" : "", RankCardOn(menu) ? RankCardRead() : ""]),
             "play" => T("Play"),
             "news" when NewsPost is { } post && _newsOpen => Sentences([post.Title, post.Subtitle, post.Text]),
             "news" => T("News"),

@@ -38,6 +38,7 @@ public sealed class CommunityView
     public bool RankedAsked, RankedFailed;
     public List<OpenSmash.Core.RankedMatch>? Matches;   // (the player's last ranked matches; null with MatchesAsked: no answer)
     public bool MatchesAsked;
+    public OpenSmash.Core.RankedMe? MyRank;   // (this season's rating, tier and placement matches, asked for with the matches: RankCard.cs)
     public int RankedRegion;
     // the mastery board of one fighter (null: every fighter, TopMastery); its rows null with FighterAsked: no answer yet
     public string? BoardFighter;

@@ -272,9 +272,9 @@ public sealed partial class MainWindow
         if (_account == null || !AccountMode || !c.SignedIn || c.Me is not { Username.Length: > 0 } me || !Visuals.ClassicSurface.CompetitiveOn) return;
         if (_matchesOf == me.Display && SteadyClock.UtcNow - _matchesAt < TimeSpan.FromMinutes(1)) return;
         (_matchesOf, _matchesAt) = (me.Display, SteadyClock.UtcNow);
-        var got = await RankedBoard.MatchesAsync(_account);
+        var (got, rank) = await RankedBoard.MineAsync(_account);
         if (c.Me?.Display != me.Display) return;
-        (c.Matches, c.MatchesAsked) = (got ?? c.Matches, true);   // (no answer: what was known stays)
+        (c.Matches, c.MyRank, c.MatchesAsked) = (got ?? c.Matches, rank ?? c.MyRank, true);   // (no answer: what was known stays)
         Surface.InvalidateVisual();
     }
 

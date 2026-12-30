@@ -839,6 +839,7 @@ public sealed partial class ClassicSurface
         if (_playRows)
         {   // (a narrow window: the strip, then the tiles one under the other)
             float x = 30, y = 72, end = 616 - 24, gap = 16;
+            if (RankCardOn(m)) y += RankBandHigh * s / v + 24;   // (RankCard.cs)
             if (info != "") { strip = new(x * s, top + y * v, (w - 2 * x) * s, 76 * s); y += 76 * s / v + 26; }
             float all = n == 0 ? 0 : Math.Min(end - y, 210 + (n - 1) * 130) - gap * (n - 1) - 10 * m.Items.Count(i => i.Main), weights = m.Items.Sum(i => i.Main ? 1.6f : 1f);
             if (look.Narrow is { } narrow) tiles = narrow(w, y, end);
@@ -874,16 +875,18 @@ public sealed partial class ClassicSurface
         string chosen = pick ?? (choices.Length == 0 ? "" : choices.Contains(_hover) ? _hover : choices[Math.Clamp(MenuShown == m.Id ? _sel : 0, 0, choices.Length - 1)]);
         float since = Selected(chosen, live);
         var (look, tiles, strip, laid) = LayMenu(m, W, top, bottom);
+        if (MenuShown == m.Id) _rankCardAt = RankCardOn(m) ? RankCardAt(W, top, bottom) : null;
         int sel = Array.FindIndex(m.Items, i => i.Id != "" && i.Id == chosen);
         if (sel >= 0 && MenuShown == m.Id) _help = UiLocaleText(m.Items[sel].On ? m.Items[sel].Help : WhyNot(m.Items[sel]));
         // What stays as it is comes from pictures of the page: one without anything selected, and one of the page at rest.
-        string state = "page:" + m.Id + c.ToArgb() + OpenSmash.Launcher.UiLocale.Language + _playRows + m.Line + m.Detail + string.Join('|', m.Items.Select(i => i.Id == "" ? "" : i.Label + i.On + i.Icon));
+        string state = "page:" + m.Id + c.ToArgb() + OpenSmash.Launcher.UiLocale.Language + _playRows + m.Line + m.Detail + string.Join('|', m.Items.Select(i => i.Id == "" ? "" : i.Label + i.On + i.Icon)) + (RankCardOn(m) ? RankCardMark() : "");
         float back = Hov("play:back", _hover == "play:back" || _keys && sel < 0);
         void Still(Graphics to) { PaintMenuField(to, m.Id, c, W, top, bottom); Tiles(to); }
         void Tiles(Graphics to)
         {
             for (int i = 0; i < n; i++) if (m.Items[i].Id != "") PaintMenuTile(to, m.Items[i], Page(tiles[i]), c, look, false, -1, 9, laid[i]);
             PaintMenuStrip(to, m, strip, c);
+            if (RankCardOn(m)) PaintRankCard(to, RankCardAt(W, top, bottom), c);
         }
         void Chosen(Graphics to, float late) { if (sel >= 0) PaintMenuTile(to, m.Items[sel], Page(tiles[sel]), c, look, true, -1, late, laid[sel]); }
         void Beside(Graphics to, float seen) { PaintMenuPicture(to, m.Id, c, W, top, bottom, seen); PaintMenuName(to, m, top, seen, back); }
@@ -931,7 +934,7 @@ public sealed partial class ClassicSurface
         }
         void JustTiles()
         {   // (no larger than they are)
-            var all = Enumerable.Range(0, n).Where(i => m.Items[i].Id != "").Select(Round).Append(RectangleF.Inflate(strip, 4 * s, 4 * s)).Aggregate(RectangleF.Union);
+            var all = Enumerable.Range(0, n).Where(i => m.Items[i].Id != "").Select(Round).Append(RectangleF.Inflate(strip, 4 * s, 4 * s)).Concat(RankCardOn(m) ? [RectangleF.Inflate(RankBox(RankCardAt(W, top, bottom)), 4 * s, 4 * s)] : []).Aggregate(RectangleF.Union);
             float l = MathF.Floor(all.X), u = top + MathF.Floor(all.Y - top); var of = new RectangleF(l, u, MathF.Ceiling(all.Right - l), MathF.Ceiling(all.Bottom - u));
             g.DrawImage(Drawn(state + "+tiles", of.Width, of.Height, (to, _, _) => { to.TranslateTransform(-l, -u); Tiles(to); }), of, _alpha);
         }
@@ -1036,7 +1039,7 @@ public sealed partial class ClassicSurface
         DrawMark(g, LookOf(id).Behind ?? id, mark.At, Color.White);
         if (LookOf(id) is { Paper: { } paper } look)
         {   // (the picture's own paper, as large as there, its lower right end in this corner)
-            float f = W / 1280f, v = h / 616, pw = look.Picture.Width * f + 1 + 30 * s, ph = look.Picture.Height * v; var room = new RectangleF(paper.X * f, top + paper.Y * v, paper.Width * f, paper.Height * v);
+            float f = W / 1280f, v = h / 616, pw = Math.Max(look.Picture.Width, paper.Width) * f + 1 + 30 * s, ph = Math.Max(look.Picture.Height, paper.Height) * v; var room = new RectangleF(paper.X * f, top + paper.Y * v, paper.Width * f, paper.Height * v);
             using var path = new GraphicsPath(); path.Holes(); foreach (var line in Mark(look.Behind ?? id)[0]) path.AddPolygon(line.Select(p => mark.At(p.X, p.Y)).ToArray());
             g.SetClip(room); g.SetClip(path, CombineMode.Intersect);
             var image = SceneImage(c, pw, ph, look.Middle, look.Big, false); g.DrawImage(image, new RectangleF(MathF.Round(room.Right - image.Width), MathF.Round(room.Bottom - image.Height), image.Width, image.Height), _alpha);
