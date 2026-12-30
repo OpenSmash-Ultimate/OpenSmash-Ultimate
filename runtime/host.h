@@ -80,6 +80,7 @@ u64 rt_module_export(u64 base, const char *symbol);     /* a loaded module's own
 u64 rt_resolve_weak(const char *name);                  /* export or native implementation, or 0 */
 u64 rt_hook_function(u64 target, u64 replace);          /* redirect calls; returns the original */
 GuestFn *rt_detour_entry(GuestFn *body, GuestFn *hook, int allow_new, u32 room); /* patch one function's direct calls */
+void save_user(u64 uid[2]);                             /* (hle_env.c) that id itself */
 void account_save_id(u64 uid[2]);                       /* (hle_env.c) the id naming a user's save folder */
 
 /* ---- kernel ---------------------------------------------------------------------- */

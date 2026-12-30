@@ -1455,12 +1455,21 @@ static void marks_again(int check, const char *why) {
     ExitProcess(code);
 }
 #endif
+#ifdef _WIN32
+int null_page_fault(EXCEPTION_POINTERS *e, u64 (*guest_at)(u64 pc));   /* (hle_null_page.c) */
+int live_running(void);
+static u64 guest_at_pc(u64 pc) { return by_host ? guest_of(pc) : 0; }
+#endif
 static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
 #if defined(SSBU_STORE_MARKS) && defined(_WIN32)
     if (marks_fault(e) == EXCEPTION_CONTINUE_EXECUTION) return EXCEPTION_CONTINUE_EXECUTION;   /* (asked before marks_fault itself) */
 #endif
     if (rt_probing) return EXCEPTION_CONTINUE_SEARCH;
+#ifdef _WIN32
+    if (live_running() && code == EXCEPTION_ACCESS_VIOLATION && !guest_at_pc(e->ContextRecord->Rip)) return EXCEPTION_CONTINUE_SEARCH;
+    if (null_page_fault(e, guest_at_pc)) return EXCEPTION_CONTINUE_EXECUTION;   /* a plugin's empty pointer: 0, as on an emulator */
+#endif
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW &&
         code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_IN_PAGE_ERROR)
         return EXCEPTION_CONTINUE_SEARCH;
@@ -1893,6 +1902,30 @@ static struct { volatile u64 key; GuestFn *volatile fn; } lookup_cache[LOOKUP_CA
 #define LOOKUP_MIX(fn) ((u64)(fn) * 0x9E3779B97F4A7C15ull)
 
 u64 rt_moved_in_13_0_5(u64 at);   /* (hle_skyline.c) a 13.0.4 main address that moved in 13.0.5 */
+#ifdef _WIN32
+int live_module(const char *name, u64 base, u64 text_size, int always);   /* (hle_live.c: plugins' own code, translated as it runs) */
+GuestFn *live_function(u64 guest);
+GuestFn *live_original(u64 guest);
+GuestFn *live_wrapper(GuestFn *wrapper, GuestFn *original);
+u64 live_entry_of(GuestFn *fn);
+int live_ranged(u64 guest);
+int live_range(u64 start, u64 size);
+void live_forget(u64 start, u64 size);
+int live_game(void);
+int live_running(void);
+const RtModule *live_nro_open(const char *path, const char *name, u64 base);   /* (hle_live_nro.c) */
+const RtModule *live_nro_image_open(const u8 *raw, u64 len, const char *label, const char *name, u64 base);
+const u8 *live_nro_image(const RtModule *m);
+static u8 live[MAX_MODULES];
+static GuestFn *live_late(u32 m, u64 addr);
+/* Plugins opened from their own files: they come before a compiled one of the same name or build, and need none. */
+#define MAX_LIVE_NROS 256
+static const RtModule *live_nros[MAX_LIVE_NROS];
+static u32 live_nro_count;
+static u64 live_next, live_top;   /* (room for more, kept free: live_nro_place) */
+static u64 live_nro_place(u64 size);
+static void load_live_plugins(void);
+#endif
 GuestFn *rt_lookup(u64 addr) {
     char name[96];
     u32 h = (u32)((addr >> 2) * 0xD6E8FEB86659FD93ull >> 51) & (LOOKUP_CACHE - 1);
@@ -1926,6 +1959,9 @@ GuestFn *rt_lookup(u64 addr) {
                     fn = (off & 3) || off >= modules[m]->text_size ? NULL : code[m][off >> 2];
                 }
             }
+#ifdef _WIN32
+            if (!fn && !(off & 3)) fn = live_late(m, addr);
+#endif
             if (fn) {
                 lookup_cache[h].fn = fn;
                 lookup_cache[h].key = addr ^ LOOKUP_MIX(fn);
@@ -1941,6 +1977,20 @@ GuestFn *rt_lookup(u64 addr) {
     }
     rt_fatal("indirect call to %#llx, which is outside every module", addr);
 }
+
+#ifdef _WIN32
+/* An address no table names as a function, called all the same: in a plugin that runs live, or in game code that does, its
+ * entry is made now. */
+static GuestFn *live_late(u32 m, u64 addr) {
+    static SRWLOCK making = SRWLOCK_INIT;
+    if (!live[m] && !live_ranged(addr)) return NULL;
+    GuestFn **at = &code[m][(addr - modules[m]->base) >> 2], *fn;
+    AcquireSRWLockExclusive(&making);
+    if (!(fn = *at)) __atomic_store_n(at, fn = live_function(addr), __ATOMIC_RELEASE);
+    ReleaseSRWLockExclusive(&making);
+    return fn;
+}
+#endif
 
 static void unresolved(Cpu *c);
 
@@ -2141,7 +2191,12 @@ static void map_module(u32 m, const char *dir) {
     const RtModule *mod = modules[m];
     char path[1024];
     snprintf(path, sizeof path, "%s/%s.reloc.bin", dir, mod->name);
-    HANDLE f = host_open_patient(path, GENERIC_READ, 2000, 1);
+#ifdef _WIN32
+    const u8 *own = live_nro_image(mod);   /* (a plugin's own file: hle_live_nro.c) */
+#else
+    const u8 *own = NULL;
+#endif
+    HANDLE f = own ? NULL : host_open_patient(path, GENERIC_READ, 2000, 1);
     if (f == INVALID_HANDLE_VALUE) {
         DWORD e = GetLastError();
         rt_fatal("cannot open %s: system error %lu, %s", path, (unsigned long)e, host_open_why(e));
@@ -2156,13 +2211,14 @@ static void map_module(u32 m, const char *dir) {
     rt_ww_prepare_write(image, mod->image_size);   /* (watched, SSBU_RB: read-only until written, and the system's own write is no fault to go on from) */
 #endif
     u64 got = 0;
+    if (own) { memcpy(image, own, mod->image_size); got = mod->image_size; }
     for (DWORD n = 1; n && got < mod->image_size; got += n) {
         u64 left = mod->image_size - got;
         if (!ReadFile(f, image + got, left > 64u << 20 ? 64u << 20 : (DWORD)left, &n, NULL))
             rt_fatal("cannot read %s: system error %lu after %llu bytes", path, (unsigned long)GetLastError(), (unsigned long long)got);
     }
     if (got < mod->text_size) rt_fatal("%s is truncated", path);
-    CloseHandle(f);
+    if (f) CloseHandle(f);
     /* code, read-only data, data: as the console maps them (plugins find a module's sections with
      * QueryMemory, hle_rtld.c). An NRO's header says where; the boot modules' are 13.0.5's. */
     u64 ro = text, data = text;
@@ -2190,9 +2246,17 @@ static void map_module(u32 m, const char *dir) {
         by_host_cap = (by_host_count + mod->func_count) * 2;
         by_host = realloc(by_host, sizeof *by_host * by_host_cap);
     }
+#ifdef _WIN32
+    live[m] = m >= BOOT_MODULES && (u8)live_module(mod->name, mod->base, mod->text_size, own != NULL);
+    if (own && !live[m]) rt_fatal("%s cannot run: ssbu_jit.dll is missing beside the program", mod->name);
+#endif
     for (u32 i = 0; i < mod->func_count; i++) {
-        code[m][(mod->funcs[i].addr - mod->base) >> 2] = mod->funcs[i].fn;
-        by_host[by_host_count++] = (struct HostFn){(u64)mod->funcs[i].fn, mod->funcs[i].addr};
+        GuestFn *fn = mod->funcs[i].fn;
+#ifdef _WIN32
+        if (live[m]) fn = live_function(mod->funcs[i].addr);
+#endif
+        code[m][(mod->funcs[i].addr - mod->base) >> 2] = fn;
+        by_host[by_host_count++] = (struct HostFn){(u64)fn, mod->funcs[i].addr};
     }
     /* reachable last, its table filled: rt_lookup finds a module through its slots without the
      * loader's lock, on any thread (release, for a weakly ordered processor) */
@@ -2271,6 +2335,15 @@ static void load(const char *dir) {
         if (VirtualAlloc(G2V(nro->base), size, MEM_RESERVE | (kernel_rb_switch() ? MEM_WRITE_WATCH : 0), PAGE_NOACCESS) != G2H(nro->base))   /* (SSBU_RB: watched, as above) */
             fprintf(stderr, "[ro] warning: cannot reserve %s's range at %#llx (error %lu)\n", nro->name, nro->base, (unsigned long)GetLastError());
     }
+#ifdef _WIN32
+    load_live_plugins();
+    if (live_game() || live_nro_count) {   /* (their range is kept free, for those the game or a plugin loads later too) */
+        live_nro_place(0);
+        if (!VirtualAlloc(G2V(NATIVE_BASE + (1ull << SLOT_SHIFT)), HEAP_BASE - NATIVE_BASE - (1ull << SLOT_SHIFT),
+                          MEM_RESERVE | (kernel_rb_switch() ? MEM_WRITE_WATCH : 0), PAGE_NOACCESS))
+            fprintf(stderr, "[live] warning: cannot reserve the plugins' range (error %lu)\n", (unsigned long)GetLastError());
+    }
+#endif
     GuestFn *own[] = {(GuestFn *)rt_call, (GuestFn *)rt_lookup, (GuestFn *)rt_backtrace, (GuestFn *)rt_fatal,
                       (GuestFn *)rt_trap, (GuestFn *)rt_svc, (GuestFn *)load, (GuestFn *)main, (GuestFn *)guest_main,
                       wrap_startup, wrap_main, unresolved};
@@ -2314,6 +2387,51 @@ static int nro_linked(const RtModule *mod) {
             return 1;
     return 0;
 }
+
+#ifdef _WIN32
+/* The next free address for one, of `size` bytes: between the native functions' addresses and the heap. */
+static u64 live_nro_place(u64 size) {
+    u64 slot = 1ull << SLOT_SHIFT;
+    if (!live_next) { live_next = NATIVE_BASE + slot; live_top = HEAP_BASE; }
+    size = (size + 0x100000 + slot - 1) & ~(slot - 1);   /* (its unwind tables come on top) */
+    if (live_next + size > live_top || live_nro_count == MAX_LIVE_NROS) return 0;
+    u64 at = live_next;
+    live_next += size;
+    return at;
+}
+static const RtModule *live_nro_add(const RtModule *mod) {
+    if (mod) live_nros[live_nro_count++] = mod;
+    return mod;
+}
+static const RtModule *live_nro_find(const char *id, const char *name) {
+    for (u32 k = 0; k < live_nro_count; k++)
+        if (id ? !strcmp(live_nros[k]->build_id, id) : !strcmp(live_nros[k]->name, name)) return live_nros[k];
+    return NULL;
+}
+/* dump/skyline/live_plugins.txt: a line each, `<module name> <path of the .nro>` (the path from the install's folder). */
+static void load_live_plugins(void) {
+    char list[1200], line[1400];
+    const char *other = getenv("SSBU_LIVE_PLUGINS");
+    if (other && *other) snprintf(list, sizeof list, "%s", other);
+    else snprintf(list, sizeof list, "%s/../skyline/live_plugins.txt", rt_data_dir);
+    FILE *f = fopen(list, "r");
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        char full[2600];
+        line[strcspn(line, "\r\n")] = 0;
+        char *path = strchr(line, ' ');
+        if (!path || *line == '#') continue;
+        *path++ = 0;
+        if (path[0] && path[1] == ':') snprintf(full, sizeof full, "%s", path);
+        else snprintf(full, sizeof full, "%s/../../%s", rt_data_dir, path);
+        WIN32_FILE_ATTRIBUTE_DATA a;
+        u64 size = GetFileAttributesExA(full, GetFileExInfoStandard, &a) ? a.nFileSizeLow : 0, base = live_nro_place(size + (64u << 20));
+        if (!base) { fprintf(stderr, "[live] %s is left out: no room for more plugins\n", full); break; }
+        live_nro_add(live_nro_open(full, line, base));
+    }
+    fclose(f);
+}
+#endif
 
 static void load_plugin_dlls(void) {
 #ifdef _WIN32
@@ -2374,7 +2492,7 @@ static void load_plugin_dlls(void) {
 /* nn::ro: load the recompiled module built from the NRO with this image - map it at its
  * fixed address, link it against everything loaded so far and run its initialiser. Returns
  * its load address, or 0 if no recompiled module matches the image. */
-static u64 load_nro(Cpu *c, const char *id, const char *name);
+static u64 load_nro(Cpu *c, const char *id, const char *name, u64 image);
 void skyline_module_loaded(const char *name, u64 base);   /* (hle_skyline.c: the plugins' hooks into it) */
 void rtld_module_loaded(u64 base, u64 size);               /* (hle_rtld.c: nn::ro's lists) */
 void native_mods_module_loaded(void);                      /* (hle_native_mods.c) */
@@ -2384,19 +2502,29 @@ u64 rt_load_nro(Cpu *c, u64 image) {
     char id[65];
     for (int i = 0; i < 32; i++) snprintf(id + 2 * i, 3, "%02X", *P(u8, image + 0x40 + i));
     for (int n = 64; n > 1 && id[n - 1] == '0'; n--) id[n - 1] = 0;
-    return load_nro(c, id, NULL);
+    return load_nro(c, id, NULL, image);
 }
 
 /* Load the recompiled NRO module with this build id (or, with id NULL, this name), as
  * rt_load_nro does. */
-static u64 load_nro(Cpu *c, const char *id, const char *name) {
+static u64 load_nro(Cpu *c, const char *id, const char *name, u64 image) {
     static SRWLOCK lock = SRWLOCK_INIT;
     AcquireSRWLockExclusive(&lock);
     for (u32 m = BOOT_MODULES; m < module_count; m++)
         if (id ? !strcmp(modules[m]->build_id, id) : !strcmp(modules[m]->name, name)) { ReleaseSRWLockExclusive(&lock); return modules[m]->base; }
     const RtModule *mod = NULL;
+#ifdef _WIN32
+    mod = live_nro_find(id, name);
+#endif
     for (u32 k = 0; k < nro_count_all() && !mod; k++)
         if (id ? !strcmp(nro_by_index(k)->build_id, id) : !strcmp(nro_by_index(k)->name, name)) mod = nro_by_index(k);
+#ifdef _WIN32
+    if (mod && image && live_game() && !live_nro_find(id, name) && strncmp(mod->name, "lua2cpp_", 8)) mod = NULL;   /* (a mod's, from a build before: its file is what counts now) */
+    if (!mod && image && live_game()) {   /* (a mod's plugin, as it is) */
+        u64 size = *P(u32, image + 0x18), base = live_nro_place(size + (64u << 20));
+        if (base) mod = live_nro_add(live_nro_image_open(P(u8, image), size, id, NULL, base));
+    }
+#endif
     if (!mod || module_count == MAX_MODULES) { ReleaseSRWLockExclusive(&lock); return 0; }
     u32 m = module_count;
     modules[m] = mod;
@@ -2424,7 +2552,7 @@ static u64 load_nro(Cpu *c, const char *id, const char *name) {
 
 /* Skyline plugins (hle_skyline.c): a recompiled NRO loaded by its module name, not by an image the
  * game hands over; 0 if no such module was recompiled in. */
-u64 rt_load_nro_named(Cpu *c, const char *name) { return load_nro(c, NULL, name); }
+u64 rt_load_nro_named(Cpu *c, const char *name) { return load_nro(c, NULL, name, 0); }
 
 /* A loaded module by name: its base, image and code sizes; 0 if it is not loaded. */
 u64 rt_module_named(const char *name, u64 *image_size, u64 *text_size) {
@@ -2528,8 +2656,23 @@ int rt_is_function(u64 addr) {
  * A function the build already gave a hook slot (tools/hooks.txt `hookable`) is swapped in
  * that slot instead. Returns the address that still reaches the function as it was, 0 if
  * `target` is not a function entry. */
+#ifdef _WIN32
+/* What each hooked function still is under its hooks: the way back to it (rt_make_live puts the live code there). */
+static struct Bottom { u64 target; GuestFn *fn; } *bottoms;
+static u32 bottom_n, bottom_cap;
+static void bottom_note(u64 target, GuestFn *fn) {
+    for (u32 i = 0; i < bottom_n; i++) if (bottoms[i].target == target) return;
+    if (bottom_n == bottom_cap) {
+        void *more = realloc(bottoms, (bottom_cap = bottom_cap * 2 + 256) * sizeof *bottoms);
+        if (!more) rt_fatal("out of memory recording a hook");
+        bottoms = more;
+    }
+    bottoms[bottom_n++] = (struct Bottom){target, fn};
+}
+#endif
+static SRWLOCK hook_lock = SRWLOCK_INIT;
+#define lock hook_lock
 u64 rt_hook_function(u64 target, u64 replace) {
-    static SRWLOCK lock = SRWLOCK_INIT;
     AcquireSRWLockExclusive(&lock);
     GuestFn *with = rt_lookup(replace);
     u64 slot = (target - SLOT_BASE) >> SLOT_SHIFT;
@@ -2537,6 +2680,9 @@ u64 rt_hook_function(u64 target, u64 replace) {
     if (slot_m & CLONE_FLAG) slot_m = 0;   /* (a script module without an NRO: not hooked this way) */
     u64 off = slot_m ? target - modules[slot_m - 1]->base : ~0ull;
     GuestFn **at = slot_m && off < modules[slot_m - 1]->text_size && !(off & 3) ? &code[slot_m - 1][off >> 2] : NULL;
+#ifdef _WIN32
+    if (at && !*at) live_late(slot_m - 1u, target);   /* (a plugin's that runs live: any address may be a function) */
+#endif
     if (!at || !*at) { ReleaseSRWLockExclusive(&lock); return 0; }
     GuestFn *original_fn = *at;
     GuestFn **hook_slot = rt_hook_slot(target);
@@ -2553,6 +2699,9 @@ u64 rt_hook_function(u64 target, u64 replace) {
         struct HostFn *hit = by_host && by_host_count ? bsearch(&key, by_host, by_host_count, sizeof key, by_host_cmp) : NULL;
         int shared = hit && ((hit > by_host && hit[-1].host == key.host) ||
                              (hit + 1 < by_host + by_host_count && hit[1].host == key.host));
+#ifdef _WIN32
+        if (live_entry_of(*at)) shared = 1;   /* (live code: nothing compiled calls past the table) */
+#endif
         if (!shared) {
             u32 room = 256;
             if (hit && hit + 1 < by_host + by_host_count && hit[1].host > (u64)*at) {
@@ -2563,13 +2712,100 @@ u64 rt_hook_function(u64 target, u64 replace) {
             if (tramp) original_fn = tramp;
         }
     }
+#ifdef _WIN32
+    if (live_entry_of(original_fn) == target) original_fn = live_original(target);   /* (past the hook, in live code) */
+    bottom_note(target, original_fn);
+#endif
     u64 original = rt_native(original_fn, "original of a hooked function");
     if (!rt_hook_route(target, replace, at, hook_slot, with)) rt_fatal("out of memory recording a Skyline hook");
     memset((void *)lookup_cache, 0, sizeof lookup_cache);
     ics_flush();   /* (the SSBU_ICACHE call sites: rt_lookup_cached) */
+#ifdef _WIN32
+    live_forget(target, 4);   /* (a call to it in live code goes to the hook from now on) */
+#endif
     ReleaseSRWLockExclusive(&lock);
     return original;
 }
+
+#ifdef _WIN32
+/* A function the runtime itself wraps (HLE_WRAP, HLE_WRAP_EXPORT): the wrapper stays, and what it calls as the original is
+ * the live code. NULL: not wrapped. */
+#define LIVE_WRAPPED_BY_SLOT ((GuestFn *)1)
+static GuestFn *live_wrapped(u32 m, u64 start) {
+    GuestFn *in = NULL;
+#ifdef SSBU_GAME_DLL
+    for (u32 k = 0; k < rt_game_func_count; k++)
+        if (rt_game_funcs[k].orig && rt_game_funcs[k].addr == start) { *rt_game_funcs[k].orig = live_original(start); return LIVE_WRAPPED_BY_SLOT; }
+    for (u32 i = 0; i < modules[m]->export_count; i++) {
+        if (modules[m]->exports[i].addr != start) continue;
+        for (u32 k = 0; k < rt_game_func_count; k++)
+            if (!rt_game_funcs[k].addr && !strncmp(rt_game_funcs[k].name, "hle_wrap_", 9) && !strcmp(rt_game_funcs[k].name + 9, modules[m]->exports[i].name))
+                in = live_wrapper((GuestFn *)(void *)rt_game_funcs[k].fn, in ? in : live_original(start));
+    }
+#endif
+    return in;
+}
+
+/* Have the game function around `at` run live from now on: its own arm64 code, as a plugin has changed it, in place of the
+ * C made from it by the build. 1: it does. A function that is not one of the module's (code a plugin wrote into the gap
+ * between two) becomes live where it stands. */
+int rt_make_live(u64 at) {
+    u64 slot = (at - SLOT_BASE) >> SLOT_SHIFT;
+    u16 slot_m = slot < SLOT_COUNT ? slot_module[slot] : 0;
+    if (!slot_m || slot_m & CLONE_FLAG) return 0;
+    u32 m = slot_m - 1u;
+    const RtModule *mod = modules[m];
+    u64 off = at - mod->base;
+    if (off >= mod->text_size) return 0;
+    if (live[m] || live_ranged(at)) return 1;
+    AcquireSRWLockExclusive(&lock);
+    u64 i = off >> 2, words = mod->text_size >> 2, j;
+    while (i && !code[m][i]) i--;
+    for (j = (off >> 2) + 1; j < words && !code[m][j]; j++) {}
+    u64 start = mod->base + i * 4;
+    GuestFn **entry = &code[m][i], *was = *entry;
+    int done = live_range(start, (j - i) * 4);
+    if (done && was) {
+        GuestFn *now = live_function(start), *bottom = NULL, **hook_slot = rt_hook_slot(start);
+        for (u32 k = 0; k < bottom_n && !bottom; k++) if (bottoms[k].target == start) bottom = bottoms[k].fn;
+        GuestFn *wrapped = live_wrapped(m, start);
+        if (wrapped == LIVE_WRAPPED_BY_SLOT) {   /* (the runtime's wrapper stays in front) */
+        } else if (wrapped) {
+            done = rt_detour_entry(bottom ? bottom : was, wrapped, 1, 16) != NULL;
+            if (!bottom) __atomic_store_n(entry, wrapped, __ATOMIC_RELEASE);
+        } else if (bottom) {   /* (hooked already: under the hooks) */
+            done = rt_detour_entry(bottom, live_original(start), 1, 16) != NULL;
+        } else if (hook_slot) {
+            GuestFn *next;
+            rt_hook_install(hook_slot, now, &next);
+            __atomic_store_n(entry, now, __ATOMIC_RELEASE);
+        } else {
+            struct HostFn key = {(u64)was, 0};
+            struct HostFn *hit = by_host && by_host_count ? bsearch(&key, by_host, by_host_count, sizeof key, by_host_cmp) : NULL;
+            int shared = hit && ((hit > by_host && hit[-1].host == key.host) || (hit + 1 < by_host + by_host_count && hit[1].host == key.host));
+            u32 room = 256;
+            if (hit && hit + 1 < by_host + by_host_count && hit[1].host > key.host && hit[1].host - key.host < 256) room = (u32)(hit[1].host - key.host);
+            if (shared || !rt_detour_entry(was, now, hit != NULL, room)) done = 0;
+            __atomic_store_n(entry, now, __ATOMIC_RELEASE);   /* (calls through the table reach it even so) */
+        }
+        memset((void *)lookup_cache, 0, sizeof lookup_cache);
+        ics_flush();
+    }
+    ReleaseSRWLockExclusive(&lock);
+    char name[96];
+    if (!done) fprintf(stderr, "[live] %s: calls the build made straight to it still run the build's code\n", rt_describe(start, name, sizeof name));
+    return 1;
+}
+/* (hle_live.c) Whether a function in live code has a hook in front of it: a call to it leaves the live code. */
+int rt_live_hooked(u64 at) {
+    u64 slot = (at - SLOT_BASE) >> SLOT_SHIFT;
+    u16 slot_m = slot < SLOT_COUNT ? slot_module[slot] : 0;
+    if (!slot_m || slot_m & CLONE_FLAG || at - modules[slot_m - 1]->base >= modules[slot_m - 1]->text_size) return 0;
+    GuestFn *fn = code[slot_m - 1][(at - modules[slot_m - 1]->base) >> 2];
+    return fn && live_entry_of(fn) != at;
+}
+#endif
+#undef lock
 
 /* ---- start-up -------------------------------------------------------------------- */
 static void exception_handler_ready(Cpu *c) { (void)c; }

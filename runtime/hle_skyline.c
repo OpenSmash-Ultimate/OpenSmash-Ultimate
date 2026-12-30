@@ -50,7 +50,11 @@ HLE(getRegionAddress) {
 
 /* Every hook target, "<module> <offset>" a line in <data dir>/../skyline/hooks.txt: the next build
  * makes the ones the game also calls directly reach their hooks too (tools/recomp.py hookable). */
+int live_game(void);   /* (hle_live.c: game functions that plugins change run live) */
 static void note_hook_target(u64 target) {
+#ifdef _WIN32
+    if (live_game()) return;   /* (what plugins hook runs live: no build has anything to add) */
+#endif
     char where[96], line[128], path[1200];
     rt_describe(target, where, sizeof where);
     char *plus = strchr(where, '+');
@@ -128,6 +132,45 @@ int skyline_plugin_built_for_1304(const char *name, size_t n) {
 
 /* A64HookFunction(symbol, replace, result): calls to `symbol` go to `replace`; *result reaches
  * the function as it was. */
+#ifdef _WIN32
+/* What a plugin that runs live sees where a hook was placed: Skyline writes a jump over the instruction there, and a plugin can
+ * read it back to know the hook took (Dionysus turns its item clones off when the instruction is still the game's). The first
+ * word of that jump goes into the guest's memory, as And64InlineHook writes it for a target out of a `b`'s reach: LDR X17, #8,
+ * or the NOP that aligns it. The word it covers is kept here, for the translator (hle_live.c code_at).
+ * Inline hooks only: a plugin that checks a function's first words before it hooks it too (boot_to_training, stage_config,
+ * Dionysus) turns itself off at another plugin's jump, and here both hooks run. */
+int live_game(void);
+const char *rt_code_offset(u64 addr, u64 *off);   /* (host.c) */
+static struct { volatile u64 at; u32 was, now; } covered[1 << 14];   /* (by address, open addressing; none is taken out) */
+static u32 covered_slot(u64 at) {
+    u32 i = (u32)(at >> 2) * 2654435761u >> 18;
+    while (covered[i].at && covered[i].at != at) i = (i + 1) & (sizeof covered / sizeof *covered - 1);
+    return i;
+}
+void rt_hook_cover(u64 at, u32 *word) {   /* (the word read at `at`: the one under the hook, if it is the hook's) */
+    u32 i = covered_slot(at);
+    if (covered[i].at && *word == covered[i].now) *word = covered[i].was;
+}
+static void cover(u64 at) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static u32 n;
+    u64 off;
+    if (!live_game() || at & 3 || !rt_code_offset(at, &off)) return;
+    u32 now = (at + 8) & 7 ? 0xD503201Fu : 0x58000051u, is = *P(u32, at);
+    AcquireSRWLockExclusive(&lock);
+    u32 i = covered_slot(at);
+    if (covered[i].at ? is != covered[i].now : n < sizeof covered / sizeof *covered / 2) {   /* (hooked twice: the game's word stays) */
+        if (!covered[i].at) n++;
+        covered[i].was = is; covered[i].now = now;
+        __atomic_store_n(&covered[i].at, at, __ATOMIC_RELEASE);
+        *PW(u32, at) = now;
+    }
+    ReleaseSRWLockExclusive(&lock);
+}
+#else
+static void cover(u64 at) { (void)at; }
+#endif
+
 HLE(A64HookFunction) {
     u64 asked = c->x[0], target = rt_moved_in_13_0_5(asked), replace = c->x[1], result = c->x[2];
     char a[96], b[96], m[96];
@@ -161,6 +204,18 @@ static u32 inline_n;
 static void note_inline_point(u64 at);
 static u64 cave_site(u64 at);
 
+#ifdef _WIN32
+int live_game(void);   /* (hle_live.c: game functions that plugins change run live) */
+int live_ranged(u64 guest);
+void live_forget(u64 start, u64 size);
+int rt_make_live(u64 at);   /* (host.c) */
+#endif
+/* (hle_live.c, as it translates an instruction) whether a hook runs before it */
+int rt_inline_hooked(u64 at) {
+    for (u32 i = 0, n = __atomic_load_n(&inline_n, __ATOMIC_ACQUIRE); i < n; i++) if (inline_hooks[i].at == at) return 1;
+    return 0;
+}
+
 static void add_inline_hook(u64 at, u64 callback, InlineNative *native, u64 arg) {
     if (inline_n < sizeof inline_hooks / sizeof *inline_hooks) {
         inline_hooks[inline_n].at = at; inline_hooks[inline_n].callback = callback;
@@ -170,6 +225,9 @@ static void add_inline_hook(u64 at, u64 callback, InlineNative *native, u64 arg)
         char a[96];
         LOG("inline hook table full (%u): the hook at %s is DROPPED", inline_n, rt_describe(at, a, sizeof a));
     }
+#ifdef _WIN32
+    if (live_ranged(at)) return;   /* (nothing for a build to do) */
+#endif
     note_inline_point(at);
 }
 
@@ -224,6 +282,14 @@ HLE(A64InlineHook) {
     u64 at = c->x[0], site = cave_site(at);
     LOG("A64InlineHook at %s -> %s%s%s", rt_describe(at, a, sizeof a), rt_describe(c->x[1], b, sizeof b),
         site ? ": a code cave, so at the call that branches to it, " : "", site ? rt_describe(site, s, sizeof s) : "");
+#ifdef _WIN32
+    if (live_game() && rt_make_live(at)) {   /* (the function runs live: the hook is where the plugin put it) */
+        add_inline_hook(at, c->x[1], NULL, 0);
+        cover(at);
+        live_forget(at, 4);
+        return;
+    }
+#endif
     if (!inline_point_built(site ? site : at)) {
         /* (0.6.4-rc.3: the Training Modpack added to an installed game, started without the update: its hook never
          * ran, what it makes was missing, and the log did not say why) */
@@ -482,8 +548,19 @@ HLE(sky_memcpy) {
     char a[96];
     u64 to = c->x[0];
     LOG("sky_memcpy %#llx bytes to %s", (unsigned long long)c->x[2], rt_describe(to, a, sizeof a));
+#ifdef _WIN32
+    u64 off_;
+    if (live_game() && c->x[2] && c->x[2] < 1 << 24 && rt_code_offset(to, &off_)) {   /* (the functions it changes run live: nothing to build) */
+        u64 end = to + c->x[2];
+        if (memcmp(G2H(to), G2H(c->x[1]), c->x[2]))
+            for (u64 w = to & ~3ull; w < end; w += 4) if (!live_ranged(w)) rt_make_live(w);
+    } else
+#endif
     note_code_patch(to, c->x[1], c->x[2], c->x[30]);
     memcpy(G2W(to, c->x[2]), G2H(c->x[1]), c->x[2]);
+#ifdef _WIN32
+    live_forget(to & ~3ull, c->x[2] + 4);
+#endif
     c->x[0] = 0;
 }
 
@@ -580,12 +657,46 @@ static void sha256_hash(Cpu *c) {   /* (out, out size, data, size) */
     memcpy(G2W(c->x[0], c->x[1] < 32 ? c->x[1] : 32), digest, c->x[1] < 32 ? c->x[1] : 32);
 }
 static void unavailable(Cpu *c) { c->x[0] = RESULT(123, 1); }   /* (nn::ssl: no SSL here - update checks give up) */
+/* (nn::oe: a docked console's answers, as hle_env.c gives the ones the game asks) */
+static void default_display_resolution(Cpu *c) { *PW(u32, c->x[0]) = 1920; *PW(u32, c->x[1]) = 1080; }
+static void display_resolution_event(Cpu *c) {   /* (SystemEvent *: one that never fires) */
+    rt_callsym(c, "_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb", 3, c->x[0], 1, 0);
+}
+static void performance_mode(Cpu *c) { c->x[0] = 1; }   /* (docked: boost) */
 static void plugin_shims(void) {
     static const struct { const char *name; GuestFn *fn; } SHIMS[] = {
         {"_ZN2nn2oe17GetDisplayVersionEPNS0_14DisplayVersionE", display_version},
         {"_ZN2nn2oe17GetPseudoDeviceIdEPNS_4util4UuidE", pseudo_device_id},
         {"_ZN2nn3err20ShowApplicationErrorERKNS0_19ApplicationErrorArgE", show_application_error},
         {"_ZN2nn2oe15ExitApplicationEv", exit_application},
+        {"_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_", default_display_resolution},   /* (Project Starlight) */
+        {"_ZN2nn2oe38GetDefaultDisplayResolutionChangeEventEPNS_2os11SystemEventE", display_resolution_event},
+        {"_ZN2nn2oe18GetPerformanceModeEv", performance_mode},
+        {"_ZN2nn2oe38BeginHandlingCaptureButtonShortPressedEv", nothing},
+        {"_ZN2nn2oe36EndHandlingCaptureButtonShortPressedEv", nothing},
+        {"_ZN2nn2oe26GetHdcpAuthenticationStateEv", nothing},
+        {"_ZN2nn2oe38SetUserInactivityDetectionTimeExtendedEb", nothing},
+        {"_ZN2nn2oe44SetUserInactivityDetectionTimeExtendedUnsafeEb", nothing},
+        {"_ZN2nn2oe37IsUserInactivityDetectionTimeExtendedEv", nothing},
+        {"_ZN2nn2oe43GetUserInactivityDetectionTimeExtensionModeEv", nothing},
+        {"_ZN2nn2oe18ReportUserIsActiveEv", nothing},
+        {"_ZN2nn2oe26ReportUserIsActiveInternalEv", nothing},
+        {"_ZN2nn2oe25BeginMediaPlaybackSectionEv", nothing},
+        {"_ZN2nn2oe23EndMediaPlaybackSectionEv", nothing},
+        {"_ZN2nn2oe19IsAutoSleepDisabledEv", nothing},
+        {"_ZN2nn2oe22GetNotificationMessageEv", nothing},
+        {"_ZN2nn2oe22PopNotificationMessageEv", nothing},
+        {"_ZN2nn2oe28SetFocusHandlingModeForDebugEbbbb", nothing},
+        {"_ZN2nn2oe28SetResumeNotificationEnabledEb", nothing},
+        {"_ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb", nothing},
+        {"_ZN2nn2oe24SetAlbumImageOrientationENS_5album16ImageOrientationE", nothing},
+        {"_ZN2nn2oe29SetScreenShotImageOrientationENS_5album16ImageOrientationE", nothing},
+        {"_ZN2nn2oe33EnableAlbumImageTakenNotificationEv", nothing},
+        {"_ZN2nn2oe34DisableAlbumImageTakenNotificationEv", nothing},
+        {"_ZN2nn2oe30PerformHomeButtonShortPressingEv", nothing},
+        {"_ZN2nn2oe29PerformHomeButtonLongPressingEv", nothing},
+        {"_ZN2nn2oe33PerformCaptureButtonShortPressingEv", nothing},
+        {"_ZN2nn2oe32PerformCaptureButtonLongPressingEv", nothing},
         {"_ZN2nn3hid6detail22SetSupportedNpadIdTypeEPKji", nothing},
         {"_ZN2nn3ssl10InitializeEv", unavailable},
         {"_ZN2nn6crypto18GenerateSha256HashEPvmPKvm", sha256_hash},
@@ -1526,7 +1637,8 @@ static void csk_publish(void) {
     if (!same) {
         FILE *out = fopen(csk_path, "wb");
         if (out) { fwrite(text, 1, got, out); fclose(out); }
-        fprintf(stderr, "[skyline] the plugins' character entries changed (%s): the mods need applying again for them to show\n", csk_path);
+        if (!live_game())   /* (live, the CSK Collection adds them itself) */
+            fprintf(stderr, "[skyline] the plugins' character entries changed (%s): the mods need applying again for them to show\n", csk_path);
     }
     free(text);
     ReleaseSRWLockExclusive(&csk_lock);
@@ -1809,6 +1921,15 @@ static void ui_path(Cpu *c) {
     int color = (int)c->x[1];
     void shaders_picture(unsigned long long chara, unsigned colour, unsigned kind);   /* hle_fight_test.c */
     shaders_picture(h, (unsigned)color, (unsigned)c->x[2]);
+    if (c->x[2] == 1 && color >= 0) {   /* (hle_mod_share.c: whose mod it is; a plugin's own character by its fighter and costume slot) */
+        void mod_share_picture(unsigned long long chara, unsigned long long kind, unsigned slot);
+        u64 kind = 0;
+        int slot = color;
+        for (u32 r = 0; r < redirect_n; r++)
+            if ((redirects[r].ui_chara & 0xFFFFFFFFFFull) == h && color < redirects[r].start) slot = color + redirects[r].start;
+        for (u32 r = 0; r < csk_kind_n; r++) if ((csk_kinds[r][0] & 0xFFFFFFFFFFull) == h) kind = csk_kinds[r][1];
+        mod_share_picture(h, kind, (unsigned)slot);
+    }
     bench_note("portrait path asked");
     for (u32 i = 0; i < redirect_n; i++) {
         Redirect *r = &redirects[i];
@@ -1970,7 +2091,9 @@ void skyline_load_plugins(Cpu *c) {
     static int done;
     if (done++) return;
     char path[1200], line[256];
-    snprintf(path, sizeof path, "%s/../skyline/plugins.txt", rt_data_dir);
+    const char *other = getenv("SSBU_LIVE_PLUGINS");   /* (a test's own list: host.c load_live_plugins. The names started are its first words) */
+    if (other && *other) snprintf(path, sizeof path, "%s", other);
+    else snprintf(path, sizeof path, "%s/../skyline/plugins.txt", rt_data_dir);
     FILE *f = fopen(path, "r");
     if (!f && bench_on()) {   /* (no plugins: the bench's own hooks) */
         fighter_setup_original = rt_hook_function(MAIN_BASE + FIGHTER_SETUP, rt_native(fighter_setup, "bench fighter set-up"));
@@ -1994,6 +2117,8 @@ void skyline_load_plugins(Cpu *c) {
         char config[1200];
         snprintf(config, sizeof config, "%s/../skyline/sd/ultimate/arcropolis/config", rt_data_dir);
         arc_settings_check(config);
+        void fs_arcropolis_mods(void);   /* (hle_fs.c) */
+        fs_arcropolis_mods();
     }
     void rtld_init(void);   /* (hle_rtld.c: nn::ro's module lists, LoadModuleInternal) */
     rtld_init();
@@ -2005,7 +2130,7 @@ void skyline_load_plugins(Cpu *c) {
      * native one would, so the native one stays out */
     int real_smashline = 0;
     while (fgets(line, sizeof line, f)) {   /* ("smashline_": the same one, placed a second time - tools/skyline.py shipped_name) */
-        line[strcspn(line, "\r\n#")] = 0;
+        line[strcspn(line, other && *other ? " \r\n#" : "\r\n#")] = 0;
         if (!strncmp(line, "smashline", 9) && !line[9 + strspn(line + 9, "_")]) real_smashline = 1;
     }
     rewind(f);
@@ -2051,7 +2176,7 @@ void skyline_load_plugins(Cpu *c) {
     static u64 bases[64];
     int count = 0, missing = 0;
     while (fgets(line, sizeof line, f) && count < 64) {
-        line[strcspn(line, "\r\n#")] = 0;
+        line[strcspn(line, other && *other ? " \r\n#" : "\r\n#")] = 0;
         if (!*line) continue;
         /* (HDR's console launcher and updater (hdr_launcher_react), there when HDR's package was put into mods by hand; known by the
          * name inside the plugin, not its file's or folder's: any hdr_launcher..., another version or a second copy too. It asks for a web page that only a console shows, and from the second
@@ -2073,6 +2198,11 @@ void skyline_load_plugins(Cpu *c) {
     }
     if (count > 0) __atomic_store_n(&plugin_patches_on, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < count; i++) {
+        int menu_walk_on(void);   /* (hle_menu_walk.c) */
+        if (!strncmp(names[i], "boot_to", 7) && menu_walk_on()) {   /* (loaded all the same: the modules after it keep their places) */
+            fprintf(stderr, "[skyline] plugin %s: not in this start, which goes back to a room\n", names[i]);
+            continue;
+        }
         u64 entry = rt_module_export(bases[i], "main");
         fprintf(stderr, "[skyline] plugin %s at %#llx: running main\n", names[i], (unsigned long long)bases[i]);
         if (entry) rt_call(c, entry);

@@ -21,6 +21,7 @@ extern char **environ;
 #endif
 
 #include "host.h"
+#include "links.h"
 #include "mod_switch.h"
 
 static char root[1024];          /* the port's folder (no slash at its end) */
@@ -142,12 +143,66 @@ static int run_python(const char *args, DWORD wait_ms) {
 }
 #endif
 
+int mods_run_tool(const char *args, unsigned wait_ms) { return run_python(args, wait_ms); }   /* (hle_mod_share.c) */
+
 /* ---- the game's start ---- */
+/* Whether mods/ or skyline/plugins hold another folder or plugin than at the last apply, which lists them in
+ * dump/skyline/folders.txt (tools/mods.py folders_seen: "m <mod>", "p <size> <plugin>"). Only where plugins run live:
+ * elsewhere a new one has to be built, and the launcher asks. */
+static int folder_lines(const char *dir, const char *seen, int plugins) {   /* (their number; -1: one that is not in `seen`) */
+    char pat[1300], line[700];
+    WIN32_FIND_DATAA fd;
+    int n = 0;
+    snprintf(pat, sizeof pat, "%s/%s/*", root, dir);
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    snprintf(pat, sizeof pat, "%s/%s", root, dir);
+    do {
+        const char *nm = fd.cFileName;
+        size_t l = strlen(nm);
+        int isdir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        uint64_t size = (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
+        if (!plugins && !isdir && l > 4 && (!_stricmp(nm + l - 4, ".zip") || !_stricmp(nm + l - 4, ".rar") || !_stricmp(nm + l - 3, ".7z"))) {
+            n = -1;   /* (a download put there as it is: os_mods.py take_in unpacks it) */
+            break;
+        }
+        if (nm[0] == '.' || isdir == plugins || !link_followed(pat, &fd, &size)) continue;
+        if (plugins) {
+            if (l < 5 || _stricmp(nm + l - 4, ".nro")) continue;
+            snprintf(line, sizeof line, "\np %llu %s\n", (unsigned long long)size, nm);
+        } else {
+            if (l > 8 && !strcmp(nm + l - 8, ".hdr-old")) continue;
+            snprintf(line, sizeof line, "\nm %s\n", nm);
+        }
+        n = strstr(seen, line) ? n + 1 : -1;
+    } while (n >= 0 && FindNextFileA(h, &fd));
+    FindClose(h);
+    return n;
+}
+static int folders_changed(void) {
+    char path[1200];
+    const char *off = getenv("SSBU_MODS_SCAN");   /* (0: not looked at) */
+    if (off && *off == '0') return 0;
+    snprintf(path, sizeof path, "%s/dump/skyline/live_plugins.txt", root);
+    if (!exists(path)) return 0;
+    snprintf(path, sizeof path, "%s/dump/skyline/folders.txt", root);
+    char *seen = read_all(path, 4 << 20);
+    if (!seen) return 1;
+    int lines = -1, mods = folder_lines("mods", seen, 0), plugins = folder_lines("skyline/plugins", seen, 1);
+    for (char *s = seen; *s; s++) lines += *s == '\n';   /* (it begins with an empty one) */
+    free(seen);
+    return mods < 0 || plugins < 0 || mods + plugins != lines;
+}
+void mod_share_start(const char *root);   /* (hle_mod_share.c) */
 void mods_start(const char *data_dir) {
     root_from(data_dir);
     char path[1200];
     snprintf(path, sizeof path, "%s/dump/mods/apply_pending", root);
-    if (exists(path)) {   /* (the settings menu turned a mod on or off: applied before the game reads them) */
+    if (!exists(path) && folders_changed()) {   /* (put there by hand and started without the launcher, which looks itself) */
+        fprintf(stderr, "[mods] mods or plugins were added or taken away since the last start: getting them ready\n");
+        int code = run_python("apply", 15 * 60 * 1000);
+        if (code) fprintf(stderr, "[mods] that did not finish (code %d): the mods are as they were\n", code);
+    } else if (exists(path)) {   /* (the settings menu turned a mod on or off: applied before the game reads them) */
         fprintf(stderr, "[mods] the mods changed in the settings menu: applying them\n");
         int code = run_python("apply", 15 * 60 * 1000);
         if (code == 0) remove(path);
@@ -174,6 +229,7 @@ void mods_start(const char *data_dir) {
     if (env && (*env == '0' || *env == '1')) code_patches = *env == '1';
     fprintf(stderr, "[mods] %d mod%s run; %s: %s%s\n", running, running == 1 ? "" : "s", MOD_SWITCH_CODE_TITLE, code_patches ? "on" : "off",
             setting < 0 && !(env && (*env == '0' || *env == '1')) ? " (on while a mod runs)" : "");
+    mod_share_start(root);
 }
 
 int rt_code_patches_on(void) {

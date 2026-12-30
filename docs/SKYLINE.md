@@ -18,6 +18,18 @@ of time and loads them natively (`tools/recomp.py`, `runtime/hle_ro.c`). A plugi
 kind of file, so the plan is: recompile each plugin the same way, and provide what Skyline,
 Smashline and the other dependency plugins provide on the console natively in the runtime.
 
+## Plugins that run live (Windows)
+
+On Windows a plugin is no longer turned into C and built into the game. The game opens the `.nro` itself and translates its arm64 code while it runs (`jit/bin/ssbu_jit.dll`: `jit/ssbu_jit.cpp` with dynarmic), so a plugin, a mod or a moveset is put in its folder and played, with no build:
+
+- The game's own code stays compiled. Only plugins run live, and those game functions that a plugin patches or hooks inside (`runtime/hle_live.c`, `rt_make_live` in `runtime/host.c`).
+- `tools/skyline.py` writes `dump/skyline/live_plugins.txt` (name and file of each plugin); while it is there the game runs live. `SSBU_LIVE_MODS=0` when it is written keeps the way below, which Linux and macOS use as before.
+- A read near address 0 gives 0 and a write there is dropped, as on an emulator (`runtime/null_page.h`): some mods do that and play on there. `SSBU_LIVE_GAME=0` keeps the game's own functions out of it (tests).
+- Mods put in `mods/` are on at the next start, a `.zip`, `.7z` or `.rar` too (it is unpacked and kept in `mods/.added`). `mods/` may hold links to folders kept elsewhere: `python tools/os_mods.py link <folder>`, or the launcher's **Link folder**; a folder named `mods` is linked mod by mod.
+- Known: stage_config's lava part stays off while Dionysus hooks the same function.
+
+What follows is the way with a build.
+
 ## Plugin discovery probes
 
 `tools/skyline.py probe` uses a fresh temporary `SSBU_DATA_ROOT`, with no copied save,

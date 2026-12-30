@@ -32,6 +32,9 @@ typedef void InlineNative(Cpu *c, u64 arg);
 static u32 inline_n;
 static u32 points;
 static void note_inline_point(u64 at) { (void)at; points++; }
+#ifdef _WIN32
+static int live_ranged(u64 at) { (void)at; return 0; }   /* (hle_live.c: a plugin run as it is) */
+#endif
 %(function)s
 /* argv: how many hooks to add; prints the table's size, how many it kept and how many points were noted */
 int main(int argc, char **argv) {

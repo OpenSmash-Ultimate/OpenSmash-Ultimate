@@ -153,6 +153,10 @@ static struct {
 } L = {SRWLOCK_INIT, CONDITION_VARIABLE_INIT};
 
 static u64 now_ms_(void) { return rt_now_ns() / 1000000; }
+/* (hle_mod_share.c, hle_menu_walk.c) 0: in no Local Wireless room, 1: this player made it, 2: joined another's. */
+int ldn_role(void) { int s = L.state; return s == LS_AP_CREATED ? 1 : s == LS_CONNECTED ? 2 : 0; }
+static volatile LONG scans_found;   /* scans in a row that found a room */
+int ldn_scans_found(void) { return (int)scans_found; }
 /* (lock held) more than ms since heard, with the time read under the same lock as heard was written: a time read before
  * the lock can be older than one another thread stored meanwhile, and t - heard would then wrap to a long silence */
 static int silent_for(u64 t, u64 heard, u64 ms) { return t > heard && t - heard > ms; }
@@ -671,6 +675,7 @@ static void scan(Cpu *c, u64 out, u64 count_p, i32 room, u64 filter) {
     for (int i = 0; test_room && i < test_rooms && found < room; i++) { test_room_make(G2W(out + (u64)NI_SIZE * found, NI_SIZE), i); found++; }
     st32(count_p, (u32)found);
     if (found) input_seq_mark("ldn:scan-found");
+    InterlockedExchange(&scans_found, found ? scans_found + 1 : 0);
     if (net_log() > 1 || (net_log() && found)) fprintf(stderr, "[net] ldn: scan found %d network%s\n", found, found == 1 ? "" : "s");
     c->x[0] = 0;
 }

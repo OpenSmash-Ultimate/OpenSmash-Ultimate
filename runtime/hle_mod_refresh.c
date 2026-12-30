@@ -19,6 +19,7 @@
 #include "mod_material.h"
 #include "mod_asset.h"
 #include "mod_refresh.h"
+#include "links.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,6 +139,8 @@ static void walk(const char *dir, int depth, int materials) {
     do {
         if (fd.cFileName[0] == '.' && (fd.cFileName[1] == 0 || (fd.cFileName[1] == '.' && fd.cFileName[2] == 0)))
             continue;
+        uint64_t size = 0;
+        if (!link_followed(dir, &fd, &size)) continue;
         char child[PATH_MAX_];
         if ((size_t)snprintf(child, sizeof child, "%s\\%s", dir, fd.cFileName) >= sizeof child) continue;
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
