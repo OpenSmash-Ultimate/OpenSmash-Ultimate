@@ -671,6 +671,13 @@ def update_ref(env=None, root=None):
     return None, (err[1] if err else "its answer names no release")
 
 
+def update_straight(a, local, sha, date):
+    if a.dry_run:
+        would("download it and replace this folder's OpenSmash files (your game files, settings, save and builds stay)")
+        return False
+    return update_from_zip(local, sha, date)
+
+
 def step_update(a):
     step("[1/8] Get the newest OpenSmash")
     if a.no_update:
@@ -688,7 +695,15 @@ def step_update(a):
         info(f"could not ask GitHub which release is the latest ({problem}); going on with this one")
         return False
     release = ref != BRANCH
+    named = re.fullmatch(r"[0-9a-f]{40}", ref)   # (the launcher's: it knows the release's commit already)
+    if named and ref == local:
+        info(f"up to date ({local[:7]}, the release's)")
+        return False
     head, err = api(f"{REPO_API}/commits/{ref}")
+    if not head and named and not err[0]:
+        # (0.6.5: GitHub's API is at its hourly limit for this address; the download comes from another one, which has none)
+        info(f"GitHub's API did not answer ({err[1]}): the release's files ({ref[:7]}) all the same")
+        return update_straight(a, local, ref, time.strftime("%Y-%m-%d"))
     if not head:
         info(f"could not ask GitHub for a newer version ({err[1]}); going on with this one")
         return False
@@ -697,6 +712,9 @@ def step_update(a):
         info(f"up to date ({local[:7]}, {date}{', release ' + ref if release else ''})")
         return False
     cmp, err = api(f"{REPO_API}/compare/{local}...{sha}")
+    if not cmp and named and not err[0]:
+        info(f"GitHub's API did not answer ({err[1]}): the release's files ({ref[:7]}) all the same")
+        return update_straight(a, local, sha, date)
     if not cmp:
         info(f"this copy ({local[:7]}) is not on GitHub: not updating" if err[0] else
              f"could not ask GitHub for a newer version ({err[1]}); going on with this one")

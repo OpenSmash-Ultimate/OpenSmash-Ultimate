@@ -21,10 +21,12 @@ class SameProgram(unittest.TestCase):
 
     def test_another_edit_is_a_reason(self):
         with tempfile.TemporaryDirectory() as tmp:
-            source = (TOOLS / 'build_game.py').read_bytes()
-            Path(tmp, 'build_game.py').write_bytes(source.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
-            self.assertEqual(skyline._same_program(tmp), ('tools/build_game.py',))
-            Path(tmp, 'build_game.py').write_bytes(source + b'# one more\n')
+            rel = 'tools/build_game.py'
+            source = (TOOLS.parent / rel).read_bytes()
+            Path(tmp, 'tools').mkdir()
+            Path(tmp, rel).write_bytes(source.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
+            self.assertEqual(skyline._same_program(tmp), (rel,))
+            Path(tmp, rel).write_bytes(source + b'# one more\n')
             self.assertEqual(skyline._same_program(tmp), ())
             self.assertEqual(skyline._same_program(tmp + '/none'), ())
 

@@ -72,8 +72,17 @@ public static class OldInstaller
     public static Command? SourcesFirst(Project project, string commit, bool setup = false)
     {
         string script = project.PathIn("tools", "linux", "install_linux.py");
-        if (project.Platform != DesktopPlatform.Linux || !File.Exists(script) || Directory.Exists(project.PathIn(".git")) || File.Exists(project.PathIn(".git"))
-            || Updater.InstalledCommit(project.Root) is not { } have || have == commit || TakesCommit(File.ReadAllText(script)) && !(setup && BeforeKit(project))) return null;
+        if (project.Platform != DesktopPlatform.Linux || !File.Exists(script) || TakesCommit(File.ReadAllText(script)) && !(setup && BeforeKit(project))) return null;
+        return Straight(project, commit);
+    }
+
+    /// <summary>(Linux, macOS) the files of commit downloaded and put in place by the folder's own update code, without a question to GitHub's
+    /// API first (Layout/linux/sources.sh); null where there is nothing to do: Windows' installer asks none that it needs.</summary>
+    public static Command? Straight(Project project, string commit)
+    {
+        if (project.Platform == DesktopPlatform.Windows || !File.Exists(project.PathIn("tools", "linux", "install_linux.py"))
+            || Directory.Exists(project.PathIn(".git")) || File.Exists(project.PathIn(".git"))
+            || Updater.InstalledCommit(project.Root) is not { } have || have == commit) return null;
         using var text = new StreamReader(typeof(OldInstaller).Assembly.GetManifestResourceStream("layout.linux.sources.sh")!);
         return new("/bin/bash", ["-c", text.ReadToEnd(), "opensmash", commit], project.Root);
     }

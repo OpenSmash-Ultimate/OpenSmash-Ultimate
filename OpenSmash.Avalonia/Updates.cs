@@ -56,6 +56,15 @@ public sealed partial class MainWindow
         HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException=>"GitHub did not answer. Try again in a few minutes.",
         var other=>other.Message,
     };
+    /// <summary>GitHub's API has answered this address too many times in this hour</summary>
+    static bool AtItsLimit(HttpRequestException error)=>error.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests;
+    /// <summary>the release of a tag by its own file, without the API; null where it cannot be had, or names another version than its tag</summary>
+    static async Task<Release?> ReleaseNamed(string updateRef)
+    {
+        string tag=Uri.UnescapeDataString(updateRef);using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try{return await Releases.ByTagAsync(tag,limit.Token) is {} release&&tag.TrimStart('v','V')==release.Version?.ToString()?release:null;}
+        catch(Exception error) when(error is HttpRequestException or OperationCanceledException or IOException or JsonException or FormatException){return null;}
+    }
     /// <param name="quiet">asked again by itself (MainWindow.Connection.cs): only an answer is shown, and no update begins with it</param>
     async Task CheckUpdates(bool atBoot=false,bool quiet=false)
     {
@@ -73,7 +82,11 @@ public sealed partial class MainWindow
             local=await LocalSourceCommit();
             if(!Regex.IsMatch(local,@"^[0-9a-fA-F]{40}$"))throw new InvalidOperationException("This copy does not name its source commit. Updates cannot be checked.");
             string updateRef=await UpdateRef();
-            head=(await GitHubText("/commits/"+updateRef,"application/vnd.github.sha")).Trim();   // (the name alone: the commit with its files is a hundred times that)
+            // (0.6.5: 403, too many questions from one address in an hour, and the new launcher left the game's files at the version before. A
+            // release's own file names its commit too, and comes from the downloads' address, which has no such limit)
+            Release? named=null;bool byRelease=!updateRef.Equals("main",StringComparison.OrdinalIgnoreCase);
+            try{head=(await GitHubText("/commits/"+updateRef,"application/vnd.github.sha")).Trim();}   // (the name alone: the commit with its files is a hundred times that)
+            catch(HttpRequestException limit) when(byRelease&&AtItsLimit(limit)){named=await ReleaseNamed(updateRef);if(named==null)throw;head=named.Commit;}
             if(!Regex.IsMatch(head,@"^[0-9a-fA-F]{40}$"))throw new JsonException("no commit: "+head[..Math.Min(80,head.Length)]);
             var p=RequireProject();
             bool gitCheckout=Directory.Exists(p.PathIn(".git"))||File.Exists(p.PathIn(".git"));
@@ -100,9 +113,20 @@ public sealed partial class MainWindow
             }
             else
             {
-                using var comparison=await GitHub("/compare/"+local+"..."+head+"?per_page=1&page=2");   // (which is newer, and by how much. The changed files, megabytes, come with the first page only)
-                string line=comparison.RootElement.GetProperty("status").Text();
-                behind=comparison.RootElement.TryGetProperty("ahead_by",out var count)&&count.ValueKind==JsonValueKind.Number&&count.TryGetInt32(out int many)?many:0;
+                string line;
+                try
+                {
+                    if(named!=null)throw new HttpRequestException(null,null,System.Net.HttpStatusCode.TooManyRequests);   // (not asked once more)
+                    using var comparison=await GitHub("/compare/"+local+"..."+head+"?per_page=1&page=2");   // (which is newer, and by how much. The changed files, megabytes, come with the first page only)
+                    line=comparison.RootElement.GetProperty("status").Text();
+                    behind=comparison.RootElement.TryGetProperty("ahead_by",out var count)&&count.ValueKind==JsonValueKind.Number&&count.TryGetInt32(out int many)?many:0;
+                }
+                catch(HttpRequestException limit) when(byRelease&&!gitCheckout&&AtItsLimit(limit))
+                {
+                    named??=await ReleaseNamed(updateRef);if(named==null||!named.Commit.Equals(head,StringComparison.OrdinalIgnoreCase))throw;
+                    line=UnixLauncher.OlderThanFolder(p.Root,named.Version)?"behind":"ahead";behind=1;   // (by the versions, as it cannot be asked)
+                    if(!_checkQuiet)Updater.Log(p.Root,"update check: GitHub's API is at its limit; "+Uri.UnescapeDataString(updateRef)+" by its own file: "+head);
+                }
                 (status,message,behind)=UpdateDecision(updateRef,line,behind,gitCheckout,(UpdateChannel(p)!="testing"||Updater.IsPreRelease(Updater.Current))&&NewerThanTag(updateRef));   // (testing goes by the commit, a pre-release's launcher never back: Updater.NewerThanRelease)
             }
         }
@@ -287,6 +311,12 @@ public sealed partial class MainWindow
                 await RunUpdateStep(command,"source_update.log");
                 ProjectLayout.Normalize(p.Root);
                 string after=await LocalSourceCommit();
+                // (0.6.5: that step asks GitHub's API before it downloads, and at the API's limit it leaves the files as they were)
+                if(_releaseCommit!=null&&after.Equals(before,StringComparison.OrdinalIgnoreCase)&&OldInstaller.Straight(p,_releaseCommit) is {} straight)
+                {
+                    await RunUpdateStep(straight,"sources_first.log");await RunUpdateStep(command,"source_update.log");
+                    ProjectLayout.Normalize(p.Root);after=await LocalSourceCommit();
+                }
                 // (Linux, macOS: a step that GitHub refuses says so in its log, ends well and leaves the files as they were. "OpenSmash updated" came after it)
                 if(_releaseCommit!=null&&after.Equals(before,StringComparison.OrdinalIgnoreCase)&&!after.Equals(_releaseCommit,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("GitHub did not answer. Try again in a few minutes.");
                 if(!before.Equals(after,StringComparison.OrdinalIgnoreCase))UpdateState.Mark(UpdateState.GameMarker(p),after);

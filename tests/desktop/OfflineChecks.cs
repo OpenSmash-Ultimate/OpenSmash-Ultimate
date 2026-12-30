@@ -222,22 +222,28 @@ static class OfflineChecks
     {
         string own = Path.Combine(root, "config", "update_channel.txt"), page = at["/repos".Length..]; File.WriteAllText(own, "testing"); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", null);
         const string refused = "GitHub did not answer. Try again in a few minutes.", gone = "Check your internet connection, then try again."; int retry = Releases.PageRetryMs; Releases.PageRetryMs = 10;
-        net.Text[at + "/releases"] = net.Text[at + "/commits/v99.0.0"] = ("{\"message\":\"API rate limit exceeded\"}", ""); net.Codes[at + "/releases"] = net.Codes[at + "/commits/v99.0.0"] = 403;
+        net.Text[at + "/releases"] = net.Text[at + "/commits/v99.0.0"] = ("{\"message\":\"API rate limit exceeded\"}", ""); net.Codes[at + "/releases"] = net.Codes[at + "/commits/v99.0.0"] = 403; bool had = net.Text.TryGetValue(at + "/releases/latest", out var latest); net.Text[at + "/releases/latest"] = net.Text[at + "/releases"]; net.Codes[at + "/releases/latest"] = 403;
         net.Text[page + "/releases/latest"] = (page + "/releases/tag/v99.0.0", ""); net.Text[page + "/releases/download/v99.0.0/" + Releases.ManifestName] = ("{\"version\":\"99.0.0\",\"commit\":\"" + new string('2', 40) + "\"}", "");
         using var free = new TcpListener(IPAddress.Loopback, 0); free.Start(); string nobody = "http://127.0.0.1:" + ((IPEndPoint)free.LocalEndpoint).Port; free.Stop();
         try
         {
-            foreach (var (what, code, to, says, passes) in new[] { ("the API and the page refuse", 403, net.At, refused, false), ("only the API refuses", 302, net.At, refused, false), ("no connection", 302, nobody, gone, true) })
+            foreach (var (what, code, to, says, passes) in new[] { ("the API and the page refuse", 403, net.At, refused, false), ("only the API refuses", 302, net.At, "A newer OpenSmash is ready to install.", false),
+                ("only the API refuses, the release's file is missing", 302, net.At, refused, false), ("only the API refuses, the file names another version", 302, net.At, refused, false), ("no connection", 302, nobody, gone, true) })
             {
+                string file = page + "/releases/download/v99.0.0/" + Releases.ManifestName; net.Codes[file] = what.EndsWith("missing") ? 404 : 200;
+                net.Text[file] = ("{\"version\":\"" + (what.EndsWith("version") ? "98.0.0" : "99.0.0") + "\",\"commit\":\"" + new string('2', 40) + "\"}", "");
                 net.Codes[page + "/releases/latest"] = code; net.Asked.Clear(); foreach (string v in new[] { "OPENSMASH_GITHUB_API", "OPENSMASH_GITHUB_WEB" }) Environment.SetEnvironmentVariable(v, to);
                 var window = Opened(root); Do(window, "CheckUpdates", false, false); string state = Field<string>(window.Surface, "_updateState"), said = Field<string>(window.Surface, "_updateMessage");
-                Check(state == "error" && said == says && Field<bool>(window, "_updateUnknown") == passes && net.Count("/commits/") == (what.StartsWith("only") ? 1 : 0), "update: " + what + ": \"" + said + "\""); window.Close();
+                bool found = what == "only the API refuses";
+                Check(state == (found ? "available" : "error") && said == says && Field<bool>(window, "_updateUnknown") == passes && (what.StartsWith("only") ? net.Count("/commits/") <= 1 : net.Count("/commits/") == 0), "update: " + what + ": \"" + said + "\" (" + state + ")");
+                Check(Field<string?>(window, "_releaseCommit") == (found ? new string('2', 40) : null) && net.Count("/compare/") == 0, "update: " + what + ": the commit of the release's own file, or none"); window.Close();
             }
         }
         finally
         {
             Releases.PageRetryMs = retry; File.Delete(own); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL", "main"); foreach (string v in new[] { "OPENSMASH_GITHUB_API", "OPENSMASH_GITHUB_WEB" }) Environment.SetEnvironmentVariable(v, net.At);
-            foreach (string path in new[] { at + "/releases", at + "/commits/v99.0.0", page + "/releases/latest", page + "/releases/download/v99.0.0/" + Releases.ManifestName }) { net.Text.TryRemove(path, out _); net.Codes.TryRemove(path, out _); }
+            foreach (string path in new[] { at + "/releases", at + "/commits/v99.0.0", page + "/releases/latest", page + "/releases/download/v99.0.0/" + Releases.ManifestName, at + "/releases/latest" }) { net.Text.TryRemove(path, out _); net.Codes.TryRemove(path, out _); }
+            if (had) net.Text[at + "/releases/latest"] = latest;
         }
     }
 

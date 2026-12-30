@@ -3,8 +3,10 @@
 # and installer. Its own update step brings the folder to the commit here; tools/linux/install_linux.py comes last, so that a
 # stopped one is done again and never leaves a new installer beside older parts. And for a set-up of a folder from before the
 # build kit, whose own container.sh stops before anything is brought up to date.
+# (0.6.5) Also on Linux and macOS where the update step could not ask GitHub's API, at its hourly limit: nothing here needs an answer of it.
 echo "[1/8] Get the newest OpenSmash"
-for py in python3 python3.14 python3.13 python3.12 python3.11 python3.10 none; do
+for py in python3 python3.14 python3.13 python3.12 python3.11 python3.10 \
+          deps/python/bin/python3 deps/venv/bin/python /opt/homebrew/bin/python3 none; do
     command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null && break
 done
 [ "$py" != none ] || { echo "ERROR: this folder's files are an older version's, and bringing them up to date needs Python 3.10 or newer. Install it, then press Resume."; exit 1; }

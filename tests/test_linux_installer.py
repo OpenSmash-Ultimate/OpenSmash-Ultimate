@@ -144,6 +144,33 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(got, [(local, release, '2026-12-01')])
         self.assertIn("putting the release's in place", out.getvalue())
 
+    def test_the_api_at_its_limit(self):
+        # (0.6.5) GitHub answers this address with 403 for the rest of the hour: the launcher named the commit, so the files are had all the same
+        local, release, date = 'bf' * 20, '79' * 20, {'commit': {'committer': {'date': '2026-12-01T11:00:00Z'}}}
+        limit, gone = (None, (False, 'HTTP Error 403: rate limit exceeded')), (None, (True, 'HTTP Error 404: Not Found'))
+        today = il.time.strftime('%Y-%m-%d')
+
+        def run(commit, answers, local=local, dry=False):
+            got, asked, out = [], [], io.StringIO()
+
+            def api(url):
+                asked.append(url.split('OpenSmash-Ultimate/OpenSmash-Ultimate/', 1)[1])
+                return next(v for k, v in answers.items() if asked[-1].startswith(k))
+            with unittest.mock.patch.object(il, 'api', api), unittest.mock.patch.object(il, 'local_commit', lambda: local), \
+                    unittest.mock.patch.object(il, 'update_from_zip', lambda *x: got.append(x) or True), \
+                    unittest.mock.patch.object(il.os.path, 'isdir', lambda p: False), \
+                    unittest.mock.patch.dict(il.os.environ, {'OPENSMASH_UPDATE_COMMIT': commit}, clear=False), contextlib.redirect_stdout(out):
+                for v in ('OPENSMASH_UPDATE_CHANNEL', 'SSBU_LINUX_UPDATE_RELEASE'):
+                    il.os.environ.pop(v, None)
+                done = il.step_update(types.SimpleNamespace(no_update=False, dry_run=dry))
+            return done, got, asked
+        self.assertEqual(run(release, {'commits/': limit})[:2], (True, [(local, release, today)]))
+        self.assertEqual(run(release, {'commits/': ({'sha': release, **date}, None), 'compare/': limit})[:2], (True, [(local, release, '2026-12-01')]))
+        self.assertEqual(run(release, {'commits/': limit}, dry=True)[:2], (False, []))
+        self.assertEqual(run(release, {}, local=release), (False, [], []))                     # (there already: nothing is asked)
+        self.assertEqual(run(release, {'commits/': gone})[:2], (False, []))                    # (GitHub does not know it)
+        self.assertEqual(run('', {'releases/latest': limit})[:2], (False, []))                 # (no launcher said which: as before)
+
     def test_removed_paths(self):
         old = ['a.py', 'tools/gone.py', 'tools/kept.py', '../outside', '/abs', 'c:/x', 'a/../b']
         self.assertEqual(il.removed_paths(old, ['a.py', 'tools/kept.py']), ['tools/gone.py'])
