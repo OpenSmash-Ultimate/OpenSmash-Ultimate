@@ -43,6 +43,8 @@ void fs_mod_added(const char *folder);
 const char *fs_mod_listed(int i, int *since);   /* (the i-th mods folder the game reads, NULL past the last; since: added while it is open) */
 const char *fs_run_folder(void);       /* a folder of this game's own, gone after it */
 int live_game(void);
+u64 announcer_names(void);             /* (hle_announcer.c) */
+void announcer_again(Cpu *c, u64 before);
 int open_add_data(const char *path);   /* (hle_fs.c: the new files' data, past data.arc's end) */
 
 static u64 r64(u64 a) { return *P(u64, a); }
@@ -474,6 +476,7 @@ static int in_use(void) {   /* (a directory's state: a u32, then how many hold i
 static void frame_end(Cpu *c, const u64 args[8], void *unused) {
     (void)args; (void)unused;
     static int step;
+    static u64 names;
     if (state == 1) {
         more_wait = !ready() || !swap_may_go() ? 1 : in_use() ? 2 : 0;
         if (more_wait) return;
@@ -492,10 +495,11 @@ static void frame_end(Cpu *c, const u64 args[8], void *unused) {
         ok = open_add_data(path) && put_in(c);
         for (int i = 0; ok && i < adds_n; i++) fs_mod_added(adds[i].name);
         ok = ok && add_texts(c) && add_reads(c);
+        names = announcer_names();
     } else if (k <= adds_n) {
         if (adds[k - 1].code) ok = run_code(c, adds[k - 1].code, adds[k - 1].size);
     } else {
-        for (int i = 0; i < adds_n; i++) if (adds[i].code) { read_tables_again(c); break; }
+        for (int i = 0; i < adds_n; i++) if (adds[i].code) { read_tables_again(c); announcer_again(c, names); break; }
         InterlockedExchange(&state, 3);
     }
     if (!ok) InterlockedExchange(&state, -1);

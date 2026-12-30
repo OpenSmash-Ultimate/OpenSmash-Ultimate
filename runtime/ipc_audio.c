@@ -522,14 +522,14 @@ static void open_device(void) {
 
 /* TEST ONLY (ported from ssbu-recomp's nnaudio.c), nothing without the variables; both see the game's
  * own samples as it appends them, before the volume and with or without a device (muted headless runs too):
- *   SSBU_WAV=<file>         the first 30 s written to a 48 kHz stereo 16-bit WAV file
+ *   SSBU_WAV=<file>         30 s written to a 48 kHz stereo 16-bit WAV file: the first, or from SSBU_WAV_FROM=<s> on
  *   SSBU_AUDIO_HASH=<file>  one line per buffer: index, frames, peak, FNV-1a 64 of its bytes (two builds'
  *                           mixer output compared line by line). Rollback replays are recorded again. */
 #define WAV_SECONDS 30
 static void test_tap(const u8 *pcm, u64 size) {
     static int tried;
     static FILE *wav, *hash;
-    static u64 wav_bytes, index;
+    static u64 wav_bytes, index, before;
     if (!tried) {
         tried = 1;
         const char *w = getenv("SSBU_WAV"), *h = getenv("SSBU_AUDIO_HASH");
@@ -540,6 +540,8 @@ static void test_tap(const u8 *pcm, u64 size) {
             fwrite(header, 1, sizeof header, wav);
         }
         if (h && *h) hash = fopen(h, "w");
+        const char *from = getenv("SSBU_WAV_FROM");
+        if (from) before = (u64)atoi(from) * RATE * FRAME;
     }
     if (hash) {
         u64 fnv = 0xcbf29ce484222325ull;
@@ -550,6 +552,7 @@ static void test_tap(const u8 *pcm, u64 size) {
         if (!(index & 63)) fflush(hash);
     }
     index++;
+    if (before) { before -= size < before ? size : before; return; }
     if (wav && wav_bytes < (u64)WAV_SECONDS * RATE * FRAME) {
         u64 k = size < (u64)WAV_SECONDS * RATE * FRAME - wav_bytes ? size : (u64)WAV_SECONDS * RATE * FRAME - wav_bytes;
         fwrite(pcm, 1, (size_t)k, wav);

@@ -36,7 +36,7 @@ What follows is the way with a build.
 A mod put in the folder while the game is open (or sent by another player in a room) goes into the open game where that is possible: most new fighters, costumes, stages, effects, sounds and music. ARCropolis, Smashline and the CSK Collection are left as they are.
 
 1. `runtime/hle_open_add.c` writes the game's file table out as it is in memory, and `tools/live_table.py` adds the mods' files at its ends, some seconds during which you go on playing. No entry the game has moves. A bar shows how far it is.
-2. Once you are in no match and on a menu or a select screen, the game gets the longer table, the mod's code is started as ARCropolis starts it, and the select screen's tables are read again: about half a second, one step a frame. If the select screen is up, it then opens anew by itself with the new fighter's tile (`runtime/hle_select_again.c`, about 0.3 s; the fighters picked stay picked). A mod that adds files to a folder of a fighter the game has loaded (Olimar picked, as Paper Mario comes) waits until that fighter is let go.
+2. Once you are in no match and on a menu or a select screen, the game gets the longer table, the mod's code is started as ARCropolis starts it, and the select screen's tables are read again: about half a second, one step a frame. If the select screen is up, it then opens anew by itself with the new fighter's tile (`runtime/hle_select_again.c`, about 0.3 s; the fighters picked stay picked). The announcer's names are loaded again with the new one's (`runtime/hle_announcer.c`, about 0.1 s). A mod that adds files to a folder of a fighter the game has loaded (Olimar picked, as Paper Mario comes) waits until that fighter is let go.
 3. Files the game already had are given to ARCropolis through its plugin interface (`arcrop_register_callback`), so they count from their next load on. The texts a mod adds are answered by their label.
 4. The mod list other players compare is made again. In a private room you stay in the room; the public lobby is joined again with the new list at the main menu.
 
@@ -61,6 +61,7 @@ If the save was written during step 3, the second game is dropped and another ge
 | `SSBU_OPEN_ADD=0` | Nothing goes into the open game: always the second one |
 | `SSBU_SWAP_MODS=0` | Neither: a restart, as before |
 | `SSBU_SELECT_AGAIN=0` | The fighter select screen does not open anew after a mod went in: the new tile is there the next time |
+| `SSBU_ANNOUNCER_AGAIN=0` | The announcer says the names of fighters added to the open game only from the next start on |
 | `SSBU_SWAP_NEED_MB=<n>` | The memory that must be free, in MB (6500) |
 | `SSBU_SWAP_YES=1`, `=0` | Tests: the question about a new mod answered |
 | `SSBU_SWAP_TEST=<s>[,<back>]` | Tests: one begins after `s` seconds, back to `menu`, `host` or `join` |
