@@ -89,7 +89,7 @@ static void extra_named(const Pick *p) {
     e->named = 1; e->asked = 0; e->tries = 0;
     extras_changed = now();
     face_version++;
-    SAY("%s has %s", p->who, p->item.name);
+    SAY("Moveset advertised by %s: %s", p->who, p->item.name);
 }
 static void extra_face_in(Request r, unsigned block, const u8 *data) {
     Extra *e = extra_of(r.ip, r.hash);
