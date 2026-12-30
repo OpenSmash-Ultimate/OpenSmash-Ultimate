@@ -77,6 +77,43 @@ namespace OpenSmash.Core
             return false;
         }
 
+        static readonly string[] Kinds = { "xci", "nsp", "nsz", "xcz", "nca" };
+
+        /// <summary>for a report: why this install is as big as it is, in three words and no path. "save_disk on|off, game file
+        /// xci|nsp|nsz|xcz|nca|romfs.bin|not known, 14 GB copy yes|no". Two seconds at most (the game's folder may be on a slow drive)</summary>
+        public static string Facts(string root)
+        {
+            string kind = "not known";
+            try { var look = System.Threading.Tasks.Task.Run(() => GameKind(root)); if (look.Wait(2000)) kind = look.Result; }
+            catch (AggregateException) { }
+            return "save_disk " + (Saving(root) ? "on" : "off") + ", game file " + kind + ", 14 GB copy " + (CopyCleanup.HasCopy(root) ? "yes" : "no");
+        }
+
+        static string GameKind(string root)
+        {
+            string Kind(string file) => Array.Find(Kinds, k => file.EndsWith("." + k, StringComparison.OrdinalIgnoreCase));
+            string dump = Path.Combine(root, "dump");
+            foreach (string cfg in new[] { "romfs_base.cfg", "romfs.cfg" })   // (the game's own data, below an update's)
+            {
+                string path = Path.Combine(dump, "modules", cfg);
+                if (!File.Exists(path)) continue;
+                var lines = File.ReadAllLines(path);
+                string file = lines.Length == 0 ? "" : lines[0].Trim() == "layered" ? lines.Length > 2 ? lines[2].Trim() : "" : lines[0].Trim();
+                var parts = file.Split('/', '\\');
+                string folder = parts.Length > 1 ? parts[^2].ToLowerInvariant() : "";
+                if (folder == "nsz" && parts.Length > 2 && parts[^3].Equals("dump", StringComparison.OrdinalIgnoreCase)) return "nsz";   // (our plain copy of it)
+                if (folder == "modules") break;   // (our decrypted copy: what it was made from is in the game's folder)
+                if (parts[^1].Equals("romfs.bin", StringComparison.OrdinalIgnoreCase)) return "romfs.bin";
+                if (Kind(file) is string read) return read;
+            }
+            string list = Path.Combine(dump, "build_folders.txt"), said = File.Exists(list) ? Array.Find(File.ReadAllLines(list), l => l.StartsWith("game=", StringComparison.Ordinal)) : null;
+            if (said == null || !Directory.Exists(said[5..].Trim())) return "not known";
+            FileInfo most = null;   // (the game itself is the biggest of them)
+            foreach (var f in new DirectoryInfo(said[5..].Trim()).EnumerateFiles())
+                if (Kind(f.Name) != null && (most == null || f.Length > most.Length)) most = f;
+            return most == null ? "not known" : Kind(most.Name);
+        }
+
         /// <summary>what the switch's row says (locales/*.json hold both): nothing removes a copy that is read, so that the data is
         /// read from the game's file would not be true there</summary>
         public static string About(string root) => ReadsOwnCopy(root)
