@@ -15,7 +15,7 @@ gives
 <work>/new_reads.txt  the files the game has that the mods replace, for ARCropolis' callbacks:
                       "f <hash40> <size> <file>", music "m <hash40> <size> <sd:/ultimate/mods/...>"
 <work>/new_wait.txt   the game's directories that got files (their numbers): none of them may be loaded as the table changes
-                      (the game would not read the new files until it has let go of the directory)
+                      (the game would not read the new files until it has let go of the directory); "f <number>": a file, the same
 <work>/new_files.txt  what was added, and what was left out and why
 
 It ends with code 3, and says why, when a mod can't be added whole to a game that is open (one the game reads as it starts:
@@ -44,6 +44,8 @@ class NewGame(Exception):
 # (menus, texts, parameters, what every fighter shares) is read once, as the game starts.
 READ_LATER = re.compile(r"(fighter/(?!common/)|effect/(?!system/)|camera/fighter/|stage/|assist/|item/|pokemon/|boss/|enemy/|sp_enemy/|"
                         r"standard/|snapshot/|finding/|ui/replace(_patch)?/|ui/param/standard/standard_route_|sound/bank/(?!common/|narration/|menu/|system/)|stream:/|prebuilt:/movie/)")
+# ... what a mode reads as the player goes into it, once: not while the player is in it
+IN_A_MODE = {"ui/param/standard/standard_common.prc"}   # (Classic Mode's routes: main 13.0.5, f_71023e8db0)
 # ... and what may stay the game's until its next start: nothing is missing without it
 CAN_WAIT = {"ui/param/database/ui_tips_db.prc"}
 # Folders in a mod that some plugin reads as the game starts (Dionysus' fighters: database/*.json)
@@ -331,7 +333,7 @@ def check(tree, new, running, tiles):
         fighters += moveset(mod)
         for paths in (mod.files, mod.motions, mod.patches):
             for path in paths:
-                if not READ_LATER.match(path) and path not in CAN_WAIT and (path.split("/")[0] == "ui" or paths is not mod.files):
+                if not READ_LATER.match(path) and path not in CAN_WAIT | IN_A_MODE and (path.split("/")[0] == "ui" or paths is not mod.files):
                     raise NewGame(f"{mod.name}: {path} is read as the game starts")
     if fighters and css_layout.GAME_TILES - mods.GAME_ROOM + fighters_on(tree, running) + fighters > tiles:
         raise NewGame("the select screen has no tile left")
@@ -466,7 +468,7 @@ def add(root, work, data_at, file_section, log=print):
             if any(kind == "whole" for kind, _f in others(path)) and path not in patches:
                 left.append((path, "another mod has it"))
                 continue
-            if not READ_LATER.match(path):
+            if not READ_LATER.match(path) and path not in IN_A_MODE:
                 raise NewGame(f"{path} is read as the game starts")
             data = raw if raw is not None else read(src)
             sharers = table.sharers(path) or []
@@ -512,7 +514,7 @@ def add(root, work, data_at, file_section, log=print):
         with open(os.path.join(work, name), "wb") as f:
             f.write(data)
     with open(os.path.join(work, "new_wait.txt"), "w") as f:
-        f.write("".join(f"{n}\n" for n in table.longer))
+        f.write("".join(f"{n}\n" for n in table.longer) + "".join(f"f {table.path_index(p)}\n" for p in sorted(IN_A_MODE & content.keys())))
     with open(os.path.join(work, "new_files.txt"), "w", encoding="utf-8", errors="replace") as f:
         f.write("".join(f"+ {p}\n" for p in added) + "".join(f"= {at}\n" for _k, _h, _s, at in reads)
                 + "".join(f"- {p}: {why}\n" for p, why in left) + "".join(f"# {n}\n" for n in table.notes))

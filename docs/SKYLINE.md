@@ -42,7 +42,7 @@ A mod put in the folder while the game is open (or sent by another player in a r
 
 `dump/skyline/run/<process>` holds what an open game reads (the added files' data, and the `mods/.characters` it started with); a later start removes it.
 
-Some mods change what the game reads only once, as it starts, and `live_table.py` says so before anything is changed: menus and their pictures (`ui/layout`), whole text files, most of `ui/param`, what every fighter shares (`fighter/common`), plugins that are no moveset, Dionysus fighters (`database`), a file that several costumes share, more fighters than the select screen has tiles, and any mod that was taken away. For these a second game takes the open one's place.
+Some mods change what the game reads only once, as it starts, and `live_table.py` says so before anything is changed: menus and their pictures (`ui/layout`), whole text files, most of `ui/param`, what every fighter shares (`fighter/common`), plugins that are no moveset, Dionysus fighters (`database`), a file that several costumes share, more fighters than the select screen has tiles, and any mod that was taken away. For these a second game takes the open one's place. Classic Mode's list of routes (`ui/param/standard/standard_common`) can: the game reads it each time the player goes into Classic Mode, so a mod with it waits only while the player is in there.
 
 ### The second game
 

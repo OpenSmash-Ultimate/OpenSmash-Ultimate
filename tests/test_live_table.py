@@ -144,6 +144,9 @@ class OpenGameTests(unittest.TestCase):
                                            'ui/replace/chara/chara_0/chara_0_shyguy_00.bntx', 'ui/param/standard/standard_route_shyguy.prc',
                                            'stream;/sound/bgm/bgm_z73.nus3audio', 'ui/param/database/ui_tips_db.prcxml'], self.MOVESET))
 
+    def test_one_with_classic_modes_routes_can(self):
+        self.check(self.files('Thwomp', ['ui/param/standard/standard_common.prcx', 'ui/param/standard/standard_route_dossun.prc'], self.MOVESET))
+
     def test_what_the_game_reads_as_it_starts_cannot(self):
         for path in ('ui/layout/menu/main_menu/main_menu/layout.arc', 'ui/message/msg_name.msbt', 'ui/param/database/ui_chara_db.prcxml',
                      'fighter/common/param/fighter_param.prcxml', 'database/fighter.json', 'ui/message/msg_menu+us_en.msbt'):

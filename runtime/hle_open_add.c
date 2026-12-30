@@ -450,22 +450,37 @@ static int add_reads(Cpu *c) {
 /* The game's own directories that got files (a fighter's "cmn"): one that is loaded - its fighter picked, or still there from
  * the last match - keeps the files it was loaded with, so the new ones wait until it is let go. */
 static u32 wait_for[256];
+static u8 wait_file[256];   /* (a file's number, not a directory's: what a mode reads as the player goes into it) */
 static int wait_n;
 static int read_waits(void) {
     char path[800];
     snprintf(path, sizeof path, "%s/new_wait.txt", work);
     FILE *f = fopen(path, "r");
     wait_n = 0;
-    while (f && wait_n < 256 && fscanf(f, "%u", &wait_for[wait_n]) == 1) wait_n++;
+    char line[40];
+    while (f && wait_n < 256 && fgets(line, sizeof line, f)) {
+        wait_file[wait_n] = *line == 'f';
+        if (sscanf(line + 2 * wait_file[wait_n], "%u", &wait_for[wait_n]) == 1) wait_n++;
+    }
     int ok = f != NULL && wait_n < 256;
     if (f) fclose(f);
     return ok;
+}
+static int file_held(u64 keeper, u32 file) {   /* (a file's state: which data it has, and whether any; the data's: where, how many hold it) */
+    if (file >= r32(keeper + 0x18)) return 0;
+    u64 at = r64(keeper + 8) + 8ull * file;
+    u32 data = r32(at);
+    return (*P(u8, at + 4) & 1) && data < r32(keeper + 0x1C) && r32(r64(keeper + 0x10) + 0x18ull * data + 8);
 }
 static int in_use(void) {   /* (a directory's state: a u32, then how many hold it) */
     static u32 said;
     u64 keeper = r64(KEEPER), states = r64(keeper + 0x40);
     for (int i = 0; i < wait_n; i++)
-        if (wait_for[i] < r32(keeper + 0x48) && r32(states + 0x48ull * wait_for[i] + 4)) {
+        if (wait_file[i]) {
+            if (!file_held(keeper, wait_for[i])) continue;
+            if (said != wait_for[i]) SAY("waits: the game has file %u loaded", said = wait_for[i]);
+            return 1;
+        } else if (wait_for[i] < r32(keeper + 0x48) && r32(states + 0x48ull * wait_for[i] + 4)) {
             if (said != wait_for[i]) SAY("waits: the game has directory %u loaded", said = wait_for[i]);
             return 1;
         }
