@@ -5,7 +5,7 @@ using OpenSmash.Core;
 using OpenSmash.Launcher;
 namespace OpenSmash;
 
-// (Windows) The game's build after an update, as today's Windows launcher does it (OpenSmash.Launcher/LauncherForm.cs): what the build
+// The game's build after an update, as today's Windows launcher does it (OpenSmash.Launcher/LauncherForm.cs): what the build
 // stops for is asked here and it runs again with the answer, and what a slow disk left to be stored compressed is stored later.
 public sealed partial class MainWindow
 {
@@ -17,13 +17,20 @@ public sealed partial class MainWindow
         return line == "__OPENSMASH_NEED_LICENSE__" ? "license" : Regex.Match(line, "^__OPENSMASH_NEED_FOLDER__ (game|keys)$") is { Success: true } m ? m.Groups[1].Value : null;
     }
 
+    /// <summary>the folder the last build used, as tools/build_game.py wrote it down; "" for none</summary>
+    static string LastFolder(Project p, string key)
+    {
+        try { return File.ReadLines(p.PathIn("dump", "build_folders.txt")).LastOrDefault(l => l.StartsWith(key + "=", StringComparison.Ordinal))?[(key.Length + 1)..].Trim() ?? ""; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
     async Task BuildAfterUpdate(Project p)
     {
         var more = new List<string>(); string asks = "1"; var vulkan = new VulkanPart();
         for (int ask = 0; ; ask++)
         {
             string need = ""; ExceptionDispatchInfo stopped;
-            var command = new Command("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", p.Installer, "-BuildAfterUpdate", .. more], p.Root)
+            var command = p.Platform != DesktopPlatform.Windows ? Commands.BuildAfterUpdate(p, more) : new Command("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", p.Installer, "-BuildAfterUpdate", .. more], p.Root)
                 { Environment = new Dictionary<string, string> { ["OPENSMASH_ASKS_LICENSE"] = asks } };
             try { await RunUpdateStep(command, "update_game_build.log", BuildStoppable(), line => { need = BuildNeeds(line) ?? need; vulkan.Line(p, line); }); Avalonia.Threading.Dispatcher.UIThread.Post(() => Surface.SayNoVulkan(vulkan)); return; }
             catch (InvalidOperationException error) when (ask < 3 && need != "" && !_closeAfterBuild) { stopped = ExceptionDispatchInfo.Capture(error); }
@@ -34,10 +41,14 @@ public sealed partial class MainWindow
                 asks = "0"; continue;
             }
             bool keys = need == "keys";
-            string? folder = await AskSource(keys ? "Your keys" : "Your game files", keys ? "The update needs the folder with your keys, and the one used last time is gone. Choose it now?" : "The update needs the folder with your game files, and the one used last time is gone. Choose it now?", "Choose folder", "Cancel")
+            string last = LastFolder(p, need);
+            string? folder = await AskSource(keys ? "Your keys" : "Your game files", UiLocale.Text(keys ? "The update needs the folder with your keys, and the one used last time is gone. Choose it now?" : "The update needs the folder with your game files, and the one used last time is gone. Choose it now?") + (last != "" ? "\n\n" + last : ""), "Choose folder", "Cancel")
                 ? await PickFolder(keys ? "Choose the folder with your keys" : "Choose the folder with your game files", keys ? "Keys" : "Game files", file: keys ? "prod.keys" : GameFileNames, found: keys ? "prod.keys found" : "Game files found", places: keys ? KeyPlaces() : []) : null;
-            if (folder == null || _closed) stopped.Throw();
-            more.AddRange([keys ? "-Keys" : "-Game", folder!]);
+            if (_closed) stopped.Throw();
+            // (a no is no fault of the build's: said in its own words, and asked again at the next opening. 0.6.5 showed "Nobody can answer here")
+            if (folder == null) throw new OperationCanceledException(UiLocale.Text(keys ? "The game cannot be built without the folder with your keys." : "The game cannot be built without the folder with your game files."));
+            string named = p.Platform != DesktopPlatform.Windows ? keys ? "--keys" : "--game" : keys ? "-Keys" : "-Game";
+            if (more.IndexOf(named) is >= 0 and var at) more[at + 1] = folder; else more.AddRange([named, folder]);   // (PowerShell takes a name once)
         }
     }
 

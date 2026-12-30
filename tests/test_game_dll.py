@@ -750,7 +750,7 @@ class BuildGame(unittest.TestCase):
     def test_handed_to_the_build(self):
         """To build_linux.py and build_mac.py, which compile and link; not to the C's generation (recomp.py;
         gen_mac.py on a Mac), which is the same either way."""
-        tc = types.SimpleNamespace(VKD3D_BUILD=str(self.port / 'vkd3d'), ISA='avx2')
+        tc = types.SimpleNamespace(VKD3D_BUILD=str(self.port / 'vkd3d'), ISA='avx2', vkd3d_current=lambda: False)
         fake_subprocess = types.SimpleNamespace(**{k: getattr(subprocess, k) for k in dir(subprocess) if not k.startswith('_')})
         fake_subprocess.Popen = lambda args, **kw: None   # (caffeinate, on a Mac)
         # (Discord's file goes into the app before build_mac.py, which signs it; nothing is downloaded here)

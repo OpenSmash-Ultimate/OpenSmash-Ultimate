@@ -1711,7 +1711,7 @@ function Step-CheckPc {
 # ---- step 3: Python -----------------------------------------------------------------------------------
 # (0.6.4-rc.2, three tries on one PC: "cannot import name 'ZipFile' from 'zipfile'": a Python on the PC with files missing answered
 # with its version, deps\venv was made from it, and every retry kept that one.) So a Python is asked for what pip and the tools use.
-$PythonCheck = 'from zipfile import ZipFile; from concurrent.futures import ThreadPoolExecutor; import ssl, ctypes, hashlib, json, subprocess, tempfile, urllib.request, email.message, importlib.metadata; hashlib.sha256()'
+$PythonCheck = 'import sys; sys.maxsize > 2**32 or sys.exit(''a 32-bit Python: the build needs a 64-bit one''); from zipfile import ZipFile; from concurrent.futures import ThreadPoolExecutor; import ssl, ctypes, hashlib, json, subprocess, tempfile, urllib.request, email.message, importlib.metadata; hashlib.sha256()'
 
 function Clear-PythonVariables {
     <# The PC's variables that make a Python take its modules from elsewhere or start differently, for this run and the programs it
@@ -1758,7 +1758,7 @@ function Find-OwnPython {
         if ($v) { $fault = Get-PythonFault @($venvPy) }
         if ($v -and -not $fault) { return @{ Command = @($venvPy); Version = $v } }
         if ($DryRun) { Write-Would 'remove deps\venv, which does not run any more, and make it again'; return $null }
-        if ($fault) { Write-Warn "deps\venv is damaged ($fault): making it again" }
+        if ($fault) { Write-Warn "deps\venv cannot be used ($fault): making it again" }
         else { Write-Warn 'deps\venv does not run any more (the Python it was made from was removed?): making it again' }
         Remove-Item -LiteralPath (Join-Path $Root 'deps\venv') -Recurse -Force
     }
@@ -1789,7 +1789,7 @@ function Find-VenvBase {
         $ErrorActionPreference = $old
         if (-not (Test-VenvBase $v $exe)) { continue }
         $fault = Get-PythonFault $c 'import venv, ensurepip'
-        if ($fault) { Write-Info "Python $v ($exe) on this PC is damaged or incomplete ($fault): not used, and left as it is"; continue }
+        if ($fault) { Write-Info "Python $v ($exe) on this PC cannot be used ($fault): passed over, and left as it is"; continue }
         return @{ Command = $c; Version = $v; Exe = $exe }
     }
     return $null
@@ -2614,6 +2614,7 @@ function Invoke-PluginBuild {
     $sky = @((Join-Path $Root 'tools\skyline.py'), 'build')
     if ($Jobs) { $sky += @('--jobs', "$Jobs") }
     $code = Invoke-Python $sky
+    if ($code -eq 46) { throw $SmartAppControlAdvice }   # (POLICY: Windows' application control)
     if ($code -eq 44) { throw $AntivirusAdvice }   # (tools\again.py VIRUS: the game was built, but it is not allowed to start)
     if ($code -ne 0) { Write-Warn 'building the plugins in stopped (see above); the game itself is built' }
 }

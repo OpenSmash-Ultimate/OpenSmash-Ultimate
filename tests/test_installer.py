@@ -1583,6 +1583,13 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertIn('no_such_module', got['more'])
         self.assertEqual((got['runs'], got['ok'], got['kept'], got['path']), (True, None, 'utf-8', None))
 
+    def test_a_32_bit_python_is_passed_over(self):
+        # (0.6.5: deps\\venv was made from one, and the compiler's download could not be unpacked in it)
+        check = re.search(r"^\$PythonCheck = '(.*)'$", (ROOT / 'tools' / 'install_opensmash.ps1').read_text(encoding='utf-8-sig'), re.M)[1].replace("''", "'")
+        for start, fault in (('', None), ('import sys; sys.maxsize = 2**31 - 1; ', 'a 32-bit Python: the build needs a 64-bit one')):
+            r = subprocess.run([sys.executable, '-c', start + check], capture_output=True, text=True)
+            self.assertEqual((r.returncode == 0, r.stderr.strip() or None), (fault is None, fault))
+
     PYTHON_MOCKS = ("$DryRun = $false; $global:said = @(); function Write-Step { }; function Write-Info { }; "
                     "function Write-Warn { param($t) $global:said += $t }; "
                     "function Get-PythonOutput { @{ Code = 0; Output = '' } }; ")

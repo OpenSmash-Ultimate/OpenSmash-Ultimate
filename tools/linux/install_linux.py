@@ -1389,6 +1389,12 @@ def ask(label, default, interactive):
     return os.path.expanduser(answer) if answer else default
 
 
+def need_folder(key):
+    """The line the launcher reads (tools/build_game.py need_folder): the update stops for want of this folder, and it asks for it."""
+    if key in ("game", "keys"):
+        print(f"__OPENSMASH_NEED_FOLDER__ {key}", flush=True)
+
+
 def ask_folder(label, value, check, interactive):
     """A folder that passes `check` ((ok, text)), asked until it does (or given and checked once).
     None when there is none and that will do (the firmware: "none" is none too)."""
@@ -1405,6 +1411,7 @@ def ask_folder(label, value, check, interactive):
             return None
         if not interactive:
             why = text.removeprefix("Problem: ").rstrip(".")
+            need_folder(label)
             raise Stop(f"The {label} folder cannot be used: {why}. "
                        f"Name it with --{label} (see bash install-opensmash.sh --help), or choose it in the launcher.")
         value = ask(f"{label.capitalize()} folder", value, True)

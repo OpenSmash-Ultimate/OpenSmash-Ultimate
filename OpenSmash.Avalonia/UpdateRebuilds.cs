@@ -87,8 +87,7 @@ public sealed partial class MainWindow
         {
             await GameClosed(p);
             if(p.Platform==DesktopPlatform.Windows&&!File.Exists(p.Installer)&&await LocalSourceCommit() is {Length:40} here)await OldInstaller.Refresh(p,()=>InstallerOf(here));
-            if(p.Platform==DesktopPlatform.Windows){await BuildAfterUpdate(p);return;}   // (MainWindow.UpdateBuild.cs)
-            try{await RunUpdateStep(Commands.BuildAfterUpdate(p),"update_game_build.log",BuildStoppable());}finally{BuildStoppableDone();}
+            await BuildAfterUpdate(p);   // (MainWindow.UpdateBuild.cs)
         }
     }
     /// <summary>before an update's build: a game that is open has the files it writes, and the build stopped at them after it had compiled everything

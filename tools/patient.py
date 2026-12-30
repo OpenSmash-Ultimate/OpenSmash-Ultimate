@@ -18,6 +18,9 @@ HELD = (5, 32, 33, 145, 1224)
 # What Windows answers when an antivirus holds a file for a virus or unwanted software, or has taken it away for that. Never waited for,
 # never tried in another way: whether to give the file back is the player's to say, in the antivirus.
 VIRUS = (225, 226)
+# And when its application control (Smart App Control, a company's policy, or an antivirus's own) lets a program not run. Nothing goes
+# around that either.
+POLICY = 4551
 
 
 def program(e):
@@ -41,15 +44,19 @@ def compiler_gone(e):
 
 
 def blocked(e):
-    """The sentence for the player about a file or program an antivirus blocked, None for another error. The launcher knows it by its
-    first words and shows it in the player's language (OpenSmash.Core/InstallGuards.cs Antivirus)."""
-    if getattr(e, "winerror", None) not in VIRUS:
+    """The sentence for the player about a file or program that an antivirus or Windows' application control blocked, None for another
+    error. The launcher knows it by its first words and shows it in the player's language (OpenSmash.Core/InstallGuards.cs)."""
+    if getattr(e, "winerror", None) not in (*VIRUS, POLICY):
         return None
     name = e.filename2 or e.filename or program(e)
     name = os.fsdecode(name) if name else "a file of OpenSmash"
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if os.path.isabs(name) and os.path.normcase(name).startswith(os.path.normcase(root) + os.sep):
         name = name[len(root) + 1:]
+    if e.winerror == POLICY:
+        return (f"Windows' application control blocked {name} (WinError {POLICY}). With Smart App Control on, Windows runs only programs it "
+                "knows, and it has no exception for one program: OpenSmash is built on this PC, so it cannot run while that is on (Windows "
+                "Security > App & browser control > Smart App Control settings). On a company's or a school's PC its administrator decides.")
     return (f"An antivirus blocked {name[:-4] if name.endswith('.new') else name} (Windows error {e.winerror}: a virus or unwanted software). "
             "Look in the antivirus's protection history (Windows Security > Virus & threat protection > Protection history): if you trust "
             "OpenSmash, restore the file there, then run this again; it carries on where it stopped.")

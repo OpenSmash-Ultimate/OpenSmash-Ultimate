@@ -61,7 +61,7 @@ static class UpstreamChecks
             string Told()=>string.Join(" | ",File.ReadAllLines(told));
             Answered("modal:yes");Check(Told()=="asks=1 accepted=False keys= | asks=0 accepted=True keys="&&!File.Exists(UpdateState.GameMarker(project)),"an update's newer compiler: the license terms are asked, and the build runs again with the yes ("+Told()+")");
             Answered("modal:no");Check(Told()=="asks=1 accepted=False keys= | asks=0 accepted=False keys=","with a no it is built without them, and nothing is asked twice ("+Told()+")");
-            File.WriteAllText(project.PathIn("tools","fail"),"");bool gaveUp=false;try{Answered("modal:no","modal:no");}catch(InvalidOperationException){gaveUp=true;}
+            File.WriteAllText(project.PathIn("tools","fail"),"");bool gaveUp=false;try{Answered("modal:no","modal:no");}catch(OperationCanceledException stop){gaveUp=stop.Message=="The game cannot be built without the folder with your keys.";}
             Check(gaveUp&&File.Exists(UpdateState.GameMarker(project)),"a keys folder that is gone is asked for; without one the update stops and stays pending");
             Check(MainWindow.BuildNeeds("  __OPENSMASH_NEED_FOLDER__ game")=="game"&&MainWindow.BuildNeeds("the folder is gone")==null,"only the build's own line asks");
             File.Delete(project.PathIn("tools","fail"));

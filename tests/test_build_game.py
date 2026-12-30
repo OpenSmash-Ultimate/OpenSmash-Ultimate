@@ -82,6 +82,9 @@ class GameSourceTests(unittest.TestCase):
         self.assertEqual(describe(identity(update)), "the game's update (title version v31)")
         self.assertEqual(describe(identity(update), '13.0.5'), "13.0.5 (the game's update)")
         self.assertEqual(describe('01006A800016E000 base -'), 'the game')
+        # an update's title version decides, not the name it gives itself (0.6.5: "set up from 13.0.2, but now has 13.0.2")
+        self.assertEqual(describe(identity(update), '13.0.2'), "13.0.5 (the game's update)")
+        self.assertEqual(describe('01006A800016E000 update 1835008', '13.0.2'), "13.0.2 (the game's update)")
 
 
 class BuildStepsTests(unittest.TestCase):
@@ -169,13 +172,32 @@ class BuildStepsTests(unittest.TestCase):
         self.launcher_update(dict(self.program, display_version='13.0.5'))
         self.assertNotIn('are not read again', '\n'.join(self.logged))
 
+    OLDER = dict(app='01006A800016E000', kind='update', version=1835008, display_version='13.0.2', path='u.nsp', name='u.nca', container='u.nsp',
+                 title_id='01006A800016E000')
+    MERGED = dict(BASE_ONLY, version=2031616, display_version='13.0.5', data_version='13.0.5')   # (a base with the update merged in)
+
+    def test_another_copy_is_not_needed_once_all_is_set_up(self):
+        """0.6.5: the folder is whole and only its program is to be built again, and the update stopped at every opening because the game folder had
+        another update in it. Nothing of it is read, so nothing is mixed."""
+        for other, said in ((self.OLDER, "now has 13.0.2 (the game's update), another copy"), (self.MERGED, 'now has 13.0.5 (the game), another copy')):
+            with self.subTest(said):
+                self.logged.clear()
+                self.args.game, self.args.keys = str(self.game), str(self.top / 'keys')   # (build() took them back the first time)
+                self.assertEqual(self.launcher_update(other), [])
+                self.assertIn(said, '\n'.join(self.logged))
+                self.assertIsNone(self.aoc_call())
+
     def test_another_copy_of_the_game_is_still_refused(self):
-        for other in (dict(self.program, version=1966080, display_version='13.0.4'),            # another update
-                      dict(self.BASE_ONLY, version=2031616, display_version='13.0.5', data_version='13.0.5')):   # a base with it merged in
-            with self.subTest(other['kind']):
-                with self.assertRaises(self.ns['Failed']) as e:
-                    self.launcher_update(other)
-                self.assertIn('set up the other one in a new OpenSmash folder', str(e.exception))
+        with self.assertRaises(self.ns['Failed']) as e:   # (its data would be mixed with the program of the first)
+            self.launcher_update(self.MERGED, romfs=False)
+        self.assertIn("was set up from 13.0.5 (the game's update), but the game folder now has 13.0.5 (the game) to", str(e.exception))
+        self.assertIn('set up the other one in a new OpenSmash folder', str(e.exception))
+
+    def test_an_older_update_is_named_with_the_one_that_is_needed(self):
+        with self.assertRaises(self.ns['Failed']) as e:
+            self.launcher_update(self.OLDER, romfs=False)
+        self.assertIn("now has 13.0.2 (the game's update), and OpenSmash needs 13.0.5. Put the 13.0.5 update (.nsp) in that folder", str(e.exception))
+        self.assertNotIn('in a new', str(e.exception))
 
     def test_damaged_data_asks_for_the_update_not_for_a_new_folder(self):
         with self.assertRaises(self.ns['Failed']) as e:
@@ -711,7 +733,7 @@ class UnattendedFolderTests(unittest.TestCase):
         with self.assertRaises(self.ns['Failed']) as stop:   # (none saved: stops, naming the folder and the way out)
             self.ask('keys', {})
         self.assertIn('Folder with your keys', str(stop.exception))
-        self.assertIn('--keys', str(stop.exception))
+        self.assertIn('start OpenSmash again and choose the folder', str(stop.exception))
         self.assertIsNone(self.ask('firmware', {}))   # (optional: none, the open fonts)
         self.ns['FOLDERS'] = dict(self.ns['FOLDERS'], game=(self.ns['FOLDERS']['game'][0], str(self.game), self.ns['FOLDERS']['game'][2]))
         self.assertEqual(self.ask('game', {}), str(self.game))   # (nothing saved, the default is a folder: as Enter takes it)
@@ -719,7 +741,8 @@ class UnattendedFolderTests(unittest.TestCase):
         gone = str(self.top / 'gone')
         with self.assertRaises(self.ns['Failed']) as stop:   # (last time's folder is not there any more)
             self.ask('game', {'game': gone})
-        self.assertIn('Nobody can answer here', str(stop.exception))
+        self.assertIn('start OpenSmash again and choose the folder', str(stop.exception))   # (the launcher asks: need_folder)
+        self.assertNotIn('Nobody can answer', str(stop.exception))
 
     def test_the_launcher_is_told_which_folder(self):
         # (0.5.7's update builds: the build names the folder it stops for, and the launcher asks for it)
@@ -741,6 +764,18 @@ class UnattendedFolderTests(unittest.TestCase):
                 self.assertFalse(self.ns['can_ask']())
                 with self.assertRaises(self.ns['Failed']):
                     self.ask('game', {})
+
+    def test_what_windows_blocks_is_said_with_its_file(self):
+        def refused(_args):
+            error = OSError(22, 'Una directiva de Control de aplicaciones bloqueó este archivo', str(ROOT / 'build' / 'checks' / 'check.exe'))
+            error.winerror = 4551
+            raise error
+        said = []
+        self.ns.update(build=refused, log=lambda text='': said.append(text))
+        with mock.patch.object(sys, 'argv', ['build_game.py', '--no-input']), mock.patch.dict(os.environ), mock.patch('sys.stderr', new_callable=io.StringIO) as trace:
+            self.assertEqual(self.ns['main'](), 1)
+        self.assertIn("ERROR: Windows' application control blocked " + os.path.join('build', 'checks', 'check.exe') + ' (WinError 4551)', said[-1])
+        self.assertIn('Traceback', trace.getvalue())   # (for the report)
 
     def test_flag_parsed_and_passed_by_the_launcher_build(self):
         given = []

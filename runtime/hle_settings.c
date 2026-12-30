@@ -129,7 +129,12 @@ static int text_load(const char *path, Text *t) {
 /* <file>.tmp, written and closed (ok: whether that went well), put in the file's place. */
 static int replace_with_tmp(const char *tmp, const char *path, int ok) {
 #ifdef _WIN32
-    ok = ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    /* (an antivirus reads a file just written: refused for a moment, and the change was lost) */
+    for (int tries = 0; ok && !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); tries++) {
+        DWORD e = GetLastError();
+        if (tries >= 20 || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION)) ok = 0;
+        else Sleep(10);
+    }
 #else
     ok = ok && rename(tmp, path) == 0;
 #endif

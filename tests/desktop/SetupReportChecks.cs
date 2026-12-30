@@ -83,6 +83,8 @@ static class SetupReportChecks
             Check(Says(outside)=="Another program ended the build, perhaps an antivirus. Try again."&&Says(named).Contains("The build stopped")&&!Says(silent).Contains("antivirus"),"update stop: what the player reads: "+Says(outside));
             var virus=Ended(1,"Build the game","[9/9] Build the game","ERROR: An antivirus blocked build\\ssbu.exe (Windows error 225: a virus or unwanted software). Look in it.","ERROR: An antivirus blocked a file of OpenSmash (the message above names it).");
             Check(Says(virus)==OpenSmash.Core.Antivirus.Advice.Replace("{0}","build\\ssbu.exe"),"update stop: an antivirus, and its file: "+Says(virus));
+            var policy=Ended(1,"Build the game","[1/9] Check the tools","OSError: [WinError 4551] Una directiva de Control de aplicaciones bloqueó este archivo","ERROR: Windows' application control blocked build\\checks\\check.exe (WinError 4551). With Smart App Control on.","ERROR: The build stopped (the message above says why).");
+            Check(Says(policy)==OpenSmash.Core.SmartAppControl.FileAdvice.Replace("{0}","build\\checks\\check.exe"),"update stop: Windows' application control, and its file: "+Says(policy));
             // (0.6.4) ended with 1 as Task Manager does, or as Windows shuts down: said the same, with the place it had got to
             string Full(Exception e)=>(string)typeof(MainWindow).GetMethod("StepSays",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[e.Message,e])!;
             bool Outside(Exception e)=>(bool)kind.GetProperty("FromOutside")!.GetValue(e)!;

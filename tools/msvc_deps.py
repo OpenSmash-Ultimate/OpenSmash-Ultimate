@@ -546,10 +546,11 @@ def zstd_reader(path):
     --long), past the 128 MB decoders allow by default; unpacking takes about that much memory."""
     try:
         from compression import zstd   # Python 3.14 and newer
-        return zstd.ZstdFile(path, options={zstd.DecompressionParameter.window_log_max: 31})
+        most = zstd.DecompressionParameter.window_log_max   # (30 with a 32-bit Python, and it takes no more: 0.6.5)
+        return zstd.ZstdFile(path, options={most: min(31, most.bounds()[1])})
     except ImportError:
         import zstandard   # requirements.txt, before 3.14
-        return zstandard.ZstdDecompressor(max_window_size=1 << 31).stream_reader(open(path, "rb"), read_across_frames=True,
+        return zstandard.ZstdDecompressor(max_window_size=1 << (31 if sys.maxsize > 1 << 32 else 30)).stream_reader(open(path, "rb"), read_across_frames=True,
                                                                                   closefd=True)
 
 

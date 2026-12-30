@@ -43,6 +43,33 @@ DXVK_INCLUDE = os.path.join(TOOLCHAIN, "dxvk-headers", "include", "native")
 VKD3D_SRC = sorted(glob.glob(os.path.join(glob.escape(TOOLCHAIN), "src", "vkd3d-*")))[-1:] or [""]
 VKD3D_SRC = VKD3D_SRC[0]
 VKD3D_BUILD = os.path.join(TOOLCHAIN, "build-vkd3d")
+VKD3D_LIBC = "glibc.txt"   # in VKD3D_BUILD/linux: the C library's version whose headers it was compiled with
+
+
+def libc(sysroot=None):
+    """The glibc whose headers the compiler reads ("2.35"), or "" when it cannot be told. What is compiled with 2.38's or newer
+    names functions an older one has not (__isoc23_strtol), so it cannot be linked where the headers are older: a SteamOS
+    update took the system's compiler away, the build kit (glibc 2.35) took over, and the library kept from before stopped
+    every build with "undefined symbol: __isoc23_strtol" (0.6.5)."""
+    try:
+        with open(os.path.join(sysroot or SYSROOT, "usr", "include", "features.h"), encoding="utf-8", errors="replace") as f:
+            found = dict(re.findall(r"^[ \t]*#[ \t]*define[ \t]+(__GLIBC(?:_MINOR)?__)[ \t]+(\d+)", f.read(), re.M))
+    except OSError:
+        return ""
+    return f"{found['__GLIBC__']}.{found['__GLIBC_MINOR__']}" if len(found) == 2 else ""
+
+
+def vkd3d_current():
+    """Whether vkd3d-shader is built, for this instruction set and with these C headers. (Without a record of them, as before
+    0.6.6: built once more.)"""
+    folder = os.path.join(VKD3D_BUILD, "linux")
+    if not os.path.isfile(os.path.join(folder, "libvkd3d-shader.a")) or (isa.recorded(folder) or (None,))[0] != ISA:
+        return False
+    try:
+        with open(os.path.join(folder, VKD3D_LIBC), encoding="utf-8") as f:
+            return f.read().strip() == libc()
+    except (OSError, ValueError):
+        return False
 
 # The game tree (dump/, build/, save/) a Linux build is made from unless --port names another:
 # this checkout when it has game data of its own (dump/), otherwise a

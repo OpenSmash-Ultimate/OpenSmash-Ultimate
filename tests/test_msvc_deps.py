@@ -465,5 +465,26 @@ class ToolchainChoiceTests(unittest.TestCase):
         self.assertTrue(set(cc.CONST_KEPT) <= set(cc.CFLAGS))
 
 
+class ZstdWindowTests(unittest.TestCase):
+    """(0.6.5) A 32-bit Python takes a window of at most 2 ** 30 bytes and refuses to be told 31: the compiler's download stopped there."""
+
+    def test_no_more_than_this_python_takes(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            self.skipTest('Python 3.14 and newer')
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'x.zst')
+            with open(path, 'wb') as f:
+                f.write(zstd.compress(b'smash' * 1000, options={zstd.CompressionParameter.window_log: 30, zstd.CompressionParameter.enable_long_distance_matching: 1}))
+            with msvc_deps.zstd_reader(path) as f:
+                self.assertEqual(f.read(), b'smash' * 1000)
+            for most, told in ((30, 30), (31, 31)):
+                limit = mock.Mock(bounds=lambda: (10, most))
+                with mock.patch.object(zstd, 'DecompressionParameter', mock.Mock(window_log_max=limit)), mock.patch.object(zstd, 'ZstdFile') as opened:
+                    msvc_deps.zstd_reader(path)
+                self.assertEqual(opened.call_args.kwargs['options'], {limit: told})
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -252,10 +252,8 @@ def vkd3d_ready():
     question). tools/linux/toolchain.py stops here when clang and lld are missing."""
     sys.path.insert(0, os.path.join(TOOLS, "linux"))
     sys.path.insert(1, TOOLS)
-    import isa
     import toolchain
-    folder = os.path.join(toolchain.VKD3D_BUILD, "linux")
-    return os.path.isfile(os.path.join(folder, "libvkd3d-shader.a")) and (isa.recorded(folder) or (None,))[0] == toolchain.ISA
+    return toolchain.vkd3d_current()
 
 
 def built_for(tree, host):

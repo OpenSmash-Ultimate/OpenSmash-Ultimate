@@ -183,6 +183,9 @@ def run(args, failure, by_code=None):
         if code == again.VIRUS:
             raise Failed("An antivirus blocked a file of OpenSmash (the message above names it). If you trust OpenSmash, restore the file in the "
                          "antivirus's protection history, then go on: it carries on where it stopped.")
+        if code == again.POLICY:
+            raise Failed("Windows' application control (Smart App Control) blocked a program of OpenSmash (the message above names it). It has no "
+                         "exception for one program: OpenSmash cannot be built or played while it is on.")
         if code == again.GONE:
             raise CompilerGone("An antivirus blocked deps\\llvm\\bin\\clang-cl.exe (the compiler was there and was taken away). If you trust OpenSmash, "
                                "restore the file in the antivirus's protection history, then go on: it carries on where it stopped.")
@@ -1166,6 +1169,8 @@ def can_ask():
 def unattended_hint(key):
     setup = ("the setup (tools/install_opensmash.ps1)" if HOST == "windows" else
              "the setup (install-opensmash.sh)" if LINUX else "the setup (Install OpenSmash.command)")
+    if NO_INPUT:   # (the launcher's: it reads need_folder's line and asks)
+        return " The build needs it: start OpenSmash again and choose the folder when it asks."
     return (f" Nobody can answer here, so the build stops: run {setup} once, or tools/build_game.py in a terminal, "
             f"and give the folder (it is remembered in dump/build_folders.txt); or pass --{key} FOLDER.")
 
@@ -1198,6 +1203,9 @@ def usable_folders(game, keys, saved):
             problem = str(e).split("\n")[0]
     if found and not problem and update_gone(found[2]):   # (0.6.4's 0CB30B71: the base game still reads, its update was deleted)
         problem = f"the game's {(set_up_from()[1] + ' update').strip()} is not in {game} any more"
+    if found and not problem and set_up_from()[0] and not same_game(set_up_from()[0], game_identity(found[2])):
+        # (another copy or version in its place: nothing is mixed, as nothing of it is read. 0.6.5 stopped there at every opening)
+        problem = f"{game} now has {describe_identity(game_identity(found[2]), found[2].get('display_version'))}, another copy than this folder's"
     if problem:
         log(f"  the game files are not read again ({problem}): not needed, the game is set up already "
             "(dump\\exefs, dump\\modules). DLC added since the last build is turned on once the folders are there again")
@@ -1302,9 +1310,13 @@ def game_identity(rec):
 
 
 def describe_identity(line, display=None):
-    """For a person: the version as the game shows it (13.0.5) when known, else the title version."""
+    """For a person: the version as the game shows it (13.0.5) when known, else the title version. (An update's title version decides:
+    one called itself 13.0.2 and had another number than the 13.0.2 before it.)"""
+    import game_version
     _app, kind, version = (line.split() + ["-", "-", "-"])[:3]
     what = "the game's update" if kind == "update" else "the game"
+    if display and kind == "update" and version.isdigit():
+        display = game_version.program_version({"kind": kind, "version": int(version), "display_version": display})
     if display:
         return f"{display} ({what})"
     return f"{what} (title version v{int(version) >> 16})" if version.isdigit() else what
@@ -1344,8 +1356,15 @@ def check_same_game(rec):
         raise Failed(f"The game folder has the game, but no longer its {version} update, and the update is needed again. "
                      f"Put the {version} update (.nsp) back in that folder. This OpenSmash folder stays as it is: no new one is needed.")
     if was and not same_game(was, now):
-        raise Failed(f"This OpenSmash folder was set up from {describe_identity(was, was_display)}, but the game "
-                     f"folder now has {describe_identity(now, rec['display_version'])} to build from. One folder is "
+        import game_version
+        if game_version.scan_problem(rec):   # (no new folder helps there: that version is played nowhere)
+            raise Failed(f"The game folder now has {describe_identity(now, rec.get('display_version'))}, and OpenSmash needs {game_version.REQUIRED}. "
+                         f"Put the {game_version.REQUIRED} update (.nsp) in that folder. This OpenSmash folder stays as it is: no new one is needed.")
+        before, after = describe_identity(was, was_display), describe_identity(now, rec.get("display_version"))
+        if before == after:   # (never "from 13.0.5, but now 13.0.5")
+            before, after = describe_identity(was), f"another copy, {describe_identity(now)}"
+        raise Failed(f"This OpenSmash folder was set up from {before}, but the game "
+                     f"folder now has {after} to build from. One folder is "
                      "set up from one copy of the game: set up the other one in a new OpenSmash folder.")
 
 
@@ -2536,11 +2555,9 @@ def build_linux_program(jobs, dll=False, gen_jobs=None, ahead=None):
     if ahead:
         ahead.finish()
     tc = linux_toolchain()
-    import isa
-    vkd3d = os.path.join(tc.VKD3D_BUILD, "linux")
-    # (built again for another instruction set; and without a record, as an older version built it: with its
-    # flags, isa.LEGACY_CLANG, which are no target's today)
-    if not os.path.isfile(os.path.join(vkd3d, "libvkd3d-shader.a")) or (isa.recorded(vkd3d) or (None,))[0] != tc.ISA:
+    # (built again for another instruction set or with another C library's headers; and without a record, as an older version
+    # built it: with its flags, isa.LEGACY_CLANG, which are no target's today)
+    if not tc.vkd3d_current():
         log(f"  the shader compiler (vkd3d-shader), once (for {tc.ISA}):")
         run([sys.executable, os.path.join("tools", "linux", "build_vkd3d.py"), "linux"],
             "vkd3d-shader could not be built (see above).")
@@ -2727,6 +2744,12 @@ def main():
     except OSError as e:
         import disk_room
         full = disk_room.when_full(ROOT)
+        blocked = patient.blocked(e)
+        if blocked and not full:   # (0.6.5: the compiler's test program, and only Python's own trace said so)
+            import traceback
+            traceback.print_exc()
+            log(f"\nERROR: {blocked}")
+            return 1
         if not full:
             raise
         log(f"\nERROR: {full} ({e})")

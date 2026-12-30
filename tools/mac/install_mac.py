@@ -1020,8 +1020,10 @@ def ask_folder(label, key, value, check, interactive):
             return None
         if not interactive:
             why = text.removeprefix("Problem: ").rstrip(".")
-            raise Stop(f"The {label} folder cannot be used: {why}. "
-                       f"Name it with --{key} (see Install OpenSmash.command --help), or choose it in the launcher.")
+            stop = Stop(f"The {label} folder cannot be used: {why}. "
+                        f"Name it with --{key} (see Install OpenSmash.command --help), or choose it in the launcher.")
+            stop.folder = key
+            raise stop
         value = ask(f"{label.capitalize()} folder", value, True)
 
 
@@ -1098,6 +1100,7 @@ def step_files(a, firewall):
             # (an update from the launcher, the game or keys folder moved or deleted since: not needed any more. It stopped
             # here after the new sources were in, and again at each Play)
             if interactive or a.game or a.keys or a.firmware or not files_ready():
+                il.need_folder(getattr(e, "folder", ""))   # (the launcher asks for it)
                 raise
             info(f"the game files are not read again ({e}): not needed, the game is set up already. DLC added since the last "
                  "build is turned on once the folders are there again")

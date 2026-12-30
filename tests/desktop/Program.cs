@@ -510,6 +510,7 @@ try
         bool Told(bool shortcuts)=>Commands.Install(p,new Commands.InstallOptions("game","keys","","Player",2,Shortcuts:shortcuts)).Arguments.Contains("--no-launcher");
         Check(!Told(true)&&Told(false)==(platform==DesktopPlatform.MacOS),$"{platform}: the Mac's setup is told when no shortcut is wanted");
         bool Keeps(){var after=Commands.BuildAfterUpdate(p).Arguments;return after.Contains("--yes")&&after.Contains("--no-update")&&after.Contains("--no-wizard")==(platform==DesktopPlatform.MacOS)&&after.Contains("--keep-launcher");}
+        Check(platform==DesktopPlatform.Windows||Commands.BuildAfterUpdate(p,["--game","my games"]).Arguments.TakeLast(2).SequenceEqual(["--game","my games"]),$"{platform}: the build after an update is given the folder it stopped for");
         Check(Keeps()==(platform==DesktopPlatform.MacOS),$"{platform}: the build after an update brings no shortcut back on the Mac");
         string macSetup=p.PathIn("tools","mac","install_mac.py");Directory.CreateDirectory(Path.GetDirectoryName(macSetup)!);
         File.WriteAllText(macSetup,"ap.add_argument(\"--no-wizard\", action=\"store_true\")\n");Check(!Told(true)&&!Told(false)&&!Keeps(),$"{platform}: a folder of 0.6.3 or older is not told, since its setup stops at an option it does not know");

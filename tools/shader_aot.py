@@ -553,7 +553,7 @@ def build_tool_linux(exe, sources):
     sys.path.insert(0, os.path.join(ROOT, "tools", "linux"))
     import toolchain as T
     vkd3d = os.path.join(T.VKD3D_BUILD, "linux", "libvkd3d-shader.a")
-    if not os.path.isfile(vkd3d):
+    if not T.vkd3d_current():
         print("the shader compiler (vkd3d-shader), once:", flush=True)
         if subprocess.run([sys.executable, os.path.join(ROOT, "tools", "linux", "build_vkd3d.py"), "linux"]).returncode:
             raise SystemExit("vkd3d-shader could not be built (see above)")

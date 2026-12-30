@@ -36,8 +36,8 @@ import time
 from collections import Counter
 
 from toolchain import (CFLAGS, CLANG, DXVK_INCLUDE, DXVK_LIBS, HOST_LINUX, KIT, ISA, ISA_TOLD, ISA_WHY, LLVM, LLVM_AR, LLVM_NM, REPO,
-                       RUNTIME, SYSROOT, TARGET, TOOLCHAIN, VKD3D_BUILD, VKD3D_SRC, compile_command, default_port,
-                       MARKS, moved_tree, read_port_stamp, run, same_path, wrapped, write_port_stamp)
+                       RUNTIME, SYSROOT, TARGET, TOOLCHAIN, VKD3D_BUILD, VKD3D_SRC, compile_command, default_port, libc,
+                       MARKS, moved_tree, read_port_stamp, run, same_path, vkd3d_current, wrapped, write_port_stamp)
 
 sys.path.insert(0, os.path.join(REPO, "tools"))
 import game_dll  # noqa: E402
@@ -77,7 +77,9 @@ CONST_KEPT = ["-Wno-everything", "-Werror=incompatible-pointer-types-discards-qu
 RUNTIME_DEFINES = ["-D_GNU_SOURCE", "-D_REENTRANT", "-DSSBU_HAVE_OPUS", "-DSSBU_HAVE_VPX", "-DSSBU_HAVE_SDL2",
                    # the Vulkan back end (gpu_vk.c), with OpenSmash's own shader translator (tools/glslang_shim.c) and
                    # vkd3d-shader behind it; it draws unless it can't, then DXVK's Direct3D 11 does
-                   "-DSSBU_HAVE_VULKAN", "-DSSBU_HAVE_VKD3D", "-DSSBU_OWN_SPIRV", "-DSSBU_NO_GLSLANG"] + RUNTIME_LENIENT + CONST_KEPT + MARKS
+                   "-DSSBU_HAVE_VULKAN", "-DSSBU_HAVE_VKD3D", "-DSSBU_OWN_SPIRV", "-DSSBU_NO_GLSLANG",
+                   # (read by nothing: with other C headers the command is another one, so the objects are made again - toolchain.libc)
+                   f"-DSSBU_GLIBC={libc() or 0}"] + RUNTIME_LENIENT + CONST_KEPT + MARKS
 SPIRV_SHIM = os.path.join(REPO, "tools", "glslang_shim.c")
 SPIRV_SHIM_HEADERS = [os.path.join(REPO, "tools", n) for n in ("hlsl_spirv.h", "spirv_simplify.h")]
 # --game-dll (tools/game_dll.py): the game's modules in LIBRARY, which the program's runtime, compiled to
@@ -631,8 +633,7 @@ def ahead():
     changes - vkd3d-shader, the runtime, the codecs. The build finds them made, and makes what is not."""
     global STEPS
     os.nice(5)   # (the reading goes first)
-    folder = os.path.join(VKD3D_BUILD, "linux")
-    if not os.path.isfile(os.path.join(folder, "libvkd3d-shader.a")) or (isa.recorded(folder) or (None,))[0] != ISA:
+    if not vkd3d_current():
         if subprocess.run([sys.executable, os.path.join(REPO, "tools", "linux", "build_vkd3d.py"), "linux"]).returncode:
             return False
     if not overlay_font():
@@ -679,6 +680,8 @@ def main():
     if not vkd3d or vkd3d[0] != ISA:
         raise SystemExit(f"vkd3d-shader is built for {vkd3d[0] if vkd3d else 'an older version'}, the game for {ISA}: "
                          "run tools/linux/build_vkd3d.py linux")
+    if not vkd3d_current():
+        raise SystemExit("vkd3d-shader is built with another C library's headers: run tools/linux/build_vkd3d.py linux")
     print(f"instruction set: {ISA} ({ISA_WHY})")
     dxvk_libs()
     if not modules():

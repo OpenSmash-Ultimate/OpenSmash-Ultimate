@@ -4,6 +4,7 @@ launchers of a folder built on Linux. What runs only on Linux is stood in for; n
 from pathlib import Path
 import contextlib
 import errno
+import importlib.util
 import io
 import json
 import os
@@ -608,6 +609,76 @@ class ToolchainTests(unittest.TestCase):
                                                  lambda d: toolchain.llvm_version(d) or 21), '/usr/bin')
 
 
+def linux_toolchain_module():
+    """tools/linux/toolchain.py, loaded by its path (a compiler's folder named: it stops without one)."""
+    with tempfile.TemporaryDirectory() as bin_dir, unittest.mock.patch.dict(os.environ, {'SSBU_LLVM_BIN': bin_dir}), \
+            unittest.mock.patch.object(sys, 'path', list(sys.path)):
+        spec = importlib.util.spec_from_file_location('linux_toolchain_of_the_installer_tests', ROOT / 'tools' / 'linux' / 'toolchain.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return module
+
+
+class OtherHeadersTests(unittest.TestCase):
+    """(0.6.5, SteamOS) vkd3d-shader built with the system's glibc 2.38 or newer, then the build kit's 2.35 after an update of the
+    system: "undefined symbol: __isoc23_strtol" at every build."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.top, self.tc = Path(temp.name), linux_toolchain_module()
+        self.tc.VKD3D_BUILD = str(self.top / 'build-vkd3d')
+        self.tc.ISA = 'avx2'
+
+    def system(self, name, text):
+        features = self.top / name / 'usr' / 'include' / 'features.h'
+        features.parent.mkdir(parents=True)
+        features.write_text(text)
+        return str(self.top / name)
+
+    def headers(self, major, minor):
+        return self.system(f'{major}.{minor}', f'#define __GNU_LIBRARY__ 6\n#undef  __GLIBC__\n#define\t__GLIBC__\t{major}\n# define __GLIBC_MINOR__\t{minor}\n'
+                           '#define __GLIBC_PREREQ(maj, min) ((__GLIBC__ << 16) + __GLIBC_MINOR__ >= ((maj) << 16) + (min))\n')
+
+    def test_the_version_is_read_from_the_headers(self):
+        for minor in (35, 36, 38, 39, 41, 42):
+            self.assertEqual(self.tc.libc(self.headers(2, minor)), f'2.{minor}')
+        self.assertEqual(self.tc.libc(self.system('other', '/* musl has none */\n')), '')
+        self.assertEqual(self.tc.libc(str(self.top / 'none')), '')
+
+    def build(self):
+        """What tools/linux/build_vkd3d.py does at its end."""
+        folder = Path(self.tc.VKD3D_BUILD) / 'linux'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'libvkd3d-shader.a').write_bytes(b'!<arch>\n')
+        il.isa.record(str(folder), 'avx2', False)
+        (folder / self.tc.VKD3D_LIBC).write_text(self.tc.libc() + '\n')
+
+    def test_built_again_only_with_other_headers(self):
+        system, kit = self.headers(2, 41), self.headers(2, 35)
+        self.tc.SYSROOT = system
+        self.assertFalse(self.tc.vkd3d_current())
+        self.build()
+        self.assertTrue(self.tc.vkd3d_current())
+        self.tc.SYSROOT = kit   # (the system's compiler went away)
+        self.assertFalse(self.tc.vkd3d_current())
+        self.build()
+        self.assertTrue(self.tc.vkd3d_current())
+        (Path(self.tc.VKD3D_BUILD) / 'linux' / self.tc.VKD3D_LIBC).unlink()   # (as 0.6.5 and older left it: those who are stopped are cured)
+        self.assertFalse(self.tc.vkd3d_current())
+        self.build()
+        self.tc.ISA = 'x86-64-v2'
+        self.assertFalse(self.tc.vkd3d_current())
+
+    def test_every_place_asks_the_same_question(self):
+        for rel in ('tools/build_game.py', 'tools/linux/build_linux.py', 'tools/shader_aot.py', 'tools/dev/runtime_compile_check.py', 'tools/dev/occ_linux_check.py'):
+            self.assertIn('vkd3d_current()', (ROOT / rel).read_text(encoding='utf-8'), rel)
+        self.assertIn('-DSSBU_GLIBC={libc() or 0}', (ROOT / 'tools/linux/build_linux.py').read_text(encoding='utf-8'))   # (the runtime's objects too)
+        maker = (ROOT / 'tools/linux/build_vkd3d.py').read_text(encoding='utf-8')
+        self.assertIn('for old in (lib, os.path.join(out, VKD3D_LIBC)):', maker)
+        self.assertIn('f.write(libc() + "\\n")', maker)
+
+
 class BuildOnLinuxTests(unittest.TestCase):
     """build_game.py's step 9 on Linux: the C generated, vkd3d-shader built once, the game compiled
     and linked for Linux."""
@@ -627,7 +698,8 @@ class BuildOnLinuxTests(unittest.TestCase):
         self.vkd3d = top / 'build-vkd3d'
         self.calls = []
         self.ns = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_linux')['build'].__globals__
-        fake_tc = types.SimpleNamespace(VKD3D_BUILD=str(self.vkd3d), ISA='avx2')
+        fake_tc = linux_toolchain_module()
+        fake_tc.VKD3D_BUILD, fake_tc.ISA, fake_tc.libc = str(self.vkd3d), 'avx2', lambda: '2.35'
         self.ns.update(
             LINUX=True, ROOT=str(top / 'port'), DUMP=str(dump), EXEFS=str(dump / 'exefs'), FONTS=str(dump / 'fonts'),
             MODULES=str(dump / 'modules'), SAVED=str(dump / 'build_folders.txt'), SOURCE=str(dump / 'game_source.txt'),
@@ -661,6 +733,7 @@ class BuildOnLinuxTests(unittest.TestCase):
         self.ns['build'](self.args)
         self.assertEqual(self.tools_run(), ['arc.py', 'recomp.py', 'build_vkd3d.py', 'build_linux.py'])
         il.isa.record(str(self.vkd3d / 'linux'), 'avx2', False)   # (what build_vkd3d.py writes)
+        (self.vkd3d / 'linux' / 'glibc.txt').write_text('2.35\n')
         self.calls.clear()
         self.ns['build'](self.args)
         self.assertEqual(self.tools_run(), ['arc.py', 'recomp.py', 'build_linux.py'])
@@ -809,6 +882,17 @@ class DraggedFolderTests(unittest.TestCase):
         self.assertEqual(self.answer("'~/My Keys'"), os.path.expanduser("~/My Keys"))
         for name in ("O'Brien", "Mario 64", "A\\B"):   # (an online name)
             self.assertEqual(self.answer(name), name)
+
+
+class LostFolderTests(unittest.TestCase):
+    def test_the_launcher_is_told_which_folder(self):
+        for key, told in (('game', True), ('keys', True), ('firmware', False)):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                try:
+                    il.ask_folder(key, '/gone', lambda value: (False, 'Problem: there is no such folder.'), False)
+                except il.Stop as stop:
+                    self.assertIn(f'The {key} folder cannot be used: there is no such folder.', str(stop))
+            self.assertEqual(f'__OPENSMASH_NEED_FOLDER__ {key}\n' in out.getvalue(), told, key)
 
 
 class NoFirmwareTests(unittest.TestCase):

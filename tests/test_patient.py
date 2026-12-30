@@ -143,6 +143,16 @@ class Patient(Base):
             patient.again(refused, 'x', self.log)
         self.assertEqual((len(calls), self.said), (1, []))
 
+    def test_windows_own_block_is_named_with_its_file(self):
+        """Error 4551 (0.6.5, a Spanish PC): the compiler's test program was not let run, and only Python's own trace said so."""
+        root = str(Path(patient.__file__).resolve().parent.parent)
+        policy = OSError(22, 'Una directiva de Control de aplicaciones bloqueó este archivo', os.path.join(root, 'build', 'checks', 'check.exe'))
+        policy.winerror = 4551
+        said = patient.blocked(policy)
+        self.assertIn("Windows' application control blocked " + os.path.join('build', 'checks', 'check.exe') + ' (WinError 4551)', said)
+        self.assertIn('Smart App Control', said)
+        self.assertNotIn('antivirus', said)
+
     def test_other_failures_are_told_at_once(self):
         began = time.monotonic()
         with self.assertRaises(FileNotFoundError):

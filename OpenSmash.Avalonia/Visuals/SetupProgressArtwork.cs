@@ -126,7 +126,7 @@ public sealed partial class ClassicSurface
     {
         var said = _log.Skip(Math.Max(0, _log.Count - 400)).Append(_errMsg).ToList();
         if (!Installed && said.Any(OpenSmash.Core.Antivirus.Mentions) || OpenSmash.Core.Antivirus.Mentions(_errMsg)) return OpenSmash.Core.Antivirus.Advice.Replace("{0}", OpenSmash.Core.Antivirus.File(said));
-        return said.Any(OpenSmash.Core.SmartAppControl.Mentions) ? "Windows' Smart App Control blocked part of the build. Turn it off in Windows Security, under App & browser control, then resume." : said.Any(DriveFull) ? "The drive is full. Free some space, then resume." : "";
+        return said.Any(OpenSmash.Core.SmartAppControl.Mentions) ? OpenSmash.Core.SmartAppControl.FileAdvice.Replace("{0}", OpenSmash.Core.SmartAppControl.File(said)) : said.Any(DriveFull) ? "The drive is full. Free some space, then resume." : "";
     }
     // (0.6.5) The setup came to its end with no error, and the game is not there: never only "exit 0".
     string Unfinished() => Project is { } p && p.Platform == OpenSmash.Core.DesktopPlatform.Windows && !System.IO.File.Exists(p.PathIn("build", "ssbu.exe"))

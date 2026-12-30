@@ -28,6 +28,22 @@ namespace OpenSmash.Core
             "open Windows Security > App & browser control > Smart App Control settings, choose Off, then start OpenSmash again " +
             "(Windows cannot turn it back on without a reset, so decide knowingly). An antivirus with its own \"application control\" can do the same: allow the OpenSmash folder there.";
 
+        /// <summary>the same with the file it was, where a log names it (tools/patient.py says it so)</summary>
+        public const string FileAdvice =
+            "Windows' application control blocked {0}. Smart App Control has no exception for one program, so OpenSmash cannot run while it is on. " +
+            "To turn it off: Windows Security > App & browser control > Smart App Control settings > Off (Windows cannot turn it back on without a reset). On a company's or a school's PC, ask its administrator.";
+
+        static readonly System.Text.RegularExpressions.Regex Named = new(@"application control blocked (?<f>[^\r\n]+?) \(WinError ");
+
+        /// <summary>the file these lines name, the last one; else Antivirus.SomeFile</summary>
+        public static string File(System.Collections.Generic.IEnumerable<string> lines)
+        {
+            string file = Antivirus.SomeFile;
+            foreach (string line in lines)
+                if (line != null && Named.Match(line) is { Success: true } m) file = m.Groups["f"].Value;
+            return file;
+        }
+
         /// <summary>the policy state in the registry: 0 off, 1 on, 2 evaluation; null when not on Windows or not readable</summary>
         public static int? State()
         {

@@ -270,10 +270,7 @@ class Check:
         if note:
             self.say("  " + note)
         import build_game
-        import isa
-        tc = build_game.linux_toolchain()
-        vkd3d = os.path.join(tc.VKD3D_BUILD, "linux")   # (as tools/build_game.py's build_linux_program: --prepare-only leaves it out)
-        if not os.path.isfile(os.path.join(vkd3d, "libvkd3d-shader.a")) or (isa.recorded(vkd3d) or (None,))[0] != tc.ISA:
+        if not build_game.linux_toolchain().vkd3d_current():   # (as tools/build_game.py's build_linux_program: --prepare-only leaves it out)
             if self.run("vkd3d", [sys.executable, os.path.join("tools", "linux", "build_vkd3d.py"), "linux"]):
                 return False
         import objstore

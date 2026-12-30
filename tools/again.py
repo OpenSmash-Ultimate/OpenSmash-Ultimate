@@ -5,7 +5,7 @@ can get past. Its exit code is the tool's; everything it prints is seen as it co
   it is waited for (tools/patient.py), and once it is free the tool begins again and goes on where it stopped, TRIES times at most. Still
   held after patient.WAIT seconds: the last line names the file, and the program where Windows tells, and the exit code is KEPT.
 
-  A file an antivirus blocks as a virus: the last line names it, and the exit code is VIRUS. Nothing is tried again or around it.
+  A file an antivirus blocks as a virus: the last line names it, and the exit code is VIRUS (POLICY: Windows' application control). Nothing is tried again or around it.
 
   The C compiler, there a moment ago and gone now (an antivirus took it away, most often): the exit code is GONE, and build_game.py
   gets it again, once.
@@ -28,7 +28,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (the embeddable Python leaves it out: tests/test_tool_imports.py)
 import patient  # noqa: E402
 
-HELD, KEPT, FAULT, VIRUS, GONE = 41, 42, 43, 44, 45   # (exit codes: disk_room.EXIT is 28, cc.LINK_FAILED 29, cc.COMPILER_OLD 30)
+HELD, KEPT, FAULT, VIRUS, GONE, POLICY = 41, 42, 43, 44, 45, 46   # (exit codes: disk_room.EXIT is 28, cc.LINK_FAILED 29, cc.COMPILER_OLD 30)
 FAULTS = (struct.error, TypeError, ValueError, KeyError, IndexError, AttributeError, OverflowError, ZeroDivisionError)
 TRIES = 5   # (for held files)
 BEFORE = "OPENSMASH_FAULT_FILE"   # (a file that keeps the first run's fault for the second)
@@ -83,10 +83,10 @@ def once(argv):
         runpy.run_path(script, run_name="__main__")
     except OSError as e:
         blocked = patient.blocked(e)
-        if blocked:   # (an antivirus: said, and nothing is tried again)
+        if blocked:   # (an antivirus, or Windows' application control: said, and nothing is tried again)
             traceback.print_exc()
             print("ERROR: " + blocked, file=sys.stderr, flush=True)
-            sys.exit(VIRUS)
+            sys.exit(POLICY if e.winerror == patient.POLICY else VIRUS)
         if patient.compiler_gone(e):
             traceback.print_exc()
             print("the compiler (clang-cl.exe) was there a moment ago and is gone: most likely an antivirus took it away", file=sys.stderr, flush=True)
