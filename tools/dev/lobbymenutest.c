@@ -53,6 +53,9 @@
 #include "../../runtime/gpu_menu.c"
 
 #ifdef _WIN32
+int mod_room_visible(void) { return 0; }
+int mod_room_view(ShareView *v) { return 0; }
+int mod_room_face(int seat, unsigned char *rgba) { return 0; }
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "advapi32.lib")

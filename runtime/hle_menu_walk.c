@@ -35,6 +35,10 @@ static const Press BACK_OUT[] = {{A, 900, 130}, {CORNER, 1400, 2600}, {A, 150, 1
 static const Press MAKE_ROOM[] = {{A, 1500, 130}, {A, 1500, 130}, {0, 0, 0}};
 static const Press JOIN_ROOM[] = {{DOWN, 600, 130}, {A, 250, 130}, {0, 0, 0}};   /* (its list: Create a Room, then the rooms) */
 static const Press JOIN_AGAIN[] = {{B, 500, 130}, {DOWN, 1500, 130}, {A, 250, 130}, {0, 0, 0}};   /* (the way down was lost: the friend's own Create a Room is open. Else B leaves the list, and it goes in anew) */
+/* The same presses at the same moments are lost the same way each time (a slow PC, the list drawn anew at each scan): the
+ * next tries go slower, then the other way round the list. */
+static const Press JOIN_SLOWLY[] = {{B, 500, 130}, {DOWN, 2300, 230}, {A, 900, 130}, {0, 0, 0}};
+static const Press JOIN_ROUND[] = {{B, 500, 130}, {UP, 1900, 180}, {A, 500, 130}, {0, 0, 0}};
 static const Press WALK_ON[] = {{A, 6000, 130}, {0, 0, 0}};
 static const Press ONE_BACK[] = {{B, 900, 130}, {0, 0, 0}};
 static const Press LEAVE[] = {{B, 2500, 130}, {0, 0, 0}};   /* (that message on the Rooms List, then the list itself) */
@@ -144,7 +148,8 @@ void menu_walk_pad(u64 *buttons, i32 *lx, i32 *ly) {
     else if (ldn_role()) { end("in the room"); step = NULL; }   /* (the one who made it: at its stages or fighters by now) */
     else if (!strcmp(scene, "LocalTopScene") && list != LEAVE) {
         if (!step && (host || ldn_scans_found() - seen >= 3)) {   /* (the friend's room is on the list) */
-            step = list = host ? MAKE_ROOM : list == JOIN_ROOM || list == JOIN_AGAIN ? JOIN_AGAIN : JOIN_ROOM;
+            step = list = host ? MAKE_ROOM : list == JOIN_ROOM || list == JOIN_ROUND ? JOIN_AGAIN
+                 : list == JOIN_AGAIN ? JOIN_SLOWLY : list == JOIN_SLOWLY ? JOIN_ROUND : JOIN_ROOM;
             since = t;
         } else if (step && !step->key && t - since > 8000) step = NULL;   /* (it did not take: once more) */
     }

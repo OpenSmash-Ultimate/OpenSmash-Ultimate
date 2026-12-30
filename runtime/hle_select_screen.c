@@ -35,6 +35,7 @@
 #endif
 
 #include "host.h"
+#include "mod_share_ui.h"
 
 #define GRID        0x71019eb840ull   /* the select screen's grid */
 #define PANE_LOOKUP 0x7103776910ull   /* (layout, name format, index) -> [x8] {.., holder}: [holder] = the pane */
@@ -87,6 +88,62 @@ static u32 layout_tiles(Cpu *c, u64 layout) {
     return k;
 }
 
+#ifdef _WIN32
+#define MAIN_DB     0x710532f730ull
+#define UI_KIND     0x7103262cc0ull   /* (the fighters' table, ui_chara): how it is on the screen, 0 to 4 */
+#define UI_PARTNER  0x7103263030ull   /* (the same): the fighter it goes with */
+static u64 ui_table(Cpu *c, u64 fn, u64 db, u64 ui) {
+    Cpu saved = *c;
+    c->sp = (c->sp - 0x200) & ~0xFull;
+    c->x[0] = db; c->x[1] = ui;
+    rt_call(c, fn);
+    u64 out = c->x[0];
+    *c = saved;
+    return out;
+}
+/* Where each fighter's tile is, for the private room's marks (hle_mod_share.c): the game's roster and pane positions,
+ * expanded CSK layouts included. */
+static void share_tiles(Cpu *c, Cpu entry, u64 layout, u64 screen, u64 begin, u64 n) {
+    if (!mod_room_enabled() || n > 256) return;
+    Cpu saved = *c;
+    *c = entry;
+    ShareTile grid[256];
+    u32 placed = 0, cols = ld32(screen + 0x1d4);
+    for (int i = 0; i < 13; i++) placed += ld32(screen + 0x1d4 + 4 * i);
+    /* Not every entry has a tile of its own: Pyra and Mythra, each the other's
+     * partner in the fighters' table, share one, and so do stacked echoes. */
+    u64 db = ld64(ld64(ld64(MAIN_DB) + 8) + 0x168), own[256];
+    u32 left = 0;
+    for (int stacked = 0; stacked < 2; stacked++) {   /* (echoes with tiles of their own, or on their fighter's: the count tells) */
+        left = 0;
+        for (u32 i = 0; i < n; i++) {
+            u64 ui = ld64(begin + 8ull * i);
+            int kind = (int)ui_table(c, UI_KIND, db, ui), twin = 0;
+            if (kind == 3 && stacked) continue;   /* (an echo) */
+            u64 pair = kind ? 0 : ui_table(c, UI_PARTNER, db, ui) & 0xffffffffffull;
+            for (u32 j = 0; pair && j < left; j++)
+                if (own[j] == pair && (ui_table(c, UI_PARTNER, db, 0xC100000000000000ull | pair) & 0xffffffffffull) == (ui & 0xffffffffffull)) twin = 1;
+            if (!twin) own[left++] = ui & 0xffffffffffull;
+        }
+        if (left == placed) break;
+    }
+    if (ss_log()) say("[css] %u tiles, %u fighters with one of their own\n", placed, left);
+    if (left != placed) placed = 0;   /* (no marks rather than wrong ones) */
+    for (u32 i = 0; i < placed; i++) {
+        u64 pane = find_pane(c, layout, FMT_CHR, i);
+        if (!pane) { placed = 0; break; }
+        grid[i] = (ShareTile){own[i], *P(float, pane + 0x30), *P(float, pane + 0x34)};
+    }
+    if (cols < 2 || cols >= placed) mod_room_grid(grid, 0, 1, 1);
+    else mod_room_grid(grid, placed, grid[1].x - grid[0].x, grid[0].y - grid[cols].y);
+    *c = saved;
+}
+#else
+static void share_tiles(Cpu *c, Cpu entry, u64 layout, u64 screen, u64 begin, u64 n) {
+    (void)c; (void)entry; (void)layout; (void)screen; (void)begin; (void)n;
+}
+#endif
+
 static void grid(Cpu *c) {
     u64 screen = c->x[0], holder = c->x[2], vec = c->x[4];
     u64 begin = vec ? ld64(vec) : 0, end = vec ? ld64(vec + 8) : 0;
@@ -106,6 +163,7 @@ static void grid(Cpu *c) {
     Cpu entry = *c;
     rt_call(c, orig_grid);
     if (n > tiles) { st64(vec + 8, end); n = tiles; }
+    if (layout && n > 1) share_tiles(c, entry, layout, screen, begin, n);
     if (tiles <= GAME_TILES || !layout) return;
     Cpu after = *c;
     *c = entry;

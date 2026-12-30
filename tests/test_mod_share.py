@@ -165,7 +165,8 @@ class Peers(unittest.TestCase):
         cls.addClassCleanup(d.cleanup)
         cls.exe = Path(d.name) / "peer.exe"
         cmd = [cc.CLANG, *cc.CFLAGS, *cc.LINK_FLAGS, "/O2", str(ROOT / "tools/dev/modsharetest.c"),
-               "/Fo" + str(cls.exe.with_suffix(".obj")), "/Fe" + str(cls.exe), "/link", *cc.LINK_OPTIONS]
+               str(ROOT / "ssbu-recomp/runtime/tex_decode.c"),
+               "/Fo" + d.name + os.sep, "/Fe" + str(cls.exe), "/link", *cc.LINK_OPTIONS]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode:
             raise AssertionError(r.stdout + r.stderr)

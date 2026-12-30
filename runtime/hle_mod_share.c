@@ -1,4 +1,4 @@
-/* Private rooms on Windows. Only a picked moveset is advertised. The peer compares its manifest
+/* Private rooms on Windows. Only fingerprints and display previews are automatic. A picked moveset
  * (including bundled plugins), then asks for that copy or offers its own. Both players approve.
  * tools/mod_share.py reads info.toml and makes the file list, then verifies and installs a clean
  * folder. The network thread only queues requests and fills blocks requested by the share thread.
@@ -13,6 +13,7 @@
 #include "swap.h"
 #include "net.h"
 #include "gpu_menu.h"
+#include "mod_share_ui.h"
 
 void mod_share_start(const char *root);
 void mod_share_picture(unsigned long long chara, unsigned long long kind, unsigned slot);
@@ -26,6 +27,7 @@ void mod_share_picture(unsigned long long chara, unsigned long long kind, unsign
 void settings_restart(void);
 int game_fight_on(void);
 int ldn_role(void);
+void game_scene(char name[32]);   /* (gpu_news.c) */
 
 #define SAY(...) do { fprintf(stderr, "[share] " __VA_ARGS__); fputc('\n', stderr); fflush(stderr); } while (0)
 #define BLOCK 1024u
@@ -36,13 +38,14 @@ int ldn_role(void);
 #define SIZE_MOST (4ull << 30)
 #define MANIFEST_MOST (8u << 20)
 
-/* MS v2: type, pick sequence and SHA-256 of the manifest on every message. */
-enum { M_PICK = 1, M_OFFER, M_WANT, M_ANSWER, M_INFO, M_GET, M_BLOCK };
-enum { HEAD = 40, VERSION = 2, VER = 32 };
+/* MS v3: every pick has its own sequence. OK is a positive, per-member
+ * acknowledgement of the selected manifest, never just permission to send. */
+enum { M_PICK = 1, M_OFFER, M_WANT, M_ANSWER, M_INFO, M_GET, M_BLOCK, M_INDEX, M_OK, M_CLEAR, M_HOVER, M_FACE_GET, M_FACE };
+enum { HEAD = 40, VERSION = 3, VER = 32, LABEL = 64, NOTICE = HEAD + 72 + VER + NAME + LABEL + 10 };
 typedef struct Digest { u8 b[32]; } Digest;
 typedef struct Request { u32 ip, seq; Digest hash; } Request;
-typedef struct Item { char name[NAME], version[VER]; Digest key; u64 size; } Item;
-typedef struct Pick { Request req; Item item; char who[33]; int offered; u64 heard; } Pick;
+typedef struct Item { char name[NAME], version[VER], label[LABEL]; Digest key; u64 size, ui; } Item;
+typedef struct Pick { Request req; Item item; char who[33]; int offered, hover, seat, face; u64 heard; } Pick;
 typedef struct Slot { u64 chara, kind; unsigned slot; } Slot;
 typedef struct File { char path[401]; u64 size, at; Digest hash; } File;
 typedef struct Package {
@@ -55,7 +58,15 @@ typedef struct Package {
     FILE *open;
     u32 open_i;
 } Package;
-typedef struct Mod { Item item; Slot *slots; int nslots; Package pack; } Mod;
+typedef struct Mod {
+    Item item;
+    Slot *slots;
+    int nslots;
+    Package pack;
+    char portrait[401];
+    Digest index_hash;
+    int shown;                   /* the costume its fighter's card showed last */
+} Mod;
 static char root[1024], my_name[33], session[64], scratch[1200];
 static Mod mods[MODS];
 static volatile LONG nmods = -1, list_again;
@@ -63,8 +74,10 @@ static Pick peers[NOTICES];
 static SRWLOCK lock = SRWLOCK_INIT;
 static int auto_answer = -1;
 static volatile LONG heard_n;
-static Mod *picked;
-static u32 sequence;
+static Mod *picked, *hovered;
+static u32 sequence, revision;
+static Request settled[NOTICES];
+static volatile LONG enabled;
 
 static u64 now(void) { return GetTickCount64(); }
 static void w16(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
@@ -78,6 +91,14 @@ static int same(Digest a, Digest b) { return !memcmp(a.b, b.b, sizeof a.b); }
 static int matches(Request a, Request b) { return a.ip == b.ip && a.seq == b.seq && same(a.hash, b.hash); }
 static void hex_digest(char text[65], Digest hash) {
     for (int i = 0; i < 32; i++) snprintf(text + i * 2, 3, "%02x", hash.b[i]);
+}
+static Digest from_hex(const char *text) {
+    Digest d;
+    for (int j = 0; j < 32; j++) {
+        char byte[3] = {text[2*j], text[2*j+1], 0};
+        d.b[j] = (u8)strtoul(byte, NULL, 16);
+    }
+    return d;
 }
 static void head(u8 *p, int type, Request req) {
     p[0] = 'M'; p[1] = 'S'; p[2] = VERSION; p[3] = (u8)type;
@@ -206,6 +227,10 @@ static int prepare(Mod *m) {
     if (!ok) { package_close(p); SAY("could not hash %s", m->item.name); return 0; }
     snprintf(p->dir, sizeof p->dir, "%s/mods/%s", root, m->item.name);
     m->item.size = p->total;
+    AcquireSRWLockExclusive(&lock);
+    m->index_hash = p->hash;
+    revision++;
+    ReleaseSRWLockExclusive(&lock);
     SAY("%s: %u files, SHA-256 %02x%02x%02x%02x...", m->item.name, p->count, p->hash.b[0], p->hash.b[1], p->hash.b[2], p->hash.b[3]);
     return 1;
 }
@@ -223,7 +248,7 @@ static Mod *counterpart(const Item *item) {
     return count == 1 ? by_key : NULL;
 }
 static void read_mods(void) {
-    char path[1400] = "", line[512];
+    char path[1400] = "", line[800];
     FILE *f = generated("catalog", NULL, "catalog", path);
     if (!f) { SAY("could not read movesets"); tidy(); return; }
     picked = NULL;
@@ -239,13 +264,19 @@ static void read_mods(void) {
             char *name = line + 2, *key = strchr(name, '\t');
             if (!key) continue;
             *key++ = 0;
-            if (strlen(key) != 64 || !name_ok(name)) continue;
+            char *id = strchr(key, '\t');
+            if (!id || id - key != 64 || !name_ok(name)) continue;
+            char *label = strchr(++id, '\t');
+            if (!label) continue;
+            char *portrait = strchr(++label, '\t');
+            if (!portrait) continue;
+            *portrait++ = 0;
             m = &mods[n++];
             snprintf(m->item.name, NAME, "%s", name);
-            for (int j = 0; j < 32; j++) {
-                char byte[3] = {key[2*j], key[2*j+1], 0};
-                m->item.key.b[j] = (u8)strtoul(byte, NULL, 16);
-            }
+            m->item.key = from_hex(key);
+            m->item.ui = strtoull(id, NULL, 16);
+            snprintf(m->item.label, LABEL, "%s", *label ? label : name);
+            if (*portrait && mod_share_path_ok(portrait)) snprintf(m->portrait, sizeof m->portrait, "%s", portrait);
         } else if (m && line[0] == 'S') {
             Slot s;
             if (sscanf(line + 2, "%llx\t%llx\t%u", &s.chara, &s.kind, &s.slot) != 3) continue;
@@ -261,42 +292,25 @@ static void read_mods(void) {
 }
 void mod_share_again(void) { InterlockedExchange(&list_again, 1); }
 
-/* ---- the picks: the select screen's pictures (hle_skyline.c ui_path) ------------------------------------------------- */
-static volatile LONG pic_n;
-static struct { u64 chara, kind; unsigned slot; u64 at; } pic, pic_seen;
-/* (any of the game's threads) A fighter's picture is asked for: the screen's grid asks for every fighter's within a frame,
- * a player's choice for one. */
+#include "mod_share_room.h"
+
+/* A portrait request alone isn't a pick (the grid and the other players
+ * request pictures too). Keep slot aliases for mods without a chara_7 id. */
 void mod_share_picture(unsigned long long chara, unsigned long long kind, unsigned slot) {
-    if (nmods <= 0) return;
+    if (!enabled || !chara) return;
     AcquireSRWLockExclusive(&lock);
-    u64 t = now();
-    if (t - pic.at > 100) pic_n = 0;
-    if (pic.chara != chara || pic.slot != slot) pic_n++;
-    pic.chara = chara & 0xFFFFFFFFFFull; pic.kind = kind & 0xFFFFFFFFFFull; pic.slot = slot; pic.at = t;
-    ReleaseSRWLockExclusive(&lock);
-}
-static void select_mod(Mod *m) {
-    if (picked == m) return;
-    picked = NULL;
-    if (!m) return;
-    if (!prepare(m)) { menu_say("Could not check this moveset's files.", 6000); return; }
-    sequence++;
-    picked = m;
-    SAY("picked: %s", m->item.name);
-}
-static void picks_look(void) {
-    Mod *choice = NULL;
-    AcquireSRWLockExclusive(&lock);
-    if (!pic.at || pic.at == pic_seen.at || now() - pic.at < 1200) { ReleaseSRWLockExclusive(&lock); return; }
-    pic_seen = pic;
-    if (pic_n <= 6)
-        for (LONG i = 0; i < nmods; i++)
-            for (int k = 0; k < mods[i].nslots; k++) {
-                Slot s = mods[i].slots[k];
-                if (s.slot == pic.slot && (s.chara == pic.chara || (pic.kind && s.kind == pic.kind))) { choice = &mods[i]; break; }
+    if (room.live && ui_mod(chara, -1) < 0) for (int i = 0; i < nmods; i++) {
+        if (mods[i].item.ui) continue;
+        for (int k = 0; k < mods[i].nslots; k++) {
+            Slot s = mods[i].slots[k];
+            if (s.slot == slot && (s.chara == chara || (kind && s.kind == kind))) {
+                mods[i].item.ui = chara;
+                break;
             }
+        }
+    }
+    for (int i = 0; i < nmods; i++) if (mods[i].item.ui == chara) mods[i].shown = (int)slot;
     ReleaseSRWLockExclusive(&lock);
-    select_mod(choice);
 }
 
 /* ---- questions ------------------------------------------------------------------------------------------------------ */
@@ -323,9 +337,9 @@ static const char *size_text(u64 n, char *out, size_t cap) {
 }
 
 /* ---- owner's side ---- */
-typedef struct Answer { Request req; int yes; u64 offer_at, offer_until; } Answer;
+typedef struct Answer { Request req; int yes; u32 attempt; u64 offer_at, offer_until; } Answer;
 static Answer answers[PEERS];
-typedef struct Want { Request req; char who[33]; } Want;
+typedef struct Want { Request req; char who[33]; u32 attempt; } Want;
 static Want wants[16], pending;
 static int nwants;
 typedef struct Get { Request req; u32 block; } Get;
@@ -342,15 +356,59 @@ static Answer *remember(Request r, int yes) {
     answers[i] = (Answer){r, yes};
     return &answers[i];
 }
+static int pick_seat;
 static void advertise(Mod *m, u32 ip, u32 seq) {
-    u8 b[HEAD + 32 + 8 + 32 + VER + NAME] = {0};
-    head(b, ip ? M_OFFER : M_PICK, (Request){ip, seq, m->pack.hash});
+    u8 b[NOTICE] = {0};
+    int hover = !ip && !picked;
+    head(b, ip ? M_OFFER : hover ? M_HOVER : M_PICK, (Request){ip, seq, hover ? empty_hash : m->pack.hash});
     memcpy(b + HEAD, my_name, strlen(my_name));
     w64(b + HEAD + 32, m->item.size);
     memcpy(b + HEAD + 40, m->item.key.b, 32);
     memcpy(b + HEAD + 72, m->item.version, VER);
     memcpy(b + HEAD + 72 + VER, m->item.name, NAME);
-    net_share_send(ip, b, sizeof b);
+    memcpy(b + HEAD + 72 + VER + NAME, m->item.label, LABEL);
+    w64(b + NOTICE - 10, m->item.ui);
+    b[NOTICE - 2] = (u8)pick_seat;
+    b[NOTICE - 1] = (u8)(!ip && face_ready);
+    if (ip) net_share_send(ip, b, sizeof b);
+    else room_send(b, sizeof b);
+}
+static void picks_look(void) {
+    static u64 told, changed;
+    u64 t = now();
+    char scene[32];
+    game_scene(scene);
+    AcquireSRWLockExclusive(&lock);
+    room.css = !strcmp(scene, "CharaSelectScene");
+    if (room.fighter >= 0 && !room.css && t > room.frame && t - room.frame > 600) room_change(-1);
+    int id = room.fighter, pressed = room.pending, seat = room.seat;
+    u32 serial = room.serial;
+    ReleaseSRWLockExclusive(&lock);
+    Mod *m = id < 0 ? NULL : mods + id;
+    if (sequence != serial) {
+        sequence = serial; pick_seat = seat;
+        picked = NULL; told = 0; changed = t;
+        if (hovered != m) { face_ready = 0; hovered = m; }
+        if (m && pressed) {
+            if (!prepare(m)) { menu_say("Could not check this moveset. Pick another fighter or try again.", 6000); return; }
+            picked = m;
+            SAY("picked: %s (selection %u)", m->item.name, serial);
+        }
+    }
+    if (!pressed && t - changed < 180) return;
+    if (m && !face_ready && m->portrait[0] && !told) face_ready = local_face(m, face_out);
+    if (t - told < 900) return;
+    AcquireSRWLockShared(&lock);
+    int current = serial == room.serial;
+    ReleaseSRWLockShared(&lock);
+    if (!current) return;
+    if (m) advertise(m, 0, serial);
+    else {
+        u8 b[HEAD];
+        head(b, M_CLEAR, (Request){0, serial});
+        room_send(b, HEAD);
+    }
+    told = t;
 }
 static void owner_tick(void) {
     u64 t = now();
@@ -372,6 +430,8 @@ static void owner_tick(void) {
     int here = ldn_in_network(r.ip);
     Mod *m = mine(r.hash);
     int a = permission(r);
+    for (int i = 0; i < PEERS; i++) if (matches(answers[i].req, r) && answers[i].attempt &&
+        answers[i].attempt != pending.attempt) a = -1;
     if (asking == BY_OWNER && (!here || !m)) {
         if (menu_ask_answer() < 0) return;
         asking = 0;
@@ -382,13 +442,15 @@ static void owner_tick(void) {
         snprintf(q, sizeof q, "%s wants your moveset!", who);
         snprintf(d, sizeof d, "Send %s %s (%s), including its plugins?", m->item.name, m->item.version, size_text(m->item.size, s, sizeof s));
         if ((a = ask(BY_OWNER, q, d)) < 0) return;
-        remember(r, a);
+        remember(r, a)->attempt = pending.attempt;
+        if (!a) menu_say("Sharing declined. Pick another fighter or try again.", 5000);
         if (a) { snprintf(sending, sizeof sending, "Sending %s to %s", m->item.name, who); menu_progress(sending, "", 0, 4000); }
     }
     u8 p[HEAD + 12];
     int yes = a == 1 && m && here;
     head(p, M_ANSWER, r); p[HEAD] = (u8)yes;
-    net_share_send(r.ip, p, HEAD + 1);
+    w32(p + HEAD + 1, pending.attempt);
+    net_share_send(r.ip, p, HEAD + 5);
     if (yes) {
         /* The offer reached them. Keep serving their download without advertising it again. */
         for (int i = 0; i < PEERS; i++) if (matches(answers[i].req, r)) answers[i].offer_until = 0;
@@ -457,7 +519,15 @@ static int serve_tick(void) {
     budget += (double)(t - last) * 0.2;
     last = t;
     if (budget > 20) budget = 20;
+    int previews = 0;
     while (sent < (fast ? 1024 : (int)budget)) {
+        u8 b[HEAD + 4 + BLOCK];
+        u32 ip;
+        if (previews < 8 && preview_send(b, &ip)) {
+            if (ldn_in_network(ip)) net_share_send(ip, b, HEAD + 1 + BLOCK);
+            previews++; sent++;
+            continue;
+        }
         AcquireSRWLockExclusive(&lock);
         Get g = {0};
         if (get_out != get_in) g = gets[get_out++ % GETS];
@@ -465,7 +535,6 @@ static int serve_tick(void) {
         if (!g.req.ip) break;
         if (permission(g.req) != 1 || !ldn_in_network(g.req.ip)) continue;
         Mod *m = mine(g.req.hash);
-        u8 b[HEAD + 4 + BLOCK];
         if (!m || !package_block(&m->pack, g.block, b + HEAD + 4)) continue;
         head(b, M_BLOCK, g.req); w32(b + HEAD, g.block);
         net_share_send(g.req.ip, b, sizeof b);
@@ -488,7 +557,7 @@ static struct {
     Pick pick;
     Mod *local;
     Digest previous;
-    int order, planned;
+    int order, planned, alternate;
     char name[NAME], part[1400];
     u32 manifest_len, blocks, limit, next, got, reused;
     u64 total, asked_at, heard;
@@ -501,7 +570,7 @@ static struct {
     u64 cut_at, said_at, said_got, began;
 } get;
 #define FLY 2048
-static Request settled[NOTICES];
+static u32 attempt;
 
 static void unmap(void) {
     AcquireSRWLockExclusive(&lock);
@@ -657,32 +726,47 @@ static void consider_pick(void) {
     u64 t = now();
     u32 ip = net_local_ip();
     int index = -1;
-    AcquireSRWLockShared(&lock);
+    AcquireSRWLockExclusive(&lock);
+    if (room.retry) {
+        int i = room.retry - 1;
+        room.retry = 0;
+        if (!peers[i].hover) settled[i] = (Request){0};
+    }
     for (int i = 0; i < NOTICES; i++) {
         Pick *p = &peers[i];
-        if (!p->req.ip || (t > p->heard && t - p->heard > 5000) || matches(settled[i], p->req)) continue;
+        if (!p->req.ip || p->hover || (t > p->heard && t - p->heard > 5000) || matches(settled[i], p->req)) continue;
         if (p->offered && (!picked || p->req.seq != sequence || counterpart(&p->item) != picked)) continue;
         choice = *p;
         index = i;
         break;
     }
-    ReleaseSRWLockShared(&lock);
+    ReleaseSRWLockExclusive(&lock);
     if (index < 0) return;
     settled[index] = choice.req;
     if (!ldn_in_network(choice.req.ip)) return;
     Mod *local = counterpart(&choice.item);
     if (local && local != picked && !prepare(local)) { menu_say("Could not verify your moveset. No changes made.", 7000); return; }
-    if (local && same(local->pack.hash, choice.req.hash)) { SAY("%s already matches", choice.item.name); return; }
+    if (local && same(local->pack.hash, choice.req.hash)) {
+        AcquireSRWLockExclusive(&lock);
+        Member *m = member(choice.req.ip);
+        if (m && !choice.offered) {
+            m->matched = choice.req;
+            m->files[local - mods] = choice.req.hash;
+            m->face_asked = 0;
+        }
+        ReleaseSRWLockExclusive(&lock);
+        SAY("%s already matches", choice.item.name);
+        return;
+    }
     int order = local ? compare_versions(local->item.version, choice.item.version) : 0;
     if (!choice.offered && local && picked == local && (order > 0 || (!order && ip > choice.req.ip))) return;
-    if (choice.offered && order > 0) return;
     AcquireSRWLockExclusive(&lock);
     /* Hashing can take seconds. Don't ask about a fighter they already switched away from. */
     if (!matches(peers[index].req, choice.req)) { ReleaseSRWLockExclusive(&lock); return; }
     get.pick = choice; get.local = local; get.order = order;
     if (local) get.previous = local->pack.hash;
     snprintf(get.name, NAME, "%s", choice.item.name);
-    get.state = order > 0 ? G_OFFER : G_ASK;
+    get.state = !choice.offered && order > 0 ? G_OFFER : G_ASK;
     ReleaseSRWLockExclusive(&lock);
 }
 static int taker_tick(void) {
@@ -699,13 +783,14 @@ static int taker_tick(void) {
         const char *local = get.local ? get.local->item.version : "";
         if (get.state == G_OFFER) {
             snprintf(q, sizeof q, "Offer your %scopy to %s?", get.order > 0 ? "newer " : "", who);
-            snprintf(d, sizeof d, "%s\nYours: %s   Theirs: %s\nSend your files and bundled plugins if they agree?",
-                     get.local->item.name, *local ? local : "unknown", *ver ? ver : "unknown");
+            snprintf(d, sizeof d, "%s: files differ.\nYours: %s   Theirs: %s\nSend your moveset and plugins if they agree?\nNot Now: %s",
+                     get.local->item.name, *local ? local : "unknown", *ver ? ver : "unknown",
+                     get.alternate ? "cancel." : "choose whether to use theirs.");
         } else if (get.local) {
             snprintf(q, sizeof q, "Use %s's %scopy?", who, get.order < 0 ? "newer " : "");
-            snprintf(d, sizeof d, "Yours: %s (%s)\nTheirs: %s (%s)\nOK: back up and replace yours, including plugins.\nNot Now: %s",
+            snprintf(d, sizeof d, "Files differ.\nYours: %s (%s)\nTheirs: %s (%s)\nOK: back up and replace yours, including plugins.\nNot Now: %s",
                      get.local->item.name, *local ? local : "unknown", get.name, *ver ? ver : "unknown",
-                     !get.order && !get.pick.offered ? "choose whether to offer yours." : "keep yours.");
+                     !get.alternate && !get.pick.offered ? "choose whether to offer yours." : "keep yours.");
         } else {
             snprintf(q, sizeof q, "%s picked a moveset\nyou don't have!", who);
             snprintf(d, sizeof d, "%s %s (%s)\nAsk for it, including its plugins?", get.name, ver, size_text(get.pick.item.size, s, sizeof s));
@@ -713,6 +798,11 @@ static int taker_tick(void) {
         int a = ask(BY_TAKER, q, d);
         if (a < 0) return 0;
         if (!ldn_in_network(req.ip)) { get_close(); return 0; }
+        if (!a && get.local && !get.alternate && !get.pick.offered) {
+            get.alternate = 1;
+            get.state = get.state == G_OFFER ? G_ASK : G_OFFER;
+            return 0;
+        }
         if (get.state == G_OFFER) {
             if (a) {
                 Request reverse = {req.ip, req.seq, get.previous};
@@ -723,14 +813,11 @@ static int taker_tick(void) {
             get_close();
             return 0;
         }
-        if (!a) {
-            if (get.local && !get.order && !get.pick.offered) get.state = G_OFFER;
-            else get_close();
-            return 0;
-        }
+        if (!a) { get_close(); return 0; }
         snprintf(d, sizeof d, "Asked %s for %s...", who, get.name);
         menu_say(d, 5000);
         AcquireSRWLockExclusive(&lock);
+        if (!++attempt) attempt++;
         get.state = G_WAIT; get.asked_at = 0; get.began = t;
         ReleaseSRWLockExclusive(&lock);
         return 0;
@@ -747,9 +834,10 @@ static int taker_tick(void) {
         }
         if (t - get.began > 180000) { get_fail("no answer"); return 0; }
         if (t - get.asked_at > 1000) {
-            u8 p[HEAD + 32];
+            u8 p[HEAD + 36];
             head(p, M_WANT, req);
             memcpy(p + HEAD, my_name, 32);
+            w32(p + HEAD + 32, attempt);
             net_share_send(req.ip, p, sizeof p);
             get.asked_at = t;
         }
@@ -806,45 +894,91 @@ static void text_in(char *out, size_t cap, const u8 *p, size_t n) {
 static void message(u32 src, const void *data, u32 len) {
     const u8 *p = data;
     if (!src || len < HEAD || p[0] != 'M' || p[1] != 'S' || p[2] != VERSION) return;
-    if ((p[3] == M_PICK || p[3] == M_OFFER) && !ldn_in_network(src)) return;
+    if (!enabled || !net_share_on() || !ldn_in_network(src)) return;
     Request r = {.ip = src, .seq = r32(p + 4)};
     memcpy(r.hash.b, p + 8, 32);
     InterlockedIncrement(&heard_n);
     AcquireSRWLockExclusive(&lock);
+    Member *sender = member(src);
+    if (!room.live || !sender) { ReleaseSRWLockExclusive(&lock); return; }
+    sender->heard = 1;
+    Pick *notice = peers + (sender - members);
     switch (p[3]) {
+    case M_INDEX:
+        index_in(sender, r.seq, p + HEAD, len - HEAD);
+        break;
+    case M_OK:
+        if (len == HEAD) room_accepted(r);
+        break;
+    case M_FACE_GET:
+        if (len == HEAD + 8 && r.seq == room.serial && room.fighter >= 0) {
+            sender->face_req = r;
+            sender->face_want = r64(p + HEAD) & FACE_ALL;
+        }
+        break;
+    case M_FACE:
+        if (len == HEAD + 1 + BLOCK && p[HEAD] < FACE_BLOCKS && notice->face && matches(r, notice->req)) {
+            unsigned block = p[HEAD];
+            if (!(sender->received & (1ull << block))) {
+                memcpy(sender->face + BLOCK * block, p + HEAD + 1, BLOCK);
+                sender->received |= 1ull << block;
+                if (sender->received == FACE_ALL) face_version++;
+            }
+        }
+        break;
+    case M_CLEAR:
+        if (len == HEAD && (!notice->heard || (i32)(r.seq - notice->req.seq) > 0)) {
+            *notice = (Pick){.req = r, .hover = 1, .heard = now()};
+            memset(sender->face, 0, FACE_BYTES);
+            sender->received = 0;
+            face_version++;
+        }
+        break;
+    case M_HOVER:
     case M_PICK:
     case M_OFFER: {
-        if (len != HEAD + 72 + VER + NAME) break;
-        Pick candidate = {.req = r, .offered = p[3] == M_OFFER, .heard = now()};
+        if (len != NOTICE) break;
+        Pick candidate = {.req = r, .offered = p[3] == M_OFFER, .hover = p[3] == M_HOVER, .heard = now()};
         text_in(candidate.who, sizeof candidate.who, p + HEAD, 32);
         if (!*candidate.who) snprintf(candidate.who, sizeof candidate.who, "The other player");
         candidate.item.size = r64(p + HEAD + 32);
         memcpy(candidate.item.key.b, p + HEAD + 40, 32);
         text_in(candidate.item.version, VER, p + HEAD + 72, VER);
         text_in(candidate.item.name, NAME, p + HEAD + 72 + VER, NAME);
+        text_in(candidate.item.label, LABEL, p + HEAD + 72 + VER + NAME, LABEL);
+        candidate.item.ui = r64(p + NOTICE - 10);
+        candidate.seat = p[NOTICE - 2];
+        candidate.face = p[NOTICE - 1];
         if (candidate.item.version[strspn(candidate.item.version, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.+_-")]) break;
-        if (!name_ok(candidate.item.name) || !candidate.item.size || candidate.item.size > SIZE_MOST) break;
-        Pick *group = peers + (candidate.offered ? PEERS : 0);
-        Pick *peer = group;
-        for (int i = 0; i < PEERS; i++) {
-            if (group[i].req.ip == src) { peer = &group[i]; break; }
-            if (group[i].heard < peer->heard) peer = &group[i];
+        if (!name_ok(candidate.item.name) || (!candidate.hover && !candidate.item.size) ||
+            candidate.item.size > SIZE_MOST || candidate.seat >= 8 || candidate.item.ui >> 40) break;
+        Pick *peer = candidate.offered ? notice + PEERS : notice;
+        if (peer->heard && (i32)(r.seq - peer->req.seq) < 0) break;
+        if (!candidate.offered && !matches(peer->req, r)) {
+            if (candidate.item.ui != peer->item.ui || sender->received != FACE_ALL) {
+                sender->received = 0;
+                memset(sender->face, 0, FACE_BYTES);
+                face_version++;
+            }
+            sender->face_asked = 0;
         }
         *peer = candidate;
         break;
     }
     case M_WANT:
-        if (len == HEAD + 32) {
+        if (len == HEAD + 36 && r32(p + HEAD + 32)) {
             int have = 0;
             for (int i = 0; i < nwants; i++) have |= matches(wants[i].req, r);
             if (!have && nwants < 16) {
                 wants[nwants].req = r;
+                wants[nwants].attempt = r32(p + HEAD + 32);
                 text_in(wants[nwants++].who, 33, p + HEAD, 32);
             }
         }
         break;
     case M_ANSWER:
-        if (len == HEAD + 1 && get.state == G_WAIT && matches(r, get.pick.req)) get.answer = p[HEAD] ? 1 : 0;
+        if (len == HEAD + 5 && get.state == G_WAIT && matches(r, get.pick.req) && r32(p + HEAD + 1) == attempt)
+            get.answer = p[HEAD] ? 1 : 0;
         break;
     case M_INFO:
         if (len == HEAD + 12 && get.state == G_WAIT && matches(r, get.pick.req)) {
@@ -875,18 +1009,26 @@ static void message(u32 src, const void *data, u32 len) {
 }
 
 static void leave_room(void) {
-    picked = NULL;
+    picked = hovered = NULL;
+    face_ready = 0;
+    memset(face_out, 0, sizeof face_out);
     if (asking) asking = BY_OLD_ROOM;   /* drain the old dialog without approving a new request */
     pending.req.ip = 0;
     memset(answers, 0, sizeof answers);
-    memset(settled, 0, sizeof settled);
-    for (LONG i = 0; i < nmods; i++) package_close(&mods[i].pack);
     AcquireSRWLockExclusive(&lock);
+    room.live = 0;
+    room.frame = room.pressed = room.retry = 0;
+    room_change(-1);
+    memset(members, 0, sizeof members);
+    face_version++;
+    memset(settled, 0, sizeof settled);
+    for (LONG i = 0; i < nmods; i++) mods[i].index_hash = empty_hash;
+    revision++;
     memset(peers, 0, sizeof peers);
     nwants = 0;
     get_out = get_in;
-    pic_seen = pic;
     ReleaseSRWLockExclusive(&lock);
+    for (LONG i = 0; i < nmods; i++) package_close(&mods[i].pack);
     get_close();
 }
 static DWORD WINAPI share_thread(void *unused) {
@@ -894,17 +1036,17 @@ static DWORD WINAPI share_thread(void *unused) {
     SetThreadDescription(GetCurrentThread(), L"mod share");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     get.answer = -1;
-    sequence = (u32)now();
+    room.serial = sequence = revision = (u32)now();
     while (!net_configured()) Sleep(2000);
     if (!net_share_on()) { SAY("off here: in the public lobby players meet when they run the same mods"); net_share_sink(NULL); return 0; }
     snprintf(my_name, sizeof my_name, "%s", net_player_name() ? net_player_name() : "");
     read_mods();
+    InterlockedExchange(&enabled, 1);
     const char *pick = getenv("SSBU_SHARE_PICK"), *log = getenv("SSBU_SHARE_LOG");
-    u64 told = 0, in_at = 0, logged = 0;
+    u64 in_at = 0, logged = 0;
     for (;;) {
         int busy = 0, fight = game_fight_on();
-        u32 room[16];
-        int in_room = ldn_role() && net_local_ip() && net_room_members(room, 16) > 1;
+        int in_room = room_members();
         if (log && *log == '1' && now() - logged > 5000) {
             logged = now();
             SAY("in room %d, fight %d, picked %d, %ld messages heard, download %d", in_room, fight, picked != NULL, heard_n, get.state);
@@ -912,16 +1054,30 @@ static DWORD WINAPI share_thread(void *unused) {
         if (!asking && !get.state && InterlockedExchange(&list_again, 0)) {
             leave_room();
             read_mods();
+            in_at = 0;
+            continue;
         }
         if (in_room) {
             u64 t = now();
             if (!in_at) in_at = t;
-            if (fight) picked = NULL;
+            index_tick();
+            if (fight) {
+                AcquireSRWLockExclusive(&lock);
+                if (room.fighter >= 0) room_change(-1);
+                ReleaseSRWLockExclusive(&lock);
+                picked = NULL;
+            }
             else if (!swap_on()) {
                 if (pick && *pick && t - in_at > 25000) {
-                    for (LONG i = 0; i < nmods; i++) if (!strcmp(mods[i].item.name, pick)) select_mod(&mods[i]);
-                } else picks_look();
-                if (picked && t - told > 1000) { advertise(picked, 0, sequence); told = t; }
+                    AcquireSRWLockExclusive(&lock);
+                    for (int i = 0; i < nmods; i++) if (!strcmp(mods[i].item.name, pick)) {
+                        if (room.fighter != i || !room.pending) { room_change(i); room.pending = 1; }
+                        room.frame = t;
+                    }
+                    ReleaseSRWLockExclusive(&lock);
+                }
+                picks_look();
+                preview_tick();
             }
             busy |= taker_tick();
             owner_tick();

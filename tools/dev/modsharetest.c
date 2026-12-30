@@ -16,11 +16,15 @@ int net_configured(void) { return 1; }
 int net_share_on(void) { return 1; }
 int net_share_fast(void) { return 1; }
 void net_share_sink(NetRbSink s) {}
-int net_room_members(u32 *members, int max) { return 2; }
+int net_room_members(u32 *ids, int max) { ids[0] = 1; ids[1] = 2; return 2; }
 const char *net_player_name(void) { return my_name; }
 u32 net_local_ip(void) { return me; }
 void menu_progress(const char *title, const char *detail, float part, unsigned ms) {}
 void menu_say(const char *text, unsigned ms) { fprintf(stderr, "%s\n", text); }
+void ovl_rect(float x, float y, float w, float h, unsigned color) {}
+float ovl_text(float x, float y, float size, unsigned color, const char *s) { return y; }
+void ovl_image(const unsigned char *rgba, unsigned w, unsigned h, unsigned version, float sx, float sy, float sw, float sh,
+               float x, float y, float dw, float dh) {}
 void swap_name(const char *what, float part) { printf("installed %s\n", what); }
 int menu_ask(const char *q, const char *detail) { return 1; }
 int menu_ask_answer(void) {
@@ -48,6 +52,7 @@ void net_share_send(u32 dst, const void *data, u32 len) {
     for (u32 i = 0; i < len; i++) printf("%02x", p[i]);
     puts("");
 }
+void game_scene(char name[32]) { strcpy(name, ""); }
 int main(int argc, char **argv) {
     if (argc != 4) return 1;
     me = (u32)atoi(argv[1]);
@@ -58,6 +63,8 @@ int main(int argc, char **argv) {
     GetCurrentDirectoryA(sizeof root, root);
     get.answer = -1;
     read_mods();
+    enabled = 1;
+    room_members();
     char line[3000];
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\r\n")] = 0;
@@ -65,15 +72,21 @@ int main(int argc, char **argv) {
         if (!strncmp(line, "pick ", 5)) {
             int i = atoi(line + 5);
             if (i < 0 || i >= nmods || !mods[i].nslots) return 3;
-            select_mod(NULL);   /* a fresh selection, even if picking the same fighter again */
             Slot s = mods[i].slots[0];
             mod_share_picture(s.chara, s.kind, s.slot);
-            pic.at -= 1500;
-            pic_seen.at = 0;
+            u64 cards[8] = {mods[i].item.ui}, buttons = 0;
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
+            mod_room_cards(cards, pads);
+            mod_room_pad(0, &buttons);
+            buttons = 2;   /* (takes an earlier pick back) */
+            mod_room_pad(0, &buttons);
+            buttons = 1;
+            mod_room_pad(0, &buttons);
+            if (buttons) return 5;  /* no native lock-in until all peers acknowledge */
             picks_look();
             if (picked != &mods[i]) return 4;
-            advertise(picked, 0, sequence);
         } else if (!strcmp(line, "tick")) {
+            preview_tick();
             taker_tick();
             owner_tick();
             serve_tick();

@@ -37,6 +37,7 @@
 #include "ui_locale.h"
 #include "ui_utf8.h"
 #include "mod_switch.h"
+#include "mod_share_ui.h"
 #include "net.h"
 #include "pad.h"
 #include "padusb.h"
@@ -3581,7 +3582,12 @@ static int news_tab_up(void)
     const News *n = news_now();
     return !open_ && !news_open_ && !osk_state && n && n->n > 0 && news_on_main_menu();
 }
-int menu_tab_visible(void) { return news_tab_up() || corner_on; }
+int menu_tab_visible(void) {
+#ifdef _WIN32
+    if (mod_room_visible()) return 1;
+#endif
+    return news_tab_up() || corner_on;
+}
 
 /* At each present, before the menu's own keys: opens the window when asked (not over the menu or the game's text box),
  * and while it is open takes the keys and the pads' presses. Returns 1 while it is open (the menu then gets nothing). */
@@ -3997,6 +4003,9 @@ static void box(float x, float y, float w, float h, float s)
 }
 
 #include "gpu_game_box.h"
+#ifdef _WIN32
+#include "mod_share_draw.h"
+#endif
 
 /* The message showing now (its time starting at the first look), or 0. */
 static int toast_now(char *t, size_t size)
@@ -5085,8 +5094,13 @@ void menu_draw(float w, float h)
             news_tab_draw(w, h, s, -(1 - k) * (48 * 1.35f * s + 4 * s));
         draw_corner(w, s);
         char title[200], detail[200];
-        float part;
-        if (!news_open_ && !game_fight_on() && going_now(title, detail, sizeof title, &part))
+        float part = -1;
+        int going = !news_open_ && !game_fight_on() && going_now(title, detail, sizeof title, &part);
+#ifdef _WIN32
+        if (!news_open_ && !news_tab_up() && mod_room_visible() && share_draw(w, h, going ? title : NULL, part))
+            return;
+#endif
+        if (going)
             gb_progress(w, h, title, detail, part);
         else
             draw_toast(w, h, s);

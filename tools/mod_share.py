@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unicodedata
+import xml.etree.ElementTree as ET
 import zlib
 
 try:
@@ -96,6 +97,40 @@ def mounted(root):
     return [n for n in dict.fromkeys(lines) if n and not n.startswith(".") and "/" not in n and n not in packs]
 
 
+def fighter_label(folder, fighter):
+    """Use the mod's player-facing name, never a path or an entire message table."""
+    for name in ("msg_name+us_en.xmsbt", "msg_name.xmsbt"):
+        path = folder / "ui/message" / name
+        try:
+            if linked(path) or path.stat().st_size > 512 << 10:
+                continue
+            for entry in ET.parse(path).iter("entry"):
+                if entry.get("label", "").casefold() == f"nam_chr0_00_{fighter}":
+                    label = " ".join((entry.findtext("text") or "").split())
+                    if label and len(label.encode()) < 64 and label.isprintable():
+                        return label
+        except (OSError, ET.ParseError, ValueError):
+            pass
+    return fighter.replace("_", " ").title()
+
+
+PORTRAIT = re.compile(r"ui/replace(?:_patch)?/chara/chara_([137])/chara_\1_([a-z0-9_]{1,60})_(\d{2,3})\.bntx", re.I)
+
+
+def portrait_info(folder, portraits, slots):
+    # Custom fighters use a stable UI id across repacks, even when the base
+    # fighter, folder title, declared version or costume range has changed.
+    ids = {fid for kind, fid, _, _ in portraits if kind == "7"} or {p[1] for p in portraits}
+    if len(ids) != 1:
+        return metadata(folder)[0], 0, "", ""
+    fighter, = ids
+    # chara_1 is the select card's own picture; chara_3 only for a mod without one.
+    pics = sorted((kind, color, path) for kind, fid, color, path in portraits if fid == fighter and kind != "7")
+    key = metadata(folder)[0] if any(base == fighter for base, _ in slots) else hashlib.sha256(
+        ("portrait:" + fighter).encode()).hexdigest()
+    return key, hash40("ui_chara_" + fighter), fighter_label(folder, fighter), pics[0][2] if pics else ""
+
+
 def catalog(root):
     """Only slot and identity metadata at boot. Read a moveset's bytes only when someone picks it."""
     for name in mounted(root):
@@ -105,13 +140,21 @@ def catalog(root):
         try:
             check_name(name)
             slots = set()
+            portraits = []
             for base, files in walk(folder):
-                match = SLOT.search(base.relative_to(folder).as_posix())
+                rel = base.relative_to(folder).as_posix()
+                match = SLOT.search(rel)
                 if files and match and int(match[2]) < 256:
                     slots.add((match[1].lower(), int(match[2])))
+                if base.name.lower() in ("chara_1", "chara_3", "chara_7"):
+                    for file in files:
+                        path = f"{rel}/{file}"
+                        p = PORTRAIT.fullmatch(path)
+                        if p and not linked(base / file):
+                            portraits.append((p[1], p[2].lower(), int(p[3]), path))
             if slots:
-                key, _ = metadata(folder)
-                yield f"M\t{name}\t{key}\n"
+                key, ui, label, portrait = portrait_info(folder, portraits, slots)
+                yield f"M\t{name}\t{key}\t{ui:x}\t{label}\t{portrait}\n"
                 for fighter, slot in sorted(slots):
                     yield f"S\t{hash40('ui_chara_' + fighter):x}\t{hash40('fighter_kind_' + fighter):x}\t{slot}\n"
         except (OSError, ValueError) as e:
@@ -273,6 +316,18 @@ def main(root, action, session, *args):
         raise ValueError("invalid incoming folder")
     if action == "catalog":
         (scratch / "catalog").write_text("".join(catalog(root)), encoding="utf-8")
+    elif action == "index":
+        # Private-room badges only. No file names or bytes leave this process.
+        with (scratch / "index").open("w", encoding="utf-8", newline="\n") as out:
+            for row in catalog(root):
+                if not row.startswith("M\t"):
+                    continue
+                name = row.split("\t")[1]
+                try:
+                    digest = hashlib.sha256(manifest(root / "mods" / name)).hexdigest()
+                    out.write(f"{digest}\t{name}\n")
+                except (OSError, ValueError) as e:
+                    print(f"[share] cannot compare {name}: {e}", file=sys.stderr)
     elif action == "pack":
         name, = args
         check_name(name)
