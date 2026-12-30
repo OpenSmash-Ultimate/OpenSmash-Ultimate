@@ -10,11 +10,11 @@
  *
  * ONE'S OWN PART (0.6.6). The number on the screen is never the whole way between the two players, only this player's own
  * part of it (net_ping_own): through the lobby's server, this game's ping to that server; straight, or in a private room, half
- * the round trip. The text alone: the colour and the bars still say how the whole way is, and the automatic delay is worked
- * out from the whole round trip, as before (hle_rb_net.c).
+ * the round trip. The colour and the bars go by that number, as in SSBU Arena; the automatic delay is worked out from the whole
+ * round trip, as before (hle_rb_net.c).
  *
  * WHAT IS DRAWN. Per player: a signal icon of four bars and the number, both in the colour of the quality (green up to
- * 60 ms, yellow up to 120, red above or nothing heard), bars lit 4 up to 40 ms, 3 up to 80, 2 up to 130, else 1; then the
+ * 30 ms, yellow up to 60, red above or nothing heard), bars lit 4 up to 20 ms, 3 up to 40, 2 up to 65, else 1; then the
  * input delay as "<n>f" and how it was chosen ("auto": from the round trip at the handshake; "fixed": set by hand), in
  * the light text. A 2-player fight: left of the other player's stock icons (SSBU Arena's place, measured on the game's
  * 2-player HUD at 1280x720: the HUD's 16:9 part, its right end at 24.3 % / 62.8 % of the width, its bottom at 97.8 % of
@@ -88,8 +88,8 @@ typedef struct NetPingView {
 } NetPingView;
 
 /* 0 green, 1 yellow, 2 red (also: nothing heard) */
-static inline int net_ping_level(int ms) { return ms < 0 ? 2 : ms <= 60 ? 0 : ms <= 120 ? 1 : 2; }
-static inline int net_ping_bars(int ms) { return ms < 0 ? 0 : ms <= 40 ? 4 : ms <= 80 ? 3 : ms <= 130 ? 2 : 1; }
+static inline int net_ping_level(int ms) { return ms < 0 ? 2 : ms <= 30 ? 0 : ms <= 60 ? 1 : 2; }
+static inline int net_ping_bars(int ms) { return ms < 0 ? 0 : ms <= 20 ? 4 : ms <= 40 ? 3 : ms <= 65 ? 2 : 1; }
 static inline void net_ping_text(char *out, size_t cap, int ms) {
     if (ms < 0) snprintf(out, cap, "--");
     else snprintf(out, cap, "%d", ms > 999 ? 999 : ms);

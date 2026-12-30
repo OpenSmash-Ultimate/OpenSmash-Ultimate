@@ -57,10 +57,10 @@ int main(void) {
     net_ping_sample(&h, 5, 0); net_ping_sample(&h, 5, -3); net_ping_sample(&h, 5, 6000);
     CHECK(h.n == 0 && net_ping_shown(&h, 5) == -1);
     /* SSBU Arena's colours and bars */
-    CHECK(net_ping_level(0) == 0 && net_ping_level(60) == 0 && net_ping_level(61) == 1 && net_ping_level(120) == 1);
-    CHECK(net_ping_level(121) == 2 && net_ping_level(-1) == 2);
-    CHECK(net_ping_bars(40) == 4 && net_ping_bars(41) == 3 && net_ping_bars(80) == 3 && net_ping_bars(130) == 2);
-    CHECK(net_ping_bars(131) == 1 && net_ping_bars(-1) == 0);
+    CHECK(net_ping_level(0) == 0 && net_ping_level(30) == 0 && net_ping_level(31) == 1 && net_ping_level(60) == 1);
+    CHECK(net_ping_level(61) == 2 && net_ping_level(-1) == 2);
+    CHECK(net_ping_bars(20) == 4 && net_ping_bars(21) == 3 && net_ping_bars(40) == 3 && net_ping_bars(65) == 2);
+    CHECK(net_ping_bars(66) == 1 && net_ping_bars(-1) == 0);
     net_ping_text(t, sizeof t, 48); CHECK(!strcmp(t, "48"));
     /* the number shown is one's own part: the server's ping through it, else half the way; nothing heard: not known */
     CHECK(net_ping_own(80, 30) == 30 && net_ping_own(80, 0) == 0 && net_ping_own(80, -1) == 40 && net_ping_own(81, -1) == 41);
@@ -149,10 +149,10 @@ class NetPingWiring(unittest.TestCase):
         self.assertIn('b[7] = (uint8_t)(h->delay_how == 1 || h->delay_how == 2 ? h->delay_how : 0);', net)
 
     def test_own_part_shown(self):
-        """The screen has this player's own part of the way; the delay, the colours and the log keep the whole round trip."""
+        """The screen has this player's own part of the way, and its colours go by it; the delay and the log keep the whole round trip."""
         ovl, core, relay = read('runtime/gpu_overlay.c'), read('runtime/hle_rb_core.c'), read('runtime/net_relay.c')
         self.assertIn('net_ping_text(fp.t[i], sizeof fp.t[i], v.own[i]);', ovl)
-        self.assertIn('fp.ms[i] = v.ms[i];', ovl)   # (level and bars)
+        self.assertIn('fp.ms[i] = v.own[i];', ovl)   # (level and bars)
         self.assertIn('int server = net_rb_straight_now() ? -1 : net_server_ping();', core)
         self.assertNotIn('own[', read('runtime/hle_rb_net.c'))
         self.assertIn('o->rtt_ms = direct ? net_ping_own((int)q->rtt, -1) : server;', relay)

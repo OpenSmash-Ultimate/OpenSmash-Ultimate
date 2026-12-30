@@ -417,7 +417,7 @@ static int fight_ping_wanted(void) {
         next = t + (ping_steady() && fp.n ? 1000 : 500);
         if (fp.n) {
             fp.local = v.local;
-            for (int i = 0; i < fp.n; i++) { fp.ms[i] = v.ms[i]; net_ping_text(fp.t[i], sizeof fp.t[i], v.own[i]); fp.tlen[i] = (int)strlen(fp.t[i]); }
+            for (int i = 0; i < fp.n; i++) { fp.ms[i] = v.own[i]; net_ping_text(fp.t[i], sizeof fp.t[i], v.own[i]); fp.tlen[i] = (int)strlen(fp.t[i]); }
             net_ping_delay_text(fp.delay, sizeof fp.delay, v.delay, v.delay_how);
             fp.dlen = (int)strlen(fp.delay);
             if (!was || strcmp(said, fp.delay)) {   /* (a line as the fight's overlay starts, and when the delay changes) */
