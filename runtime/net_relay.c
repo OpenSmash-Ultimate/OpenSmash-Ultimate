@@ -2636,6 +2636,23 @@ static void read_members(const u8 *p, int n) {
     ReleaseSRWLockExclusive(&members_lock);
     InterlockedExchange(&members, count);
 }
+int net_peer_name(char *out, size_t cap) {
+    if (!out || !cap) return 0;
+    out[0] = 0;
+    if (!joined) return 0;
+    u32 me = my_ip;
+    int found = 0;
+    AcquireSRWLockShared(&members_lock);
+    for (int i = 0; i < member_count; i++) {
+        if (member_ips[i] && member_ips[i] != me && member_names[i][0]) {
+            snprintf(out, cap, "%s", member_names[i]);
+            found = 1;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&members_lock);
+    return found;
+}
 
 /* ---- LAN discovery: a private room found on the local network --------------------------------
  * A game hosting a private room (SSBU_NET_HOST) says so every second to the multicast group
@@ -2932,10 +2949,14 @@ static SOCKET client_socket(void) {
 #else
     struct timeval timeout = {0, 100000};
 #endif
-    int big = 1 << 20;
+    int big = 4 << 20;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
     no_connreset(s);
-    setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big);
+    if (setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big)) {
+        big = 1 << 20;
+        setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big);
+    }
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char *)&big, sizeof big);
     big_sends(s);
     return s;
 }
@@ -3227,8 +3248,14 @@ static void relay_open(void) {
         snprintf(no_port, sizeof no_port, "cannot use port %u for the relay (in use?)", port);
         fprintf(stderr, "[net] %s\n", no_port);
     } else {
+        int big = 4 << 20;
         setsockopt(relay_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
         no_connreset(relay_sock);
+        if (setsockopt(relay_sock, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big)) {
+            big = 1 << 20;
+            setsockopt(relay_sock, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big);
+        }
+        setsockopt(relay_sock, SOL_SOCKET, SO_SNDBUF, (const char *)&big, sizeof big);
         big_sends(relay_sock);
         CloseHandle(CreateThread(NULL, 0, relay_thread, NULL, 0, NULL));
         fprintf(stderr, "[net] hosting the relay on UDP port %u, room %s\n", port, room);
