@@ -827,7 +827,7 @@ def aoc_cfg(root, keydir, out, app, merge=False):
             lines[index] = line
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     tmp = out + ".tmp"   # (written whole, then put in place: the game never reads half a list)
-    with open(tmp, "w", newline="\n") as f:
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(f"# add-on content of {app or 0:016X}: <index> <title id> <version> (tools/nca.py aoc-cfg)\n")
         f.writelines(line for _, line in sorted(lines.items()))
     os.replace(tmp, out)
@@ -954,7 +954,7 @@ def main():
         drop_replaced(a.out)
         if encrypted:   # (read in place, decrypted as it is read: romfs.crypt)
             add_crypt(a.out, a.nca, nca.base + sec.start, nca.base + sec.end, nca.base, nca.body_key, sec.ctr_hi)
-        with open(a.out, "w") as f:
+        with open(a.out, "w", encoding="utf-8") as f:   # (as it is read: without it Windows' own code page, and a name with "™" stopped the set-up)
             f.write(f"{os.path.abspath(a.nca)}\n{at}\n")
         print(f"wrote {a.out}: RomFS at byte {at:#x} of {a.nca}")
     elif a.cmd == "romfs-get":

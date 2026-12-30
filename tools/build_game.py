@@ -1376,7 +1376,7 @@ def write_romfs_cfg(game, keys, the_program):
             raise Failed(f"{romfs_bin} is not the game's data as a plain RomFS image (unencrypted, with the 13.0.5 "
                          "update applied). Remove it, and OpenSmash reads the data from the game's own files instead.")
         os.makedirs(MODULES, exist_ok=True)
-        with open(os.path.join(MODULES, "romfs.cfg"), "w", newline="\n") as f:
+        with open(os.path.join(MODULES, "romfs.cfg"), "w", encoding="utf-8", newline="\n") as f:
             f.write(f"{os.path.abspath(romfs_bin)}\n0\n")
         log(f"  {romfs_bin}: the game's data, read in place")
         return

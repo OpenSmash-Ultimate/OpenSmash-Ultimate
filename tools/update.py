@@ -1344,7 +1344,7 @@ def write_data(patch, base_path, layers, patch_end, dump, original):
         put_in_place(half, map_path)
     else:
         write_layers(map_path, patch.l6size, layers)
-    with open(cfg + ".partial", "w", newline="\n") as f:
+    with open(cfg + ".partial", "w", encoding="utf-8", newline="\n") as f:   # (names with letters of any language)
         f.write(f"layered\n{map_path}\n{base_path}\n{bin_path}\n")
         f.flush()
         os.fsync(f.fileno())

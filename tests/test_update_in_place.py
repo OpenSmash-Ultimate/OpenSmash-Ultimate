@@ -123,6 +123,23 @@ class InPlaceTests(unittest.TestCase):
                 self.assertTrue(os.path.exists(path))
                 os.remove(nca.crypt_file(cfg))
 
+    def test_names_in_any_language(self):
+        """(0.6.4: "Super Smash Bros.\u2122 Ultimate ....nsp" stopped the set-up on Windows, with every name that is not plain English letters)"""
+        for name in ('Bros.\u2122', 'Vid\u00e9o jeux', '\u672c\u4f53', '\u0418\u0433\u0440\u044b'):
+            with self.subTest(name=ascii(name)):
+                path, self.base = os.path.join(self.games, name, 'update.nsp'), os.path.join(self.games, name, 'base.bin')
+                patch, layers = self.patch(path), self.layers()
+                with open(self.base, 'wb') as f:
+                    f.write(self.r.randbytes(500_000))
+                read, paths = self.image(self.write(patch, layers))
+                self.assertEqual((paths, len(read)), ([self.base, path], 2_000_000))
+                out, self.sec = os.path.join(self.modules, 'romfs_base.cfg'), types.SimpleNamespace(enc_type=1, start=0x200, data_off=0x40)
+                with mock.patch.object(nca, 'Nca', lambda *_: types.SimpleNamespace(plaintext=True, section=lambda _: self.sec)), \
+                        mock.patch.object(sys, 'argv', ['nca.py', 'romfs-cfg', self.base, '--keys', self.games, '--out', out]), \
+                        mock.patch('builtins.print'):
+                    nca.main()
+                self.assertEqual(open_bytes(out).decode('utf-8').split(), [*f'{self.base} 576'.split()])
+
     @unittest.skipUnless(rom.CLANG, 'needs clang')
     def test_the_game_reads_it_and_refuses_another_file(self):
         for encrypted in (True, False):
