@@ -25,7 +25,7 @@ Play online from the launcher or the game's own menus. The **[website](https://d
 ## Install
 
 1. Download **[OpenSmash.exe](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest/download/OpenSmash.exe)** from the latest [release](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases) and run it. It does the rest.
-2. Choose where OpenSmash goes (about 8 GB free, or about 24 GB when your game is a compressed `.nsz`; not the Desktop or Documents) and click **Download**. It downloads the project from GitHub into that folder and opens the launcher there.
+2. Choose where OpenSmash goes (about 8 GB free, or about 24 GB when your game is a compressed `.nsz`, which also leaves the install at about 20 GB instead of 6; not the Desktop or Documents) and click **Download**. It downloads the project from GitHub into that folder and opens the launcher there.
 3. Check that it found your game files (game plus its 13.0.5 update), keys and optionally firmware, and choose any folder it did not find. Click **Build the game** and wait: 5 to 30 minutes on most PCs, longer on a slow one. It makes the **OpenSmash-Launcher** and **OpenSmash-Ultimate** shortcuts (desktop and Start menu).
 4. Press **Play** in the launcher, or use the **OpenSmash-Ultimate** shortcut (the game without the launcher).
 5. To update, open **Settings -> Manage Install -> Update** in the launcher. Mods are in the launcher's **Mods** view; online is in **Settings -> Online**.

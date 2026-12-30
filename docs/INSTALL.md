@@ -10,7 +10,7 @@ This is the short path from nothing to playing, on Windows 10 or 11. The game is
 ## What you need
 
 - 64-bit Windows 10 or 11. A processor with AVX2 is recommended; SSE4.2 works but is slower.
-- About 8 GB of free disk space for the install (about 24 GB when your game is a compressed `.nsz`; about 6 GB once it is done). The setup asks for 11 GB on a drive that is not NTFS, or when Smart App Control or an antivirus stops OpenSmash's own compiler, and for 18 GB when both are so.
+- About 8 GB of free disk space for the install; about 6 GB once it is done. **When your game is a compressed `.nsz`: about 24 GB free, and about 20 GB once it is done.** The game cannot read a compressed file directly, so an unpacked copy of about 14 GB stays in the `OpenSmash` folder. Use an `.xci` or `.nsp` of the game if you can: it is read where it is, with no copy. (An `.nsz` of the update or of DLC does not matter: its copy is removed.) The setup asks for 11 GB on a drive that is not NTFS, or when Smart App Control or an antivirus stops OpenSmash's own compiler, and for 18 GB when both are so.
 - 16 GB of RAM is comfortable.
 - An internet connection for the first install (Python, a compiler and SDL3 are fetched if you do not have them).
 
