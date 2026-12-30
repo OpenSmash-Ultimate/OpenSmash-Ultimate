@@ -34,8 +34,10 @@ public sealed partial class MainWindow
     static string Commit(string text)=>Regex.IsMatch(text,@"^[0-9a-fA-F]{40}$")?text:"";
     /// <summary>what the player reads of a step that stopped: the cause in plain words where it is known, else the step's last line that
     /// names an error. The rest of its output, a download's every percent and a program's trace, is in the log (and in the report)</summary>
-    internal static string StepSays(string message)
+    internal static string StepSays(string message,Exception? error=null)
     {
+        if(error is UpdateStepStopped{FromOutside:true} ended)return OpenSmash.Launcher.UiLocale.Text("Another program ended the build, perhaps an antivirus. Try again.")
+            +(ended.At.Length>0?"\n\n"+OpenSmash.Launcher.UiLocale.Format("It stopped here: {0}",ended.At.Length>160?ended.At[..160]:ended.At):"");
         string[] lines=message.Replace("\r","").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
         if(lines.Length>0&&lines[0].EndsWith("(exit -1).",StringComparison.Ordinal))return OpenSmash.Launcher.UiLocale.Text("Another program ended the build, perhaps an antivirus. Try again.");
         if(lines.Length<3)return message;
@@ -308,7 +310,7 @@ public sealed partial class MainWindow
         if(failure.Length>0)
         {
             string line=failureError!=null&&failureError is not OperationCanceledException?ReportUpdateStop(p,failureError,stage):"";   // (v0.5.5: MainWindow.SetupReports.cs)
-            failure=StepSays(failure);
+            failure=StepSays(failure,failureError);
             Surface.SetUpdateResult("error","Update did not finish: "+failure);
             Surface.Alert("Update did not finish",failure+"\n\n"+OpenSmash.Launcher.UiLocale.Text("Nothing that finished is lost. Update again to go on. Until then this version may be too old to play online.")+(line.Length>0?"\n\n"+line:""));
             return;

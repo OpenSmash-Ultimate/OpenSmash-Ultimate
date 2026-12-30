@@ -5,12 +5,17 @@ namespace OpenSmash;
 sealed class UpdateStepStopped(int exit,string lastStep,IReadOnlyList<string> lines):InvalidOperationException("Update step stopped (exit "+exit+").\n"+string.Join("\n",lines))
 {
     /// <summary>what a program gives that ends another one, as an antivirus does: the setup's own script says "ERROR: ..." and ends with 1</summary>
-    public bool FromOutside=>exit==-1;
+    public bool FromOutside=>exit==-1||OperatingSystem.IsWindows()&&(exit==Session||exit==1&&MainWindow.LastError(Message.Split('\n')).Length==0);
+    /// <summary>(0.6.4: 26 % of a rebuild, exit 1 and not a word) the setup's script never ends with 1 in silence: Task Manager and taskkill
+    /// give a program 1, and Windows this one as the player signs out or shuts down</summary>
+    const int Session=0x40010004;
     /// <summary>true when Why is made here, as the output names no error</summary>
     public bool Silent=>FromOutside||MainWindow.LastError(Message.Split('\n')).Length==0;
     /// <summary>one line for the reports, whose code is made of the first line: the error, else the exit code and the step it was in
     /// (0.6.4-rc.5: two rebuilds ended with -1, and an old line of the output stood there as the error)</summary>
-    public string Why=>!Silent?MainWindow.LastError(Message.Split('\n')):(FromOutside?"ended from outside (exit -1)":"exit "+exit)+", no error text; last step: "+(lastStep.Length>0?lastStep:"none");
+    public string Why=>!Silent?MainWindow.LastError(Message.Split('\n')):(FromOutside?"ended from outside (exit "+exit+")":"exit "+exit)+", no error text; last step: "+(lastStep.Length>0?lastStep:"none");
+    /// <summary>the last line it wrote: where in that step it was</summary>
+    public string At=>(lines.LastOrDefault(l=>l.Trim().Length>0)??"").Trim();
 }
 public sealed partial class MainWindow
 {
@@ -45,7 +50,7 @@ public sealed partial class MainWindow
     /// <summary>an update's error as the test data takes it: "stopped" by the player (a TaskCanceledException is a download that took too long)</summary>
     internal static string UpdateWrong(Exception? error)=>error switch
     {
-        null=>"",OperationCanceledException and not TaskCanceledException=>"stopped",UpdateStepStopped step=>step.Why+"\n"+step.Message,_=>error.Message
+        null=>"",OperationCanceledException and not TaskCanceledException=>"stopped",UpdateStepStopped step=>step.Why+"\nstopped at: "+step.At+"\n"+step.Message,_=>error.Message
     };
     /// <summary>(Windows) with the release's tag when p's sources are a release's (Updater.ForInstallerAsync):
     /// tools/install_opensmash.ps1 then builds the game as a library of its own and takes the release's prebuilt runtime. Without
@@ -99,7 +104,7 @@ public sealed partial class MainWindow
         {
             using(WorksAlone())
             try{await FinishPendingGameUpdate();}
-            catch(Exception error){if(!_closed)Surface.Alert("Update did not finish",StepSays(error.Message));return;}
+            catch(Exception error){if(!_closed)Surface.Alert("Update did not finish",StepSays(error.Message,error));return;}
             if(_closed)return;
             await RefreshMods();
             if(_closed||Surface.PluginBuildReason.Length==0&&Surface.WaitingPlugins.Length==0)return;

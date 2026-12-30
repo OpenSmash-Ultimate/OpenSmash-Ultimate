@@ -2802,6 +2802,7 @@
     "Your keys": "你的密钥",
     "The Vulkan part is missing": "缺少 Vulkan 组件",
     "OpenSmash's Vulkan part could not be downloaded or built. The game works without it, but slower, and online play may suffer. Its shaders take longer to prepare too.\n\nCheck your internet connection, then press Rebuild OpenSmash in Settings, under Update.": "OpenSmash 的 Vulkan 组件无法下载，也无法构建。没有它游戏仍可运行，但会更慢，联机也可能受影响。准备着色器也需要更长时间。\n\n请检查网络连接，然后在“设置”的“更新”中点击“重新构建 OpenSmash”。",
+    "It stopped here: {0}": "停止位置：{0}",
     "Another program ended the build, perhaps an antivirus. Try again.": "另一个程序结束了构建，可能是杀毒软件。请重试。",
     "This is a test version. To help fix problems, it sends data to the developers by itself: how long installs take, how fast each session and fight ran, and the game's and the installer's logs.": "这是测试版本。为帮助修复问题，它会自动向开发者发送数据：安装所用时间、每次会话和每场对战的运行速度，以及游戏和安装程序的日志。",
     "If the game crashed, also the place in the program that Windows noted in its event log, for crashes of the last 7 days too; if the graphics card stopped, whether and when Windows noted there that its driver had stopped responding. If the graphics card is lost during the game, also whether Smooth Motion, the Steam overlay, RivaTuner, OBS or the Discord overlay was running in the game: yes or no for each.": "如果游戏崩溃，还会发送 Windows 在事件日志中记录的程序位置，包括最近 7 天内的崩溃；如果显卡停止工作，还会发送 Windows 是否以及何时记录了其驱动程序停止响应。如果游戏过程中显卡丢失，还会发送 Smooth Motion、Steam 覆盖、RivaTuner、OBS 或 Discord 覆盖是否在游戏中运行：每项只有是或否。",

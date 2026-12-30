@@ -75,12 +75,19 @@ static class SetupReportChecks
             var own=typeof(MainWindow).Assembly;var kind=own.GetType("OpenSmash.UpdateStepStopped")!;
             Exception Ended(int exit,string at,params string[] lines)=>(Exception)Activator.CreateInstance(kind,flags|BindingFlags.Public,null,[exit,at,lines],null)!;
             string Told(Exception? e)=>SetupReport.FirstLine((string)typeof(MainWindow).GetMethod("UpdateWrong",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[e])!);
-            string Says(Exception e)=>(string)typeof(MainWindow).GetMethod("StepSays",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[e.Message])!;
+            string Says(Exception e)=>(string)typeof(MainWindow).GetMethod("StepSays",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[e.Message,null])!;
             var outside=Ended(-1,"Build the game","[9/9] Build the game","mod cache has none of it: could not be read","a line");var silent=Ended(3,"","one","two");var named=Ended(1,"Build the game","one","ERROR: The build stopped","two");
             Check(Told(outside)=="ended from outside (exit -1), no error text; last step: Build the game","update stop: ended from outside: "+Told(outside));
             Check(Told(silent)=="exit 3, no error text; last step: none"&&Told(named)=="ERROR: The build stopped","update stop: another exit code: "+Told(silent)+" | "+Told(named));
             Check(Told(new OperationCanceledException("The operation was canceled."))=="stopped"&&Told(new TaskCanceledException("too long"))=="too long"&&Told(null)=="","update stop: only the player's own stop is \"stopped\"");
             Check(Says(outside)=="Another program ended the build, perhaps an antivirus. Try again."&&Says(named).Contains("The build stopped")&&!Says(silent).Contains("antivirus"),"update stop: what the player reads: "+Says(outside));
+            // (0.6.4) ended with 1 as Task Manager does, or as Windows shuts down: said the same, with the place it had got to
+            string Full(Exception e)=>(string)typeof(MainWindow).GetMethod("StepSays",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[e.Message,e])!;
+            bool Outside(Exception e)=>(bool)kind.GetProperty("FromOutside")!.GetValue(e)!;
+            var tasks=Ended(1,"Build the game","[9/9] Build the game"," 26%  (writing the C code: a_mod)");var signedOut=Ended(0x40010004,"Build the game","[9/9] Build the game");bool here=OperatingSystem.IsWindows();
+            Check(Outside(tasks)==here&&Outside(signedOut)==here&&!Outside(named)&&!Outside(silent)&&Outside(outside),"update stop: ended by Task Manager or a shutdown is from outside, an error of its own is not");
+            Check(Full(outside).EndsWith("It stopped here: a line")&&(!here||Full(tasks).EndsWith("(writing the C code: a_mod)"))&&!Full(named).Contains("stopped here"),"update stop: where it stopped: "+Full(tasks));
+            Check(!here||Told(tasks)=="ended from outside (exit 1), no error text; last step: Build the game","update stop: ended with 1: "+Told(tasks));
             typeof(MainWindow).GetMethod("ReportUpdateStop",flags)!.Invoke(window,[project,outside,"rebuild"]);
             Until(()=>File.Exists(request),"setup report: the report of a build ended from outside written");
             Check(Request(request).GetProperty("exception").GetString()!.Contains("ended from outside (exit -1)"),"setup report: ended from outside");
