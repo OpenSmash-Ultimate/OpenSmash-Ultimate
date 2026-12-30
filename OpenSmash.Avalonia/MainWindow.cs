@@ -324,6 +324,7 @@ public sealed partial class MainWindow : Window
         using var alone=OneSetup.Begin(p);
         if(alone==null){Surface.Alert("OpenSmash is being built already","Another launcher is building it in this folder. Go on there, or close it first.");return;}
         ChosenFolders.Keep(p,options.Game,options.Keys,options.Firmware,options.Name);
+        FirstVolume.Write(p);   // (before anything of the setup starts the game, which writes its own 100)
         BetaStart(p,"install");   // (a pre-release's own data: MainWindow.BetaData.cs)
         Surface.BeginInstall();_installerCancel=new CancellationTokenSource();int exit=1;var awake=new KeepAwake();
         try

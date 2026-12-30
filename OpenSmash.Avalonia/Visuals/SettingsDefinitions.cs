@@ -341,7 +341,9 @@ void InitializeSettings() {
                 if (Array.IndexOf(SettingDefaults.Choices[key], _iniValues[key] = _iniValues[key].ToLowerInvariant()) < 0) _iniValues[key] = SettingDefaults.Of(key);
             foreach (var (key, least) in new[] { ("width", 320), ("height", 180) })
                 _iniValues[key] = Math.Max(least, int.TryParse(_iniValues[key], out int n) ? n : 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            _volumeSet = OpenSmash.Core.IniFile.Value(display, null, "volume") is { Length: > 0 };   // (MenuSounds.cs)
+            string volume = OpenSmash.Core.IniFile.Value(display, null, "volume") ?? "";
+            if (volume == "" && OpenSmash.Core.FirstVolume.Starts(Project)) _iniValues["volume"] = OpenSmash.Core.FirstVolume.Percent;   // (as Install will write it)
+            _volumeUnset = volume == "" || _iniValues["volume"] == "100" && IniValue(Project.ConfigFile("launcher.ini"), "opensmash", "volume_set") != "1";   // (MenuSounds.cs)
             _iniValues["window_size"] = _iniValues["width"] + "x" + _iniValues["height"];
             _iniValues["renderer"] = SettingDefaults.RendererShown(D("renderer"), OpenSmash.Core.IniFile.Value(display, null, "renderer_menu", last: true));   // (#429)
             if (RowsOf == DesktopPlatform.MacOS && _iniValues["renderer"] == "direct3d11") _iniValues["renderer"] = "auto";   // (the same there)
@@ -434,7 +436,7 @@ void InitializeSettings() {
             foreach (string key in new[] { "window", "width", "height", "pacing", "render_scale", "gpu", "renderer", "hide_cursor", "overlay", "net_ping", "volume", "language", "aspect" })
                 if (_changedSettings.Contains(key)) SetIni(display, null, key, _iniValues.GetValueOrDefault(key, SettingDefaults.Of(key)));
             // (as the in-game menu writes it, so an older launcher's "renderer = d3d11" later still means this choice: runtime/gpu_display.c, #429)
-            if (_changedSettings.Contains("volume")) _volumeSet = true;
+            if (_changedSettings.Contains("volume")) { SetIni(Project.ConfigFile("launcher.ini"), "opensmash", "volume_set", "1"); _volumeUnset = false; }   // (MenuSounds.cs)
             if (_changedSettings.Contains("renderer")) SetIni(display, null, "renderer_menu", _iniValues.GetValueOrDefault("renderer", SettingDefaults.Of("renderer")));
             if (_changedSettings.Contains("online_delay")) SetFirstLine(Project.ConfigFile("online_delay.txt"), _iniValues.GetValueOrDefault("online_delay", SettingDefaults.OfFile("online_delay.txt")));
             if (_changedSettings.Contains("keyboard_player")) SetIni(pads, "general", "keyboard_player", _iniValues.GetValueOrDefault("keyboard_player", SettingDefaults.Of("keyboard_player")));

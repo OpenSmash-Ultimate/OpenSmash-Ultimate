@@ -186,11 +186,10 @@ public sealed partial class ClassicSurface
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // (not remembered)
         }
     }
-    /// <summary>as loud as the game is set, and quiet beside it (SoundLevel.cs). A quarter until the player has set Volume once: the game
-    /// itself starts at 100, which is loud for a menu</summary>
-    const double UnsetVolume = .25;
-    bool _volumeSet;   // (display.ini has a volume)
-    double SoundVolume => !_volumeSet && !_changedSettings.Contains("volume") ? UnsetVolume : int.TryParse(GetSetting("volume"), out int v) ? Math.Clamp(v, 0, 100) / 100.0 : 1;
+    /// <summary>as loud as the game's Volume, and quiet beside it (SoundLevel.cs). A new install starts at 25 (Core/FirstVolume.cs). One made
+    /// before that has the 100 the game wrote itself, loud for a menu: a quarter there, until the player has set Volume here once</summary>
+    double SoundVolume => _volumeUnset && !_changedSettings.Contains("volume") ? .25 : int.TryParse(GetSetting("volume"), out int v) ? Math.Clamp(v, 0, 100) / 100.0 : 1;
+    bool _volumeUnset = true;   // (no volume in display.ini, or 100 and never set here: launcher.ini's volume_set)
     internal void Sound(MenuSound sound)
     {
         _sounded = true; if (sound != MenuSound.Edge) _edge = "";
