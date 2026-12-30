@@ -2159,6 +2159,8 @@
     "Not now": "Ahora no",
     "You are signed in as {0}.": "Has iniciado sesión como {0}.",
     "Your account's name is used while you are signed in.": "Mientras tengas la sesión iniciada se usa el nombre de tu cuenta.",
-    "Making your save file": "Creando tu partida guardada"
+    "Making your save file": "Creando tu partida guardada",
+    "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "No se puede jugar este combate: tus mods y los del otro jugador cambian el juego de forma distinta. Las skins pueden ser diferentes.",
+    "Your mods and the other player's are different: the match may go out of sync.": "Tus mods y los del otro jugador son diferentes: el combate puede desincronizarse."
   }
 }

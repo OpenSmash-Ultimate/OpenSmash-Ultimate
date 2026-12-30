@@ -55,5 +55,13 @@ enum { RBL_MATCH_WAITS, RBL_MATCH_LEFT };
 typedef struct RblMatch { int state, reason, players, slot; unsigned key; } RblMatch;   /* (slot: the sender's, 0 player 1; key: rbm_key, 0 not known) */
 void rbl_relay_match(unsigned ip, int version, const RblMatch *m);
 double rbl_relay_match_said(unsigned ip, RblMatch *m);
+/* (RBL_ONLINE, 0.6.6) This game's mods that change the game (mod_play.h), said with each HERE and as a match is set up. Not queued
+ * by the receiver, and older builds drop it as an unknown message. rbl_relay_mods_said: 1 and what that address said in the
+ * last RBL_MODS_MS, 0 when it did not (an older OpenSmash, or its mods are not read yet). */
+#define RBL_MODS_MSG 12
+#define RBL_MODS_MS 30000.0
+struct ModPlay;
+void rbl_relay_mods(unsigned ip, const struct ModPlay *m);
+int rbl_relay_mods_said(unsigned ip, struct ModPlay *m);
 
 #endif

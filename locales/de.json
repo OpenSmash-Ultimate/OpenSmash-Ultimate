@@ -2159,6 +2159,8 @@
     "Not now": "Nicht jetzt",
     "You are signed in as {0}.": "Du bist als {0} angemeldet.",
     "Your account's name is used while you are signed in.": "Solange du angemeldet bist, wird der Name deines Kontos verwendet.",
-    "Making your save file": "Dein Spielstand wird angelegt"
+    "Making your save file": "Dein Spielstand wird angelegt",
+    "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "Dieses Match kann nicht gespielt werden: Deine Mods und die des anderen Spielers ändern das Spiel auf unterschiedliche Weise. Skins dürfen verschieden sein.",
+    "Your mods and the other player's are different: the match may go out of sync.": "Deine Mods und die des anderen Spielers sind verschieden: Das Match kann asynchron werden."
   }
 }

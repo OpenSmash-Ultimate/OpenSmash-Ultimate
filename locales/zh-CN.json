@@ -2825,6 +2825,8 @@
     "Not now": "以后再说",
     "You are signed in as {0}.": "你已以 {0} 的身份登录。",
     "Your account's name is used while you are signed in.": "登录期间使用你的账号名称。",
-    "Making your save file": "正在创建存档"
+    "Making your save file": "正在创建存档",
+    "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "无法进行这场比赛：你和对方的模组以不同方式改变了游戏内容。皮肤可以不同。",
+    "Your mods and the other player's are different: the match may go out of sync.": "你和对方的模组不同：比赛可能会不同步。"
   }
 }

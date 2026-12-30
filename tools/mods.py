@@ -2797,6 +2797,11 @@ def sync_plugins(tree, log):
         skyline.cache_mod_plugins(tree.root, skyline.build_jobs(), log, quiet=True)
     except (Exception, SystemExit) as e:   # (the mods' files are applied either way)
         log(f"Skyline plugins: not updated: {e}")
+    try:   # (online: which of the mods' files are just the game's own, tools/play_files.py)
+        import play_files
+        play_files.write(tree, log)
+    except (Exception, SystemExit) as e:
+        log(f"mods compared online: not looked at: {e}")
 
 
 def _apply(tree, image, lines, state, on, log):

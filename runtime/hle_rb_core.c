@@ -173,6 +173,7 @@ static double now_ms(void) {
 
 static void frame_end_before(Cpu *c, const u64 args[8], void *ctx);
 static void frame_end_after(Cpu *c, const u64 args[8], void *ctx);
+static void mods_error_tick(Cpu *c);   /* (a match stopped for its mods: online_mods_differ) */
 static void quit_held_tick(Cpu *c);   /* (the opponent-quit notice's held error: SSBU_QUIT_NOERR) */
 static void record_before(Cpu *c, const u64 args[8], void *ctx);
 static void record_after(Cpu *c, const u64 args[8], void *ctx);
@@ -1561,6 +1562,7 @@ static double net_w_ms[3], net_w_max[3]; static long long net_w_n[3];
 static void net_work(int k, double t0) { double ms = now_ms() - t0; net_w_ms[k] += ms; if (ms > net_w_max[k]) net_w_max[k] = ms; net_w_n[k]++; }
 int rbl_open(int local, int my_port, const char *host, int peer_port);
 #include "hle_rb_link.h"   /* (R7: the link through the netplay relay, SSBU_RB_NET=relay) */
+#include "hle_mod_play.h"   /* (the two games' mods compared: online_mods_differ) */
 #include "hle_rb_match.h"   /* (an Online match's players and the other one's address: online_setup_try) */
 /* (R7) SSBU_RB_NET=relay,auto: this game's number comes from the room's order (rbl_relay_number), once every player is
  * in it; until then net_local is -1 and the handshake waits (net_hello) */
@@ -5767,6 +5769,7 @@ static void frame_end_after(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)ctx;
     u64 p1 = args[0], p3 = args[2];   /* (as the game called it) */
     seg_fe_out = now_ms();
+    mods_error_tick(c);   /* (a match stopped for its mods, below) */
     quit_held_tick(c);   /* (SSBU_QUIT_NOERR: an error held for the opponent-quit notice, below) */
     /* (net mode: outside fights too: the entrance and the countdown before "GO" run on logic frames as well,
      * and a slower PC caught up there with extra ones: two PCs began the fight a frame apart, animations and
@@ -6625,6 +6628,7 @@ static int quit_notice_qp_end(int h, double now, double end, double held_at, int
 }
 /* QUIT_NOTICE_063 end */
 void menu_toast_for(const char *text, unsigned ms);   /* (gpu_menu.c) */
+const char *menu_text(const char *source);
 double net_heard_ago(u32 ip);   /* (hle_net.c, net.h) */
 double net_link_heard_ms(void);   /* (net_relay.c, net.h) */
 static double quit_env(const char *name, double otherwise) { const char *e = getenv(name); return e && *e ? atof(e) : otherwise; }
@@ -6683,6 +6687,7 @@ static DWORD WINAPI quit_self(LPVOID arg) {   /* (TEST: SSBU_TEST_QUIT_AT_END) *
  * main+0x16cfc0c / +0x16cfc44; 13.0.4 0x71016cfdac / 0x71016cfde4: -0x3dd; Arena run dc3, the other game closed 0.4 s after the
  * fight's end) and main+0x16cbc9c (13.0.4 0x71016cbe3c: -0x3dd). Found by comparing the two builds' instructions. */
 #define QUIT_ERRQ 0x710167ebf0ull
+#define ONLINE_OBJ 0x71052c4c58ull   /* (the game's online object: +8, +0x78 is that queue, as its fight netcode reads it before its calls) */
 #define QUIT_FIGHT_END_LO 0x71016cced0ull
 #define QUIT_FIGHT_END_HI 0x71016cd5d4ull
 #define QUIT_STATION_GONE_1 0x71016cfc0cull
@@ -6873,7 +6878,7 @@ static void online_here(void) {
     for (int i = 0; i < n; i++) {
         int left = 0;
         for (int j = 0; j < k; j++) left |= online_left.ip[j] == ips[i];
-        if (!left) rbl_relay_here(ips[i], RBN_VERSION);
+        if (!left) { rbl_relay_here(ips[i], RBN_VERSION); rbl_relay_mods(ips[i], mod_play_own()); }
     }
 }
 /* (each safe point) its fight has begun: the other game waits for nothing any more. The flag must have been clear since the match was
@@ -6945,6 +6950,42 @@ static int online_take(int own, u32 ip) {
     online_peer_ip = ip;   /* (the opponent-quit notice: quit_watch) */
     if (own == 0) rbl_players(net_n);
     return 1;
+}
+/* (0.6.6) Mods that change the game and are not the same on the two games (mod_play.h): the match is not played. Both games hear each
+ * other's mods from the moment they meet, so both stop here, while the match is set up; both players are told, and the game gets the
+ * network error its own fight netcode queues when the other game is gone (QUIT_ERRQ, code -0x3dd): it ends the match and goes back
+ * to the menu by its own way. In a Battle Arena, and for mods that only may change the game: a warning, and the match is played. */
+static volatile LONG mods_error_due;   /* (queued by the game's own thread: mods_error_tick) */
+static int online_mods_differ(u32 ip, int arena) {
+    ModPlay theirs;
+    const ModPlay *mine = mod_play_own();
+    int v = mine && rbl_relay_mods_said(ip, &theirs) ? mod_play_verdict(mine, &theirs) : MOD_PLAY_GO;
+    if (v == MOD_PLAY_GO) return 0;
+    fprintf(stderr, "[mods] online: the other game's mods are not this one's: %u files that change the game here, %u there (%s); %u that may here, %u there (%s): %s\n",
+            mine->ngame, theirs.ngame, mine->game == theirs.game ? "the same" : "DIFFERENT", mine->nmaybe, theirs.nmaybe, mine->maybe == theirs.maybe ? "the same" : "different",
+            v == MOD_PLAY_STOP && !arena ? "the match is stopped before its start" : "a warning, the match is played");
+    if (v == MOD_PLAY_STOP && !arena) {
+        menu_toast_for(menu_text(MOD_PLAY_STOP_TEXT), 20000);
+        for (int k = 0; k < 5; k++) { rbl_relay_mods(ip, mine); Sleep(20); }   /* (so that the other game knows why, too) */
+        InterlockedExchange(&mods_error_due, 1);
+        return 1;
+    }
+    menu_toast_for(menu_text(MOD_PLAY_WARN_TEXT), 10000);
+    return 0;
+}
+static void mods_error_tick(Cpu *c) {   /* (the game's thread, each frame end) */
+    if (!mods_error_due) return;
+    mods_error_due = 0;
+    u64 o = readable(ONLINE_OBJ, 8) ? ld64(ONLINE_OBJ) : 0;
+    o = o && readable(o + 8, 8) ? ld64(o + 8) : 0;
+    o = o && readable(o + 0x78, 8) ? ld64(o + 0x78) : 0;
+    GuestFn *f = quit_errq_orig ? quit_errq_orig : rt_lookup(QUIT_ERRQ);
+    if (!o || !f) { fprintf(stderr, "[mods] online: the game's network error queue was not found: the match goes on with the game's own netcode\n"); return; }
+    Cpu t = *c;   /* (a copy, as quit_held_tick) */
+    t.x[0] = o; t.x[1] = (u64)(u32)-0x3dd; t.x[2] = 2; t.x[3] = 0;
+    t.sp = (c->sp - 0x4000) & ~15ull; t.x[30] = 0;
+    f(&t);
+    fprintf(stderr, "[mods] online: the game's network error queued: it ends this match\n");
 }
 static int online_setup_try(u64 st) {
     online_forget("a new match set-up");
@@ -7026,6 +7067,7 @@ static int online_setup_try(u64 st) {
             }
         }
     }
+    rbl_relay_mods(seen[at], mod_play_own());
     rbl_relay_here(seen[at], RBN_VERSION);   /* (also sets the version the peer's HEREs are checked against) */
     double t0 = now_ms(), extended = 0, said_at = 0;
     for (;;) {
@@ -7034,6 +7076,7 @@ static int online_setup_try(u64 st) {
         if (online_count_on() && now_ms() - said_at >= 100) {
             said_at = now_ms();
             online_say(RBL_MATCH_WAITS); online_listen();
+            rbl_relay_mods(seen[at], mod_play_own());
             if ((online_up.why = rbm_refused(online_up.p, peers, own, key)) != 0) break;
             int now_sure = 0, k = rbm_pick(online_up.p, peers, own, key, &now_sure);
             if (!sure && (now_sure || (held && said_at - t0 >= RBM_HOLD_MS))) {
@@ -7068,6 +7111,11 @@ static int online_setup_try(u64 st) {
         Sleep(16);
     }
     net_wait_say(NULL);
+    if (online_mods_differ(seen[at], mode == ARENA_MELEE)) {
+        online_forget("the two games' mods differ");
+        online_up.why = 0;   /* (not left to the game's own netcode: stopped) */
+        return 0;
+    }
     if (!hs_agreed && online_up.why) {
         fprintf(stderr, "[rb] online: the other player's game leaves this match to the game's own netcode (%s), said after %.1f s: so does this one\n",
                 rbm_word(online_up.why), (now_ms() - t0) / 1000);

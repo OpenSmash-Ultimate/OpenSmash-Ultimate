@@ -2158,6 +2158,8 @@
     "Not now": "あとで",
     "You are signed in as {0}.": "{0}としてログインしました。",
     "Your account's name is used while you are signed in.": "ログイン中はアカウントの名前が使われます。",
-    "Making your save file": "セーブデータを作成しています"
+    "Making your save file": "セーブデータを作成しています",
+    "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "この試合はプレイできません。あなたと相手のMODは、ゲームの内容をそれぞれ違う形で変えています。スキンは違っていてもかまいません。",
+    "Your mods and the other player's are different: the match may go out of sync.": "あなたと相手のMODが違います。試合の同期がずれることがあります。"
   }
 }
