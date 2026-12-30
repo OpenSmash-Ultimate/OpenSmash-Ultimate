@@ -3243,9 +3243,6 @@ static void start(void) {
 #ifdef _WIN32
         WSADATA wsa;
         WSAStartup(MAKEWORD(2, 2), &wsa);
-        DWORD timeout = 100;
-#else
-        struct timeval timeout = {0, 100000};
 #endif
         unsigned int r1, r2;
         rand_s(&r1); rand_s(&r2);
