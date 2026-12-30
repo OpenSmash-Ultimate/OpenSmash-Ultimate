@@ -48,7 +48,7 @@ static class RoomsChecks
             Check(window.Surface.GetSetting("lobby")=="auto"&&!window.Surface.RoomMode,"off Windows: a launcher.ini that says Yuzu room shows the game's own Online mode");
             window.Close();return;
         }
-        Check(OnlineRows(s).SequenceEqual(new[]{"lobby"}.Concat(new[]{"region","rooms_relay"}).Concat(new[]{"name","net_ping","online_delay"})),"official servers: no room rows ("+string.Join(", ",OnlineRows(s))+")");
+        Check(OnlineRows(s).SequenceEqual(new[]{"lobby"}.Concat(new[]{"region","rooms_relay"}).Concat(new[]{"name","net_ping","max_ping","online_delay"})),"official servers: no room rows ("+string.Join(", ",OnlineRows(s))+")");
         string serverBefore=File.ReadAllText(serverFile),directBefore=File.ReadAllText(directFile);
         s.ChangeSetting("lobby","yuzu");
         Check(s.CurrentView=="settings"&&s.GetSetting("lobby")=="yuzu"&&s.RoomMode,"Yuzu room picked: it stays chosen, on the Settings page");

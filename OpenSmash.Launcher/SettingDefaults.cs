@@ -44,6 +44,7 @@ namespace OpenSmash.Launcher
             ("display.ini", "", "show_advanced", "0"),   // (gpu_menu.c R_ADVANCED: the Display page's switch, shared with the launchers)
             ("display.ini", "", "language", "auto"),     // (hle_env.c: the game's language; auto is the system's)
             ("online_rooms_relay.txt", "", "", "on"),    // (gpu_menu.c R_NET_ROOMS_RELAY: rooms and arenas through the official servers only, until the player says otherwise)
+            ("online_max_ping.txt", "", "", "off"),      // (gpu_menu.c R_NET_MAX_PING, net_maxping.h: the ping accepted in the Quickplay search)
             ("online_delay.txt", "", "", "auto"),        // (hle_online_delay.c: the game's own netcode's input delay, auto or 0-25)
         };
 
@@ -63,11 +64,28 @@ namespace OpenSmash.Launcher
             // (runtime/language.h LANGUAGE_CODES, after "auto")
             ["language"] = new[] { "auto", "ja", "en-US", "en-GB", "fr", "fr-CA", "de", "it", "es", "es-419", "zh-Hans", "zh-Hant", "ko", "nl", "ru" },
             ["online_delay"] = new[] { "auto" }.Concat(Enumerable.Range(0, OnlineDelayMax + 1).Select(d => d.ToString())).ToArray(),
+            ["max_ping"] = new[] { "off" }.Concat(Enumerable.Range(1, MaxPingTop / MaxPingStep).Select(k => (k * MaxPingStep).ToString())).ToArray(),
             ["show_advanced"] = new[] { "0", "1" },
         };
 
         // The most frames the in-game menu offers for the online input delay (gpu_menu.c R_NET_DELAY, hle_online_delay.c DELAY_MAX).
         public const int OnlineDelayMax = 25;
+
+        // The in-game menu's "Max ping" (runtime/net_maxping.h MAX_PING_STEP, MAX_PING_TOP): off, or a multiple of 25 up to 200.
+        public const int MaxPingStep = 25, MaxPingTop = 200;
+
+        public static readonly string[] MaxPingLabels =
+            new[] { "Off" }.Concat(Enumerable.Range(1, MaxPingTop / MaxPingStep).Select(k => k * MaxPingStep + " ms")).ToArray();
+
+        // online_max_ping.txt's first line as net_maxping.h's max_ping_parse reads it: the nearest multiple of 25, 200 at most; no number is off.
+        public static string MaxPing(string? line)
+        {
+            line = (line ?? "").Trim();
+            int n = 0, i = 0;
+            while (i < line.Length && char.IsAsciiDigit(line[i]) && n < 100000) n = n * 10 + (line[i++] - '0');
+            n = Math.Min((n + MaxPingStep / 2) / MaxPingStep * MaxPingStep, MaxPingTop);
+            return n == 0 ? "off" : n.ToString();
+        }
 
         public static readonly string[] LanguageLabels =
         {

@@ -38,6 +38,7 @@
 #include "ui_utf8.h"
 #include "mod_switch.h"
 #include "net.h"
+#include "net_maxping.h"
 #include "pad.h"
 #include "padusb.h"
 #include "settings.h"
@@ -77,6 +78,11 @@ static void toast_for(const char *text, unsigned ms)
 }
 
 void menu_toast(const char *text) { toast_for(text, 4000); }
+const char *menu_text(const char *source)
+{
+    if (!ui_locale_initialized) ui_locale_load(display_ini_path());
+    return ui_text(source);
+}
 
 static char corner[240]; /* (menu_corner; toast_lock) */
 static volatile LONG corner_on, corner_lit, corner_w; /* (corner_w: its width as drawn last, in 1080p pixels) */
@@ -299,7 +305,7 @@ enum {
     R_NET_STATUS, R_NET_COPY_CODE, R_NET_MODE, R_NET_CODE, R_NET_SERVER, R_NET_NAME, R_NET_DIRECT, R_NET_ROOMS_RELAY, R_NET_PROTOCOL,
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
     R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
-    R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
+    R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION, R_NET_MAX_PING,
     R_FRAMERATE, R_MOTION, R_KB_MOVE,
     R_PADSEL_FIRST = 300, /* + the controller's place (PAD_SLOTS at most): opens its settings */
     R_REMAP_FIRST = 100,  /* + console button */
@@ -1681,6 +1687,14 @@ static void build(void)
                     "On: everything goes through our servers and nobody sees it. Quickplay and Ranked always use our servers.");
             snprintf(r->value, sizeof r->value, "%s", on_off(net.rooms_relay));
         }
+        if (net.mode == NET_PUBLIC || net.mode == NET_PRIVATE)
+        {   /* (net_maxping.h, config/online_max_ping.txt: the launchers' too) */
+            int most = net_max_ping_setting();
+            r = add(R_NET_MAX_PING, K_CHOICE, W_NOW, "Max ping in Quickplay",
+                    "Quickplay skips players above this ping. After 5 minutes, it takes everyone.");
+            if (most) snprintf(r->value, sizeof r->value, "%d ms", most);
+            else snprintf(r->value, sizeof r->value, "%s", ui_text("Off"));
+        }
         r = add(R_NET_DELAY, K_CHOICE, W_NOW, "Input delay",
                 "Only for matches without rollback: with rollback on, the delay is always automatic. The frames the game's own netcode waits before your inputs count (Auto: its own choice). Fewer answer sooner but can stutter. Counts from the next match.");
         {
@@ -2306,6 +2320,14 @@ static void change(const Row *row, int dir)
         net.rooms_relay = !net.rooms_relay;
         settings_line_write(config_path(CONFIG_ONLINE_ROOMS_RELAY), net.rooms_relay ? "on" : "off");
         break;
+    case R_NET_MAX_PING: /* Off, 25 .. 200, round */
+    {
+        int most = max_ping_next(net_max_ping_setting(), dir);
+        char v[8];
+        snprintf(v, sizeof v, "%d", most);
+        settings_line_write(config_path(CONFIG_ONLINE_MAX_PING), most ? v : "off");
+        break;
+    }
     case R_NET_DELAY: /* Auto, 0 .. 25, round */
     {
         int d = online_delay_setting() + dir;

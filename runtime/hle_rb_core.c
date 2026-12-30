@@ -1046,6 +1046,7 @@ static double net_pads_heard_ms[RBN_PLAYERS];
 static int net_left_take(const u8 *buf, int len);
 static void net_gone_check(u32 key, double waited_ms);
 int net_rb_straight_now(void);              /* (net_relay.c) */
+int net_server_ping(void);                  /* (net_relay.c) */
 static int online_reported_path;           /* (net_path_since counts this match) */
 static int net_mode = -1, net_delay = 2, net_lag_lo = 1, net_lag_hi = 6, net_loss = 10, net_frames = 1800;
 /* (the ping overlay, net_ping.h: SSBU_NET_PING) each player's round trips as the overlay shows them, from the HELLOs and
@@ -6144,7 +6145,11 @@ int rb_net_ping_view(NetPingView *v) {
     if (local >= n) return 0;
     double t = now_ms();
     v->players = n; v->local = local; v->delay = net_delay; v->delay_how = net_delay_how;
-    for (int p = 0; p < NET_PING_PLAYERS; p++) v->ms[p] = p >= n || p == local ? -2 : net_ping_shown(&ping_hist[p], t);
+    int server = net_rb_straight_now() ? -1 : net_server_ping();   /* (the server's only while the match goes through it) */
+    for (int p = 0; p < NET_PING_PLAYERS; p++) {
+        v->ms[p] = p >= n || p == local ? -2 : net_ping_shown(&ping_hist[p], t);
+        v->own[p] = v->ms[p] == -2 ? -2 : net_ping_own(v->ms[p], server);
+    }
     return n;
 }
 /* (the ping overlay) an online rollback match, from its set-up - the loading and the entrance included - to its last fight's end */

@@ -312,7 +312,8 @@ class Bytes(ClientTest):
         # (no PONG yet: ping 0xFFFF; peers version 0, its own address and port, direct connections allowed, none direct;
         # 'N' 'P' and no port mapped by the router; flags 2: it knows arena entries; 'D' 'R' its direct paths' round trip, none)
         self.assertEqual(ping, head(R.PING) + nonce + sent + struct.pack('>QH', FAKE_COOKIE, 0xFFFF) +
-                         struct.pack('>IIHBB', 0, 0x7F000001, at[1], 3, 0) + b'NP\0\0DR\0\0')
+                         struct.pack('>IIHBB', 0, 0x7F000001, at[1], 3, 0) + b'NP\0\0DR\0\0' +
+                         b'ML\1' + struct.pack('>HBH', 0, 0, 0))   # (last, 0.6.6: the max ping, off; no search - net_maxping.h)
         pong = head(R.PONG) + sent + struct.pack('>HHB', 4, 2, 1)
         lobby.s.sendto(pong + (struct.pack('>HH', 3, 9) if version == R.V3 else b''), at)
         g.send('list 9 3')

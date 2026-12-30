@@ -62,6 +62,9 @@ int main(void) {
     CHECK(net_ping_bars(40) == 4 && net_ping_bars(41) == 3 && net_ping_bars(80) == 3 && net_ping_bars(130) == 2);
     CHECK(net_ping_bars(131) == 1 && net_ping_bars(-1) == 0);
     net_ping_text(t, sizeof t, 48); CHECK(!strcmp(t, "48"));
+    /* the number shown is one's own part: the server's ping through it, else half the way; nothing heard: not known */
+    CHECK(net_ping_own(80, 30) == 30 && net_ping_own(80, 0) == 0 && net_ping_own(80, -1) == 40 && net_ping_own(81, -1) == 41);
+    CHECK(net_ping_own(-1, 30) == -1 && net_ping_own(-1, -1) == -1 && net_ping_own(0, -1) == 0);
     net_ping_text(t, sizeof t, 5000); CHECK(!strcmp(t, "999"));
     net_ping_text(t, sizeof t, -1); CHECK(!strcmp(t, "--"));
     net_ping_delay_text(t, sizeof t, 2, NET_DELAY_AUTO); CHECK(!strcmp(t, "2f auto"));
@@ -144,6 +147,16 @@ class NetPingWiring(unittest.TestCase):
         self.assertIn('net_delay_how = h.delay_how;', core)
         net = read('runtime/hle_rb_net.c')
         self.assertIn('b[7] = (uint8_t)(h->delay_how == 1 || h->delay_how == 2 ? h->delay_how : 0);', net)
+
+    def test_own_part_shown(self):
+        """The screen has this player's own part of the way; the delay, the colours and the log keep the whole round trip."""
+        ovl, core, relay = read('runtime/gpu_overlay.c'), read('runtime/hle_rb_core.c'), read('runtime/net_relay.c')
+        self.assertIn('net_ping_text(fp.t[i], sizeof fp.t[i], v.own[i]);', ovl)
+        self.assertIn('fp.ms[i] = v.ms[i];', ovl)   # (level and bars)
+        self.assertIn('int server = net_rb_straight_now() ? -1 : net_server_ping();', core)
+        self.assertNotIn('own[', read('runtime/hle_rb_net.c'))
+        self.assertIn('o->rtt_ms = direct ? net_ping_own((int)q->rtt, -1) : server;', relay)
+        self.assertIn('peers[i].name, peer_state(&peers[i], t, st, 1));', relay)
 
     def test_launchers(self):
         """The Online page of both launchers has the row; it writes display.ini's net_ping, default 1 as the game's."""

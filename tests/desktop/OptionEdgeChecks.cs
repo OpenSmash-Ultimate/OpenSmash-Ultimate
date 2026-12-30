@@ -97,7 +97,8 @@ static class OptionEdgeChecks
             p.S.Navigate("settings");
         }
         p.Outside("display.ini", "window = banana\nvolume = 900\nwidth = 1000\nheight = 700\nrender_scale = 1.25\noverlay = 2\naspect = 24:10\n"); p.S.ReloadSettingsIfChanged(); p.Tab("Display & Graphics"); p.Shot("odd-values");
-        p.Outside("online_delay.txt", "banana\n"); p.Outside("controllers.ini", "[general]\nkeyboard_player = 12\n"); p.S.ReloadSettingsIfChanged();
+        p.Outside("online_delay.txt", "banana\n"); p.Outside("online_max_ping.txt", "63\n"); p.Outside("controllers.ini", "[general]\nkeyboard_player = 12\n"); p.S.ReloadSettingsIfChanged();
+        Check(p["max_ping"] == "75", "a max ping between two steps shows as the game takes it", p["max_ping"]);
         Check(p["online_delay"] == "auto" && p["keyboard_player"] == "0", "an input delay and a keyboard player that are none show as the game takes them", p["online_delay"] + ", " + p["keyboard_player"]);
         UiLocale.Select("en");
     }

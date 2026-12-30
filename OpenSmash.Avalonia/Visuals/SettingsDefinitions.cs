@@ -142,7 +142,7 @@ void InitializeSettings() {
         // (the Online rows a lobby choice does not use are not shown at all - OpenSmash.Core.OnlineSettings.Listed: the official
         // lobby has no code, no server of one's own, no Direct connections; a server of one's own has no region; a Yuzu room
         // has its own rows and none of the netplay ones)
-        bool SettingVisible(string key)=>key is "code" or "server" or "direct" or "rooms_relay" or "region" or "name" or "net_ping" or "online_delay" || key.StartsWith("room_")
+        bool SettingVisible(string key)=>key is "code" or "server" or "direct" or "rooms_relay" or "max_ping" or "region" or "name" or "net_ping" or "online_delay" || key.StartsWith("room_")
             ? OpenSmash.Core.OnlineSettings.Listed(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), OwnOfficial())
             : key=="aspect" ? RowsOf!=DesktopPlatform.MacOS   // (the wider shapes are not on macOS yet: gpu_display.c display_shape_locked)
             : key=="renderer" ? RowsOf!=DesktopPlatform.MacOS   // (macOS always draws through Metal)
@@ -175,7 +175,7 @@ void InitializeSettings() {
             // (the Online rows: OpenSmash.Core.OnlineSettings, the same in every launcher. The official servers are relay
             // only: no Direct connections; the official lobby has no code and no server of one's own; the region is the
             // official lobby's - an install that names its own official server has none)
-            if (s.Key is "name" or "net_ping" or "online_delay" or "direct" or "rooms_relay" or "code" or "server" or "region" || s.Key.StartsWith("room_"))
+            if (s.Key is "name" or "net_ping" or "online_delay" or "direct" or "rooms_relay" or "max_ping" or "code" or "server" or "region" || s.Key.StartsWith("room_"))
                 return OpenSmash.Core.OnlineSettings.Shown(s.Key, lobby, OwnOfficial());
             return true;
         }
@@ -259,7 +259,7 @@ void InitializeSettings() {
 
         // The files the Settings page shows, newest change first: the game's settings menu (Esc) writes the same ones.
         // (as the Windows launcher's SettingsFilesStamp; config/'s own files: the region, Auto's pick, the reports' switches)
-        static readonly string[] SettingsFiles = { "display.ini", "controllers.ini", "online_server.txt", "online_direct.txt", "online_rooms_relay.txt", "online_name.txt", "online_delay.txt", "launcher.ini" };
+        static readonly string[] SettingsFiles = { "display.ini", "controllers.ini", "online_server.txt", "online_direct.txt", "online_rooms_relay.txt", "online_name.txt", "online_delay.txt", "online_max_ping.txt", "launcher.ini" };
         int _settingsStamp;
 
         // (every file's date, not the newest one: an older copy put back or a file deleted is a change too)
@@ -353,6 +353,8 @@ void InitializeSettings() {
             _wideOnline = SettingsAsGame.Used("net_ping", OpenSmash.Core.IniFile.Value(display, null, "experimental_ultrawide_online", last: true) ?? "0") != "0";   // (a number that is not 0, as net_ping)
             string delayFile = Project.ConfigFile("online_delay.txt");
             _iniValues["online_delay"] = SettingDefaults.OnlineDelay(File.Exists(delayFile) ? FirstLine(delayFile) : SettingDefaults.OfFile("online_delay.txt"));
+            string maxPingFile = Project.ConfigFile("online_max_ping.txt");
+            _iniValues["max_ping"] = SettingDefaults.MaxPing(File.Exists(maxPingFile) ? FirstLine(maxPingFile) : SettingDefaults.OfFile("online_max_ping.txt"));
             _iniValues["keyboard_player"] = SettingsAsGame.Used("keyboard_player", IniValue(pads, "general", "keyboard_player") ?? SettingDefaults.Of("keyboard_player"));
             // (controllers in the background: no row here; what the game's menu or an earlier launcher saved stays as it is)
             _iniValues["menu_sounds"] = SoundsOn ? "on" : "off";   // (MenuSounds.cs)
@@ -439,6 +441,7 @@ void InitializeSettings() {
             if (_changedSettings.Contains("volume")) { SetIni(Project.ConfigFile("launcher.ini"), "opensmash", "volume_set", "1"); _volumeUnset = false; }   // (MenuSounds.cs)
             if (_changedSettings.Contains("renderer")) SetIni(display, null, "renderer_menu", _iniValues.GetValueOrDefault("renderer", SettingDefaults.Of("renderer")));
             if (_changedSettings.Contains("online_delay")) SetFirstLine(Project.ConfigFile("online_delay.txt"), _iniValues.GetValueOrDefault("online_delay", SettingDefaults.OfFile("online_delay.txt")));
+            if (_changedSettings.Contains("max_ping")) SetFirstLine(Project.ConfigFile("online_max_ping.txt"), _iniValues.GetValueOrDefault("max_ping", SettingDefaults.OfFile("online_max_ping.txt")));
             if (_changedSettings.Contains("keyboard_player")) SetIni(pads, "general", "keyboard_player", _iniValues.GetValueOrDefault("keyboard_player", SettingDefaults.Of("keyboard_player")));
             bool serverChanged = _changedSettings.Overlaps(["lobby", "code", "server"]);
             if (serverReady && serverChanged) SetFirstLine(Project.ConfigFile("online_server.txt"), SettingDefaults.LineFromLobby(lobby, code, host));

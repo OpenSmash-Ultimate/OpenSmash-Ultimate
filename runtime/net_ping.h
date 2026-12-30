@@ -8,6 +8,11 @@
  * least too); the number shown is the median of the last NET_PING_SAMPLES windows (SSBU Arena's SSBU_PING_SMOOTH: the
  * median of the last 5 round trips), so one late packet is no spike. Nothing heard for NET_PING_STALE_MS: "--".
  *
+ * ONE'S OWN PART (0.6.6). The number on the screen is never the whole way between the two players, only this player's own
+ * part of it (net_ping_own): through the lobby's server, this game's ping to that server; straight, or in a private room, half
+ * the round trip. The text alone: the colour and the bars still say how the whole way is, and the automatic delay is worked
+ * out from the whole round trip, as before (hle_rb_net.c).
+ *
  * WHAT IS DRAWN. Per player: a signal icon of four bars and the number, both in the colour of the quality (green up to
  * 60 ms, yellow up to 120, red above or nothing heard), bars lit 4 up to 40 ms, 3 up to 80, 2 up to 130, else 1; then the
  * input delay as "<n>f" and how it was chosen ("auto": from the round trip at the handshake; "fixed": set by hand), in
@@ -67,13 +72,18 @@ static inline int net_ping_shown(const NetPingHist *h, double now_ms) {
     return v[k / 2];
 }
 
+/* The number for the screen: trip, the whole round trip between the two games (-1: nothing heard); server, this game's own
+ * ping to the lobby's server where the match goes through it (-1: it goes straight, or not measured). */
+static inline int net_ping_own(int trip, int server) { return trip < 0 ? -1 : server >= 0 ? server : (trip + 1) / 2; }
+
 /* How the match's input delay was chosen: the host's word (HELLO byte 7); 0 from a game older than the overlay. */
 enum { NET_DELAY_UNKNOWN = 0, NET_DELAY_AUTO = 1, NET_DELAY_FIXED = 2 };
 
 /* What the overlay shows now (hle_rb_core.c rb_net_ping_view): players 0 when no online rollback fight is on. */
 typedef struct NetPingView {
     int players, local;              /* the match's players; this game's (0-based) */
-    int ms[NET_PING_PLAYERS];        /* each other player's ping (net_ping_shown), -1 not known; -2 this game's own slot or none */
+    int ms[NET_PING_PLAYERS];        /* each other player's round trip (net_ping_shown), -1 not known; -2 this game's own slot or none */
+    int own[NET_PING_PLAYERS];       /* the number shown: this player's own part of it (net_ping_own); -1, -2 as above */
     int delay, delay_how;            /* the input delay in frames (-1 not chosen yet), NET_DELAY_* */
 } NetPingView;
 

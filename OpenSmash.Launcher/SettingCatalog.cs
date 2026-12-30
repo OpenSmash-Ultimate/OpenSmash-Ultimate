@@ -125,6 +125,9 @@ namespace OpenSmash.Launcher
             // (display.ini net_ping, SSBU_NET_PING: each other player's ping and the input delay in an online rollback fight)
             new() { Key = "net_ping", Tab = "Online", Section = "In game", Label = "Show ping",
                     Values = new[] { "1", "0" }, Labels = new[] { "On", "Off" } },
+            // (0.6.6, online_max_ping.txt, the in-game menu's row of the same name: runtime/net_maxping.h. The official servers alone)
+            new() { Key = "max_ping", Tab = "Online", Section = "In game", Label = "Max ping in Quickplay", GameLabel = "Max ping in Quickplay",
+                    Values = SettingDefaults.Choices["max_ping"], Labels = SettingDefaults.MaxPingLabels },
             // (online_delay.txt, as the in-game menu's Online > Input delay row: gpu_menu.c R_NET_DELAY, hle_online_delay.c)
             new() { Key = "online_delay", Tab = "Online", Section = "In game", Label = "Input delay", GameLabel = "Input delay",
                     Values = SettingDefaults.Choices["online_delay"], Labels = SettingDefaults.OnlineDelayLabels,

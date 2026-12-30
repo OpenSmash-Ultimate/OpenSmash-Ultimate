@@ -16,6 +16,7 @@
 #include "host.h"
 #include "config_folder.h"
 #include "settings.h"
+#include "net.h"
 #include "net_backend.h"
 #include "net_results.h"   /* (the lobby's count of matches played) */
 
@@ -322,6 +323,16 @@ static int penalty_session_state(void) {   /* (the online session's state; 2 whi
     u64 g = ld64(PENALTY_MGR), x = g ? ld64(g + 8) : 0, ss = x ? ld64(x + 0x88) : 0;
     return ss ? (int)ld32(ss + 0x74) : -2;
 }
+/* (net_maxping.h) is the player searching: in a gathering (the session's state 2) while no Online step runs, the step being
+ * the match's, from its set-up to its results. A Battle Arena is a gathering too: said as a search as well, and the server,
+ * which knows them apart, limits no arena. Called at each frame's end (hle_fight_test.c). */
+static u64 step_seen_ms;
+void online_search_frame(void) {
+    static u32 n;
+    if (n++ % 15) return;
+    u64 t = GetTickCount64();
+    net_search_now(penalty_session_state() == 2, step_seen_ms && t - step_seen_ms < 2000);
+}
 static u64 penalty_match_k6;   /* (the time of the kind 6 record this online session added: penalty_settle replaces only it) */
 void online_penalty_watch(const char *where) {
     int on = penalty_log_on();
@@ -525,6 +536,7 @@ HLE_WRAP(71016d7730) {
         if (state >= 5) penalty_eval_log(state == 5 ? "state 5" : "state 6");
     }
     online_pads_local(self, 0);
+    step_seen_ms = GetTickCount64();   /* (online_search_frame) */
     online_penalty_watch("online step");
     {   /* (#686: which netcode plays this match - gn_match_end, below) */
         int rb_online_match_now(void);

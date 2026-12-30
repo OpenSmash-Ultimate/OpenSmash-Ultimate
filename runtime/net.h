@@ -128,6 +128,12 @@ int net_rollback_default(void);
  * config/online_delay.txt) and the game's own choice at the last match set-up (-1 none yet). */
 int online_delay_setting(void);
 int online_delay_last_auto(void);
+/* "Max ping" (net_maxping.h): the setting (config/online_max_ping.txt; 0 off, else 25-200 ms), what the game's state says of
+ * the search (hle_online_delay.c, the guest's thread), and the limit the lobby's server holds now: 1 while there is one, with
+ * the seconds until the search is open to everyone. */
+int net_max_ping_setting(void);
+void net_search_now(int on, int match);
+int net_max_ping_now(int *limit, int *left_s);
 
 /* LAN discovery: a game hosting a private room announces it on the local network (multicast
  * 239.255.13.13 and broadcast, UDP NET_LAN_PORT, every second; not while direct connections are off
@@ -186,12 +192,13 @@ int net_path_since(void);
 /* How many times a direct path in use was lost: from then on rollback's messages take the relay's longer way. */
 long net_rb_path_losses(void);
 int net_rb_straight_now(void);   /* 1: some player's rollback messages go straight now */
+int net_server_ping(void);       /* this game's own ping to the lobby's server, ms (the last 5 answers' median); -1: no lobby, or not known */
 
 /* One line about the connection for the overlay (empty when netplay is off). */
 void net_status(char *out, size_t n);
 
 /* The other players of this player's room, for the ping badge (gpu_overlay.c, after saad-script's
- * ssbu-online-deluxe idea): name, round trip in ms (-1 not known: relayed), relayed, and the quality
+ * ssbu-online-deluxe idea): name, this player's own part of the way in ms (net_ping.h; -1 not known), relayed, and the quality
  * 0 good (green), 1 so-so (yellow), 2 poor (red). Returns how many (0 when not in a room). */
 typedef struct NetPeerQ { char name[40]; int rtt_ms, relayed, quality; } NetPeerQ;
 int net_peer_quality(NetPeerQ *out, int max);

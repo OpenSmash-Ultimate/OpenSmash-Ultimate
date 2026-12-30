@@ -69,7 +69,7 @@ const RtModule rt_module_main = {.build_id = build_text};
 #include "../../runtime/net_backend.h"
 static const char *const FILES[CONFIG_FILES] = {"display.ini", "controllers.ini", "launcher.ini", "online_server.txt",
                                                 "online_name.txt", "online_direct.txt", "online_rooms_relay.txt", "online_protocol.txt",
-                                                "online_rollback.txt", "online_delay.txt"};
+                                                "online_rollback.txt", "online_delay.txt", "online_max_ping.txt"};
 const char *config_path(enum ConfigFile file) { return (unsigned)file < CONFIG_FILES ? FILES[file] : NULL; }   /* (this folder's) */
 #ifdef _WIN32
 u64 rt_now_ns(void) {

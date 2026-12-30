@@ -104,6 +104,8 @@ typedef int SOCKET;
 #include "host.h"
 #include "mod_diff.h"
 #include "net.h"
+#include "net_maxping.h"
+#include "net_ping.h"   /* (NetPingHist, net_ping_own: the ping shown is this player's own part) */
 #include "room_code.h"
 #include "settings.h"
 #include "sim_version.h"
@@ -968,6 +970,36 @@ static volatile u32 my_ip;
 static u64 cookie, last_pong, unjoined_since;
 static int unanswered, rejoining;      /* (client thread) PINGs since the last PONG; rescue's JOIN has no answer yet */
 static volatile LONG members, rooms_open, ping_ms = -1;
+/* (net_maxping.h) the search: the guest's thread writes, the client's sends it with each PING; mp_soon: a PING at once */
+static volatile LONG mp_id, mp_soon, mp_limit, mp_left;
+static volatile LONG64 mp_began, mp_heard;   /* (when the search began; when a PONG last said a limit) */
+int net_max_ping_setting(void) {
+    char line[32] = "";
+    return settings_line_read(config_path(CONFIG_ONLINE_MAX_PING), line, sizeof line) ? max_ping_parse(line) : 0;
+}
+void net_search_now(int on, int match) {
+    static MaxPingSearch s;
+    if (!max_ping_watch(&s, on, match, now_ms())) return;
+    InterlockedExchange64(&mp_began, (LONG64)s.began);
+    InterlockedExchange(&mp_id, s.on ? s.id : 0);
+    if (!s.on) InterlockedExchange(&mp_limit, 0);
+    InterlockedExchange(&mp_soon, 1);
+    fprintf(stderr, s.on ? "[net] search %d: began (max ping %d ms, 0: none)\n" : "[net] search %d: over (max ping %d ms, 0: none)\n", s.id, net_max_ping_setting());
+}
+int net_max_ping_now(int *limit, int *left_s) {
+    LONG l = mp_limit;
+    LONG64 gone = (LONG64)now_ms() - mp_heard, left = mp_left - gone / 1000;
+    if (!l || !mp_id || !joined || gone > 5000 || left <= 0) return 0;
+    *limit = (int)l; *left_s = (int)left;
+    return 1;
+}
+static NetPingHist server_ping;   /* (the client's thread writes: net_server_ping) */
+static double exact_ms(void) {   /* (GetTickCount64 steps by 15.6 ms on Windows: too coarse for a ping) */
+    static LARGE_INTEGER f; LARGE_INTEGER c;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+}
 static volatile LONG lobby_flags;                         /* the last WELCOME's (W_*) */
 static volatile LONG key_searching = -1, code_players = -1;   /* version 3's PONG: players of this key searching; of the code */
 static int fell_back;                                     /* a relay of version 2 said no to version 3: version 2 since */
@@ -1161,8 +1193,9 @@ static LONG64 path_mark[2];
  * game with SSBU_EOS=1 may still send its id there, through the lobby or straight. Dropped, never the game's. */
 #define OLD_EOS_PORT 7702
 
-static const char *peer_state(const Peer *q, u64 t, char *buf) {   /* (buf: 48 bytes) */
-    if (usable(q, t)) { snprintf(buf, 48, "direct %ld ms", (long)q->rtt); return buf; }
+/* (buf: 48 bytes; shown: for the screen, this player's own part of the way. The log has the whole round trip) */
+static const char *peer_state(const Peer *q, u64 t, char *buf, int shown) {
+    if (usable(q, t)) { snprintf(buf, 48, "direct %ld ms", shown ? (long)net_ping_own((int)q->rtt, -1) : (long)q->rtt); return buf; }
     if (q->introduced && q->state == P_PUNCHING) return "relayed (trying direct)";
     if (q->introduced)
         return q->why == WHY_MINE ? "relayed (your router changes ports)" : q->why == WHY_THEIRS ? "relayed (their router changes ports)"
@@ -1407,7 +1440,7 @@ static void peers_tick(u64 t) {
             char st[48];
             const Peer *q = &peers[i];
             note(&ns, "peer %s: %s; in %ld direct + %ld relayed, out %ld direct + %ld relayed, %ld dropped", q->tag,
-                 peer_state(q, t, st), (long)q->in_direct, (long)q->in_relayed, (long)q->out_direct, (long)q->out_relayed, (long)q->dropped);
+                 peer_state(q, t, st, 0), (long)q->in_direct, (long)q->in_relayed, (long)q->out_direct, (long)q->out_relayed, (long)q->dropped);
         }
     }
     ReleaseSRWLockExclusive(&peers_lock);
@@ -2932,6 +2965,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             Sleep(3000);
         }
     reject_say(0, "", "");
+    u64 ping_asked = 0; double ping_asked_ms = 0;   /* (the last PING: its own number and when, exactly) */
     u64 last_join = 0, last_ping = 0, last_tick = 0, last_probe = 0, last_stats = now_ms();
     u64 first_join = 0;   /* (once a start: a lobby that never answered a JOIN is said in the log, 2124-0300) */
     int heard = 0, said_silent = 0;
@@ -2946,8 +2980,8 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             fprintf(stderr, "[net] the lobby %s has not answered in %d s (online_server.txt: \"auto\" is the official lobby; a firewall can block UDP)\n",
                     relay_text, LOBBY_SILENT_MS / 1000);
         }
-        if (joined && t - last_ping >= 1000) {
-            u8 p[PING_EXT_SIZE + 8];
+        if (joined && (t - last_ping >= 1000 || InterlockedExchange(&mp_soon, 0))) {
+            u8 p[PING_EXT_SIZE + 8 + MAX_PING_TAIL];
             header(p, T_PING);
             put64(p + 4, nonce);
             put64(p + 12, t);
@@ -2967,6 +3001,11 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             put16(p + 44, map_state == 2 ? (u16)map_port : 0);
             p[46] = 'D'; p[47] = 'R';   /* (its direct paths' round trip: what they save, in the lobby's totals) */
             put16(p + 48, direct_now ? (u16)(trip / direct_now > 0 ? trip / direct_now : 1) : 0);
+            {   /* (last: net_maxping.h) */
+                int id = (int)mp_id;
+                max_ping_tail(p + PING_EXT_SIZE + 8, net_max_ping_setting(), id, id ? (u64)((LONG64)t - mp_began) / 1000 : 0);
+            }
+            ping_asked = t; ping_asked_ms = exact_ms();
             send_udp(client_sock, p, sizeof p, &relay_at);
             last_ping = t;
             unanswered++;
@@ -2993,6 +3032,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             unjoined_since = t;
             InterlockedExchange(&joined, 0);   /* the relay is gone: keep asking to join again */
             InterlockedExchange(&ping_ms, -1);
+            net_ping_reset(&server_ping);
             clear_peers();
             InterlockedExchange(&lobby_flags, 0);
             InterlockedExchange(&proto, proto_wanted);   /* (asked in its version again: it may be another lobby now) */
@@ -3073,11 +3113,23 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             if (n >= 17) {
                 last_pong = now_ms();
                 unanswered = 0;
-                InterlockedExchange(&ping_ms, (LONG)(last_pong - get64(buf + 4)));
+                {
+                    u64 asked = get64(buf + 4);
+                    double at = exact_ms(), trip = asked == ping_asked ? at - ping_asked_ms : (double)(last_pong - asked);
+                    InterlockedExchange(&ping_ms, (LONG)(trip + 0.5));
+                    net_ping_sample(&server_ping, at, trip < 0.01 ? 0.01 : trip);
+                }
                 if (lobby) { InterlockedExchange(&members, get16(buf + 12)); InterlockedExchange(&rooms_open, get16(buf + 14)); }
                 if (proto == NET_PROTOCOL_V3 && n >= 21) {   /* (version 3's: players of this key searching, players of the code) */
                     InterlockedExchange(&key_searching, get16(buf + 17));
                     InterlockedExchange(&code_players, get16(buf + 19));
+                }
+                {
+                    int limit = 0, left = 0;
+                    if (!max_ping_answer(buf, n, 17, &limit, &left)) limit = left = 0;   /* (a lobby of before: no limits) */
+                    InterlockedExchange(&mp_left, left);
+                    InterlockedExchange64(&mp_heard, (LONG64)last_pong);
+                    InterlockedExchange(&mp_limit, limit);
                 }
                 if (n >= 29 && buf[21] == 'N' && buf[22] == 'A') {   /* (where the lobby sees this game; its PROBE port) */
                     int was = my_nat();
@@ -3188,10 +3240,12 @@ static void start(void) {
     InitOnceComplete(&once, 0, NULL);
 }
 
+int net_server_ping(void) { return configured && joined && lobby && !net_backend ? net_ping_shown(&server_ping, exact_ms()) : -1; }
+
 int net_peer_quality(NetPeerQ *out, int max) {
     if (!configured || !joined) return 0;
     u64 t = now_ms();
-    int n = 0;
+    int n = 0, server = net_server_ping();
     AcquireSRWLockShared(&peers_lock);
     for (int i = 0; i < npeers && n < max; i++) {
         const Peer *q = &peers[i];
@@ -3200,7 +3254,7 @@ int net_peer_quality(NetPeerQ *out, int max) {
         snprintf(o->name, sizeof o->name, "%s", q->name);
         int direct = usable(q, t);
         o->relayed = !direct;
-        o->rtt_ms = direct ? (int)q->rtt : -1;
+        o->rtt_ms = direct ? net_ping_own((int)q->rtt, -1) : server;
         /* (good: a direct path under 60 ms; so-so: up to 120 ms, or through the lobby's relay; poor: slower, or
          * nothing heard from them for over 2 s) */
         int quiet = q->last_ack && t - q->last_ack > 2000 && direct;
@@ -3284,7 +3338,7 @@ void net_status(char *out, size_t n) {
         for (int i = 0; i < npeers && l + 1 < n; i++) {
             char st[48];
             relayed_mine |= peers[i].why == WHY_MINE || peers[i].why == WHY_BOTH;
-            int w = snprintf(out + l, n - l, "%s%s %s", i ? ", " : "\nRoom: ", peers[i].name, peer_state(&peers[i], t, st));
+            int w = snprintf(out + l, n - l, "%s%s %s", i ? ", " : "\nRoom: ", peers[i].name, peer_state(&peers[i], t, st, 1));
             l = w < 0 ? n - 1 : l + (size_t)w < n ? l + (size_t)w : n - 1;
         }
         ReleaseSRWLockShared(&peers_lock);
@@ -3310,5 +3364,5 @@ void net_status(char *out, size_t n) {
         if (lan_state == NET_LAN_ANNOUNCING) snprintf(share + strlen(share), sizeof share - strlen(share), "  | announced on this network");
     }
     snprintf(out, n, "Netplay: %sroom %s, %ld player%s, %s 10.13.%u.%u, ping %ld ms%s", hosted, room, (long)members, members == 1 ? "" : "s",
-             name, my_ip >> 8 & 255, my_ip & 255, (long)ping_ms, share);
+             name, my_ip >> 8 & 255, my_ip & 255, (long)net_ping_own((int)ping_ms, -1), share);   /* (a room's relay is a player's game: half the way) */
 }

@@ -194,7 +194,7 @@ class FolderTests(ConfigTestCase):
                                'online_name': self.config('online_name.txt'), 'online_direct': self.config('online_direct.txt'),
                                'online_rooms_relay': self.config('online_rooms_relay.txt'),
                                'online_protocol': self.config('online_protocol.txt'), 'online_rollback': self.config('online_rollback.txt'),
-                               'online_delay': self.config('online_delay.txt')})
+                               'online_delay': self.config('online_delay.txt'), 'online_max_ping': self.config('online_max_ping.txt')})
         self.assertEqual(sorted(tree(self.top)), ['config/version.ini'])
         text = self.version()
         self.assertIn('\nversion = 1\n', text.replace('\r\n', '\n'))

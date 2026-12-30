@@ -128,6 +128,8 @@ static class OddRoomChecks
         Directory.CreateDirectory(p.Config); File.WriteAllText(p.At("server_region.txt"), "asia\n"); File.WriteAllText(p.At("server_region_auto.txt"), "asia 20 1\n"); p.S.ChangeSetting("lobby", "auto"); p.Open();
         Check(p["region"] == "auto" && p.Text("server_region.txt") == "asia\n", "a region that is gone shows as Closest, which the game goes by then", p["region"]);
         p.S.ChangeSetting("online_delay", "25"); Check(p.Text("online_delay.txt").Trim() == "25", "an input delay of 25"); p.Tab("Online"); p.Shot("online-rows");
+        p.S.ChangeSetting("max_ping", "75"); Check(p.Text("online_max_ping.txt").Trim() == "75" && p.Shown("max_ping") == "75 ms", "a max ping of 75", p.Shown("max_ping"));
+        p.S.ChangeSetting("max_ping", "off"); Check(p.Text("online_max_ping.txt").Trim() == "off" && p.Shown("max_ping") == "Off", "max ping off", p.Shown("max_ping"));
         p.S.ChangeSetting("online_delay", "0"); Check(p.Text("online_delay.txt").Trim() == "0" && p.Shown("online_delay") == "0 frames", "an input delay of 0", p.Shown("online_delay"));
     }
 

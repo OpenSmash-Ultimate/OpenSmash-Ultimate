@@ -359,7 +359,28 @@ static int badge_wanted(void) {
     if (ping_match(t) && ping_steady()) return 0;
     return badge_n > 0 && !game_fight_on();
 }
+/* (net_maxping.h) while the server holds the player's "Max ping" in a search: one line at the top's middle, until when */
+static char search_text[160];
+static int search_wanted(void) {
+    static u64 next;
+    u64 t = GetTickCount64();
+    if (t >= next) {   /* (twice a second) */
+        int limit, left;
+        next = t + 500;
+        if (net_max_ping_now(&limit, &left))
+            snprintf(search_text, sizeof search_text, menu_text("Max ping %d: opens to everyone in %d:%02d"), limit, left / 60, left % 60);
+        else search_text[0] = 0;
+    }
+    return search_text[0] != 0;
+}
 static float text_sized(float x, float y, float size, unsigned color, const char *s);
+static void search_draw(float w) {
+    int columns = 0;
+    for (const char *s = search_text; *s;) columns += ui_columns(ui_utf8_next(&s));
+    float size = 22, tw = columns * size / 2, x = (w - tw) / 2;
+    rect(x - 12, 10, tw + 24, size + 12, OVL_RGBA(0, 0, 0, 150));
+    text_sized(x, 16, size, OVL_RGBA(235, 235, 235, 255), search_text);
+}
 static void badge(float w) {
     static const unsigned dot[3] = {OVL_RGBA(90, 220, 110, 255), OVL_RGBA(250, 210, 70, 255), OVL_RGBA(240, 80, 70, 255)};
     float size = 18, row = size + 6, bw = 300, x = w - bw - 12, y = 12;
@@ -375,8 +396,8 @@ static void badge(float w) {
         text_sized(x + size + 2, y + row * i, size, OVL_RGBA(235, 235, 235, 255), line);
     }
 }
-/* The ping in an online rollback fight (net_ping.h has the rules; SSBU Arena's look): each other player's round trip and
- * the input delay in use, by a 2-player fight's stock icons or in a list at the top left. The numbers and their text are
+/* The ping in an online rollback fight (net_ping.h has the rules; SSBU Arena's look): each other player's ping (this
+ * player's own part of the way) and the input delay in use, by a 2-player fight's stock icons or in a list at the top left. The numbers and their text are
  * taken once a second (rb_net_ping_view; twice while there is none); a frame only makes the quads from that text: nothing is formatted or
  * allocated per frame. Off (SSBU_NET_PING=0, display.ini net_ping = 0): nothing is asked or drawn. */
 int rb_net_ping_view(NetPingView *v);   /* (hle_rb_core.c) */
@@ -396,14 +417,14 @@ static int fight_ping_wanted(void) {
         next = t + (ping_steady() && fp.n ? 1000 : 500);
         if (fp.n) {
             fp.local = v.local;
-            for (int i = 0; i < fp.n; i++) { fp.ms[i] = v.ms[i]; net_ping_text(fp.t[i], sizeof fp.t[i], v.ms[i]); fp.tlen[i] = (int)strlen(fp.t[i]); }
+            for (int i = 0; i < fp.n; i++) { fp.ms[i] = v.ms[i]; net_ping_text(fp.t[i], sizeof fp.t[i], v.own[i]); fp.tlen[i] = (int)strlen(fp.t[i]); }
             net_ping_delay_text(fp.delay, sizeof fp.delay, v.delay, v.delay_how);
             fp.dlen = (int)strlen(fp.delay);
             if (!was || strcmp(said, fp.delay)) {   /* (a line as the fight's overlay starts, and when the delay changes) */
                 char pings[96] = "";
                 size_t k = 0;
                 for (int i = 0; i < fp.n && k + 16 < sizeof pings; i++)
-                    if (v.ms[i] != -2) k += (size_t)snprintf(pings + k, sizeof pings - k, "%sP%d %s", k ? ", " : "", i + 1, fp.t[i]);
+                    if (v.ms[i] != -2) k += (size_t)snprintf(pings + k, sizeof pings - k, "%sP%d %d", k ? ", " : "", i + 1, v.ms[i]);   /* (the log: the whole round trip) */
                 fprintf(stderr, "[net] ping overlay: in the fight: %d players, this game P%d; pings %s; input delay %s\n", fp.n, fp.local + 1,
                         pings[0] ? pings : "none", fp.delay[0] ? fp.delay : "not chosen yet");
                 snprintf(said, sizeof said, "%s", fp.delay);
@@ -492,9 +513,9 @@ void overlay_present(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11RenderTa
         if (filled < HISTORY) filled++;
     }
     last = now;
-    int menu = menu_visible(), ping = !menu && badge_wanted(), fping = !menu && fight_ping_wanted(), msg = message[0] != 0;
+    int menu = menu_visible(), ping = !menu && badge_wanted(), fping = !menu && fight_ping_wanted(), srch = !menu && search_wanted(), msg = message[0] != 0;
     int tab = !menu && menu_tab_visible();   /* (the NEWS tab on the main menu: the badges stay) */
-    if (!show && !menu && !tab && !ping && !fping && !msg) return;
+    if (!show && !menu && !tab && !ping && !fping && !srch && !msg) return;
     if (!state) state = init(dev) ? 1 : -1;
     if (state < 0) return;
     nverts = 0;
@@ -502,6 +523,7 @@ void overlay_present(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11RenderTa
     if (show && !menu_blocks_input()) hud(detail);   /* (an open menu instead of the overlay) */
     if (ping) badge((float)w);
     if (fping) fight_ping((float)w, (float)h);
+    if (srch) search_draw((float)w);
     if (menu || tab) menu_draw((float)w, (float)h);
     if (msg) message_draw((float)w, (float)h);
     draw(dev, ctx, rtv, x0, y0, w, h);
@@ -521,15 +543,16 @@ unsigned overlay_quads(unsigned w, unsigned h, int show, const char *detail, con
         if (filled < HISTORY) filled++;
     }
     last = now;
-    int menu = menu_visible(), ping = !menu && badge_wanted(), fping = !menu && fight_ping_wanted(), msg = message[0] != 0;
+    int menu = menu_visible(), ping = !menu && badge_wanted(), fping = !menu && fight_ping_wanted(), srch = !menu && search_wanted(), msg = message[0] != 0;
     int tab = !menu && menu_tab_visible();   /* (the NEWS tab on the main menu: the badges stay) */
     *verts = (const OverlayVertex *)verts_out();
     img.n = img.under = 0;   /* (before the early return: the card is drawn without quads, so a closed one must not linger) */
-    if (!show && !menu && !tab && !ping && !fping && !msg) return 0;
+    if (!show && !menu && !tab && !ping && !fping && !srch && !msg) return 0;
     nverts = 0;
     if (show && !menu_blocks_input()) hud(detail);
     if (ping) badge((float)w);
     if (fping) fight_ping((float)w, (float)h);
+    if (srch) search_draw((float)w);
     if (menu || tab) menu_draw((float)w, (float)h);
     if (msg) message_draw((float)w, (float)h);
     return nverts;
