@@ -2482,8 +2482,13 @@ def take_in(tree, log=print):
     return names
 
 
-def apply(tree, log=print):
+def apply(tree, log=print, *, require_plugins=False):
     """Make romfs.cfg read the turned-on mods (or the game as it is, when none is on)."""
+    def update_plugins():
+        # A shared moveset is a transaction: don't commit its data with an old plugin list.
+        if not sync_plugins(tree, log) and require_plugins:
+            raise Error("could not update the plugin list")
+
     global ONE_SLOT_PLUGIN
     ONE_SLOT_PLUGIN = os.path.exists(os.path.join(tree.root, "skyline", "plugins", "libone_slot_eff.nro"))
     lines = vanilla_cfg(tree)
@@ -2505,14 +2510,14 @@ def apply(tree, log=print):
         if hdr:   # (HDR's workspace has HDR's folders only: the costumes they list without shipping get a folder of their own)
             missing_shares(tree, list(hdr), log, HDR_SHARES)
         select_screen_arcropolis(tree, on, log)
-        sync_plugins(tree, log)
+        update_plugins()
         shutil.copyfile(tree.vanilla_cfg, tree.cfg)
         write_applied(tree, state, on)
         log(f"{len(on)} mod(s) on: ARCropolis loads them as the game runs (the game's own data stays as it is)"
             + (" - HDR mode: ARCropolis' HDR workspace, HewDraw Remix alone" if hdr_mode(state) else ""))
         return {"mods": on, "files": 0, "skipped": {}}
     if not on:
-        sync_plugins(tree, log)
+        update_plugins()
         shutil.copyfile(tree.vanilla_cfg, tree.cfg)
         os.makedirs(tree.work, exist_ok=True)
         with open(os.path.join(tree.work, "applied.json"), "w", encoding="utf-8") as f:
@@ -2526,7 +2531,7 @@ def apply(tree, log=print):
         result = _apply(tree, image, lines, state, on, log)
     finally:
         close_image(image)
-    sync_plugins(tree, log)
+    update_plugins()
     return result
 
 
@@ -2917,8 +2922,10 @@ def sync_plugins(tree, log):
         import skyline
         skyline.sync(tree.root, log)
         skyline.cache_mod_plugins(tree.root, skyline.build_jobs(), log, quiet=True)
+        return True
     except (Exception, SystemExit) as e:   # (the mods' files are applied either way)
         log(f"Skyline plugins: not updated: {e}")
+        return False
 
 
 def _apply(tree, image, lines, state, on, log):

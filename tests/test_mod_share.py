@@ -1,0 +1,349 @@
+"""A selected moveset in two Windows sharing peers, and the clean installer on its own."""
+import hashlib
+import os
+from contextlib import ExitStack
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import mod_share as share  # noqa: E402
+import mods  # noqa: E402
+
+if os.name == "nt":
+    import cc  # noqa: E402
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def fixture(root, version, plugin, name="Fighter"):
+    folder = root / "mods" / name
+    if version:
+        write(folder / "info.toml", f'display_name = "Fighter"\nversion = "{version}"\n'.encode())
+    write(folder / "plugin.nro", plugin)
+    write(folder / "fighter/test/model/body/c80/skin.bin", b"common" * 3500)
+    write(folder / "empty.marker", b"")
+    write(root / "mods/Other/plugin.nro", b"unrelated")
+    write(root / "skyline/plugins/other.nro", b"standalone")
+    write(root / "dump/skyline/mods.txt", (name + "\nOther\n").encode())
+    tree = mods.Tree(root)
+    state = tree.load()
+    state["mods"][name]["enabled"] = True
+    tree.save(state)
+    return folder
+
+
+def bundle(folder, scratch):
+    data = share.manifest(folder)
+    payload = bytearray(data.ljust(share.align(len(data)), b"\0"))
+    for path in sorted(folder.rglob("*"), key=lambda x: x.relative_to(folder).as_posix().encode()):
+        if path.is_file():
+            payload.extend(path.read_bytes().ljust(share.align(path.stat().st_size), b"\0"))
+    write(scratch / "data.part", payload)
+    return len(data), hashlib.sha256(data).hexdigest()
+
+
+class Install(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        root = Path(d.name)
+        self.old = fixture(root, "1.0", b"old")
+        self.new = fixture(root / "other", "1.1", b"new")
+        self.tree = mods.Tree(root)
+        self.scratch = root / "mods/.incoming/test"
+        self.previous = hashlib.sha256(share.manifest(self.old)).hexdigest()
+        self.args = (self.tree, self.scratch, "Fighter", *bundle(self.new, self.scratch), self.previous)
+
+    def test_apply_failure_restores_the_old_folder_and_switches(self):
+        state = self.tree.read_state()
+        with patch.object(mods, "apply", side_effect=[mods.Error("failed"), None]) as apply:
+            with self.assertRaises(mods.Error):
+                share.install(*self.args)
+            self.assertEqual(apply.call_count, 2)
+        self.assertEqual((self.old / "plugin.nro").read_bytes(), b"old")
+        self.assertEqual(self.tree.read_state(), state)
+
+    def test_plugin_list_failure_rolls_back_an_otherwise_verified_update(self):
+        state = self.tree.read_state()
+        write(Path(self.tree.vanilla_cfg), b"synthetic")
+        write(Path(self.tree.root) / "skyline/plugins/libarcropolis.nro", b"synthetic")
+        with ExitStack() as stack:
+            for name in ("vanilla_cfg", "characters_mod", "hide_shadowed_sources", "prcxml_redirects",
+                         "missing_shares", "select_screen_arcropolis"):
+                stack.enter_context(patch.object(mods, name))
+            sync = stack.enter_context(patch("skyline.sync", side_effect=[OSError("unwritable"), []]))
+            stack.enter_context(patch("skyline.cache_mod_plugins"))
+            with self.assertRaisesRegex(mods.Error, "plugin list"):
+                share.install(*self.args)
+            self.assertEqual(sync.call_count, 2)
+        self.assertEqual((self.old / "plugin.nro").read_bytes(), b"old")
+        self.assertEqual(self.tree.read_state(), state)
+
+    def test_local_change_during_transfer_stays(self):
+        write(self.old / "plugin.nro", b"new local edit")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            share.install(*self.args)
+        self.assertEqual((self.old / "plugin.nro").read_bytes(), b"new local edit")
+
+    def test_wrong_advertised_version_does_not_replace_the_folder(self):
+        with self.assertRaisesRegex(ValueError, "offered version"):
+            share.install(*self.args, version="9.99")
+        self.assertEqual((self.old / "plugin.nro").read_bytes(), b"old")
+
+    def test_catalog_skips_inactive_mods_and_whole_packs(self):
+        root = Path(self.tree.root)
+        write(root / "mods/Pack/fighter/test/model/body/c81/skin.bin", b"part")
+        write(root / "mods/Pack/Second/fighter/test/model/body/c82/skin.bin", b"sibling")
+        write(root / "mods/Off/fighter/test/model/body/c83/skin.bin", b"disabled")
+        write(root / "dump/skyline/mods.txt", b"Fighter\nPack\nPack/Second\n")
+        with patch.object(share, "file_hash", side_effect=AssertionError("hashed before selection")):
+            lines = list(share.catalog(root))
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("M\tFighter\t"))
+        self.assertTrue(lines[1].endswith("\t80\n"))
+
+    def test_linked_moveset_backs_up_only_link_and_preserves_external_files(self):
+        external = Path(self.tree.root) / "developer"
+        self.old.rename(external)
+        try:
+            mods.make_link(str(self.old), str(external))
+        except (OSError, mods.Error) as e:
+            self.skipTest(str(e))
+        with patch.object(mods, "apply"):
+            share.install(*self.args)
+        self.assertEqual((external / "plugin.nro").read_bytes(), b"old")
+        self.assertEqual((self.old / "plugin.nro").read_bytes(), b"new")
+        backup = next((self.old.parent / ".share-backups").glob("*/Fighter"))
+        self.assertTrue(share.linked(backup))
+        self.assertTrue(backup.samefile(external))
+
+    def test_manifest_is_deterministic_and_covers_same_size_edits(self):
+        original = share.manifest(self.old)
+        os.utime(self.old / "plugin.nro", (1, 1))
+        self.assertEqual(original, share.manifest(self.old))
+        write(self.old / "plugin.nro", b"NEW")
+        self.assertNotEqual(original, share.manifest(self.old))
+        write(self.old / "plugin.nro", b"old")
+        write(self.old / "fighter/test/model/body/c80/skin.bin", b"change" * 3500)
+        self.assertNotEqual(original, share.manifest(self.old))
+
+    def test_paths_and_duplicate_files(self):
+        for bad in ["../plugin.nro", "a/.git/b", "x.dll", "a//b", "a:b", "x/COM1.txt", "x\\plugin.nro", "a/../b"]:
+            self.assertFalse(share.valid(bad), bad)
+        def entry(name):
+            return struct.pack("<H", len(name)) + name + struct.pack("<Q32s", 0, hashlib.sha256(b"").digest())
+        data = struct.pack("<I", 2) + entry(b"x") + entry(b"X")
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            list(share.entries(data, share.BLOCK))
+
+    def test_metadata_and_fallback(self):
+        write(self.old / "info.toml", b'version = 1.10 # trailing zero matters\n')
+        self.assertEqual(share.metadata(self.old)[1], "1.10")
+        write(self.old / "info.toml", b'bad toml')
+        key, version = share.metadata(self.old)
+        self.assertEqual(version, "")
+        self.assertEqual(key, share.metadata(self.old.parent / "Fighter Release v1.21")[0])
+        self.assertEqual(key, share.metadata(self.old.parent / "Fighter 1.10")[0])
+        self.assertNotEqual(key, share.metadata(self.old.parent / "Fighter 2")[0])
+
+
+@unittest.skipUnless(os.name == "nt" and (os.path.isfile(cc.CLANG) or shutil.which(cc.CLANG)), "Windows clang")
+class Peers(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        d = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(d.cleanup)
+        cls.exe = Path(d.name) / "peer.exe"
+        cmd = [cc.CLANG, *cc.CFLAGS, *cc.LINK_FLAGS, "/O2", str(ROOT / "tools/dev/modsharetest.c"),
+               "/Fo" + str(cls.exe.with_suffix(".obj")), "/Fe" + str(cls.exe), "/link", *cc.LINK_OPTIONS]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stdout + r.stderr)
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory(prefix="mod share ")
+        self.addCleanup(d.cleanup)
+        self.a, self.b = [Path(d.name) / name for name in ("A", "B")]
+
+    def exchange(self, responses=("1", "1"), damage=False, both=False, later_pick=None):
+        peers, logs = [], []
+        for i, root in enumerate((self.a, self.b)):
+            root.mkdir(parents=True, exist_ok=True)
+            (root / "helper.py").write_text(
+                f"import sys\nsys.path.insert(0, {str(ROOT / 'tools')!r})\nsys.stdout=sys.stderr\n"
+                "from pathlib import Path\nimport mod_share, mods\nmods.apply=lambda *a, **kw: None\n"
+                "mod_share.main(Path.cwd(), *sys.argv[1:])\n", encoding="utf-8")
+            log = (root / "log").open("w+b")
+            logs.append(log)
+            self.addCleanup(log.close)
+            p = subprocess.Popen([self.exe, str(i + 1), responses[i], sys.executable], cwd=root,
+                                 env=dict(os.environ, SSBU_SHARE_STAY="1"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=log, text=True)
+            peers.append(p)
+            self.addCleanup(p.stdout.close)
+            self.addCleanup(p.stdin.close)
+            self.addCleanup(p.wait, 5)
+            self.addCleanup(p.kill)
+        installed, sent = [], [[], []]
+        for tick in range(25):
+            for i, p in enumerate(peers):
+                cmd = "pick 0" if not tick and (not i or both) else "tick"
+                if tick == 8 and later_pick:
+                    cmd = later_pick(i) or cmd
+                p.stdin.write(cmd + "\n")
+                p.stdin.flush()
+                for line in p.stdout:
+                    if line == ".\n":
+                        break
+                    if line.startswith("installed "):
+                        installed.append(i)
+                        continue
+                    packet = bytearray.fromhex(line)
+                    if packet[3] == 7:
+                        block, = struct.unpack_from("<I", packet, 40)
+                        sent[i].append(block)
+                        if (damage == "manifest" and block == 0) or (damage == "plugin" and block > 0):
+                            packet[44] ^= 1
+                    peers[1-i].stdin.write(packet.hex() + "\n")
+                else:
+                    self.fail((self.a if not i else self.b).joinpath("log").read_text(errors="replace"))
+        for p in peers:
+            p.stdin.write("quit\n")
+            p.stdin.flush()
+            self.assertEqual(p.wait(5), 0)
+        for log in logs:
+            log.seek(0)
+        return installed, sent, [log.read().decode(errors="replace") for log in logs]
+
+    def test_only_changed_files_and_clean_replacement(self):
+        a = fixture(self.a, "1.10", b"new", "Fighter v1.10")
+        b = fixture(self.b, "1.9", b"old", "Fighter v1.9")
+        write(b / "stale.nro", b"obsolete")
+        write(a / "bonus.dat", b"extra")
+        installed, sent, logs = self.exchange()
+        self.assertEqual(installed, [1], logs)
+        self.assertIn("P2 wants your moveset", logs[0])
+        self.assertEqual(len(sent[0]), 4, sent)  # manifest, info, plugin, bonus. The 21 KB skin stays local.
+        self.assertEqual(share.manifest(b), share.manifest(a))
+        self.assertFalse((b / "stale.nro").exists())
+        self.assertEqual(next((self.b / "mods/.share-backups").glob("*/*/plugin.nro")).read_bytes(), b"old")
+        self.assertEqual((self.b / "mods/Other/plugin.nro").read_bytes(), b"unrelated")
+        self.assertEqual((self.b / "skyline/plugins/other.nro").read_bytes(), b"standalone")
+        self.assertFalse((self.b / "mods/Fighter v1.10").exists())
+
+    def test_non_picker_has_newer_copy(self):
+        a = fixture(self.a, "1.9", b"old")
+        b = fixture(self.b, "1.10", b"new")
+        installed, sent, logs = self.exchange()
+        self.assertEqual(installed, [0], logs)
+        self.assertFalse(sent[0])
+        self.assertEqual(share.manifest(a), share.manifest(b))
+
+    def test_only_a_deletion_needs_no_payload(self):
+        a = fixture(self.a, "1", b"same")
+        b = fixture(self.b, "1", b"same")
+        write(b / "plugins/obsolete.nro", b"retired")
+        installed, sent, logs = self.exchange()
+        self.assertEqual(installed, [1], logs)
+        self.assertEqual(sent, [[0], []])  # only the manifest
+        self.assertEqual(share.manifest(a), share.manifest(b))
+
+    def test_multiple_manifest_blocks_and_nested_plugin(self):
+        a = fixture(self.a, "2", b"same")
+        b = fixture(self.b, "1", b"same")
+        for i in range(30):
+            write(a / f"settings/part_{i}.txt", b"config")
+        write(a / "plugins/extra.nro", b"nested" * 9000)
+        installed, _, logs = self.exchange()
+        self.assertEqual(installed, [1], logs)
+        self.assertEqual(share.manifest(a), share.manifest(b))
+
+    def test_fresh_pick_rechecks_files_and_version_after_a_match(self):
+        a = fixture(self.a, "1.0", b"one")
+        b = fixture(self.b, "1.0", b"one")
+
+        def again(i):
+            if not i:
+                write(b / "info.toml", b'display_name = "Fighter"\nversion = "1.1"\n')
+                write(b / "plugin.nro", b"two")
+                return "pick 0"
+
+        installed, _, logs = self.exchange(later_pick=again)
+        self.assertIn("already matches", logs[1])
+        self.assertEqual(installed, [0], logs)
+        self.assertEqual(share.manifest(a), share.manifest(b))
+
+    def test_declined_offer_does_not_hide_a_different_fighter_pick(self):
+        a = fixture(self.a, "1.0", b"one")
+        fixture(self.b, "2.0", b"two")
+        write(self.b / "mods/Second/fighter/second/model/body/c01/skin.bin", b"second")
+        write(self.b / "dump/skyline/mods.txt", b"Fighter\nSecond\n")
+        installed, _, logs = self.exchange(("01", "11"), later_pick=lambda i: "pick 1" if i else None)
+        self.assertEqual(installed, [0], logs)
+        self.assertEqual((a / "plugin.nro").read_bytes(), b"one")
+        self.assertEqual((self.a / "mods/Second/fighter/second/model/body/c01/skin.bin").read_bytes(), b"second")
+
+    def test_missing_version_can_choose_own_copy(self):
+        a = fixture(self.a, "", b"one")
+        fixture(self.b, "", b"two")
+        installed, _, logs = self.exchange(("1", "01"))
+        self.assertEqual(installed, [0], logs)
+        self.assertEqual((a / "plugin.nro").read_bytes(), b"two")
+
+    def test_equal_version_different_plugin_both_picked(self):
+        a = fixture(self.a, "1", b"one")
+        b = fixture(self.b, "1", b"two")
+        installed, sent, logs = self.exchange(both=True)
+        self.assertEqual(installed, [0], logs)
+        self.assertEqual(share.manifest(a), share.manifest(b))
+        self.assertEqual(len(sent[1]), 2)
+
+    def test_equal_no_prompt(self):
+        for root in (self.a, self.b):
+            fixture(root, "1", b"same")
+        installed, sent, logs = self.exchange(("", ""))
+        self.assertEqual((installed, sent), ([], [[], []]), logs)
+        self.assertIn("already matches", logs[1])
+
+    def test_bad_block_keeps_old_copy(self):
+        fixture(self.a, "", b"new")
+        b = fixture(self.b, "", b"old")
+        installed, _, logs = self.exchange(damage="plugin")
+        self.assertEqual(installed, [], logs)
+        self.assertIn("wrong contents", logs[1])
+        self.assertEqual((b / "plugin.nro").read_bytes(), b"old")
+
+    def test_bad_manifest_stops_before_file_transfer(self):
+        fixture(self.a, "2", b"new")
+        b = fixture(self.b, "1", b"old")
+        installed, sent, logs = self.exchange(damage="manifest")
+        self.assertEqual(installed, [], logs)
+        self.assertEqual(sent[0], [0])
+        self.assertIn("wrong file list", logs[1])
+        self.assertEqual((b / "plugin.nro").read_bytes(), b"old")
+
+    def test_new_moveset(self):
+        a = fixture(self.a, "2.0", b"new")
+        installed, _, logs = self.exchange()
+        self.assertEqual(installed, [1], logs)
+        self.assertEqual(share.manifest(a), share.manifest(self.b / "mods/Fighter"))
+
+    def test_owner_declines(self):
+        fixture(self.a, "2.0", b"new")
+        installed, sent, logs = self.exchange(("0", "1"))
+        self.assertEqual((installed, sent), ([], [[], []]), logs)
+        self.assertIn("declined", logs[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -291,7 +291,7 @@ def share_add(tree, folder):
         log("turned off, on the same costume: " + ", ".join(off))
     set_switches(tree, [folder], True)
     normalize_picks(tree, prefer=[folder])
-    mods.apply(tree, log)
+    mods.apply(tree, log, require_plugins=True)
     return off
 
 

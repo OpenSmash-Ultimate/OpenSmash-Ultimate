@@ -1,28 +1,15 @@
-/* Mod sharing: a player picks a fighter from a mod that another player of the room does not have; that one is told, asks for
- * it, the owner says yes, and the mod comes over and is on. (Not an HLE of anything: named hle_ so every build's runtime
- * file pattern takes it.)
- *
- * Rooms of players who know each other take other mods (net.h "Mod sharing": a private room, LAN, a lobby code). There
- * each game tells the others its mods (LIST) and the ones its select screen shows as picked (PICK). A game without a picked
- * one asks its player ("ask for it?"), then the owner's game (WANT); its player says yes or no (ANSWER). After a yes the
- * files come straight from the owner's game (INFO, then the blocks this game asks for: GET, BLOCK), into
- * mods/.incoming first; whole and as announced, they become a folder of mods/, tools/os_mods.py turns it on (and what
- * takes the same costume slots off), and the game starts again by itself, into the same room.
- *
- * A mod's plugin is code: nothing comes without both players' yes. A name that leaves the mod's folder, and programs of
- * the PC (.exe, .bat ...), are never written, whatever the other game says.
- *
- * Windows (the plugins run live there: hle_live.c); elsewhere rooms go by the mods, as before.
- * Tests: SSBU_SHARE_YES=1 every question answered yes, =0 no; SSBU_SHARE_PICK=<folder> that mod picked, 25 s after the way into a room;
- * SSBU_SHARE_STAY=1 no new start at the end; SSBU_SHARE_LOG=1 the messages counted, every five seconds; SSBU_MOD_SHARE=0
- * all of it off. */
+/* Private rooms on Windows. Only a picked moveset is advertised. The peer compares its manifest
+ * (including bundled plugins), then asks for that copy or offers its own. Both players approve.
+ * tools/mod_share.py reads info.toml and makes the file list, then verifies and installs a clean
+ * folder. The network thread only queues requests and fills blocks requested by the share thread.
+ * Test switches: SSBU_SHARE_PICK=<folder>, SSBU_SHARE_YES=1 or 0, SSBU_SHARE_STAY=1,
+ * SSBU_SHARE_LOG=1. SSBU_MOD_SHARE=0 disables sharing. */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "host.h"
-#include "links.h"
 #include "swap.h"
 #include "net.h"
 #include "gpu_menu.h"
@@ -33,46 +20,51 @@ void mod_share_picture(unsigned long long chara, unsigned long long kind, unsign
 void mod_share_start(const char *root) { (void)root; }
 void mod_share_picture(unsigned long long chara, unsigned long long kind, unsigned slot) { (void)chara; (void)kind; (void)slot; }
 #else
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
 
-int mods_run_tool(const char *args, unsigned wait_ms);   /* (hle_mod_switch.c: tools/os_mods.py, its exit code) */
 void settings_restart(void);
 int game_fight_on(void);
-int ldn_role(void);                                      /* (hle_net.c: 0 in no Local Wireless room, 1 its host, 2 in another's) */
+int ldn_role(void);
 
 #define SAY(...) do { fprintf(stderr, "[share] " __VA_ARGS__); fputc('\n', stderr); fflush(stderr); } while (0)
 #define BLOCK 1024u
 #define MODS 256
-#define NAME 100              /* (a mod's folder, UTF-8, with its 0) */
+#define NAME 100
 #define PEERS 8
-#define PICKS 4
+#define NOTICES (2 * PEERS)  /* A peer's own pick and their offer for our pick are independent. */
 #define SIZE_MOST (4ull << 30)
 #define MANIFEST_MOST (8u << 20)
 
-enum { M_LIST = 1, M_PICK, M_WANT, M_ANSWER, M_INFO, M_GET, M_BLOCK };
-#define HEAD 4                /* 'M' 'S' version type */
-#define VERSION 1
-
-typedef struct Slot { u64 chara, kind; u8 slot; } Slot;   /* (hash40 of ui_chara_<fighter> and fighter_kind_<fighter>) */
-typedef struct Mod { char name[NAME]; u32 hash; u64 size; Slot *slots; int nslots; } Mod;
-typedef struct Peer {
-    u32 ip;
-    char who[33];
-    u64 heard;
-    int nmods;
-    struct { char name[NAME]; u32 hash; u64 size; } mods[MODS];
-    u32 picks[PICKS];
-    int npicks;
-} Peer;
-
-static char root[1024], my_name[33];
+/* MS v2: type, pick sequence and SHA-256 of the manifest on every message. */
+enum { M_PICK = 1, M_OFFER, M_WANT, M_ANSWER, M_INFO, M_GET, M_BLOCK };
+enum { HEAD = 40, VERSION = 2, VER = 32 };
+typedef struct Digest { u8 b[32]; } Digest;
+typedef struct Request { u32 ip, seq; Digest hash; } Request;
+typedef struct Item { char name[NAME], version[VER]; Digest key; u64 size; } Item;
+typedef struct Pick { Request req; Item item; char who[33]; int offered; u64 heard; } Pick;
+typedef struct Slot { u64 chara, kind; unsigned slot; } Slot;
+typedef struct File { char path[401]; u64 size, at; Digest hash; } File;
+typedef struct Package {
+    Digest hash;
+    u8 *manifest;
+    u32 manifest_len, count;
+    File *files;
+    u64 total;
+    char dir[1200];
+    FILE *open;
+    u32 open_i;
+} Package;
+typedef struct Mod { Item item; Slot *slots; int nslots; Package pack; } Mod;
+static char root[1024], my_name[33], session[64], scratch[1200];
 static Mod mods[MODS];
-static volatile LONG nmods = -1;             /* -1: not read yet */
-static Peer peers[PEERS];
-static SRWLOCK lock = SRWLOCK_INIT;          /* peers, picks, the queue, the download's blocks (the network's thread and this one's) */
-static u32 picks[PICKS];
-static int npicks;
+static volatile LONG nmods = -1, list_again;
+static Pick peers[NOTICES];
+static SRWLOCK lock = SRWLOCK_INIT;
 static int auto_answer = -1;
 static volatile LONG heard_n;
+static Mod *picked;
+static u32 sequence;
 
 static u64 now(void) { return GetTickCount64(); }
 static void w16(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
@@ -81,28 +73,45 @@ static void w64(u8 *p, u64 v) { w32(p, (u32)v); w32(p + 4, (u32)(v >> 32)); }
 static u32 r16(const u8 *p) { return p[0] | (u32)p[1] << 8; }
 static u32 r32(const u8 *p) { return r16(p) | r16(p + 2) << 16; }
 static u64 r64(const u8 *p) { return r32(p) | (u64)r32(p + 4) << 32; }
-static void head(u8 *p, int type) { p[0] = 'M'; p[1] = 'S'; p[2] = VERSION; p[3] = (u8)type; }
-static u64 fnv(u64 h, const void *p, size_t n) {
-    const u8 *b = p;
-    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001b3ull;
-    return h;
+static u64 aligned(u64 n) { return (n + BLOCK - 1) / BLOCK * BLOCK; }
+static int same(Digest a, Digest b) { return !memcmp(a.b, b.b, sizeof a.b); }
+static int matches(Request a, Request b) { return a.ip == b.ip && a.seq == b.seq && same(a.hash, b.hash); }
+static void hex_digest(char text[65], Digest hash) {
+    for (int i = 0; i < 32; i++) snprintf(text + i * 2, 3, "%02x", hash.b[i]);
 }
-#define FNV0 0xcbf29ce484222325ull
-static u64 hash40(const char *s) {
-    u32 crc = ~0u;
-    size_t n = strlen(s);
-    for (size_t i = 0; i < n; i++) {
-        crc ^= (u8)s[i];
-        for (int k = 0; k < 8; k++) crc = crc >> 1 ^ (0xEDB88320u & (0u - (crc & 1)));
+static void head(u8 *p, int type, Request req) {
+    p[0] = 'M'; p[1] = 'S'; p[2] = VERSION; p[3] = (u8)type;
+    w32(p + 4, req.seq); memcpy(p + 8, req.hash.b, 32);
+}
+static int digest(const u8 *data, u32 n, Digest *out) {
+    return BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (PUCHAR)data, n, out->b, sizeof out->b) >= 0;
+}
+
+/* Only numeric releases are ordered. Missing, equal or ambiguous versions need a choice. */
+static int version_parts(const char *v, u32 parts[16]) {
+    if (*v == 'v' || *v == 'V') v++;
+    for (int i = 0; i < 16; i++) {
+        size_t n = strspn(v, "0123456789");
+        if (!n || n > 9) return 0;
+        parts[i] = (u32)strtoul(v, NULL, 10);
+        v += n;
+        if (!*v) return 1;
+        if (*v++ != '.') return 0;
     }
-    return (u64)(n & 0xFF) << 32 | (u32)~crc;
+    return 0;
+}
+static int compare_versions(const char *a, const char *b) {
+    u32 x[16] = {0}, y[16] = {0};
+    if (!version_parts(a, x) || !version_parts(b, y)) return 0;
+    for (int i = 0; i < 16; i++) if (x[i] != y[i]) return x[i] > y[i] ? 1 : -1;
+    return 0;
 }
 
 /* ---- names and folders --------------------------------------------------------------------------------------------- */
 /* Whether a path from another player's game stays inside the mod's folder and is a mod's file. */
 int mod_share_path_ok(const char *s) {
     static const char *const never[] = {".exe", ".bat", ".cmd", ".com", ".scr", ".pif", ".msi", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf",
-                                        ".wsh", ".hta", ".lnk", ".url", ".reg", ".dll", ".sys", ".cpl", ".jar", ".py", ".pyw", ".sh", ".inf", ".chm"};
+                                        ".wsh", ".hta", ".lnk", ".url", ".reg", ".dll", ".sys", ".cpl", ".jar", ".py", ".pyw", ".sh", ".inf", ".chm", ".so", ".dylib"};
     static const char *const devices[] = {"con", "prn", "aux", "nul", "com", "lpt"};
     size_t n = strlen(s);
     if (!n || n > 400 || s[0] == '/') return 0;
@@ -121,89 +130,136 @@ int mod_share_path_ok(const char *s) {
     for (size_t k = 0; dot && k < sizeof never / sizeof *never; k++) if (!_stricmp(dot, never[k])) return 0;
     return 1;
 }
-static int name_ok(const char *s) { return !strchr(s, '/') && strlen(s) < NAME && mod_share_path_ok(s) && !strchr(s, '\''); }
+static int name_ok(const char *s) { return !strchr(s, '/') && strlen(s) < NAME && mod_share_path_ok(s); }
 
-typedef struct File { char *path; u64 size; } File;   /* (path: from the mod's folder, '/' between) */
-typedef struct Files { File *f; int n, room; u64 bytes; } Files;
-static void files_free(Files *l) { for (int i = 0; i < l->n; i++) free(l->f[i].path); free(l->f); memset(l, 0, sizeof *l); }
-static void walk(const char *dir, const char *rel, int depth, Files *out, Mod *m) {
-    char pat[1600];
-    WIN32_FIND_DATAA fd;
-    snprintf(pat, sizeof pat, "%s/*", dir);
-    HANDLE h = FindFirstFileA(pat, &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
-    do {
-        if (fd.cFileName[0] == '.') continue;
-        u64 size = (u64)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
-        if (!link_followed(dir, &fd, &size)) continue;
-        char sub[1600], r[1200];
-        snprintf(sub, sizeof sub, "%s/%s", dir, fd.cFileName);
-        snprintf(r, sizeof r, "%s%s%s", rel, *rel ? "/" : "", fd.cFileName);
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            const char *f = m ? strstr(r, "fighter/") : NULL;   /* (.../fighter/<name>/.../cNN: a costume of that fighter's) */
-            const char *c = fd.cFileName;
-            size_t l = strlen(c);
-            if (f && (f == r || f[-1] == '/') && c[0] == 'c' && l >= 3 && l <= 4 && strspn(c + 1, "0123456789") == l - 1) {
-                char who[64], text[96];
-                int slot = atoi(c + 1), w = (int)strcspn(f + 8, "/");
-                snprintf(who, sizeof who, "%.*s", w < 60 ? w : 60, f + 8);
-                Slot s = {0, 0, (u8)slot};
-                snprintf(text, sizeof text, "ui_chara_%s", who); s.chara = hash40(text);
-                snprintf(text, sizeof text, "fighter_kind_%s", who); s.kind = hash40(text);
-                int have = slot > 255;
-                for (int i = 0; i < m->nslots && !have; i++) have = m->slots[i].chara == s.chara && m->slots[i].slot == s.slot;
-                Slot *more = have ? NULL : realloc(m->slots, (size_t)(m->nslots + 1) * sizeof *more);
-                if (more) { m->slots = more; m->slots[m->nslots++] = s; }
-            }
-            if (depth < 16) walk(sub, r, depth + 1, out, m);
-        } else {
-            if (out->n == out->room) {
-                int room = out->room ? out->room * 2 : 256;
-                File *f = realloc(out->f, (size_t)room * sizeof *f);
-                if (!f) break;
-                out->f = f; out->room = room;
-            }
-            out->f[out->n].path = _strdup(r);
-            out->f[out->n].size = size;
-            out->bytes += out->f[out->n++].size;
-        }
-    } while (FindNextFileA(h, &fd));
-    FindClose(h);
+static int workspace(void) {
+    if (scratch[0]) return 1;
+    char path[1200];
+    snprintf(path, sizeof path, "%s/mods", root);
+    CreateDirectoryA(path, NULL);
+    snprintf(path, sizeof path, "%s/mods/.incoming", root);
+    CreateDirectoryA(path, NULL);
+    if (GetFileAttributesA(path) & FILE_ATTRIBUTE_REPARSE_POINT) return 0;
+    static u32 counter;
+    snprintf(session, sizeof session, "%lx-%llx-%x", GetCurrentProcessId(), (unsigned long long)now(), ++counter);
+    snprintf(scratch, sizeof scratch, "%s/%s", path, session);
+    if (CreateDirectoryA(scratch, NULL)) return 1;
+    scratch[0] = 0;
+    return 0;
 }
-
-/* This game's mods: the folders ARCropolis was shown at the start (dump/skyline/mods.txt), a pack's parts as the pack. */
-static void read_mods(void) {
-    char path[1200], line[1024];
-    int n = 0;
-    snprintf(path, sizeof path, "%s/dump/skyline/mods.txt", root);
-    FILE *f = fopen(path, "r");
-    while (f && n < MODS && fgets(line, sizeof line, f)) {
-        line[strcspn(line, "\r\n/")] = 0;
-        if (!*line || *line == '.' || strlen(line) >= NAME) continue;
-        int have = 0;
-        for (int i = 0; i < n; i++) have |= !strcmp(mods[i].name, line);
-        if (have) continue;
-        Files l = {0};
-        Mod *m = &mods[n];
-        memset(m, 0, sizeof *m);
-        snprintf(m->name, sizeof m->name, "%s", line);
-        snprintf(path, sizeof path, "%s/mods/%s", root, line);
-        walk(path, "", 0, &l, m);
-        m->size = l.bytes;
-        m->hash = net_mod_folder_hash(path);
-        files_free(&l);
-        n++;
+static void tidy(void) {
+    if (*scratch && RemoveDirectoryA(scratch)) scratch[0] = 0;
+}
+static FILE *generated(const char *action, const char *folder, const char *file, char path[1400]) {
+    char args[300];
+    if (!workspace()) return NULL;
+    snprintf(path, 1400, "%s/%s", scratch, file);
+    snprintf(args, sizeof args, "%s %s%s%s%s", action, session, folder ? " \"" : "", folder ? folder : "", folder ? "\"" : "");
+    if (mods_run_script("mod_share.py", args, 600000, NULL)) return NULL;
+    return fopen(path, "rb");
+}
+static void package_close(Package *p) {
+    if (p->open) fclose(p->open);
+    free(p->manifest); free(p->files);
+    memset(p, 0, sizeof *p);
+}
+static int parse_manifest(Package *p, const u8 *data, u32 len) {
+    if (len < 4 || len > MANIFEST_MOST || !digest(data, len, &p->hash)) return 0;
+    p->count = r32(data);
+    if (!p->count || p->count > (len - 4) / 43) return 0;
+    p->files = calloc(p->count, sizeof *p->files);
+    if (!p->files) return 0;
+    p->manifest_len = len;
+    p->total = aligned(len);
+    u32 at = 4;
+    for (u32 i = 0; i < p->count; i++) {
+        File *f = &p->files[i];
+        if (len - at < 42) return 0;
+        u32 n = r16(data + at);
+        if (!n || n > 400 || len - at < n + 42) return 0;
+        memcpy(f->path, data + at + 2, n);
+        if (strlen(f->path) != n || !mod_share_path_ok(f->path) || (i && strcmp(p->files[i-1].path, f->path) >= 0)) return 0;
+        f->size = r64(data + at + 2 + n);
+        memcpy(f->hash.b, data + at + 10 + n, 32);
+        f->at = p->total;
+        if (f->size > SIZE_MOST - p->total) return 0;
+        p->total += aligned(f->size);
+        at += 42 + n;
     }
-    if (f) fclose(f);
-    InterlockedExchange(&nmods, n);
-    SAY("%d mod%s to compare with the room's players", n, n == 1 ? "" : "s");
+    return at == len;
 }
-static volatile LONG list_again;
-void mod_share_again(void) { InterlockedExchange(&list_again, 1); }   /* (hle_swap.c: a mod went into this game) */
-static Mod *mine(u32 hash) {
-    for (LONG i = 0; i < nmods; i++) if (mods[i].hash == hash) return &mods[i];
+static int prepare(Mod *m) {
+    Package *p = &m->pack;
+    /* Recheck on each new selection, not on every retransmitted notice. A moveset
+     * can change on disk while we're still in the same room. */
+    package_close(p);
+    char path[1400] = "";
+    FILE *f = generated("pack", m->item.name, "manifest", path);
+    long n = f && !fseek(f, 0, SEEK_END) ? ftell(f) - VER : 0;
+    if (n > 0 && (u32)n <= MANIFEST_MOST) p->manifest = malloc((size_t)n);
+    int ok = p->manifest && !fseek(f, 0, SEEK_SET) && fread(m->item.version, 1, VER, f) == VER && !m->item.version[VER - 1] &&
+             fread(p->manifest, 1, (size_t)n, f) == (size_t)n &&
+             parse_manifest(p, p->manifest, (u32)n);
+    if (f) fclose(f);
+    if (*path) DeleteFileA(path);
+    tidy();
+    if (!ok) { package_close(p); SAY("could not hash %s", m->item.name); return 0; }
+    snprintf(p->dir, sizeof p->dir, "%s/mods/%s", root, m->item.name);
+    m->item.size = p->total;
+    SAY("%s: %u files, SHA-256 %02x%02x%02x%02x...", m->item.name, p->count, p->hash.b[0], p->hash.b[1], p->hash.b[2], p->hash.b[3]);
+    return 1;
+}
+static Mod *mine(Digest hash) {
+    for (LONG i = 0; i < nmods; i++) if (mods[i].pack.manifest && same(mods[i].pack.hash, hash)) return &mods[i];
     return NULL;
 }
+static Mod *counterpart(const Item *item) {
+    Mod *by_key = NULL;
+    int count = 0;
+    for (LONG i = 0; i < nmods; i++) {
+        if (!_stricmp(mods[i].item.name, item->name)) return &mods[i];
+        if (same(mods[i].item.key, item->key)) { by_key = &mods[i]; count++; }
+    }
+    return count == 1 ? by_key : NULL;
+}
+static void read_mods(void) {
+    char path[1400] = "", line[512];
+    FILE *f = generated("catalog", NULL, "catalog", path);
+    if (!f) { SAY("could not read movesets"); tidy(); return; }
+    picked = NULL;
+    for (LONG i = 0; i < nmods; i++) { free(mods[i].slots); package_close(&mods[i].pack); }
+    memset(mods, 0, sizeof mods);
+    int n = 0;
+    Mod *m = NULL;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] == 'M') {
+            if (n == MODS) break;
+            m = NULL;
+            char *name = line + 2, *key = strchr(name, '\t');
+            if (!key) continue;
+            *key++ = 0;
+            if (strlen(key) != 64 || !name_ok(name)) continue;
+            m = &mods[n++];
+            snprintf(m->item.name, NAME, "%s", name);
+            for (int j = 0; j < 32; j++) {
+                char byte[3] = {key[2*j], key[2*j+1], 0};
+                m->item.key.b[j] = (u8)strtoul(byte, NULL, 16);
+            }
+        } else if (m && line[0] == 'S') {
+            Slot s;
+            if (sscanf(line + 2, "%llx\t%llx\t%u", &s.chara, &s.kind, &s.slot) != 3) continue;
+            Slot *more = realloc(m->slots, (size_t)(m->nslots + 1) * sizeof *more);
+            if (more) { m->slots = more; m->slots[m->nslots++] = s; }
+        }
+    }
+    fclose(f);
+    DeleteFileA(path);
+    tidy();
+    InterlockedExchange(&nmods, n);
+    SAY("%d movesets available for sharing", n);
+}
+void mod_share_again(void) { InterlockedExchange(&list_again, 1); }
 
 /* ---- the picks: the select screen's pictures (hle_skyline.c ui_path) ------------------------------------------------- */
 static volatile LONG pic_n;
@@ -219,32 +275,33 @@ void mod_share_picture(unsigned long long chara, unsigned long long kind, unsign
     pic.chara = chara & 0xFFFFFFFFFFull; pic.kind = kind & 0xFFFFFFFFFFull; pic.slot = slot; pic.at = t;
     ReleaseSRWLockExclusive(&lock);
 }
-static void pick_add(u32 hash) {   /* (lock held) the newest first */
-    int k = 0;
-    while (k < npicks && picks[k] != hash) k++;
-    if (k == npicks && npicks < PICKS) npicks++;
-    for (k = k < npicks ? k : npicks - 1; k > 0; k--) picks[k] = picks[k - 1];
-    picks[0] = hash;
+static void select_mod(Mod *m) {
+    if (picked == m) return;
+    picked = NULL;
+    if (!m) return;
+    if (!prepare(m)) { menu_say("Could not check this moveset's files.", 6000); return; }
+    sequence++;
+    picked = m;
+    SAY("picked: %s", m->item.name);
 }
 static void picks_look(void) {
+    Mod *choice = NULL;
     AcquireSRWLockExclusive(&lock);
-    if (pic.at && pic.at != pic_seen.at && now() - pic.at > 1200) {   /* (stayed on it) */
-        pic_seen = pic;
-        if (pic_n <= 6)
-            for (LONG i = 0; i < nmods; i++)
-                for (int k = 0; k < mods[i].nslots; k++)
-                    if (mods[i].slots[k].slot == pic.slot && (mods[i].slots[k].chara == pic.chara || (pic.kind && mods[i].slots[k].kind == pic.kind))) {
-                        if (!npicks || picks[0] != mods[i].hash) SAY("picked: %s", mods[i].name);
-                        pick_add(mods[i].hash);
-                        break;
-                    }
-    }
+    if (!pic.at || pic.at == pic_seen.at || now() - pic.at < 1200) { ReleaseSRWLockExclusive(&lock); return; }
+    pic_seen = pic;
+    if (pic_n <= 6)
+        for (LONG i = 0; i < nmods; i++)
+            for (int k = 0; k < mods[i].nslots; k++) {
+                Slot s = mods[i].slots[k];
+                if (s.slot == pic.slot && (s.chara == pic.chara || (pic.kind && s.kind == pic.kind))) { choice = &mods[i]; break; }
+            }
     ReleaseSRWLockExclusive(&lock);
+    select_mod(choice);
 }
 
 /* ---- questions ------------------------------------------------------------------------------------------------------ */
 /* -1 not yet, 0 no, 1 yes. One at a time, never over a fight. */
-enum { BY_TAKER = 1, BY_OWNER };
+enum { BY_TAKER = 1, BY_OWNER, BY_OLD_ROOM };
 static int asking;   /* (whose question is up) */
 static char sending[200];   /* (the progress of a mod going out) */
 static int ask(int by, const char *q, const char *detail) {
@@ -265,135 +322,109 @@ static const char *size_text(u64 n, char *out, size_t cap) {
     return out;
 }
 
-/* ---- the owner's side: a mod as one run of bytes, its list of files first ---------------------------------------------- */
-typedef struct Package { u32 hash; u8 *manifest; u32 manifest_len; Files files; u64 *at, total, sum; char dir[1200]; FILE *open; int open_i; u64 used; } Package;
-static Package packages[4];
-static struct { u32 ip, hash; int yes; } answers[64];   /* (what this player said to whom) */
-static int nanswers;
-typedef struct Get { u32 ip, hash, block; } Get;
+/* ---- owner's side ---- */
+typedef struct Answer { Request req; int yes; u64 offer_at, offer_until; } Answer;
+static Answer answers[PEERS];
+typedef struct Want { Request req; char who[33]; } Want;
+static Want wants[16], pending;
+static int nwants;
+typedef struct Get { Request req; u32 block; } Get;
 #define GETS 8192
 static Get gets[GETS];
-static u32 get_in, get_out;                              /* (lock held) */
-static struct { u32 ip, hash; } wants[16];               /* (asked for, not looked at yet; lock held) */
-static int nwants;
-
-static void package_close(Package *p) {
-    if (p->open) fclose(p->open);
-    free(p->manifest); free(p->at); files_free(&p->files);
-    memset(p, 0, sizeof *p);
+static u32 get_in, get_out;
+static int permission(Request r) {
+    for (int i = 0; i < PEERS; i++) if (matches(answers[i].req, r)) return answers[i].yes;
+    return -1;
 }
-static size_t package_read(Package *p, u64 at, u8 *out, size_t n) {
-    size_t got = 0;
-    while (got < n && at < p->total) {
-        size_t k;
-        if (at < p->manifest_len) {
-            k = p->manifest_len - at < n - got ? (size_t)(p->manifest_len - at) : n - got;
-            memcpy(out + got, p->manifest + at, k);
-        } else {
-            int lo = 0, hi = p->files.n - 1;
-            while (lo < hi) { int mid = (lo + hi + 1) / 2; if (p->at[mid] <= at) lo = mid; else hi = mid - 1; }
-            while (lo < p->files.n && at >= p->at[lo] + p->files.f[lo].size) lo++;   /* (empty files) */
-            if (lo >= p->files.n) break;
-            if (!p->open || p->open_i != lo) {
-                char path[2600];
-                if (p->open) fclose(p->open);
-                snprintf(path, sizeof path, "%s/%s", p->dir, p->files.f[lo].path);
-                p->open = fopen(path, "rb");
-                p->open_i = lo;
-                if (!p->open) break;
-            }
-            u64 in = at - p->at[lo], left = p->files.f[lo].size - in;
-            k = left < n - got ? (size_t)left : n - got;
-            _fseeki64(p->open, (long long)in, SEEK_SET);
-            if (fread(out + got, 1, k, p->open) != k) break;
-        }
-        got += k; at += k;
-    }
-    return got;
+static Answer *remember(Request r, int yes) {
+    int i = 0;
+    while (i < PEERS - 1 && answers[i].req.ip && answers[i].req.ip != r.ip) i++;
+    answers[i] = (Answer){r, yes};
+    return &answers[i];
 }
-static Package *package_of(u32 hash) {
-    Package *old = &packages[0];
-    for (int i = 0; i < 4; i++) {
-        if (packages[i].manifest && packages[i].hash == hash) { packages[i].used = now(); return &packages[i]; }
-        if (packages[i].used < old->used) old = &packages[i];
-    }
-    Mod *m = mine(hash);
-    if (!m) return NULL;
-    package_close(old);
-    Package *p = old;
-    snprintf(p->dir, sizeof p->dir, "%s/mods/%s", root, m->name);
-    Files all = {0};
-    walk(p->dir, "", 0, &all, NULL);
-    for (int i = 0; i < all.n; i++) {   /* (what the other game would turn down is not sent) */
-        if (!mod_share_path_ok(all.f[i].path)) { free(all.f[i].path); continue; }
-        all.f[p->files.n++] = all.f[i];
-        p->files.bytes += all.f[i].size;
-    }
-    p->files.f = all.f;
-    size_t len = 4;
-    for (int i = 0; i < p->files.n; i++) len += 10 + strlen(p->files.f[i].path);
-    p->manifest = malloc(len);
-    p->at = malloc(((size_t)p->files.n + 1) * sizeof *p->at);
-    if (!p->manifest || !p->at || len > MANIFEST_MOST || !p->files.n) { package_close(p); return NULL; }
-    p->hash = hash;
-    p->manifest_len = (u32)len;
-    p->total = len;
-    u8 *w = p->manifest;
-    w32(w, (u32)p->files.n); w += 4;
-    for (int i = 0; i < p->files.n; i++) {
-        size_t l = strlen(p->files.f[i].path);
-        w16(w, (u32)l); memcpy(w + 2, p->files.f[i].path, l); w64(w + 2 + l, p->files.f[i].size);
-        w += 10 + l;
-        p->at[i] = p->total;
-        p->total += p->files.f[i].size;
-    }
-    u8 *buf = malloc(1 << 20);
-    p->sum = FNV0;
-    for (u64 at = 0; buf && at < p->total;) {
-        size_t k = package_read(p, at, buf, p->total - at < 1 << 20 ? (size_t)(p->total - at) : 1 << 20);
-        if (!k) { free(buf); package_close(p); return NULL; }
-        p->sum = fnv(p->sum, buf, k);
-        at += k;
-    }
-    free(buf);
-    p->used = now();
-    SAY("%s is ready to send: %d files, %llu bytes", m->name, p->files.n, (unsigned long long)p->total);
-    return p;
-}
-static Peer *peer_by_ip(u32 ip) { for (int i = 0; i < PEERS; i++) if (peers[i].ip == ip) return &peers[i]; return NULL; }
-static void send_answer(u32 ip, u32 hash, int yes) {
-    u8 p[64];
-    head(p, M_ANSWER); w32(p + 4, hash); p[8] = (u8)yes;
-    net_share_send(ip, p, 9);
-    if (!yes) return;
-    Package *k = package_of(hash);
-    if (!k) { p[8] = 0; net_share_send(ip, p, 9); return; }
-    head(p, M_INFO); w32(p + 4, hash); w32(p + 8, k->manifest_len); w64(p + 12, k->total); w64(p + 20, k->sum);
-    net_share_send(ip, p, 28);
+static void advertise(Mod *m, u32 ip, u32 seq) {
+    u8 b[HEAD + 32 + 8 + 32 + VER + NAME] = {0};
+    head(b, ip ? M_OFFER : M_PICK, (Request){ip, seq, m->pack.hash});
+    memcpy(b + HEAD, my_name, strlen(my_name));
+    w64(b + HEAD + 32, m->item.size);
+    memcpy(b + HEAD + 40, m->item.key.b, 32);
+    memcpy(b + HEAD + 72, m->item.version, VER);
+    memcpy(b + HEAD + 72 + VER, m->item.name, NAME);
+    net_share_send(ip, b, sizeof b);
 }
 static void owner_tick(void) {
-    static u32 q_ip, q_hash;
-    AcquireSRWLockExclusive(&lock);
-    if (!q_ip && nwants) { q_ip = wants[0].ip; q_hash = wants[0].hash; memmove(wants, wants + 1, (size_t)--nwants * sizeof *wants); }
-    Peer *p = q_ip ? peer_by_ip(q_ip) : NULL;
-    char who[33] = "A player";
-    if (p && p->who[0]) snprintf(who, sizeof who, "%s", p->who);
-    ReleaseSRWLockExclusive(&lock);
-    if (!q_ip) return;
-    Mod *m = mine(q_hash);
-    int a = -1;
-    for (int i = 0; i < nanswers; i++) if (answers[i].ip == q_ip && answers[i].hash == q_hash) a = answers[i].yes;
-    if (!m) a = 0;
-    if (a < 0) {
-        char q[200], d[300], s[32];
-        snprintf(q, sizeof q, "%s wants your mod!", who);
-        snprintf(d, sizeof d, "%s (%s)\nSend it? You can keep playing meanwhile.", m->name, size_text(m->size, s, sizeof s));
-        if ((a = ask(BY_OWNER, q, d)) < 0) return;
-        if (nanswers < 64) { answers[nanswers].ip = q_ip; answers[nanswers].hash = q_hash; answers[nanswers++].yes = a; }
-        if (a) { snprintf(sending, sizeof sending, "Sending %s to %s", m->name, who); menu_progress(sending, "", 0, 4000); }
+    u64 t = now();
+    for (int i = 0; i < PEERS; i++) {
+        Answer *a = &answers[i];
+        if (!a->req.ip) continue;
+        if (!ldn_in_network(a->req.ip) || (a->offer_until && t >= a->offer_until)) { *a = (Answer){0}; continue; }
+        if (a->offer_until && t - a->offer_at >= 1000) {
+            Mod *m = mine(a->req.hash);
+            if (m) advertise(m, a->req.ip, a->req.seq);
+            a->offer_at = t;
+        }
     }
-    send_answer(q_ip, q_hash, a);
-    q_ip = 0;
+    AcquireSRWLockExclusive(&lock);
+    if (!pending.req.ip && nwants) { pending = wants[0]; memmove(wants, wants + 1, (size_t)--nwants * sizeof *wants); }
+    ReleaseSRWLockExclusive(&lock);
+    Request r = pending.req;
+    if (!r.ip) return;
+    int here = ldn_in_network(r.ip);
+    Mod *m = mine(r.hash);
+    int a = permission(r);
+    if (asking == BY_OWNER && (!here || !m)) {
+        if (menu_ask_answer() < 0) return;
+        asking = 0;
+    }
+    if (here && a < 0 && m && ((m == picked && r.seq == sequence) || asking == BY_OWNER)) {
+        const char *who = pending.who[0] ? pending.who : "A player";
+        char q[200], d[300], s[32];
+        snprintf(q, sizeof q, "%s wants your moveset!", who);
+        snprintf(d, sizeof d, "Send %s %s (%s), including its plugins?", m->item.name, m->item.version, size_text(m->item.size, s, sizeof s));
+        if ((a = ask(BY_OWNER, q, d)) < 0) return;
+        remember(r, a);
+        if (a) { snprintf(sending, sizeof sending, "Sending %s to %s", m->item.name, who); menu_progress(sending, "", 0, 4000); }
+    }
+    u8 p[HEAD + 12];
+    int yes = a == 1 && m && here;
+    head(p, M_ANSWER, r); p[HEAD] = (u8)yes;
+    net_share_send(r.ip, p, HEAD + 1);
+    if (yes) {
+        /* The offer reached them. Keep serving their download without advertising it again. */
+        for (int i = 0; i < PEERS; i++) if (matches(answers[i].req, r)) answers[i].offer_until = 0;
+        head(p, M_INFO, r);
+        w32(p + HEAD, m->pack.manifest_len); w64(p + HEAD + 4, m->pack.total);
+        net_share_send(r.ip, p, sizeof p);
+    }
+    pending.req.ip = 0;
+}
+/* Each file starts on a block boundary. Padding is always zero. */
+static int package_block(Package *p, u32 block, u8 out[BLOCK]) {
+    u64 at = (u64)block * BLOCK;
+    if (at >= p->total) return 0;
+    memset(out, 0, BLOCK);
+    if (at < p->manifest_len) {
+        size_t left = (size_t)(p->manifest_len - at);
+        memcpy(out, p->manifest + at, left < BLOCK ? left : BLOCK);
+        return 1;
+    }
+    u32 lo = 0, hi = p->count - 1;
+    while (lo < hi) { u32 mid = (lo + hi + 1) / 2; if (p->files[mid].at <= at) lo = mid; else hi = mid - 1; }
+    File *f = &p->files[lo];
+    if (at < f->at || at - f->at >= f->size) return 0;
+    if (!p->open || p->open_i != lo) {
+        char path[1800];
+        if (p->open) fclose(p->open);
+        snprintf(path, sizeof path, "%s/%s", p->dir, f->path);
+        p->open = fopen(path, "rb");
+        p->open_i = lo;
+        if (!p->open) return 0;
+    }
+    u64 in = at - f->at, left = f->size - in;
+    size_t n = left < BLOCK ? (size_t)left : BLOCK;
+    if (_fseeki64(p->open, (long long)in, SEEK_SET) || fread(out, 1, n, p->open) != n) return 0;
+    if (in + n == f->size) { fclose(p->open); p->open = NULL; }
+    return 1;
 }
 static u64 sent_at;   /* (a mod's last block went out then; 0: none that matters) */
 /* The player who made the room took a mod from here: their game starts again and makes the room anew, and this one, back in
@@ -431,155 +462,151 @@ static int serve_tick(void) {
         Get g = {0};
         if (get_out != get_in) g = gets[get_out++ % GETS];
         ReleaseSRWLockExclusive(&lock);
-        if (!g.ip) break;
-        int ok = 0;
-        for (int i = 0; i < nanswers; i++) ok |= answers[i].ip == g.ip && answers[i].hash == g.hash && answers[i].yes;   /* (only after a yes) */
-        Package *p = ok ? package_of(g.hash) : NULL;
-        u8 b[HEAD + 8 + BLOCK];
-        size_t n = p ? package_read(p, (u64)g.block * BLOCK, b + HEAD + 8, BLOCK) : 0;
-        if (!n) continue;
-        head(b, M_BLOCK); w32(b + 4, g.hash); w32(b + 8, g.block);
-        net_share_send(g.ip, b, (u32)(HEAD + 8 + n));
+        if (!g.req.ip) break;
+        if (permission(g.req) != 1 || !ldn_in_network(g.req.ip)) continue;
+        Mod *m = mine(g.req.hash);
+        u8 b[HEAD + 4 + BLOCK];
+        if (!m || !package_block(&m->pack, g.block, b + HEAD + 4)) continue;
+        head(b, M_BLOCK, g.req); w32(b + HEAD, g.block);
+        net_share_send(g.req.ip, b, sizeof b);
         sent++;
-        if ((u64)(g.block + 1) * BLOCK >= p->total) sent_at = t;
+        sent_at = t;
         static u64 said_at;
-        static u32 of, most;   /* (a block asked for again is behind the ones already gone) */
-        if (of != g.hash || t - said_at > 5000) most = 0;
-        of = g.hash;
-        if (g.block > most) most = g.block;
         if (t - said_at >= 250) {
             said_at = t;
-            menu_progress(sending[0] ? sending : "Sending your mod", "You can keep playing.", (float)((double)(most + 1) * BLOCK / (double)p->total), 2500);
+            menu_progress(sending[0] ? sending : "Sending your mod", "You can keep playing.", (float)((double)(g.block + 1) * BLOCK / (double)m->pack.total), 2500);
         }
     }
     if (!fast) budget -= sent;
     return sent;
 }
 
-/* ---- the other side: asking, and taking it in ------------------------------------------------------------------------ */
-enum { G_NONE, G_ASK, G_WAIT, G_TAKE };
+/* ---- receiver ---- */
+enum { G_NONE, G_ASK, G_OFFER, G_WAIT, G_TAKE };
 static struct {
     int state;
-    u32 ip, hash, manifest_len, blocks, next, got;
-    char name[NAME], who[33], part[1200];
-    u64 size, total, sum, asked_at, heard;
-    volatile LONG answer;                    /* -1 none yet */
-    int info;
+    Pick pick;
+    Mod *local;
+    Digest previous;
+    int order, planned;
+    char name[NAME], part[1400];
+    u32 manifest_len, blocks, limit, next, got, reused;
+    u64 total, asked_at, heard;
+    int answer, info;
     HANDLE file, map;
-    u8 *data, *have;                         /* (have: 1 asked for, 2 here) */
+    u8 *data, *have;                         /* 1 asked for, 2 present */
     struct { u32 block; u64 at; } *fly;
     int nfly;
     double window, rtt;
     u64 cut_at, said_at, said_got, began;
 } get;
 #define FLY 2048
-static u32 settled[64];                      /* (said no to, or failed: not asked about again this start) */
-static int nsettled;
-static void settle(u32 hash) { if (nsettled < 64) settled[nsettled++] = hash; }
+static Request settled[NOTICES];
 
-static void get_close(void) {
+static void unmap(void) {
     AcquireSRWLockExclusive(&lock);
     if (get.data) UnmapViewOfFile(get.data);
     if (get.map) CloseHandle(get.map);
     if (get.file && get.file != INVALID_HANDLE_VALUE) CloseHandle(get.file);
-    free(get.have); free(get.fly);
+    get.data = NULL; get.map = get.file = NULL;
+    ReleaseSRWLockExclusive(&lock);
+}
+static void get_close(void) {
+    unmap();
     if (get.part[0]) DeleteFileA(get.part);
+    tidy();
+    AcquireSRWLockExclusive(&lock);
+    free(get.have); free(get.fly);
     memset(&get, 0, sizeof get);
     get.answer = -1;
     ReleaseSRWLockExclusive(&lock);
 }
 static void get_fail(const char *why) {
     char t[300];
-    snprintf(t, sizeof t, "%s did not arrive: %s", get.name, why);
+    snprintf(t, sizeof t, "%s: %s", get.name, why);
     SAY("%s", t);
+    menu_progress(NULL, NULL, 0, 0);
     menu_say(t, 8000);
-    settle(get.hash);
     get_close();
 }
-static void make_dirs(char *path) {   /* (every folder of it: up to its last '/') */
-    for (char *s = path + strlen(root) + 1; (s = strchr(s, '/')); s++) { *s = 0; CreateDirectoryA(path, NULL); *s = '/'; }
-}
 static int get_open(void) {
-    char dir[1200];
-    if (get.total > SIZE_MOST || get.manifest_len > MANIFEST_MOST || get.manifest_len < 4 || get.total < get.manifest_len) return 0;
-    snprintf(dir, sizeof dir, "%s/mods/.incoming", root);
-    CreateDirectoryA(dir, NULL);
+    if (get.total != get.pick.item.size || get.total > SIZE_MOST || get.total % BLOCK || get.manifest_len > MANIFEST_MOST ||
+        get.manifest_len < 4 || get.total < get.manifest_len || !workspace()) return 0;
     ULARGE_INTEGER room;
-    if (GetDiskFreeSpaceExA(dir, &room, NULL, NULL) && room.QuadPart < get.total * 2 + (1ull << 30)) return 0;
-    snprintf(get.part, sizeof get.part, "%s/%08x.part", dir, get.hash);
-    get.file = CreateFileA(get.part, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (GetDiskFreeSpaceExA(scratch, &room, NULL, NULL) && room.QuadPart < get.total * 2 + (1ull << 30)) return 0;
+    snprintf(get.part, sizeof get.part, "%s/data.part", scratch);
+    get.file = CreateFileA(get.part, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     LARGE_INTEGER end = {.QuadPart = (long long)get.total};
     if (get.file == INVALID_HANDLE_VALUE || !SetFilePointerEx(get.file, end, NULL, FILE_BEGIN) || !SetEndOfFile(get.file)) return 0;
     get.map = CreateFileMappingA(get.file, NULL, PAGE_READWRITE, 0, 0, NULL);
     u8 *data = get.map ? MapViewOfFile(get.map, FILE_MAP_ALL_ACCESS, 0, 0, 0) : NULL;
-    get.blocks = (u32)((get.total + BLOCK - 1) / BLOCK);
-    u8 *have = calloc(get.blocks, 1);
+    get.blocks = (u32)(get.total / BLOCK);
+    get.limit = (u32)(aligned(get.manifest_len) / BLOCK);
     get.fly = malloc(FLY * sizeof *get.fly);
     get.window = 32;
     get.rtt = 100;
     get.began = get.heard = get.said_at = now();
     AcquireSRWLockExclusive(&lock);
-    get.have = have; get.data = data;
+    get.have = calloc(get.blocks, 1);
+    get.data = data;
     ReleaseSRWLockExclusive(&lock);
-    return data && have && get.fly;
+    return data && get.have && get.fly;
 }
-enum { UNPACK_PCT = 12, ADD_PCT = 18 };   /* (of the installing: the rest is the next game's, hle_swap.c) */
-#define UNPACK_PART (UNPACK_PCT / 100.0f)
-/* What came, as the mod's folder in mods/: 1 */
-static int unpack(char *folder, size_t cap) {
-    const u8 *m = get.data, *end = m + get.manifest_len;
-    if (fnv(FNV0, get.data, (size_t)get.total) != get.sum) { SAY("%s: what came is not what was sent", get.name); return 0; }
-    u32 n = r32(m);
-    const u8 *q = m + 4;
-    u64 at = get.manifest_len;
-    char tmp[1200], path[1800];
-    snprintf(tmp, sizeof tmp, "%s/mods/.incoming/%08x", root, get.hash);
-    CreateDirectoryA(tmp, NULL);
-    char title[200];
-    snprintf(title, sizeof title, "Installing %s", get.name);
-    for (u32 i = 0; i < n; i++) {
-        if (end - q < 10) return 0;
-        if (!(i % 16)) menu_progress(title, "Unpacking its files...", UNPACK_PART * (float)((double)at / (double)get.total), 10000);
-        u32 l = r16(q);
-        char rel[420];
-        if (l > 400 || (size_t)(end - q) < 10u + l) return 0;
-        memcpy(rel, q + 2, l); rel[l] = 0;
-        u64 size = r64(q + 2 + l);
-        q += 10 + l;
-        if (strlen(rel) != l || size > get.total - at || !mod_share_path_ok(rel)) { SAY("%s: a file it may not have (%s)", get.name, rel); return 0; }
-        snprintf(path, sizeof path, "%s/%s", tmp, rel);
-        make_dirs(path);
-        FILE *f = fopen(path, "wb");
-        int ok = f && fwrite(get.data + at, 1, (size_t)size, f) == size;
-        if (f && fclose(f)) ok = 0;
-        if (!ok) { SAY("%s could not be written", path); return 0; }
-        at += size;
+/* The first requests get just the manifest. Fill equal files from the old copy, then
+ * open the request window over the rest. The installer checks every digest again. */
+static int plan_files(void) {
+    Package p = {0};
+    int ok = parse_manifest(&p, get.data, get.manifest_len) && same(p.hash, get.pick.req.hash) && p.total == get.total;
+    if (!ok) { package_close(&p); return 0; }
+    Package *old = get.local ? &get.local->pack : NULL;
+    u32 reused = 0;
+    for (u32 i = 0, j = 0; old && i < p.count; i++) {
+        File *f = &p.files[i];
+        while (j < old->count && strcmp(old->files[j].path, f->path) < 0) j++;
+        if (j == old->count || strcmp(old->files[j].path, f->path) || f->size != old->files[j].size || !same(f->hash, old->files[j].hash)) continue;
+        char path[1800];
+        snprintf(path, sizeof path, "%s/%s", old->dir, f->path);
+        FILE *in = fopen(path, "rb");
+        int copied = in && fread(get.data + f->at, 1, (size_t)f->size, in) == f->size;
+        if (in) fclose(in);
+        if (!copied) continue;
+        u32 blocks = (u32)(aligned(f->size) / BLOCK);
+        memset(get.have + f->at / BLOCK, 2, blocks);
+        get.reused += blocks;
+        reused++;
     }
-    if (at != get.total) return 0;
-    if (net_mod_folder_hash(tmp) != get.hash) { SAY("%s: not the mod that was picked", get.name); return 0; }
-    for (int k = 1; k < 100; k++) {   /* (a folder of that name is another copy: it stays) */
-        if (k == 1) snprintf(folder, cap, "%s", get.name);
-        else snprintf(folder, cap, "%.80s (%d)", get.name, k);
-        snprintf(path, sizeof path, "%s/mods/%s", root, folder);
-        if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) return MoveFileA(tmp, path) != 0;
-    }
-    return 0;
+    get.got += get.reused;
+    get.said_got = get.got;
+    get.heard = get.said_at = now();
+    AcquireSRWLockExclusive(&lock);
+    get.limit = get.blocks;
+    ReleaseSRWLockExclusive(&lock);
+    SAY("%s: %u of %u files reused, %u blocks to receive", get.name, reused, p.count, get.blocks - get.got);
+    package_close(&p);
+    return 1;
 }
 static void get_done(void) {
-    char folder[NAME + 8], args[300], t[300];
-    SAY("%s is here: %llu bytes in %.1f s", get.name, (unsigned long long)get.total, (double)(now() - get.began) / 1000);
-    if (!unpack(folder, sizeof folder)) { get_fail("its files are not right"); return; }
-    snprintf(args, sizeof args, "share-add \"%s\"", folder);
+    char args[400], t[300], expected[65], previous[65] = "new", folder[NAME];
+    snprintf(folder, sizeof folder, "%s", get.local ? get.local->item.name : get.name);
+    hex_digest(expected, get.pick.req.hash);
+    if (get.local) {
+        hex_digest(previous, get.previous);
+        if (get.local->pack.open) { fclose(get.local->pack.open); get.local->pack.open = NULL; }
+    }
+    unmap();
+    snprintf(args, sizeof args, "install %s \"%s\" %u %s %s \"%s\"", session, folder, get.manifest_len, expected, previous, get.pick.item.version);
     snprintf(t, sizeof t, "Installing %s", folder);
-    menu_progress(t, "Turning it on...", UNPACK_PART, 60000);
-    int code = mods_run_tool(args, 10 * 60 * 1000);
-    if (code) { get_fail("it is in your mods folder, but could not be turned on"); return; }
-    u32 hash = get.hash;
+    menu_progress(t, "Checking files and plugins...", 0.12f, 60000);
+    if (mods_run_script("mod_share.py", args, 600000, NULL)) { get_fail("could not verify or install the moveset"); return; }
+    SAY("%s verified and installed", folder);
+    if (get.local) {
+        if (get.local == picked) picked = NULL;
+        package_close(&get.local->pack);
+    }
     get_close();
-    settle(hash);   /* (this start does not have it yet: not asked about again) */
     const char *stay = getenv("SSBU_SHARE_STAY");
     int role = ldn_role();
-    swap_name(folder, ADD_PCT / 100.0f);
+    swap_name(folder, 0.18f);
     if (!(stay && *stay == '1') && swap_begin(role == 1 ? "host" : "join")) {   /* (hle_swap.c: the game with it gets ready behind this one) */
         snprintf(t, sizeof t, "%s is here. Getting it ready", folder);
         SAY("%s", t);
@@ -595,11 +622,11 @@ static void get_done(void) {
     settings_restart();
 }
 static void get_ask_blocks(void) {
-    u8 p[HEAD + 6 + 4 * 256];
+    u8 p[HEAD + 2 + 4 * 256];
     u32 want[256];
     int n = 0, lost = 0;
-    u64 t = now(), wait = (u64)(get.rtt * 4 < 250 ? 250 : get.rtt * 4);
     AcquireSRWLockExclusive(&lock);
+    u64 t = now(), wait = (u64)(get.rtt * 4 < 250 ? 250 : get.rtt * 4);
     int k = 0;
     for (int i = 0; i < get.nfly; i++) {
         if (get.have[get.fly[i].block] == 2) continue;
@@ -611,71 +638,141 @@ static void get_ask_blocks(void) {
     }
     get.nfly = k;
     if (lost && t - get.cut_at > wait) { get.window = get.window * 0.7 < 16 ? 16 : get.window * 0.7; get.cut_at = t; }
-    while (n < 256 && get.nfly < (int)get.window && get.nfly < FLY && get.next < get.blocks) {
+    while (n < 256 && get.nfly < (int)get.window && get.nfly < FLY && get.next < get.limit) {
+        if (get.have[get.next] == 2) { get.next++; continue; }
         get.have[get.next] = 1;
         get.fly[get.nfly].block = get.next; get.fly[get.nfly++].at = t;
         want[n++] = get.next++;
     }
     ReleaseSRWLockExclusive(&lock);
     if (!n) return;
-    head(p, M_GET); w32(p + 4, get.hash); w16(p + 8, (u32)n);
-    for (int i = 0; i < n; i++) w32(p + 10 + 4 * i, want[i]);
-    net_share_send(get.ip, p, (u32)(10 + 4 * n));
+    head(p, M_GET, get.pick.req); w16(p + HEAD, (u32)n);
+    for (int i = 0; i < n; i++) w32(p + HEAD + 2 + 4 * i, want[i]);
+    net_share_send(get.pick.req.ip, p, (u32)(HEAD + 2 + 4 * n));
 }
-static int taker_tick(void) {   /* (1: blocks are coming) */
+/* The non-picker chooses on a tie. If both picked the same moveset at once, only
+ * one side asks, to avoid exchanging copies in opposite directions. */
+static void consider_pick(void) {
+    Pick choice = {0};
+    u64 t = now();
+    u32 ip = net_local_ip();
+    int index = -1;
+    AcquireSRWLockShared(&lock);
+    for (int i = 0; i < NOTICES; i++) {
+        Pick *p = &peers[i];
+        if (!p->req.ip || (t > p->heard && t - p->heard > 5000) || matches(settled[i], p->req)) continue;
+        if (p->offered && (!picked || p->req.seq != sequence || counterpart(&p->item) != picked)) continue;
+        choice = *p;
+        index = i;
+        break;
+    }
+    ReleaseSRWLockShared(&lock);
+    if (index < 0) return;
+    settled[index] = choice.req;
+    if (!ldn_in_network(choice.req.ip)) return;
+    Mod *local = counterpart(&choice.item);
+    if (local && local != picked && !prepare(local)) { menu_say("Could not verify your moveset. No changes made.", 7000); return; }
+    if (local && same(local->pack.hash, choice.req.hash)) { SAY("%s already matches", choice.item.name); return; }
+    int order = local ? compare_versions(local->item.version, choice.item.version) : 0;
+    if (!choice.offered && local && picked == local && (order > 0 || (!order && ip > choice.req.ip))) return;
+    if (choice.offered && order > 0) return;
+    AcquireSRWLockExclusive(&lock);
+    /* Hashing can take seconds. Don't ask about a fighter they already switched away from. */
+    if (!matches(peers[index].req, choice.req)) { ReleaseSRWLockExclusive(&lock); return; }
+    get.pick = choice; get.local = local; get.order = order;
+    if (local) get.previous = local->pack.hash;
+    snprintf(get.name, NAME, "%s", choice.item.name);
+    get.state = order > 0 ? G_OFFER : G_ASK;
+    ReleaseSRWLockExclusive(&lock);
+}
+static int taker_tick(void) {
     char q[200], d[400], s[32];
     u64 t = now();
     if (get.state == G_NONE) {
-        AcquireSRWLockShared(&lock);
-        for (int i = 0; i < PEERS && !get.state; i++) {
-            Peer *p = &peers[i];
-            if (!p->ip || t - p->heard > 5000) continue;
-            for (int k = 0; k < p->npicks && !get.state; k++) {
-                int skip = mine(p->picks[k]) != NULL;
-                for (int j = 0; j < nsettled; j++) skip |= settled[j] == p->picks[k];
-                for (int j = 0; j < p->nmods && !skip; j++)
-                    if (p->mods[j].hash == p->picks[k]) {
-                        get.state = G_ASK; get.ip = p->ip; get.hash = p->picks[k]; get.size = p->mods[j].size; get.answer = -1;
-                        snprintf(get.name, sizeof get.name, "%s", p->mods[j].name);
-                        snprintf(get.who, sizeof get.who, "%s", p->who[0] ? p->who : "The other player");
-                        break;
-                    }
-            }
-        }
-        ReleaseSRWLockShared(&lock);
+        if (!game_fight_on() && !swap_on() && !asking) consider_pick();
         return 0;
     }
-    if (get.state == G_ASK) {
-        snprintf(q, sizeof q, "%s picked a mod\nyou don't have!", get.who);
-        snprintf(d, sizeof d, "%s (%s)\nAsk %s for it?", get.name, size_text(get.size, s, sizeof s), get.who);
+    const char *who = get.pick.who, *ver = get.pick.item.version;
+    Request req = get.pick.req;
+    if (!ldn_in_network(req.ip) && asking != BY_TAKER) { get_fail("the other player left"); return 0; }
+    if (get.state == G_ASK || get.state == G_OFFER) {
+        const char *local = get.local ? get.local->item.version : "";
+        if (get.state == G_OFFER) {
+            snprintf(q, sizeof q, "Offer your %scopy to %s?", get.order > 0 ? "newer " : "", who);
+            snprintf(d, sizeof d, "%s\nYours: %s   Theirs: %s\nSend your files and bundled plugins if they agree?",
+                     get.local->item.name, *local ? local : "unknown", *ver ? ver : "unknown");
+        } else if (get.local) {
+            snprintf(q, sizeof q, "Use %s's %scopy?", who, get.order < 0 ? "newer " : "");
+            snprintf(d, sizeof d, "Yours: %s (%s)\nTheirs: %s (%s)\nOK: back up and replace yours, including plugins.\nNot Now: %s",
+                     get.local->item.name, *local ? local : "unknown", get.name, *ver ? ver : "unknown",
+                     !get.order && !get.pick.offered ? "choose whether to offer yours." : "keep yours.");
+        } else {
+            snprintf(q, sizeof q, "%s picked a moveset\nyou don't have!", who);
+            snprintf(d, sizeof d, "%s %s (%s)\nAsk for it, including its plugins?", get.name, ver, size_text(get.pick.item.size, s, sizeof s));
+        }
         int a = ask(BY_TAKER, q, d);
         if (a < 0) return 0;
-        if (!a) { settle(get.hash); get_close(); return 0; }
-        snprintf(d, sizeof d, "Asked %s for %s...", get.who, get.name);
+        if (!ldn_in_network(req.ip)) { get_close(); return 0; }
+        if (get.state == G_OFFER) {
+            if (a) {
+                Request reverse = {req.ip, req.seq, get.previous};
+                remember(reverse, 1)->offer_until = t + 180000;
+                snprintf(sending, sizeof sending, "Sending %s to %s", get.local->item.name, who);
+                menu_say("Your copy was offered. Waiting for the other player.", 6000);
+            }
+            get_close();
+            return 0;
+        }
+        if (!a) {
+            if (get.local && !get.order && !get.pick.offered) get.state = G_OFFER;
+            else get_close();
+            return 0;
+        }
+        snprintf(d, sizeof d, "Asked %s for %s...", who, get.name);
         menu_say(d, 5000);
-        get.state = G_WAIT;
-        get.asked_at = 0;
-        get.began = t;
+        AcquireSRWLockExclusive(&lock);
+        get.state = G_WAIT; get.asked_at = 0; get.began = t;
+        ReleaseSRWLockExclusive(&lock);
         return 0;
     }
     if (get.state == G_WAIT) {
-        if (get.answer == 0) { snprintf(d, sizeof d, "%s said no", get.who); get_fail(d); return 0; }
-        if (get.answer == 1 && get.info) {
-            get.state = G_TAKE;
+        AcquireSRWLockExclusive(&lock);
+        int declined = get.answer == 0, ready = get.answer == 1 && get.info;
+        if (ready) get.state = G_TAKE;
+        ReleaseSRWLockExclusive(&lock);
+        if (declined) { snprintf(d, sizeof d, "%s declined", who); get_fail(d); return 0; }
+        if (ready) {
             if (!get_open()) get_fail("there is no room for it, or it is too big");
             return 1;
         }
         if (t - get.began > 180000) { get_fail("no answer"); return 0; }
         if (t - get.asked_at > 1000) {
-            u8 p[8];
-            head(p, M_WANT); w32(p + 4, get.hash);
-            net_share_send(get.ip, p, 8);
+            u8 p[HEAD + 32];
+            head(p, M_WANT, req);
+            memcpy(p + HEAD, my_name, 32);
+            net_share_send(req.ip, p, sizeof p);
             get.asked_at = t;
         }
         return 0;
     }
-    if (get.got == get.blocks) { get_done(); return 0; }
-    if (t - get.heard > 30000) { get_fail("the connection stopped"); return 0; }
+    /* The network thread may be filling the next block as we update the UI.
+     * Once the limit is reached no more writes are possible until we ask again. */
+    AcquireSRWLockShared(&lock);
+    u32 got = get.got;
+    u64 heard = get.heard;
+    double window = get.window, rtt = get.rtt;
+    ReleaseSRWLockShared(&lock);
+    if (got == get.limit && !get.planned) {
+        if (!plan_files()) { get_fail("wrong file list"); return 0; }
+        get.planned = 1;
+        got = get.got;
+        heard = t = get.heard;
+    }
+    if (got == get.blocks) {
+        if (!game_fight_on() && !swap_on()) get_done();
+        return 0;
+    }
+    if (t > heard && t - heard > 30000) { get_fail("the connection stopped"); return 0; }
     get_ask_blocks();
     static u64 drawn_at;
     static char speed[60];
@@ -683,19 +780,19 @@ static int taker_tick(void) {   /* (1: blocks are coming) */
     if (t - drawn_at >= 100) {
         drawn_at = t;
         snprintf(q, sizeof q, "Downloading %s", get.name);
-        menu_progress(q, speed[0] ? speed : "You can keep playing.", (float)get.got / (float)get.blocks, 5000);
+        menu_progress(q, speed[0] ? speed : "You can keep playing.", (float)(got - get.reused) / (float)(get.blocks - get.reused), 5000);
     }
     if (t - get.said_at >= 1000) {
-        double sec = (double)(t - get.said_at) / 1000, rate = (double)(get.got - get.said_got) * BLOCK / sec;
-        u64 left = (u64)(get.blocks - get.got) * BLOCK;
+        double sec = (double)(t - get.said_at) / 1000, rate = (double)(got - get.said_got) * BLOCK / sec;
+        u64 left = (u64)(get.blocks - got) * BLOCK;
         int eta = rate > 1 ? (int)((double)left / rate) : 0;
-        snprintf(d, sizeof d, "Getting %s: %d%%, %.1f MB/s%s", get.name, (int)((u64)get.got * 100 / get.blocks), rate / (1 << 20), "");
+        snprintf(d, sizeof d, "Getting %s: %d%%, %.1f MB/s", get.name, (int)((u64)(got - get.reused) * 100 / (get.blocks - get.reused)), rate / (1 << 20));
         if (eta >= 60) snprintf(d + strlen(d), sizeof d - strlen(d), ", %d min left", (eta + 59) / 60);
         else if (eta) snprintf(d + strlen(d), sizeof d - strlen(d), ", %d s left", eta);
         snprintf(speed, sizeof speed, "%.1f MB/s", rate / (1 << 20));
         if (eta) snprintf(speed + strlen(speed), sizeof speed - strlen(speed), eta >= 60 ? ", about %d min left" : ", %d s left", eta >= 60 ? (eta + 59) / 60 : eta);
-        SAY("%s (window %.0f, %.0f ms)", d, get.window, get.rtt);
-        get.said_at = t; get.said_got = get.got;
+        SAY("%s (window %.0f, %.0f ms)", d, window, rtt);
+        get.said_at = t; get.said_got = got;
     }
     return 1;
 }
@@ -708,65 +805,62 @@ static void text_in(char *out, size_t cap, const u8 *p, size_t n) {
 }
 static void message(u32 src, const void *data, u32 len) {
     const u8 *p = data;
-    if (len < HEAD || p[0] != 'M' || p[1] != 'S' || p[2] != VERSION) return;
+    if (!src || len < HEAD || p[0] != 'M' || p[1] != 'S' || p[2] != VERSION) return;
+    if ((p[3] == M_PICK || p[3] == M_OFFER) && !ldn_in_network(src)) return;
+    Request r = {.ip = src, .seq = r32(p + 4)};
+    memcpy(r.hash.b, p + 8, 32);
     InterlockedIncrement(&heard_n);
     AcquireSRWLockExclusive(&lock);
-    Peer *who = peer_by_ip(src);
-    if (!who && (p[3] == M_LIST || p[3] == M_PICK)) {
-        who = &peers[0];
-        for (int i = 0; i < PEERS; i++) if (peers[i].heard < who->heard) who = &peers[i];
-        memset(who, 0, sizeof *who);
-        who->ip = src;
-    }
-    if (who) who->heard = now();
     switch (p[3]) {
-    case M_LIST: {   /* name[32], how many u16, the first here u16, here u8, then each: hash u32, size u64, length u8, name */
-        if (len < HEAD + 37) break;
-        u32 total = r16(p + 36), at = r16(p + 38), n = p[40], o = 41;
-        text_in(who->who, sizeof who->who, p + 4, 32);
-        who->nmods = total < MODS ? (int)total : MODS;
-        for (u32 i = 0; i < n && o + 13 <= len && o + 13 + p[o + 12] <= len; i++, o += 13 + p[o + 12]) {
-            if (at + i >= MODS) break;
-            who->mods[at + i].hash = r32(p + o);
-            who->mods[at + i].size = r64(p + o + 4);
-            text_in(who->mods[at + i].name, NAME, p + o + 13, p[o + 12]);
-            if (!name_ok(who->mods[at + i].name)) snprintf(who->mods[at + i].name, NAME, "Shared mod %08x", who->mods[at + i].hash);
+    case M_PICK:
+    case M_OFFER: {
+        if (len != HEAD + 72 + VER + NAME) break;
+        Pick candidate = {.req = r, .offered = p[3] == M_OFFER, .heard = now()};
+        text_in(candidate.who, sizeof candidate.who, p + HEAD, 32);
+        if (!*candidate.who) snprintf(candidate.who, sizeof candidate.who, "The other player");
+        candidate.item.size = r64(p + HEAD + 32);
+        memcpy(candidate.item.key.b, p + HEAD + 40, 32);
+        text_in(candidate.item.version, VER, p + HEAD + 72, VER);
+        text_in(candidate.item.name, NAME, p + HEAD + 72 + VER, NAME);
+        if (candidate.item.version[strspn(candidate.item.version, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.+_-")]) break;
+        if (!name_ok(candidate.item.name) || !candidate.item.size || candidate.item.size > SIZE_MOST) break;
+        Pick *group = peers + (candidate.offered ? PEERS : 0);
+        Pick *peer = group;
+        for (int i = 0; i < PEERS; i++) {
+            if (group[i].req.ip == src) { peer = &group[i]; break; }
+            if (group[i].heard < peer->heard) peer = &group[i];
         }
-        break;
-    }
-    case M_PICK: {
-        int n = len > 4 ? p[4] : 0;
-        if (n > PICKS || len < 5u + 4u * (u32)n) break;
-        who->npicks = n;
-        for (int i = 0; i < n; i++) who->picks[i] = r32(p + 5 + 4 * i);
+        *peer = candidate;
         break;
     }
     case M_WANT:
-        if (len >= 8) {
+        if (len == HEAD + 32) {
             int have = 0;
-            for (int i = 0; i < nwants; i++) have |= wants[i].ip == src && wants[i].hash == r32(p + 4);
-            if (!have && nwants < 16) { wants[nwants].ip = src; wants[nwants++].hash = r32(p + 4); }
+            for (int i = 0; i < nwants; i++) have |= matches(wants[i].req, r);
+            if (!have && nwants < 16) {
+                wants[nwants].req = r;
+                text_in(wants[nwants++].who, 33, p + HEAD, 32);
+            }
         }
         break;
     case M_ANSWER:
-        if (len >= 9 && get.state == G_WAIT && src == get.ip && r32(p + 4) == get.hash) get.answer = p[8] ? 1 : 0;
+        if (len == HEAD + 1 && get.state == G_WAIT && matches(r, get.pick.req)) get.answer = p[HEAD] ? 1 : 0;
         break;
     case M_INFO:
-        if (len >= 28 && get.state == G_WAIT && src == get.ip && r32(p + 4) == get.hash) {
-            get.manifest_len = r32(p + 8); get.total = r64(p + 12); get.sum = r64(p + 20); get.info = 1;
+        if (len == HEAD + 12 && get.state == G_WAIT && matches(r, get.pick.req)) {
+            get.manifest_len = r32(p + HEAD); get.total = r64(p + HEAD + 4); get.info = 1;
         }
         break;
     case M_GET:
-        if (len >= 10)
-            for (u32 i = 0, n = r16(p + 8); i < n && 14 + 4 * i <= len && get_in - get_out < GETS; i++)
-                gets[get_in++ % GETS] = (Get){src, r32(p + 4), r32(p + 10 + 4 * i)};
+        if (len >= HEAD + 2 && len == HEAD + 2 + 4 * r16(p + HEAD))
+            for (u32 i = 0, n = r16(p + HEAD); i < n && get_in - get_out < GETS; i++)
+                gets[get_in++ % GETS] = (Get){r, r32(p + HEAD + 2 + 4 * i)};
         break;
     case M_BLOCK:
-        if (len > 12 && get.data && get.have && src == get.ip && r32(p + 4) == get.hash) {
-            u32 b = r32(p + 8), n = len - 12;
-            u64 at = (u64)b * BLOCK;
-            if (b < get.blocks && get.have[b] == 1 && n == (get.total - at < BLOCK ? (u32)(get.total - at) : BLOCK)) {
-                memcpy(get.data + at, p + 12, n);
+        if (len == HEAD + 4 + BLOCK && get.data && get.have && matches(r, get.pick.req)) {
+            u32 b = r32(p + HEAD);
+            if (b < get.limit && get.have[b] == 1) {
+                memcpy(get.data + (u64)b * BLOCK, p + HEAD + 4, BLOCK);
                 get.have[b] = 2;
                 get.got++;
                 get.heard = now();
@@ -780,77 +874,63 @@ static void message(u32 src, const void *data, u32 len) {
     ReleaseSRWLockExclusive(&lock);
 }
 
-/* ---- the thread ------------------------------------------------------------------------------------------------------- */
-static void tell_room(void) {
-    u8 p[1200];
-    int i = 0;
-    do {   /* (its mods, as many messages as they take; none: one that says so) */
-        head(p, M_LIST);
-        memset(p + 4, 0, 32);
-        memcpy(p + 4, my_name, strlen(my_name));
-        w16(p + 36, (u32)nmods); w16(p + 38, (u32)i);
-        u32 o = 41, n = 0;
-        for (; i < nmods && n < 255; i++, n++) {
-            size_t l = strlen(mods[i].name);
-            if (o + 13 + l > sizeof p) break;
-            w32(p + o, mods[i].hash); w64(p + o + 4, mods[i].size); p[o + 12] = (u8)l;
-            memcpy(p + o + 13, mods[i].name, l);
-            o += (u32)(13 + l);
-        }
-        p[40] = (u8)n;
-        net_share_send(0, p, o);
-    } while (i < nmods);
-}
-static void tell_picks(void) {
-    u8 p[HEAD + 1 + 4 * PICKS];
-    head(p, M_PICK);
-    AcquireSRWLockShared(&lock);
-    p[4] = (u8)npicks;
-    for (int i = 0; i < npicks; i++) w32(p + 5 + 4 * i, picks[i]);
-    u32 n = (u32)(5 + 4 * npicks);
-    ReleaseSRWLockShared(&lock);
-    net_share_send(0, p, n);
+static void leave_room(void) {
+    picked = NULL;
+    if (asking) asking = BY_OLD_ROOM;   /* drain the old dialog without approving a new request */
+    pending.req.ip = 0;
+    memset(answers, 0, sizeof answers);
+    memset(settled, 0, sizeof settled);
+    for (LONG i = 0; i < nmods; i++) package_close(&mods[i].pack);
+    AcquireSRWLockExclusive(&lock);
+    memset(peers, 0, sizeof peers);
+    nwants = 0;
+    get_out = get_in;
+    pic_seen = pic;
+    ReleaseSRWLockExclusive(&lock);
+    get_close();
 }
 static DWORD WINAPI share_thread(void *unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"mod share");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     get.answer = -1;
+    sequence = (u32)now();
     while (!net_configured()) Sleep(2000);
     if (!net_share_on()) { SAY("off here: in the public lobby players meet when they run the same mods"); net_share_sink(NULL); return 0; }
     snprintf(my_name, sizeof my_name, "%s", net_player_name() ? net_player_name() : "");
     read_mods();
-    const char *pick = getenv("SSBU_SHARE_PICK");
-    u64 told = 0, picked = 0, in_at = 0;
-    int fought = 0;
-    const char *log = getenv("SSBU_SHARE_LOG");
-    u64 logged = 0;
+    const char *pick = getenv("SSBU_SHARE_PICK"), *log = getenv("SSBU_SHARE_LOG");
+    u64 told = 0, in_at = 0, logged = 0;
     for (;;) {
         int busy = 0, fight = game_fight_on();
-        if (InterlockedExchange(&list_again, 0)) { read_mods(); told = 0; }
         u32 room[16];
+        int in_room = ldn_role() && net_local_ip() && net_room_members(room, 16) > 1;
         if (log && *log == '1' && now() - logged > 5000) {
             logged = now();
-            SAY("room of %d, fight %d, %d picked here, %ld messages heard, download %d", net_room_members(room, 16), fight, npicks, heard_n, get.state);
+            SAY("in room %d, fight %d, picked %d, %ld messages heard, download %d", in_room, fight, picked != NULL, heard_n, get.state);
         }
-        if (net_local_ip() && net_room_members(room, 16) > 1) {
+        if (!asking && !get.state && InterlockedExchange(&list_again, 0)) {
+            leave_room();
+            read_mods();
+        }
+        if (in_room) {
             u64 t = now();
-            if (fight && !fought) { AcquireSRWLockExclusive(&lock); npicks = 0; ReleaseSRWLockExclusive(&lock); }   /* (the next select screen's) */
-            fought = fight;
-            if (!fight && t - told > 3000) { tell_room(); told = t; }
-            if (!ldn_role() && npicks) { AcquireSRWLockExclusive(&lock); npicks = 0; ReleaseSRWLockExclusive(&lock); }   /* (Training's, say: nobody's but its player's) */
-            if (!ldn_role()) in_at = 0;
-            else if (!in_at) in_at = t;
-            if (!fight && t - picked > 1000) {
-                for (LONG i = 0; pick && *pick && in_at && t - in_at > 25000 && i < nmods; i++) if (!strcmp(mods[i].name, pick)) { AcquireSRWLockExclusive(&lock); pick_add(mods[i].hash); ReleaseSRWLockExclusive(&lock); }
-                tell_picks();
-                picked = t;
+            if (!in_at) in_at = t;
+            if (fight) picked = NULL;
+            else if (!swap_on()) {
+                if (pick && *pick && t - in_at > 25000) {
+                    for (LONG i = 0; i < nmods; i++) if (!strcmp(mods[i].item.name, pick)) select_mod(&mods[i]);
+                } else picks_look();
+                if (picked && t - told > 1000) { advertise(picked, 0, sequence); told = t; }
             }
-            if (ldn_role()) picks_look();
             busy |= taker_tick();
             owner_tick();
             busy |= serve_tick() > 0;
+        } else if (in_at) {
+            leave_room();
+            in_at = 0;
         }
+        if (asking == BY_OLD_ROOM && menu_ask_answer() >= 0) asking = 0;
         follow_host();
         Sleep(busy ? 1 : 25);
     }

@@ -1,0 +1,95 @@
+/* One Windows sharing peer for tests/test_mod_share.py. Python shuttles the actual packets
+ * between two processes. No game, relay, controller or installed mods required. */
+#include "../../runtime/hle_mod_share.c"
+#include "noswap.h"
+
+static u32 me;
+static const char *responses;
+static const char *python;
+int game_fight_on(void) { return 0; }
+int ldn_role(void) { return (int)me; }
+int ldn_in_network(u32 ip) { return ip == 3 - me; }
+void menu_walk_start(void) {}
+void settings_restart(void) { abort(); }
+int live_game(void) { return 1; }
+int net_configured(void) { return 1; }
+int net_share_on(void) { return 1; }
+int net_share_fast(void) { return 1; }
+void net_share_sink(NetRbSink s) {}
+int net_room_members(u32 *members, int max) { return 2; }
+const char *net_player_name(void) { return my_name; }
+u32 net_local_ip(void) { return me; }
+void menu_progress(const char *title, const char *detail, float part, unsigned ms) {}
+void menu_say(const char *text, unsigned ms) { fprintf(stderr, "%s\n", text); }
+void swap_name(const char *what, float part) { printf("installed %s\n", what); }
+int menu_ask(const char *q, const char *detail) { return 1; }
+int menu_ask_answer(void) {
+    if (!*responses) abort();
+    return *responses++ == '1';
+}
+int mods_run_script(const char *script, const char *args, unsigned wait_ms, void (*tick)(unsigned ms)) {
+    char cmd[2400];
+    snprintf(cmd, sizeof cmd, "\"%s\" helper.py %s", python, args);
+    STARTUPINFOA si = {sizeof si};
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return -1;
+    DWORD code = 1;
+    if (WaitForSingleObject(pi.hProcess, 30000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (int)code;
+}
+void net_share_send(u32 dst, const void *data, u32 len) {
+    if (dst && !ldn_in_network(dst)) abort();
+    const u8 *p = data;
+    for (u32 i = 0; i < len; i++) printf("%02x", p[i]);
+    puts("");
+}
+int main(int argc, char **argv) {
+    if (argc != 4) return 1;
+    me = (u32)atoi(argv[1]);
+    responses = argv[2]; python = argv[3];
+    if (compare_versions("v1.10", "1.9") != 1 || compare_versions("1.0", "1.0.0") ||
+        compare_versions("1.1-beta", "1.0") || compare_versions("", "1") || compare_versions("2", "10") != -1) return 2;
+    snprintf(my_name, sizeof my_name, "P%u", me);
+    GetCurrentDirectoryA(sizeof root, root);
+    get.answer = -1;
+    read_mods();
+    char line[3000];
+    while (fgets(line, sizeof line, stdin)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strcmp(line, "quit")) return 0;
+        if (!strncmp(line, "pick ", 5)) {
+            int i = atoi(line + 5);
+            if (i < 0 || i >= nmods || !mods[i].nslots) return 3;
+            select_mod(NULL);   /* a fresh selection, even if picking the same fighter again */
+            Slot s = mods[i].slots[0];
+            mod_share_picture(s.chara, s.kind, s.slot);
+            pic.at -= 1500;
+            pic_seen.at = 0;
+            picks_look();
+            if (picked != &mods[i]) return 4;
+            advertise(picked, 0, sequence);
+        } else if (!strcmp(line, "tick")) {
+            taker_tick();
+            owner_tick();
+            serve_tick();
+        } else if (!strcmp(line, "leave")) leave_room();
+        else {
+            u8 buf[1500];
+            size_t n = strlen(line) / 2;
+            for (size_t i = 0; i < n; i++) {
+                char b[] = {line[2*i], line[2*i+1], 0};
+                buf[i] = (u8)strtoul(b, NULL, 16);
+            }
+            message(3 - me, buf, (u32)n);
+            continue;
+        }
+        puts(".");
+        fflush(stdout);
+    }
+    return 0;
+}
