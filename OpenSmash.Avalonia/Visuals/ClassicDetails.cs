@@ -316,6 +316,7 @@ public sealed partial class ClassicSurface
     // Storage's "Save disk space" (config/save_disk.txt, OpenSmash.Core DiskSpace.cs; the Windows launcher's
     // ToggleSaveDisk): read once, written at once like the other switches. On every system, and on by default since 0.6.4.
     internal bool SaveDiskSupported=true;
+    internal Action<bool>? SaveDiskChanged;   // (MainWindow.UpdateBuild.cs: turned on, the old copy of the game's data can go; off, it stays)
     bool? _saveDisk;
     string _saveText="",_ownFile="";double _saveReadAt=double.NegativeInfinity;   // (what the switch does here, and the update file while the game reads it: MainWindow.GameSource.cs)
     /// <summary>the row and the update file are read again</summary>
@@ -323,14 +324,14 @@ public sealed partial class ClassicSurface
     void LookAtSaveRow()   // (files: not at every frame)
     {
         if(Project==null||Math.Abs(Now-_saveReadAt)<=2)return;
-        _saveReadAt=Now;_saveText=OpenSmash.Core.DiskSpace.About(Project.Root);_ownFile=OpenSmash.Core.GameSource.Spare(Project.Root);
+        _saveReadAt=Now;_saveText=OpenSmash.Core.CopyCleanup.About(Project.Root,OpenSmash.Launcher.UiLocale.Text) is {Length:>0} copy?copy:OpenSmash.Core.DiskSpace.About(Project.Root);_ownFile=OpenSmash.Core.GameSource.Spare(Project.Root);
     }
     internal bool SaveDiskOn=>_saveDisk??=Project!=null&&OpenSmash.Core.DiskSpace.Saving(Project.Root);
     void ToggleSaveDisk()
     {
         if(Project==null)return;
         bool on=!SaveDiskOn;
-        try{OpenSmash.Core.DiskSpace.SetSaving(Project.Root,on);_saveDisk=on;_saveReadAt=double.NegativeInfinity;}
+        try{OpenSmash.Core.DiskSpace.SetSaving(Project.Root,on);_saveDisk=on;_saveReadAt=double.NegativeInfinity;SaveDiskChanged?.Invoke(on);}
         catch(Exception e) when (e is IOException or UnauthorizedAccessException){Alert("Could not save",e.Message);}
     }
     public void SetUpdateResult(string state,string message,string local="",string head="",int behind=0)

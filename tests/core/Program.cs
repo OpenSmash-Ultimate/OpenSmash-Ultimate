@@ -1467,6 +1467,7 @@ static class Program
         File.WriteAllText(Path.Combine(droot, "build", "occ", "blocked.txt"), "x");
         Check(DiskSpace.SlowCompiler(droot), "save disk space: our compiler blocked at the last build: the space for the slower one");
         OwnCopyChecks.Run(droot, Check);   // (OwnCopyChecks.cs)
+        CopyCleanupChecks.Run(droot, Check);   // (CopyCleanupChecks.cs)
         DownloadChecks.Run("a release file", async (url, c) =>
         {
             byte[] b = null;

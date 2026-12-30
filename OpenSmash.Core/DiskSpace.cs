@@ -1,8 +1,8 @@
 // "Save disk space" (the launcher's Settings > Storage): one setting, config\save_disk.txt ("on" / "off"), kept with the
 // other settings so the installer and every update read the same copy. No file is on, the default since 0.6.4 (tools/save_disk.py,
-// the same rule in every reader), after an update from an older version too: a decrypted copy of the game's data that is
-// there (dump\modules\romfs.cfg without romfs.crypt) stays there, and that install does not start to need the game's own
-// file. OPENSMASH_SAVE_DISK_DEFAULT=off: no file is off, as 0.6.3.
+// the same rule in every reader), after an update from an older version too. A decrypted copy of the game's data that is
+// there (dump\modules\romfs.cfg without romfs.crypt) goes once the player's own game file is proven to do instead of it
+// (CopyCleanup.cs, tools/free_copy.py); else it stays. OPENSMASH_SAVE_DISK_DEFAULT=off: no file is off, as 0.6.3.
 //
 // On, the build is run as with SSBU_DATA_IN_PLACE=1 and SSBU_TRIM=c,nsp,map,img (tools/build_game.py save_disk_apply,
 // tools/install_opensmash.ps1): the game's data is read from the game's own file instead of a decrypted copy

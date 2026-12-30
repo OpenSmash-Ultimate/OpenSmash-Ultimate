@@ -59,7 +59,7 @@ class RomCryptTests(unittest.TestCase):
             src, cls.exe = os.path.join(cls.built.name, 'rom.c'), os.path.join(cls.built.name, 'rom.exe')
             with open(src, 'w', encoding='utf-8') as f:
                 f.write(MAIN % game_part())
-            subprocess.run([cc.CLANG, '--target=x86_64-pc-windows-msvc', '-O2', '-w', src, '-o', cls.exe], check=True)
+            subprocess.run([cc.CLANG, '--target=x86_64-pc-windows-msvc', '-O2', '-w', src, cc.manifest_res(src + '.res'), '-o', cls.exe], check=True)
 
     @classmethod
     def tearDownClass(cls):

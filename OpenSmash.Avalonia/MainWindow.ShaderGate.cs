@@ -58,7 +58,7 @@ public sealed partial class MainWindow
         if(_gateLater>0){if(!_gateBuild&&--_gateLater==0)_=AskShaders();return;}   // (while something is built: after it, above)
         if(_gateAsk is {IsCompleted:false})return;
         if(gate.Now==ShaderGate.Phase.Asking){_=AskShaders();return;}
-        if(gate.Now!=ShaderGate.Phase.Preparing){if(gate.Now==ShaderGate.Phase.Ready&&!busy)StoreTheRest();return;}
+        if(gate.Now!=ShaderGate.Phase.Preparing){if(gate.Now==ShaderGate.Phase.Ready&&!busy){StoreTheRest();FreeTheCopy();}return;}
         var next=gate.Look(_shaderCancel!=null,DateTime.UtcNow);
         if(next==ShaderGate.Next.Nothing){ShadersShown();ShaderFailureSaid(_project!,gate);}else GateDo(next);
     }

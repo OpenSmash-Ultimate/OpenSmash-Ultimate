@@ -55,9 +55,48 @@ public sealed partial class MainWindow
             finally { if (_store == stop) _store = null; stop.Dispose(); }
         }
     }
+
+    // The 14 GB copy of the game's data an older version made ("Save disk space"; tools/free_copy.py, OpenSmash.Core CopyCleanup.cs): looked
+    // at once the shaders are ready and nothing else runs, on every system. It waits while a game runs, and is ended before a start, a
+    // build or a change of the mods: whatever it was at, the game reads its data, and the next run goes on.
+    CancellationTokenSource? _free; Task _freeing = Task.CompletedTask; bool _freeTried, _freeSaid; string _freeRoot = "";
+    void FreeTheCopy()
+    {
+        if (_closed || _project is not { } p || _playPreflight || _arenaStarting || _checkingChanges || _updateBusy || Surface.StartingGame || Surface.RoomGameRunning) return;
+        if (_freeRoot != p.Root) { _freeRoot = p.Root; _freeTried = _freeSaid = false; }
+        if (!_freeSaid && !Surface.HasPrompt && _free == null)
+        {   // (said once the launcher has nothing else to say: a launcher closed before it says it the next time)
+            _freeSaid = true;
+            if (CopyCleanup.TellNow(p.Root, OpenSmash.Launcher.UiLocale.Text) is { Length: > 0 } text) { Surface.Alert(CopyCleanup.DoneTitle, text); return; }
+        }
+        if (_freeTried || _free != null || _store != null || _arena is { } ranked && (!_arenaFollows || ranked.Busy)) return;   // (SSBU Arena's own update of this opening first)
+        _freeTried = true;
+        if (!CopyCleanup.Wanted(p.Root)) return;
+        _free = new(); _freeing = Run(_free);
+        async Task Run(CancellationTokenSource stop)
+        {
+            var arguments = new List<string> { p.PathIn("tools", CopyCleanup.Tool) }; string last = "";
+            if (_arenaRoot == p.Root && _arena?.State.InstallDir is { Length: > 0 } arena) arguments.AddRange(["--arena", arena]);
+            try { await ProcessRunner.Run(new Command(p.Python, arguments, p.Root), line => { if (line.StartsWith('{')) last = line; }, stop.Token, logPath: p.PathIn("build", "logs", "free_copy.log")); }
+            catch (Exception e) when (e is OperationCanceledException or InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { }
+            finally { if (_free == stop) _free = null; stop.Dispose(); }
+            if (last != "") Updater.Log(p.Root, "the old copy of the game's data: " + last);
+            if (CopyCleanup.Parse(last).State == "done") _freeSaid = false;
+            if (!_closed) Surface.ReadSaveRow();
+        }
+    }
+    void SaveDiskTurned(bool on) { _freeTried = false; if (!on) _ = EndFreeing(); }
+    async Task EndFreeing()
+    {
+        if (_free is not { } stop) return;
+        await stop.CancelAsync(); await Task.WhenAny(_freeing, Task.Delay(10_000));
+        _freeTried = false;
+    }
+
     /// <summary>before anything that builds, links or moves the files it may hold; it is taken up again after it</summary>
     async Task EndStoring()
     {
+        await EndFreeing();
         if (_store is { } stop) { await stop.CancelAsync(); await Task.WhenAny(_storing, Task.Delay(10_000)); }
         _storeTried = false;
     }

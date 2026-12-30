@@ -13,6 +13,7 @@ public sealed partial class MainWindow
     /// <summary>true when every game file the data is read from in place is there (asked for and relinked if one is not)</summary>
     async Task<bool> GameSourceReady(Project p)
     {
+        await EndFreeing();   // (it may be changing which file the data is read from: MainWindow.UpdateBuild.cs)
         List<string> missing;
         try { missing = GameSource.Missing(p.Root); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }

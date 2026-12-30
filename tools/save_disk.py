@@ -7,9 +7,9 @@
   - no file: ON, the default since 0.6.4, in a new install and in one updated from an older version.
 
 An install whose game data is a decrypted copy (0.6.3 or older with it off: dump/modules/romfs.cfg without romfs.crypt)
-keeps that copy: an update does not set the data up again (tools/build_game.py romfs_done), and nothing removes it - it can
-be made again only while its player still has the game's own file. Such an install gives back what the build can make again,
-and does not start to need the game's file.
+keeps that copy through an update (tools/build_game.py romfs_done). With this on, tools/free_copy.py takes it away once the
+player's own game file is proven to hold the same data and to start the game; else it stays, and such an install gives back
+only what the build can make again.
 
 On: the game data is read from the game's own file (no 14 GB decrypted copy, the file must stay where it is), the
 disk a finished build no longer needs is given back, and the objects, the compiler and the shaders are stored
