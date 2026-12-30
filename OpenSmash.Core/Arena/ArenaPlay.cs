@@ -341,6 +341,7 @@ namespace OpenSmash.Core.Arena
             }
             ArenaLine last = null;
             using (p)
+            using (var watch = WatchShaders(p, () => playCancelled))      // (an SSBU Arena that prepares its shaders before the game, 0.2.92 always)
             {
                 try
                 {
@@ -351,6 +352,7 @@ namespace OpenSmash.Core.Arena
                     {
                         var l = ArenaLine.Parse(raw);
                         if (l == null) { if (raw.Trim() != "") Say("SSBU Arena: " + raw); continue; }
+                        watch.Heard();
                         Raise(Line, l);
                         if (l.Ev != "progress") Say("SSBU Arena: " + l.Raw);
                         if (l.Ev == "done" || l.Ev == "error") last = l;

@@ -6,7 +6,7 @@
 //   play_v1_contract.jsonl: the --play-ranked lines of the contract's 3.2 (0.2.80 prints them only with its window);
 // - the tickets' renewal time, the pipe's lines, the arguments (never a ticket), mastery / avatar / crash report shapes;
 // - the shared rows (only region, ping, crash reports);
-// - (Windows) ArenaHandoff with this program standing in for SSBU-Arena.exe: an online play (mastery, avatar, then the ticket on
+// - ArenaHandoff with this program standing in for SSBU-Arena.exe: an online play (mastery, avatar, then the ticket on
 //   the pipe, renewals, Starting, Playing, Ready), offline, not signed in, a crash report handed to the account, 56 retried once
 //   with a fresh ticket, an error with its action, Cancel while starting, the settings get / set / shared sync, an action, the
 //   uninstall's dry run, and an install of protocol 1 (--play-ranked with the bare ticket, settings: update first).
@@ -28,7 +28,11 @@ static class ArenaPlayChecks
 {
     const string FakeVariable = "OPENSMASH_ARENA_FAKE", FakeStatus = "OPENSMASH_ARENA_FAKE_STATUS";
     const string OutDir = "OPENSMASH_ARENA_FAKE_OUT", PlayRec = "OPENSMASH_ARENA_FAKE_PLAY", Hold = "OPENSMASH_ARENA_FAKE_HOLD_MS",
-                 HoldAfter = "OPENSMASH_ARENA_FAKE_HOLD_AFTER", NoPassOnce = "OPENSMASH_ARENA_FAKE_NOPASS_ONCE";
+                 HoldAfter = "OPENSMASH_ARENA_FAKE_HOLD_AFTER", NoPassOnce = "OPENSMASH_ARENA_FAKE_NOPASS_ONCE",
+                 Hidden = "OPENSMASH_ARENA_FAKE_HIDDEN";      // (the hidden game that makes the shaders: silent, speaks, or away: silent and started from another folder)
+    const string Away = "OPENSMASH_ARENA_FAKE_AWAY";
+    public const string ShadersFile = "OPENSMASH_ARENA_FAKE_SHADERS";      // (a file with what --os-status says of them)
+    static string GameName => OperatingSystem.IsWindows() ? "ssbu.exe" : "ssbu_native";
     static readonly Regex TicketShape = new Regex(@"[0-9a-fA-F-]{36}\|[^|\s]{1,64}\|\d+(\|\d+)?\.[0-9a-fA-F]{64}");
 
     static string Recordings => Path.Combine(AppContext.BaseDirectory, "arena");
@@ -76,6 +80,24 @@ static class ArenaPlayChecks
         var r = Ready();
         check(r.Kind == ArenaStateKind.Ready && r.Protocol == 2 && r.Has("play") && r.Has("settings-set") && r.Has("uninstall") && !r.Has("teleport")
               && r.SettingsRev != null && !r.GameRunning && !r.LauncherOpen, "arena v2 status: Ready, protocol 2, its commands (" + r + ")");
+        // the shaders before Play; an SSBU Arena that does not say (older) is left as it was
+        ArenaState With(string shaders, ArenaRelease latest = null, string archive = null)
+        {
+            var l = Read("status_v2.jsonl").Single(x => x.Ev == "status"); l.ShadersState = shaders;
+            return ArenaCard.FromInstall(l, null, null, latest, true, archive);
+        }
+        string[] Ids(ArenaState s) => ArenaText.Buttons(s, new ArenaButtonInputs()).Where(b => b.On).Select(b => b.Id).ToArray();
+        check(!r.NeedsShaders && Ids(r).SequenceEqual(new[] { "arena:play", "arena:offline" }) && Ids(With("ready")).SequenceEqual(Ids(r)) && Ids(With("not_supported")).SequenceEqual(Ids(r)),
+              "arena shaders: ready, not supported or not said: Play");
+        check(With("needed").NeedsShaders && Ids(With("needed")).SequenceEqual(new[] { "arena:shaders" }) && Ids(With("failed")).SequenceEqual(new[] { "arena:play", "arena:offline", "arena:shaders" })
+              && ArenaText.Shaders(With("failed")) != "" && ArenaText.Shaders(With("ready")) == "", "arena shaders: needed: no Play; failed: Play, and it is said");
+        check(ArenaText.Left(new ArenaProgress { EtaSeconds = 59 }).Text == "less than a minute left" && ArenaText.Left(new ArenaProgress { EtaSeconds = 61 }).Args[0] is 2
+              && ArenaText.Left(new ArenaProgress()).Text == "", "arena shaders: the time left in words");
+        // (macOS, Linux) another archive under the same version number is an update
+        string one = new string('a', 64), two = new string('b', 64);
+        ArenaRelease Same(string sha) => new ArenaRelease { Version = r.Version, SumsSha256 = sha };
+        check(With("ready", Same(one), one).Kind == ArenaStateKind.Ready && With("ready", Same(two), one) is { Kind: ArenaStateKind.UpdateAvailable, GameBehind: true }
+              && With("ready", Same(two)).Kind == ArenaStateKind.Ready, "arena release: the same version, another archive: an update; not known which: none");
         check(!ArenaCard.FromInstall(Read("status.jsonl").Single(x => x.Ev == "status"), null, null, null).Has("play"), "arena v1 status: no play command");
 
         var off = Read("play_offline.jsonl");
@@ -213,7 +235,7 @@ static class ArenaPlayChecks
 
     static void Shared(Action<bool, string> check)
     {
-        check(ArenaShared.Rows.Length == 3 && ArenaShared.Rows.Select(r => r.OpenSmashKey).SequenceEqual(new[] { "region", "net_ping", "reports" }), "arena shared: only region, ping, crash reports");
+        check(ArenaShared.Rows.Length == 4 && ArenaShared.Rows.Select(r => r.OpenSmashKey).SequenceEqual(new[] { "region", "net_ping", "reports", "rooms_relay" }), "arena shared: only region, ping, crash reports, Always use the relay");
         check(ArenaShared.ToArena("region", "na-east") as string == "na-east" && ArenaShared.ToArena("region", "") as string == "auto" && ArenaShared.ToArena("region", "mars") == null
               && ArenaShared.ToArena("net_ping", "0") is false && ArenaShared.ToArena("net_ping", "1") is true && ArenaShared.ToArena("reports", "off") is false
               && ArenaShared.ToArena("reports", "on") is true && ArenaShared.ToArena("volume", "80") == null && ArenaShared.ToArena("window", "borderless") == null,
@@ -233,6 +255,15 @@ static class ArenaPlayChecks
         check(ArenaShared.Pending(fixedDelay, new Dictionary<string, string>()).Count == 1, "arena fixed: also with no OpenSmash values");
         var locked = ArenaSettings.Parse("{\"v\":2,\"ev\":\"settings\",\"ok\":true,\"groups\":[{\"id\":\"online\",\"items\":[{\"id\":\"region\",\"type\":\"choice\",\"value\":\"auto\",\"locked\":\"by hand\",\"shared_with_opensmash\":\"region\"}]}]}");
         check(ArenaShared.Pending(locked, new Dictionary<string, string> { ["region"] = "eu" }).Count == 0, "arena shared: a locked region is left alone");
+        // Always use the relay: the first answer is sent whatever it is; after it, OpenSmash's relay is, and SSBU Arena's own is never taken away
+        ArenaSettings Relay(string value, string asked) => ArenaSettings.Parse("{\"v\":2,\"ev\":\"settings\",\"ok\":true,\"groups\":[{\"id\":\"online\",\"items\":[{\"id\":\"rooms_relay\",\"type\":\"bool\",\"value\":" + value + asked + "}]}]}");
+        Dictionary<string, object> Sent(ArenaSettings arena, string mine) => ArenaShared.Pending(arena, mine == null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["rooms_relay"] = mine });
+        const string no = ",\"asked\":false", yes = ",\"asked\":true";
+        check(Sent(Relay("true", no), "on")["rooms_relay"] is true && Sent(Relay("true", no), "off")["rooms_relay"] is false, "arena rooms: the first answer is sent, also the relay it already has");
+        check(Sent(Relay("true", no), null).Count == 0 && Sent(Relay("true", no), "").Count == 0, "arena rooms: nothing without an answer");
+        check(Sent(Relay("false", yes), "on")["rooms_relay"] is true && Sent(Relay("true", yes), "off").Count == 0 && Sent(Relay("false", yes), "off").Count == 0 && Sent(Relay("true", yes), "on").Count == 0,
+              "arena rooms: the relay goes over, the relay chosen in SSBU Arena stays");
+        check(Relay("true", "")["rooms_relay"].Asked == null && s["rooms_relay"] == null && !p.ContainsKey("rooms_relay"), "arena rooms: an older SSBU Arena has no such row: nothing sent");
     }
 
     // ---- ArenaHandoff with this program in place of SSBU-Arena.exe
@@ -245,6 +276,20 @@ static class ArenaPlayChecks
         IEnumerable<string> Rec(string name) => File.ReadAllLines(Path.IsPathRooted(name) ? name : Path.Combine(recDir, name)).Where(x => x.StartsWith("{")).Select(here);
         void Out(string line) { Console.WriteLine(line); Console.Out.Flush(); }
         int End(string last) => ArenaLine.Parse(last) is ArenaLine l && l.Ev == "error" ? l.Code ?? 70 : 0;
+        // the shaders made by a hidden game that never closes by itself; true: it was ended from here, as one that did its work
+        bool Prepared(string how)
+        {
+            const string line = "{\"v\":2,\"ev\":\"progress\",\"phase\":\"shaders\",\"title\":\"Compiling the shaders\",\"percent\":40}";
+            Out(line);
+            string exe = how == "away" ? Environment.GetEnvironmentVariable(Away) : Path.Combine(Path.GetDirectoryName(Environment.ProcessPath), GameName);
+            using var game = Process.Start(new ProcessStartInfo(exe, "--arena-fake-child") { UseShellExecute = false, CreateNoWindow = true });
+            Note("games.txt", game.Id.ToString());
+            for (int i = 0; how == "speaks" && i < 40; i++) { Thread.Sleep(100); if (game.HasExited) return false; Out(line); }
+            if (how == "speaks") game.Kill();
+            game.WaitForExit();
+            return how == "speaks";
+        }
+        string hidden = Environment.GetEnvironmentVariable(Hidden);
         if (args.Contains("--play") || args.Contains("--play-ranked"))
         {
             Note("args.txt", string.Join(" ", args));
@@ -257,6 +302,7 @@ static class ArenaPlayChecks
                 Out("{\"v\":2,\"ev\":\"error\",\"ok\":false,\"code\":56,\"error\":\"no_pass\",\"msg\":\"The online pass handed over is missing, expired or not a lobby ticket\",\"action\":\"ticket\"}");
                 return 56;
             }
+            if (!string.IsNullOrEmpty(hidden)) Prepared(hidden);      // (SSBU Arena goes on without them)
             int hold = int.TryParse(Environment.GetEnvironmentVariable(Hold), out int h) ? h : 0;
             string after = Environment.GetEnvironmentVariable(HoldAfter) ?? "game_started";
             string last = null;
@@ -279,6 +325,12 @@ static class ArenaPlayChecks
         {
             Note("args.txt", string.Join(" ", args));
             string last = null;
+            if (args.Contains(ArenaCard.PrepareShaders) && !string.IsNullOrEmpty(hidden) && !Prepared(hidden) && !Prepared(hidden))
+            {
+                File.WriteAllText(Environment.GetEnvironmentVariable(ShadersFile), "failed");
+                Out(last = "{\"v\":2,\"ev\":\"error\",\"ok\":false,\"code\":41,\"error\":\"launch_failed\",\"msg\":\"The shader preparation failed twice\"}");
+                return End(last);
+            }
             foreach (string line in Rec(args.Contains("--action") ? "action_delete_shaders.jsonl" : "uninstall_dry_run.jsonl")) { Out(last = line); Thread.Sleep(5); }
             return End(last);
         }
@@ -338,6 +390,7 @@ static class ArenaPlayChecks
             };
             var opt = new ArenaOptions { CacheDir = cache, InstallPathFile = ip, Windows = windows, Here = true, Environment = env, RenewEvery = TimeSpan.FromMilliseconds(200) };
             string[] Lines(string f) => File.Exists(Path.Combine(outDir, f)) ? File.ReadAllLines(Path.Combine(outDir, f)) : new string[0];
+            string Only(string f) { var l = Lines(f); return l.Length == 1 ? l[0] : "(" + l.Length + " lines)"; }     // (a red check, not the end of the whole run)
             void Clear() { foreach (string f in Directory.GetFiles(outDir)) File.Delete(f); }
             var logs = new List<string>();
 
@@ -346,6 +399,7 @@ static class ArenaPlayChecks
             a.StateChanged += (_, s) => { lock (seen) seen.Add(s); };
             var s0 = await a.RefreshAsync(checkRelease: false);
             check(s0.Kind == ArenaStateKind.Ready && s0.Protocol == 2 && s0.Has("play"), "arena play run: a protocol-2 install, Ready (" + s0 + ")");
+            check(File.Exists(s0.Exe) && (OperatingSystem.IsWindows() || Path.GetFileName(s0.Exe) == "SSBU-Arena"), "arena play run: the program PLAY starts is there (" + s0.Exe + ")");
 
             // online: mastery, avatar, the ticket on the pipe, then renewals
             var acct = new FakeAccount();
@@ -353,7 +407,7 @@ static class ArenaPlayChecks
             var pipe = Lines("stdin.txt");
             check(end.Kind == ArenaStateKind.Ready && end.Play.Result == "played" && end.Play.Online && end.Operation == "play", "arena play run: online, to the end: Ready (" + end + ")");
             check(seen.Any(x => x.Kind == ArenaStateKind.Starting) && seen.Any(x => x.Kind == ArenaStateKind.Playing && x.Play.GamePid > 0), "arena play run: Starting, then Playing");
-            check(Lines("args.txt").Single() == "--play --ticket-stdin", "arena play run: --play --ticket-stdin, no ticket on the command line");
+            check(Only("args.txt") == "--play --ticket-stdin", "arena play run: --play --ticket-stdin, no ticket on the command line");
             check(pipe.Length >= 3 && pipe[0].Contains("\"mastery\"") && pipe[0].Contains("mario 1234") && pipe[1] == ArenaTickets.AvatarLine("pikachu")
                   && pipe[2] == ArenaTickets.TicketLine(acct.Tickets[0], 2), "arena play run: the pipe: mastery, avatar, then the ticket");
             check(end.Play.TicketsSent >= 2 && pipe.Length >= 5 && pipe.Length <= 3 + end.Play.TicketsSent      // (the last one may reach a process that is ending)
@@ -367,12 +421,12 @@ static class ArenaPlayChecks
             Clear(); env[PlayRec] = "play_offline.jsonl"; env[Hold] = "0";
             int asked = acct.Tickets.Count;
             end = await a.PlayAsync(acct, new ArenaPlayOptions { Offline = true });
-            check(end.Kind == ArenaStateKind.Ready && !end.Play.Online && Lines("args.txt").Single() == "--play --ticket-stdin --offline" && Lines("stdin.txt").SequenceEqual(new[] { ArenaTickets.AvatarLine("pikachu") })
+            check(end.Kind == ArenaStateKind.Ready && !end.Play.Online && Only("args.txt") == "--play --ticket-stdin --offline" && Lines("stdin.txt").SequenceEqual(new[] { ArenaTickets.AvatarLine("pikachu") })
                   && acct.Tickets.Count == asked, "arena play run: offline: the avatar only (SSBU Arena takes mastery only online), no ticket");
             // not signed in: offline without a pipe; online refused before anything starts
             Clear(); acct.SignedIn = false;
             end = await a.PlayAsync(acct, new ArenaPlayOptions { Offline = true });
-            check(end.Kind == ArenaStateKind.Ready && Lines("args.txt").Single() == "--play --offline" && Lines("stdin.txt").Length == 0, "arena play run: offline, not signed in: no pipe");
+            check(end.Kind == ArenaStateKind.Ready && Only("args.txt") == "--play --offline" && Lines("stdin.txt").Length == 0, "arena play run: offline, not signed in: no pipe");
             Clear();
             end = await a.PlayAsync(acct);
             check(end.Kind == ArenaStateKind.Error && end.Offer == ArenaOffer.SignIn && end.ErrorCode == 56 && Lines("args.txt").Length == 0, "arena play run: online, not signed in: Sign in (nothing started)");
@@ -418,15 +472,15 @@ static class ArenaPlayChecks
             var gs = await a.GetSettingsAsync();
             check(gs.Ok && gs["input_delay"] != null && gs.Groups.Count == 8, "arena settings run: --settings-get");
             var r = await a.SetSettingsAsync(new Dictionary<string, object> { ["input_delay"] = "3", ["ping"] = false, ["deadzone"] = 15 });
-            check(r.Ok && Lines("settings_set.txt").Single() == "{\"input_delay\":\"3\",\"ping\":false,\"deadzone\":15}" && a.State.SettingsRev == r.Rev, "arena settings run: --settings-set, the values on standard input (" + r + ")");
+            check(r.Ok && Only("settings_set.txt") == "{\"input_delay\":\"3\",\"ping\":false,\"deadzone\":15}" && a.State.SettingsRev == r.Rev, "arena settings run: --settings-set, the values on standard input (" + r + ")");
             Clear();
             var sync = await a.SyncSharedAsync(new Dictionary<string, string> { ["region"] = "sa", ["net_ping"] = "1", ["reports"] = "on" });
-            check(sync.Ok && Lines("settings_set.txt").Single() == "{\"region\":\"sa\"}", "arena settings run: the shared rows synced (only what differs)");
+            check(sync.Ok && Only("settings_set.txt") == "{\"region\":\"sa\"}", "arena settings run: the shared rows synced (only what differs)");
             Clear();
             // (the decision of 03/12/2026) whatever OpenSmash has, only region, ping and crash reports are ever written
             var all = new Dictionary<string, string> { ["region"] = "sa", ["net_ping"] = "0", ["reports"] = "off", ["window"] = "fullscreen", ["window_size"] = "2560x1440", ["aspect"] = "21:9", ["overlay"] = "1", ["volume"] = "10", ["keyboard_player"] = "0", ["complete_save"] = "off" };
             await a.SyncSharedAsync(all);
-            check(Lines("settings_set.txt").Single() == "{\"region\":\"sa\",\"ping\":false,\"crash_reports\":false}", "arena settings run: only the three shared rows written: " + string.Join(" / ", Lines("settings_set.txt")));
+            check(Only("settings_set.txt") == "{\"region\":\"sa\",\"ping\":false,\"crash_reports\":false}", "arena settings run: only the three shared rows written: " + string.Join(" / ", Lines("settings_set.txt")));
             Clear();
             foreach (var kv in all.Skip(3)) check((await a.SetSharedAsync(kv.Key, kv.Value)).ErrorCode == 2, "arena settings run: " + kv.Key + " is not SSBU Arena's to get");
             check(Lines("settings_set.txt").Length == 0, "arena settings run: and nothing was run for them");
@@ -439,11 +493,40 @@ static class ArenaPlayChecks
             Clear(); seen.Clear();
             end = await a.RunActionAsync("delete-shaders");
             check(end.Kind == ArenaStateKind.Ready && end.Result == "deleted" && seen.Any(x => x.Kind == ArenaStateKind.Installing && x.Operation == "action:delete-shaders")
-                  && Lines("args.txt").Single().StartsWith("--action delete-shaders --status-file "), "arena action run: delete-shaders (" + end + ")");
+                  && Only("args.txt").StartsWith("--action delete-shaders --status-file "), "arena action run: delete-shaders (" + end + ")");
             check((await a.RunActionAsync("x; rm")).ErrorCode == 2, "arena action run: not an action name: refused");
             Clear();
             end = await a.UninstallAsync(keepSaves: true, dryRun: true);
-            check(end.Kind == ArenaStateKind.Ready && end.Result == "dry_run" && Lines("args.txt").Single().StartsWith("--uninstall --keep-saves --dry-run --status-file "), "arena uninstall run: the dry run (" + end + ")");
+            check(end.Kind == ArenaStateKind.Ready && end.Result == "dry_run" && Only("args.txt").StartsWith("--uninstall --keep-saves --dry-run --status-file "), "arena uninstall run: the dry run (" + end + ")");
+
+            // the shaders' preparation: one that speaks is left alone; a hidden game that says nothing any more is ended, and Play is offered
+            File.Copy(Environment.ProcessPath, Path.Combine(fake, GameName));
+            string shaders = Path.Combine(dir, "shaders.txt");
+            env[Away] = Environment.ProcessPath; env[ShadersFile] = shaders; env[PlayRec] = "play_offline.jsonl";
+            var watched = new ArenaOptions { CacheDir = cache, InstallPathFile = ip, Windows = windows, Here = true, Environment = env, ShadersQuiet = TimeSpan.FromSeconds(2), ShadersQuietAgain = TimeSpan.FromSeconds(1) };
+            async Task<ArenaState> Prepare(string how)
+            {
+                Clear(); env[Hidden] = how; File.WriteAllText(shaders, "needed");
+                var c = new ArenaHandoff(os, watched) { Log = s => { lock (logs) logs.Add(s); } };
+                check((await c.RefreshAsync(checkRelease: false)).NeedsShaders, "arena shaders run: needed (" + how + ")");
+                var clock = Stopwatch.StartNew();
+                var e = await c.RunActionAsync(ArenaCard.PrepareShaders);
+                check(clock.ElapsedMilliseconds < 60000 && !c.Busy, "arena shaders run: it ended (" + how + ", " + clock.ElapsedMilliseconds + " ms)");
+                return e;
+            }
+            // (the games themselves, not only the program that started them)
+            async Task<bool> Ended(int games) { var ids = Lines("games.txt").Select(int.Parse).ToArray(); return ids.Length == games && await Until(() => ids.All(ArenaChecks.Gone), 5000); }
+            bool Plays(ArenaState s) => s.Kind == ArenaStateKind.Ready && s.Shaders == "failed" && ArenaText.Buttons(s, new ArenaButtonInputs()).Any(x => x.Id == "arena:play" && x.On);
+            end = await Prepare("speaks");
+            check(end.Kind == ArenaStateKind.Ready && end.Result == "deleted" && await Ended(1), "arena shaders run: one that speaks is left alone, however long it takes (" + end + ")");
+            end = await Prepare("silent");
+            check(Plays(end) && await Ended(2), "arena shaders run: silent twice: the hidden games ended, Play is offered (" + end + ")");
+            end = await Prepare("away");
+            check(Plays(end) && await Ended(1), "arena shaders run: silent, and its game is not found in the install: SSBU Arena is ended with all it started, Play is offered (" + end + ")");
+            Clear(); env[Hidden] = "silent";
+            end = await new ArenaHandoff(os, watched).PlayAsync(acct, new ArenaPlayOptions { Offline = true });
+            check(end.Kind == ArenaStateKind.Ready && end.Play.Result == "played" && await Ended(1), "arena shaders run: silent in a start: ended, and the game starts (" + end + ")");
+            env.Remove(Hidden); env.Remove(ShadersFile); env.Remove(Away);
 
             // protocol 1 (0.2.80): --play-ranked with the bare ticket; settings only in SSBU Arena's window
             Clear(); env[FakeStatus] = "ready"; env[PlayRec] = Path.Combine(fake, "arena", "play_v1_contract.jsonl");
@@ -453,7 +536,7 @@ static class ArenaPlayChecks
             check(s1.Protocol == 1 && g1.NeedsUpdate && !g1.Ok && (await b.SetSettingsAsync(new Dictionary<string, object> { ["ping"] = true })).ErrorCode == 2, "arena v1 run: settings: update first");
             int before = acct.Tickets.Count;
             end = await b.PlayAsync(acct);
-            check(Lines("args.txt").Single() == "--play-ranked --ticket-stdin" && Lines("stdin.txt").First() == acct.Tickets[before] && end.Play.Mode == "play-ranked",
+            check(Only("args.txt") == "--play-ranked --ticket-stdin" && Lines("stdin.txt").FirstOrDefault() == acct.Tickets[before] && end.Play.Mode == "play-ranked",
                   "arena v1 run: --play-ranked --ticket-stdin, the bare ticket (no mastery, no avatar) (" + end + ")");
         }
         finally

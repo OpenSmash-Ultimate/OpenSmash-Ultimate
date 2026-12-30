@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The OpenSmash folder this PC's launcher set up (or was shown), for a launcher started somewhere else, such as the
-// Downloads folder: %LOCALAPPDATA%\OpenSmash\project_folder.txt. OPENSMASH_SETTINGS_DIR moves it (tests). Both Windows
+// Downloads folder: %LOCALAPPDATA%\OpenSmash\project_folder.txt
+// (macOS: ~/Library/Application Support/OpenSmash, Linux: ~/.local/share/OpenSmash). OPENSMASH_SETTINGS_DIR moves it (tests). Both Windows
 // launchers read and write it, so either one opens the install the other one made.
 using System;
 using System.IO;
@@ -14,7 +15,7 @@ namespace OpenSmash.Core
         static string RememberFile()
         {
             string dir = Environment.GetEnvironmentVariable("OPENSMASH_SETTINGS_DIR");
-            if (string.IsNullOrEmpty(dir)) dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenSmash");
+            if (string.IsNullOrEmpty(dir)) dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "OpenSmash");
             return Path.Combine(dir, "project_folder.txt");
         }
 

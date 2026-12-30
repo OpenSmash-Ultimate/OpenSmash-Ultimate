@@ -12,8 +12,11 @@ public sealed partial class ClassicSurface
     /// <summary>something has changed: it is painted, and what it sets moving is seen at the screen's own pace</summary>
     public new void InvalidateVisual() { _wokenAt = Now; base.InvalidateVisual(); if (_resting) { Rested(); NextFrame(); } }
 
+    /// <summary>how far a job is: seen with the next frame, but it does not set a resting page moving again</summary>
+    internal void TellProgress() { if (FrozenTime != null || !_resting) base.InvalidateVisual(); }
+
     /// <summary>1 while what is selected breathes and pictures float, 0 once they rest</summary>
-    float Life => _calm ? 0 : FrozenTime != null ? 1 : Plain ? 0 : SetupBusy ? Clamp01((float)(Full - (Now - _wokenAt)) / .4f) : Clamp01((float)(Living - (Now - _wokenAt)) / 1.5f);
+    float Life => _calm ? 0 : FrozenTime != null ? 1 : Plain ? 0 : SetupBusy || ArenaInstalls ? Clamp01((float)(Full - (Now - _wokenAt)) / .4f) : Clamp01((float)(Living - (Now - _wokenAt)) / 1.5f);
 
     /// <summary>called while painting by what goes on by itself until its work is done (a bar that runs, a light over a job): it is
     /// not left standing when the rest of the page comes to rest</summary>
@@ -37,7 +40,7 @@ public sealed partial class ClassicSurface
         double took = Now - _frameAt; _frameAt = Now;
         if (Motion == "full" || FrozenTime != null) return;
         if (Motion == "plain") { Plain = true; return; }
-        if (_loadOn || GameRunning || IsInstaller || Now - _shownAt < 3 || took > .5 || TopLevel.GetTopLevel(this) is not Window { IsActive: true }) return;
+        if (_loadOn || GameRunning || IsInstaller || ArenaInstalls || Now - _shownAt < 3 || took > .5 || TopLevel.GetTopLevel(this) is not Window { IsActive: true }) return;
         _frames++; if (took > Late) _late++;
         if (_frames < (Plain ? 3 : 1) * Judged) return;
         // (once it may have been something else that kept the PC busy, and it all comes back. A second time it stays: no to and fro)
@@ -45,6 +48,10 @@ public sealed partial class ClassicSurface
         _frames = _late = 0;
     }
     double _madeAt = -9;   // (when a kept picture was last made: more are waiting, one a frame, PlayArtwork.cs)
+
+    /// <summary>beside an install of SSBU Arena the page is painted twice a second: by the processor, on a slow PC, and behind other windows.
+    /// The light over the tile is left out there (Feel.cs): in steps of half a second it looked as if the launcher hung.</summary>
+    bool JobRests => ArenaInstalls && (Plain || !WindowFrame.OnCard || TopLevel.GetTopLevel(this) is Window { IsActive: false });
 
     // Seconds between two frames: 0 is as fast as the screen.
     double Pace()
@@ -56,6 +63,7 @@ public sealed partial class ClassicSurface
         if (SetupBusy) return SetupPace(since, front);   // (SetupMenu.cs)
         if (!front && ReplayReady && _replayPlays && TopLevel.GetTopLevel(this) is Window { WindowState: not WindowState.Minimized }) return WindowFrame.OnCard ? 1 / 60.0 : 1 / 30.0;   // (a match is watched, also beside another window)
         if (since < Full) return front ? 0 : 1 / 30.0;
+        if (ArenaInstalls) return JobRests || !busy ? .5 : 1 / 60.0;   // (SSBU Arena is being built, or its shaders made: the processor is theirs, but the light over its tile is seen to pass)
         if (front && Plain && since < Living && Now - _madeAt < .1) return 1 / 30.0;
         if (Pacing == "every" && front && since < Living) return 0;
         if (front && (busy || since < Living && !Plain)) return Plain || !WindowFrame.OnCard ? 1 / 30.0 : 1 / 60.0;   // (painted by the processor, 60 took more than one of it)

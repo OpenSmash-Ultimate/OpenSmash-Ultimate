@@ -150,8 +150,14 @@ shortened):
 | `setup_running` | an SSBU Arena setup (`--setup-from-opensmash`, or a repair from 3.7) is running on this PC |
 | `play_running` | a `--play` is running on this PC |
 | `settings_rev` | changes whenever SSBU Arena's settings files change (by `--settings-set`, its window or the game's F1 menu): read `--settings-get` again only when it changed |
+| `shaders_state` | the shaders of the game, looked at without starting it: `ready`; `needed` (a first start, an update, a new graphics card or driver, a macOS update, a deleted cache, another list): run `--action prepare-shaders`, then offer Play; `failed` (that failed twice, as this computer is now): Play, and say so; `not_supported`: the game makes them while it is played. Not there (an older SSBU Arena): as before, `--play` prepares them |
 
 ### 3.4 `--settings-get` (v2)
+
+`rooms_relay` ("Always use the relay") may carry `"asked": false`: SSBU Arena's rooms can connect two players directly, the other player can then
+see the player's IP address, and this player was not told yet. Until the answer is written with `--settings-set` (`true` or `false`, also when it
+is the value there already) SSBU Arena relays everything. The launcher says it once, for both games, before the first online start of either
+(`MainWindow.Play.cs` `RoomsAnswered`) and hands the answer over with the other shared rows (`ArenaShared`); offline starts do not ask.
 
 One line: every SSBU Arena setting OpenSmash can show, grouped, with its current value. **OpenSmash draws the rows from this
 list** (labels, help, choices, ranges come from SSBU Arena): a setting SSBU Arena adds later shows up in OpenSmash without an
@@ -302,8 +308,8 @@ The buttons of SSBU Arena's Settings > Game files, without the window. Lines: `s
 |---|---|---|
 | `repair-files` | checks the game files against the list the setup made (`--full`: their content too, minutes); missing or changed ones are made again by SSBU Arena's setup (resumable). No list yet: the list is made from the files as they are. | `ok`, `repaired`, `list_made` |
 | `repair-code` | builds the game DLL again when it does not match this version (`--full`: also when it does). Minutes. | `up_to_date`, `repaired` |
-| `prepare-shaders` | the shader preparation PLAY would make, now | `prepared`, `not_supported` |
-| `delete-shaders` | deletes the prepared shaders (the next PLAY prepares them again) | `deleted` |
+| `prepare-shaders` | the shader preparation, without a window and before Play: `progress` with `phase` `shaders`, a `percent` that never goes back and an `eta_s` that never rises (`null` until it is known). Ended half way (macOS, Linux: SIGTERM, then up to 40 s to keep what is made) it goes on from there the next time. A failure is tried once more by itself; after the second one an `error` 41, and `shaders_state` is `failed` | `prepared`, `not_supported` |
+| `delete-shaders` | deletes the prepared shaders (`shaders_state` is then `needed`) | `deleted` |
 | `make-stages` | makes the stage backgrounds from the game files (about 240 MB) | `made`, `up_to_date` |
 | `install-codecs` | installs the opening movie's Microsoft Store packages (winget) | `installed`, `up_to_date` |
 
@@ -524,11 +530,12 @@ nothing is written.
 
 | state | how to know | show |
 |---|---|---|
-| Not installed | no `install_path.txt` install, or `--os-status` exit 40 | "Ranked runs on SSBU Arena. Install it from your OpenSmash files: about 4 GB, 20-40 min of building in the background." Button **Install** (after a free-space hint: 9 GB on the drive of the OpenSmash folder) |
+| Not installed | no `install_path.txt` install, or `--os-status` exit 40 | "Ranked runs on SSBU Arena. Install it from your OpenSmash files: about 5 GB, 10-40 min of building in the background." Button **Install** (after a free-space hint: 9 GB on the drive of the OpenSmash folder) |
 | Installing | a running `--setup-from-opensmash` | phase title, a bar from `percent`, "about N min left" from `eta_s` (hide when `null`), the player may keep playing OpenSmash. Button **Cancel** = end the process (it resumes next time) |
 | Error | last line `ev:error` | `msg` and the offer of 5.2 / its `action`; **Retry** runs the same command again |
 | Update available | installed `version` < latest release `version` | **Update** = `--setup-from-opensmash` again; when `required` is true, only `--play --offline` stays. It begins by itself when the launcher opens, once each time, after OpenSmash's own update; when it fails, the installed game plays offline |
 | Update needed (the game left behind) | the same `version` as the latest release, but `update_pending` is true or `commit` is not the release's: an update replaces the launcher first, and this one stopped after that | **Update**, the same, by itself at the opening too; Play stays |
+| Shaders | `shaders_state` `needed`, after an install or an update or before a start | begins by itself: "Preparing shaders", a bar, "about N min left", Cancel. No Play until they are ready; after a `failed`, Play with a sentence that says it. The game never opens a window for them |
 | Ready | `--os-status` `ready:true` | version, **Play** = `--play --ticket-stdin` with a fresh ticket (protocol 2), `--play-ranked --ticket-stdin` (protocol 1) |
 | Playing | `play` lines `game_started` .. `game_exited` | "SSBU Arena running" |
 | Settings | protocol 2 | the rows of `--settings-get` (3.4); with protocol 1 only a button "Open SSBU Arena's settings" (`--page settings`, SSBU Arena's normal window) |
@@ -563,14 +570,13 @@ as it runs the exe on Windows. After the first setup the script `<install folder
 | `--play` without `--offline` | online | online, with the pass on standard input as on Windows (sections 3.6 and 6: ticket, mastery, avatar, renewals); or one pass, never renewed, in the environment variable `SSBU_ARENA_HANDOFF_TICKET`. Exit 50 while the build has no online play; `--os-status` says `"online":false` |
 | not said there | | `account_changed`, `adopted` |
 | `crash_report` | `crash_file` only when the game wrote one | always (a game ended by a signal writes none: the file says the exit code); no `gpu`; `windows` holds the system's name and version |
-| shaders | prepared at the first PLAY | prepared by the setup, before the first start (`"shaders":"prepared"` in `done`) |
 | what the computer needs | nothing | macOS: Apple's Command Line Tools, which OpenSmash needs too (no Homebrew). Linux: nothing: the system's clang when it is 19 or newer with lld, opt and llc, else OpenSmash's build kit (`deps/linux-kit`; when it is not there SSBU Arena downloads the one `tools/linux/kit.py` names into its own folder). Looked at before anything is written, with `--dry-run` too: exit 21 when there is no compiler |
 | SSBU Arena's program | downloaded by the setup | in the archive (`prebuilt/`); as on Windows only the game library is made on the computer |
 | Python packages | in SSBU Arena's folder | in `<install folder>/deps/python`: numpy, lz4, zstandard, Pillow and pycryptodome, only the ones the Python that runs it lacks. OpenSmash's own folder is not changed |
 | `--setup-from-opensmash` also takes | | `--tools <folder>`: build tools (`kit.json`) that build SSBU Arena's program here too (development) |
 
-**An update never touches the version that is played** until the new one is complete: `versions/<version>-<sources>` is built and its
-shaders are prepared beside it, then the link `current` moves in one step and the old version is removed. A setup that is stopped
+**An update never touches the version that is played** until the new one is complete: `versions/<version>-<sources>` is built
+beside it, then the link `current` moves in one step and the old version is removed. A setup that is stopped
 (cancel, power cut, an error) leaves the old version playable (`--os-status`: `ready` and `update_pending` true); the next
 `--setup-from-opensmash` goes on from there. Settings, saves and the link to OpenSmash's game data (`data/`) are kept over the
 versions; the game data is never copied. Free space wanted: 9 GB for a new install, 6 GB for an update, 3 GB to resume.

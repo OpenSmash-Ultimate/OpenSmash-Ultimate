@@ -588,6 +588,7 @@ def install(tree, archive, name=None, meta=None):
 
 def gamebanana_get(path):
     import certs
+    import https
     certs.use_system()
     ctx = ssl.create_default_context()
     try:
@@ -596,7 +597,7 @@ def gamebanana_get(path):
     except ImportError:
         pass
     req = urllib.request.Request(GAMEBANANA + path, headers={"User-Agent": "OpenSmash mod manager"})
-    with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
+    with https.open_url(req, 30, ctx) as r:
         return json.load(r), ctx
 
 
@@ -623,7 +624,8 @@ def gamebanana_install(tree, mod_id, file_id=None, progress=None):
         target = os.path.join(tmp, os.path.basename(f["_sFile"]))
         req = urllib.request.Request(f["_sDownloadUrl"], headers={"User-Agent": "OpenSmash mod manager"})
         md5 = hashlib.md5()
-        with urllib.request.urlopen(req, timeout=60, context=ctx) as r, open(target, "wb") as out:
+        import https
+        with https.open_url(req, 60, ctx) as r, open(target, "wb") as out:
             total, done = int(r.headers.get("Content-Length") or f.get("_nFilesize") or 0), 0
             while chunk := r.read(1 << 20):
                 out.write(chunk)

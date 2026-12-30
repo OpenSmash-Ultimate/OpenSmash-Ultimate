@@ -1224,7 +1224,7 @@ def launcher_app_here(app, root=ROOT):
 
 class LauncherAhead:
     """step_opensmash_launcher's download while the game is built: the network's two seconds, of which the build needs nothing.
-    (Not where the launcher is built here with the .NET SDK: the processors are the game's then.)"""
+    (Not in a git checkout, which builds its launcher with the .NET SDK: the processors are the game's then.)"""
 
     def __init__(self):
         self.said, self.failed, self.thread = [], None, threading.Thread(target=self.run, daemon=True)
@@ -1248,12 +1248,12 @@ class LauncherAhead:
 def launcher_ahead():
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import launcher_fetch
-    return None if launcher_fetch.can_build(ROOT) else LauncherAhead()
+    return None if launcher_fetch.builds_here(ROOT) else LauncherAhead()
 
 
 def step_opensmash_launcher(a, ahead=None):
     """(v0.5.0) the OpenSmash launcher (OpenSmash.Avalonia.app: Windows' launcher, with the account sign-in the official
-    lobbies need) into this folder: built here with the .NET SDK, else the newest release's (tools/launcher_fetch.py).
+    lobbies need) into this folder: the published one, or in a git checkout its own build (tools/launcher_fetch.py).
     Not needed to play: when neither works OpenSmash Launcher.command opens the web launcher, and nothing stops."""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import launcher_fetch

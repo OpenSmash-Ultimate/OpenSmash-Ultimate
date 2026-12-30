@@ -140,7 +140,11 @@ public sealed partial class MainWindow
         if(_closed)return false;
         if(action is "build" or "refresh")
         {
-            await InTheOpen(()=>action=="build"?BuildGameOrPlugins():ModCommand(action));
+            try{await InTheOpen(()=>action=="build"?BuildGameOrPlugins():ModCommand(action));}
+            catch(InvalidOperationException error) when(forPlay&&action=="build")
+            {   // (the plugins are for mods: the game starts without them, and who reads why they failed has to know)
+                throw new InvalidOperationException(error.Message+"\n"+(Surface.PluginMustUpdate&&!vanilla&&!hdr?"You can still play without mods. Choose Vanilla.":"You can still play. Press Play, then Play anyway."));
+            }
             _dismissedPluginState="";
             return false; // Original launcher returns to Play after a successful rebuild.
         }

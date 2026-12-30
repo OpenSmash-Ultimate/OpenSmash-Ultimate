@@ -35,6 +35,11 @@ public sealed partial class MainWindow
             if (_ownModsBack is { IsCompleted: false } back) await back;   // (pressed right after a game with a preset: MainWindow.Presets.cs)
             if (stop.IsCancellationRequested || !await PrepareExternalChanges(forPlay: true)) return;
             if (stop.IsCancellationRequested || !Surface.ValidateSettingsForPlay()) return;
+            if (Surface.OnOfficialServers && Surface.PrivatePlay == null)
+            {
+                if (stop.IsCancellationRequested || !await RoomsAnswered(p.Root)) return;
+                if (_roomsJustAsked) { _roomsJustAsked = false; ArenaShareOne("rooms_relay"); }   // (SSBU Arena's too)
+            }
             if (stop.IsCancellationRequested || !await ShadersLetPlay()) return;   // (MainWindow.ShaderGate.cs)
             if (stop.IsCancellationRequested || !await GameSourceReady(p)) return;   // (the game's own file, moved: MainWindow.GameSource.cs)
             if (!await SomethingToPlayWith(p) || stop.IsCancellationRequested) return;
@@ -94,6 +99,24 @@ public sealed partial class MainWindow
             ShowAfterGame();
         }
         finally { Surface.GameRunning = false; StartEnded(); PresenceStart(); await OwnModsHome(); }
+    }
+
+    internal const string RoomsTitle = "Rooms are now direct", RoomsYes = "OK, play", RoomsRelayed = "Always use the relay",
+        RoomsText = "In Local Wireless rooms and Battle Arenas, in OpenSmash and in SSBU Arena, your game connects straight to the other players when it can: less delay. The people you play with there can then see your internet (IP) address.\n\nWith \"Always use the relay\" everything goes through our servers and nobody gets your address.",
+        RoomsSmall = "Quickplay and Ranked always use our servers. You can change this in Settings > Online.";
+    internal static bool AsksAboutRooms = true;   // (tests: their stand-in games start unasked)
+    bool _roomsJustAsked;
+    /// <summary>Said once, before the first online start of OpenSmash or SSBU Arena: rooms are direct, and the others then see
+    /// the address. Until there is an answer both games relay everything (runtime/net_relay.c; SSBU Arena's rooms_relay), and
+    /// so they do when it cannot be saved: the start goes on. false: turned down (Back), nothing starts and it is asked again.</summary>
+    async Task<bool> RoomsAnswered(string root)
+    {
+        if (!AsksAboutRooms || !IsVisible || Surface.RoomsAsked) return true;
+        string answer = await Surface.RoomWarn(RoomsTitle, RoomsText, RoomsYes, RoomsRelayed, RoomsSmall, main: true);
+        if (answer == "no" || _closed) return false;
+        _roomsJustAsked = Surface.AnswerRooms(relay: answer != "yes");
+        if (!_roomsJustAsked) Updater.Log(root, "direct rooms: the answer could not be saved, everything stays on the relay");
+        return true;
     }
 
     internal static bool AsksForController = true;   // (tests: a machine without one starts its stand-in games unasked)

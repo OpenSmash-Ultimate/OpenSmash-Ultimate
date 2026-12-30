@@ -360,15 +360,15 @@ class LauncherFetch(unittest.TestCase):
         self.assertEqual(run(), body)   # (sent from its start again: not joined to the first part)
 
     def test_steady_slow_line_kept_until_the_limit(self):
-        run, logs, asked, clock, body = self.line(50 << 10)   # (slow, but it arrives: 410 s)
+        run, logs, asked, clock, body = self.line(80 << 10)   # (slow, but it arrives: 256 s)
         self.assertEqual(run(), body)
         self.assertEqual(len(asked), 1 + lf.RECONNECTS)
-        run, logs, asked, clock, body = self.line(60 << 10, body=b"x" * (49 << 20))   # (the launcher's size: 14 minutes)
+        run, logs, asked, clock, body = self.line(180 << 10, body=b"x" * (49 << 20))   # (the launcher's size: 279 s)
         self.assertEqual(run(), body)
         run, logs, asked, clock, body = self.line(20 << 10)
         with self.assertRaises(lf.Error) as e:
             run()
-        self.assertIn("not complete after 15 minutes", str(e.exception))
+        self.assertIn("not complete after 5 minutes", str(e.exception))
         self.assertLess(clock[0], lf.LIMIT + lf.STALL)
 
     def test_steady_standing_still(self):
@@ -416,7 +416,7 @@ class LauncherFetch(unittest.TestCase):
                 return lf.kept("https://github.com/x", self.root, sha, logs.append, get), asked
             except lf.Error:
                 return None, asked
-        got, asked = go(15 << 10)   # (15 KB/s: 13 MB in 15 minutes)
+        got, asked = go(45 << 10)   # (45 KB/s: 13 MB in 5 minutes)
         self.assertIsNone(got)
         size = os.path.getsize(part)
         self.assertGreater(size, 10 << 20)
@@ -499,6 +499,73 @@ class LauncherFetch(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.root, "OpenSmash-Launcher")))
         with mock.patch.object(lf, "platform_key", return_value=None):   # (no build for this computer: the web launcher)
             self.assertFalse(lf.ensure(self.root, log=logs.append, get=get))
+
+    def test_a_players_folder_never_builds(self):
+        # (0.6.4: with the .NET SDK on the computer every setup and update built the launcher, minutes of it)
+        built, logs, program = [], [], os.path.join(self.root, "OpenSmash-Launcher")
+
+        def build(root, key, *a, **k):
+            built.append(key)
+
+        def offline(url):
+            raise lf.Error("no network here")
+
+        def go(how="auto", get=None):
+            return lf.ensure(self.root, how, log=logs.append, get=get or self.release(LINUX)[0])
+        with mock.patch.object(lf, "platform_key", return_value="linux-x64"), mock.patch.object(lf, "can_build", return_value=True), \
+                mock.patch.object(lf, "build", build), mock.patch.dict(os.environ, {"OPENSMASH_LAUNCHER_REBUILDS": ""}):
+            self.assertFalse(go(get=offline))             # (nothing there, no network: said in one line, no error)
+            self.assertEqual(len(logs), 1)
+            self.assertRegex(logs[0], "no network here.*goes on without it.*setup again later.*/releases")
+            self.assertTrue(go())
+            self.assertEqual(self.read("OpenSmash-Launcher"), b"ELF launcher")
+            with open(program, "wb") as f:
+                f.write(b"an older one")
+            for get in (offline, self.release(LINUX, sha="f" * 64)[0], self.release(b"no archive")[0]):
+                logs.clear()
+                os.remove(lf.stamp(self.root, "launcher_release.txt")) if os.path.exists(lf.stamp(self.root, "launcher_release.txt")) else None
+                self.assertTrue(go(get=get))              # (the one here stays, whatever goes wrong)
+                self.assertEqual(self.read("OpenSmash-Launcher"), b"an older one")
+                self.assertRegex(logs[-1], "already here stays")
+            self.assertEqual(built, [])
+            go("build")                                   # (asked for by name)
+            self.assertEqual(built, ["linux-x64"])
+            with open(os.path.join(self.root, ".git"), "w") as f:   # (a worktree's is a file)
+                f.write("gitdir: x")
+            go()
+            self.assertEqual(len(built), 2)
+
+    def test_nothing_done_when_it_is_this_version(self):
+        commit = "b" * 40
+        os.makedirs(os.path.join(self.root, "tools"))
+        with open(os.path.join(self.root, "tools", "source_version.txt"), "w") as f:
+            f.write(commit + " 2026-12-29\n")
+        with open(os.path.join(self.root, "OpenSmash-Launcher"), "w") as f:
+            f.write("here")
+
+        class Said:
+            def __init__(self, text, returncode=0):
+                self.stdout, self.returncode = text, returncode
+
+        def ours(said):
+            def run(cmd, **k):
+                self.assertEqual(cmd, [os.path.join(self.root, "OpenSmash-Launcher"), "--source-info"])
+                if isinstance(said, Exception):
+                    raise said
+                return said
+            return lf.is_ours(self.root, "linux-x64", run)
+        self.assertTrue(ours(Said(json.dumps({"Repository": "x", "Revision": commit.upper()}))))
+        for other in (Said(json.dumps({"Revision": "c" * 40})), Said("{}"), Said("[]"), Said(""), Said(json.dumps({"Revision": commit}), 1),
+                      OSError("not a program"), lf.subprocess.TimeoutExpired("x", 20)):
+            self.assertFalse(ours(other), other)
+        self.assertFalse(lf.is_ours(self.root, "macos-arm64"))   # (none there: nothing is run)
+
+        def get(url):
+            raise AssertionError("asked the network: " + url)
+        for how in ("auto", "release"):
+            with mock.patch.object(lf, "platform_key", return_value="linux-x64"), mock.patch.object(lf, "can_build", return_value=True), \
+                    mock.patch.object(lf, "is_ours", return_value=True), mock.patch.dict(os.environ, {"OPENSMASH_LAUNCHER_REBUILDS": ""}):
+                self.assertTrue(lf.ensure(self.root, how, log=lambda s: None, get=get))
 
     def test_left_alone_while_it_replaces_itself(self):
         # (0.6.4: an update begun by the launcher, which has taken the release's already: not built or fetched a second time)

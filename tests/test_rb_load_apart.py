@@ -2,7 +2,7 @@
 The GPU thread runs a submission of two lists; the load stops it between two commands, puts a page back, and the game then
 writes a page the load left alone. The submission must go on with every byte as before the load, its writes must stay out
 of memory (but for a page outside the states), and with the switch off nothing may be stopped."""
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 C = r'''
 #define _GNU_SOURCE
@@ -16,6 +16,7 @@ static u8 *mem, *copy; static u64 saves; static volatile int outside = 7;
 #define G2H(g) ((void *)(mem + ((g) - 0x10000)))
 #define H2G(p) ((u64)((const u8 *)(p) - mem) + 0x10000)
 #define P(T, g) ((T *)G2H(g))
+#define G2W(g, n) G2H(g)   /* (host.h's: to write there; nothing is protected here) */
 #define YieldProcessor() __builtin_ia32_pause()
 #define RENDERER_VULKAN 1
 static int gfx_renderer(void) { return 1; }
@@ -93,17 +94,20 @@ int main(void) {
     return bad;
 }
 '''
-def main():
-    if not sys.platform.startswith("linux"): print("SKIP  Linux only"); return 0
-    cc = shutil.which(os.environ.get("CC", "clang")) or shutil.which("gcc")
-    if not cc: print("SKIP  no C compiler"); return 0
-    with tempfile.TemporaryDirectory() as d:
-        open(d + "/t.c", "w").write(C)
-        r = subprocess.run([cc, "-std=gnu11", "-O2", "-Wno-psabi", "-I", os.path.join(ROOT, "runtime"), d + "/t.c", "-o", d + "/t", "-lpthread"])
-        if r.returncode: return 1
-        bad = 0
-        for env in ({}, {"SSBU_RB_LOAD_APART": "2"}, {"SSBU_RB_LOAD_APART": "0", "OFF": "1"}):
-            print("==", env); e = {k: v for k, v in os.environ.items() if not k.startswith("SSBU_")}
-            bad |= subprocess.run([d + "/t"], env={**e, **env}, timeout=20).returncode
-    print("FAILED" if bad else "all passed"); return bad
-if __name__ == "__main__": sys.exit(main())
+CC = shutil.which(os.environ.get("CC", "clang")) or shutil.which("gcc")
+@unittest.skipUnless(sys.platform.startswith("linux") and CC, "Linux with a C compiler")
+class LoadApart(unittest.TestCase):
+    def test_what_the_frame_reads_and_writes(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(d + "/t.c", "w") as f: f.write(C)
+            r = subprocess.run([CC, "-std=gnu11", "-O2", "-Wno-psabi", "-I", os.path.join(ROOT, "runtime"), d + "/t.c", "-o", d + "/t", "-lpthread"],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            e = {k: v for k, v in os.environ.items() if not k.startswith("SSBU_") and k != "OFF"}
+            for env in ({}, {"SSBU_RB_LOAD_APART": "2"}, {"SSBU_RB_LOAD_APART": "0", "OFF": "1"}):
+                with self.subTest(env=env):
+                    r = subprocess.run([d + "/t"], env={**e, **env}, timeout=20, capture_output=True, text=True)
+                    print("==", env, r.stdout, sep="\n")
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertIn("PASS", r.stdout)
+if __name__ == "__main__": unittest.main()

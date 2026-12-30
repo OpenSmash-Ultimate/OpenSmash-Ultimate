@@ -1,7 +1,7 @@
 // Settings > SSBU Arena, there on Windows while SSBU Arena is installed or being set up: its version, its own settings as rows of
 // this launcher (SSBU Arena's window is not opened for them), Update and Remove. The rows come from the list SSBU Arena gives
 // (OpenSmash.Core.Arena.ArenaSettings), read once in the background and kept: a change shows at once and is sent a moment later
-// (MainWindow.Arena.cs). The three rows both games share (ArenaShared: region, ping, crash reports) are set in OpenSmash's tabs.
+// (MainWindow.Arena.cs). The rows both games share (ArenaShared: region, ping, crash reports, Always use the relay) are set in OpenSmash's tabs.
 using System.Globalization;
 using OpenSmash.Core.Arena;
 using OpenSmash.Launcher;
@@ -57,6 +57,7 @@ public sealed partial class ClassicSurface
     /// <summary>a row of SSBU Arena's own was changed here (its id and new value)</summary>
     public event Action<string, object>? ArenaRowChanged;
 
+    const string ArenaFiles = "Files";
     // The rows in this launcher's words, in the order of the page. What SSBU Arena adds later comes after them in its own words.
     static readonly (string Id, string Section, string Label, string Help)[] ArenaWords =
     [
@@ -80,8 +81,8 @@ public sealed partial class ClassicSurface
         ("gc_switch", "Controllers", "GameCube feel", "Switch: sticks and triggers as on the console."),
         ("invert_lx", "Controllers", "Invert left stick sideways", ""), ("invert_ly", "Controllers", "Invert left stick up/down", ""),
         ("invert_rx", "Controllers", "Invert right stick sideways", ""), ("invert_ry", "Controllers", "Invert right stick up/down", ""),
-        ("repair_files", "Files", "Check and repair", "Missing or changed game files are made again."),
-        ("delete_shaders", "Files", "Reset shaders", "For wrong pictures after a driver update. The next start takes about 10 minutes."),
+        ("repair_files", ArenaFiles, "Check and repair", "Missing or changed game files are made again."),
+        ("delete_shaders", ArenaFiles, "Reset shaders", "For wrong pictures after a driver update. They are then prepared again."),
     ];
     static readonly Dictionary<string, string[]> ArenaChoiceWords = new()
     {
@@ -113,8 +114,8 @@ public sealed partial class ClassicSurface
                 _arenaSections[row.Key] = at < 0 ? group.Title ?? "" : ArenaWords[at].Section;
                 rows.Add((at < 0 ? ArenaWords.Length : at, row));
             }
-        // (a new row stays with its section, and a section's rows together)
-        string[] sections = rows.OrderBy(r => r.At).Select(r => _arenaSections[r.Row.Key]).Distinct().ToArray();
+        // (a new row stays with its section, and a section's rows together; Files is the last one: Logs and Remove follow it)
+        string[] sections = rows.OrderBy(r => r.At).Select(r => _arenaSections[r.Row.Key]).Distinct().OrderBy(s => s == ArenaFiles).ToArray();
         var ordered = rows.OrderBy(r => Array.IndexOf(sections, _arenaSections[r.Row.Key])).ThenBy(r => r.At).Select(r => r.Row).ToArray();
         _settings = [.. _settings.Where(s => !IsArenaRow(s.Key)), .. ordered];
         _arenaRowKeys = ordered.Select(r => r.Key).ToArray();
@@ -178,7 +179,7 @@ public sealed partial class ClassicSurface
     // The name over each section's first row, as SettingCatalog.Headings gives it for OpenSmash's own rows.
     string[] ArenaHeadings(string[] keys)
     {
-        string Section(string key) => key == "arena_remove" && _arenaRowKeys.Length > 0 ? "Files" : _arenaSections.GetValueOrDefault(key, "");
+        string Section(string key) => key is "arena_logs" or "arena_remove" && _arenaRowKeys.Length > 0 ? ArenaFiles : _arenaSections.GetValueOrDefault(key, "");
         return keys.Select((k, i) => i > 0 && Section(k) == Section(keys[i - 1]) ? "" : Section(k)).ToArray();
     }
 
@@ -213,7 +214,25 @@ public sealed partial class ClassicSurface
         if (!_settingsLoaded) LoadSettings();
         var values = ArenaShared.Rows.Where(r => _iniValues.ContainsKey(r.OpenSmashKey)).ToDictionary(r => r.OpenSmashKey, r => _iniValues[r.OpenSmashKey]);
         if (Project != null && values.GetValueOrDefault("region") == OpenSmash.Core.ServerRegion.Auto) values["region"] = OpenSmash.Core.OnlineSettings.RegionShown(Project.Root);   // (Closest: the region OpenSmash plays on)
+        if (!RoomsAsked) values.Remove("rooms_relay");   // (not asked yet: SSBU Arena stays on the relay by itself)
         return values;
+    }
+
+    /// <summary>the player answered whether rooms may be direct (OnlineSettings.RoomsAsked); true with no install to ask for</summary>
+    internal bool RoomsAsked => Project == null || OpenSmash.Core.OnlineSettings.RoomsAsked(Project.ConfigFile(OpenSmash.Core.OnlineSettings.RoomsRelayFile));
+
+    /// <summary>OpenSmash's game goes online on the official servers with these settings (a room of one's own is not asked about)</summary>
+    internal bool OnOfficialServers { get { if (Project != null && !_settingsLoaded) LoadSettings(); return OpenSmash.Core.OnlineSettings.OfficialServer(_iniValues.GetValueOrDefault("lobby", "offline")); } }
+
+    /// <summary>the answer, written for the game. One that cannot be saved is no answer: false, and both games stay on the relay.</summary>
+    internal bool AnswerRooms(bool relay)
+    {
+        string value = relay ? "on" : "off";
+        try { if (Project == null) return false; SetFirstLine(Project.ConfigFile(OpenSmash.Core.OnlineSettings.RoomsRelayFile), value); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        if (_settingsLoaded) { _iniValues["rooms_relay"] = value; _settingsStamp = SettingsFilesStamp(); }
+        InvalidateVisual();
+        return true;
     }
 
     /// <summary>which folders go, then what to do with the saves (removing those is asked once more)</summary>

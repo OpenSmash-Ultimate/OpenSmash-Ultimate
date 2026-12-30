@@ -985,6 +985,57 @@ class InstallerDecisionTests(unittest.TestCase):
                 self.assertEqual(Path(root, 'tools', 'recomp.py').read_text(), 'theirs' if want else 'mine', out)
                 self.assertTrue(Path(root, 'tools', 'source_version.txt').read_text().startswith(('b' if want else 'a') * 40), out)
 
+    def test_a_players_folder_never_builds_the_launcher(self):
+        # Building the launcher takes six minutes of an install, and a PC with the .NET SDK did it. Only a git checkout does
+        # now: a player's folder takes the published one, and when that cannot be had the setup goes on and says how to get it.
+        good = __import__('hashlib').sha256(b'MZ release').hexdigest()
+        stub = ("$r = Split-Path -Parent $PSScriptRoot; 'BUILT HERE'; foreach ($d in 'OpenSmash.Avalonia\\bin', 'OpenSmash.Avalonia\\obj', "
+                "'OpenSmash.Core\\bin', 'OpenSmash.Core\\obj') { [void](New-Item -ItemType Directory -Force (Join-Path $r $d)); "
+                "[IO.File]::WriteAllText((Join-Path $r \"$d\\x\"), 'x') }; if (Test-Path (Join-Path $r 'broken')) { throw 'no luck' }; "
+                "[IO.File]::WriteAllText((Join-Path $r 'OpenSmash.exe'), 'MZ built')")
+        cases = [   # name, the release's tag, its checksum, files put in the folder first, the launcher wanted, was it built
+            ('same version', "'v0.6.4'", good, (), 'MZ release', False),
+            ('an older release', "'v0.6.3'", good, (), None, False),
+            ('a newer release', "'v0.6.5'", good, (), 'MZ release', False),
+            ('following main', "'main'", good, (), 'MZ release', False),
+            ('no answer from GitHub', '$null', good, (), None, False),
+            ('a wrong checksum', "'v0.6.4'", 'a' * 64, (), None, False),
+            ('no checksum', "'v0.6.4'", '', (), None, False),
+            ('the download fails', "'v0.6.4'", good, ('nonet',), None, False),
+            ('a test build', "'v0.6.4'", good, ('tools/test_build.txt',), None, False),
+            ('a git checkout', "'v0.6.4'", good, ('.git',), 'MZ built', True),
+            ('a checkout whose build fails', "'v0.6.5'", good, ('.git', 'broken'), 'MZ release', True),
+        ]
+
+        def one(case):
+            name, ref, digest, files, want, built = case
+            with tempfile.TemporaryDirectory() as root:
+                os.makedirs(os.path.join(root, 'tools'))
+                Path(root, 'tools', 'release_version.txt').write_text('0.6.4\n')
+                Path(root, 'tools', 'build_launcher.ps1').write_text(stub)
+                for f in files:
+                    os.makedirs(os.path.dirname(os.path.join(root, f)), exist_ok=True)
+                    Path(root, f).write_text('mine')
+                out = ps_text(f"$Root = '{root}'; $Script:UpdateRef = {ref}; $env:OPENSMASH_UPDATE_CHANNEL = ''; $env:OPENSMASH_RELEASE_TAG = ''; "
+                              "$env:OPENSMASH_LAUNCHER_REBUILDS = ''; function Get-Command { 'dotnet' }; "
+                              "function Get-LatestReleaseFromPage { @{ Tag = $null; NoRelease = $false } }; "
+                              "function Invoke-Api { @{ Ok = $false; NotFound = $false; Error = 'no network' } }; "
+                              f"function Get-Text {{ '{digest}  OpenSmash.exe' }}; "
+                              "function Invoke-Download { param($Url, $Dest, $What) if (Test-Path (Join-Path $Root 'nonet')) { throw 'no network' }; "
+                              "'from ' + $Url | Out-Host; [IO.File]::WriteAllText($Dest, 'MZ release') }; Step-Launcher; 'WENT ON'")
+                left = [d for d in ('OpenSmash.Avalonia/bin', 'OpenSmash.Avalonia/obj', 'OpenSmash.Core/bin', 'OpenSmash.Core/obj') if os.path.exists(os.path.join(root, d))]
+                keeps = 4 if '.git' in files else 0
+                self.assertEqual('goes on without it. To get it, start this setup again later' in out, want is None, out)
+                self.assertEqual('/releases/download/launcher-main/' in out, ref == "'main'", out)
+                exe = Path(root, 'OpenSmash.exe')
+                return name, (exe.read_text() if exe.exists() else None, 'BUILT HERE' in out, 'WENT ON' in out, len(left),
+                              os.path.exists(str(exe) + '.download')), (want, built, True, keeps, False), out
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(4) as pool:
+            for name, got, want, out in pool.map(one, cases):
+                with self.subTest(name):
+                    self.assertEqual(got, want, out)
+
     def test_launcher_exe_refresh(self):
         # An OpenSmash.exe that is not the latest release's is swapped for it (the old one kept as .old); the release's
         # own, a copy following main, and a git checkout are left alone. Downloads are made up.

@@ -130,6 +130,9 @@ int rbn_online_delay_for_rtt(double rtt_ms);
  * (rbn_auto_less1: SSBU_RB_AUTO_DELAY_LESS1, default 1; 0 = as 0.6.3) */
 int rbn_auto_v5_delay(long eff_us, int bump, int old);
 int rbn_auto_less1(void);
+/* this game's own delay n frames longer from its next pad on, in a fight: the pads of the frames between are its last one,
+ * held. The other games read a pad by its frame, so nobody has to agree. At most `most` in all; the delay now. */
+int rbn_delay_more(int n, int most);
 int rbn_hello_parse(const uint8_t *buf, size_t len, RbnHello *h);
 
 /* CHOICE, the match's set-up: a player's own fighter and colour, from the game that plays it; player 1's

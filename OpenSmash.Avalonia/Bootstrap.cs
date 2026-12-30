@@ -14,10 +14,9 @@ public sealed partial class MainWindow
 
     static string DefaultBootstrapParent() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Games");
 
-    /// <summary>(Windows) the folder a launcher started from somewhere else opens next time, this one or OpenSmash.exe</summary>
+    /// <summary>the folder a launcher started from somewhere else opens next time, this one or OpenSmash.exe</summary>
     static void RememberInstall(string folder)
     {
-        if (!OperatingSystem.IsWindows()) return;
         try { InstallFolder.Remember(folder); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Trace.WriteLine(error); }
     }
 

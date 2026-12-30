@@ -7,9 +7,10 @@ sign-in the official lobbies need) put beside this folder's game:
 Linux: ./OpenSmash-Launcher (one program; not ./OpenSmash.Avalonia, the launcher's source folder). macOS: ./OpenSmash.Avalonia.app. opensmash-launcher.sh and
 "OpenSmash Launcher.command" start it when it is there, else the web launcher (tools/weblauncher).
 
-Where it comes from (default: the first that works):
-  1. built here from this folder's sources (tools/build_avalonia.py) when the .NET SDK is installed - the launcher
-     then matches this folder exactly; again only when its sources changed (build/cache/launcher_built.txt);
+Where it comes from (default: the first that works; nothing is done when the one here is already this folder's version):
+  1. in a git checkout only (a player's folder never builds it, 0.6.4: that takes minutes), or with --build: built here from
+     this folder's sources (tools/build_avalonia.py) when the .NET SDK is installed - the launcher then matches this
+     folder exactly; again only when its sources changed (build/cache/launcher_built.txt);
   2. the newest release's build for this computer (release.yml: OpenSmash-linux-x64.tar.gz,
      OpenSmash-macos-arm64.tar.gz, OpenSmash-macos-x64.tar.gz), named with its SHA-256 in the release's
      opensmash-release.json ("launcher"), checked before anything is unpacked; again only for a newer release
@@ -50,8 +51,9 @@ APP = "OpenSmash.Avalonia.app"
 ICONS = "opensmash-fighter-icons.zip"
 ICONS_MAX = 16 << 20
 # One download of the launcher (about 50 MB): the longest it may take in all, a line every so often, and when the
-# connection is given up for a new one: nothing for STALL seconds, or less than SLOW bytes a second over WINDOW seconds
-LIMIT, SAY, STALL, WINDOW, SLOW, RECONNECTS = 900, 10, 30, 30, 100 << 10, 3
+# connection is given up for a new one: nothing for STALL seconds, or less than SLOW bytes a second over WINDOW seconds.
+# (The game does not need it, so nobody waits long: what came by then is kept, and the next try goes on from there.)
+LIMIT, SAY, STALL, WINDOW, SLOW, RECONNECTS = 300, 10, 30, 30, 100 << 10, 3
 ASK_LIMIT = 60   # (the release's small answers: its list of files, the tags)
 # the manifest's launcher keys (tools/release/make_release.py LAUNCHERS) and the dotnet runtime ids
 KEYS = {"linux-x64": "linux-x64", "macos-arm64": "osx-arm64", "macos-x64": "osx-x64"}
@@ -485,6 +487,26 @@ def can_build(root):
     return r.returncode == 0 and any(line[:1].isdigit() for line in r.stdout.splitlines())
 
 
+def builds_here(root):
+    """whether root builds its own launcher without being asked to: a git checkout (.git, a file in a worktree) with the
+    .NET SDK. GitHub's zip of the sources is not one"""
+    return os.path.exists(os.path.join(root, ".git")) and can_build(root)
+
+
+def is_ours(root, key, run=subprocess.run):
+    """the launcher in root is a published one of root's very sources: it names their commit itself (--source-info, no window)"""
+    commit, place = source_commit(root), installed(root, key)
+    program = os.path.join(place, "Contents", "MacOS", ARCHIVED) if key.startswith("macos") else place
+    if not commit or not os.path.isfile(program):
+        return False
+    try:
+        r = run([program, "--source-info"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        said = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):   # (one that does not run is not kept for its name)
+        return False
+    return isinstance(said, dict) and str(said.get("Revision")).lower() == commit
+
+
 def build(root, key, force=False, log=print, dry_run=False, run=subprocess.run):
     """the launcher built from root's sources; the path, or None when it was already built from them"""
     want = sources_hash(root)
@@ -509,15 +531,19 @@ def ensure(root=ROOT, how="auto", force=False, log=print, dry_run=False, get=dow
         log(f"no OpenSmash launcher is made for this computer ({platform.system()} {platform.machine()}): the web launcher stays")
         return False
     if dry_run:   # (nothing asked of the network, nothing built)
-        log("would put the OpenSmash launcher here: " + ("built with the .NET SDK" if how != "release" and can_build(root)
+        log("would put the OpenSmash launcher here: " + ("built with the .NET SDK" if (can_build if how == "build" else builds_here)(root) and how != "release"
                                                           else "the newest release's") + f" ({key})")
         return os.path.exists(installed(root, key))
     if how == "auto" and not force and os.environ.get("OPENSMASH_LAUNCHER_REBUILDS") == "1" and os.path.exists(installed(root, key)):
         # (0.6.4: a step of its own update; it takes the release's by itself, OpenSmash.Core/UnixLauncher.cs, as on Windows)
         log("the OpenSmash launcher replaces itself: left alone")
         return True
+    building = can_build(root) if how == "build" else how == "auto" and builds_here(root)
+    if how != "build" and not building and not force and is_ours(root, key):
+        log("the OpenSmash launcher here is already this version's")
+        return True
     errors = []
-    if how in ("auto", "build") and can_build(root):
+    if building:
         try:
             build(root, key, force, log, dry_run)
             return True
@@ -529,12 +555,12 @@ def ensure(root=ROOT, how="auto", force=False, log=print, dry_run=False, get=dow
         try:
             fetch_release(root, key, get, force, log, dry_run)
             return True
-        except (Error, ValueError) as e:
-            errors.append(str(e))
-    for e in errors:
-        log(f"the OpenSmash launcher: {e}")
+        except (Error, ValueError, OSError, tarfile.TarError) as e:
+            errors.append(str(e) or type(e).__name__)
     there = os.path.exists(installed(root, key))
-    log("the one already here stays" if there else "the web launcher stays (tools/weblauncher): sign in there is not possible")
+    log(f"the OpenSmash launcher could not be brought here ({'; '.join(errors)}). "
+        + ("The one already here stays" if there else "The setup goes on without it, and the web launcher opens instead (no sign-in there)")
+        + f". To get it, start this setup again later, or take it from https://github.com/{REPO}/releases")
     return there
 
 

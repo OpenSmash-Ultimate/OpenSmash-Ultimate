@@ -166,9 +166,10 @@ def write_menu_file(tree, member, data):
 
 def download(url, timeout=120):
     import certs
+    import https
     certs.use_system()
     req = urllib.request.Request(url, headers={"User-Agent": "OpenSmash"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with https.open_url(req, timeout) as r:
         return r.read()
 
 

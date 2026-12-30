@@ -7,7 +7,8 @@
 // - the latest release from GitHub's API, from github.com's page when the API does not answer, the hour's cache, SHA256SUMS
 //   and the download's SHA-256 checks (a made-up GitHub);
 // - (Windows) ArenaHandoff with this program standing in for SSBU-Arena.exe (OPENSMASH_ARENA_FAKE: it prints a recording):
-//   Install to Ready, an error, Cancel ending the whole process tree, a setup of an earlier launcher taken over.
+//   Install to Ready, an error, Cancel ending the whole process tree, a setup of an earlier launcher taken over; an install older than the
+//   release is updated by the release's launcher.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -38,7 +39,7 @@ static class ArenaChecks
         Codes(check);
         States(check);
         await ReleaseChecks(check);
-        if (OperatingSystem.IsWindows()) await Processes(check);
+        if (OperatingSystem.IsWindows()) { await Processes(check); await OlderInstall(check); }
         check(new ArenaHandoff(Path.GetTempPath(), new ArenaOptions { Here = false }).RefreshAsync().Result.Kind == ArenaStateKind.NotSupported, "arena: a system without it: said, nothing looked for");
         check(ArenaEdition.Here == (OperatingSystem.IsWindows() || ArenaEdition.OnMacAndLinux), "arena: macOS and Linux by the one switch");
         await Cli(check);
@@ -343,14 +344,23 @@ static class ArenaChecks
     {
         string rec = Environment.GetEnvironmentVariable(FakeVariable);
         if (string.IsNullOrEmpty(rec)) return null;
-        if (args.Contains("--arena-fake-child")) { Thread.Sleep(120000); return 0; }
-        string here = Path.GetDirectoryName(Environment.ProcessPath);
-        string Here(string line) => line.Replace(RecordedInstall, JsonEncodedText.Encode(here).ToString());
+        if (args.Contains("--arena-fake-child"))
+        {   // (the hidden game of macOS does not end when it is asked: seen 29/12/2026, only SIGKILL did)
+            using var stays = OperatingSystem.IsWindows() ? null : System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, c => c.Cancel = true);
+            Thread.Sleep(120000);
+            return 0;
+        }
+        int at = Array.IndexOf(args, "--install-dir");      // (a downloaded launcher works in the install's folder)
+        string here = at >= 0 ? args[at + 1] : Path.GetDirectoryName(Environment.ProcessPath);
+        // (the recordings are of Windows: the program's own path is written as this system's, SSBU Arena's on macOS and Linux is <install folder>/SSBU-Arena)
+        string Here(string line) => line.Replace(RecordedInstall + @"\\SSBU-Arena.exe", JsonEncodedText.Encode(Path.Combine(here, FakeName)).ToString())
+                                        .Replace(RecordedInstall, JsonEncodedText.Encode(here).ToString());
         if (args.Contains("--os-status"))
         {
             string st = Environment.GetEnvironmentVariable(FakeStatus);
             if (st == "none") { Console.WriteLine("{\"v\":1,\"ev\":\"status\",\"installed\":false,\"ready\":false,\"version\":\"0.2.80\"}"); return 40; }
             string line = File.ReadAllLines(Path.Combine(Path.GetDirectoryName(rec), st == "v2" ? "status_v2.jsonl" : "status.jsonl")).First(x => x.StartsWith("{"));
+            if (Environment.GetEnvironmentVariable(ArenaPlayChecks.ShadersFile) is { Length: > 0 } sf && File.Exists(sf)) line = "{\"shaders_state\":\"" + File.ReadAllText(sf).Trim() + "\"," + line.Substring(1);
             Console.WriteLine(Here(line).Replace("\"ready\":true", "\"ready\":" + (st == "not_ready" ? "false" : "true")).Replace("\"update_pending\":false", "\"update_pending\":" + (st == "behind" ? "true" : "false")));
             return 0;
         }
@@ -377,7 +387,7 @@ static class ArenaChecks
         return end?.Ev == "done" ? 0 : end?.Code ?? 70;
     }
 
-    static bool Gone(int pid)
+    public static bool Gone(int pid)
     {
         try { using var p = Process.GetProcessById(pid); return p.HasExited; } catch (ArgumentException) { return true; }
     }
@@ -413,6 +423,8 @@ static class ArenaChecks
                 opt.Environment[FakeDelay] = delay.ToString();
             }
 
+            string none = Path.Combine(dir, "no release");      // (a release that cannot be read; GitHub is never asked here)
+            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR", none);
             Env("setup.jsonl", "ready");
             var a = new ArenaHandoff(os, opt);
             var seen = new List<ArenaState>();
@@ -458,7 +470,7 @@ static class ArenaChecks
             await a.RefreshAsync(forceRelease: true);
             end = await a.UpdateAsync();
             check(end.Kind == ArenaStateKind.Ready && !end.GameBehind, "arena run: brought along: Ready (" + end + ")");
-            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR", null);
+            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR", none);
             File.Delete(Path.Combine(cache, "release.json"));
 
             // Cancel: the whole tree ends, the install is looked at again
@@ -493,6 +505,100 @@ static class ArenaChecks
         finally
         {
             foreach (var kv in was) Environment.SetEnvironmentVariable(kv.Key, kv.Value);
+            for (int i = 0; i < 20; i++) { try { Directory.Delete(dir, true); break; } catch { Thread.Sleep(250); } }
+        }
+    }
+
+    /// <summary>a copy of an exe with another file version (the text Windows shows in its properties; not longer than the one it has)</summary>
+    static void WithVersion(string from, string to, string version)
+    {
+        byte[] b = File.ReadAllBytes(from), key = Encoding.Unicode.GetBytes("FileVersion\0");
+        int at = b.AsSpan().IndexOf(key) + key.Length;
+        while (b[at] == 0) at += 2;      // (padding to 4 bytes)
+        int end = at;
+        while (b[end] != 0) end += 2;
+        byte[] v = Encoding.Unicode.GetBytes(version);
+        if (at < key.Length || v.Length > end - at) throw new InvalidDataException("no room for the version " + version);
+        Array.Clear(b, at, end - at);
+        v.CopyTo(b, at);
+        File.WriteAllBytes(to, b);
+    }
+
+    // ---- (Windows) an install older than the release: 0.2.93's launcher refuses game data read in place, so the release's own runs the setup
+    static async Task OlderInstall(Action<bool, string> check)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "os-core-arena-older-" + Guid.NewGuid().ToString("N"));
+        string os = Path.Combine(dir, "OpenSmash Ultimate"), fake = Path.Combine(dir, "SSBU Arena"), cache = Path.Combine(dir, "cache"), rel = Path.Combine(dir, "release"), ip = Path.Combine(dir, "install_path.txt");
+        string exe = Path.Combine(fake, "SSBU-Arena.exe"), asked = Path.Combine(rel, "arena-release.json"), downloads = Path.Combine(cache, "exe", "v0.2.95"), was = Environment.GetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR");
+        try
+        {
+            foreach (string d in new[] { os, rel, downloads, Path.Combine(fake, "arena") }) Directory.CreateDirectory(d);
+            foreach (string f in Directory.GetFiles(AppContext.BaseDirectory).Where(f => Path.GetFileName(f) != Path.GetFileName(Environment.ProcessPath)))
+                foreach (string d in new[] { fake, downloads }) File.Copy(f, Path.Combine(d, Path.GetFileName(f)));      // (what this program needs beside it, to stand in for a downloaded launcher too)
+            foreach (string f in Directory.GetFiles(Recordings)) File.Copy(f, Path.Combine(fake, "arena", Path.GetFileName(f)));
+            File.WriteAllText(ip, fake + "\r\n");
+            WithVersion(Environment.ProcessPath, Path.Combine(rel, "SSBU-Arena.exe"), "0.2.95");
+            string sha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(rel, "SSBU-Arena.exe")))).ToLowerInvariant();
+            void Release(string s) => File.WriteAllText(asked, "{\"version\":\"0.2.95\",\"commit\":\"" + new string('c', 40) + "\",\"launcher\":{\"file\":\"SSBU-Arena.exe\",\"sha256\":\"" + s + "\"}}");
+            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR", rel);
+            var env = new Dictionary<string, string> { [FakeVariable] = Path.Combine(fake, "arena", "setup.jsonl"), [FakeStatus] = "v2", [FakeDelay] = "1" };
+            var logs = new List<string>();
+            var a = new ArenaHandoff(os, new ArenaOptions { CacheDir = cache, InstallPathFile = ip, Windows = true, Environment = env }) { Log = s => { lock (logs) logs.Add(s); } };
+            string Ran() { lock (logs) { string l = logs.LastOrDefault(x => x.Contains("--setup-from-opensmash") && x.Contains("(pid ")) ?? ""; logs.Clear(); return l; } }
+            bool Theirs(string ran) => ran.Contains(downloads) && ran.Contains("--install-dir") && ran.Contains(fake);
+            bool Own(string ran) => ran.Contains(exe) && !ran.Contains(downloads) && !ran.Contains("--install-dir");
+
+            Release(sha);
+            string run;
+            foreach (string old in new[] { "0.2.92", "0.2.93" })
+            {
+                WithVersion(Environment.ProcessPath, exe, old);
+                check(ArenaInstall.FileVersion(exe).ToString() == old, "arena older: the made-up install is " + old);
+                var ok = await a.UpdateAsync();
+                run = Ran();
+                check(Theirs(run) && ok.Result != null && ok.InstallDir == fake && File.ReadAllText(Path.Combine(cache, "install_dir.txt")).Trim() == fake, "arena older: " + old + " is updated by the release's launcher, where the install is (" + ok + "; " + run + ")");
+            }
+            // an update that was stopped: with the older launcher still there, and with the new one there already
+            env[FakeStatus] = "not_ready";
+            var end = await a.InstallAsync();
+            run = Ran();
+            check(Theirs(run) && end.InstallDir == fake, "arena older: a stopped update goes on by the release's launcher, in the same folder (" + run + ")");
+            WithVersion(Environment.ProcessPath, exe, "0.2.95");
+            end = await a.InstallAsync();
+            run = Ran();
+            check(Own(run) && end.InstallDir == fake, "arena older: the new launcher already in the install: its own goes on (" + run + ")");
+            env[FakeStatus] = "v2";
+            foreach (string same in new[] { "0.2.95", "0.2.96" })
+            {
+                WithVersion(Environment.ProcessPath, exe, same);
+                await a.UpdateAsync();
+                run = Ran();
+                check(Own(run), "arena older: " + same + " under the release 0.2.95: its own launcher (" + run + ")");
+            }
+
+            // a damaged download is never run: Retry, and the game that is there plays on offline
+            WithVersion(Environment.ProcessPath, exe, "0.2.93");
+            Release(new string('b', 64));
+            end = await a.UpdateAsync();
+            var buttons = ArenaText.Buttons(end, new ArenaButtonInputs { CanPlay = true });
+            check(end.Kind == ArenaStateKind.Error && end.ErrorName == "download_failed" && Ran() == "" && end.InstallDir == fake && buttons.Any(b => b.Id == "arena:retry" && b.On) && buttons.Any(b => b.Id == "arena:offline" && b.On),
+                  "arena older: a damaged download: Retry and Play offline (" + end + ")");
+            Release(sha);
+            await a.UpdateAsync();
+            check(Theirs(Ran()), "arena older: Retry after it: the release's launcher");
+
+            // nothing readable: the installed launcher, as before; a release still known from before counts
+            File.Delete(asked);
+            await a.UpdateAsync();
+            check(Theirs(Ran()), "arena older: no answer, the release known from before: its launcher");
+            File.Delete(Path.Combine(cache, "release.json"));
+            await a.UpdateAsync();
+            run = Ran();
+            check(Own(run), "arena older: no answer and nothing known: the installed launcher (" + run + ")");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_ARENA_RELEASE_DIR", was);
             for (int i = 0; i < 20; i++) { try { Directory.Delete(dir, true); break; } catch { Thread.Sleep(250); } }
         }
     }
@@ -556,7 +662,8 @@ static class ArenaChecks
             await a.RefreshAsync(forceRelease: true);
             end = await a.InstallAsync();
             string ran = Ran();
-            check(end.Kind == ArenaStateKind.Ready && end.InstallDir == fake && end.Exe != null, "arena cli: installed (" + end + ")");
+            check(end.Kind == ArenaStateKind.Ready && (end.InstallDir == fake || OperatingSystem.IsMacOS() && end.InstallDir == "/private" + fake)      // (macOS: /var is a link to /private/var)
+                  && File.Exists(end.Exe), "arena cli: installed (" + end + ")");
             check(ran.Contains(Path.Combine("v0.2.80", "src", "tools", "arena_cli", "arena.py")) && ran.Contains(os) && !ran.Contains("--install-dir"), "arena cli: by the archive's own program (" + ran + ")");
             check(ArenaText.Buttons(new ArenaState { Kind = ArenaStateKind.Error }, new ArenaButtonInputs()).All(b => b.Id is not ("arena:logs" or "arena:logfolder")), "arena cli: no page to open, no button for it");
             {

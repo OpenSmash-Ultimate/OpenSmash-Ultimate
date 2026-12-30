@@ -142,7 +142,7 @@ void InitializeSettings() {
         // (the Online rows a lobby choice does not use are not shown at all - OpenSmash.Core.OnlineSettings.Listed: the official
         // lobby has no code, no server of one's own, no Direct connections; a server of one's own has no region; a Yuzu room
         // has its own rows and none of the netplay ones)
-        bool SettingVisible(string key)=>key is "code" or "server" or "direct" or "region" or "name" or "net_ping" or "online_delay" || key.StartsWith("room_")
+        bool SettingVisible(string key)=>key is "code" or "server" or "direct" or "rooms_relay" or "region" or "name" or "net_ping" or "online_delay" || key.StartsWith("room_")
             ? OpenSmash.Core.OnlineSettings.Listed(key, _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official), OwnOfficial())
             : key=="aspect" ? RowsOf!=DesktopPlatform.MacOS   // (the wider shapes are not on macOS yet: gpu_display.c display_shape_locked)
             : key=="renderer" ? RowsOf!=DesktopPlatform.MacOS   // (macOS always draws through Metal)
@@ -174,7 +174,7 @@ void InitializeSettings() {
             // (the Online rows: OpenSmash.Core.OnlineSettings, the same in every launcher. The official servers are relay
             // only: no Direct connections; the official lobby has no code and no server of one's own; the region is the
             // official lobby's - an install that names its own official server has none)
-            if (s.Key is "name" or "net_ping" or "online_delay" or "direct" or "code" or "server" or "region" || s.Key.StartsWith("room_"))
+            if (s.Key is "name" or "net_ping" or "online_delay" or "direct" or "rooms_relay" or "code" or "server" or "region" || s.Key.StartsWith("room_"))
                 return OpenSmash.Core.OnlineSettings.Shown(s.Key, lobby, OwnOfficial());
             return true;
         }
@@ -257,7 +257,7 @@ void InitializeSettings() {
 
         // The files the Settings page shows, newest change first: the game's settings menu (Esc) writes the same ones.
         // (as the Windows launcher's SettingsFilesStamp; config/'s own files: the region, Auto's pick, the reports' switches)
-        static readonly string[] SettingsFiles = { "display.ini", "controllers.ini", "online_server.txt", "online_direct.txt", "online_name.txt", "online_delay.txt", "launcher.ini" };
+        static readonly string[] SettingsFiles = { "display.ini", "controllers.ini", "online_server.txt", "online_direct.txt", "online_rooms_relay.txt", "online_name.txt", "online_delay.txt", "launcher.ini" };
         int _settingsStamp;
 
         // (every file's date, not the newest one: an older copy put back or a file deleted is a change too)
@@ -372,6 +372,7 @@ void InitializeSettings() {
             string directFile = Project.ConfigFile("online_direct.txt");
             string direct = File.Exists(directFile) ? FirstLine(directFile) : SettingDefaults.OfFile("online_direct.txt");
             _iniValues["direct"] = direct.StartsWith("off", StringComparison.OrdinalIgnoreCase) ? "off" : "on";
+            _iniValues["rooms_relay"] = OpenSmash.Core.OnlineSettings.RoomsRelay(FirstLine(Project.ConfigFile(OpenSmash.Core.OnlineSettings.RoomsRelayFile)));
             _iniValues["name"] = FirstLine(Project.ConfigFile("online_name.txt"));
             // ("auto", no file and a region that is none: Closest)
             _iniValues["region"] = OpenSmash.Core.ServerRegion.Setting(Project.Root);
@@ -437,6 +438,7 @@ void InitializeSettings() {
             if (serverReady && serverChanged) SetFirstLine(Project.ConfigFile("online_server.txt"), SettingDefaults.LineFromLobby(lobby, code, host));
             if (_changedSettings.Contains("name")) SetFirstLine(Project.ConfigFile("online_name.txt"), _iniValues.GetValueOrDefault("name", "").Trim());
             if (_changedSettings.Contains("direct")) SetFirstLine(Project.ConfigFile("online_direct.txt"), _iniValues.GetValueOrDefault("direct", SettingDefaults.OfFile("online_direct.txt")));
+            if (_changedSettings.Contains("rooms_relay")) SetFirstLine(Project.ConfigFile(OpenSmash.Core.OnlineSettings.RoomsRelayFile), _iniValues.GetValueOrDefault("rooms_relay", OpenSmash.Core.OnlineSettings.RoomsRelayDefault));
             if (_changedSettings.Contains("reports"))
             {
                 Directory.CreateDirectory(Path.Combine(Project.Root, "config"));

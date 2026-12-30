@@ -57,6 +57,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hdr_motion  # noqa: E402
 import hdr_queue  # noqa: E402
+import https  # noqa: E402
 import mods  # noqa: E402
 import patient  # noqa: E402
 import std_plugins  # noqa: E402
@@ -935,7 +936,7 @@ def fetch_asset(info, target, progress=None, log=print, tries=6, zip_only=True):
         if not size or have < size:
             headers = {"User-Agent": "OpenSmash mod manager", **({"Range": f"bytes={have}-"} if have else {})}
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60, context=ctx) as r:
+                with https.open_url(urllib.request.Request(url, headers=headers), 60, ctx) as r:
                     resumed = have and r.status == 206
                     done = have if resumed else 0
                     with open(target, "ab" if resumed else "wb") as out:

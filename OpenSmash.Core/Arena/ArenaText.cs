@@ -48,14 +48,17 @@ namespace OpenSmash.Core.Arena
                     break;
                 case ArenaStateKind.UpdateAvailable:
                     list.Add(("arena:update", "Update", true, !i.PlayBusy));
-                    if (!s.UpdateRequired && s.Ready) list.Add(("arena:play", "Play", false, i.CanPlay && (i.SignedIn || !i.AccountMode)));
+                    if (s.NeedsShaders) list.Add(("arena:shaders", "Prepare shaders", false, i.CanPlay));   // (an update that cannot be had: the way to play)
+                    else if (!s.UpdateRequired && s.Ready) list.Add(("arena:play", "Play", false, i.CanPlay && (i.SignedIn || !i.AccountMode)));
                     else if (s.PlaysOffline) list.Add(("arena:offline", "Play offline", false, i.CanPlay));
                     break;
                 case ArenaStateKind.Ready:
+                    if (s.NeedsShaders) { list.Add(("arena:shaders", "Prepare shaders", true, i.CanPlay)); break; }
                     if (i.AccountMode && !i.SignedIn) list.Add(("arena:signin", "Sign in to play ranked", true, !i.SignInBusy));
                     else list.Add(("arena:play", "Play", true, i.CanPlay));
                     // (0.2.80, protocol 1, has no offline play: its --play-ranked opens SSBU Arena's own window on Ranked)
                     if (v2) list.Add(("arena:offline", "Play offline", false, i.CanPlay));
+                    if (s.Shaders == "failed") list.Add(("arena:shaders", "Try again", false, i.CanPlay));
                     break;
                 case ArenaStateKind.Error:
                     switch (s.Offer)
@@ -82,7 +85,8 @@ namespace OpenSmash.Core.Arena
                             break;
                     }
                     // (an update that did not come, no connection say, leaves the game that was there: it plays on offline)
-                    if (s.PlaysOffline && s.Operation == "update" && s.Offer is not (ArenaOffer.CloseArena or ArenaOffer.CloseGame)) list.Add(("arena:offline", "Play offline", false, i.CanPlay));
+                    if (s.PlaysOffline && s.Operation == "update" && s.Offer is not (ArenaOffer.CloseArena or ArenaOffer.CloseGame))
+                        list.Add(s.NeedsShaders ? ("arena:shaders", "Prepare shaders", false, i.CanPlay) : ("arena:offline", "Play offline", false, i.CanPlay));
                     if (s.Installed && v2 && (s.Commands.Length == 0 || s.Has("page"))) list.Add(("arena:logs", "Send logs", false, true));
                     else if (s.InstallDir != null) list.Add(("arena:logfolder", "Open logs", false, true));   // (no help page there)
                     if (!string.IsNullOrEmpty(s.Message)) list.Add(("arena:details", "Details", false, true));
@@ -108,7 +112,8 @@ namespace OpenSmash.Core.Arena
             "build" => "Compiling the game",
             "finish" => "Finishing",
             "relink" => "Linking OpenSmash's game files",
-            "shaders" => "Preparing the shaders",
+            "shaders" => "Preparing shaders",
+            "stopping" => "Stopping\u2026",
             "ticket" => "Getting your online pass",
             "launch" => "Starting the game",
             "launcher" => "SSBU Arena's window is getting ready",
@@ -116,6 +121,19 @@ namespace OpenSmash.Core.Arena
             "uninstall" => "Removing SSBU Arena",
             _ => play ? "Starting SSBU Arena" : "Preparing",
         };
+
+        /// <summary>the time a job still takes, a text of the catalogs and its numbers; "" while it is not known</summary>
+        public static (string Text, object[] Args) Left(ArenaProgress p) => p?.EtaSeconds switch
+        {
+            null or <= 0 => ("", Array.Empty<object>()),
+            < 60 => ("less than a minute left", Array.Empty<object>()),
+            var t => ("about {0} min left", new object[] { (int)Math.Ceiling(t.Value / 60) }),
+        };
+
+        /// <summary>what is said of the shaders while Play waits for them, or after they could not be prepared ("": nothing)</summary>
+        public static string Shaders(ArenaState s) => s.NeedsShaders
+            ? s.Cancelled ? "The preparation was stopped. It goes on where it stopped." : "The shaders are prepared once before you play."
+            : s.Shaders == "failed" ? "The shaders could not be prepared. You can play, but it may stutter." : "";
 
         /// <summary>an error code's sentence for the player (SSBU Arena's own sentence is under Details)</summary>
         public static string Error(string name) => name switch
@@ -154,6 +172,7 @@ namespace OpenSmash.Core.Arena
             ("update", _) => "SSBU Arena is updated.",
             ("uninstall", "dry_run") => "",
             ("uninstall", _) => "SSBU Arena was removed.",
+            ("action:" + ArenaCard.PrepareShaders, _) => "",
             ({ } op, "up_to_date") when op.StartsWith("action:") => "Nothing to do: everything is in order.",
             ({ } op, _) when op.StartsWith("action:") => "Done.",
             _ => "",

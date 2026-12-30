@@ -878,11 +878,14 @@ $DownloadSaySeconds = 5
 $DownloadStallSeconds = 60
 $DownloadTries = 3
 $DownloadPauseSeconds = 3
+# The launcher's: the game does not need it, so a setup never waits long for it (two tries, five minutes in all)
+$LauncherTries = 2
+$LauncherSeconds = 300
 
 function Receive-Url {
     <# One try of a download into $File: says every few seconds how far it is, or that nothing comes; throws when no byte
-       came for $DownloadStallSeconds or the file ended early. #>
-    param([string]$Url, [string]$File, [string]$What)
+       came for $DownloadStallSeconds, the file ended early or it is not whole after $Seconds (0: no such limit). #>
+    param([string]$Url, [string]$File, [string]$What, [double]$Seconds = 0)
     Add-Type -AssemblyName System.Net.Http
     $client = New-Object System.Net.Http.HttpClient
     $stop = New-Object System.Threading.CancellationTokenSource
@@ -902,6 +905,11 @@ function Receive-Url {
                 if ($got -gt $saidGot) { Write-Info ('{0}: {1}, {2:N0} KB/s' -f $What, $size, (($got - $saidGot) / 1KB / ($now - $said))) }
                 else { Write-Info ('{0}: {1}, nothing new for {2:N0} s' -f $What, $size, ($now - $last)) }
                 $said = $now; $saidGot = $got
+            }
+            if ($Seconds -gt 0 -and $now -ge $Seconds) {
+                $e = New-Object System.Exception ('not whole in the time it is given, at {0:N1} MB' -f ($got / 1MB))
+                $e.Data['Final'] = $true
+                throw $e
             }
             if (-not $here) {
                 if ($now - $last -ge $DownloadStallSeconds) { throw "nothing came for $DownloadStallSeconds s" }
@@ -940,22 +948,24 @@ function Receive-Url {
 }
 
 function Invoke-Download {
-    param([string]$Url, [string]$Dest, [string]$What)
+    param([string]$Url, [string]$Dest, [string]$What, [int]$Tries = $DownloadTries, [double]$Seconds = 0)   # ($Seconds: for all the tries together; 0: no limit)
+    $began = [Diagnostics.Stopwatch]::StartNew()
     Write-Info "downloading $What"
     Write-Info "  from $Url"
     $dir = Split-Path -Parent $Dest
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     $partial = "$Dest.partial"
     for ($try = 1; ; $try++) {
-        try { Receive-Url $Url $partial $What; break }
+        $left = if ($Seconds -gt 0) { [Math]::Max(1, $Seconds - $began.Elapsed.TotalSeconds) } else { 0 }
+        try { Receive-Url $Url $partial $What $left; break }
         catch {
             $e = $_.Exception
             while ($e.InnerException) { $e = $e.InnerException }
-            if ($e.Data['Final'] -or $try -ge $DownloadTries) {
+            if ($e.Data['Final'] -or $try -ge $Tries) {
                 $times = if ($try -gt 1) { " after $try tries" } else { '' }
                 throw "$What could not be downloaded$($times): $($e.Message). Check the internet connection (a VPN, a firewall or an antivirus can hold it too), then start this again. ($Url)"
             }
-            Write-Warn "$($What): $($e.Message); trying again over a new connection ($($try + 1) of $DownloadTries)"
+            Write-Warn "$($What): $($e.Message); trying again over a new connection ($($try + 1) of $Tries)"
             Start-Sleep -Seconds $DownloadPauseSeconds
         }
     }
@@ -2762,7 +2772,7 @@ function Update-LauncherExe {
         if (-not $sum) { Write-Warn "launcher: $tag publishes no OpenSmash.exe checksum; this one stays"; return $false }
         if ((Get-Sha256 $exe) -eq $sum) { Write-Info "launcher: OpenSmash.exe is $($label)'s"; $Script:LauncherIsRelease = $true; return $false }
         if ($DryRun) { Write-Would "replace OpenSmash.exe with $($label)'s"; return $false }
-        Invoke-Download "$base/OpenSmash.exe" $tmp "the OpenSmash launcher of $label"
+        Invoke-Download "$base/OpenSmash.exe" $tmp "the OpenSmash launcher of $label" -Tries $LauncherTries -Seconds $LauncherSeconds
         if (-not (Test-FileSha256 $tmp $sum)) { throw 'its SHA-256 differs from the published one' }
         Move-Patiently $exe $old 'the OpenSmash.exe of before'
         try { Move-Patiently $tmp $exe "$($label)'s OpenSmash.exe" }
@@ -2777,38 +2787,45 @@ function Update-LauncherExe {
     }
 }
 
+function Get-ReleaseLauncher {
+    # OpenSmash.exe from the release at $Base, checked against the SHA-256 published beside it. Throws when it cannot be had.
+    param([string]$Base, [string]$Exe)
+    $sum = Read-PublishedSha256 (Invoke-WithRetry { Get-Text "$Base/OpenSmash.exe.sha256" } -Tries $LauncherTries)
+    if (-not $sum) { throw 'no checksum published' }
+    $tmp = "$Exe.download"
+    try {
+        Invoke-Download "$Base/OpenSmash.exe" $tmp 'the OpenSmash launcher' -Tries $LauncherTries -Seconds $LauncherSeconds
+        if (-not (Test-FileSha256 $tmp $sum)) { throw 'its SHA-256 differs from the published one' }
+        Move-Patiently $tmp $Exe 'OpenSmash.exe'
+    } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+    Write-Info 'launcher: OpenSmash.exe downloaded and checked'
+}
+
 function Step-Launcher {
-    # The OpenSmash launcher (OpenSmash.exe): the one window for playing, settings and mods. Built here when the
-    # .NET 8 SDK is on this PC (tools\build_launcher.ps1); otherwise taken from the organisation's latest release,
-    # checked against the SHA-256 published beside it. Without either, OpenSmash.exe keeps its own window.
+    # The OpenSmash launcher (OpenSmash.exe): the one window for playing, settings and mods. A player's folder takes the
+    # published one, checked against the SHA-256 beside it, and never builds it: that takes six minutes. Only a git checkout
+    # builds its own, with the .NET 8 SDK (tools\build_launcher.ps1). Without it the setup goes on: the game does not need it.
     $exe = Join-Path $Root 'OpenSmash.exe'
     if (Test-Path -LiteralPath $exe) {
         if (-not (Update-LauncherExe)) { Write-Info 'launcher: OpenSmash.exe is here' }
         return
     }
     if ($DryRun) { Write-Would 'build or download OpenSmash.exe (the launcher)'; return }
-    if (Get-Command dotnet -ErrorAction SilentlyContinue) {
+    if ((Test-Path -LiteralPath (Join-Path $Root '.git')) -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {
         try { & (Join-Path $Root 'tools\build_launcher.ps1') | Out-Host; if (Test-Path -LiteralPath $exe) { Write-Info 'launcher: OpenSmash.exe built'; return } }
         catch { Write-Warn "launcher: the build stopped ($($_.Exception.Message)); trying the release" }
     }
-    $base = 'https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest/download'
     try {
+        # (a test build's own OpenSmash.exe came in its zip: a release's would put the release's files back)
+        if (Test-Path -LiteralPath (Join-Path $Root 'tools\test_build.txt')) { throw 'this is a test build, whose launcher is in its own zip' }
         # (0.6.4) the release by its name, so that the one judged is the one fetched; never one older than this folder's files
         $tag = Get-UpdateRef
         if (-not $tag) { throw "GitHub did not say which release is the latest ($($Script:UpdateRefProblem))" }
-        if ($tag -ne $UpdateBranch) {
-            if (Test-OlderThanSources $tag) { throw "the latest release, $tag, is older than this folder's files, and its launcher would put its own files back. This version's OpenSmash.exe, once it is out: https://github.com/$RepoOwner/$RepoName/releases" }
-            $base = "https://github.com/$RepoOwner/$RepoName/releases/download/$([uri]::EscapeDataString($tag))"
-        }
-        $sum = ((Get-Text "$base/OpenSmash.exe.sha256") -split '\s+')[0].Trim().ToLower()
-        if ($sum -notmatch '^[0-9a-f]{64}$') { throw 'no checksum published' }
-        $tmp = "$exe.download"
-        Invoke-Download "$base/OpenSmash.exe" $tmp 'the OpenSmash launcher'
-        if (-not (Test-FileSha256 $tmp $sum)) { Remove-Item -LiteralPath $tmp -Force; throw "its SHA-256 differs from the published one" }
-        Move-Patiently $tmp $exe 'OpenSmash.exe'
-        Write-Info 'launcher: OpenSmash.exe downloaded and checked'
+        if ($tag -eq $UpdateBranch) { $tag = $MainLauncherTag }   # (main's own build, as Update-LauncherExe takes it)
+        elseif (Test-OlderThanSources $tag) { throw "the latest release, $tag, is older than this folder's files, and its launcher would put its own files back" }
+        Get-ReleaseLauncher "https://github.com/$RepoOwner/$RepoName/releases/download/$([uri]::EscapeDataString($tag))" $exe
     } catch {
-        Write-Warn "launcher: not available ($($_.Exception.Message)); OpenSmash.exe opens its own window instead (tools\build_launcher.ps1 builds OpenSmash.exe with the .NET 8 SDK)"
+        Write-Warn "launcher: OpenSmash.exe is missing ($($_.Exception.Message)). The setup goes on without it. To get it, start this setup again later, or put the OpenSmash.exe of https://github.com/$RepoOwner/$RepoName/releases in this folder."
     }
 }
 

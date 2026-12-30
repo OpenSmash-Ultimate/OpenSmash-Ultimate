@@ -126,6 +126,15 @@ class NetPingWiring(unittest.TestCase):
         self.assertEqual(ovl.count('if (fping) fight_ping((float)w, (float)h);'), 2)
         self.assertEqual(ovl.count('fping = !menu && fight_ping_wanted()'), 2)
 
+    def test_one_place_in_a_match(self):
+        """From a rollback match's set-up to some seconds after its end the room's list stays away; the icon has room for 3 digits."""
+        ovl, core = read('runtime/gpu_overlay.c'), read('runtime/hle_rb_core.c')
+        self.assertLess(ovl.index('if (ping_match(t) && ping_steady()) return 0;'), ovl.index('return badge_n > 0 && !game_fight_on();'))
+        self.assertIn('#define NET_PING_DIGITS 3 ', read('runtime/net_ping.h'))
+        self.assertIn('net_ping_width(h, ping_steady() ? NET_PING_DIGITS : fp.tlen[i], fp.dlen)', ovl)
+        self.assertIn('int rb_net_match_on(void) { return 0; }', core)   # (no rollback: none)
+        self.assertRegex(core, r'net_armed = c->x\[30\] == MATCH_SETUP_CALLER; net_armed_at = S\.fights;')
+
     def test_measured_and_shown_only(self):
         """The rollback side feeds the overlay and its view, and the HELLO says how the delay was chosen."""
         core = read('runtime/hle_rb_core.c')

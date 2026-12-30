@@ -44,7 +44,8 @@ class Settings(unittest.TestCase):
         self.assertEqual(s["window_size"], "1280x720")
         self.assertEqual(s["lobby"], "public")   # (no online_server.txt: the official lobby, the launchers' default)
         self.assertEqual(s["name"], "")
-        self.assertEqual(s["direct"], "off")   # (the official lobby is relay only)
+        self.assertEqual(s["direct"], "off")   # (not a setting of the official lobby)
+        self.assertEqual(s["rooms_relay"], "on")   # (not asked yet: everything through our servers, the game's own default)
 
     def test_reads_the_files_the_game_and_windows_launcher_write(self):
         with open(os.path.join(self.root, "display.ini"), "w") as f:
@@ -133,6 +134,17 @@ class Settings(unittest.TestCase):
         self.assertEqual(text(os.path.join(self.root, "online_name.txt")), "Luigi\n")
         self.assertEqual(text(os.path.join(self.root, "online_direct.txt")), "off\n")
         self.assertEqual(s["name"], "Luigi")
+
+    def test_always_use_the_relay(self):
+        """online_rooms_relay.txt, the game's file (runtime/net_relay.c): kept whatever lobby is chosen after it."""
+        path = os.path.join(self.root, "online_rooms_relay.txt")
+        self.assertEqual(launcher.read_settings(self.root)["rooms_relay"], "on")   # (not asked yet)
+        self.assertEqual(launcher.write_settings(self.root, {"lobby": "public", "rooms_relay": "on"})["rooms_relay"], "on")
+        self.assertEqual(text(path), "on\n")
+        launcher.write_settings(self.root, {"lobby": "lan"})
+        self.assertEqual(launcher.write_settings(self.root, {"lobby": "public"})["rooms_relay"], "on")
+        self.assertEqual(launcher.write_settings(self.root, {"rooms_relay": "off"})["rooms_relay"], "off")
+        self.assertEqual(text(path), "off\n")
 
     def test_keeps_other_lines_and_sections(self):
         pads = os.path.join(self.root, "controllers.ini")

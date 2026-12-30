@@ -1315,6 +1315,7 @@ void display_dpi_aware(void) {}
 int input_seq_on(void) { return 0; }   /* (hle_hid.c's SSBU_SEQ, and hle_movie_skip.c's movies: none here) */
 void input_seq_mark(const char *what) { (void)what; }
 void movie_test_start(void) {}
+void elite_names_off(void) {}   /* (hle_online_elite.c: a replay's label; no game's text here) */
 void rb_shadow_note(u64 at, u64 size) { (void)at; (void)size; }   /* (hle_rb_*.c: no rollback here) */
 void rb_thread_record(void *kthread) { (void)kthread; }
 void *rb_thread_ended(void) { return 0; }

@@ -3326,6 +3326,8 @@ int main(int argc, char **argv) {
     load(dir);
     void mod_refresh_init(void);
     mod_refresh_init();   /* material lifetime hooks, before guest threads start */
+    void elite_names_off(void);
+    elite_names_off();   /* (hle_online_elite.c: a replay's label) */
     movie_test_start();
     void h264_open_ahead(const char *folder);   /* (gpu_h264.c: a movie's decoder, whose first opening is slow) */
     const char *warm_only = getenv("SSBU_VK_WARM_ONLY"), *shaders = getenv("SSBU_SHADER_CACHE");

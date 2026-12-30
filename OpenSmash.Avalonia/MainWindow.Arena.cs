@@ -38,6 +38,29 @@ public sealed partial class MainWindow
     {
         await ArenaLook(force: true, release: true);
         await ArenaForcedUpdate();
+        _arenaFollows = true; ArenaShadersFollow();
+    }
+
+    bool _arenaFollows;       // (the opening's own update has had its turn)
+    bool _arenaShadersStay;   // (stopped by hand, or ended without a word: not again by itself)
+
+    /// <summary>shaders that have to be prepared are prepared by themselves: after an install or an update, for a new graphics driver, when they
+    /// were deleted. Play is offered when they are ready</summary>
+    internal void ArenaShadersFollow()
+    {
+        if (!_arenaFollows || _arenaShadersStay || _closed || _arena is not { Busy: false } arena || !arena.State.NeedsShaders) return;
+        if (arena.State.Kind is not (ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable) || arena.State.GameRunning || arena.State.SetupRunning) return;
+        if (_arenaStarting || _openingHolds || _updateFirst || _updateBegins || Surface.ArenaBlocked != "" || Surface.Arena.PlayBusy) return;
+        if (_arenaRoot != null) Updater.Log(_arenaRoot, "SSBU Arena: its shaders are prepared before Play");
+        _ = ArenaPrepareShaders();
+    }
+
+    async Task ArenaPrepareShaders()
+    {
+        _arenaShadersStay = true;
+        ArenaState? end = null;
+        await ArenaRun(async () => end = await _arena!.RunActionAsync(ArenaCard.PrepareShaders));
+        if (end is { Kind: not ArenaStateKind.Error, Cancelled: false }) _arenaShadersStay = false;
     }
 
     /// <summary>(0.6.4) the forced update at the launcher's opening is SSBU Arena's too: it begins by itself, once for each opening, after
@@ -77,6 +100,7 @@ public sealed partial class MainWindow
         if (!force && SteadyClock.UtcNow - _arenaLookedAt < TimeSpan.FromSeconds(30)) return;
         _arenaLookedAt = SteadyClock.UtcNow;
         await ArenaRun(() => _arena.RefreshAsync(forceRelease: release));
+        ArenaShadersFollow();
     }
 
     void ArenaShow(ArenaState s)
@@ -89,6 +113,8 @@ public sealed partial class MainWindow
         if (before.Kind == ArenaStateKind.Installing && s.Kind != ArenaStateKind.Installing)
             view.Note = s.Kind == ArenaStateKind.Error || s.Cancelled ? "" : UiLocale.Text(ArenaText.Result(before.Operation, s.Result));
         else if (before.Kind != s.Kind) view.Note = "";
+        if (before.Kind == ArenaStateKind.Installing && s.Kind == ArenaStateKind.Ready && view.Note != "" && before.Operation?.StartsWith("action:") == true && Surface.CurrentView == "settings")
+            Surface.Alert("SSBU Arena", view.Note);   // (Check, Reset: what came of it is said where it was asked for)
         Surface.ArenaSettingsUpdate();
         if (before.Kind != s.Kind || before.InstallDir != s.InstallDir) Surface.ReplaysLook();   // (a match may have been recorded)
         if (before.Kind == ArenaStateKind.Installing && s.Kind == ArenaStateKind.Error && Surface.CurrentView == "settings")
@@ -105,7 +131,7 @@ public sealed partial class MainWindow
             else if (!shaders && !Surface.StartingGame && !Surface.HasPrompt) Surface.StartingGame = true;
         }
         ArenaHideForGame(game);
-        Surface.InvalidateVisual();
+        if (s.Kind == ArenaStateKind.Installing && before.Kind == s.Kind) Surface.TellProgress(); else Surface.InvalidateVisual();
     }
 
     void ArenaHideForGame(bool game)
@@ -160,6 +186,7 @@ public sealed partial class MainWindow
         try { await run(); }
         catch (Exception e) { if (_arenaRoot != null) Updater.Log(_arenaRoot, "SSBU Arena: " + e); ArenaNote(e.Message); }
         if (_arena != null) Surface.Arena.PlayBusy = _arena.PlayBusy;
+        _ = ArenaReadRows();   // (what was changed in the game's own menu is on the settings page when the game has ended)
         Surface.InvalidateVisual();
     }
 
@@ -179,7 +206,8 @@ public sealed partial class MainWindow
         ArenaNote("");
         switch (id)
         {
-            case "arena:install": case "arena:setup": await ArenaRun(() => _arena.InstallAsync()); break;
+            case "arena:install": case "arena:setup": await ArenaInstall(); break;
+            case "arena:shaders": await ArenaPrepareShaders(); break;
             case "arena:folder": await ArenaChooseFolder(); break;
             case "arena:update": await ArenaUpdate(); break;
             case "arena:play": await ArenaPlay(offline: false); break;
@@ -202,7 +230,7 @@ public sealed partial class MainWindow
     /// <summary>the last operation again</summary>
     async Task ArenaRetry(string operation)
     {
-        if (operation == "install") await ArenaRun(() => _arena!.InstallAsync());
+        if (operation == "install") await ArenaInstall();
         else if (operation == "update") await ArenaUpdate();
         else if (operation == "play") await ArenaPlay(_arenaLastOffline);
         else if (operation.StartsWith("action:", StringComparison.Ordinal)) await ArenaFix(operation[7..], thenPlay: false);
@@ -211,13 +239,27 @@ public sealed partial class MainWindow
 
     async Task ArenaChooseFolder()
     {
-        if (await PickFolder(UiLocale.Text("Where SSBU Arena is installed (about 4 GB)"), "SSBU Arena") is { } folder) await ArenaRun(() => _arena!.InstallAsync(folder));
+        if (await PickFolder(UiLocale.Text("Where SSBU Arena is installed (about 5 GB)"), "SSBU Arena") is { } folder) await ArenaInstall(folder);
+    }
+
+    async Task ArenaInstall(string? folder = null)
+    {
+        await ArenaRun(() => _arena!.InstallAsync(folder));
+        ArenaDone();
+    }
+
+    /// <summary>an install, an update or a repair has ended: its shaders follow</summary>
+    void ArenaDone()
+    {
+        if (_arena is not { State.Cancelled: false, State.Kind: not ArenaStateKind.Error }) return;
+        _arenaShadersStay = false; ArenaShadersFollow();
     }
 
     async Task ArenaUpdate()
     {
         if (Surface.Arena.PlayBusy || ArenaProcesses.ArenaGame(Surface.Arena.State)) { ArenaNote("Close SSBU Arena's game first."); return; }
         await ArenaRun(() => _arena!.UpdateAsync());
+        ArenaDone();
     }
 
     /// <summary>an action of SSBU Arena (repair, codecs...); one asked for by a start's error starts the game after it</summary>
@@ -225,7 +267,8 @@ public sealed partial class MainWindow
     {
         ArenaState? end = null;
         await ArenaRun(async () => end = await _arena!.RunActionAsync(action));
-        if (thenPlay && end is { UpdateRequired: false, Kind: ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable }) await ArenaPlay(_arenaLastOffline);
+        if (action != "make-stages") ArenaDone();
+        if (thenPlay && end is { NeedsShaders: false, UpdateRequired: false, Kind: ArenaStateKind.Ready or ArenaStateKind.UpdateAvailable }) await ArenaPlay(_arenaLastOffline);
     }
 
     async Task ArenaPlay(bool offline, bool originalMenu = false)
@@ -242,9 +285,12 @@ public sealed partial class MainWindow
             UploadCrash = CrashReportsOn(_arenaRoot),
         };
         if (_arenaStarting) return;
+        bool shaders = false;
         _arenaStarting = true; _arenaStop = false;
         try
         {
+            if (!offline && !await RoomsAnswered(_arenaRoot)) return;   // (MainWindow.Play.cs; the answer goes along with ArenaShareAll)
+            _arenaSynced = _roomsJustAsked ? null : _arenaSynced; _roomsJustAsked = false;
             if (!await HdrLeave()) return;   // (Ranked is always without mods: nothing of HDR's workspace left on)
             // (the same screen as OpenSmash's own game has: Visuals/GameStart.cs)
             Surface.StartRanked = true; Surface.StartStopping = false; Surface.StartCanStop = true; Surface.StartingGame = true;
@@ -253,6 +299,11 @@ public sealed partial class MainWindow
                 await ArenaSend();
                 await ArenaShareAll();
                 if (_arenaStop || _closed) return;
+                if (_arena.State.Shaders != null)
+                {   // (a new graphics driver, a deleted cache: seen before every start, without starting the game)
+                    await _arena.RefreshAsync(checkRelease: false);
+                    if (_arenaStop || _closed || (shaders = _arena.State.NeedsShaders)) return;
+                }
                 await _arena.PlayAsync(new ArenaAccount(_account), options);
             });
         }
@@ -262,6 +313,7 @@ public sealed partial class MainWindow
             if (Surface.StartRanked) { Surface.StartingGame = Surface.StartRanked = Surface.StartStopping = false; Surface.InvalidateVisual(); }
             if (_closeAfterStart && !_closed) { _closeAfterStart = false; Close(); }
         }
+        if (shaders && !_closed) await ArenaPrepareShaders();
     }
 
     /// <summary>Cancel on the starting screen while Ranked starts</summary>
@@ -282,7 +334,7 @@ public sealed partial class MainWindow
         });
     }
 
-    // ---- the settings both games share (only region, ping and crash reports: ArenaShared.Rows, the decision of 03/12/2026):
+    // ---- the settings both games share (only region, ping, crash reports and Always use the relay: ArenaShared.Rows):
     // OpenSmash's own value is sent to SSBU Arena, never the other way. Nothing else of SSBU Arena's is written from here.
 
     bool ArenaTakesSettings => _arena != null && Surface.Arena.State is { Installed: true, Protocol: >= 2 } s && s.Kind != ArenaStateKind.Installing;

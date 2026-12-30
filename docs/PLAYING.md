@@ -46,7 +46,7 @@ Press <kbd>Esc</kbd> in the game to open the settings. On a controller, press it
 | :--- | :--- |
 | **Display** | Window or full screen, frame pacing, how many frames the graphics card works ahead, the mouse pointer, the frame rate in the corner, the window's size, the render scale, the graphics card. |
 | **Controllers** | For each connected controller: which player it is, face buttons by position or by label, stick dead zone, rumble, how far a trigger is pulled for ZL / ZR, and which control each button is (**Buttons...**). For the keyboard: which player it adds to, and which key is each button (**Keyboard keys...**: choose a row, press the new key; <kbd>Delete</kbd> or **Y** puts its default back). Also **Rumble** on or off for every controller, and whether controllers work while another window is in front. |
-| **Online** | The official lobby (relay only, with its server region), a private lobby code, your own server, this network, or offline; your name; direct connections; the netplay version ([multiplayer guide](MULTIPLAYER.md)). |
+| **Online** | The official lobby (with its server region), a private lobby code, your own server, this network, or offline; your name; **Always use the relay** for rooms and arenas, so that nobody sees your internet address; direct connections; the netplay version ([multiplayer guide](MULTIPLAYER.md)). |
 | **Game** | Interface language, game language, volume, restart or quit the game, the keys, and the game version. |
 | **Lobby** | The online lobby's rooms, the ones you can't join too (and why), and matchmaking. With the cursor on a room, its game version and its mods, each marked as you have it. They need netplay version 3, which is being tried out ([multiplayer guide](MULTIPLAYER.md#room-browser-and-matchmaking-being-tried-out)). |
 | **Mods** | Each installed mod on or off, **ARCropolis code patches** on or off, and **Turn every mod off** ([below](#mods-on-and-off)). |
@@ -323,7 +323,7 @@ All of these are in the OpenSmash folder:
 | The game's log | `build\play.log` |
 | Crash and freeze reports | `reports\` |
 | Controller and window settings | `controllers.ini`, `display.ini` |
-| Your online name, lobby, direct connections and netplay version | `online_name.txt`, `online_server.txt`, `online_direct.txt`, `online_protocol.txt` |
+| Your online name, lobby, Always use the relay, direct connections and netplay version | `online_name.txt`, `online_server.txt`, `online_rooms_relay.txt`, `online_direct.txt`, `online_protocol.txt` |
 | Your multiplayer identity | `netplay_id.txt`. Don't copy it to another PC: two PCs with the same one look like one player. |
 
 Your save is written as the console writes it: what the game saves reaches the `save` folder all at once, when the game finishes saving. A crash or a power cut while it saves leaves your last complete save, never half of one. While the game runs, the `save` folder also holds the changes not saved yet, in a folder ending in `.work.` and a number, beside your save's own folder, and for a moment while it saves, a `.journal.` file and a `.commit` file. On Linux and macOS a `.lock` file stays there too. Leave them be: the next start finishes a save that was cut short and clears the rest.

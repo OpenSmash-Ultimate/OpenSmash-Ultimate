@@ -322,7 +322,7 @@ enum {
     R_PAD_LAYOUT, R_PAD_DEADZONE, R_PAD_RUMBLE, R_PAD_TRIGGER, R_PAD_DPAD, R_PAD_STICKTAUNT, R_PAD_REMAP, R_PAD_TEST, R_PAD_RESET,
     R_PAD_STICKS, R_PAD_RECAL, R_PAD_CAL, R_STICKS_BACK, R_PAD_RUMBLEPAGE, R_PAD_INPUTS, R_RUMBLE_BACK, R_INPUTS_BACK, R_CUSTOM_BACK,
     R_RUMBLE, R_GC_SWITCH, R_KEYBOARD, R_BACKGROUND, R_PADS_FILE,
-    R_NET_STATUS, R_NET_COPY_CODE, R_NET_MODE, R_NET_CODE, R_NET_SERVER, R_NET_NAME, R_NET_DIRECT, R_NET_PROTOCOL,
+    R_NET_STATUS, R_NET_COPY_CODE, R_NET_MODE, R_NET_CODE, R_NET_SERVER, R_NET_NAME, R_NET_DIRECT, R_NET_ROOMS_RELAY, R_NET_PROTOCOL,
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
     R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_SWAP, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
     R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
@@ -453,9 +453,9 @@ static const MenuPick *picks_toggles, *picks_cycle;
 static int picks_n, picks_ncycle, picks_max, picks_cycle_at, picks_back_page;
 static int picks_on[MENU_PICKS], picks_live;
 
-static struct { int mode; char custom[128], code[40], name[40], host_room[40]; int direct, protocol, rollback; } net;
+static struct { int mode; char custom[128], code[40], name[40], host_room[40]; int direct, rooms_relay, protocol, rollback; } net;
 enum { NET_PUBLIC, NET_PRIVATE, NET_CUSTOM, NET_OFFLINE, NET_LAN, NET_HOST, NET_MODE_COUNT };
-/* (the first choice is the official lobby: relay only, one server a region - net_region.c. OpenSmash 0.5.0: Epic Online
+/* (the first choice is the official lobby: one server a region - net_region.c. OpenSmash 0.5.0: Epic Online
  * Services are gone, and an "eos" line in online_server.txt reads as the official lobby, net_relay.c. The names are the
  * launchers' own: OpenSmash.Launcher/SettingCatalog.cs, lobby) */
 static const char *const NET_MODES[NET_MODE_COUNT] = {"Official servers", "Private lobby", "Your own server", "Offline", "LAN", "Host a room"};
@@ -487,6 +487,8 @@ static void net_load(void)
     settings_line_read(config_path(CONFIG_ONLINE_NAME), net.name, sizeof net.name);
     char direct[16] = "";
     net.direct = !(settings_line_read(config_path(CONFIG_ONLINE_DIRECT), direct, sizeof direct) && !_strnicmp(direct, "off", 3));
+    char relay[16] = "";   /* (net_relay.c reads it the same way) */
+    net.rooms_relay = !(settings_line_read(config_path(CONFIG_ONLINE_ROOMS_RELAY), relay, sizeof relay) && !_strnicmp(relay, "off", 3));   /* (on until the player chose) */
     char rollback[16] = "";   /* (net_relay.c's net_rollback_default reads it the same way) */
     net.rollback = !(settings_line_read(config_path(CONFIG_ONLINE_ROLLBACK), rollback, sizeof rollback) && !_strnicmp(rollback, "off", 3));   /* (on by default: net_relay.c) */
     char protocol[16] = "";   /* (net_relay.c reads it the same way) */
@@ -1677,7 +1679,7 @@ static void build(void)
             break;
         }
         r = add(R_NET_MODE, K_CHOICE, W_RESTART, "Online mode",
-                "Official servers: everyone's rooms on your region's server (EU / NA East / SA); every match is relayed, so no player's address reaches another. "
+                "Official servers: everyone's rooms on your region's server (EU / NA East / SA). "
                 "Private lobby: only players with the same code. Your own server: host:port. "
                 "Offline: no netplay. LAN: a private room hosted on your local network, found by itself.");
         snprintf(r->value, sizeof r->value, "%s", ui_text(NET_MODES[net.mode]));
@@ -1724,8 +1726,16 @@ static void build(void)
         r = add(R_NET_NAME, K_TEXT, W_RESTART, "Your name", "What other players see (up to 32 letters).");
         snprintf(r->value, sizeof r->value, "%s", net.name[0] ? net.name : "(picked at the first online start)");
         r = add(R_NET_DIRECT, K_CHOICE, W_RESTART, "Direct connections",
-                "Private rooms and LAN only. On: players connect to each other directly (less lag), and a room on this network is announced. Off: everything goes through the host's game. The official lobbies never use direct connections.");
+                "Private rooms and LAN only. On: players connect to each other directly (less lag), and a room on this network is announced. Off: everything goes through the host's game. The official servers have a setting of their own: Always use the relay.");
         snprintf(r->value, sizeof r->value, "%s", on_off(net.direct));
+        if (net.mode == NET_PUBLIC || net.mode == NET_PRIVATE)
+        {   /* (0.6.4: the players of a room or an arena are introduced to each other, net_relay.c) */
+            r = add(R_NET_ROOMS_RELAY, K_CHOICE, W_RESTART, "Always use the relay",
+                    "Local Wireless rooms and Battle Arenas on the official servers. "
+                    "Off: the game connects you straight to the other players when it can: less delay, but whoever plays with you can see your internet (IP) address. "
+                    "On: everything goes through our servers and nobody sees it. Quickplay and Ranked always use our servers.");
+            snprintf(r->value, sizeof r->value, "%s", on_off(net.rooms_relay));
+        }
         r = add(R_NET_DELAY, K_CHOICE, W_NOW, "Input delay",
                 "Only for matches without rollback: with rollback on, the delay is always automatic. The frames the game's own netcode waits before your inputs count (Auto: its own choice). Fewer answer sooner but can stutter. Counts from the next match.");
         {
@@ -2346,6 +2356,10 @@ static void change(const Row *row, int dir)
     case R_NET_DIRECT:
         net.direct = !net.direct;
         settings_line_write(config_path(CONFIG_ONLINE_DIRECT), net.direct ? "on" : "off");
+        break;
+    case R_NET_ROOMS_RELAY:
+        net.rooms_relay = !net.rooms_relay;
+        settings_line_write(config_path(CONFIG_ONLINE_ROOMS_RELAY), net.rooms_relay ? "on" : "off");
         break;
     case R_NET_DELAY: /* Auto, 0 .. 25, round */
     {

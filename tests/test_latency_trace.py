@@ -2,7 +2,10 @@
 so a pipeline one frame deeper reads one frame (16.7 ms) older, and a press is matched to the first present whose
 picture is from its frame plus the game's part."""
 import os
+from pathlib import Path
 import sys
+import tempfile
+import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import latency_trace  # noqa: E402
@@ -32,7 +35,7 @@ def make_trace(path, depth, presses=(), frames=400, status_after=None):
         f.write("\n".join(lines) + "\n")
 
 
-def test_one_frame_deeper_reads_one_frame_older(tmp_path):
+def one_frame_deeper_reads_one_frame_older(tmp_path):
     a, b = tmp_path / "a.txt", tmp_path / "b.txt"
     make_trace(a, 0, presses=(100, 200))
     make_trace(b, 1, presses=(100, 200))
@@ -46,7 +49,7 @@ def test_one_frame_deeper_reads_one_frame_older(tmp_path):
     assert abs(ra["presses"][0]["ms"] - (103 * F + 0.2 - (100 * F + 0.6))) < 0.01
 
 
-def test_no_fight_measures_the_whole_run(tmp_path):
+def no_fight_measures_the_whole_run(tmp_path):
     a = tmp_path / "a.txt"
     make_trace(a, 0, frames=900)
     t = latency_trace.read_trace(str(a))
@@ -55,7 +58,7 @@ def test_no_fight_measures_the_whole_run(tmp_path):
     assert "note" in r and r["age_ms"]["n"] > 0
 
 
-def test_status_lines_give_the_games_part(tmp_path):
+def status_lines_give_the_games_part(tmp_path):
     a, b = tmp_path / "a.txt", tmp_path / "b.txt"
     make_trace(a, 0, presses=(100, 200), status_after=2)
     make_trace(b, 0, presses=(100, 200), status_after=1)   # (run-ahead: the status changes a frame sooner)
@@ -63,3 +66,24 @@ def test_status_lines_give_the_games_part(tmp_path):
     rb = latency_trace.analyse(latency_trace.read_trace(str(b)))
     assert ra["game_frames"]["median"] == 2 and rb["game_frames"]["median"] == 1
     assert abs(ra["press_ms"]["median"] - rb["press_ms"]["median"] - F) < 0.01
+
+
+class LatencyTrace(unittest.TestCase):
+    """(the suite runs unittest's classes only)"""
+
+    def run_in_a_folder(self, check):
+        with tempfile.TemporaryDirectory() as d:
+            check(Path(d))
+
+    def test_one_frame_deeper_reads_one_frame_older(self):
+        self.run_in_a_folder(one_frame_deeper_reads_one_frame_older)
+
+    def test_no_fight_measures_the_whole_run(self):
+        self.run_in_a_folder(no_fight_measures_the_whole_run)
+
+    def test_status_lines_give_the_games_part(self):
+        self.run_in_a_folder(status_lines_give_the_games_part)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -55,6 +55,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bigdir  # noqa: E402
 import hdr  # noqa: E402
+import https  # noqa: E402
 import mods  # noqa: E402
 import skyline  # noqa: E402
 import std_plugins  # noqa: E402
@@ -181,7 +182,7 @@ def url_thumb(url, cache, name, fetch=True):
             import io
             req = urllib.request.Request(url, headers={"User-Agent": "OpenSmash"})
             try:
-                with urllib.request.urlopen(req, timeout=8) as r:
+                with https.open_url(req, 8) as r:
                     raw = r.read()
             except urllib.error.HTTPError:   # (this picture only)
                 return ""
@@ -438,7 +439,7 @@ def fetch_plugins(tree, every, log, missing=True):
                 if name in old:
                     raise mods.Error(f"{name} {plugin[0]} could not be downloaded ({e}): HDR needs it. "
                                      "Check the connection and press UPDATE PLUGINS again") from None
-                raise
+                raise mods.Error(https.plain(e, name)) from None
 
 
 def main(argv):

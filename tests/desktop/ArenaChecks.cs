@@ -40,8 +40,22 @@ static class ArenaChecks
         ArenaState PlayError(string json) => ArenaCard.ApplyPlay(starting, Line(json));
         var signIn = ArenaCard.Failed(ArenaCard.BeginPlay(ready, "play", true), ArenaCodes.NoPass, "Sign in to OpenSmash to play SSBU Arena online (or play offline)");
         Set(signIn, "Offer", ArenaOffer.SignIn); Set(signIn, "Progress", null);
+        // the shaders, a step of their own before Play
+        ArenaState Shaders(string state, ArenaRelease? latest = null) => Installed(latest, status.Replace("\"ready\":true", "\"ready\":true,\"shaders_state\":\"" + state + "\""));
+        var preparing = ArenaCard.Begin(Shaders("needed"), "action:" + ArenaCard.PrepareShaders);
+        foreach (string at in new[] { "\"percent\":38.2,\"eta_s\":520", "\"percent\":37.0,\"eta_s\":900", "\"percent\":41.0,\"eta_s\":null" })   // (what a run says may go back: the card does not)
+            preparing = ArenaCard.Apply(preparing, Line("{\"v\":2,\"ev\":\"progress\",\"phase\":\"shaders\",\"title\":\"Preparing the shaders\"," + at + "}"));
+        var preparingEnd = ArenaCard.Apply(preparing, Line("{\"v\":2,\"ev\":\"progress\",\"phase\":\"shaders\",\"title\":\"Preparing the shaders\",\"percent\":97.4,\"eta_s\":31}"));
+        var stopped = Shaders("needed"); Set(stopped, "Cancelled", true);
         return new()
         {
+            ["shaders-needed"] = Shaders("needed"),
+            ["shaders-running"] = preparing,
+            ["shaders-running-end"] = preparingEnd,
+            ["shaders-stopped"] = stopped,
+            ["shaders-ready"] = Shaders("ready"),
+            ["shaders-failed"] = Shaders("failed"),
+            ["shaders-needed-update"] = Shaders("needed", Release(false)),
             ["checking"] = new ArenaState(),
             ["not-installed"] = none,
             ["not-installed-full-disk"] = full,
@@ -79,6 +93,13 @@ static class ArenaChecks
         Check(Keys().SequenceEqual(["arena_about", "arena:record_ranked", "arena:record_rooms", "arena:record_local", "arena:window", "arena:window_size", "arena:aspect", "arena:fps",
             "arena:volume", "arena:stage_bg", "arena:shader_load", "arena:complete_save", "arena:keyboard", "arena:deadzone", "arena:outer_zone", "arena:trigger_threshold", "arena:rumble", "arena:gc_switch", "arena:later", "arena:repair_files", "arena:delete_shaders", "arena_logs", "arena_remove"]),
             "SSBU Arena's settings are rows here: " + string.Join(" ", Keys()));
+        // Files is the last section and has one heading, also when SSBU Arena sends a section this launcher does not know
+        string[] Heads(string[] keys) => ((string[])typeof(ClassicSurface).GetMethod("ArenaHeadings", Any)!.Invoke(surface, [keys])!).Where(h => h != "").ToArray();
+        Check(Heads(Keys()).SequenceEqual(["Save replays", "Window", "Game", "Controllers", "Files"]), "each heading once, Files the last: " + string.Join(", ", Heads(Keys())));
+        surface.ArenaRowsRead(Read(newer.Replace("\"groups\":[", "\"groups\":[{\"id\":\"net\",\"title\":\"Online\",\"items\":[{\"id\":\"later_net\",\"label\":\"Something online\",\"type\":\"bool\",\"value\":true}]},")));
+        Check(Heads(Keys()).SequenceEqual(["Save replays", "Window", "Game", "Controllers", "Online", "Files"]) && Keys()[^5..].SequenceEqual(["arena:later_net", "arena:repair_files", "arena:delete_shaders", "arena_logs", "arena_remove"]),
+            "a new section comes before Files: " + string.Join(", ", Heads(Keys())) + " / " + string.Join(" ", Keys()[^5..]));
+        surface.ArenaRowsRead(Read(newer));
         var sent = new List<string>(); void Sent(string id, object value) => sent.Add(id + "=" + value); surface.ArenaRowChanged += Sent;
         surface.ArenaRowsRead(Read(Regex.Replace(newer, "\\{\"id\":\"later\".*?\\},", "")));   // (the pictures: only what SSBU Arena has today)
         int tab = Array.FindIndex(tabs(), t => t.Name == "SSBU Arena");
@@ -170,6 +191,10 @@ static class ArenaChecks
         Buttons("update-available", "arena:update", "arena:play"); Buttons("update-required", "arena:update", "arena:offline");
         Buttons("error-update", "arena:retry", "arena:offline", "arena:logs", "arena:details");
         Buttons("ready", "arena:play", "arena:offline");
+        Buttons("shaders-needed", "arena:shaders"); Buttons("shaders-stopped", "arena:shaders"); Buttons("shaders-running", "arena:cancel"); Buttons("shaders-running-end", "arena:cancel");
+        Buttons("shaders-ready", "arena:play", "arena:offline"); Buttons("shaders-failed", "arena:play", "arena:offline", "arena:shaders");
+        Buttons("shaders-needed-update", "arena:update", "arena:shaders");
+        Check(states["shaders-running"].Progress is { Percent: 41.0, EtaSeconds: 520 }, "the shaders' percent does not go back and their time does not rise: " + states["shaders-running"]);
         Buttons("error-sign-in", "arena:signin", "arena:offline", "arena:logs", "arena:details");
         Buttons("error-disk-space", "arena:retry", "arena:details");
         // the two choices that stay in the launcher
@@ -221,6 +246,24 @@ static class ArenaChecks
         surface.Activate("modal:no");
         Now("installing"); Now("ready");
         Check(surface.Arena.Note == "SSBU Arena is installed.", "the end of an install is said on the card");
+
+        // the shaders follow by themselves, once; stopped by hand they wait for the button
+        var lookedFor = typeof(MainWindow).GetField("_arenaFollows", Any)!; var stay = typeof(MainWindow).GetField("_arenaShadersStay", Any)!;
+        int runs = 0; void Runs(object? _, ArenaState s) { if (s.Kind == ArenaStateKind.Error) runs++; }   // (no SSBU Arena here: the action begins and ends with an error)
+        arena.StateChanged += Runs;
+        void Follow(string name, int more, string what)
+        {
+            runs = 0; typeof(ArenaHandoff).GetField("state", Any)!.SetValue(arena, states[name]); Now(name); window.ArenaShadersFollow();
+            for (var until = DateTime.UtcNow.AddSeconds(more > 0 ? 20 : .3); runs < Math.Max(1, more) && DateTime.UtcNow < until; Thread.Sleep(10)) Dispatcher.UIThread.RunJobs();
+            for (var until = DateTime.UtcNow.AddSeconds(5); arena.Busy && DateTime.UtcNow < until; Thread.Sleep(10)) Dispatcher.UIThread.RunJobs();
+            Dispatcher.UIThread.RunJobs();
+            Check(runs == more, $"shaders: {what} ({runs})");
+        }
+        Follow("shaders-needed", 0, "nothing before the opening's own update had its turn"); lookedFor.SetValue(window, true);
+        Follow("shaders-ready", 0, "ready: nothing begins"); Follow("shaders-failed", 0, "failed twice: nothing begins, it can be played");
+        surface.GameRunning = true; Follow("shaders-needed", 0, "nothing while OpenSmash's game runs"); surface.GameRunning = false;
+        Follow("shaders-needed", 1, "needed: they are prepared by themselves"); Follow("shaders-needed", 0, "after an end without a word they wait for the button");
+        stay.SetValue(window, false); lookedFor.SetValue(window, false); arena.StateChanged -= Runs; if (surface.HasPrompt) surface.Activate("modal:yes");
 
         // the forced update of the opening: begun once by itself; one that cannot be downloaded leaves the game to play offline
         void Is(ArenaState s) => typeof(ArenaHandoff).GetField("state", Any)!.SetValue(arena, s);
@@ -295,8 +338,11 @@ static class ArenaChecks
         surface.Alert("SSBU Arena", "First"); surface.Alert("SSBU Arena", "Second"); surface.Activate("modal:yes");
         Check(kept == true && Asked().EndsWith("First"), "a message does not take the place of a question: it comes after the answer");
         surface.Activate("modal:yes"); Check(Asked().EndsWith("Second"), "and the next one after it"); surface.Activate("modal:yes"); Check(!surface.HasPrompt, "then nothing is left");
-        var shared = surface.ArenaSharedValues();
-        Check(shared.Keys.Order().SequenceEqual(["net_ping", "region", "reports"]), "only region, ping and crash reports are sent to SSBU Arena: " + string.Join(" ", shared.Keys));
+        string answer = Project.ConfigFile(root, "online_rooms_relay.txt"); string? given = File.Exists(answer) ? File.ReadAllText(answer) : null;   // (an earlier check of this folder may have answered)
+        File.Delete(answer); var shared = surface.ArenaSharedValues();
+        Check(shared.Keys.Order().SequenceEqual(["net_ping", "region", "reports"]), "only region, ping and crash reports are sent to SSBU Arena before the message about rooms is answered: " + string.Join(" ", shared.Keys));
+        File.WriteAllText(answer, "off"); Check(surface.ArenaSharedValues().ContainsKey("rooms_relay"), "answered: the choice about rooms is sent to SSBU Arena too");
+        if (given == null) File.Delete(answer); else File.WriteAllText(answer, given);
         string? changed = null; surface.ArenaSharedChanged += key => changed = key;
         string ping = surface.GetSetting("net_ping"); surface.ChangeSetting("net_ping", ping == "0" ? "1" : "0");
         Check(changed == "net_ping", "a changed ping is sent to SSBU Arena"); surface.ChangeSetting("net_ping", ping);

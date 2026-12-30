@@ -43,6 +43,7 @@ namespace OpenSmash.Launcher
         {
             ("display.ini", "", "show_advanced", "0"),   // (gpu_menu.c R_ADVANCED: the Display page's switch, shared with the launchers)
             ("display.ini", "", "language", "auto"),     // (hle_env.c: the game's language; auto is the system's)
+            ("online_rooms_relay.txt", "", "", "on"),    // (gpu_menu.c R_NET_ROOMS_RELAY: rooms and arenas through the official servers only, until the player says otherwise)
             ("online_delay.txt", "", "", "auto"),        // (hle_online_delay.c: the game's own netcode's input delay, auto or 0-25)
         };
 

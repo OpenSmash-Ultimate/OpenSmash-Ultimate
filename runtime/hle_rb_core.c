@@ -52,6 +52,7 @@ int rb_online_match_now(void) { return 0; }   /* (hle_online_delay.c) */
 int rb_net_fight_now(void) { return 0; }      /* (ipc_vi.c: low_latency's hold) */
 #include "net_ping.h"
 int rb_net_ping_view(NetPingView *v) { memset(v, 0, sizeof *v); return 0; }   /* (gpu_overlay.c: no online rollback fight here) */
+int rb_net_match_on(void) { return 0; }       /* (gpu_overlay.c: no rollback match here) */
 int rb_sd_hold_now(void) { return 0; }        /* (hle_online_delay.c) */
 int rb_online_match_reported(void) { return 0; }   /* (hle_online_delay.c) */
 int rb_online_self_cut(void) { return 0; }    /* (hle_online_delay.c) */
@@ -223,7 +224,7 @@ static long long net_desyncs;   /* (likewise) */
 /* (net mode) a match is set up for the players: armed by player 1's record built from the match set-up (0x710178f3b8),
  * not by the other screens that build records too - the controls screen (0x7103302aa0) with its test fight, which
  * waited for players and stayed black (10-31). A fight that starts unarmed is played here alone, as offline. */
-static int net_armed;
+static int net_armed; static long long net_armed_at = -1;   /* (the fights before the match net_armed was set for) */
 #define MATCH_SETUP_CALLER 0x710178f3b8ull
 /* (the controls screen's test fight sets the fighter manager's + 0xd2 and leaving it doesn't clear it: character select
  * then read as a fight, the pads keyed by a logic frame standing still - the controls dead, both games stuck. In net
@@ -1044,6 +1045,8 @@ static const char NET_LEFT_WHY[] = "they left the fight or lost their connection
 static double net_pads_heard_ms[RBN_PLAYERS];
 static int net_left_take(const u8 *buf, int len);
 static void net_gone_check(u32 key, double waited_ms);
+int net_rb_straight_now(void);              /* (net_relay.c) */
+static int online_reported_path;           /* (net_path_since counts this match) */
 static int net_mode = -1, net_delay = 2, net_lag_lo = 1, net_lag_hi = 6, net_loss = 10, net_frames = 1800;
 /* (the ping overlay, net_ping.h: SSBU_NET_PING) each player's round trips as the overlay shows them, from the HELLOs and
  * the PADS acks below (this game's thread); how the input delay was chosen (NET_DELAY_*: the host's own, the others'
@@ -1668,6 +1671,46 @@ static double hs_rtt_min[RBN_PLAYERS], hs_rtt_t0[RBN_PLAYERS]; static int hs_rtt
 static long hs_rtt_ring[RBN_PLAYERS][RBAD_V3_WINDOW]; static int hs_rtt_ring_n[RBN_PLAYERS];   /* (0.6.0 Auto v5: the newest round trips, us) */
 static int hs_peer_cost[RBN_PLAYERS];     /* (0.6.0, the host: each joiner's hello cost byte, RbnHello.cost; 0 = not said) */
 static int hs_agreed_by[RBN_PLAYERS];      /* (the host: which players have the seed) */
+/* (0.6.4) Rooms and Battle Arenas play straight between two games where it goes (net_relay.c), and a path lost in a fight goes on
+ * through the relay: a longer trip than the one Auto chose the input delay for. So: lost while the handshake measures, what it
+ * measured is thrown away; lost in a fight, the trips are measured again on the relay (path_trip) and this game's own delay gets
+ * the frames the longer way costs (rbn_delay_more), Auto's limit at most, never less again in that match. Each game does it for
+ * itself: a pad is read by its frame, whatever its sender's delay. Only with Auto; SSBU_RB_PATH_DELAY=0: the delay stays. */
+long net_rb_path_losses(void);
+int net_path_since(void);
+#define PATH_TRIPS 45
+static long path_losses_seen;              /* (net_rb_path_losses when the delay was chosen, or last looked at in a fight) */
+static double path_ring[PATH_TRIPS], path_base;   /* the newest trips; the median trip of the way the delay stands for (0: not known yet) */
+static int path_n, path_again;             /* path_again: a path was lost, measuring the way taken now */
+static void path_reset(void) { path_n = path_again = 0; path_base = 0; }   /* (a fight starts; lost since the choice: path_trip sees it) */
+static int double_order(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
+static void path_trip(int p, double rtt) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_RB_PATH_DELAY"); on = !(e && *e == '0'); }
+    if (!on) return;
+    long losses = net_rb_path_losses();
+    if (losses != path_losses_seen) {
+        path_losses_seen = losses;
+        if (path_base <= 0 && hs_rtt_n[p] > 0) path_base = hs_rtt_min[p] + 12;   /* (lost before a ring was full: the handshake's trip, and the wait for the other game's frame) */
+        path_again = 1; path_n = 0;
+    }
+    path_ring[path_n++] = rtt;
+    if (path_n < PATH_TRIPS) return;
+    path_n = 0;
+    if (!path_again && path_base > 0) return;
+    double sorted[PATH_TRIPS];
+    memcpy(sorted, path_ring, sizeof sorted);
+    qsort(sorted, PATH_TRIPS, sizeof sorted[0], double_order);
+    double now_is = sorted[PATH_TRIPS / 2], before = path_base;
+    path_base = now_is;
+    if (!path_again) return;
+    path_again = 0;
+    double longer = before > 0 ? (now_is - before) / 2 : 0;   /* (one way) */
+    int more = longer > 0 ? (int)(longer * 60 / 1000 + 0.7) : 0, was = net_delay;
+    if (more > 0 && net_delay_how == NET_DELAY_AUTO) net_delay = rbn_delay_more(more, was > RBAD_V4_MAX ? was : RBAD_V4_MAX);
+    fprintf(stderr, "[rb] the direct path was lost: round trip %.0f ms -> %.0f ms through the relay; this game's input delay %d%s%d\n", before, now_is, was,
+            net_delay == was ? " stays " : " -> ", net_delay);
+}
 static u64 now_us(void) { return (u64)(now_ms() * 1000.0); }
 /* (hle_hid.c) the other PC's player's controller slot, in net mode: connected here as a Pro Controller always */
 int rb_slot_remote(u32 id) { return net_mode == 2 && net_local >= 0 && id < (u32)net_n && id != (u32)net_local; }
@@ -1813,6 +1856,10 @@ static int net_hello_heard(const RbnHello *h) {
     if (net_local != 0 && h->assign) net_take_number(h->assign - 1, h->players);
     u64 now = (u64)(rbl_last_arrival_ms() * 1000.0);
     if (h->t) { hs_peer_t[p] = h->t; hs_peer_t_at[p] = now; }
+    if (!hs_delay_ready && net_rb_path_losses() != path_losses_seen) {   /* (a direct path lost meanwhile: the trips so far were of another way) */
+        path_losses_seen = net_rb_path_losses();
+        memset(hs_rtt_min, 0, sizeof hs_rtt_min); memset(hs_rtt_n, 0, sizeof hs_rtt_n); memset(hs_rtt_ring_n, 0, sizeof hs_rtt_ring_n);
+    }
     if (h->echo && h->echo + h->hold <= now) {
         double rtt = (double)(now - h->echo - h->hold) / 1000.0;
         if (!hs_rtt_n[p] || rtt < hs_rtt_min[p]) hs_rtt_min[p] = rtt;
@@ -2392,6 +2439,7 @@ static void net_receive(u32 key) {
             net_rtt_sum += rtt; net_rtt_n++;
             net_ping_sample(&ping_hist[p], now_ms(), rtt);
             perf_fight_rtt(rtt);
+            path_trip(p, rtt);
         }
         if (ack > net_acked_by[p]) net_acked_by[p] = ack;
         if (m.frame > net_heard[p]) net_heard[p] = m.frame;
@@ -3345,6 +3393,9 @@ static void net_step(Cpu *c, u64 frame) {
         }
         rbn_reset(net_mode == 2 ? net_n : 2, net_mode == 2 ? net_local : 0, net_delay);
         if (net_mode == 2) {
+            path_reset();
+            if (!online_reported_path) net_path_since();   /* (counted from the match's first fight: online_report_match) */
+            online_reported_path = 1;
             /* (#389) The states kept reach back as far as a RESYNC must go: to the frame after the last one both games
              * hashed alike, which a game learns a round trip plus the input delay after playing it. A ring of
              * RBN_MAX_BACK + 3 states held 19 logic frames; at 300 ms (input delay 9) the frames last alike were older
@@ -3352,7 +3403,7 @@ static void net_step(Cpu *c, u64 frame) {
              * rollbacks still go back RBN_MAX_BACK frames at most. SSBU_RB_RING_STATES=<n>: that many. */
             double worst = 0;
             for (int p = 0; p < RBN_PLAYERS; p++) if (p != net_local && hs_rtt_n[p] > 0 && hs_rtt_min[p] > worst) worst = hs_rtt_min[p];
-            int want = rbn_max_back() + 3 + (int)(worst / 16.6667 + 0.999) + net_delay + 4;
+            int want = rbn_max_back() + 3 + (int)(worst / 16.6667 + 0.999) + net_delay + 4 + (net_rb_straight_now() ? 6 : 0);   /* (6: should the direct path be lost, the relay's longer trip) */
             const char *e = getenv("SSBU_RB_RING_STATES");
             if (e && atoi(e) > 0) want = atoi(e);
             if (want < rbn_max_back() + 3) want = rbn_max_back() + 3;
@@ -6096,6 +6147,8 @@ int rb_net_ping_view(NetPingView *v) {
     for (int p = 0; p < NET_PING_PLAYERS; p++) v->ms[p] = p >= n || p == local ? -2 : net_ping_shown(&ping_hist[p], t);
     return n;
 }
+/* (the ping overlay) an online rollback match, from its set-up - the loading and the entrance included - to its last fight's end */
+int rb_net_match_on(void) { return net_mode == 2 && net_armed && (S.in_fight || sd_holding || net_armed_at == (long long)S.fights); }
 static void online_fight_start(void) {
     if (!online_match) return;
     u64 impl = fm_impl();
@@ -6351,6 +6404,7 @@ static void online_report_match(void) {
     m.players = net_n;
     m.seconds = online_agreed_ms > 0 ? (int)((now_ms() - online_agreed_ms) / 1000.0) : 0;
     m.rollback = 1;
+    m.path = net_path_since(); online_reported_path = 0;
     rb_mastery_take(&m.mastery, net_local);   /* (OpenSmash mastery points: what this game saw of it) */
     mastery_tag_match_over(&m);               /* (the results' tag: this match's points, hle_mastery_tag.c) */
     results_match_played(&m);
@@ -7130,7 +7184,7 @@ static void record_before_steps(Cpu *c) {
         if (net_mode == 2) {
             if (sd_holding && c->x[30] == MATCH_SETUP_CALLER) sd_hold_end("a new match is set up");
             if (c->x[30] == MATCH_SETUP_CALLER && (!net_online || net_match_on())) { void gfx_match_setup(void), game_fight_next(void); game_fight_next(); gfx_match_setup(); }   /* (gpu_vk.c: the shader threads stop now) */
-            net_armed = c->x[30] == MATCH_SETUP_CALLER;
+            net_armed = c->x[30] == MATCH_SETUP_CALLER; net_armed_at = S.fights;
             watchdog_note("rollback: record_before -> online_setup (the other game's rollback, up to 15-45 s)");
             if (net_online) net_armed = net_armed && online_setup(st);   /* (Online mode: only its own matches, agreed) */
             if (!net_armed) { void gfx_match_refused(void); gfx_match_refused(); }   /* (gpu_vk.c: a match that may never load) */
