@@ -4999,6 +4999,7 @@ static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, fl
     if (t != hit) { t->guest = g; memcpy(t->tic, tic, 32); texture_index_add(t); }
     t->dec = NULL;   /* (a slot's pending decode was cancelled above when it had one) */
     if (watch) watch_written(g, size, &t->seen);   /* (before reading: a write meanwhile is news next frame) */
+#ifdef _WIN32
     if (atlas) {
         D3D11_TEXTURE2D_DESC desc = {2048,1728,1,1,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,{1,0},D3D11_USAGE_IMMUTABLE,D3D11_BIND_SHADER_RESOURCE,0,0};
         D3D11_SUBRESOURCE_DATA init = {atlas, 2048*4, 0};
@@ -5010,6 +5011,7 @@ static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, fl
         t->sample_hash=sh; t->used=++tick; t->asked=gfx_stat_presented;
         return t->srv;
     }
+#endif
     if (d.type == TIC_3D) {   /* level 0 only, which is all a lookup table has */
         D3D11_TEXTURE3D_DESC td = {d.width, d.height, d.depth, 1, d.dxgi, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
         u32 rowb = DIV_UP_(d.width, d.bw) * d.bytes, rows = DIV_UP_(d.height, d.bh);
