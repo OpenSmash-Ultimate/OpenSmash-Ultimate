@@ -30,8 +30,8 @@ namespace OpenSmash.Core
     public sealed class Profile
     {
         public string Id, Email, Username, DiscordId;
-        public int Tag;
-        public string Display => Username + "#" + Tag.ToString("0000");
+        public string Tag = NameCode.None;   // (NameCode.cs: "0007", "48K1")
+        public string Display => Username + "#" + Tag;
     }
 
     public sealed class AccountException : Exception
@@ -458,7 +458,7 @@ namespace OpenSmash.Core
                 var row = d.RootElement[0];
                 string name = row.TryGetProperty("username", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
                 if (string.IsNullOrWhiteSpace(name)) throw new AccountException("This account has no username yet: choose one on the account page.");
-                int tag = row.TryGetProperty("tag", out var t) && t.ValueKind == JsonValueKind.Number && t.TryGetInt32(out int number) ? number : 0;
+                string tag = NameCode.From(row);
                 if (Me is not { } me) throw new AccountException("Not signed in.");   // (signed out meanwhile)
                 (me.Username, me.Tag) = (name, tag);
             }

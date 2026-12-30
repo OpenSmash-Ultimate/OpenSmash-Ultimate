@@ -991,7 +991,7 @@ public sealed partial class ClassicSurface
             foreach (var f in r.Fighters.Take(icons)) { DrawFighter(g, f.Fighter, ix, y + (h - icon) / 2, icon); ix += icon + 2 * s; }
             var nf = FB(16.5f * s, true);
             float room = cTier - cName - 12 * s;
-            string name = NewsFit(g, r.Username, nf, room), tag = "#" + r.Tag.ToString("0000", CultureInfo.InvariantCulture);
+            string name = NewsFit(g, r.Username, nf, room), tag = "#" + r.Tag;
             float nw = ArtworkTheme.TextWidth(g, name, nf, 0, false);
             DrawName(g, name, nf, ArtworkTheme.Text, cName, y, h);
             if (nw + 5 * s + ArtworkTheme.TextWidth(g, tag, FB(13 * s), 0, false) <= room) ArtworkTheme.Label(g, tag, FB(13 * s), A(r == mine ? ArtworkTheme.Muted : ArtworkTheme.Dim), cName + nw + 5 * s, y, h);

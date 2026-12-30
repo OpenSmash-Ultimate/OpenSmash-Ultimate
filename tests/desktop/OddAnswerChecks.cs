@@ -29,7 +29,7 @@ static class OddAnswerChecks
     {
         public readonly ConcurrentQueue<string> Asked = new();
         public Func<string, string, Reply?> Odd = (_, _) => null;   // (path, body: what is sent in place of the good answer)
-        public string Name = "Tester"; public int Tag = 1234;
+        public string Name = "Tester"; public object Tag = 1234;   // (a number, or text)
         readonly TcpListener _door = new(IPAddress.Loopback, 0);
         readonly CancellationTokenSource _stop = new();
         public int Port => ((IPEndPoint)_door.LocalEndpoint).Port;
@@ -231,10 +231,10 @@ static class OddAnswerChecks
             lock (Stray) { fell ??= Stray.FirstOrDefault(); Stray.Clear(); }   // (what falls while painting comes to the window thread's own handler)
             Check(fell == null, $"Profile is drawn: {name} {fell?.GetType().Name} {fell?.Message}");
         }
-        RankedRow Ranked(string name, int tag, long rank, double rating = 1500, int wins = 0, int losses = 0, string tier = "Gold", string fighter = "Joker", string region = "eu") =>
-            new() { Rank = rank, RegionRank = rank, Username = name, Tag = tag, Rating = rating, Wins = wins, Losses = losses, Placed = true, Tier = tier, TierColor = "#FFCC00", Region = region, Fighters = [new() { Fighter = fighter }] };
+        RankedRow Ranked(string name, object tag, long rank, double rating = 1500, int wins = 0, int losses = 0, string tier = "Gold", string fighter = "Joker", string region = "eu") =>
+            new() { Rank = rank, RegionRank = rank, Username = name, Tag = NameCode.Of(tag.ToString()) ?? "", Rating = rating, Wins = wins, Losses = losses, Placed = true, Tier = tier, TierColor = "#FFCC00", Region = region, Fighters = [new() { Fighter = fighter }] };
         MasteryRow Point(int i, string name, long points, string fighter = "fox") => new() { Id = "p" + i, Name = name, Pos = i, Points = points, MainFighter = fighter };
-        void Me(string name, int tag = 1) { c.Me = new OpenSmash.Core.Profile { Id = "x", Username = name, Tag = tag }; }
+        void Me(string name, string tag = "0001") { c.Me = new OpenSmash.Core.Profile { Id = "x", Username = name, Tag = tag }; }
 
         string Order(string text) => string.Join("|", Faces.Parts(text).Select(q => (q.Left ? "<" : "") + q.Text));
         Check(Order("محمد علي#0001") == "<محمد علي|#0001" && Order("Vex שלום עולם!") == "Vex |<שלום עולם|!" && Order("Vex") == "Vex", "names from right to left: laid out in their parts");
@@ -246,7 +246,7 @@ static class OddAnswerChecks
         foreach (var (name, file) in new[] { ("ABCDEFGHIJKLMNOPQRSTUVWXYZ123456", "32"), ("x", "1"), ("😀😀 Ñandú 🎮", "emoji"), ("محمد علي", "rtl"), ("שלום Vex עולם 7", "hebrew"), ("さくら桜🌸", "ja"), ("😀", "one-emoji"), ("👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦", "families") }) { Me(name); Shot("name-" + file); }
         Me("ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"); s.Activate("comp:tab:ranked");
         c.RankedMine = Ranked("ABCDEFGHIJKLMNOPQRSTUVWXYZ123456", 1, 1_234_567, 9_999_999, 60_000, 40_000, "A tier with a very long name", "Somebody New");
-        c.RankedRows = [Ranked("محمد علي", 9999, 1, 2500.6, 100_000, 99_999), Ranked("😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀", 7, 1, 2500.6), Ranked("tie", 7, 1, 2500.6, tier: ""), .. Enumerable.Range(4, 7).Select(i => Ranked("Player " + i, i, i, 2000 - i, fighter: "Somebody New", region: "mars"))];
+        c.RankedRows = [Ranked("محمد علي", 9999, 1, 2500.6, 100_000, 99_999), Ranked("😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀", 7, 1, 2500.6), Ranked("tie", "48K1", 1, 2500.6, tier: ""), Ranked("WWWWWWWWWWWWWWWWWWWW", "WWWWWWWW", 1, 2500.6), .. Enumerable.Range(5, 6).Select(i => Ranked("Player " + i, i, i, 2000 - i, fighter: "Somebody New", region: "mars"))];
         Shot("large-ranked"); Shot("large-ranked-narrow", 800, 450); s.Activate("comp:tab:me"); Shot("large-me-narrow", 800, 450); s.Activate("comp:tab:ranked"); c.RankedRegion = 1; Shot("large-ranked-region"); s.Activate("comp:tab:mastery"); Shot("large-mastery");
         byte[] Picture(int side) { using var b = new SkiaSharp.SKBitmap(side, side); b.Erase(SkiaSharp.SKColors.Orange); using var d = SkiaSharp.SKImage.FromBitmap(b).Encode(SkiaSharp.SKEncodedImageFormat.Png, 90); return d.ToArray(); }
         foreach (var (what, bytes) in new (string, byte[])[] { ("0-bytes", []), ("a-page", "<html>404</html>"u8.ToArray()), ("half", Picture(256)[..200]), ("4000", Picture(4000)), ("gif", Convert.FromBase64String("R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=")) }) { c.Avatar = bytes; Shot("picture-" + what); }

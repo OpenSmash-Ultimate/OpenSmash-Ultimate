@@ -29,13 +29,14 @@ namespace OpenSmash.Core
     {
         public long Rank, RegionRank, Total;
         public string Username = "", Region = "", Tier = "", TierFamily = "";
-        public int Tag, Games, Wins, Losses;
+        public string Tag = NameCode.None;   // (NameCode.cs)
+        public int Games, Wins, Losses;
         public int? TierDivision;
         public string TierColor;   // "#RRGGBB" or null
         public double Rating;
         public bool Placed;
         public List<RankedFighter> Fighters = new List<RankedFighter>();
-        public string Shown => Username + "#" + Tag.ToString("0000", CultureInfo.InvariantCulture);
+        public string Shown => Username + "#" + Tag;
     }
 
     /// <summary>one of the signed-in player's own ranked matches</summary>
@@ -100,7 +101,7 @@ namespace OpenSmash.Core
                     if (name == "") continue;
                     var row = new RankedRow
                     {
-                        Rank = Math.Max(0, Long(r, "rank")), Username = name, Tag = Math.Clamp(Int(r, "tag"), 0, 9999),
+                        Rank = Math.Max(0, Long(r, "rank")), Username = name, Tag = NameCode.From(r),
                         Rating = Num(r, "rating"), Games = Math.Max(0, Int(r, "games")), Wins = Math.Max(0, Int(r, "wins")), Losses = Math.Max(0, Int(r, "losses")),
                         Placed = r.TryGetProperty("placed", out var p) && p.ValueKind == JsonValueKind.True,
                         Tier = Str(r, "tier", 24), TierFamily = Str(r, "tier_family", 24), TierColor = Color(Str(r, "tier_color", 7)),
@@ -128,12 +129,12 @@ namespace OpenSmash.Core
         /// <summary>the board's first rows for a region (null: every region); null when the service did not answer with one</summary>
         public static Task<List<RankedRow>> TopAsync(Account account, string region, int limit = 10) => AskAsync(account, region, null, limit);
 
-        /// <summary>one player's own row over every region, found by name and number; null when there is none, or no answer</summary>
-        public static async Task<RankedRow> PlayerAsync(Account account, string username, int tag) =>
+        /// <summary>one player's own row over every region, found by name and code; null when there is none, or no answer</summary>
+        public static async Task<RankedRow> PlayerAsync(Account account, string username, string tag) =>
             string.IsNullOrEmpty(username) ? null : Player(await AskAsync(account, null, username, 50), username, tag);
 
-        public static RankedRow Player(List<RankedRow> rows, string username, int tag) =>
-            rows?.FirstOrDefault(r => r.Placed && r.Tag == tag && string.Equals(r.Username, username, StringComparison.OrdinalIgnoreCase));
+        public static RankedRow Player(List<RankedRow> rows, string username, string tag) =>
+            rows?.FirstOrDefault(r => r.Placed && r.Tag == NameCode.Of(tag) && string.Equals(r.Username, username, StringComparison.OrdinalIgnoreCase));
 
         static async Task<List<RankedRow>> AskAsync(Account account, string region, string search, int limit)
         {

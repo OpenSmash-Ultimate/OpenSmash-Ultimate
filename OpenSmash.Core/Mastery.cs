@@ -64,7 +64,7 @@ namespace OpenSmash.Core
     {
         public string Id = "", Name = "", MainFighter = "";
         public long Pos;   // the board's place (the accounts service's; 0 from a lobby)
-        public int Tag;
+        public string Tag = NameCode.None;
         public long Points;
         public int Veteran;
         public long? Given;   // the accounts service's total
@@ -287,7 +287,7 @@ namespace OpenSmash.Core
                     string name = Clean(Str(p, "name"));
                     list.Add(new MasteryRow
                     {
-                        Id = id, Name = name == "" ? "Anonymous" : name, Pos = Long(p, "pos"), Tag = Int(p, "tag"),
+                        Id = id, Name = name == "" ? "Anonymous" : name, Pos = Long(p, "pos"), Tag = NameCode.From(p),
                         MainFighter = Key(Str(p, "main_fighter")), Points = Long(p, "total"), Given = Long(p, "total"),
                     });
                 }

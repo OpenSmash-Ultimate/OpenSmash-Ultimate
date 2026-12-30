@@ -45,7 +45,7 @@ static class SameEverywhereChecks
         var mods = Enumerable.Range(0, 24).Select(i => new { name = "Mod " + i, title = "Mod " + i, enabled = i % 3 != 0, category = "Stages", author = "Ann", group = "", group_title = "", part = "", gamebanana = i.ToString() });
         s.SetMods(JsonSerializer.Serialize(new { mods }));
         s.SetNews(Enumerable.Range(0, 11).Select(i => new Notice { Id = "n" + i, Title = "Post " + i, Text = "Some words." }).ToList());
-        var c = s.Community; c.Enabled = c.AccountMode = c.AccountPage = true; c.RankedAsked = c.TopMasteryAsked = c.MasteryAsked = true; c.Me = new Profile { Username = "Player", Tag = 7 };
+        var c = s.Community; c.Enabled = c.AccountMode = c.AccountPage = true; c.RankedAsked = c.TopMasteryAsked = c.MasteryAsked = true; c.Me = new Profile { Username = "Player", Tag = "0007" };
         c.Mastery = Mastery.ParseServiceMe("[{\"fighter\":\"kirby\",\"points\":2100,\"veteran\":0,\"total\":2100,\"games\":37,\"wins\":15}]");
         c.TopMastery = Enumerable.Range(0, 10).Select(i => new MasteryRow { Id = "p" + i, Name = "Player " + i, Points = 9000 - i * 500, Veteran = 1000, Pos = i + 1, MainFighter = "fox" }).ToList();
         var tabs = ((Array)Get("_settingsTabs")!).Cast<object>().Select(t => (string)t.GetType().GetField("Name")!.GetValue(t)!).ToArray();

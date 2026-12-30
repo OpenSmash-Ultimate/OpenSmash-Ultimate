@@ -159,7 +159,7 @@ static class CommunityChecks
         }
         finally{Environment.SetEnvironmentVariable("OPENSMASH_MASTERY_UI",mastery);}
         // an account: its mastery points, the mastery board of one fighter
-        c.Account=null;c.AccountMode=true;c.Me=new OpenSmash.Core.Profile{Username="Vex",Tag=7};c.MasteryAsked=true;
+        c.Account=null;c.AccountMode=true;c.Me=new OpenSmash.Core.Profile{Username="Vex",Tag="0007"};c.MasteryAsked=true;
         c.RankedRows=OpenSmash.Core.RankedBoard.Parse("[{\"rank\":1,\"username\":\"Vex\",\"tag\":7,\"rating\":2586.2,\"wins\":9,\"losses\":2,\"tier\":\"Grandmaster\",\"tier_color\":\"#FF5A6A\",\"fighters\":[{\"fighter\":\"Joker\",\"games\":9}]}]");
         c.Mastery=OpenSmash.Core.Mastery.Merge([OpenSmash.Core.Mastery.ParseMe("{\"fighters\":[{\"fighter\":\"pzenigame\",\"points\":500,\"veteran\":1000,\"games\":12,\"wins\":7}]}")]);
         surface.Activate("comp:tab:ranked");Frame("profile-account");
