@@ -64,7 +64,22 @@ static class UpstreamChecks
             File.WriteAllText(project.PathIn("tools","fail"),"");bool gaveUp=false;try{Answered("modal:no","modal:no");}catch(InvalidOperationException){gaveUp=true;}
             Check(gaveUp&&File.Exists(UpdateState.GameMarker(project)),"a keys folder that is gone is asked for; without one the update stops and stays pending");
             Check(MainWindow.BuildNeeds("  __OPENSMASH_NEED_FOLDER__ game")=="game"&&MainWindow.BuildNeeds("the folder is gone")==null,"only the build's own line asks");
-            File.Delete(project.PathIn("tools","fail"));File.Delete(told);File.Delete(UpdateState.GameMarker(project));
+            File.Delete(project.PathIn("tools","fail"));
+            // (0.6.5) a game that is open is asked for before the build, not found by it after minutes of compiling. A program of Windows' plays the game
+            Directory.CreateDirectory(project.PathIn("build"));string stands=project.PathIn("build","ssbu.exe");File.Copy(Path.Combine(Environment.SystemDirectory,"PING.EXE"),stands,true);
+            System.Diagnostics.Process Open()=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(stands,"-n 60 127.0.0.1"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true})!;
+            using(var game=Open())
+            {
+                bool waits=false;try{Answered("modal:no");}catch(OperationCanceledException){waits=true;}
+                Check(waits&&!File.Exists(told)&&File.Exists(UpdateState.GameMarker(project)),"the game is open and stays open: nothing is built, and the update stays pending");
+                UpdateState.Mark(UpdateState.GameMarker(project),"fixture");var task=(Task)method.Invoke(window,null)!;var until=DateTime.UtcNow.AddSeconds(20);
+                while(!surface.HasPrompt&&DateTime.UtcNow<until){Dispatcher.UIThread.RunJobs();Thread.Sleep(10);}
+                Check(surface.HasPrompt&&!File.Exists(told),"the game is open: it is asked to be closed before anything is built");
+                game.Kill();game.WaitForExit();surface.Activate("modal:yes");
+                while(!surface.HasPrompt&&DateTime.UtcNow<until){Dispatcher.UIThread.RunJobs();Thread.Sleep(10);}surface.Activate("modal:yes");Finish(task);
+                Check(Told().StartsWith("asks=1")&&!File.Exists(UpdateState.GameMarker(project)),"closed, the build goes on ("+Told()+")");
+            }
+            File.Delete(stands);File.Delete(told);File.Delete(UpdateState.GameMarker(project));
         }
         var windowsProject=new Project(root,DesktopPlatform.Windows);
         string configured=project.PathIn("configured-python.exe"),own=project.PathIn("deps","venv","Scripts","python.exe");

@@ -145,6 +145,13 @@ class CallsRecord(unittest.TestCase):
             self.assertIsNone(copied.functions(folder, {'7100000010'}))   # (its object is missing)
             self.assertEqual(copied.functions(folder, {'7100000090'}), set())
             os.remove(os.path.join(folder, 'g0000.c'))
+            record = Path(folder, copied.RECORD)
+            whole = record.read_bytes()
+            for damaged in (b'', whole[:20], whole[:10] + b'\x00' + bytes(len(whole) - 11), whole[:10] + b'\xff' * (len(whole) - 10), whole[:-8] + bytes(8), b'\x00' * len(whole)):
+                record.write_bytes(damaged)   # (0.6.5: zlib's own error, on a list the disk damaged, stopped the build at each try)
+                self.assertIsNone(copied.load(folder), damaged)
+                self.assertIsNone(copied.functions(folder, {'7100000010'}))
+            record.write_bytes(whole)
             copied.write(folder, ['g0000.c', 'g0001.c'])   # (what was known of a file whose C is gone stays)
             self.assertIn('7100000010', copied.load(folder)['g0000.c'])
 

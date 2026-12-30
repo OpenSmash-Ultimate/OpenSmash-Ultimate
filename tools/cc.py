@@ -117,6 +117,19 @@ def want_newer():
         raise SystemExit(COMPILER_OLD)
 
 
+COMPILER_CRASHED = 31   # (recomp.py's exit code when a compiler that is not OpenSmash's own crashed on a file each time)
+
+
+def others():
+    """The compiler in use when it is not OpenSmash's own (deps\\llvm) and nobody asked for it (SSBU_CLANG): Visual Studio's, LLVM's
+    installer's or one on the PATH, in words; else None. One of those can stop at what ours compiles: Swift's (a build with the
+    compiler's own checks on) stopped at a function of Corrin's each time (0.6.5)."""
+    if os.environ.get("SSBU_CLANG") or os.path.normcase(os.path.abspath(CLANG)).startswith(os.path.normcase(DEPS_LLVM) + os.sep):
+        return None
+    clang = CLANG if os.path.isfile(CLANG) else shutil.which(CLANG)
+    return f"{clang_version(clang)[1] if clang else 'clang-cl'}, {TOOLCHAIN}"
+
+
 # The instruction set (tools/isa.py): avx2, or x86-64-v2 for older processors; why, in words; and
 # whether SSBU_ISA chose it (build/isa.txt keeps that for the next build; on Linux build-linux/isa.txt, tools/linux/toolchain.py).
 ISA, ISA_TOLD, ISA_WHY = isa.target(os.path.join(ROOT, "build-linux" if sys.platform.startswith("linux") else "build"))
@@ -293,6 +306,9 @@ def link_map(out):
 
 
 LINK_FAILED = 29   # (recomp.py's exit code for LinkFailed: build_game.py then does not blame the PC's memory)
+
+
+LINK_AGAIN = 32   # (the same, and what it stopped at was removed: another run makes it again)
 
 
 class LinkFailed(RuntimeError):

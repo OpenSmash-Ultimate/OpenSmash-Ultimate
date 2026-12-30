@@ -2260,8 +2260,16 @@ def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out, clea
     """build_all's compile and link, once every module's C is written: every module's stale files in one pool, each
     module's stamp (fps) as soon as its files are compiled, then the link. (A function of its own, out of the
     generator's fingerprint: modcache.DRIVER_ONLY.) clean: the build's tidy.Tidy, which gives back the disk on the way."""
+    import cc
     plugins, left_out = plugin_modules(), []
-    steps = ladder.Ladder(progress.level_cost, "clang-cl", memory=ladder.memory_setting())   # (one pace and one report for the whole build)
+    # (one pace and one report for the whole build)
+    steps = ladder.Ladder(progress.level_cost, "clang-cl", memory=ladder.memory_setting(), others=cc.others() if sys.platform == "win32" else None)
+
+    def not_compiled():   # (another compiler than OpenSmash's own that crashed: build_game.py gets ours, and runs this again)
+        if steps.gave_up and steps.others:
+            sys.stdout.flush()
+            raise SystemExit(cc.COMPILER_CRASHED)
+        return False
     try:
         clean.all_written()
         clean.wait()
@@ -2285,7 +2293,7 @@ def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out, clea
                     break
         for d in failed:
             if names[d] not in plugins:
-                return False
+                return not_compiled()
             # (a mod's plugin that doesn't compile: the game is built without it, not stopped)
             print(f"{names[d]}: this plugin did not compile (above): the game is built without it, so its mod's "
                   "moves or character won't work - send the message above to OpenSmash")
@@ -2299,9 +2307,11 @@ def compile_and_link(paths, targets, build_ids, fps, jobs, shown, exe, out, clea
         except cc.LinkFailed as e:   # (its text without a traceback, and an exit code of its own: tools/build_game.py)
             sys.stdout.flush()
             print(e, file=sys.stderr, flush=True)
-            raise SystemExit(cc.LINK_FAILED)
+            import objcheck
+            made_again = objcheck.forget(str(e), MODULES, targets) or objcheck.AGAIN in str(e)
+            raise SystemExit(cc.LINK_AGAIN if made_again else cc.LINK_FAILED)
         shown.end("link")
-        return ok
+        return ok or not_compiled()
     finally:
         clean.finish()
         steps.end(out)

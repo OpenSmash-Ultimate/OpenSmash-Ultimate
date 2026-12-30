@@ -596,6 +596,8 @@ def update_from_zip(old, new, new_date):
         else:
             info("the old version's file list could not be read: files the new version dropped stay")
         _code, old_lobby, _e = http(f"https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/{old}/online_server.txt")
+        import build_lock   # (its programs would go on with half of the new sources)
+        build_lock.wait(ROOT, info)
         changed = 0
         for rel, member in files.items():
             to = os.path.join(ROOT, rel)

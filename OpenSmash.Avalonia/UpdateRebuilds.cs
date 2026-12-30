@@ -85,8 +85,22 @@ public sealed partial class MainWindow
         UpdateState.Built(p);
         async Task Build()
         {
+            await GameClosed(p);
             if(p.Platform==DesktopPlatform.Windows){await BuildAfterUpdate(p);return;}   // (MainWindow.UpdateBuild.cs)
             try{await RunUpdateStep(Commands.BuildAfterUpdate(p),"update_game_build.log",BuildStoppable());}finally{BuildStoppableDone();}
+        }
+    }
+    /// <summary>before an update's build: a game that is open has the files it writes, and the build stopped at them after it had compiled everything
+    /// (0.6.5). Asked until it is closed; with a no the update waits, as one that was stopped.</summary>
+    async Task GameClosed(Project p)
+    {
+        await EndShaders();   // (it runs the game's own program)
+        while(!_closed&&!_closeAfterBuild)
+        {
+            bool open=true;
+            for(int i=0;open&&i<30;i++){open=await Task.Run(()=>CompleteSave.GameRunning(p.Root));if(open)await Task.Delay(100);}   // (just closed, it may take a moment to leave)
+            if(!open)return;
+            if(!await AskSource("Close the game","Close the game, then try again.","Try again","Cancel"))throw new OperationCanceledException("The game is open.");
         }
     }
     async Task<bool> FinishPendingGameUpdate()

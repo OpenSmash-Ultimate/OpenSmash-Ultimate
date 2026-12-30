@@ -915,6 +915,34 @@ class CompilerDownloadTests(unittest.TestCase):
             self.assertIn(name, error)
             self.assertNotIn('memory', error)
 
+    def test_a_compiler_that_is_not_ours_and_crashes_is_replaced_once(self):
+        """(0.6.5: Swift's clang on the PATH) and a link that stopped at what could be removed is done again, twice at most"""
+        import cc
+
+        def build(ends, download=0):
+            left, runs = list(ends), []
+            self.deps.result, self.deps.accepted[:] = download, []
+            self.deps.record, self.problems = {'license_accepted': '2026-12-30'}, []
+            with mock.patch.dict(os.environ), mock.patch('importlib.reload', lambda module: module), \
+                    mock.patch.object(cc, 'clang_version', lambda clang: (21, 'clang version 21.1.6')), \
+                    mock.patch.object(subprocess, 'run', lambda args, **kw: runs.append(1) or subprocess.CompletedProcess(args, left.pop(0))):
+                os.environ.pop('SSBU_CLANG', None)
+                try:
+                    self.ns['build_with_newer']((['recomp'], 'the build failed', {cc.LINK_FAILED: 'the linker stopped'}), False)
+                except self.ns['Failed'] as e:
+                    return len(runs), len(self.deps.accepted), str(e)
+            return len(runs), len(self.deps.accepted), None
+        crash, link = cc.COMPILER_CRASHED, cc.LINK_AGAIN
+        self.assertEqual(build([crash, 0]), (2, 1, None))
+        self.assertEqual(build([crash, crash])[:2], (2, 1))
+        runs, asked, error = build([crash], OSError('no network'))
+        self.assertEqual((runs, asked), (1, 1))
+        self.assertIn("OpenSmash's own could not be downloaded", error)
+        self.assertEqual(build([link, 0]), (2, 0, None))
+        self.assertEqual(build([link, link, 0]), (3, 0, None))
+        self.assertEqual(build([link, link, link]), (3, 0, 'the linker stopped'))
+        self.assertEqual(build([crash, link, 0]), (3, 1, None))
+
     def test_an_update_with_a_broken_visual_studio(self):
         """(0.6.4: its Windows SDK gone, the check failed, the build went on, and every file of the game's C failed)"""
         import cc

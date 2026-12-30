@@ -19,6 +19,7 @@ import json
 import os
 import re
 import struct
+import zlib
 
 RECORD = "calls.json.gz"
 VERSION = 1
@@ -60,13 +61,14 @@ def write(folder, names):
 
 
 def load(folder):
-    """{generated file: calls_in} of a module folder, or None without a record."""
+    """{generated file: calls_in} of a module folder, or None without a record, or with one the disk damaged (c_needed in tools/recomp.py
+    then writes the module's C again, and tools/trim.py the record)."""
     try:
         with gzip.open(os.path.join(folder, RECORD), "rb") as f:
             saved = json.loads(f.read())
         files = saved["files"] if saved["version"] == VERSION else None
         return files if isinstance(files, dict) else None
-    except (OSError, EOFError, ValueError, KeyError, TypeError):
+    except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError):   # (zlib's is none of the others: it stopped the build, 0.6.5)
         return None
 
 

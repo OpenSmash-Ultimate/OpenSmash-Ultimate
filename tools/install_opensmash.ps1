@@ -1394,6 +1394,27 @@ function Get-UpdateWorkFolder {
     return $work
 }
 
+function Wait-OtherBuild {
+    <# A build of this folder that is still running (one whose launcher was closed, most often) has build\building.lock open
+       (tools\build_lock.py): waited for, and said. No file, or one nobody has open: at once. SSBU_BUILD_LOCK=0: not. #>
+    param([int]$SayEvery = 120)
+    $lock = Join-Path $Root 'build\building.lock'
+    if ($env:SSBU_BUILD_LOCK -eq '0') { return }
+    $said = $null
+    while (Test-Path -LiteralPath $lock -PathType Leaf) {
+        try { [IO.File]::Open($lock, 'Open', 'ReadWrite', 'None').Dispose(); return }
+        catch {   # (anything but "another process has it": no reason to stop an update)
+            $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+            if ($e -isnot [IO.IOException] -or ($e.HResult -band 0xFFFF) -notin @(32, 33)) { return }
+        }
+        if (-not $said -or ((Get-Date) - $said).TotalSeconds -ge $SayEvery) {
+            $said = Get-Date
+            Write-Info 'another build of this folder is still running: waiting until it has ended. If nothing is being built, restart the PC, then open OpenSmash again.'
+        }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
 function Update-FromZipLocked {
     param([string]$Old, [string]$New, [string]$NewDate)
     $work = Get-UpdateWorkFolder
@@ -1441,6 +1462,7 @@ function Update-FromZipLocked {
     $was = Invoke-Http "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$Old/online_server.txt"
     if ($was.Code -eq 200) { $oldLobby = [string]$was.Body }
 
+    Wait-OtherBuild   # (its programs would go on with half of the new sources)
     $changed = 0
     $now = Get-Date
     foreach ($rel in $newFiles) {

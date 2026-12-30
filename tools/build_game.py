@@ -551,21 +551,24 @@ def build_with_newer(recomp, accept):
     """run(*recomp), the game's build. In an update whose compiler is too old (SSBU_COMPILER_OLD) it stops before the
     first compile: then our own compiler is downloaded, as an install does, and it runs again (every object of the old
     compiler is compiled again: their keys name it). Without the download it goes on with the old one, and says so.
-    A compiler that disappears during the build is got again the same way, once (the same version: what is compiled stays)."""
+    A compiler that disappears during the build is got again the same way, once (the same version: what is compiled stays). So is one
+    that is not ours and crashes on a file each time (cc.others)."""
     import cc
     args, failure, by_code = recomp
-    old = "the compiler is too old for this update"
+    old, crashed = "the compiler is too old for this update", "the compiler on this PC crashed"
     try:
-        return run(args, failure, {**by_code, cc.COMPILER_OLD: old})
+        return run_linked(args, failure, {**by_code, cc.COMPILER_OLD: old, cc.COMPILER_CRASHED: crashed})
     except CompilerGone as e:
         if os.environ.get("SSBU_CLANG"):   # (the player's own choice: not replaced)
             raise
         gone = e
         log("  the compiler disappeared during the build: getting it again, once")
     except Failed as e:
-        if str(e) != old:
+        if str(e) not in (old, crashed):
             raise
         gone = None
+        if str(e) == crashed:
+            log(f"  this PC's compiler ({cc.others()}) cannot build the game: getting OpenSmash's own, once")
     os.environ.pop("SSBU_COMPILER_OLD", None)
     major, version = cc.clang_version(cc.CLANG)
     import msvc_deps
@@ -590,7 +593,21 @@ def build_with_newer(recomp, accept):
                          "Setup and press Set up and build again.") from e
         log(f"  WARNING: going on with {version}, older than the clang {cc.MIN_CLANG} OpenSmash needs. Mods may stop working: "
             "ARCropolis, which loads them, does not compile with it. To mend it, open Setup and press Set up and build again.")
-    return run(args, failure, by_code)
+    return run_linked(args, failure, by_code)
+
+
+def run_linked(args, failure, by_code):
+    """run, again when the link stopped at objects that were removed for it (cc.LINK_AGAIN, tools/objcheck.py), twice at most."""
+    import cc
+    again_text = "the link is done again"
+    for _try in range(2):
+        try:
+            return run(args, failure, {**by_code, cc.LINK_AGAIN: again_text})
+        except Failed as e:
+            if str(e) != again_text:
+                raise
+        log("  what the linker could not use is made again")
+    return run(args, failure, {**by_code, cc.LINK_AGAIN: by_code.get(cc.LINK_FAILED, failure)})
 
 
 class CompilerDownload:
@@ -2604,7 +2621,9 @@ def main():
             check_tools(fetch=False)
             log("\nThe tools are ready.")
         else:
-            build(a)
+            import build_lock
+            with build_lock.hold(ROOT, log):   # (another build of this folder ends first)
+                build(a)
     except Failed as e:
         import disk_room
         full = disk_room.when_full(ROOT)   # (what failed for want of space says something else, or nothing)

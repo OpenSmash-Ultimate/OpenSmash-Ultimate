@@ -844,8 +844,9 @@ class Ladder:
     for a file at a level; compiler: its name for the log; popen: how its compilers are started (their
     priority); memory: the memory budget in MB (_budgeted), None for none (the files start strictly in order)."""
 
-    def __init__(self, cost, compiler, log=print, popen=None, env=None, memory=None):
+    def __init__(self, cost, compiler, log=print, popen=None, env=None, memory=None, others=None):
         env = os.environ if env is None else env
+        self.others, self.gave_up = others, False   # (cc.others: a compiler that is not OpenSmash's own, in words; a file it crashed on each time)
         self.cost, self.compiler, self.log, self.popen = cost, compiler, log, dict(popen or {})
         self.setting, self.above, self.longest = limit_setting(env), optnone_setting(env), longest_first_setting(env)
         self.memory = memory   # (MB for the compilers running at once, memory_setting's: the Windows build's; None: none)
@@ -1114,6 +1115,10 @@ class Ladder:
         hooks.finished(job, spent)
         n = 1 + len(retries)
         self.report.add(label, f"the compiler crashed {n} times ({cause})", None, spent)
+        self.gave_up = True
+        if self.others:   # (not the PC's memory, most likely: the build goes on with OpenSmash's own, build_game.py build_with_newer)
+            return "fail", (src, f"the compiler on this PC ({self.others}) crashed on this file {n} times. It is not the one OpenSmash "
+                                 "comes with.\n" + crash_report(out))
         return "fail", (src, f"the compiler ({self.compiler}) crashed on this file {n} times. The same file compiles on other "
                              "PCs with the same compiler, so this PC most likely ran out of memory or is not quite stable "
                              "(overclocked, or overheating). Close other programs and run the build again: it carries on where "
