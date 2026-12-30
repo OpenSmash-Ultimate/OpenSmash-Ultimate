@@ -7,6 +7,9 @@ can get past. Its exit code is the tool's; everything it prints is seen as it co
 
   A file an antivirus blocks as a virus: the last line names it, and the exit code is VIRUS. Nothing is tried again or around it.
 
+  The C compiler, there a moment ago and gone now (an antivirus took it away, most often): the exit code is GONE, and build_game.py
+  gets it again, once.
+
   A value that cannot be, in the middle of the work (one player's PC, 0.6.4: "required argument is not an integer" in code that only
   ever has integers): the tool is run once more, in a new process: every step of it and every check, as the first time. The same fault
   twice is a mistake of OpenSmash's; none, or another, points at the PC's memory or processor.
@@ -25,7 +28,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (the embeddable Python leaves it out: tests/test_tool_imports.py)
 import patient  # noqa: E402
 
-HELD, KEPT, FAULT, VIRUS = 41, 42, 43, 44   # (exit codes: disk_room.EXIT is 28, cc.LINK_FAILED 29, cc.COMPILER_OLD 30)
+HELD, KEPT, FAULT, VIRUS, GONE = 41, 42, 43, 44, 45   # (exit codes: disk_room.EXIT is 28, cc.LINK_FAILED 29, cc.COMPILER_OLD 30)
 FAULTS = (struct.error, TypeError, ValueError, KeyError, IndexError, AttributeError, OverflowError, ZeroDivisionError)
 TRIES = 5   # (for held files)
 BEFORE = "OPENSMASH_FAULT_FILE"   # (a file that keeps the first run's fault for the second)
@@ -84,6 +87,10 @@ def once(argv):
             traceback.print_exc()
             print("ERROR: " + blocked, file=sys.stderr, flush=True)
             sys.exit(VIRUS)
+        if patient.compiler_gone(e):
+            traceback.print_exc()
+            print("the compiler (clang-cl.exe) was there a moment ago and is gone: most likely an antivirus took it away", file=sys.stderr, flush=True)
+            sys.exit(GONE)
         if not (isinstance(e, PermissionError) or getattr(e, "winerror", None) in patient.HELD):
             raise
         traceback.print_exc()
@@ -108,6 +115,9 @@ def run(argv, log=lambda text: print(text, flush=True)):
                 faults = 1
                 log("  a value that cannot be (above): this step is done once more from its start, in a new process")
             else:
+                if code == HELD:   # (refused every time, though nothing seems to have the file)
+                    log(f"\nERROR: Windows refused it {files + 1} times (the message above says what). An antivirus does that most often.")
+                    return KEPT
                 if faults and not code:
                     log("  done without that fault the second time: this PC's memory or processor may have given a wrong value")
                 return code

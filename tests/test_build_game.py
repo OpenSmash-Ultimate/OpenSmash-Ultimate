@@ -889,6 +889,32 @@ class CompilerDownloadTests(unittest.TestCase):
             for word in ('WARNING', 'clang version 10.0.0', 'ARCropolis'):
                 self.assertIn(word, self.said, kw)
 
+    def test_a_compiler_that_disappears_is_got_again_once(self):
+        """(0.6.4, WinError 2 at the game's first file: an antivirus had taken clang-cl.exe away, and the text blamed the PC's memory)"""
+        import again
+        import cc
+
+        def build(ends, download=0, env=None):
+            left, runs = list(ends), []
+            self.deps.result, self.deps.accepted[:] = download, []
+            self.deps.record, self.problems = {'license_accepted': '2026-12-30'}, []
+            with mock.patch.dict(os.environ, env or {}), mock.patch('importlib.reload', lambda module: module), \
+                    mock.patch.object(cc, 'clang_version', lambda clang: (None, '')), \
+                    mock.patch.object(subprocess, 'run', lambda args, **kw: runs.append(1) or subprocess.CompletedProcess(args, left.pop(0))):
+                try:
+                    self.ns['build_with_newer']((['recomp'], 'the build failed', {}), False)
+                except self.ns['Failed'] as e:
+                    return len(runs), len(self.deps.accepted), str(e)
+            return len(runs), len(self.deps.accepted), None
+        gone, name = again.GONE, 'An antivirus blocked deps\\llvm\\bin\\clang-cl.exe ('
+        self.assertEqual(build([gone, 0]), (2, 1, None))
+        for ends, kw, count in (([gone, gone], {}, (2, 1)), ([gone], {'download': OSError('no network')}, (1, 1)),
+                                ([gone], {'env': {'SSBU_CLANG': 'C:\\x\\clang-cl.exe'}}, (1, 0))):
+            runs, asked, error = build(ends, **kw)
+            self.assertEqual((runs, asked), count, kw)
+            self.assertIn(name, error)
+            self.assertNotIn('memory', error)
+
     def test_an_update_with_a_broken_visual_studio(self):
         """(0.6.4: its Windows SDK gone, the check failed, the build went on, and every file of the game's C failed)"""
         import cc

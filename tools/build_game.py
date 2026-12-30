@@ -146,6 +146,10 @@ class Failed(Exception):
     """A step that cannot go on; the message says why and what to do."""
 
 
+class CompilerGone(Failed):
+    """The compiler disappeared while the build used it (tools/again.py GONE)."""
+
+
 def log(msg=""):
     try:
         print(msg, flush=True)
@@ -179,6 +183,9 @@ def run(args, failure, by_code=None):
         if code == again.VIRUS:
             raise Failed("An antivirus blocked a file of OpenSmash (the message above names it). If you trust OpenSmash, restore the file in the "
                          "antivirus's protection history, then go on: it carries on where it stopped.")
+        if code == again.GONE:
+            raise CompilerGone("An antivirus blocked deps\\llvm\\bin\\clang-cl.exe (the compiler was there and was taken away). If you trust OpenSmash, "
+                               "restore the file in the antivirus's protection history, then go on: it carries on where it stopped.")
         raise Failed((by_code or {}).get(code) or
                      (disk_room.said(ROOT) or (disk_room.FULL if MACOS else None) if code == disk_room.EXIT else None) or failure)
 
@@ -543,16 +550,23 @@ NEED_LICENSE = "__OPENSMASH_NEED_LICENSE__"
 def build_with_newer(recomp, accept):
     """run(*recomp), the game's build. In an update whose compiler is too old (SSBU_COMPILER_OLD) it stops before the
     first compile: then our own compiler is downloaded, as an install does, and it runs again (every object of the old
-    compiler is compiled again: their keys name it). Without the download it goes on with the old one, and says so."""
+    compiler is compiled again: their keys name it). Without the download it goes on with the old one, and says so.
+    A compiler that disappears during the build is got again the same way, once (the same version: what is compiled stays)."""
     import cc
     args, failure, by_code = recomp
     old = "the compiler is too old for this update"
     try:
         return run(args, failure, {**by_code, cc.COMPILER_OLD: old})
+    except CompilerGone as e:
+        if os.environ.get("SSBU_CLANG"):   # (the player's own choice: not replaced)
+            raise
+        gone = e
+        log("  the compiler disappeared during the build: getting it again, once")
     except Failed as e:
         if str(e) != old:
             raise
-    del os.environ["SSBU_COMPILER_OLD"]
+        gone = None
+    os.environ.pop("SSBU_COMPILER_OLD", None)
     major, version = cc.clang_version(cc.CLANG)
     import msvc_deps
     accept = accept or bool((msvc_deps.read_record(msvc_deps.MSVC_DIR) or {}).get("license_accepted"))
@@ -567,6 +581,9 @@ def build_with_newer(recomp, accept):
         download.start()
         download.finish()
     except Failed as e:
+        if gone:
+            log(f"  it could not be put back: {str(e).splitlines()[0]}")
+            raise gone from e
         log(f"  no newer compiler: {str(e).splitlines()[0]}")
         if not major or major >= cc.MIN_CLANG:   # (not old: broken)
             raise Failed(f"The compiler on this PC does not work, and OpenSmash's own could not be downloaded: {str(e).splitlines()[0]}. Open "

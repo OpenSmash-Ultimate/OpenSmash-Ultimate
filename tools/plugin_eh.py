@@ -16,6 +16,8 @@ SP, FP, LR = 31, 29, 30
 
 
 def uleb(v):
+    if v < 0:   # (it would never end: 0.6.4 filled the PC's memory, "MemoryError")
+        raise ValueError(f"uleb: {v} is negative")
     out = bytearray()
     while True:
         b = v & 0x7F
@@ -116,7 +118,9 @@ def fde(at, cie_at, start, size, prologue, reg, cfa, saved):
     """An FDE at section offset `at` (addresses are module offsets)."""
     ins = bytearray()
     delta = prologue // 4
-    if delta:
+    # (a frame that would begin below the stack pointer: not a prologue this reads, a function that sets x29 from its caller's
+    # stack, say. It is described as one without a prologue.)
+    if delta and cfa >= 0:
         if delta < 0x40:
             ins.append(0x40 | delta)
         elif delta < 0x100:

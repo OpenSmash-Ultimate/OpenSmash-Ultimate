@@ -20,17 +20,32 @@ HELD = (5, 32, 33, 145, 1224)
 VIRUS = (225, 226)
 
 
+def program(e):
+    """The program that was to start when the error came (Windows does not name it), or None."""
+    at, name = e.__traceback__, None
+    while not name and at:
+        code, those = at.tb_frame.f_code, at.tb_frame.f_locals
+        if code.co_name == "__init__" and os.path.basename(code.co_filename) == "subprocess.py" and those.get("args"):
+            name = those.get("executable") or (those["args"] if isinstance(those["args"], str) else those["args"][0])
+        at = at.tb_next
+    return os.fsdecode(name) if name else None
+
+
+def compiler_gone(e):
+    """Whether the error is that the C compiler, there a moment ago, is no longer: an antivirus took it away, most likely (0.6.4:
+    WinError 2 at the first file of the game, on four PCs of one evening)."""
+    if getattr(e, "winerror", None) not in (2, 3):
+        return False
+    name = program(e)
+    return bool(name) and os.path.basename(name).lower() in ("clang-cl", "clang-cl.exe") and not shutil.which(name)
+
+
 def blocked(e):
     """The sentence for the player about a file or program an antivirus blocked, None for another error. The launcher knows it by its
     first words and shows it in the player's language (OpenSmash.Core/InstallGuards.cs Antivirus)."""
     if getattr(e, "winerror", None) not in VIRUS:
         return None
-    name, at = e.filename2 or e.filename, e.__traceback__
-    while not name and at:   # (a program that was to start is not named by the error)
-        code, those = at.tb_frame.f_code, at.tb_frame.f_locals
-        if code.co_name == "__init__" and os.path.basename(code.co_filename) == "subprocess.py" and those.get("args"):
-            name = those.get("executable") or (those["args"] if isinstance(those["args"], str) else those["args"][0])
-        at = at.tb_next
+    name = e.filename2 or e.filename or program(e)
     name = os.fsdecode(name) if name else "a file of OpenSmash"
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if os.path.isabs(name) and os.path.normcase(name).startswith(os.path.normcase(root) + os.sep):

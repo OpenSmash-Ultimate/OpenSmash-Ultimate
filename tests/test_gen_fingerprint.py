@@ -81,6 +81,21 @@ class Meaning(unittest.TestCase):
         self.assertEqual(modcache.meaning('lift.py', b'def (\r\n'), b'def (\n')
 
 
+class SameC(unittest.TestCase):
+    def test_an_edit_that_changes_no_c_is_taken_back(self):
+        """modcache.SAME_C: plugin_eh.py of 0.6.4 had this meaning's fingerprint; another edit beside it still counts."""
+        for name, edits in modcache.SAME_C.items():
+            now = (ROOT / 'tools' / name).read_bytes().replace(b'\r\n', b'\n')
+            before = modcache.as_before(name, now)
+            self.assertNotEqual(modcache.meaning(name, before), modcache.meaning(name, now))
+            for new, old in edits:
+                self.assertNotIn(new.splitlines()[0].encode(), before)
+            self.assertEqual(modcache.as_before(name, before), before)
+            self.assertEqual(modcache._meaning_of(name, now), modcache._meaning_of(name, before))
+            self.assertNotEqual(modcache._meaning_of(name, now + b'\nX = 1\n'), modcache._meaning_of(name, before))
+            self.assertEqual(modcache._meaning_of(name, now.replace(b'\n', b'\r\n')), modcache._meaning_of(name, before))
+
+
 class Fingerprint(unittest.TestCase):
     def setUp(self):
         self.tools = Path(tempfile.mkdtemp())

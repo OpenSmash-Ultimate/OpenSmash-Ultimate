@@ -119,11 +119,12 @@ class Patient(Base):
     def test_an_antivirus_is_named_with_its_file(self):
         """Windows' errors 225 and 226 (0.6.4, a Dutch PC): the file, and where to give it back; nothing is waited for or tried again."""
         root = str(Path(patient.__file__).resolve().parent.parent)
-        for call in (lambda: subprocess.run([os.path.join(root, 'build', 'ssbu.exe'), 'x'], capture_output=True),
-                     lambda: subprocess.run([os.path.join(root, 'build', 'ssbu.exe')], stdin=subprocess.DEVNULL)):
+        calls = (lambda: subprocess.run([os.path.join(root, 'build', 'ssbu.exe'), 'x'], capture_output=True),
+                 lambda: subprocess.run([os.path.join(root, 'build', 'ssbu.exe')], stdin=subprocess.DEVNULL))
+        for call in calls if os.name == 'nt' else ():   # (Windows' own way to start a program, and its error)
             virus = OSError(22, 'De bewerking is niet voltooid')
             virus.winerror = 225
-            with mock.patch('subprocess.' + ('_winapi.CreateProcess' if os.name == 'nt' else '_fork_exec'), side_effect=virus):
+            with mock.patch('subprocess._winapi.CreateProcess', side_effect=virus):
                 try:   # (assertRaises clears the frames that name the program)
                     said = call()
                 except OSError as e:

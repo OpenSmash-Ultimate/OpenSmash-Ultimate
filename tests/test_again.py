@@ -69,6 +69,22 @@ class Steps(unittest.TestCase):
         self.assertRegex(out, r'ERROR: Windows refused the use of .*g0236\.c for \d s .*It is open in: \S')
         self.assertTrue(old.exists())
 
+    def test_a_compiler_that_disappeared(self):
+        """(0.6.4: "FileNotFoundError: [WinError 2]" at the game's first file, a moment after the compiler was looked at and used)"""
+        gone = str(self.dir / 'bin' / 'clang-cl.exe')
+        start = 'import subprocess\nfrom concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(2) as p:\n    p.submit(subprocess.run, [sys.argv[1], "/c"]).result()'
+        got, runs, out = self.step(start, gone)
+        self.assertEqual((got, runs), (again.GONE, 1), out)
+        self.assertIn('is gone: most likely an antivirus', out)
+        (self.dir / 'runs').unlink()
+        got, runs, out = self.step(start, str(self.dir / 'git.exe'))   # (another program: as before)
+        self.assertEqual((got, runs), (1, 1), out)
+
+    def test_refused_every_time_is_not_the_memory(self):
+        got, runs, out = self.step('e = PermissionError(13, "no")\ne.winerror = 5\nraise e')
+        self.assertEqual((got, runs), (again.KEPT, again.TRIES + 1), out)
+        self.assertIn(f'refused it {again.TRIES + 1} times', out)
+
     def test_a_fault_once(self):
         got, runs, out = self.step('if n == 1:\n    struct.pack("I", None)')
         self.assertEqual((got, runs), (0, 2))
