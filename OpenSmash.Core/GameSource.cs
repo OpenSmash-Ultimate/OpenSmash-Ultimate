@@ -109,6 +109,13 @@ namespace OpenSmash.Core
         /// <summary>the in-place sources that are not there now (moved, renamed, deleted, or on a drive not connected)</summary>
         public static List<string> Missing(string root) => Sources(root).Where(p => !File.Exists(p)).ToList();
 
+        /// <summary>`file` is named like the plain copy an install makes of an .nsz: ...\dump\nsz\name (of this install, or of where it was before)</summary>
+        public static bool PlainCopy(string file)
+        {
+            var parts = file.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length >= 4 && parts[^2].Equals("nsz", StringComparison.OrdinalIgnoreCase) && parts[^3].Equals("dump", StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>the folder was moved, or copied from another PC, and its game is read from the plain copy OpenSmash made of an .nsz (dump/nsz),
         /// which came along: pointed at where it is now, so that nobody is asked for a file of ours. Only a file that lies in this install's own
         /// dump/nsz is ever taken, and only when it holds the same data. Never throws. The build does the same: tools/build_game.py
@@ -120,9 +127,8 @@ namespace OpenSmash.Core
             {
                 foreach (string old in Missing(root))
                 {
-                    var parts = old.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length < 4 || !parts[^2].Equals("nsz", StringComparison.OrdinalIgnoreCase) || !parts[^3].Equals("dump", StringComparison.OrdinalIgnoreCase)) continue;
-                    string here = Path.Combine(Path.GetFullPath(root), "dump", "nsz", parts[^1]);
+                    if (!PlainCopy(old)) continue;
+                    string here = Path.Combine(Path.GetFullPath(root), "dump", "nsz", old.Split('/', '\\')[^1]);
                     var file = new FileInfo(here);
                     if (!file.Exists || file.LinkTarget != null || Holds(root, old, here) != "") continue;
                     Relink(root, old, here);
