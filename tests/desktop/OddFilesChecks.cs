@@ -247,7 +247,7 @@ static class OddFilesChecks
     /// <summary>a launcher that builds until it is killed</summary>
     public static void One(string root, string game, string keys)
     {
-        var p = new SetupChecks.Page(["--project", root], root); p.S.SpaceForTest = _ => 500; p.S.SetFolder("game", game); p.S.SetFolder("keys", keys);
+        var p = new SetupChecks.Page(["--project", root], root); p.S.SpaceForTest = _ => 500; p.S.SetFolder("game", game); p.S.SetFolder("keys", keys); p.Set("_ownName", "Synthetic");   // (a name chosen before: the setup has no box for it)
         Do(p.Window, "Install"); while (true) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); Thread.Sleep(10); }
     }
 }
