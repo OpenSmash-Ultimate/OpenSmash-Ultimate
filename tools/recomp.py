@@ -1251,7 +1251,7 @@ def module_table(mod, name, base, funcs, missing, hooks=()):
     out += [f'    {{"{n}", 0x{base + v:X}ull}},\n' for n, v, _s, _i, _x in mod.exports]
     out.append("};\nstatic const char *const imports[] = {\n")
     out += [f'    "{n}",\n' for n in imports]
-    out.append("    0\n};\nstatic const u8 import_weak[] = {" + ",".join(str(int(w)) for _i, w in imports.values()) + ",0};\n")
+    out.append("    0\n};\nstatic const u8 import_weak[] = {" + "".join(f"{int(w)}," for _i, w in imports.values()) + "0};\n")
     out.append("static const RtReloc relocs[] = {\n")
     out += [f"    {{0x{o:X}ull, {a}, {i}}},\n" for o, a, i in relocs]
     out.append("    {0, 0, 0}\n};\n\n")

@@ -1299,7 +1299,14 @@ function Update-FromZip {
     $lockFile = Join-Path $Root 'deps\update.lock'
     New-Item -ItemType Directory -Path (Split-Path -Parent $lockFile) -Force | Out-Null
     $lock = Open-UpdateLock $lockFile
-    try { return (Update-FromZipLocked $Old $New $NewDate) }
+    try {
+        if ($Script:UpdateWaited -and (Get-LocalCommit) -eq $New -and -not (Get-MissingSourceFiles $Root)) {
+            Write-Info "at the release already ($($New.Substring(0, 7))): the other update brought it"
+            Write-Host "__OPENSMASH_SOURCE__ $New"
+            return $false
+        }
+        return (Update-FromZipLocked $Old $New $NewDate)
+    }
     finally { if ($lock) { $lock.Dispose() }; Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue }
 }
 
@@ -1332,8 +1339,10 @@ function Open-UpdateLock {
        (0.6.2, U7: "update.lock is held" stopped every update of 3 PCs) A lock that cannot be opened is tried again for
        $WaitSeconds (an antivirus reading it); one that is read-only or an administrator's is made again; one that stays
        held while no update runs - the id in it is gone, or no install_opensmash.ps1 runs - is not waited for: a warning,
-       and the update goes on without it ($null). A live update holding it stops this one, as before. #>
-    param([string]$LockFile, [int]$WaitSeconds = 10)
+       and the update goes on without it ($null). (0.6.6) A live update holding it - the launcher was closed during a slow
+       download and opened again - is waited for, $HolderMinutes at most; after that it stops this one, as before. #>
+    param([string]$LockFile, [int]$WaitSeconds = 10, [double]$HolderMinutes = 30)
+    $Script:UpdateWaited = $false
     $deadline = (Get-Date).AddSeconds($WaitSeconds)
     $why = ''
     for ($try = 1; ; $try++) {
@@ -1359,6 +1368,18 @@ function Open-UpdateLock {
     }
     $holder = Get-UpdateLockHolder $LockFile
     if ($null -ne $holder) {
+        $until = (Get-Date).AddMinutes($HolderMinutes); $said = $null
+        while ((Get-Date) -lt $until) {
+            if (-not $said -or ((Get-Date) - $said).TotalSeconds -ge 120) {
+                $said = Get-Date
+                Write-Info 'another update of this folder is still running: waiting until it has ended. If no update is running, restart the PC, then open OpenSmash again.'
+            }
+            Start-Sleep -Milliseconds 500
+            try { [IO.File]::Open($LockFile, 'OpenOrCreate', 'ReadWrite', 'Read').Dispose() } catch { continue }
+            $lock = Open-UpdateLock $LockFile $WaitSeconds ($until - (Get-Date)).TotalMinutes
+            $Script:UpdateWaited = $true
+            return $lock
+        }
         $who = if ($holder -gt 0) { " by process $holder" } else { '' }
         throw "Another OpenSmash update is running in this folder (deps\update.lock is held$who). Wait for it to finish, then run this again. If none is running, restart Windows and try again."
     }
@@ -2632,15 +2653,15 @@ function Step-Build {
     $release = $releaseTag -match '^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$'
     # (test/os-opt) a test build (tools\test_build.txt): its runtime is the one compiled here from these sources -
     # never a release's prebuilt one (tools/runtime_fetch.py refuses too)
-    $testBuild = Test-Path (Join-Path $Root 'tools\test_build.txt')
+    $testBuild = Test-Path -LiteralPath (Join-Path $Root 'tools\test_build.txt')
     if ($testBuild) { $env:SSBU_PREBUILT_RUNTIME = '0' }
     if ($BuildAfterUpdate) { $build += '--no-input' }   # (the launcher's: nobody to answer a folder question there)
     if ($DryRun) { Write-Would ('run: ' + ($Script:Python -join ' ') + ' ' + ($build -join ' ')); return $false }
     # (an update of the mod manager or other tools only: the game is as it was, no build - its own check. The
     # build is the program and its game library: a program without the library - a build whose library link failed -
     # does not start, so that is a build to run again, not one to skip)
-    if (-not $Rebuild -and -not $SkipBuild -and (Test-Path (Join-Path $Root 'build\ssbu.exe')) -and
-        (Test-Path (Join-Path $Root 'build\ssbu_game.dll')) -and
+    if (-not $Rebuild -and -not $SkipBuild -and (Test-Path -LiteralPath (Join-Path $Root 'build\ssbu.exe')) -and
+        (Test-Path -LiteralPath (Join-Path $Root 'build\ssbu_game.dll')) -and
         (Invoke-Python @((Join-Path $Root 'tools\skyline.py'), 'uptodate')) -eq 0) {
         Write-Info 'nothing that goes into the game changed: no build'
         # (the launcher or the PC was closed between the game's link and the end of the plugins' check: made now)
@@ -2682,7 +2703,7 @@ function Step-Build {
     }
     if ($code -ne 0) { throw 'The build stopped (the message above says why). Fix that, then run OpenSmash.exe again: it carries on where it stopped.' }
     if ($SkipBuild) { return $false }
-    if ($release -and -not $testBuild -and (Test-Path (Join-Path $Root 'build\ssbu_game.dll'))) {
+    if ($release -and -not $testBuild -and (Test-Path -LiteralPath (Join-Path $Root 'build\ssbu_game.dll'))) {
         if ((Invoke-Python @((Join-Path $Root 'tools\runtime_fetch.py'), $releaseTag)) -ne 0) {
             Write-Warn "the prebuilt runtime of $releaseTag could not be put in place (see above): the runtime built here stays"
         }
@@ -2984,7 +3005,7 @@ function Step-Shaders {
 
 function Main {
     $log = Join-Path $Root 'install.log'
-    try { Start-Transcript -Path $log -Append | Out-Null } catch { }
+    try { Start-Transcript -LiteralPath $log -Append | Out-Null } catch { }
     try {
         Write-Host 'OpenSmash setup' -ForegroundColor Cyan
         Write-Host "  $Root"

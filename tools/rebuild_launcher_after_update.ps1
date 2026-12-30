@@ -41,7 +41,7 @@ try {
         throw 'The launcher build finished without producing OpenSmash.exe.'
     }
     if (Test-Path -LiteralPath $PendingMarker) { Remove-Item -LiteralPath $PendingMarker -Force }
-    $started = Start-Process -FilePath $LauncherPath -WorkingDirectory $Repo -PassThru
+    $started = Start-Process -FilePath $LauncherPath -WorkingDirectory ([Management.Automation.WildcardPattern]::Escape($Repo)) -PassThru
     if (-not $started) { throw 'Windows did not start the rebuilt launcher.' }
 }
 catch {
@@ -52,7 +52,7 @@ catch {
     if (Invoke-ReleaseLauncherFallback -Repo $Repo) {
         if (Test-Path -LiteralPath $PendingMarker) { Remove-Item -LiteralPath $PendingMarker -Force }
         if (Test-Path -LiteralPath $LauncherPath -PathType Leaf) {
-            Start-Process -FilePath $LauncherPath -WorkingDirectory $Repo | Out-Null
+            Start-Process -FilePath $LauncherPath -WorkingDirectory ([Management.Automation.WildcardPattern]::Escape($Repo)) | Out-Null
         }
         exit 0
     }
@@ -64,7 +64,7 @@ catch {
         [Windows.Forms.MessageBoxButtons]::OK,
         [Windows.Forms.MessageBoxIcon]::Error)
     if (Test-Path -LiteralPath $LauncherPath -PathType Leaf) {
-        Start-Process -FilePath $LauncherPath -WorkingDirectory $Repo | Out-Null
+        Start-Process -FilePath $LauncherPath -WorkingDirectory ([Management.Automation.WildcardPattern]::Escape($Repo)) | Out-Null
     }
     exit 1
 }

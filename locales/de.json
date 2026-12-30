@@ -1806,6 +1806,7 @@
     "OpenSmash is up to date.": "OpenSmash ist aktuell.",
     "Updating OpenSmash...": "OpenSmash wird aktualisiert...",
     "Updating Python packages": "Python-Pakete werden aktualisiert",
+    "Waiting for another build to end": "Warten, bis ein anderer Build fertig ist",
     "Rebuilding the game": "Spiel wird neu erstellt",
     "Install the .NET SDK or download the new launcher release.": "Installiere das .NET SDK oder lade die neue Version des Launchers herunter.",
     "The shared launcher sources are missing. Download the current launcher release.": "Der Quellcode des Launchers fehlt. Lade die aktuelle Version des Launchers herunter.",

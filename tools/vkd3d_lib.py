@@ -84,7 +84,7 @@ def parts():
 
 
 def spirv_include():
-    return (glob.glob(os.path.join(DIR, "src", "SPIRV-Headers-*", "include")) or [""])[0]
+    return (glob.glob(os.path.join(glob.escape(DIR), "src", "SPIRV-Headers-*", "include")) or [""])[0]
 
 
 def have():
@@ -160,7 +160,7 @@ def generate(log=print):
 
 
 def sources():
-    shader = sorted(glob.glob(os.path.join(SRC, "libs", "vkd3d-shader", "*.c")))
+    shader = sorted(glob.glob(os.path.join(glob.escape(SRC), "libs", "vkd3d-shader", "*.c")))
     common = [os.path.join(SRC, "libs", "vkd3d-common", n) for n in ("debug.c", "error.c", "memory.c", "utf8.c")]
     return shader + common + [os.path.join(GEN, g + s) for g in GRAMMARS for s in (".tab.c", ".yy.c")]
 

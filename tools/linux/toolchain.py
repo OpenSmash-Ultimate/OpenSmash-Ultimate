@@ -40,7 +40,7 @@ TOOLCHAIN = os.environ.get("SSBU_LINUX_TOOLCHAIN") or (
 SYSROOT = kit.SYSROOT if KIT else "/" if HOST_LINUX else os.path.join(TOOLCHAIN, "sysroot")
 DXVK_LIBS = os.path.join(TOOLCHAIN, "dxvk-native", "usr", "lib")
 DXVK_INCLUDE = os.path.join(TOOLCHAIN, "dxvk-headers", "include", "native")
-VKD3D_SRC = sorted(glob.glob(os.path.join(TOOLCHAIN, "src", "vkd3d-*")))[-1:] or [""]
+VKD3D_SRC = sorted(glob.glob(os.path.join(glob.escape(TOOLCHAIN), "src", "vkd3d-*")))[-1:] or [""]
 VKD3D_SRC = VKD3D_SRC[0]
 VKD3D_BUILD = os.path.join(TOOLCHAIN, "build-vkd3d")
 

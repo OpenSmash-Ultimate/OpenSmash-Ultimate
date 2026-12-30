@@ -1805,6 +1805,7 @@
     "OpenSmash is up to date.": "OpenSmash가 최신 상태입니다.",
     "Updating OpenSmash...": "OpenSmash 업데이트 중...",
     "Updating Python packages": "Python 패키지 업데이트 중",
+    "Waiting for another build to end": "다른 빌드가 끝나기를 기다리는 중",
     "Rebuilding the game": "게임 다시 빌드 중",
     "Install the .NET SDK or download the new launcher release.": ".NET SDK를 설치하거나 새 런처를 내려받으세요.",
     "The shared launcher sources are missing. Download the current launcher release.": "런처 소스가 없습니다. 최신 런처를 내려받으세요.",

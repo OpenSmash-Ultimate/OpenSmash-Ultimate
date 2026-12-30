@@ -19,6 +19,7 @@ sealed class UpdateProgress
         if(Regex.Match(line,@"^\[\d{1,2}/\d{1,2}\] (.{1,70})") is{Success:true} step)return Now(Title(step.Groups[1].Value),"",-1);
         if(Regex.Match(line,@"\[[#\-]+\]\s+(\d{1,3})\s*%(?:.*\((.*)\))?") is{Success:true} bar)
             return Now(Doing(bar.Groups[2].Value),"bar",Number(bar.Groups[1])/100);
+        if(Regex.IsMatch(line,@"^another (build|update) of this folder is still running\b"))return Now("Waiting for another build to end","",-1);   // (tools/build_lock.py, tools/install_opensmash.ps1)
         if(Regex.Match(line,@"^testing the plugins in the game\D+(\d{1,3})\s*%") is{Success:true} tried)return Now("Testing the plugins","tried",Number(tried.Groups[1])/100);
         if(Regex.Match(line,@"^game: (\d+)/(\d+) compiled\b") is{Success:true} files)return Part("Compiling the game","bar",files);
         if(Regex.Match(line,@"\bshaders: (\d+) of (\d+)") is{Success:true} shaders)return Part("Preparing shaders","shaders",shaders);

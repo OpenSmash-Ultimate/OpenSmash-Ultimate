@@ -19,7 +19,7 @@ import isa  # noqa: E402  (tools/, which toolchain puts on the path)
 import kit  # noqa: E402
 
 GEN = os.path.join(VKD3D_BUILD, "gen")
-SPIRV = (glob.glob(os.path.join(TOOLCHAIN, "src", "SPIRV-Headers-*", "include")) or [""])[0]
+SPIRV = (glob.glob(os.path.join(glob.escape(TOOLCHAIN), "src", "SPIRV-Headers-*", "include")) or [""])[0]
 
 CONFIG = """#define HAVE_ATOMIC_EXCHANGE_N 1
 #define HAVE_BUILTIN_ADD_OVERFLOW 1
@@ -66,7 +66,7 @@ CONFIG_WINDOWS = CONFIG + """#define HAVE__STRTOF_L 1
 
 
 def sources():
-    shader = sorted(glob.glob(os.path.join(VKD3D_SRC, "libs", "vkd3d-shader", "*.c")))
+    shader = sorted(glob.glob(os.path.join(glob.escape(VKD3D_SRC), "libs", "vkd3d-shader", "*.c")))
     common = [os.path.join(VKD3D_SRC, "libs", "vkd3d-common", n) for n in ("debug.c", "error.c", "memory.c", "utf8.c")]
     return shader, common
 

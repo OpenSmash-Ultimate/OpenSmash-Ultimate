@@ -2175,6 +2175,13 @@ static BOOL CALLBACK start_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
             fprintf(stderr, "[input] warm-only start: no controller opened\n");
             return TRUE;
         } }
+    /* (0.6.6) nor in the plugins' test start of a setup or an update (tools/skyline.py probe): nobody plays there, and a
+     * controller or its driver must not be what stops one */
+    {   const char *p = getenv("SSBU_SKYLINE_PROBE");
+        if (p && *p == '1') {
+            fprintf(stderr, "[input] the plugins' test start: no controller opened\n");
+            return TRUE;
+        } }
     CloseHandle(CreateThread(NULL, 0, input_thread, NULL, 0, NULL));
     return TRUE;
 }

@@ -555,16 +555,14 @@ def gamebanana_install(tree, mod_id, file_id=None, progress=None):
     with tempfile.TemporaryDirectory(prefix="opensmash-dl-") as tmp:
         target = os.path.join(tmp, os.path.basename(f["_sFile"]))
         req = urllib.request.Request(f["_sDownloadUrl"], headers={"User-Agent": "OpenSmash mod manager"})
-        md5 = hashlib.md5()
         import https
-        with https.open_url(req, 60, ctx) as r, open(target, "wb") as out:
-            total, done = int(r.headers.get("Content-Length") or f.get("_nFilesize") or 0), 0
-            while chunk := r.read(1 << 20):
-                out.write(chunk)
+        done, total = https.fetch(req, 60, ctx, target, int(f.get("_nFilesize") or 0), progress)
+        if done < total:
+            raise Error(f"{f['_sFile']} did not download whole ({done / 1e6:.0f} of {total / 1e6:.0f} MB): {https.CHECK_NET}")
+        md5 = hashlib.md5()
+        with open(target, "rb") as whole:
+            while chunk := whole.read(1 << 20):
                 md5.update(chunk)
-                done += len(chunk)
-                if progress:
-                    progress(done, total)
         if f.get("_sMd5Checksum") and md5.hexdigest() != f["_sMd5Checksum"].lower():
             raise Error(f"{f['_sFile']} did not download whole (its checksum differs): try again")
         # (update checks and shared lists ask for "gamebanana" as a mod, so what is none is kept under another name)

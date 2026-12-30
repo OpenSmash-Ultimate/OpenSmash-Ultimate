@@ -15,6 +15,7 @@ set) the C is not generated again. recomp.py replaces a file rather than writing
 shared build dirs between game versions, made to another folder's.
 """
 import ast
+import functools
 import hashlib
 import os
 import re
@@ -136,7 +137,9 @@ def meaning(name, data):
 
 # Edits to a generator source that change nothing it wrote before, only what it stopped on: (the text now, the text before), taken for
 # the text before in the fingerprint, so that no player's modules or plugins are written and compiled again for them.
-SAME_C = {"plugin_eh.py": (("    if v < 0:\n        raise ValueError(f\"uleb: {v} is negative\")\n", ""),   # (0.6.5: a negative one never ended)
+SAME_C = {"recomp.py": (('    out.append("    0\\n};\\nstatic const u8 import_weak[] = {" + "".join(f"{int(w)}," for _i, w in imports.values()) + "0};\\n")\n',
+                          '    out.append("    0\\n};\\nstatic const u8 import_weak[] = {" + ",".join(str(int(w)) for _i, w in imports.values()) + ",0};\\n")\n'),),   # (0.6.6: a module with no imports had "{,0}" there, which does not compile)
+          "plugin_eh.py": (("    if v < 0:\n        raise ValueError(f\"uleb: {v} is negative\")\n", ""),   # (0.6.5: a negative one never ended)
                            ("    if delta and cfa >= 0:\n", "    if delta:\n"))}   # (0.6.5: a negative one ended in uleb)
 _MEANINGS = {}
 
@@ -179,9 +182,28 @@ def fingerprint(extra, legacy=None):
 TAIL = re.compile(r'const RtModule rt_module_(\w+) = \{\s*"\w+", 0x([0-9A-F]+)ull,.*?"([0-9A-F]+)",\s*\};', re.S)
 
 
+@functools.lru_cache(maxsize=None)
+def _cut_table(path, _size, _written):
+    with open(path, "rb") as f:
+        return b"import_weak[] = {,0}" in f.read()
+
+
+def cut_table(d):
+    """Whether the module's g_module.c is one 0.6.5 and before wrote for a module with no imports: it does not compile, and its stamp
+    is this recompiler's too (SAME_C). Its C is written again."""
+    path = os.path.join(d, "g_module.c")
+    try:
+        st = os.stat(path)
+        return st.st_size < 8 << 20 and _cut_table(path, st.st_size, st.st_mtime_ns)   # (such a module is small)
+    except OSError:
+        return False
+
+
 def build_info(d):
     """(build id, base, name, tools fingerprint or None) of a module build dir, or None:
     from its stamp, or for a dir made before stamps, from the end of its g_module.c."""
+    if cut_table(d):
+        return None
     try:
         with open(os.path.join(d, "module.txt")) as f:
             p = f.read().split()

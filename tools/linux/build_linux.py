@@ -43,6 +43,7 @@ sys.path.insert(0, os.path.join(REPO, "tools"))
 import game_dll  # noqa: E402
 import isa  # noqa: E402
 import ladder  # noqa: E402
+import mod_code  # noqa: E402
 import objcache  # noqa: E402
 import occ_build  # noqa: E402
 import progress  # noqa: E402
@@ -105,6 +106,7 @@ LINK = 10.0               # the link and the symbol list (4 s on a fast PC)
 INFOS = {}                # object -> its ladder.Info, of each generated file to compile (game_jobs)
 BESIDE = False            # what follows the link is done beside the shaders (after_link.py)
 TIMES = None              # <out>/compile_times.json (ladder.Times), once game_jobs has read it
+FAILED = []               # (what did not compile: mod_code.again)
 STEPS = None              # the build's ladder.Ladder (main): one pace, one report
 
 
@@ -114,7 +116,7 @@ def modules():
     found = [(n, os.path.join(build, n), os.path.join(OUT, n)) for n in ("main", "subsdk0", "sdk")]
     nro = os.path.join(build, "nro")
     if os.path.isdir(nro):
-        found += [(n, os.path.join(nro, n), os.path.join(OUT, "nro", n)) for n in sorted(os.listdir(nro))
+        found += [(n, os.path.join(nro, n), os.path.join(OUT, "nro", n)) for n in sorted(set(os.listdir(nro)) - mod_code.left_out())
                   if os.path.exists(os.path.join(nro, n, "manifest.tsv"))]
     return [m for m in found if os.path.exists(os.path.join(m[1], "manifest.tsv"))]
 
@@ -469,6 +471,7 @@ def compile_all(jobs, what, shown=None):
         print(f"FAILED {src}:\n{err[:3000]}")
     if STEPS is None:
         steps.end(OUT)
+    FAILED[:] = [src for src, _err in failures]
     return not failures
 
 
@@ -701,15 +704,17 @@ def main():
     if not runtime_only:
         early_shaders()
     with progress.Line(shown.status, title="building ssbu"):
+        stopped = False
         try:
             if not compile_all(rt, "runtime", shown):
                 return False
             if runtime_only:
                 return True
-            if not compile_all(game, "game", shown):
-                return False
+            stopped = not compile_all(game, "game", shown)
         finally:
             STEPS.end(OUT)
+        if stopped:
+            return mod_code.again(PORT, FAILED) == 0
         shown.begin("link")
         ok = link()
         shown.end("link")

@@ -104,9 +104,25 @@ def standard(tree):
     return [("(standard) " + n, os.path.join(folder, n)) for n in names]
 
 
+@functools.lru_cache(maxsize=None)
+def _imports(path, _size, _written):
+    from nso import Module
+    return bool(Module(path).imports)
+
+
+def homebrew(path):
+    """Whether an .nro is a program of its own for the console (hekate's toolbox and the like, left in a mod's folder) and not a
+    plugin: it asks the game and the system for nothing, so it can do nothing in the game. One that cannot be read is not said so."""
+    try:
+        st = os.stat(path)
+        return not _imports(path, st.st_size, st.st_mtime_ns)
+    except Exception:
+        return False
+
+
 def turned_on(tree):
     """[(mod name, plugin file)]: the standard plugins, then the turned-on mods' in their order. A
-    mod's own copy of a standard plugin (or of one the runtime provides) is left out."""
+    mod's own copy of a standard plugin (or of one the runtime provides) is left out, and so is a homebrew program."""
     import mods
     t = mods.Tree(tree)
     state = t.load()
@@ -116,7 +132,8 @@ def turned_on(tree):
         for rel in mods.plugins(os.path.join(t.mods, name)):
             if os.path.basename(rel).lower() in NATIVE | have:
                 continue
-            out.append((name, os.path.join(t.mods, name, rel)))
+            if not homebrew(os.path.join(t.mods, name, rel)):
+                out.append((name, os.path.join(t.mods, name, rel)))
     return out
 
 
@@ -314,6 +331,8 @@ def c_stale(table):
     if not os.path.exists(table):
         return True
     import modcache
+    if modcache.cut_table(os.path.dirname(table)):
+        return True
     if not modcache.by_meaning():
         return os.path.getmtime(table) < made_by
     mark = os.path.join(os.path.dirname(table), "generator.txt")
@@ -1831,7 +1850,7 @@ NOT_BUILT = ("tools/modmanager/", "tools/weblauncher/", "tools/app_window.py", "
              "tools/hdr_queue.py", "tools/hdr_pin.json", "tools/https.py", "tools/online_files.py", "tools/discord_fetch.py",
              "tools/data_location.py", "tools/complete_save_masks.py", "tools/fighter_mod.py", "tools/fighter_skin.py",
              "tools/css_layout.py", "tools/shader_prewarm_list.py", "tools/shaderaot.c", "tools/trim.py",
-             "tools/patient.py", "tools/again.py", "tools/build_lock.py", "tools/free_copy.py",
+             "tools/patient.py", "tools/again.py", "tools/build_lock.py", "tools/free_copy.py", "tools/mod_code.py",
              "tools/release_version.txt")   # (0.6.5: read by the launchers and installers alone; every release changes it)
 # (0.6.2) Another system's build files are not part of this one's program: 0.6.1 changed tools/linux/ only (and runtime
 # sources under #ifdef __linux__), and every Windows game was rebuilt for it. runtime/*.c stay: they build everywhere.
@@ -1845,7 +1864,7 @@ OTHER_SYSTEMS = {"windows": ("tools/linux/", "tools/mac/", "runtime/linux/", "ru
 SAME_PROGRAM = {"tools/build_game.py": "61f5258c8ff1892ce43a87e3c50ef296e8ac97e5bb2a4282bc7450fb088b4f81",
                 "tools/nca.py": "c4d97e8c153e126f6070f53afb39f0a7add4c0139e9b361f5c943a969f721019",   # (the game data's lists written in UTF-8)
                 "tools/plugin_eh.py": "50bb4753e62834f9e70ce7a7fd5cd6ab3a929a57eecc7348530c466b6de4f269",   # (a plugin that stopped the build: modcache.py SAME_C)
-                "tools/modcache.py": "2c0ef0ecdae6a755fe3ebe6b3077f06bd0fc0dc4a0079a90b6db2d8ff6396e93",
+                "tools/modcache.py": "7e0593acf92b31ddbf5de9dbc13d74249ae56576be2ace7d0f06739841620e27",
                 "tools/linux/install_linux.py": "dd34d3453be634daedd5618597dbfd50fb6f7044f736227e89fc91a0978fe51d"}
 
 

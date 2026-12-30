@@ -271,7 +271,8 @@ class InstallerDecisionTests(unittest.TestCase):
                       "Invoke-UpdateGameBuild; $global:steps -join ','")
         self.assertIn('pc,python,compiler,sdl,codecs,answers,build:D:\\Game', out)
 
-        out = ps_text("$global:steps = [Collections.Generic.List[string]]::new(); "
+        # (a folder with a compiler set up in deps would try to repair it: not what this checks)
+        out = ps_text("$env:SSBU_UPDATE_COMPILER_REPAIR = '0'; $global:steps = [Collections.Generic.List[string]]::new(); "
                       "function Step-CheckPc { $global:steps.Add('pc') }; "
                       "function Step-Python { $global:steps.Add('python') }; "
                       "function Test-Compiler { $global:steps.Add('compiler'); @{ Ok = $false; Output = 'missing clang' } }; "
@@ -489,8 +490,16 @@ class InstallerDecisionTests(unittest.TestCase):
             # held, with the id of a live process (this test's own) in it: stops
             lock.write_text(f'{os.getpid()} 2026-12-15T10:00:00Z\n')
             out = ps_text(f"$h = [IO.File]::Open('{lock}', 'Open', 'ReadWrite', 'Read'); "
-                          f"try {{ $l = Open-UpdateLock '{lock}' 1; 'OPEN' }} catch {{ 'STOPPED ' + $_.Exception.Message }} finally {{ $h.Dispose() }}")
+                          f"try {{ $l = Open-UpdateLock '{lock}' 1 0; 'OPEN' }} catch {{ 'STOPPED ' + $_.Exception.Message }} finally {{ $h.Dispose() }}")
             self.assertIn(f'STOPPED Another OpenSmash update is running in this folder (deps\\update.lock is held by process {os.getpid()})', out)
+            # (0.6.6) and one that ends meanwhile is waited for: its lock is this one's then
+            out = ps_text("function Write-Info { param($m) Write-Host \"INFO $m\" }; "
+                          f"$j = Start-Job {{ $h = [IO.File]::Open('{lock}', 'Open', 'ReadWrite', 'Read'); 'held'; Start-Sleep -Seconds 4; $h.Dispose() }}; "
+                          "while (-not (Receive-Job $j -Keep)) { Start-Sleep -Milliseconds 100 }; "
+                          f"$l = Open-UpdateLock '{lock}' 1 1; if ($l) {{ \"OPEN $Script:UpdateWaited\"; $l.Dispose() }}; Remove-Job $j -Force")
+            self.assertEqual(out.count('INFO another update of this folder is still running: waiting until it has ended.'), 1)
+            self.assertIn('OPEN True', out)
+            lock.write_text(f'{os.getpid()} 2026-12-15T10:00:00Z\n')
             # the id of a process that is gone: not waited for
             lock.write_text('999999 2026-12-15T10:00:00Z\n')
             out = ps_text("function Write-Warn { param($m) Write-Host \"WARN $m\" }; "

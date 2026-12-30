@@ -96,4 +96,4 @@ if ($launcherProblem) {
 
 if (-not (Test-Path -LiteralPath $Exe)) { throw "The launcher build finished but $Exe is missing." }
 Write-Output "Build complete."
-Start-Process -FilePath $Exe -WorkingDirectory $Root
+Start-Process -FilePath $Exe -WorkingDirectory ([Management.Automation.WildcardPattern]::Escape($Root))

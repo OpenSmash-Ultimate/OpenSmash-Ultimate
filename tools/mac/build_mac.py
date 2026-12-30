@@ -58,6 +58,7 @@ import marks  # noqa: E402
 import disk_room  # noqa: E402
 import ladder  # noqa: E402
 import landing_tables  # noqa: E402
+import mod_code  # noqa: E402
 import progress  # noqa: E402
 import signing  # noqa: E402
 import tidy  # noqa: E402
@@ -123,8 +124,8 @@ def modules():
     build = os.path.join(PORT, "build")
     found = [(n, os.path.join(build, n), os.path.join(OBJ, n)) for n in ("main", "subsdk0", "sdk")]
     nro = os.path.join(build, "nro")
-    found += [(n, os.path.join(nro, n), os.path.join(OBJ, "nro", n)) for n in listing(nro)
-              if os.path.exists(os.path.join(nro, n, "manifest.tsv"))]
+    found += [(n, os.path.join(nro, n), os.path.join(OBJ, "nro", n)) for n in listing(nro) if n not in mod_code.left_out()
+              and os.path.exists(os.path.join(nro, n, "manifest.tsv"))]
     return [m for m in found if os.path.exists(os.path.join(m[1], "manifest.tsv"))]
 
 
@@ -298,6 +299,7 @@ def kept_way(was, fname, src, biggest, above):
 compiled_from = {}   # object -> (key, level, c or c++, source_id, how) for its line in game_sources.tsv (game_jobs)
 INFOS = {}           # object -> its ladder.Info, of each generated file to compile (game_jobs)
 TIMES = None         # obj/compile_times.json (ladder.Times), once game_jobs has read it
+FAILED = []          # (what did not compile: mod_code.again)
 STEPS = None         # the build's ladder.Ladder (main): one pace, one report
 CLEAN = None         # the build's tidy.Tidy (main): the objects stored compressed as they are recorded ("Save disk space")
 _record_lock = threading.Lock()
@@ -470,7 +472,7 @@ def app_icon():
     if why:
         print(f"the app has no icon of its own: {why}")
         return None
-    for old in glob.glob(os.path.join(GEN, "opensmash*.icns")):
+    for old in glob.glob(os.path.join(glob.escape(GEN), "opensmash*.icns")):
         if old != partial:
             os.remove(old)
     os.replace(partial, icns)
@@ -637,6 +639,7 @@ def compile_all(jobs, what, compiled=None):
         steps.end(OUT)
     for src, err in failures[:8]:
         print(f"FAILED {src}:\n{err[:3000]}")
+    FAILED[:] = [src for src, _err in failures]
     if failures:
         print(f"{what}: {len(failures)} of {len(jobs)} files did not compile: "
               + ", ".join(os.path.relpath(src, REPO) if src.startswith(REPO) else os.path.basename(src) for src, _e in failures))
@@ -931,12 +934,13 @@ def main():
             if "--runtime-only" in sys.argv:
                 return True
             CLEAN = tidy.from_env(PORT)
-            if not compile_all(game_jobs(), "game", record_compiled):
-                return False
+            stopped = not compile_all(game_jobs(), "game", record_compiled)
         finally:
             STEPS.end(OUT)
             if CLEAN:
                 CLEAN.finish()   # (before the link, which reads them)
+        if stopped:
+            return mod_code.again(PORT, FAILED) == 0
     free = disk_room.free_gb(PORT)
     late = free is not None and free < TOGETHER_GB   # (each has the room to itself)
     texts, linked, first = None if late else shader_texts(), False, None   # (beside the link, which has one thread)

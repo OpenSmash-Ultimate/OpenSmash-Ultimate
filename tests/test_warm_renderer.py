@@ -224,6 +224,7 @@ class RuntimeSourceTests(unittest.TestCase):
         start = src.index("static BOOL CALLBACK start_once")
         body = src[start:src.index("\n}", start)]
         self.assertLess(body.index("SSBU_VK_WARM_ONLY"), body.index("CreateThread(NULL, 0, input_thread"))
+        self.assertLess(body.index("SSBU_SKYLINE_PROBE"), body.index("CreateThread(NULL, 0, input_thread"))   # (0.6.6: the plugins' test start)
         self.assertIn("SSBU_WARM_STRICT", body)
 
 

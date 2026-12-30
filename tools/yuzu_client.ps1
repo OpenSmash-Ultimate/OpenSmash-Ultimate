@@ -57,7 +57,7 @@ try {
         }
     }
     # CheckOnly validates the complete pre-launch path, including plugin preparation.
-    Push-Location $repoRoot
+    Push-Location -LiteralPath $repoRoot
     try {
         & $pythonExe (Join-Path $repoRoot 'tools\skyline.py') build --tree $repoRoot
         if ($LASTEXITCODE -ne 0) { throw 'Plugin preparation failed.' }
@@ -85,7 +85,7 @@ try {
     $env:SSBU_NET_RELAY=''
     $env:SSBU_DATA_ROOT=''
     $env:SSBU_INPUT=''
-    Push-Location $repoRoot
+    Push-Location -LiteralPath $repoRoot
     try {
         $started = Start-Process -FilePath $gameExe -ArgumentList @('dump\modules','--status','30','--online') -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $repoRoot 'build\yuzu-client.stdout.log') -RedirectStandardError (Join-Path $repoRoot 'build\yuzu-client.log')
         Write-Output ('Started yuzu room client. Process: ' + $started.Id + '. Log: build\yuzu-client.log')

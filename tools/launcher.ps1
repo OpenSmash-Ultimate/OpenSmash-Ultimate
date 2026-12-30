@@ -265,7 +265,7 @@ function Start-Game {
     $line = "start `"SSBU log`" /min cmd /c `"$(Get-GameCommand)`""
     if ($DryRun) { Write-Host "would start, in $Root`: $line"; return }
     foreach ($v in $ClearedVars) { Remove-Item -LiteralPath "Env:$v" -ErrorAction SilentlyContinue }
-    Start-Process -FilePath $env:ComSpec -ArgumentList "/c $line" -WorkingDirectory $Root -WindowStyle Hidden
+    Start-Process -FilePath $env:ComSpec -ArgumentList "/c $line" -WorkingDirectory ([Management.Automation.WildcardPattern]::Escape($Root)) -WindowStyle Hidden
 }
 
 function Get-Number([string]$s) {

@@ -2,11 +2,13 @@
 
 Windows keeps old certificates, some of them over, between a site's own and its root. Python takes the one it finds and says
 "certificate has expired"; Windows, and curl.exe with it, finds the good one. Only the standard library is used."""
+import errno
 import http.client
 import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -94,6 +96,47 @@ def open_url(req, timeout, context=None):
         if not msvc_deps.cert_refused(e) or req.data is not None or not msvc_deps.curl():
             raise
     return CurlAnswer(req, timeout)
+
+
+def fetch(req, timeout, context, target, size=0, progress=None, tries=5):
+    """req's file into `target`: (bytes there, bytes there should be). A server or a line that lets go in the middle (Python then
+    reads "the end", with no error) is asked for the rest, as long as something more comes; `tries` times in a row with nothing
+    new, and it is left as short as it is, or the error raised."""
+    done, total, left = 0, size, tries
+    with open(target, "wb") as out:
+        while True:
+            error, before = None, done
+            try:
+                if done:
+                    req.add_header("Range", f"bytes={done}-")
+                with open_url(req, timeout, context) as r:
+                    if done and getattr(r, "status", 200) != 206:   # (it sends the whole again)
+                        out.seek(0)
+                        out.truncate()
+                        done = 0
+                    length = int(r.headers.get("Content-Length") or 0)
+                    total = done + length if length else total
+                    while chunk := r.read(1 << 18):
+                        out.write(chunk)
+                        done += len(chunk)
+                        if progress:
+                            progress(done, total)
+            except urllib.error.HTTPError as e:
+                if not done or e.code < 500 and e.code not in (408, 416, 429):
+                    raise
+                error = e
+            except (OSError, http.client.HTTPException) as e:
+                if isinstance(e, Refused) or out.closed or isinstance(e, OSError) and e.errno == errno.ENOSPC:
+                    raise
+                error = e
+            if not error and done >= total:
+                return done, total
+            left = tries if done > before else left - 1
+            if left <= 0:
+                if error:
+                    raise error
+                return done, total
+            time.sleep(min(8, 2 ** (tries - left)) if left < tries else 0.5)
 
 
 def plain(e, what):

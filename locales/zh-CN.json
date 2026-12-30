@@ -2447,6 +2447,7 @@
     "OpenSmash is up to date.": "OpenSmash 已是最新版本。",
     "Updating OpenSmash...": "正在更新 OpenSmash...",
     "Updating Python packages": "正在更新 Python 包",
+    "Waiting for another build to end": "正在等待另一个构建结束",
     "Rebuilding the game": "正在重新构建游戏",
     "Install the .NET SDK or download the new launcher release.": "请安装 .NET SDK，或下载新版启动器。",
     "The shared launcher sources are missing. Download the current launcher release.": "缺少启动器源代码。请下载当前版本的启动器。",
