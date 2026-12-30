@@ -254,6 +254,7 @@ namespace OpenSmash.Core
                 if (fault != null) log("crash report: " + fault);
                 string report = Clean(file != null ? HeadAndTail(file, MaxReport, ReportHead)
                                                    : ExitCodeReport.Text(pending.ExitCode.Value, windows, mac, playLog, fault), root);
+                report = report.TrimEnd() + "\nstorage: " + await Task.Run(() => DiskSpace.Facts(root)) + "\n";   // (on or off, a file type, yes or no: no paths)
                 string logText = File.Exists(playLog) ? Clean(LogPart(playLog, ParseLogLimit(Environment.GetEnvironmentVariable(LogVariable))), root) : null;
                 string first = Title(report, kind);
                 var gpu = logText == null ? null : Regex.Match(logText, @"(?:Vulkan|D3D11|device)[^\r\n]{0,20}:\s*([^\r\n(]{4,80})");

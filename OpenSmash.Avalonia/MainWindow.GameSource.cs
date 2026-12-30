@@ -13,8 +13,13 @@ public sealed partial class MainWindow
     /// <summary>true when every game file the data is read from in place is there (asked for and relinked if one is not)</summary>
     async Task<bool> GameSourceReady(Project p)
     {
+        await EndFreeing();   // (it may be changing which file the data is read from: MainWindow.UpdateBuild.cs)
         List<string> missing;
-        try { missing = GameSource.Missing(p.Root); }
+        try
+        {
+            missing = GameSource.Missing(p.Root);
+            if (missing.Any(GameSource.PlainCopy)) { await Task.Run(() => GameSource.FollowFolder(p.Root)); missing = GameSource.Missing(p.Root); }   // (the install's folder was moved: our own file in it is not asked for)
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
         foreach (string old in missing)
         {

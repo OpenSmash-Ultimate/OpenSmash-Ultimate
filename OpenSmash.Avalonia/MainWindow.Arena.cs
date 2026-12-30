@@ -277,6 +277,7 @@ public sealed partial class MainWindow
     {
         if (_arena == null || _arenaRoot == null) return;
         string blocked = Surface.ArenaBlocked;
+        if (blocked == "") await EndFreeing();   // (it may be at SSBU Arena's link, or at its own test start: MainWindow.UpdateBuild.cs)
         if (blocked == "" && ArenaProcesses.OpenSmashGame(_arenaRoot)) blocked = "Close OpenSmash's game to play SSBU Arena.";
         if (blocked != "") { ArenaNote(blocked); return; }
         _arenaLastOffline = offline;

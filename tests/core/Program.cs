@@ -1467,6 +1467,7 @@ static class Program
         File.WriteAllText(Path.Combine(droot, "build", "occ", "blocked.txt"), "x");
         Check(DiskSpace.SlowCompiler(droot), "save disk space: our compiler blocked at the last build: the space for the slower one");
         OwnCopyChecks.Run(droot, Check);   // (OwnCopyChecks.cs)
+        CopyCleanupChecks.Run(droot, Check);   // (CopyCleanupChecks.cs)
         DownloadChecks.Run("a release file", async (url, c) =>
         {
             byte[] b = null;
@@ -1698,6 +1699,43 @@ static class Program
                 Check(threw2 && File.ReadAllText(crypt) == torn && File.ReadAllText(cfgFile).Contains(gonePath), "game source: a damaged romfs.crypt is refused, nothing written");
                 File.WriteAllText(baseCfg, baseBefore);
                 File.WriteAllText(crypt, before); File.WriteAllText(cfgFile, cfgBefore);
+            }
+            // (the install's folder moved, its game read from the plain copy of an .nsz in dump/nsz: found there without asking; a player's never)
+            {
+                string crypt = Path.Combine(mods, "romfs.crypt"), nszDir = Path.Combine(inst, "dump", "nsz"), away = Path.Combine(groot, "before the move", "dump", "nsz", "Game.nsp"), here = Path.Combine(nszDir, "Game.nsp");
+                var files = new[] { crypt, Path.Combine(mods, "romfs_base.cfg"), Path.Combine(mods, "romfs.cfg"), Path.Combine(inst, "dump", "build_folders.txt") }.ToDictionary(f => f, File.ReadAllText);
+                void Name(string file) { foreach (var f in files) File.WriteAllText(f.Key, f.Value.Replace(to, file)); }
+                Directory.CreateDirectory(nszDir);
+                Name(away);
+                Check(GameSource.FollowFolder(inst).Count == 0 && GameSource.Missing(inst).SequenceEqual(new[] { away }), "game source: the plain copy did not come along: asked for");
+                File.WriteAllBytes(here, junk);
+                Check(GameSource.FollowFolder(inst).Count == 0 && GameSource.Missing(inst).Count == 1, "game source: a plain copy with other data is not taken");
+                File.WriteAllBytes(here, data);
+                Check(GameSource.FollowFolder(inst).SequenceEqual(new[] { here }) && GameSource.Missing(inst).Count == 0 && File.ReadAllLines(Path.Combine(mods, "romfs.cfg"))[2] == here
+                      && File.ReadAllLines(Path.Combine(mods, "romfs_base.cfg"))[0] == here && File.ReadAllText(crypt).Contains(here + "\t") && !File.ReadAllText(crypt).Contains(away),
+                      "game source: the folder moved: the plain copy of an .nsz is found in it, every line pointed at it");
+                Check(GameSource.FollowFolder(inst).Count == 0 && GameSource.Fits(inst, here, here).Contains("one of the install's own"), "game source: once; and the player still cannot pick a file of ours");
+                Check(DiskSpace.Facts(inst).Contains("game file nsz,"), "storage facts: our plain copy is an .nsz's: " + DiskSpace.Facts(inst));
+                string players = Path.Combine(groot, "nsz", "Game.nsp");
+                Name(players);
+                Check(GameSource.FollowFolder(inst).Count == 0 && GameSource.Missing(inst).SequenceEqual(new[] { players }), "game source: a player's own file is asked for, whatever its folder is called");
+                foreach (var f in files) File.WriteAllText(f.Key, f.Value);
+                Directory.Delete(nszDir, true);
+                DiskSpace.SetSaving(inst, false);
+                Check(DiskSpace.Facts(inst) == "save_disk off, game file " + Path.GetExtension(to)[1..].ToLowerInvariant() + ", 14 GB copy no", "storage facts: " + DiskSpace.Facts(inst));
+                // (read from our decrypted copy: the biggest game file of the player's folder)
+                string copyFile = Path.Combine(mods, "base-01006a800016e000.nca");
+                File.WriteAllText(copyFile, "x");
+                foreach (string cfg in new[] { "romfs_base.cfg", "romfs.cfg" }) { string f = Path.Combine(mods, cfg); File.WriteAllText(f, File.ReadAllText(f).Replace(to, copyFile)); }
+                string kinds = Path.Combine(groot, "kinds"); Directory.CreateDirectory(kinds);
+                File.WriteAllText(Path.Combine(kinds, "u.nsp"), "x"); File.WriteAllText(Path.Combine(kinds, "Secret Name.NSZ"), "xxx"); File.WriteAllText(Path.Combine(kinds, "movie.mkv"), "xxxxxx");
+                File.WriteAllText(Path.Combine(inst, "dump", "build_folders.txt"), "game=" + kinds + "\n");
+                DiskSpace.SetSaving(inst, true);
+                Check(DiskSpace.Facts(inst) == "save_disk on, game file nsz, 14 GB copy yes", "storage facts: with the copy: " + DiskSpace.Facts(inst));
+                Directory.Delete(kinds, true);
+                Check(DiskSpace.Facts(inst) == "save_disk on, game file not known, 14 GB copy yes" && DiskSpace.Facts(Path.Combine(groot, "none")).EndsWith("game file not known, 14 GB copy no"), "storage facts: nothing to look at");
+                File.Delete(copyFile); File.Delete(Path.Combine(inst, "config", DiskSpace.SettingFile));
+                foreach (var f in files) File.WriteAllText(f.Key, f.Value);
             }
             // (the set-up run again from another file: the file of before keeps its line in romfs.crypt, nothing reads it)
             File.AppendAllText(Path.Combine(mods, "romfs.crypt"), xci + "\t" + nca + "\t8192\t" + nca + "\t" + new string('0', 32) + "\t" + new string('0', 16) + "\n");

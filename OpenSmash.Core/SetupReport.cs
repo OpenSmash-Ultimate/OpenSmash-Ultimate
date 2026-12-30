@@ -294,6 +294,7 @@ namespace OpenSmash.Core
             sb.Append("launcher:  ").Append(Updater.Current.ToString()).Append(OperatingSystem.IsWindows() ? "" : " (shared launcher)").Append('\n');
             sb.Append("sources:   ").Append(commit ?? "not known").Append(string.IsNullOrEmpty(f.Root) ? "" : ", game " + (VersionInfo.Game(f.Root) is string g && g.Length > 0 ? g : "?")).Append('\n');
             sb.Append("build:     ").Append(BuildLine(f.Root)).Append('\n');
+            if (!string.IsNullOrEmpty(f.Root)) sb.Append("storage:   ").Append(DiskSpace.Facts(f.Root)).Append('\n');
             sb.Append("os:        ").Append(Os()).Append(", ").Append(Environment.ProcessorCount).Append(" threads, culture ").Append(Region.Own.Name).Append('\n');
             sb.Append("gpu:       ").Append(gpu ?? "not known").Append('\n');
             var files = LogFiles(f.Root, f.Logs);

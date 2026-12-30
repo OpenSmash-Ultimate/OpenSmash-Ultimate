@@ -258,6 +258,53 @@ static class ShaderGateDesktopChecks
                     if(storeWas!=null)File.WriteAllText(store,storeWas);else File.Delete(store);if(File.Exists(file))File.Delete(file);}
             }
 
+            {   // (the 14 GB copy an older set-up made, OpenSmash.Core CopyCleanup.cs: after the shaders, once, ended before a start and gone on with, said when it is gone, left alone with the switch off)
+                string modules=project.PathIn("dump","modules"),copy=Path.Combine(modules,"base-01006a800016e000.nca"),free=project.PathIn("tools",CopyCleanup.Tool),ran=project.PathIn("free-runs.txt"),end=project.PathIn("free-end"),
+                       state=project.PathIn("dump",CopyCleanup.StateFile),toldFile=project.PathIn("dump",CopyCleanup.ToldFile),save=project.PathIn("config","save_disk.txt");
+                string? freeWas=File.Exists(free)?File.ReadAllText(free):null,saveWas=File.Exists(save)?File.ReadAllText(save):null;bool had=Directory.Exists(modules);
+                File.WriteAllText(free,"""
+                    import os,time
+                    open('free-runs.txt','a').write('run\n')
+                    while not os.path.exists('free-end'):time.sleep(.05)
+                    said=open('free-end').read()
+                    if 'done' in said:os.remove('dump/modules/base-01006a800016e000.nca')
+                    open('dump/free_copy.json','w').write(said)
+                    print('looking');print(said)
+                    """);
+                int Runs()=>File.Exists(ran)?Lines(ran).Length:0;
+                bool Said(string part){surface.ReadSaveRow();typeof(ClassicSurface).GetMethod("LookAtSaveRow",Own)!.Invoke(surface,null);return ((string)Field(surface,"_saveText")!).StartsWith(UiLocale.Text(part));}
+                bool Here()=>Field(window,"_free")!=null;
+                void Free(string what,bool good)=>check(good,"the old copy of the game's data: "+what);
+                void Ends(Task task){while(!task.IsCompleted){Dispatcher.UIThread.RunJobs();Thread.Sleep(5);}task.GetAwaiter().GetResult();}
+                try
+                {
+                    Directory.CreateDirectory(modules);DiskSpace.SetSaving(project.Root,true);typeof(ClassicSurface).GetField("_saveDisk",Own)!.SetValue(surface,null);
+                    File.Delete(release);if(File.Exists(file))File.Delete(file);NewGate();Until(()=>Gate().Fraction>.4f,"the shaders are prepared");File.WriteAllText(copy,"x");typeof(MainWindow).GetField("_freeTried",Own)!.SetValue(window,false);Quiet2();Free("nothing begins while shaders are prepared",Runs()==0);
+                    File.WriteAllText(release,"");Until(()=>Runs()==1,"with them ready it is looked at");Free("the row says that it goes by itself",Said(CopyCleanup.Waits));
+                    Ends((Task)Call("GameSourceReady",project)!);Free("a start of the game ends it first",!Here()&&File.Exists(copy));
+                    Until(()=>Runs()==2,"and it goes on after it");Ends((Task)Call("EndStoring")!);Free("so does a build",!Here()&&File.Exists(copy));
+                    Until(()=>Runs()==3,"and it goes on after that");
+                    surface.Activate("storage:save_disk");Until(()=>!Here(),"the switch turned off ends it");Quiet2();Free("off: the copy is left alone, and the row says what on does",Runs()==3&&File.Exists(copy)&&Said(CopyCleanup.TurnOn));
+                    capture("launcher-settings-storage-copy-off");
+                    surface.Activate("storage:save_disk");Until(()=>Runs()==4,"turned on it begins");
+                    File.WriteAllText(end,"{\"state\": \"kept\", \"why\": \"arena_old\", \"detail\": \"\"}");Until(()=>!Here(),"it answers");Quiet2();
+                    Free("a copy that stays: the reason in the row, no message, not asked again",Runs()==4&&!surface.HasPrompt&&Said(CopyCleanup.Stays)&&((string)Field(surface,"_saveText")!).EndsWith(UiLocale.Text(CopyCleanup.Reasons["arena_old"])));
+                    foreach(string code in new[]{"en","de","ja"}){string was=UiLocale.Preference;UiLocale.Select(code);surface.ReadSaveRow();capture("launcher-settings-storage-copy-stays-"+code);UiLocale.Select(was);}
+                    File.WriteAllText(end,"{\"state\": \"done\", \"freed\": 14490000000, \"file\": \"C:/Games/Game.xci\"}");typeof(MainWindow).GetField("_freeTried",Own)!.SetValue(window,false);
+                    Until(()=>surface.HasPrompt,"gone: it is said");object box=typeof(ClassicSurface).GetProperty("_modal",Own)!.GetValue(surface)!;string Of(string name)=>(box.GetType().GetProperty(name)?.GetValue(box)??box.GetType().GetField(name)?.GetValue(box)) as string??"";string body=Of("Body");
+                    Free("how much, and the file that must stay: "+body,Of("Title")==CopyCleanup.DoneTitle&&body.Contains("14"+System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator+"5 GB")&&body.EndsWith("C:/Games/Game.xci"));
+                    capture("launcher-copy-freed");surface.Activate("modal:yes");if(surface.HasPrompt)surface.Activate("modal:no");Quiet2();typeof(MainWindow).GetField("_freeSaid",Own)!.SetValue(window,false);Quiet2();
+                    Free("once, and nothing is started any more",!surface.HasPrompt&&Runs()==5&&!File.Exists(copy)&&!Said(CopyCleanup.Waits));
+                }
+                finally
+                {
+                    File.WriteAllText(end,"{}");Ends((Task)Call("EndStoring")!);
+                    foreach(string f in new[]{copy,ran,end,state,toldFile})for(int i=0;File.Exists(f);i++)try{File.Delete(f);}catch(IOException)when(i<100){Thread.Sleep(20);}
+                    if(freeWas!=null)File.WriteAllText(free,freeWas);else File.Delete(free);if(saveWas!=null)File.WriteAllText(save,saveWas);else File.Delete(save);
+                    typeof(ClassicSurface).GetField("_saveDisk",Own)!.SetValue(surface,null);surface.ReadSaveRow();if(!had)Directory.Delete(modules);if(File.Exists(file))File.Delete(file);
+                }
+            }
+
             background.SetValue(window,true);
             File.WriteAllText(file,"{\"state\":\"ready\"}");NewGate();Is(Gate().Now==ShaderGate.Phase.Asking&&Starts(),"started at once, before the first answer: waited for, and all is ready");
             // a disk so full that not even the failure can be written

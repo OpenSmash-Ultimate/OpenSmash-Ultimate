@@ -218,6 +218,7 @@ static class SetupReportChecks
         check(Encoding.UTF8.GetByteCount(text) <= SetupReport.MaxText, "payload: the text within its cap (" + Encoding.UTF8.GetByteCount(text) + ")");
         check(text.Contains("code:      " + code) && text.Contains("exit code: 1 (0x00000001)") && text.Contains("==================== install.log") && text.Contains("installer_window.log"),
               "payload: header and the logs");
+        check(text.Contains("\nstorage:   save_disk on, game file not known, 14 GB copy no\n"), "payload: how the install keeps its data, in three words");
         check(text.Contains("'x' undeclared") && text.Contains("output line 29999") && !text.Contains("output line 0\n"), "payload: the logs' and the output's ends (a compile error is in it)");
         check(!text.Contains(root) && !json.Contains(Environment.UserName + "\\"), "payload: no folder of the install, no user name");
         check(!b.TryGetProperty("note", out _), "payload: no note (the automatic reports have none)");

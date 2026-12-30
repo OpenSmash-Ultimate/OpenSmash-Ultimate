@@ -109,6 +109,36 @@ namespace OpenSmash.Core
         /// <summary>the in-place sources that are not there now (moved, renamed, deleted, or on a drive not connected)</summary>
         public static List<string> Missing(string root) => Sources(root).Where(p => !File.Exists(p)).ToList();
 
+        /// <summary>`file` is named like the plain copy an install makes of an .nsz: ...\dump\nsz\name (of this install, or of where it was before)</summary>
+        public static bool PlainCopy(string file)
+        {
+            var parts = file.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length >= 4 && parts[^2].Equals("nsz", StringComparison.OrdinalIgnoreCase) && parts[^3].Equals("dump", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>the folder was moved, or copied from another PC, and its game is read from the plain copy OpenSmash made of an .nsz (dump/nsz),
+        /// which came along: pointed at where it is now, so that nobody is asked for a file of ours. Only a file that lies in this install's own
+        /// dump/nsz is ever taken, and only when it holds the same data. Never throws. The build does the same: tools/build_game.py
+        /// relocate_plain_copies. Returns the files found.</summary>
+        public static List<string> FollowFolder(string root)
+        {
+            var found = new List<string>();
+            try
+            {
+                foreach (string old in Missing(root))
+                {
+                    if (!PlainCopy(old)) continue;
+                    string here = Path.Combine(Path.GetFullPath(root), "dump", "nsz", old.Split('/', '\\')[^1]);
+                    var file = new FileInfo(here);
+                    if (!file.Exists || file.LinkTarget != null || Holds(root, old, here) != "") continue;
+                    Relink(root, old, here);
+                    found.Add(here);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }   // (the player is asked, as before)
+            return found;
+        }
+
         /// <summary>(cfg line) the RomFS image's offset in `file` by romfs_base.cfg or a one-image romfs.cfg ("file\noffset");
         /// -1 when no cfg says</summary>
         static long ImageOffset(string root, string file)
@@ -185,6 +215,12 @@ namespace OpenSmash.Core
         {
             if (string.IsNullOrWhiteSpace(candidate) || !File.Exists(candidate)) return "that file is not there";
             if (Inside(Path.Combine(root, "dump"), candidate)) return "that file is one of the install's own, not the game's";
+            return Holds(root, old, candidate);
+        }
+
+        /// <summary>'' when `candidate`, which is there, holds the game data that the install reads from `old`, else why not</summary>
+        static string Holds(string root, string old, string candidate)
+        {
             var lines = ReadCrypt(root).Where(c => Same(c.File, old)).ToList();
             var samples = ReadSamples(root).Where(s => Same(s.File, old)).ToList();
             if (lines.Count == 0 && samples.Count == 0) return "the install does not read " + old;

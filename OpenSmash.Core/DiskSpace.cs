@@ -1,8 +1,8 @@
 // "Save disk space" (the launcher's Settings > Storage): one setting, config\save_disk.txt ("on" / "off"), kept with the
 // other settings so the installer and every update read the same copy. No file is on, the default since 0.6.4 (tools/save_disk.py,
-// the same rule in every reader), after an update from an older version too: a decrypted copy of the game's data that is
-// there (dump\modules\romfs.cfg without romfs.crypt) stays there, and that install does not start to need the game's own
-// file. OPENSMASH_SAVE_DISK_DEFAULT=off: no file is off, as 0.6.3.
+// the same rule in every reader), after an update from an older version too. A decrypted copy of the game's data that is
+// there (dump\modules\romfs.cfg without romfs.crypt) goes once the player's own game file is proven to do instead of it
+// (CopyCleanup.cs, tools/free_copy.py); else it stays. OPENSMASH_SAVE_DISK_DEFAULT=off: no file is off, as 0.6.3.
 //
 // On, the build is run as with SSBU_DATA_IN_PLACE=1 and SSBU_TRIM=c,nsp,map,img (tools/build_game.py save_disk_apply,
 // tools/install_opensmash.ps1): the game's data is read from the game's own file instead of a decrypted copy
@@ -75,6 +75,43 @@ namespace OpenSmash.Core
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             return false;
+        }
+
+        static readonly string[] Kinds = { "xci", "nsp", "nsz", "xcz", "nca" };
+
+        /// <summary>for a report: why this install is as big as it is, in three words and no path. "save_disk on|off, game file
+        /// xci|nsp|nsz|xcz|nca|romfs.bin|not known, 14 GB copy yes|no". Two seconds at most (the game's folder may be on a slow drive)</summary>
+        public static string Facts(string root)
+        {
+            string kind = "not known";
+            try { var look = System.Threading.Tasks.Task.Run(() => GameKind(root)); if (look.Wait(2000)) kind = look.Result; }
+            catch (AggregateException) { }
+            return "save_disk " + (Saving(root) ? "on" : "off") + ", game file " + kind + ", 14 GB copy " + (CopyCleanup.HasCopy(root) ? "yes" : "no");
+        }
+
+        static string GameKind(string root)
+        {
+            string Kind(string file) => Array.Find(Kinds, k => file.EndsWith("." + k, StringComparison.OrdinalIgnoreCase));
+            string dump = Path.Combine(root, "dump");
+            foreach (string cfg in new[] { "romfs_base.cfg", "romfs.cfg" })   // (the game's own data, below an update's)
+            {
+                string path = Path.Combine(dump, "modules", cfg);
+                if (!File.Exists(path)) continue;
+                var lines = File.ReadAllLines(path);
+                string file = lines.Length == 0 ? "" : lines[0].Trim() == "layered" ? lines.Length > 2 ? lines[2].Trim() : "" : lines[0].Trim();
+                var parts = file.Split('/', '\\');
+                string folder = parts.Length > 1 ? parts[^2].ToLowerInvariant() : "";
+                if (folder == "nsz" && parts.Length > 2 && parts[^3].Equals("dump", StringComparison.OrdinalIgnoreCase)) return "nsz";   // (our plain copy of it)
+                if (folder == "modules") break;   // (our decrypted copy: what it was made from is in the game's folder)
+                if (parts[^1].Equals("romfs.bin", StringComparison.OrdinalIgnoreCase)) return "romfs.bin";
+                if (Kind(file) is string read) return read;
+            }
+            string list = Path.Combine(dump, "build_folders.txt"), said = File.Exists(list) ? Array.Find(File.ReadAllLines(list), l => l.StartsWith("game=", StringComparison.Ordinal)) : null;
+            if (said == null || !Directory.Exists(said[5..].Trim())) return "not known";
+            FileInfo most = null;   // (the game itself is the biggest of them)
+            foreach (var f in new DirectoryInfo(said[5..].Trim()).EnumerateFiles())
+                if (Kind(f.Name) != null && (most == null || f.Length > most.Length)) most = f;
+            return most == null ? "not known" : Kind(most.Name);
         }
 
         /// <summary>what the switch's row says (locales/*.json hold both): nothing removes a copy that is read, so that the data is

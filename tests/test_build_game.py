@@ -1186,6 +1186,98 @@ class RelocateCfgTests(unittest.TestCase):
         self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), [])
         self.assertIn(self.old, self.cfg.read_text(encoding='utf-8'))
 
+    # ---- a game given as an .nsz: its plain copy in dump/nsz, read in place (romfs.crypt names it too)
+    def plain_copy(self, old='D:\\Super Smash Bros. Ultimate\\dump\\nsz\\Gam\u00e9.nsp', folder='nsz'):
+        """The copy in this folder's dump/<folder>, its data's header at 512 encrypted; the crypt and the cfgs name `old`."""
+        from Cryptodome.Cipher import AES
+        import nca
+        key, counter = b'k' * 16, b'c' * 8
+        body = bytearray(4096)
+        clear = (0x50).to_bytes(8, 'little') + bytes(8)
+        stream = AES.new(key, AES.MODE_ECB).encrypt(counter + (512 // 16).to_bytes(8, 'big'))
+        body[512:528] = bytes(a ^ b for a, b in zip(clear, stream))
+        here = self.modules.parent / folder / old.replace('\\', '/').split('/')[-1]
+        here.parent.mkdir(exist_ok=True)
+        here.write_bytes(body)
+        self.other = f'{self.game}\t0\t16\t0\t{"1" * 32}\t{"2" * 16}'
+        self.region = f'256\t4096\t0\t{key.hex()}\t{counter.hex()}'
+        nca.write_crypt(str(self.modules / 'romfs.crypt'), [f'{old}\t{self.region}', self.other])
+        (self.modules / 'romfs_base.cfg').write_text(f'{old}\n512\n', encoding='utf-8')
+        self.write('layered', f'{self.modules / "romfs.layers"}', old, f'{self.modules / "romfs_update.bin"}')
+        return old, here
+
+    def state(self):
+        return {n: (self.modules / n).read_text(encoding='utf-8') for n in ('romfs.cfg', 'romfs_base.cfg', 'romfs.crypt')}
+
+    def assertMoved(self, here):
+        import nca
+        said = self.state()
+        self.assertEqual(said['romfs_base.cfg'], f'{here}\n512\n')
+        self.assertEqual(said['romfs.cfg'].split('\n')[2], str(here))
+        self.assertEqual(sorted(nca.crypt_lines(str(self.modules / 'romfs.crypt'))), sorted([f'{here}\t{self.region}', self.other]))
+        self.assertTrue(self.ns['romfs_cfg_ok'](str(self.cfg)))
+
+    def test_the_plain_copy_of_an_nsz_moves_with_the_folder(self):
+        _old, here = self.plain_copy()
+        self.assertFalse(self.ns['romfs_cfg_ok'](str(self.cfg)))
+        self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), ['romfs_base.cfg', 'romfs.cfg'])
+        self.assertMoved(here)
+        self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), [])
+
+    def test_the_plain_copy_cut_short_at_each_write(self):
+        import nca
+        for stop in range(1, 5):
+            with self.subTest(stop=stop):
+                _old, here = self.plain_copy()
+                left, write, replace = [stop], nca.write_crypt, os.replace
+
+                def count():
+                    left[0] -= 1
+                    if not left[0]:
+                        raise KeyboardInterrupt
+
+                def crypt(*a):
+                    count()
+                    write(*a)
+
+                def put(a, b):
+                    if str(a).endswith('.tmp'):
+                        count()
+                    replace(a, b)
+                with mock.patch.object(nca, 'write_crypt', crypt), mock.patch.object(os, 'replace', put), self.assertRaises(KeyboardInterrupt):
+                    self.ns['relocate_cfgs'](str(self.modules), env={})
+                crypted = {l.split('\t')[0] for l in nca.crypt_lines(str(self.modules / 'romfs.crypt'))}
+                self.assertIn(self.state()['romfs.cfg'].split('\n')[2], crypted)   # (never read without its lines)
+                self.ns['relocate_cfgs'](str(self.modules), env={})
+                self.assertMoved(here)
+
+    def test_a_plain_copy_that_is_not_ours_or_not_the_same_is_left(self):
+        # (a player's file, whatever its folder is called; one of another folder; other data; cut short; the switch)
+        for what in ('player', 'player nsz', 'elsewhere', 'other data', 'short', 'switch', 'not utf-8'):
+            with self.subTest(what=what):
+                old = {'player': 'E:\\my game\\Game.nsp', 'player nsz': 'E:\\nsz\\Game.nsp'}.get(what, 'D:\\OpenSmash\\dump\\nsz\\Game.nsp')
+                _old, here = self.plain_copy(old)
+                if what == 'elsewhere':
+                    here.unlink()
+                elif what == 'other data':
+                    here.write_bytes(bytes(4096))
+                elif what == 'short':
+                    here.write_bytes(here.read_bytes()[:-1])
+                was = self.state()
+                if what == 'not utf-8':   # (a cfg that cannot be read may name the file too: nothing is changed)
+                    (self.modules / 'romfs_vanilla.cfg').write_bytes(b'layered\nD:\\Gam\xe9s\\x\n')
+                self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={'SSBU_RELOCATE_CFG': '0'} if what == 'switch' else {}), [])
+                self.assertEqual(self.state(), was)
+
+    def test_a_copied_folder_whose_first_is_still_there_is_left(self):
+        first = Path(self.temp.name) / 'first' / 'dump' / 'nsz' / 'Game.nsp'
+        first.parent.mkdir(parents=True)
+        _old, here = self.plain_copy(str(first))
+        first.write_bytes(here.read_bytes())
+        was = self.state()
+        self.assertEqual(self.ns['relocate_cfgs'](str(self.modules), env={}), [])
+        self.assertEqual(self.state(), was)
+
     def test_not_utf8_is_left(self):
         raw = f'{self.old}\\base-0100\\romfs.bin\n0\n'.encode('utf-8').replace(b'Ultimate', b'Ultim\xe0te')
         self.cfg.write_bytes(raw)
