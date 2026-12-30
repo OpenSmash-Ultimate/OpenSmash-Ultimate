@@ -633,11 +633,16 @@ class RomfsImage:
         return bytes(out)
 
 
+def _incomplete(sec, what):
+    """Raise a clear error when a container section ends before its header or tables."""
+    raise SystemExit(f"section {getattr(sec, 'index', 0)}: {what} - the .nsp/.xci/.nca is incomplete (a download or "
+                     "an unpacking cut short, or one part of a split archive). Get the whole file again.")
+
+
 def pfs0_entries(sec):
     head = sec.read(0, 0x10)
     if len(head) < 0x10:   # (0.6.3) the file ends before the section: a download or an unpacking cut short, not a key
-        raise SystemExit(f"section {sec.index}: the file ends before it - the .nsp/.xci/.nca is incomplete (a download or "
-                         "an unpacking cut short, or one part of a split archive). Get the whole file again.")
+        _incomplete(sec, "the file ends before it")
     if head[:4] != b"PFS0":
         raise SystemExit(f"section {sec.index}: not a PFS0 ({head[:4]!r}) - wrong key?")
     count, strsz = struct.unpack_from("<II", head, 4)
@@ -650,27 +655,57 @@ def pfs0_entries(sec):
         yield name, base + off, size
 
 
-def romfs_entries(sec):
+def _romfs_tables(sec):
+    """Read and validate the RomFS header and metadata tables before walking entries."""
     hdr = sec.read(0, 0x50)
+    if len(hdr) < 0x50:
+        _incomplete(sec, "the file ends before its RomFS header")
     (hsz, _dho, _dhs, dmo, dms, _fho, _fhs, fmo, fms, fdo) = struct.unpack("<10Q", hdr)
     if hsz != 0x50:
         raise SystemExit("section is not a RomFS image")
-    dirs = sec.read(dmo, dms)
-    files = sec.read(fmo, fms)
+    if dms < 0x18:
+        raise ValueError(f"RomFS directory table too small ({dms} bytes)")
+    dirs, files = sec.read(dmo, dms), sec.read(fmo, fms)
+    if len(dirs) < dms or len(files) < fms:
+        _incomplete(sec, "the file ends inside its RomFS tables")
+    return dirs, files, fdo
+
+
+def romfs_entries(sec):
+    dirs, files, fdo = _romfs_tables(sec)
     none = 0xFFFFFFFF
+    seen_dirs, seen_files = set(), set()
 
     def walk(doff, prefix):
+        if doff in seen_dirs:
+            raise ValueError(f"RomFS directory table loops at offset {doff}")
+        if doff + 0x18 > len(dirs):
+            raise ValueError(f"RomFS directory entry out of bounds at offset {doff}")
+        seen_dirs.add(doff)
         _parent, _sib, child, ffile, _h, nlen = struct.unpack_from("<6I", dirs, doff)
+        if doff + 0x18 + nlen > len(dirs):
+            raise ValueError(f"RomFS directory name out of bounds at offset {doff}")
         name = dirs[doff + 0x18:doff + 0x18 + nlen].decode("utf-8", "replace")
         path = prefix + name + ("/" if name else "")
         fo = ffile
         while fo != none:
+            if fo in seen_files:
+                raise ValueError(f"RomFS file table loops at offset {fo}")
+            if fo + 0x20 > len(files):
+                raise ValueError(f"RomFS file entry out of bounds at offset {fo}")
+            seen_files.add(fo)
             _fp, fsib, doff2, dsize, _fh, fnlen = struct.unpack_from("<IIQQII", files, fo)
+            if fsib == fo:
+                raise ValueError(f"RomFS file table loops at offset {fo}")
+            if fo + 0x20 + fnlen > len(files):
+                raise ValueError(f"RomFS file name out of bounds at offset {fo}")
             fname = files[fo + 0x20:fo + 0x20 + fnlen].decode("utf-8", "replace")
             yield path + fname, fdo + doff2, dsize
             fo = fsib
         co = child
         while co != none:
+            if co in seen_dirs:
+                raise ValueError(f"RomFS directory table loops at offset {co}")
             yield from walk(co, path)
             co = struct.unpack_from("<I", dirs, co + 4)[0]
 

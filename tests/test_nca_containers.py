@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 
 from Cryptodome.Cipher import AES
@@ -322,6 +323,87 @@ class ContainerTests(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(cfg.read_text().split('\n')[:2], [os.path.abspath(copy), str(0xC00)])
+
+
+class RomfsEntriesTests(unittest.TestCase):
+    @staticmethod
+    def _sec(data):
+        return types.SimpleNamespace(index=0, read=lambda off, size: data[off:off + size])
+
+    def test_valid_romfs_tree_with_first_file_at_zero(self):
+        none = 0xFFFFFFFF
+        # root at 0 -> child sub at 0x18, ffile = 0; sub at 0x18 -> ffile = 0x28
+        dirs = (struct.pack('<6I', 0, none, 0x18, 0, none, 0)
+                + struct.pack('<6I', 0, none, none, 0x28, none, 3) + b'sub\x00')
+        files = (struct.pack('<IIQQII', 0, none, 0, 12, none, 5) + b'a.bin\x00\x00\x00'
+                 + struct.pack('<IIQQII', 0x18, none, 16, 4, none, 5) + b'b.bin\x00\x00\x00')
+        hdr = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(dirs), 0x50 + len(dirs), 0,
+                          0x50 + len(dirs), len(files), 0x200)
+        got = list(nca.romfs_entries(self._sec(hdr + dirs + files)))
+        self.assertEqual(got, [('a.bin', 0x200, 12), ('sub/b.bin', 0x210, 4)])
+
+    def test_zeroed_romfs_tables_raise_instead_of_looping(self):
+        # issue #897: header with hsz=0x50 pointing to zero-filled dirs/files tables looped forever
+        hdr = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, 0x18, 0x68, 0, 0x68, 0x20, 0x100)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr + bytes(0x18 + 0x20))))
+
+    def test_file_sibling_cycle_raises(self):
+        none = 0xFFFFFFFF
+        dirs = struct.pack('<6I', 0, none, none, 0, none, 0)
+        files = (struct.pack('<IIQQII', 0, 0x28, 0, 1, none, 5) + b'a.bin\x00\x00\x00'
+                 + struct.pack('<IIQQII', 0, 0, 1, 1, none, 5) + b'b.bin\x00\x00\x00')
+        hdr = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(dirs), 0x50 + len(dirs), 0,
+                          0x50 + len(dirs), len(files), 0x200)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr + dirs + files)))
+
+    def test_directory_cycles_raise(self):
+        none = 0xFFFFFFFF
+        # child cycle back to root (0)
+        dirs_child = struct.pack('<6I', 0, none, 0, none, none, 0)
+        hdr = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(dirs_child), 0x50 + len(dirs_child), 0,
+                          0x50 + len(dirs_child), 0, 0x200)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr + dirs_child)))
+
+        # sibling cycle between child directories
+        dirs_sib = (struct.pack('<6I', 0, none, 0x18, none, none, 0)
+                    + struct.pack('<6I', 0, 0x34, none, none, none, 1) + b'a\x00\x00\x00'
+                    + struct.pack('<6I', 0, 0x18, none, none, none, 1) + b'b\x00\x00\x00')
+        hdr_sib = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(dirs_sib), 0x50 + len(dirs_sib), 0,
+                              0x50 + len(dirs_sib), 0, 0x200)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr_sib + dirs_sib)))
+
+    def test_truncated_header_and_tables_raise(self):
+        with self.assertRaises(SystemExit) as e:
+            list(nca.romfs_entries(self._sec(b'\x50' + bytes(10))))
+        self.assertIn('incomplete', str(e.exception))
+
+        hdr = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, 0x40, 0x90, 0, 0x90, 0x20, 0x100)
+        with self.assertRaises(SystemExit) as e:
+            list(nca.romfs_entries(self._sec(hdr + bytes(0x18))))
+        self.assertIn('incomplete', str(e.exception))
+
+        # out-of-bounds directory name length
+        bad_name = struct.pack('<6I', 0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 999)
+        hdr2 = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(bad_name), 0x50 + len(bad_name), 0,
+                           0x50 + len(bad_name), 0, 0x100)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr2 + bad_name)))
+
+        # directory table smaller than one entry
+        hdr3 = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, 8, 0x58, 0, 0x58, 0, 0x100)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr3 + bytes(8))))
+
+        # out-of-bounds file offset
+        dirs_bad_file = struct.pack('<6I', 0, 0xFFFFFFFF, 0xFFFFFFFF, 0x100, 0xFFFFFFFF, 0)
+        hdr4 = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(dirs_bad_file), 0x50 + len(dirs_bad_file), 0,
+                           0x50 + len(dirs_bad_file), 0x20, 0x200)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr4 + dirs_bad_file + bytes(0x20))))
 
 
 if __name__ == '__main__':
