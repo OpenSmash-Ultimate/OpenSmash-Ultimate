@@ -259,6 +259,27 @@ class IncompleteTests(unittest.TestCase):
             list(nca.pfs0_entries(wrong))
         self.assertIn('wrong key?', str(e.exception))
 
+    def test_scan_records_looping_romfs_as_unread(self):
+        import struct as st
+        with tempfile.TemporaryDirectory(prefix='gamefiles-loop-') as tmp:
+            root = Path(tmp)
+            (root / 'prod.keys').write_text('header_key = ' + '00' * 32 + '\n')
+            start = 0xC00
+            romfs = st.pack('<10Q', 0x50, 0x50, 0, 0x50, 0x18, 0x68, 0, 0x68, 0x20, 0x100) + bytes(0x38)
+            hdr = bytearray(start)
+            hdr[0x200:0x204] = b'NCA3'
+            hdr[0x205] = 2   # Control NCA (plaintext)
+            st.pack_into('<QQ', hdr, 0x208, start + len(romfs), APP)
+            st.pack_into('<II', hdr, 0x240, start // 0x200, (start + len(romfs)) // 0x200)
+            fsh = 0x400
+            hdr[fsh + 0x02], hdr[fsh + 0x03], hdr[fsh + 0x04] = 0, 3, 1   # RomFS, IVFC, None
+            st.pack_into('<QQ', hdr, fsh + 0x18 + 5 * 0x18, 0, len(romfs))
+            (root / 'control.nca').write_bytes(bytes(hdr) + romfs)
+            result = gamefiles.scan(str(root), str(root))
+            self.assertEqual(result['contents'], [])
+            self.assertEqual(len(result['unread']), 1)
+            self.assertIn('control.nca', result['unread'][0])
+
 
 class FolderTests(unittest.TestCase):
     def test_list_ncas_files_folders_and_packages(self):
