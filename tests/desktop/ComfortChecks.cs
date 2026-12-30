@@ -37,7 +37,7 @@ static class ComfortChecks
         string Room(string panel) { s.Navigate("play"); s.OpenPlayMenu(panel); s.OpenRoomMenu(panel); Step(); return On(); }
         void Start(bool host)
         {   // (as far as the game, which is no program here: the box that says so is closed)
-            var going = (Task)typeof(MainWindow).GetMethod("StartRoom", Any)!.Invoke(window, [host])!; var end = DateTime.UtcNow.AddSeconds(40);
+            var going = (Task)typeof(MainWindow).GetMethod("StartRoom", Any)!.Invoke(window, [host, null])!; var end = DateTime.UtcNow.AddSeconds(40);
             while (!going.IsCompleted) { Step(); if (s.HasPrompt) s.Activate(Get("_modalShown")!.GetType().GetField("Mid")!.GetValue(Get("_modalShown")) is "Join anyway" ? "modal:mid" : "modal:no"); if (DateTime.UtcNow > end) throw new TimeoutException("the room's start"); Thread.Sleep(5); }
             for (int i = 0; i < 5 && s.HasPrompt; i++) { Key(PhysicalKey.Escape); }
         }

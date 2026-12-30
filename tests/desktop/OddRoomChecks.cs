@@ -219,7 +219,7 @@ static class OddRoomChecks
         clipboard.SetTextAsync("something of mine").GetAwaiter().GetResult();
         File.WriteAllText(In("netplay_address.txt"), "Give your friends this room code to join: 60N00-7G9KW (or the address 193.80.7.129:39420)\n");   // (of the last time)
         File.WriteAllText(In("address"), "Give your friends this room code to join: " + Good + " (or the address 127.0.1.1:7299)\nRoom: smash\n"); File.WriteAllText(In("held"), "");
-        var starts = new List<Task>(); p.S.ActionRequested += id => { if (id == "room:host") starts.Add((Task)typeof(MainWindow).GetMethod("StartRoom", Any)!.Invoke(p.Window, [true])!); };
+        var starts = new List<Task>(); p.S.ActionRequested += id => { if (id == "room:host") starts.Add((Task)typeof(MainWindow).GetMethod("StartRoom", Any)!.Invoke(p.Window, [true, null])!); };
         p.S.Navigate("play"); p.S.OpenRoomMenu("vanilla"); p.Frame(); p.Shot("host-page");
         p.S.Activate("play:room:host"); p.S.Activate("play:room:host");
         Until(() => File.Exists(In("asked")), "the game starts"); p.S.Activate("play:room:host");
