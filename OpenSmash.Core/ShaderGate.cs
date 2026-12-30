@@ -180,7 +180,7 @@ namespace OpenSmash.Core
             var work = s == null ? _moved : (s.State, s.Done, s.Total, s.What);
             if (_movedAt == null || work != _moved) { _moved = work; _movedAt = nowUtc; }
             _hang = (nowUtc - _lifeAt.Value).TotalSeconds > Lifeless && (ours || _replaced) ? _wrote ? "no sign of life for 2 minutes" : "prepared.json was not written for 2 minutes"   // (another window's: started over once first, SameAnswers)
-                  : (nowUtc - _movedAt.Value).TotalSeconds > Stuck ? "no progress for 10 minutes" : "";
+                  : (nowUtc - _movedAt.Value).TotalSeconds > Stuck ? "no progress for 10 minutes" + (What == "" ? "" : ", at: " + What) : "";   // (where it stood still: the one player who told of it could not say)
             if (_hang != "") return ours ? Next.Stop : Failed("other", _hang, _fails + 1);
             if (ours) return Next.Nothing;
             bool over = s != null && s.State != "running", silent = (nowUtc - _seenAt).TotalSeconds > Silent;

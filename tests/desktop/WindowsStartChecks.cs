@@ -49,6 +49,12 @@ static class WindowsStartChecks
         try { Refresh([1, 2, 3]); } catch (InvalidOperationException) { stopped = true; }
         check(stopped && File.ReadAllText(script) == "param([switch]$DryRun)", "one that cannot stops the update, and nothing is changed");
 
+        File.Delete(script); Refresh(today);
+        check(File.ReadAllBytes(script).SequenceEqual(today), "one that is missing is downloaded again");
+        File.Delete(script); stopped = false;
+        try { Refresh([1, 2, 3]); } catch (InvalidOperationException) { stopped = true; }
+        check(stopped && !File.Exists(script), "and nothing else is put in its place"); File.WriteAllText(script, "param([switch]$DryRun)");
+
         // --play (the desktop shortcut) after HDR: not from here; the window opens, presses Play and leaves HDR first
         string plays = Path.Combine(root, "plays");
         void Put(string name, string text) { string to = Path.Combine(plays, name.Replace('/', Path.DirectorySeparatorChar)); Directory.CreateDirectory(Path.GetDirectoryName(to)!); File.WriteAllText(to, text); }

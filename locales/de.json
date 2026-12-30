@@ -1690,7 +1690,7 @@
     "Checking your router": "Router wird geprüft",
     "Looking for the host": "Host wird gesucht",
     "This code only works on the host's own network, and only while their game is running.": "Dieser Code funktioniert nur im Netzwerk des Hosts und nur, solange sein Spiel läuft.",
-    "The host's game has to be running. If it is, ask for a new code.": "Das Spiel des Hosts muss laufen. Wenn es läuft, frag nach einem neuen Code.",
+    "The host's game has to be running. If it is, ask for a new code: the one their game copies when they host from the launcher, not the code of a room inside the game.": "Das Spiel des Hosts muss laufen. Wenn es läuft, frag nach einem neuen Code: dem, den sein Spiel kopiert, wenn er im Launcher hostet, nicht dem eines Raums im Spiel.",
     "No internet connection": "Keine Internetverbindung",
     "Check the room code, and that the host's game is running.": "Prüfe den Raumcode und ob das Spiel des Hosts läuft.",
     "Join anyway": "Trotzdem beitreten",

@@ -224,6 +224,17 @@ class SplitTests(unittest.TestCase):
                 again.close()
                 self.check(self.make()).close()
 
+    def test_damaged_description(self):
+        """An empty or cut .split (a power cut) is said, and the copy is made again at the next try."""
+        for broken in ('', '{"nca": 0', '[]', '{}'):
+            with self.subTest(broken):
+                out = self.make()
+                with open(out + '.split', 'w', encoding='utf-8') as f:
+                    f.write(broken)
+                with self.assertRaisesRegex(ValueError, 'is damaged. Try again'):
+                    nsz.Split(out)
+                self.check(self.make()).close()
+
     def test_taken_file_cut_short(self):
         """A file shorter than it was made is not filled up with zeros and called good."""
         dest, split = self.top / 'patch.bin', nsz.Split(self.make())

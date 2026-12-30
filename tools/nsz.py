@@ -264,9 +264,14 @@ class Split:
     after the other (parts: [path, size])."""
     def __init__(self, nsp):
         self.path = nsp + ".split"
-        with open(self.path, encoding="utf-8") as f:
-            said = json.load(f)
-        self.nca, self.end, self.parts, self.files = said["nca"], said["end"], said["parts"], {}
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                said = json.load(f)
+            self.nca, self.end, self.parts, self.files = said["nca"], said["end"], said["parts"], {}
+        except (ValueError, KeyError, TypeError) as e:   # (an empty or cut file, a power cut's: the copy is made again, plain_nsp)
+            if os.path.exists(nsp + ".src"):
+                os.remove(nsp + ".src")
+            raise ValueError("%s, made from your .nsz, is damaged. Try again: it is made once more." % os.path.basename(nsp)) from e
 
     @staticmethod
     def of(nsp, offset):

@@ -1689,7 +1689,7 @@
     "Checking your router": "공유기 확인 중",
     "Looking for the host": "호스트 찾는 중",
     "This code only works on the host's own network, and only while their game is running.": "이 코드는 호스트와 같은 네트워크에서, 호스트의 게임이 켜져 있을 때만 쓸 수 있습니다.",
-    "The host's game has to be running. If it is, ask for a new code.": "호스트의 게임이 켜져 있어야 합니다. 켜져 있다면 새 코드를 요청하세요.",
+    "The host's game has to be running. If it is, ask for a new code: the one their game copies when they host from the launcher, not the code of a room inside the game.": "호스트의 게임이 켜져 있어야 합니다. 켜져 있다면 새 코드를 요청하세요. 런처에서 호스트할 때 게임이 복사하는 코드여야 하며, 게임 안의 방 코드가 아닙니다.",
     "No internet connection": "인터넷에 연결되어 있지 않음",
     "Check the room code, and that the host's game is running.": "방 코드와 호스트의 게임이 실행 중인지 확인하세요.",
     "Join anyway": "그래도 참가",

@@ -2345,7 +2345,7 @@
     "Checking your router": "正在检查路由器",
     "Looking for the host": "正在寻找房主",
     "This code only works on the host's own network, and only while their game is running.": "此代码只能在房主自己的网络中使用，并且房主的游戏必须正在运行。",
-    "The host's game has to be running. If it is, ask for a new code.": "房主的游戏必须正在运行。如果已在运行，请要一个新代码。",
+    "The host's game has to be running. If it is, ask for a new code: the one their game copies when they host from the launcher, not the code of a room inside the game.": "房主的游戏必须正在运行。如果已在运行，请要一个新代码：是房主从启动器开房时游戏复制的代码，不是游戏内房间的代码。",
     "No internet connection": "没有网络连接",
     "Check the room code, and that the host's game is running.": "请检查房间代码，并确认房主的游戏正在运行。",
     "Join anyway": "仍然加入",

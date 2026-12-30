@@ -1689,7 +1689,7 @@
     "Checking your router": "ルーターを確認中",
     "Looking for the host": "ホストを探しています",
     "This code only works on the host's own network, and only while their game is running.": "このコードは、ホストと同じネットワークで、ホストのゲームが起動している間だけ使えます。",
-    "The host's game has to be running. If it is, ask for a new code.": "ホストのゲームが起動している必要があります。起動しているなら、新しいコードを聞いてください。",
+    "The host's game has to be running. If it is, ask for a new code: the one their game copies when they host from the launcher, not the code of a room inside the game.": "ホストのゲームが起動している必要があります。起動しているなら、新しいコードをもらってください。ランチャーからホストしたときにゲームがコピーするコードです。ゲーム内の部屋のコードではありません。",
     "No internet connection": "インターネットに接続されていません",
     "Check the room code, and that the host's game is running.": "ルームコードと、ホストのゲームが起動しているかを確認してください。",
     "Join anyway": "それでも参加",

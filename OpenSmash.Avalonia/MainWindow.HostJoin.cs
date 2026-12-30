@@ -86,7 +86,7 @@ public sealed partial class MainWindow
                     bool near = OpenSmash.Core.PrivatePlay.ReadRoomCode(code, out var address, out _) && !System.Net.IPAddress.IsLoopback(address) && !OpenSmash.Core.PrivatePlay.Reachable(address.ToString());
                     string next = answer == OpenSmash.Core.PrivatePlay.HostAnswer.NoNetwork
                         ? await Surface.RoomWarn("No internet connection", "Check your internet connection, then try again.", "Try again", main: true)
-                        : await Surface.RoomWarn("The host does not answer", near ? "This code only works on the host's own network, and only while their game is running." : "The host's game has to be running. If it is, ask for a new code.", "Try again", "Join anyway", main: true);
+                        : await Surface.RoomWarn("The host does not answer", near ? "This code only works on the host's own network, and only while their game is running." : "The host's game has to be running. If it is, ask for a new code: the one their game copies when they host from the launcher, not the code of a room inside the game.", "Try again", "Join anyway", main: true);
                     if (next == "no") return;
                     if (next == "mid") break;
                     Surface.RoomAskAgain(asked);

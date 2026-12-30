@@ -86,6 +86,7 @@ public sealed partial class MainWindow
         async Task Build()
         {
             await GameClosed(p);
+            if(p.Platform==DesktopPlatform.Windows&&!File.Exists(p.Installer)&&await LocalSourceCommit() is {Length:40} here)await OldInstaller.Refresh(p,()=>InstallerOf(here));
             if(p.Platform==DesktopPlatform.Windows){await BuildAfterUpdate(p);return;}   // (MainWindow.UpdateBuild.cs)
             try{await RunUpdateStep(Commands.BuildAfterUpdate(p),"update_game_build.log",BuildStoppable());}finally{BuildStoppableDone();}
         }

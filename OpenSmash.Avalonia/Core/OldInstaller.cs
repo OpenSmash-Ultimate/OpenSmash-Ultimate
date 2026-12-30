@@ -16,21 +16,24 @@ public static class OldInstaller
     public static bool Outdated(string text) => !TakesUpdateOnly(text) || !Regex.IsMatch(text, @"function\s+Expand-ZipShort\b", RegexOptions.IgnoreCase) || Revision(text) < MinRevision;
 
     /// <summary>fetch: the installer of the commit that the update goes to. It is looked at before it takes the old one's place.
-    /// Not to be had: the old one stays where it can still do an update, else this throws.</summary>
+    /// Not to be had: the old one stays where it can still do an update, else this throws. One that is gone (an antivirus; PowerShell's
+    /// "exit -196608" was all that was said) is fetched too: the update then gets the other files that are missing.</summary>
     public static async Task Refresh(Project project, Func<Task<byte[]>> fetch)
     {
         string script = project.Installer;
-        if (!File.Exists(script) || Directory.Exists(project.PathIn(".git")) || File.Exists(project.PathIn(".git"))) return;
-        string text = await File.ReadAllTextAsync(script);
-        if (!Outdated(text)) return;
+        if (Directory.Exists(project.PathIn(".git")) || File.Exists(project.PathIn(".git"))) return;
+        bool gone = !File.Exists(script);
+        string text = gone ? "" : await File.ReadAllTextAsync(script);
+        if (!gone && !Outdated(text)) return;
         try
         {
             byte[] body = await fetch();
             string now = Encoding.UTF8.GetString(body);
             if (!TakesUpdateOnly(now) || !now.Contains("$RepoName = 'OpenSmash-Ultimate'")) throw new InvalidOperationException("The installer GitHub sent is not the one expected; nothing was changed.");
+            Directory.CreateDirectory(Path.GetDirectoryName(script)!);
             await File.WriteAllBytesAsync(script + ".new", body);
             File.Move(script + ".new", script, true);
-            Updater.Log(project.Root, "update: the older installer (revision " + Revision(text) + ") was replaced first");
+            Updater.Log(project.Root, gone ? "update: the installer was missing and was downloaded again" : "update: the older installer (revision " + Revision(text) + ") was replaced first");
         }
         catch (Exception error) when (TakesUpdateOnly(text)) { Updater.Log(project.Root, "update: the old installer kept (" + error.Message + ")"); }
     }
