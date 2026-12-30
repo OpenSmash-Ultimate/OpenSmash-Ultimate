@@ -124,6 +124,7 @@ static class OddAnswerChecks
             LauncherItself(Path.Combine(temporary, "launcher-itself"), net, pictures);
             Slow(Path.Combine(temporary, "slow"), net);
             PcDates(Path.Combine(temporary, "dates"));
+            Ranked(Path.Combine(temporary, "ranked"));
             GC.Collect(); GC.WaitForPendingFinalizers(); Dispatcher.UIThread.RunJobs();
             Check(Stray.Count == 0, "no answer became an error that nobody looks after" + string.Concat(Stray.Select(e => e.GetBaseException()).DistinctBy(e => e.ToString()).Take(6).Select(e => "\n     " + e.GetType().Name + ": " + e.Message + e.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("OpenSmash")))));
         }
@@ -217,7 +218,68 @@ static class OddAnswerChecks
             Check(fell == null && after == null && ticket != null && c.SignedIn, $"and a renewal answered with {name}: signed in still, a ticket with the next answer ({fell?.GetType().Name} {after?.GetType().Name} ticket {ticket != null})");
         }
         window.Close();
-        void Again() { typeof(MainWindow).GetField("_boardAt", Any)!.SetValue(window, DateTime.MinValue); typeof(MainWindow).GetField("_rankedMineOf", Any)!.SetValue(window, ""); }
+        void Again() { typeof(MainWindow).GetField("_boardAt", Any)!.SetValue(window, DateTime.MinValue); foreach (string pace in Paces) typeof(MainWindow).GetField(pace, Any)!.SetValue(window, new AskPace()); Forget(window); }
+    }
+
+    static readonly string[] Paces = ["_boardPace", "_ownPace", "_matchesPace"];
+    static void Forget(MainWindow window) { var kept = typeof(MainWindow).GetField("_rankedKept", Any)!.GetValue(window)!; kept.GetType().GetMethod("Clear")!.Invoke(kept, null); }
+
+    // How often the ranked board, the player's own row and their matches are asked for: a good answer, a broken service, one that is
+    // slow, a page that is left, a window that is minimized, a ranked match that ended. The clock is moved by hand.
+    internal static void Ranked(string root)
+    {
+        using var net = new Service(); var pc = SteadyClock.Pc; var gone = TimeSpan.Zero; var old = Variables.ToDictionary(v => v, Environment.GetEnvironmentVariable);
+        try
+        {
+            SteadyClock.Pc = () => DateTime.UtcNow + gone;
+            foreach (var (name, value) in new[] { (Notices.Variable, net.At + "/notices/launcher.json"), ("SSBU_OFFICIAL_LOBBY", "127.0.0.1:" + net.Port), ("OPENSMASH_SUPABASE_URL", net.At), ("OPENSMASH_SUPABASE_KEY", "test"), ("OPENSMASH_GITHUB_API", net.At), ("OPENSMASH_GITHUB_WEB", net.At) }) Environment.SetEnvironmentVariable(name, value);
+            Made(root); string file = Path.Combine(root, "config", "session.dat");
+            if (OperatingSystem.IsWindows()) File.WriteAllBytes(file, System.Security.Cryptography.ProtectedData.Protect("kept"u8.ToArray(), "opensmash session"u8.ToArray(), System.Security.Cryptography.DataProtectionScope.CurrentUser));
+            else File.WriteAllText(file, "kept");
+            const string Mine = """{"season":{"name":"Season 1"},"placement_games":5,"ranked_fighters":[],"recent":[{"fighter":"mario","opponent":"Ann","won":true,"rating_before":1500,"rating_after":1510}]}""";
+            Func<string, string, Reply?> good = (p, _) => p.EndsWith("/my_ranked") ? Text(Mine) : null;
+            net.Odd = good;
+            var window = Opened(root); var s = window.Surface; var c = s.Community; c.Enabled = true; window.AccountInit(root);
+            typeof(MainWindow).GetField("_communityOn", Any)!.SetValue(window, true); typeof(MainWindow).GetField("_communityRoot", Any)!.SetValue(window, root); typeof(MainWindow).GetField("_profileSeen", Any)!.SetValue(window, true);
+            s.Navigate("settings"); Do(window, "AccountTakeUp", root, false); Wait(() => false, 0.5);
+            int Mines() => net.Count("/my_ranked"); int Boards() => net.Count("/ranked_board"); int All() => Mines() + Boards();
+            void Call(string name) => Dispatcher.UIThread.InvokeAsync(() => typeof(MainWindow).GetMethod(name, Any)!.Invoke(window, null));
+            // (every way a page or the window asks, as often as they like)
+            void Everything(int times = 5) { for (int i = 0; i < times; i++) { Do(window, "RankedRefresh", false); Do(window, "MatchesRefresh", false); Do(window, "RankedMineRefresh", false); Do(window, "ArenaLook", false, false); Call("RankedAgain"); Do(window, "ProfileHeal"); } Wait(() => false, 0.2); }
+            Check(c.SignedIn, "ranked: signed in"); Everything(); Check(All() == 0, $"ranked: nothing is asked for on a page without it ({All()})");
+            s.Navigate("profile"); Everything();
+            Check(Mines() == 1 && Boards() == 2 && c.RankedRows?.Count == 1 && c.Matches?.Count == 1, $"ranked: Profile opened: the matches once, the board and the player's own row once ({Mines()}, {Boards()})");
+            gone += TimeSpan.FromMinutes(4); Everything(); Check(All() == 3, $"ranked: four minutes later nothing again ({All()})");
+            gone += TimeSpan.FromMinutes(1.5); Everything(); Check(Mines() == 2 && Boards() == 4, $"ranked: after five minutes once more ({Mines()}, {Boards()})");
+            window.WindowState = Avalonia.Controls.WindowState.Minimized; gone += TimeSpan.FromMinutes(6); Everything(); Check(All() == 6, $"ranked: a minimized window asks nothing ({All()})");
+            window.WindowState = Avalonia.Controls.WindowState.Normal; Everything(); Check(Mines() == 3 && Boards() == 6, $"ranked: on screen again, once ({Mines()}, {Boards()})");
+            typeof(MainWindow).GetField("_arenaHidden", Any)!.SetValue(window, true); Dispatcher.UIThread.InvokeAsync(() => typeof(MainWindow).GetMethod("ArenaHideForGame", Any)!.Invoke(window, [false])); Wait(() => Mines() == 4, 5); Everything();
+            Check(Mines() == 4 && Boards() == 7, $"ranked: a ranked match ended: the player's matches and row once more, at once ({Mines()}, {Boards()})");
+            foreach (var (name, slow) in new[] { ("a service that answers 500", false), ("a service that answers nothing in time", true) })
+            {
+                // (in time: the account's own limit of 20 seconds, made short here)
+                gone += TimeSpan.FromMinutes(6); net.Odd = (p, _) => p.EndsWith("/my_ranked") || p.EndsWith("/ranked_board") ? slow ? new Reply(200, new byte[400], PauseMs: 50) : Text("{\"code\":\"57014\",\"message\":\"canceling statement due to statement timeout\"}", 500) : null;
+                if (slow) ((HttpClient)typeof(Account).GetField("http", Any)!.GetValue(window.AccountForTests!)!).Dispose();
+                if (slow) typeof(Account).GetField("http", Any)!.SetValue(window.AccountForTests!, new HttpClient { Timeout = TimeSpan.FromSeconds(0.5) });
+                int from = All(); var steps = new List<int>(); Everything(2); steps.Add(All() - from);
+                foreach (int wait in new[] { 30, 60, 120, 300, 300 })
+                {
+                    gone += TimeSpan.FromSeconds(wait - 8); int had = All(); Everything(2); if (All() != had) steps.Add(-wait);
+                    gone += TimeSpan.FromSeconds(9); Everything(2); steps.Add(All() - had);
+                }
+                Check(steps.SequenceEqual([3, 3, 3, 3, 3, 3]), $"ranked: {name}: asked again after 30, 60, 120, 300 and 300 seconds, once each ({string.Join(" ", steps)})");
+                Check(c.RankedRows?.Count == 1 && c.Matches?.Count == 1 && c.MyRank != null && Drawn(window) == null, $"ranked: {name}: the board, the matches and the rank stay on the page");
+                from = All(); Dispatcher.UIThread.InvokeAsync(() => c.RankedRegion = 1); c.RankedRows = null; c.RankedAsked = false; Everything(1);
+                Check(All() == from && c.RankedAsked && c.RankedFailed, $"ranked: {name}: another region waits as well, and says there is no answer"); c.RankedRegion = 0; Everything(1);
+                Check(All() == from && c.RankedRows?.Count == 1 && !c.RankedFailed, $"ranked: {name}: the first region's board is there again");
+                gone += TimeSpan.FromSeconds(31); for (int i = 0; i < 4; i++) Do(window, "RankedRefresh", true); int pressed = net.Count("/ranked_board");
+                gone += TimeSpan.FromMinutes(6); net.Odd = good; if (slow) { typeof(Account).GetField("http", Any)!.SetValue(window.AccountForTests!, new HttpClient()); } from = All(); Everything();
+                Check(All() - from == 3 && !c.RankedFailed, $"ranked: {name}: well again, each once ({All() - from}, {pressed})");
+            }
+            window.Close();
+        }
+        finally { SteadyClock.Pc = pc; foreach (var (name, value) in old) Environment.SetEnvironmentVariable(name, value); }
+        if (Failed.Count > 0) throw new Exception(Failed.Count + " failed:\n" + string.Join("\n", Failed));
     }
 
     // Players and boards of every size: what is drawn stands in its place and says nothing senseless.

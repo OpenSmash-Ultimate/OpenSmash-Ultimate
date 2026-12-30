@@ -276,6 +276,13 @@ if(args.Length==3&&args[0]=="--odd-answers"&&args[1]=="dates")
     AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
     OddAnswerChecks.Dates(args[2]);return;
 }
+if(args.Contains("--ranked-asks"))
+{   // (only how often the ranked board and the player's matches are asked for, OddAnswerChecks.cs)
+    string only=Directory.CreateTempSubdirectory("opensmash-ranked-asks-").FullName;
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{OddAnswerChecks.Ranked(only);}finally{Directory.Delete(only,true);}
+    return;
+}
 if(args.Contains("--odd-answers"))
 {   // (only answers that are wrong instead of missing, OddAnswerChecks.cs)
     string only=Directory.CreateTempSubdirectory("opensmash-odd-answers-").FullName;

@@ -75,4 +75,33 @@ namespace OpenSmash.Core
         public static bool Fresh(DateTime lastUtc, DateTime nowUtc, TimeSpan interval) =>
             lastUtc != DateTime.MinValue && nowUtc - lastUtc < interval - TimeSpan.FromSeconds(5);
     }
+
+    /// <summary>When one thing may be asked of the accounts service: a good answer is good for CommunityPoll.Interval (5 minutes); after an
+    /// ask that failed (an error of the service's, no answer in time, no connection) the next one waits 30 seconds, then 60, 120 and 300,
+    /// whoever asks for it, and what was shown stays. A press of "Try again" waits the first 30 seconds only.</summary>
+    public sealed class AskPace
+    {
+        static readonly int[] Waits = { 30, 60, 120, 300 };
+        DateTime last = DateTime.MinValue, next = DateTime.MinValue;
+        string of = "";
+        int failed;
+
+        /// <summary>the last ask failed and its wait is not over</summary>
+        public bool Waiting(DateTime nowUtc, bool pressed = false) => failed > 0 && nowUtc < (pressed ? last + TimeSpan.FromSeconds(Waits[0]) : next);
+        /// <summary>the last ask failed and its wait is over</summary>
+        public bool Again(DateTime nowUtc) => failed > 0 && nowUtc >= next;
+        /// <summary>to be asked for now: never asked, for somebody else, too old, or failed long enough ago</summary>
+        public bool Due(string whose, DateTime nowUtc, bool pressed = false) =>
+            !Waiting(nowUtc, pressed) && (failed > 0 || of != whose || !CommunityPoll.Fresh(last, nowUtc, CommunityPoll.Interval));
+
+        public void Asking(string whose, DateTime nowUtc) { of = whose; last = nowUtc; next = nowUtc + TimeSpan.FromSeconds(Waits[0]); }   // (while it is on its way nobody else asks)
+        public void Answered(bool good, DateTime nowUtc)
+        {
+            last = nowUtc;
+            if (good) { failed = 0; return; }
+            next = nowUtc + TimeSpan.FromSeconds(Waits[Math.Min(failed++, Waits.Length - 1)]);
+        }
+        /// <summary>the answer is out of date (a ranked match was played, another player): asked for at the next chance; a wait after a failure stays</summary>
+        public void Old() => of = "";
+    }
 }

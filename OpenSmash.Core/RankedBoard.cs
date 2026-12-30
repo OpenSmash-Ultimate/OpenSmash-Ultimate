@@ -156,6 +156,13 @@ namespace OpenSmash.Core
         public static async Task<RankedRow> PlayerAsync(Account account, string username, string tag) =>
             string.IsNullOrEmpty(username) ? null : Player(await AskAsync(account, null, username, 50), username, tag);
 
+        /// <summary>the same, and whether the service answered (no row in a good answer: not placed yet)</summary>
+        public static async Task<(bool Answered, RankedRow Row)> OwnAsync(Account account, string username, string tag)
+        {
+            var rows = await AskAsync(account, null, username, 50);
+            return (rows != null, Player(rows, username, tag));
+        }
+
         public static RankedRow Player(List<RankedRow> rows, string username, string tag) =>
             rows?.FirstOrDefault(r => r.Placed && r.Tag == NameCode.Of(tag) && string.Equals(r.Username, username, StringComparison.OrdinalIgnoreCase));
 

@@ -96,7 +96,7 @@ public sealed partial class MainWindow
     /// one now, not only once an hour</summary>
     async Task ArenaLook(bool force = false, bool release = false)
     {
-        _ = MatchesRefresh(); _ = RankedMineRefresh();   // (the player's rank beside Play: RankCard.cs; each sees to it that it doesn't ask too often)
+        _ = MatchesRefresh(); _ = RankedMineRefresh();   // (the player's rank beside Play: RankCard.cs; each sees to it that it doesn't ask too often, nor on a page without it)
         if (_arena == null || _arena.Busy) return;
         if (!force && SteadyClock.UtcNow - _arenaLookedAt < TimeSpan.FromSeconds(30)) return;
         _arenaLookedAt = SteadyClock.UtcNow;
@@ -142,7 +142,7 @@ public sealed partial class MainWindow
         if (game) { PresenceStop(); if (Surface.StartRanked) _ = HideForArena(); else HideWindow(); return; }
         ShowAfterGame();   // (MainWindow.Play.cs)
         PresenceStart();
-        _matchesOf = _rankedMineOf = ""; _ = MatchesRefresh(); _ = RankedMineRefresh();   // (what was just played counts)
+        _matchesPace.Old(); _ownPace.Old(); _ = MatchesRefresh(); _ = RankedMineRefresh();   // (what was just played counts)
     }
 
     async Task HideForArena()

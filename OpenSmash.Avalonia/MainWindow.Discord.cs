@@ -44,6 +44,7 @@ public sealed partial class MainWindow
             _healTimer.Tick += (_, _) =>
             {
                 if (ProfileShown && !Surface.GameRunning && SteadyClock.UtcNow >= _healAt) _ = ProfileHeal();
+                RankedAgain();
                 if (LobbyShown && SteadyClock.UtcNow - _communityAt >= CommunityFeed.Every) _ = CommunityRefresh();
                 AccountLook();   // (MainWindow.Account.cs)
                 ConnectionTick();
@@ -114,8 +115,6 @@ public sealed partial class MainWindow
         {
             await AccountAgain();
             // (one after the other, not all at once at a service that may be down)
-            if (c.RankedAsked && c.RankedFailed) await RankedRefresh(force: true);
-            if (c.SignedIn && c.MatchesAsked && c.Matches == null) { _matchesOf = ""; await MatchesRefresh(); }
             if (c.TopMasteryAsked && c.TopMastery == null) await ServiceRefresh();
             if (c.BoardFighter != null && c.FighterAsked && c.FighterRows == null) await FighterRefresh();
             if (_communityRoot is { } root && AccountMode && c.SignedIn && c.MasteryAsked && c.Mastery == null) await AccountLoadGsp(root);
@@ -139,7 +138,9 @@ public sealed partial class MainWindow
     // shown again: the accounts service asked at once when its last answer is older than the interval
     void CommunityShownAgain()
     {
-        if (!_communityOn || _serviceTimer == null || !ProfileShown) return;
+        if (!_communityOn || _serviceTimer == null) return;
+        if (RankShown) { _ = MatchesRefresh(); _ = RankedMineRefresh(); }   // (a ranked match may have ended meanwhile)
+        if (!ProfileShown) return;
         if (CommunityPoll.Due(_serviceAt, SteadyClock.UtcNow, CommunityPoll.Interval)) _ = ServiceRefresh();
     }
 
@@ -202,32 +203,52 @@ public sealed partial class MainWindow
     }
 
     // The Profile page's Ranked board (Visuals/ProfileArtwork.cs): SSBU Arena's ranked top 10 for the region picked there.
+    // It, the player's own row and their last matches are asked for only while a page that shows them is on screen, at most every
+    // 5 minutes and once more after a ranked match; after a failure less and less often (AskPace, OpenSmash.Core/CommunityPoll.cs).
+    // 0.6.4 asked at every return to the window, on any page, and its players were most of the load of a service that had fallen behind.
     bool _rankedBusy;
-    DateTime _rankedAt = DateTime.MinValue;
+    readonly AskPace _boardPace = new(), _ownPace = new(), _matchesPace = new();
+    bool RankShown => CommunityShown && !Surface.GameRunning && Surface.CurrentView is "profile" or "play";
     DateTime _boardAt = DateTime.MinValue;   // (the top mastery's last answer, ServiceRefresh)
-    async Task RankedRefresh(bool force = false)
+    /// <summary>what failed, asked for again once its wait is over</summary>
+    void RankedAgain()
+    {
+        if (!RankShown) return;
+        var now = SteadyClock.UtcNow;
+        if (_boardPace.Again(now) && ProfileShown) _ = RankedRefresh();
+        if (_ownPace.Again(now)) _ = RankedMineRefresh();
+        if (_matchesPace.Again(now)) _ = MatchesRefresh();
+    }
+
+    async Task RankedRefresh(bool pressed = false)
     {
         var c = Surface.Community;
-        _ = RankedMineRefresh(); _ = MatchesRefresh();
-        // (the accounts service: at most every 5 minutes; an ask that failed sooner, but not at every visit)
-        if (_rankedBusy || (!force && c.RankedAsked && (c.RankedFailed ? SteadyClock.UtcNow - _rankedAt < TimeSpan.FromSeconds(10) : CommunityPoll.Fresh(_rankedAt, SteadyClock.UtcNow, CommunityPoll.Interval)))) return;
+        _ = RankedMineRefresh(pressed); _ = MatchesRefresh();
+        if (!ProfileShown || _rankedBusy || RankedKept(c.RankedRegion)) return;
+        if (_boardPace.Waiting(SteadyClock.UtcNow, pressed))
+        {   // (another region was picked during the wait)
+            if (!c.RankedAsked) { c.RankedAsked = true; c.RankedFailed = c.RankedRows == null; Surface.InvalidateVisual(); }
+            return;
+        }
+        if (pressed && c.RankedRows == null) { c.RankedAsked = c.RankedFailed = false; Surface.InvalidateVisual(); }
         _rankedBusy = true;
         try
         {
             while (true)
             {
-                int region = c.RankedRegion;
+                int region = c.RankedRegion; _boardPace.Asking("", SteadyClock.UtcNow);
                 var rows = await RankedBoard.TopAsync(_account, RankedBoard.Regions[Math.Clamp(region, 0, RankedBoard.Regions.Length - 1)], 10);
+                _boardPace.Answered(rows != null, SteadyClock.UtcNow);
                 if (rows != null) _rankedKept[region] = (rows, SteadyClock.UtcNow);
                 if (region != c.RankedRegion)
                 {   // (another region was picked meanwhile: that one is asked for, unless it is known)
                     if (RankedKept(c.RankedRegion)) break;
+                    if (rows == null) { c.RankedAsked = true; c.RankedFailed = c.RankedRows == null; break; }   // (that one waits too)
                     continue;
                 }
                 c.RankedFailed = rows == null;
                 if (rows != null) c.RankedRows = rows;
                 c.RankedAsked = true;
-                _rankedAt = SteadyClock.UtcNow;
                 break;
             }
         }
@@ -244,35 +265,32 @@ public sealed partial class MainWindow
     {
         var c = Surface.Community;
         if (!_rankedKept.TryGetValue(region, out var kept)) return false;
-        (c.RankedRows, c.RankedAsked, c.RankedFailed, _rankedAt) = (kept.Rows, true, false, kept.At);
+        (c.RankedRows, c.RankedAsked, c.RankedFailed) = (kept.Rows, true, false);
         return CommunityPoll.Fresh(kept.At, SteadyClock.UtcNow, CommunityPoll.Interval);
     }
 
-    // The signed-in player's own ranked row, wherever on the board it is: asked for by name, at most every 5 minutes.
-    string _rankedMineOf = "";
-    DateTime _rankedMineAt = DateTime.MinValue;
-    async Task RankedMineRefresh()
+    // The signed-in player's own ranked row, wherever on the board it is: asked for by name.
+    async Task RankedMineRefresh(bool pressed = false)
     {
         var c = Surface.Community;
-        if (_account == null || c.Me is not { Username.Length: > 0 } me) return;
-        if (_rankedMineOf == me.Display && CommunityPoll.Fresh(_rankedMineAt, SteadyClock.UtcNow, CommunityPoll.Interval)) return;
-        (_rankedMineOf, _rankedMineAt) = (me.Display, SteadyClock.UtcNow);
-        var row = await RankedBoard.PlayerAsync(_account, me.Username, me.Tag);
+        if (_account == null || !RankShown || c.Me is not { Username.Length: > 0 } me || !_ownPace.Due(me.Display, SteadyClock.UtcNow, pressed)) return;
+        _ownPace.Asking(me.Display, SteadyClock.UtcNow);
+        var (answered, row) = await RankedBoard.OwnAsync(_account, me.Username, me.Tag);
+        _ownPace.Answered(answered, SteadyClock.UtcNow);
         if (row == null || c.Me?.Display != me.Display) return;   // (no answer: what was known stays)
         c.RankedMine = row;
         Surface.InvalidateVisual();
     }
 
-    // The player's last ranked matches: at most once a minute, as the rest of the account.
-    string _matchesOf = "";
-    DateTime _matchesAt = DateTime.MinValue;
-    async Task MatchesRefresh()
+    // The player's last ranked matches, and how they stand this season.
+    async Task MatchesRefresh(bool pressed = false)
     {
         var c = Surface.Community;
-        if (_account == null || !AccountMode || !c.SignedIn || c.Me is not { Username.Length: > 0 } me || !Visuals.ClassicSurface.CompetitiveOn) return;
-        if (_matchesOf == me.Display && SteadyClock.UtcNow - _matchesAt < TimeSpan.FromMinutes(1)) return;
-        (_matchesOf, _matchesAt) = (me.Display, SteadyClock.UtcNow);
+        if (_account == null || !AccountMode || !c.SignedIn || c.Me is not { Username.Length: > 0 } me || !Visuals.ClassicSurface.CompetitiveOn || !RankShown || !_matchesPace.Due(me.Display, SteadyClock.UtcNow, pressed)) return;
+        if (pressed && c.Matches == null) { c.MatchesAsked = false; Surface.InvalidateVisual(); }
+        _matchesPace.Asking(me.Display, SteadyClock.UtcNow);
         var (got, rank) = await RankedBoard.MineAsync(_account);
+        _matchesPace.Answered(got != null, SteadyClock.UtcNow);
         if (c.Me?.Display != me.Display) return;
         (c.Matches, c.MyRank, c.MatchesAsked) = (got ?? c.Matches, rank ?? c.MyRank, true);   // (no answer: what was known stays)
         Surface.InvalidateVisual();
@@ -359,13 +377,13 @@ public sealed partial class MainWindow
                 break;
             case "community:fighter": await FighterRefresh(); break;   // (a fighter was picked for the mastery board)
             // (a leaderboard that did not come: asked for again)
-            case "community:retry:ranked": _rankedMineOf = ""; c.RankedAsked = c.RankedFailed = false; Surface.InvalidateVisual(); await RankedRefresh(force: true); break;
-            case "community:retry:matches": _matchesOf = ""; c.MatchesAsked = false; Surface.InvalidateVisual(); await MatchesRefresh(); break;
+            case "community:retry:ranked": await RankedRefresh(pressed: true); break;
+            case "community:retry:matches": await MatchesRefresh(pressed: true); break;
             case "community:retry:mastery": c.TopMasteryAsked = false; _boardAt = DateTime.MinValue; Surface.InvalidateVisual(); await ServiceRefresh(); break;
             case "community:retry:fighter": c.FighterAsked = false; Surface.InvalidateVisual(); await FighterRefresh(); break;
             case "community:arena-board": Commands.OpenPath(RankedBoard.LeaderboardPage); break;
             case var region when region.StartsWith("community:region:") && int.TryParse(region["community:region:".Length..], out int r) && r >= 0 && r < RankedBoard.Regions.Length:
-                if (r != c.RankedRegion) { c.RankedRegion = r; c.RankedRows = null; c.RankedAsked = c.RankedFailed = false; bool known = RankedKept(r); Surface.InvalidateVisual(); if (!known) await RankedRefresh(force: true); }
+                if (r != c.RankedRegion) { c.RankedRegion = r; c.RankedRows = null; c.RankedAsked = c.RankedFailed = false; bool known = RankedKept(r); Surface.InvalidateVisual(); if (!known) await RankedRefresh(); }
                 break;
             case "community:cancel": _discordCancel?.Cancel(); break;
             case "community:signin" when root != null && !c.Busy:
