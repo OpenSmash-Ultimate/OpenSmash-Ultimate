@@ -370,8 +370,8 @@ namespace OpenSmash.Core
         }
 
         /// <summary>the save the game made in data, completed as the settings say, becomes the player's first one: file by file, the save
-        /// itself last. Never over a save that is there. What was done.</summary>
-        public static string TakeFirst(string root, string data)
+        /// itself last. Never over a save that is there. What was done (done: what CompleteFirst had to do before).</summary>
+        public static string TakeFirst(string root, string data, string done = null)
         {
             byte[] d = File.ReadAllBytes(SaveFile(data));
             string why = NotKnown(d);
@@ -395,7 +395,7 @@ namespace OpenSmash.Core
                 using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None)) { f.Write(d, 0, d.Length); f.Flush(true); }
                 File.Move(tmp, last, false);
             }
-            string said = "first save: made by the game, " + c;
+            string said = "first save: made by the game, " + (c.Total == 0 && done != null ? done : c.ToString());
             Log(root, said);
             return said;
         }

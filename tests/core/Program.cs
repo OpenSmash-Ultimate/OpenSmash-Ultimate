@@ -1088,7 +1088,7 @@ static class Program
                   && RankedBoard.ParseMatches("{\"message\":\"x\"}") == null && RankedBoard.ParseMatches("[]") == null && RankedBoard.ParseMatches("<html>") == null && await RankedBoard.MatchesAsync(null) == null,
                   "ranked matches: at most 10, none is an answer, an error is not");
             Check(RankedBoard.Player(rb, "vex", "7") == rb[0] && RankedBoard.Player(rb, "Vex", "0008") == null && RankedBoard.Player(rb, "Ann", "0000") == null && RankedBoard.Player(null, "Vex", "0007") == null
-                  && await RankedBoard.PlayerAsync(null, "Vex", 7) == null, "ranked board: a player's own row by name and number, once placed");
+                  && await RankedBoard.PlayerAsync(null, "Vex", "0007") == null, "ranked board: a player's own row by name and number, once placed");
         }
         // ---- the fighter icons kept on disk (Fighters.Icon): a made-up PNG from a fake address, the requests counted
         {

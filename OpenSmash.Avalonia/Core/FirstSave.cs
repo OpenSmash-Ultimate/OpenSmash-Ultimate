@@ -45,8 +45,8 @@ public static class FirstSave
             // (a save with its announcements left is better than none: the fighters are there, and the game tells the rest itself)
             why = await Run(p, data, log, true, cancellation);
             if (!CompleteSave.Made(data)) return "first save: not made, it was still being written" + (why != "" ? ", " + why : "");
-            string said = await Task.Run(() => CompleteSave.TakeFirst(p.Root, data), cancellation);
-            return $"{said}; before that {done} ({made:0} s); announcements {(why == "" ? "gone through" : "left to the first start: " + why)}, {clock.Elapsed.TotalSeconds:0} s in all";
+            string said = await Task.Run(() => CompleteSave.TakeFirst(p.Root, data, done), cancellation);
+            return $"{said} ({made:0} s); the add-ons' announcements {(why == "" ? "gone through" : "left to the first start: " + why)}, {clock.Elapsed.TotalSeconds:0} s in all";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException) { return "first save: not made, " + e.Message; }
         finally { await Task.Run(() => Clean(p), CancellationToken.None); }
@@ -58,8 +58,8 @@ public static class FirstSave
         info.ArgumentList.Add(p.PathIn("dump", "modules"));
         foreach (string key in info.Environment.Keys.Where(k => k.StartsWith("SSBU_", StringComparison.OrdinalIgnoreCase)).ToArray()) info.Environment.Remove(key);
         foreach (var (key, value) in Hidden(p.Root, data)) info.Environment[key] = value;
-        // (A: on, X: skip the rest, until as much is drawn as only the main menu draws; at four times the speed)
-        if (toMenu) (info.Environment["SSBU_SPEED"], info.Environment["SSBU_SEQ"]) = ("4", "@movie 20 @until:2500-9000/8:A+X/40 120");
+        // (A: on, X: skip the rest, until as much is drawn as the main menu draws, about 1,000 calls to an announcement's 90 or 250; as fast as this PC can)
+        if (toMenu) (info.Environment["SSBU_SPEED"], info.Environment["SSBU_SEQ"]) = ("0", "@movie 20 @until:900-9000/8:A+X/24 480");
         using var game = Process.Start(info) ?? throw new IOException("the game could not be started");
         using var job = WholeJob.Of(game, endsWithUs: true);   // (Windows: a launcher that is ended takes it along)
         var output = new StreamWriter(log, toMenu) { AutoFlush = true };

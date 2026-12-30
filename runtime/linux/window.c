@@ -210,7 +210,7 @@ int rt_window_init(void) {
     mode = display_window_mode();
     window = SDL_CreateWindow("Super Smash Bros. Ultimate", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
                               SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
-                              (warm_only() ? SDL_WINDOW_HIDDEN : mode == DISPLAY_WINDOWED ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP));
+                              (warm_only() || getenv("SSBU_MAKES_SAVE") ? SDL_WINDOW_HIDDEN : mode == DISPLAY_WINDOWED ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP));
     if (!window) {
         fprintf(stderr, "[gfx] cannot create the window: %s\n", SDL_GetError());
         return 0;

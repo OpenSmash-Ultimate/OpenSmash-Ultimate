@@ -45,7 +45,7 @@ static class RankChecks
         }
         void Is(string? answer, bool signedIn = true, bool asked = true, bool unreachable = false, bool resuming = false)
         {
-            c.Me = signedIn ? new Profile { Username = "Player", Tag = 7 } : null; c.MyRank = answer == null ? null : RankedBoard.ParseMe(answer); c.MatchesAsked = asked; c.Unreachable = unreachable; c.Resuming = resuming;
+            c.Me = signedIn ? new Profile { Username = "Player", Tag = "0007" } : null; c.MyRank = answer == null ? null : RankedBoard.ParseMe(answer); c.MatchesAsked = asked; c.Unreachable = unreachable; c.Resuming = resuming;
             c.RankedMine = signedIn && c.MyRank?.Best is { Placed: true } best ? RankedBoard.Parse($"[{{\"rank\":128,\"region_rank\":37,\"region\":\"eu\",\"username\":\"Player\",\"tag\":7,\"rating\":{(int)best.Rating},\"wins\":1,\"losses\":0,\"placed\":true,\"tier\":\"{best.Tier}\",\"tier_color\":\"{best.TierColor}\",\"fighters\":[]}}]")!.FirstOrDefault() : null;
         }
         (string Name, Action Set, string Says)[] all =

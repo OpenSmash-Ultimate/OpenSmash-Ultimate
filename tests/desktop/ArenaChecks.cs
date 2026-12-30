@@ -213,7 +213,7 @@ static class ArenaChecks
         surface.Community.AccountMode = true;
         Buttons("ready", "arena:signin", "arena:offline"); Buttons("update-available", "arena:update", "arena:signin");
         // signed in without a picture: only the name, the same whatever panel the pointer passes; where it does not fit, the plain disc
-        surface.Community.Me = new OpenSmash.Core.Profile { Username = "Player", Tag = 7 };
+        surface.Community.Me = new OpenSmash.Core.Profile { Username = "Player", Tag = "0007" };
         surface.Navigate("play"); if (hits.Any(h => h.Id == "play:back")) surface.Activate("play:back"); Frame("header"); Frame("header"); byte[]? plain = null;
         foreach (string panel in new[] { "play:open:vanilla", "play:open:hdr", "play:open:arena" })
         {
@@ -222,7 +222,7 @@ static class ArenaChecks
             var seen = Pixels(frame!, chip); Check(plain == null || plain.AsSpan().SequenceEqual(seen), "the name at the top looks the same with the pointer on " + panel); plain ??= seen;
         }
         // the longest name with six numbers behind it: whole, and beside the pages' names, at every width of the window
-        surface.Community.Me = new OpenSmash.Core.Profile { Username = "MWMWMWMWMWMWMWMW", Tag = 123456 };
+        surface.Community.Me = new OpenSmash.Core.Profile { Username = "MWMWMWMWMWMWMWMW", Tag = "123456" };
         foreach (string language in new[] { "en", "de", "fr", "ja" })
         {
             UiLocale.Select(language);
@@ -233,7 +233,7 @@ static class ArenaChecks
                 if (w >= 1280) Check(name.Width > 120, $"{language}, {w} wide: the whole name is there");
             }
         }
-        UiLocale.Select("en"); surface.Community.Me = new OpenSmash.Core.Profile { Username = "Player", Tag = 7 };
+        UiLocale.Select("en"); surface.Community.Me = new OpenSmash.Core.Profile { Username = "Player", Tag = "0007" };
         window.Width = 900; window.Height = 560; Frame("header-narrow"); Check(hits.Any(h => h.Id == "nav:profile" && h.R.Width >= 30), "a narrow window still opens the profile from the top"); window.Width = 1440; window.Height = 810;
         surface.Community.Me = null;
         surface.Community.AccountMode = false;

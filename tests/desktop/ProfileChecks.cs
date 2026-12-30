@@ -125,7 +125,7 @@ static class ProfileChecks
             surface.Activate("comp:fighter");
             // the player further down than the ten: a row of their own under them, on the boards they are on
             {
-                var ten=c.RankedRows!;var mine=RankedBoard.Player(ten,"Player",7)!;long was=mine.Rank;var place=c.Mastery.Rank;
+                var ten=c.RankedRows!;var mine=RankedBoard.Player(ten,"Player","0007")!;long was=mine.Rank;var place=c.Mastery.Rank;
                 bool Below(string tab)=>(bool)type.GetMethod("MeBelow",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(surface,[tab])!;
                 Check(!Below("ranked")&&!Below("mastery"),"Profile: the player's row is not shown twice");
                 c.RankedRows=ten.Where(r=>r!=mine).ToList();c.RankedMine=mine;(mine.Rank,mine.Region,mine.RegionRank)=(1204,"eu",318);
