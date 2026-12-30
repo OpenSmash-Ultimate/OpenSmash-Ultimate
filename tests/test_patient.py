@@ -2,6 +2,7 @@
 while another program reads the new files is tried again, and named for what it is when it stays refused. No downloads."""
 import hashlib
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -75,6 +76,45 @@ class Patient(Base):
         self.assertEqual(left, [])
         self.assertFalse(old.exists())
         patient.rmtree(old, self.log)   # (not there: nothing to do)
+
+    @WINDOWS
+    def test_a_file_of_the_build_held_for_a_moment(self):
+        old = self.dir / 'main' / 'g0236.c'   # (0.6.4: a build ended there, WinError 32)
+        old.parent.mkdir()
+        old.write_text('x')
+        left = self.held(old, let_go=True)
+        patient.remove(old, self.log)
+        self.assertEqual(left, [])
+        self.assertFalse(old.exists())
+
+    @WINDOWS
+    def test_the_program_that_has_it_is_named(self):
+        old = self.dir / 'g0236.c'
+        old.write_text('x')
+        other = subprocess.Popen([sys.executable, '-c', 'import sys; f = open(sys.argv[1]); print(1, flush=True); sys.stdin.read()', str(old)],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        other.stdout.readline()
+        try:
+            self.assertEqual(len(patient.holders(old)), 1)
+            with mock.patch.object(patient, 'WAIT', 1), self.assertRaisesRegex(
+                    patient.Refused, r'Windows refused deleting .*g0236\.c for \d s \(.*WinError 32.*It is open in: \S.*Close that'):
+                patient.remove(old, self.log)
+        finally:
+            other.communicate()
+        self.assertEqual(patient.holders(old), [])
+        patient.remove(old, self.log)
+
+    @WINDOWS
+    def test_only_a_held_file_is_waited_for(self):
+        for number, waited in ((112, False), (39, False), (3, False), (5, True), (32, True), (33, True), (1224, True)):
+            error, slept = OSError(22, 'no', 'g', number), []
+            clock = types.SimpleNamespace(monotonic=lambda: sum(slept), sleep=slept.append)
+            with mock.patch.object(patient, 'time', clock), self.assertRaises(OSError) as e:
+                patient.again(mock.Mock(side_effect=error), 'x', self.log)
+            self.assertEqual((bool(slept), isinstance(e.exception, patient.Refused)), (waited, waited), number)
+            if waited:   # (longer and longer, and never past the limit)
+                self.assertEqual(slept[:6], [0.25, 0.5, 1, 2, 4, 4])
+                self.assertLess(sum(slept), patient.WAIT + 0.2)
 
     def test_other_failures_are_told_at_once(self):
         began = time.monotonic()

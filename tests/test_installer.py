@@ -382,6 +382,30 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertIn("$lock = Open-UpdateLock $lockFile", installer)
         self.assertIn("[IO.File]::Open($LockFile, 'OpenOrCreate', 'ReadWrite', 'Read')", installer)
 
+    def test_a_source_file_another_program_has_is_waited_for(self):
+        # (0.6.4: runtime/recomp.h "with a user-mapped section open" stopped an update) held for a moment: waited for; held for good:
+        # the program is named; any other error: at once
+        with tempfile.TemporaryDirectory() as tmp:
+            new, old, mapped = (os.path.join(tmp, n) for n in ('new.h', 'recomp.h', 'mapped.h'))
+            for p, t in ((new, 'new'), (old, 'old'), (mapped, 'old')):
+                Path(p).write_text(t)
+            code = ('import mmap,sys; f = open(sys.argv[1], "rb"); m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ); '
+                    'print(1, flush=True); sys.stdin.read()')
+            other = subprocess.Popen([sys.executable, '-c', code, mapped], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            other.stdout.readline()
+            try:
+                out = ps_text(f"$new = '{new}'; $old = '{old}'; $mapped = '{mapped}'; $ErrorActionPreference = 'Stop'; "
+                              "$global:n = 0; $held = [IO.File]::Open($old, 'Open', 'Read', 'None'); "
+                              "Invoke-WithRetry { if (++$global:n -eq 3) { $held.Dispose() }; Copy-Item -LiteralPath $new -Destination $old -Force } -File $old; "
+                              "'TRIES ' + $global:n + ' ' + [IO.File]::ReadAllText($old); "
+                              "try { Invoke-WithRetry { Copy-Item -LiteralPath $new -Destination $mapped -Force } -File $mapped -Seconds 1 } catch { 'HELD ' + $_.Exception.Message }; "
+                              "$global:n = 0; try { Invoke-WithRetry { $global:n++; throw (New-Object IO.IOException 'full', -2147024784) } -Tries 1 -File $old } catch { 'ONCE ' + $global:n + ' ' + $_.Exception.Message }")
+            finally:
+                other.communicate()
+        self.assertIn('TRIES 3 new', out)
+        self.assertRegex(out, r'HELD .*It is open in: \S')
+        self.assertIn('ONCE 1 full', out)
+
     def test_update_zip_leaves_tests_out(self):
         # (0.5.9: an antivirus quarantining tests\desktop\NativeWindowChecks.cs stopped the update) tests/ is not
         # unpacked, and the old version's tests/ files are not removed either; SSBU_UPDATE_TESTS=1: as before
@@ -1682,8 +1706,8 @@ class HeldDownloadTests(unittest.TestCase):
             new, exe = Path(tmp, 'x.exe.partial'), Path(tmp, 'x.exe')
             new.write_bytes(b'new')
             with open(new, 'rb') as f:
-                out = ps_text(f"$MoveTries = 2; try {{ Move-Patiently '{new}' '{exe}' 'the launcher' }} catch {{ 'SAID: ' + $_.Exception.Message }}")
-                self.assertRegex(' '.join(out.split()), 'SAID: the launcher is there, but Windows refused to put it in its place, 2 times: .*antivirus')
+                out = ps_text(f"$HeldSeconds = 2; try {{ Move-Patiently '{new}' '{exe}' 'the launcher' }} catch {{ 'SAID: ' + $_.Exception.Message }}")
+                self.assertRegex(' '.join(out.split()), 'SAID: the launcher is there, but Windows refused to put it in its place for 2 s: .*antivirus')
                 self.assertEqual((new.exists(), exe.exists()), (True, False))
                 timer = threading.Timer(3, f.close)
                 timer.start()

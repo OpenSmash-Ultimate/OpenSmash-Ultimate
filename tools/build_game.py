@@ -87,6 +87,7 @@ import time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
+import again  # noqa: E402
 import patient  # noqa: E402
 ROOT = os.path.dirname(TOOLS)
 # the system the game is built for, on it: Windows, Linux (tools/linux) or macOS (tools/mac)
@@ -108,6 +109,25 @@ def check_dir():
     d = os.path.join(ROOT, "build", "checks")
     os.makedirs(d, exist_ok=True)
     return d
+
+
+@contextlib.contextmanager
+def check_folder():
+    """A new folder in check_dir(), taken away after the check as far as Windows lets it: the test program was just made, and an
+    antivirus that still read it ended the whole build (0.6.4, WinError 32). What stays goes at the next check."""
+    d, start = check_dir(), "opensmash-check-"
+    for old in os.listdir(d):
+        path = os.path.join(d, old)
+        with contextlib.suppress(OSError):   # (gone already)
+            if old.startswith(start) and time.time() - os.path.getmtime(path) > 3600:   # (not one of a check that is running)
+                shutil.rmtree(path, ignore_errors=True)
+    tmp = tempfile.mkdtemp(prefix=start, dir=d)
+    try:
+        yield tmp
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 EXEFS_FILES = ("main", "main.npdm", "rtld", "sdk", "subsdk0")
 FONT_FILES = ("nintendo_udsg-r_std_003.bfttf", "nintendo_udsg-r_org_zh-cn_003.bfttf",
               "nintendo_udsg-r_ext_zh-cn_003.bfttf", "nintendo_udjxh-db_zh-tw_003.bfttf",
@@ -139,13 +159,23 @@ def shown(path):
     return path.replace("\\", "/") if LINUX or MACOS else path
 
 
+def run_tool(args):
+    """The exit code of a command. (Windows) A tool of ours goes through tools/again.py: begun again when another program had a file it
+    needed, and once more, whole, after a value that cannot be."""
+    ours = os.name == "nt" and len(args) > 1 and args[0] == sys.executable and args[1].endswith(".py")
+    return subprocess.run([args[0], os.path.join("tools", "again.py"), *args[1:]] if ours else args, cwd=ROOT).returncode
+
+
 def run(args, failure, by_code=None):
     """Run a tool from the port's folder, showing its command; `failure` explains a failed run (by_code {exit code: text}:
     one that ended with that code)."""
     log("  " + subprocess.list2cmdline(["python" if a == sys.executable else a for a in args]))
-    code = subprocess.run(args, cwd=ROOT).returncode
+    code = run_tool(args)
     if code:
         import disk_room
+        if code == again.KEPT:
+            raise Failed("Another program has a file of OpenSmash open (the message above names it). Close it, or wait until an antivirus is "
+                         "done, then go on: it carries on where it stopped.")
         raise Failed((by_code or {}).get(code) or
                      (disk_room.said(ROOT) or (disk_room.FULL if MACOS else None) if code == disk_room.EXIT else None) or failure)
 
@@ -460,7 +490,7 @@ def windows_compiler_problem(cc):
     else:
         fix = ("Check that Visual Studio has Desktop development with C++ (with a Windows SDK) and C++ Clang tools "
                "for Windows (setup guide step 4).")
-    with tempfile.TemporaryDirectory(prefix="opensmash-check-", dir=check_dir()) as tmp:
+    with check_folder() as tmp:
         src, obj, rsp, exe = (os.path.join(tmp, "check" + ext) for ext in (".c", ".obj", ".rsp", ".exe"))
         with open(src, "w") as f:
             f.write("#include <windows.h>\n#include <stdio.h>\n#include <d3d11.h>\n#include <d3dcompiler.h>\n"
@@ -809,7 +839,7 @@ def check_linux_tools():
     if gone:
         raise Failed(f"{', '.join(gone)} missing from {install_linux.INCLUDE}, and the build needs them (a package can be "
                      "installed without its headers). Run install-opensmash.sh: it puts back the packages they come with.")
-    with tempfile.TemporaryDirectory(prefix="opensmash-check-", dir=check_dir()) as tmp:
+    with check_folder() as tmp:
         src, exe = os.path.join(tmp, "check.cpp"), os.path.join(tmp, "check")
         with open(src, "w") as f:
             f.write(LINUX_CHECK_KIT if tc.KIT else LINUX_CHECK)
@@ -907,7 +937,7 @@ def check_mac_tools():
         raise Failed("third_party/opus or third_party/libvpx is missing: this OpenSmash folder is incomplete. "
                      "Download it again.")
     includes = ["-F", tc.SDL3_DIR, "-I", os.path.join(codec_libs.OPUS, "include"), "-I", codec_libs.VPX]
-    with tempfile.TemporaryDirectory(prefix="opensmash-check-", dir=check_dir()) as tmp:
+    with check_folder() as tmp:
         jobs = []
         for name, text in MAC_CHECK.items():
             with open(os.path.join(tmp, name), "w") as f:

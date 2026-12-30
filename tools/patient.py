@@ -8,32 +8,68 @@ import os
 import shutil
 import time
 
-WAIT, PAUSE, SAY = 30, 0.5, 2   # (seconds: tried for so long, so far apart, and said once it lasts so long)
+# (seconds: tried for so long; the first pause, each the double of the one before up to the longest; said once it lasts so long)
+WAIT, PAUSE, LONGEST, SAY = 30, 0.25, 4, 2
+# access denied, in use, a part of it locked, a folder "not empty" whose last deleted file another program still has open, mapped
+# into another program's memory. Nothing else is waited for: a full disk stays full.
+HELD = (5, 32, 33, 145, 1224)
 
 
 class Refused(PermissionError):
     """Still refused after WAIT seconds: str() is the sentence for the player."""
 
 
-def again(do, what, log=print):
-    """do()'s result; tried again while Windows refuses it. `what` names the thing in the messages."""
-    began, said = time.monotonic(), False
+def holders(path):
+    """The names of the programs that have the file open, as Windows' Restart Manager tells anyone who asks; [] when it does not know
+    (an antivirus works below it), or on another system."""
+    if os.name != "nt" or not os.path.isfile(path):
+        return []
+    import ctypes
+    from ctypes import byref, c_uint32 as u32, c_wchar as wchar
+
+    class Process(ctypes.Structure):   # (RM_PROCESS_INFO)
+        _fields_ = [("pid", u32), ("started", u32 * 2), ("name", wchar * 256), ("service", wchar * 64), ("kind", u32), ("status", u32),
+                    ("session", u32), ("restartable", u32)]
+    try:
+        rm = ctypes.WinDLL("rstrtmgr")
+        session, key = u32(), ctypes.create_unicode_buffer(33)
+        if rm.RmStartSession(byref(session), 0, key):
+            return []
+        try:
+            needed, count, why, found = u32(), u32(16), u32(), (Process * 16)()
+            files = (ctypes.c_wchar_p * 1)(os.path.abspath(path))
+            if rm.RmRegisterResources(session, 1, files, 0, None, 0, None) or rm.RmGetList(session, byref(needed), byref(count), found, byref(why)):
+                return []
+            return sorted({p.name for p in found[:count.value] if p.name and p.pid != os.getpid()})
+        finally:
+            rm.RmEndSession(session)
+    except (OSError, AttributeError):
+        return []
+
+
+def again(do, what, log=print, path=None):
+    """do()'s result; tried again while Windows refuses it. `what` names the thing in the messages; path: the file, to say who has it."""
+    began, said, pause = time.monotonic(), False, PAUSE
     while True:
         try:
             done = do()
         except OSError as e:
-            # (145: a folder "not empty", whose last deleted file another program still has open)
-            if os.name != "nt" or not (isinstance(e, PermissionError) or getattr(e, "winerror", None) == 145):
+            if os.name != "nt" or not (isinstance(e, PermissionError) or getattr(e, "winerror", None) in HELD):
                 raise
             waited = time.monotonic() - began
             if waited >= WAIT:
+                who = holders(path) if path else []
+                if who:
+                    raise Refused(f"Windows refused {what} for {waited:.0f} s ({e}). It is open in: {', '.join(who)}. Close that, then run "
+                                  "this again.") from e
                 raise Refused(f"Windows refused {what} for {waited:.0f} s ({e}). Another program holds its files, most often an "
                               "antivirus that reads what is new. Wait until it is done, or leave the OpenSmash folder out of its "
                               "checks, then run this again.") from e
             if waited >= SAY and not said:
                 said = True
                 log(f"  Windows refuses {what} (another program holds its files, an antivirus most often): trying again for up to {WAIT} s")
-            time.sleep(PAUSE)
+            time.sleep(min(pause, max(0.05, WAIT - waited)))
+            pause = min(2 * pause, LONGEST)
         else:
             if said:
                 log(f"  {what}: done after {time.monotonic() - began:.0f} s")
@@ -43,6 +79,11 @@ def again(do, what, log=print):
 def replace(new, name, what=None, log=print):
     """os.replace(new, name)"""
     return again(lambda: os.replace(new, name), what or "putting " + os.path.basename(name) + " in place", log)
+
+
+def remove(path, log=print):
+    """os.remove(path)"""
+    return again(lambda: os.remove(path), "deleting " + os.path.join(os.path.basename(os.path.dirname(path)), os.path.basename(path)), log, path)
 
 
 def rmtree(folder, log=print):
