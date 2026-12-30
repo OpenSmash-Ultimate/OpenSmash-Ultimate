@@ -52,6 +52,7 @@
 #elif defined SSBU_HAVE_SDL2
 #include <SDL.h>
 #include <dlfcn.h>
+#include <pthread.h>
 #endif
 
 /* The pad's own controls, numbered as SDL3 numbers its gamepad buttons (a stable ABI). */
@@ -1947,6 +1948,14 @@ static void sdl_poll(PadState fresh[PAD_SLOTS], char names[PAD_SLOTS][48], PadIn
  * alone, and SDL_GameControllerUpdate here reads them and finds the ones that came and went.
  * SDL2's joystick calls take its joystick lock, so this thread may make them. Face buttons are
  * positional (SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0): A is the bottom one, as SDL3's SOUTH. */
+/* The window's thread takes SDL's events under this lock (linux/window.c), and this thread makes its SDL calls under it.
+ * sdl2-compat (SDL2's calls on SDL3: what most distributions ship as SDL2 now) frees and makes its lists of joysticks and
+ * controllers again, with no lock, for each "controller came" or "controller went" event, on the thread that sends the event
+ * and again on the one that takes it. Both at once broke malloc's lists, and the game ended with "malloc(): unaligned tcache
+ * chunk detected" when a controller was plugged in or lost its connection (sdl2-compat 2.32.76). */
+static pthread_mutex_t sdl_mutex = PTHREAD_MUTEX_INITIALIZER;
+void pad_sdl_lock(int on) { if (on) pthread_mutex_lock(&sdl_mutex); else pthread_mutex_unlock(&sdl_mutex); }
+
 static const char *(*p_SDL_GameControllerPath)(SDL_GameController *);   /* (SDL 2.24 and later) */
 
 static int sdl_start(void) {
@@ -2058,6 +2067,10 @@ static int sdl_start(void) { return 0; }
 static void sdl_poll(PadState fresh[PAD_SLOTS], char names[PAD_SLOTS][48], PadInfo info[PAD_SLOTS]) { (void)fresh; (void)names; (void)info; }
 #endif
 
+#ifndef SSBU_HAVE_SDL2
+static void pad_sdl_lock(int on) { (void)on; }
+#endif
+
 /* ---- controllers.ini again (the settings menu) ---------------------------------------- */
 static volatile LONG reload_asked;
 
@@ -2144,15 +2157,18 @@ static DWORD WINAPI input_thread(LPVOID unused) {
         int want = e && *e ? atoi(e) : cfg.switch2;
         ble_on = want > 0 && padble_start(want >= 2);
         if (want <= 0) fprintf(stderr, "[input] Switch 2 controllers over Bluetooth: off (controllers.ini switch2_bluetooth = 0)\n"); }
-    int sdl = sdl_start(), xinput = !sdl && xinput_start();
+    pad_sdl_lock(1);
+    int sdl = sdl_start();
+    pad_sdl_lock(0);
+    int xinput = !sdl && xinput_start();
     if (!sdl && !xinput && !usb_ignore && !ble_on) { fprintf(stderr, "[input] no SDL and no XInput: keyboard only\n"); return 0; }
     for (;;) {
         PadState fresh[PAD_SLOTS] = {0};
         char names[PAD_SLOTS][48] = {{0}};
         static PadInfo info[PAD_SLOTS];
         memset(info, 0, sizeof info);
-        if (InterlockedExchange(&reload_asked, 0)) config_reload(sdl);
-        if (sdl) sdl_poll(fresh, names, info);
+        if (InterlockedExchange(&reload_asked, 0)) { pad_sdl_lock(1); config_reload(sdl); pad_sdl_lock(0); }
+        if (sdl) { pad_sdl_lock(1); sdl_poll(fresh, names, info); pad_sdl_lock(0); }
         else if (xinput) xinput_poll(fresh, names, info);
         if (usb_ignore) usb_poll(fresh, names, info);
         if (ble_on) ble_poll(fresh, names, info);
