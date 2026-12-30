@@ -81,6 +81,48 @@ HLE_WRAP(71036f6620) {
     f_71036f6620_orig(c);
 }
 
+/* ---- the video decoder closed twice --------------------------------------------------------
+ * The movie library's decoders are components with a thread of their own. When the player stops, its
+ * thread tells the decoder to go to the state "loaded", then frees the buffers it had given it. The
+ * decoder's thread takes the order (subsdk0+0x2741a0), closes the decoder and only then looks whether every
+ * buffer is back (+0x275000): with one still out the answer is "not ready", the order stays in the
+ * queue and all of it is done once more 100 ms later, the closing included. The library has eight such
+ * closings; seven ask first whether the decoder is open, the one of the game's movies (+0x2a27a0) does
+ * not: it closes the closed one, whose lock is gone, and the SDK writes through the null pointer
+ * ("writing address 0x10" under subsdk0+0x2acc00, as the title screen's movie stops; from 0.6.2 on).
+ *
+ * The fix: that one asks too. With its lock gone it skips what is closed and does the rest (+0x273f60),
+ * as the other seven do. Nothing that worked goes another way: without the lock it always ended in
+ * that write. Its address is only ever called through a pointer, so its entry in the dispatch
+ * table is taken at the start (no HLE_WRAP: the game's own C and library stay as they are). */
+#define DECODER_CLOSE 0x2a27a0   /* in subsdk0: x0 the component */
+#define DECODER_REST 0x273f60    /* what each closing ends with: what the component had taken, given back */
+#define DECODER_SESSION 0x110    /* in the component: its decoder's own data */
+#define DECODER_LOCK 0x4038      /* in there: the lock, from the opening to the closing */
+
+static u64 decoder_close;   /* the library's own */
+
+static void close_decoder(Cpu *c) {
+    u64 own = ld64(c->x[0] + DECODER_SESSION);
+    if (own && !ld64(own + DECODER_LOCK)) {
+        static int said;
+        if (said++ < 4) fprintf(stderr, "[movie] the video decoder was closed already: not closed again\n");
+        rt_lookup(rt_module_subsdk0.base + DECODER_REST)(c);
+        return;
+    }
+    rt_lookup(decoder_close)(c);
+}
+
+/* Once the modules are loaded, before the game's threads start. */
+void movie_start(void) {
+    static const u32 CODE[] = {0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xf9408814, 0xaa0003f3, 0x91004280};
+    u64 at = rt_module_subsdk0.base + DECODER_CLOSE;
+    if (rt_module_subsdk0.text_size <= DECODER_CLOSE) return;   /* (another game: tools/mac/boottest) */
+    for (u32 i = 0; i < sizeof CODE / sizeof *CODE; i++)
+        if (ld32(at + i * 4) != CODE[i]) { fprintf(stderr, "[movie] the decoder's closing is not as expected: left alone\n"); return; }
+    decoder_close = rt_hook_function(at, rt_native(close_decoder, "a movie decoder's closing"));
+}
+
 /* ---- the player's pre-roll ---------------------------------------------------------------
  * The player's Start (main+0x36f26f0) waits, before it starts the audio and video renderers,
  * until both have something to show: the video renderer more than one picture ([[player+0x58]]

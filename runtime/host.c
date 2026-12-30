@@ -80,6 +80,7 @@ extern u64 gpu_stat_batches, gpu_stat_lists, gpu_stat_draws, gpu_stat_dispatches
     gfx_stat_shaders, gfx_stat_shader_failures, gfx_stat_textures, gfx_stat_unpacked, gfx_stat_watch_us, gfx_skip_shader, gfx_skip_topology,
     gfx_skip_target, gfx_stat_unmap_dropped;
 u64 present_frames(void);
+void movie_start(void);   /* (hle_movie.c) a movie decoder is not closed twice */
 void movie_test_start(void);   /* (hle_movie_skip.c) SSBU_SKIP_MOVIES, SSBU_SEQ's mark movie */
 void test_fight_start(void);   /* (hle_fight_test.c) SSBU_FIGHT_HASH, SSBU_DETERMINISTIC, SSBU_DEBUG_MATCH... */
 void gfx_report_compiles(void (*line)(const char *text));
@@ -3080,6 +3081,7 @@ int main(int argc, char **argv) {
     mod_refresh_init();   /* material lifetime hooks, before guest threads start */
     void elite_names_off(void);
     elite_names_off();   /* (hle_online_elite.c: a replay's label) */
+    movie_start();
     movie_test_start();
     void h264_open_ahead(const char *folder);   /* (gpu_h264.c: a movie's decoder, whose first opening is slow) */
     const char *warm_only = getenv("SSBU_VK_WARM_ONLY"), *shaders = getenv("SSBU_SHADER_CACHE");
