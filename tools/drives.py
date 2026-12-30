@@ -102,6 +102,88 @@ def _mac(path):
     return None
 
 
+UNKNOWN = "what drive it is on could not be told"
+# STORAGE_BUS_TYPE of a disk that is in the PC: SCSI, ATAPI, ATA, RAID, SAS, SATA, a virtual machine's, Storage Spaces, NVMe, SCM, UFS
+INSIDE = {1, 2, 3, 8, 10, 11, 14, 16, 17, 18, 19}
+LOCAL = {"ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "jfs", "bcachefs", "ntfs", "ntfs3", "fuseblk", "exfat", "vfat"}
+
+
+def _bus(path):
+    """(Windows) The bus of the disk `path` is on (STORAGE_BUS_TYPE), or None."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    where, volume = ctypes.create_unicode_buffer(1024), ctypes.create_unicode_buffer(64)
+    if (not k.GetVolumePathNameW(path, where, 1024) or k.GetDriveTypeW(where.value) != 3
+            or not k.GetVolumeNameForVolumeMountPointW(where.value, volume, 64)):
+        return None
+    k.CreateFileW.restype = wintypes.HANDLE
+    h = k.CreateFileW(volume.value.rstrip("\\"), 0, 3, None, 3, 0, None)
+    if h == wintypes.HANDLE(-1).value:
+        return None
+    try:
+        ask, out, got = (ctypes.c_uint32 * 3)(0, 0, 0), ctypes.create_string_buffer(1024), wintypes.DWORD()
+        if k.DeviceIoControl(wintypes.HANDLE(h), 0x2D1400, ask, 12, out, 1024, ctypes.byref(got), None) and got.value >= 32:
+            return int.from_bytes(out.raw[28:32], "little")
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
+    return None
+
+
+def _disks(name, sys_class="/sys/class/block"):
+    """(Linux) The real folders of the disks behind a block device: itself, or what an encrypted or joined one (dm, md) lies on."""
+    real = os.path.realpath(os.path.join(sys_class, name))
+    try:
+        under = os.listdir(os.path.join(real, "slaves"))
+    except OSError:
+        under = []
+    return [d for n in under for d in _disks(n, sys_class)] if under else [real] if os.path.isdir(real) else []
+
+
+def _inside_linux(path, mounts="/proc/self/mountinfo", sys_class="/sys/class/block"):
+    with open(mounts, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    device, system = _mount(path, lines)
+    if system not in LOCAL:
+        return False
+    # (btrfs has a device number of its own: its disk is the one the mount names)
+    source = next((l.partition(" - ")[2].split()[1] for l in lines if l.split()[2:3] == [device] and len(l.partition(" - ")[2].split()) > 1), "")
+    disks = _disks(os.path.basename(os.path.realpath(source)), sys_class) if source.startswith("/dev/") else []
+
+    def fixed(real):
+        if "/usb" in real or "/mmc" in real and _card(real):
+            return False
+        for folder in (real, os.path.dirname(real)):
+            try:
+                with open(os.path.join(folder, "removable"), encoding="ascii") as f:
+                    return f.read().strip() == "0"
+            except OSError:
+                pass
+        return False
+    return bool(disks) and all(map(fixed, disks))
+
+
+def _inside_mac(path):
+    while not os.path.ismount(path):
+        path = os.path.dirname(path)
+    info = subprocess.run(["/usr/sbin/diskutil", "info", path], capture_output=True, text=True, timeout=30).stdout
+    return any(l.split(":", 1)[0].strip() == "Device Location" and l.split(":", 1)[1].strip() == "Internal" for l in info.splitlines() if ":" in l)
+
+
+def not_sure(path):
+    """why_not, for what cannot be taken back (tools/free_copy.py removes the other copy of the data): a drive that cannot be told to be a
+    disk inside this computer is none, and links on the way are followed first."""
+    try:
+        path = os.path.realpath(path)
+        why = why_not(path)
+        if why:
+            return why
+        inside = _bus(path) in INSIDE if os.name == "nt" else _inside_mac(path) if sys.platform == "darwin" else _inside_linux(path)
+        return None if inside else UNKNOWN
+    except (OSError, ValueError, AttributeError, IndexError, subprocess.SubprocessError):
+        return UNKNOWN
+
+
 def why_not(path):
     """Why the game should not read `path` where it is, in words, or None. A drive that cannot be asked counts as a good one."""
     try:
