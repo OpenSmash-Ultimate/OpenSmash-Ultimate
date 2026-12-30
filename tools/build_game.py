@@ -1350,6 +1350,11 @@ def check_same_game(rec):
     mix in another: its program, data and fighters would no longer match."""
     was, was_display = set_up_from()
     now = game_identity(rec)
+    if was and was.split()[0].lower() != now.split()[0].lower():   # (0.6.5: "now has 1.0.0 (the game)", and it was another game's 1.0.0)
+        import gamefiles
+        import game_version
+        raise Failed(f"The game folder has another game ({gamefiles.where(rec)}), not Super Smash Bros. Ultimate. Put the game and its "
+                     f"{game_version.REQUIRED} update back in that folder, or choose the folder they are in. This OpenSmash folder stays as it is: no new one is needed.")
     if update_gone(rec):
         import game_version
         version = was_display or game_version.REQUIRED

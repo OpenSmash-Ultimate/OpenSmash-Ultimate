@@ -13,6 +13,7 @@ there is one (optnone through -include and /FI, a chain of musttail calls at -O0
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import contextlib
+import errno
 import importlib.util
 import io
 import json
@@ -251,6 +252,23 @@ class RunTests(unittest.TestCase):
             r = ladder.run([sys.executable, '-c', 'import time; time.sleep(2)'], 600.0, threading.Event())
         self.assertEqual((r.code, r.timed_out), (0, False))
         self.assertLess(r.seconds, 60)
+
+    def test_a_compiler_that_had_no_memory_to_start_is_asked_again(self):
+        """0.6.5: "[WinError 8] Not enough memory resources" at one compiler's start ended the build. Any other refusal is raised at once."""
+        real, times, waits = subprocess.Popen, [], []
+        short = OSError(errno.ENOMEM, 'Not enough memory resources')
+        def popen(*a, **k):
+            times.append(1)
+            if len(times) < 4:
+                raise short
+            return real(*a, **k)
+        with mock.patch.object(ladder.subprocess, 'Popen', popen), mock.patch.object(ladder.time, 'sleep', waits.append):
+            self.assertEqual(ladder.run([sys.executable, '-c', 'pass']).code, 0)
+        self.assertEqual((len(times), waits), (4, [1, 2, 4]))
+        for error, asked in ((short, ladder.STARTS), (FileNotFoundError(errno.ENOENT, 'gone'), 1)):
+            with mock.patch.object(ladder.subprocess, 'Popen', side_effect=error) as start, mock.patch.object(ladder.time, 'sleep'):
+                self.assertRaises(OSError, ladder.run, ['cl'])
+            self.assertEqual(start.call_count, asked)
 
     def test_over_the_limit_in_the_time_it_ran(self):
         t0 = time.monotonic()

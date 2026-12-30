@@ -4,16 +4,18 @@ namespace OpenSmash;
 /// <summary>a step of an update or a rebuild that ended with another exit code than 0, and why as far as its output says</summary>
 sealed class UpdateStepStopped(int exit,string lastStep,IReadOnlyList<string> lines):InvalidOperationException("Update step stopped (exit "+exit+").\n"+string.Join("\n",lines))
 {
+    /// <summary>the error itself, where the output named one before the setup's closing words, which are the same for every stop (OpenSmash.Core/StepError.cs)</summary>
+    public string Cause{get;init;}="";
     /// <summary>what a program gives that ends another one, as an antivirus does: the setup's own script says "ERROR: ..." and ends with 1</summary>
-    public bool FromOutside=>exit==-1||OperatingSystem.IsWindows()&&(exit==Session||exit==1&&MainWindow.LastError(Message.Split('\n')).Length==0);
+    public bool FromOutside=>exit==-1||OperatingSystem.IsWindows()&&(exit==Session||exit==1&&Cause.Length==0&&MainWindow.LastError(Message.Split('\n')).Length==0);
     /// <summary>(0.6.4: 26 % of a rebuild, exit 1 and not a word) the setup's script never ends with 1 in silence: Task Manager and taskkill
     /// give a program 1, and Windows this one as the player signs out or shuts down</summary>
     const int Session=0x40010004;
     /// <summary>true when Why is made here, as the output names no error</summary>
-    public bool Silent=>FromOutside||MainWindow.LastError(Message.Split('\n')).Length==0;
+    public bool Silent=>FromOutside||Cause.Length==0&&MainWindow.LastError(Message.Split('\n')).Length==0;
     /// <summary>one line for the reports, whose code is made of the first line: the error, else the exit code and the step it was in
     /// (0.6.4-rc.5: two rebuilds ended with -1, and an old line of the output stood there as the error)</summary>
-    public string Why=>!Silent?MainWindow.LastError(Message.Split('\n')):(FromOutside?"ended from outside (exit "+exit+")":"exit "+exit)+", no error text; last step: "+(lastStep.Length>0?lastStep:"none");
+    public string Why=>!Silent?(Cause.Length>0?Cause:MainWindow.LastError(Message.Split('\n'))):(FromOutside?"ended from outside (exit "+exit+")":"exit "+exit)+", no error text; last step: "+(lastStep.Length>0?lastStep:"none");
     /// <summary>the last line it wrote: where in that step it was</summary>
     public string At=>(lines.LastOrDefault(l=>l.Trim().Length>0)??"").Trim();
 }
@@ -22,13 +24,13 @@ public sealed partial class MainWindow
     async Task RunUpdateStep(Command command,string log,CancellationToken stop=default,Action<string>? said=null)
     {
         await EndShaders();await EndStoring();   // (MainWindow.ShaderGate.cs, MainWindow.UpdateBuild.cs)
-        var lines=new List<string>();int exit;string step="";var far=new UpdateProgress();
+        var lines=new List<string>();int exit;string step="";var far=new UpdateProgress();var cause=new StepError();
         // (Linux: the rebuild may ask about the container, ContainerPrompt.cs)
         bool asks=RequireProject().Platform==DesktopPlatform.Linux;
         void Line(string line)
         {
             if(asks&&line.StartsWith("CONTAINER? ",StringComparison.Ordinal)){Avalonia.Threading.Dispatcher.UIThread.Post(()=>Surface.AskContainer(line));return;}
-            said?.Invoke(line);_beta?.Line(line);if(System.Text.RegularExpressions.Regex.Match(line,@"^\[\d{1,2}/\d{1,2}\] (.{1,70})") is{Success:true} at)step=at.Groups[1].Value.Trim();if(far.Line(line))Shown(far.Label,far.Share);if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
+            said?.Invoke(line);_beta?.Line(line);cause.Line(line);if(System.Text.RegularExpressions.Regex.Match(line,@"^\[\d{1,2}/\d{1,2}\] (.{1,70})") is{Success:true} at)step=at.Groups[1].Value.Trim();if(far.Line(line))Shown(far.Label,far.Share);if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
         }
         // (at the window's bottom: the step, how far it is and for how long the update has gone on, ClassicSurface.WorkSays)
         void Shown(string label,float share)=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{if(Surface.OperationRunning&&!stop.IsCancellationRequested&&!_closingAnyway)Surface.SetWorkStep(label,share);});
@@ -44,7 +46,7 @@ public sealed partial class MainWindow
         finally{if(asks){_installerInput=null;Surface.ContainerOver();}}
         if(asks&&exit==130&&_beta!=null)_beta.StoppedBy="the build ended with 130: the container was refused";
         if(asks&&exit==130)throw new OperationCanceledException("Nothing was made. OpenSmash needs the container to be built on this system; the next rebuild asks again.");
-        if(exit!=0)throw new UpdateStepStopped(exit,step,lines);
+        if(exit!=0)throw new UpdateStepStopped(exit,step,lines){Cause=cause.Said};
     }
     void UpdateOver(Project p,string wrong,string stage)=>BetaOver(p,wrong.Length==0,null,wrong,wrong.Length>0?stage:"",p.PathIn("build","logs","source_update.log"),p.PathIn("build","logs","update_game_build.log"));
     /// <summary>an update's error as the test data takes it: "stopped" by the player (a TaskCanceledException is a download that took too long)</summary>

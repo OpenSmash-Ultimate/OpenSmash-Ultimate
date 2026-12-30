@@ -196,7 +196,24 @@ static int memory_type_but(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPr
     }
     return -1;
 }
-static int memory_type(uint32_t bits, VkMemoryPropertyFlags want) { return memory_type_but(bits, want, 0); }
+/* The part of a card's memory the CPU sees, where that is a small window and not all of it (no Resizable BAR: 256 MB, the desktop's
+ * pictures in it too). */
+static int memory_window(int type) {
+    return (memory_props.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&
+           memory_props.memoryHeaps[memory_props.memoryTypes[type].heapIndex].size < (2ull << 30);
+}
+/* (0.6.6: an RTX 4060 with Linux's free driver, NVK, which lists that window before the system's memory and gives more of it than fits:
+ * Arena closed with a bus error at the first byte written.) Memory asked for only as visible to the CPU is taken from the window when
+ * there is no other. NVIDIA's and AMD's own drivers list the system's memory first, Apple's and integrated graphics have one memory:
+ * the same type as before there. SSBU_VK_WINDOW=1: the first one listed, whatever it is. */
+static int memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
+    static int any = -1;
+    if (any < 0) { const char *e = getenv("SSBU_VK_WINDOW"); any = e && *e == '1'; }
+    int type = memory_type_but(bits, want, 0);
+    if (any || type < 0 || !(want & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) || (want & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) || !memory_window(type)) return type;
+    int system = memory_type_but(bits, want, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    return system >= 0 ? system : type;
+}
 
 #define CHUNK_SIZE (64ull << 20)
 typedef struct Range { VkDeviceSize off, size; } Range;
@@ -808,6 +825,9 @@ static int block_make(Block *b, VkDeviceSize bs) {
     if (sysmem < 0) sysmem = sysmem_env && *sysmem_env ? atoi(sysmem_env) != 0 : limits_vendor == 0x1002;
     VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     int local = sysmem ? -1 : memory_type(mr.memoryTypeBits, host | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    /* (NVK gives more of a small window than fits, and the first write past it closes the game, where NVIDIA's own driver refuses and the
+     * system's memory is taken instead, below. SSBU_VK_SYSMEM=0: the window all the same) */
+    if (local >= 0 && !(sysmem_env && *sysmem_env) && strstr(card, "(NVK") && memory_window(local)) local = -1;
     /* (system memory: a type that is not the card's, though a card's host-visible type may be listed first) */
     int type = memory_type_but(mr.memoryTypeBits, host, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (type < 0) type = memory_type(mr.memoryTypeBits, host);   /* (one memory for both: integrated graphics) */

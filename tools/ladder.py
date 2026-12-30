@@ -52,6 +52,7 @@ the file at the level it would have without them (eager): the way ssbu-recomp's 
 compiles. The default build compiles a file with a function over 20,000 instructions at /O1, whole.
 SSBU_LONGEST_FIRST=1 starts the files the longest first by what they took last time
 (longest_first)."""
+import errno
 import glob
 import hashlib
 import json
@@ -98,6 +99,7 @@ RETRY = {"/O2": ("/O2", "/O1"), "/O1": ("/O1", "/O1"), "/Od": ("/Od", "/Od"),
 CRASH_SIGNS = ("PLEASE submit a bug report", "Stack dump:", "frontend command failed", "LLVM ERROR:")
 # (0.6.5: what clang had just written was gone when it was to get its name, taken by an antivirus most likely. Compiled again, as after a crash)
 TAKEN = "unable to rename temporary"
+STARTS, NO_MEMORY = 8, (8, 14, 1455)   # (_start; Windows' errors for no memory left, or none in the page file)
 OUT_OF_MEMORY = ("LLVM ERROR: out of memory", "std::bad_alloc", "Cannot allocate memory")
 # a function the lifter wrote (tools/lift.py): its definition, a line for each instruction (and the
 # registers it keeps in locals) indented, its labels not, then the brace that ends it
@@ -302,6 +304,22 @@ def _killed(proc):
     return proc.returncode != 0 if os.name == "nt" else proc.returncode == -signal.SIGKILL
 
 
+def _start(argv, stop, popen):
+    """The compiler, started. A PC short of memory refuses that at times (0.6.5: "[WinError 8] Not enough memory resources", which ended
+    the build): the compilers under way give theirs back as they end, so it is asked again, up to a minute in all."""
+    for n in range(STARTS):
+        try:
+            return subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", **popen)
+        except OSError as e:
+            if n == STARTS - 1 or not (getattr(e, "winerror", None) in NO_MEMORY or e.errno in (errno.ENOMEM, errno.EAGAIN)):
+                raise
+        wait = min(2 ** n, 15)
+        if stop is None:
+            time.sleep(wait)
+        elif stop.wait(wait):
+            raise Stopped
+
+
 def run(argv, limit=None, stop=None, **popen):
     """Runs a compiler: Run(exit code, what it printed, seconds, whether its time limit stopped it). limit:
     None, seconds, or a function giving them (or None), asked again every POLL seconds; stop: an Event
@@ -334,7 +352,8 @@ def run(argv, limit=None, stop=None, **popen):
             paused += late
         last = now
         return now - t0 - paused
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", **popen)
+    proc = _start(argv, stop, popen)
+    t0 = last = clock()   # (its time begins now)
     with _running_lock:
         _running.add(proc)
     try:

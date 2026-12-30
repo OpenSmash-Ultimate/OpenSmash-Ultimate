@@ -56,6 +56,12 @@ class OldNames(unittest.TestCase):
             self.assertEqual(got[1], got[0], args)
             self.assertIn('bound=', got[1][1], args)
 
+    def test_a_script_an_antivirus_keeps_away_is_said(self):
+        """0.6.5, two PCs: Move-Item was refused, the setup went on without the script and ended with -196608."""
+        text = (ROOT / 'tools' / 'install_windowsmash.ps1').read_text(encoding='utf-8-sig')
+        self.assertIn('-Destination $target -Force -ErrorAction Stop } catch [UnauthorizedAccessException] {', text)
+        self.assertRegex(text, r'An antivirus blocked tools\\install_opensmash\.ps1 \(')   # (OpenSmash.Core/InstallGuards.cs reads the file's name so)
+
     @unittest.skipUnless(os.name == 'nt', 'Windows PowerShell')
     def test_the_old_installer_as_older_launchers_start_it(self):
         # (OpenSmash.exe v0.4's setup window: -Command "& '<root>/tools/install_windowsmash.ps1' -NoWizard -Game '...'",

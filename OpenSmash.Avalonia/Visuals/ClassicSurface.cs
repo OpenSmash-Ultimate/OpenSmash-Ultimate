@@ -633,6 +633,8 @@ public sealed partial class ClassicSurface : Control
         string wait=ShaderWait(left);if(_shaderModal!.Small!=wait){_shaderModal.Small=wait;InvalidateVisual();}
     }
     bool _stopping,_halted;   // (the player's own stop: under way, and done. It is not an error)
+    /// <summary>(0.6.5, two PCs) PowerShell's exit code when the script it is to run is not there: an antivirus took it away a moment before</summary>
+    const int ScriptGone=unchecked((int)0xFFFD0000);
     /// <summary>the player stops the build: said at once, as ending its programs can take a moment</summary>
     public void StoppingInstall() { if(!_running||_stopping)return;_stopping=true;UpdateNativeControls();InvalidateVisual(); }
     public void EndInstall(int exit)
@@ -640,7 +642,7 @@ public sealed partial class ClassicSurface : Control
         AnswerShaders(null);ContainerOver();_modal=null;_toldLate.Clear();_running=false;_jobEnd=SteadyClock.UtcNow;_setupEndAt=Now;_succeeded=exit==0&&_doneOk!=false&&Installed;_failedBefore=!_succeeded;_halted=!_succeeded&&exit==130;_stopping=false;_shadersStopped=false;SetupWaits=_succeeded&&_jobKind=="install"&&!_jobDry&&ShaderGate()!=null;if(!SetupWaits)Sound(_succeeded?MenuSound.Land:_halted?MenuSound.Back:MenuSound.Bump);   // (MenuSounds.cs; SetupWaits: SetupMenu.cs)
         foreach(var step in _steps.Where(s=>s.State=="run"))SetStepState(step,_succeeded?"done":_halted?"stop":"fail",null,"");
         _errShown=_succeeded||_halted?"":SetupTrouble();   // (SetupProgressArtwork.cs)
-        if(_halted){_errHint="";if(!_noContainer)_errMsg="";}else if(!_succeeded&&_errMsg=="")_errMsg=exit!=0?$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.":Unfinished();
+        if(_halted){_errHint="";if(!_noContainer)_errMsg="";}else if(!_succeeded&&_errMsg=="")_errMsg=exit==ScriptGone?OpenSmash.Core.Antivirus.Advice.Replace("{0}","tools\\install_opensmash.ps1"):exit!=0?$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.":Unfinished();
         _status=_succeeded?"The game is built. Press Continue to open the launcher.":_errMsg;InvalidateVisual();
     }
     // the build prints its bar again and again ("[####----]  40%  about 25 min left  (...)"): the log keeps the newest, and the footer has only the words, as the page has a bar

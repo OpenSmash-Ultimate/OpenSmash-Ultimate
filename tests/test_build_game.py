@@ -161,6 +161,15 @@ class BuildStepsTests(unittest.TestCase):
         self.ns['build'](self.args)
         return asked
 
+    def test_another_game_in_the_folder_is_named(self):
+        """0.6.5: "the game folder now has 1.0.0 (the game)", and it was another game's 1.0.0."""
+        real = runpy.run_path(str(ROOT / 'tools/build_game.py'), run_name='build_game_steps')['check_same_game']
+        real.__globals__.update(SOURCE=str(self.top / 'source.txt'))
+        (self.top / 'source.txt').write_text('01006A800016E000 update 2031616\n13.0.5\tupdate.nsp\tprog.nca\n', encoding='utf-8')
+        with self.assertRaises(real.__globals__['Failed']) as said:
+            real(dict(self.BASE_ONLY, app='0100D9F01D474000', container='Another Game.xci'))
+        self.assertIn('another game (base.nca in Another Game.xci), not Super Smash Bros. Ultimate', str(said.exception))
+
     def test_update_deleted_after_the_set_up_is_not_needed(self):
         self.assertEqual(self.launcher_update(self.BASE_ONLY), [])
         said = '\n'.join(self.logged)

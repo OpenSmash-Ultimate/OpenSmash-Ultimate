@@ -85,6 +85,14 @@ static class SetupReportChecks
             Check(Says(virus)==OpenSmash.Core.Antivirus.Advice.Replace("{0}","build\\ssbu.exe"),"update stop: an antivirus, and its file: "+Says(virus));
             var policy=Ended(1,"Build the game","[1/9] Check the tools","OSError: [WinError 4551] Una directiva de Control de aplicaciones bloqueó este archivo","ERROR: Windows' application control blocked build\\checks\\check.exe (WinError 4551). With Smart App Control on.","ERROR: The build stopped (the message above says why).");
             Check(Says(policy)==OpenSmash.Core.SmartAppControl.FileAdvice.Replace("{0}","build\\checks\\check.exe"),"update stop: Windows' application control, and its file: "+Says(policy));
+            // (0.6.5) the setup's closing words are the same for every stop: the code is made of the error before them
+            var caused=Ended(1,"Build the game","two","ERROR: The build stopped (the message above says why). Fix that, then run OpenSmash.exe again.");
+            kind.GetProperty("Cause")!.SetValue(caused,"zlib.error: Error -3 while decompressing data");
+            Check(Told(caused)=="zlib.error: Error -3 while decompressing data"&&((string)typeof(MainWindow).GetMethod("StepSays",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[caused.Message,caused])!).EndsWith("zlib.error: Error -3 while decompressing data"),"update stop: the error itself, not the closing words: "+Told(caused));
+            typeof(MainWindow).GetMethod("ReportUpdateStop",flags)!.Invoke(window,[project,caused,"rebuild"]);
+            Until(()=>File.Exists(request),"setup report: the report of a build with a known cause written");
+            Check(Request(request).GetProperty("exception").GetString()!.StartsWith("zlib.error: Error -3"),"setup report: a build's own error first");
+            File.Delete(request);
             // (0.6.4) ended with 1 as Task Manager does, or as Windows shuts down: said the same, with the place it had got to
             string Full(Exception e)=>(string)typeof(MainWindow).GetMethod("StepSays",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[e.Message,e])!;
             bool Outside(Exception e)=>(bool)kind.GetProperty("FromOutside")!.GetValue(e)!;

@@ -76,12 +76,13 @@ public sealed partial class MainWindow
     {
         string message=error.Message.Replace("\r","");
         string[] lines=message.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+        // (first the error itself where it is known: the code is made of the first line)
         // ("Update step stopped (exit 1)." alone says nothing: the step's last error line with it)
         string said=lines.Skip(1).LastOrDefault(l=>System.Text.RegularExpressions.Regex.IsMatch(l,@"\b(error|failed|fatal|cannot|could not|denied|in use)\b",System.Text.RegularExpressions.RegexOptions.IgnoreCase))??"";
         var f=new SetupFailure
         {
             Kind=stage=="rebuild"?"build_error":SetupReport.KindFor("update",null,said),
-            Where="update: "+stage,Error=error is UpdateStepStopped{Silent:true} step?step.Why+"\nstopped at: "+step.At:SetupReport.Describe(error)+(said.Length>0?" — "+said:""),Root=p.Root,
+            Where="update: "+stage,Error=error is UpdateStepStopped{Silent:true} step?step.Why+"\nstopped at: "+step.At:(error is UpdateStepStopped{Cause.Length:>0} known?known.Cause+"\n":"")+SetupReport.Describe(error)+(said.Length>0?" — "+said:""),Root=p.Root,
             Output=message,Detail=error.ToString(),
             Logs=[p.PathIn("build","logs","source_update.log"),p.PathIn("build","logs","update_game_build.log"),p.PathIn("build","logs","python_setup.log")],
         };
