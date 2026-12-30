@@ -130,10 +130,12 @@ int online_delay_setting(void);
 int online_delay_last_auto(void);
 /* "Max ping" (net_maxping.h): the setting (config/online_max_ping.txt; 0 off, else 25-200 ms), what the game's state says of
  * the search (hle_online_delay.c, the guest's thread), and the limit the lobby's server holds now: 1 while there is one, with
- * the seconds until the search is open to everyone. */
+ * the seconds until the search is open to everyone. net_search_again: 1 while the lobby wants this game, alone in its waiting
+ * room, to search again; done: it does. */
 int net_max_ping_setting(void);
 void net_search_now(int on, int match);
 int net_max_ping_now(int *limit, int *left_s);
+int net_search_again(int done);
 
 /* LAN discovery: a game hosting a private room announces it on the local network (multicast
  * 239.255.13.13 and broadcast, UDP NET_LAN_PORT, every second; not while direct connections are off

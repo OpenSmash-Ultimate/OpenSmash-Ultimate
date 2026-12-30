@@ -327,9 +327,37 @@ static int penalty_session_state(void) {   /* (the online session's state; 2 whi
  * the match's, from its set-up to its results. A Battle Arena is a gathering too: said as a search as well, and the server,
  * which knows them apart, limits no arena. Called at each frame's end (hle_fight_test.c). */
 static u64 step_seen_ms;
+/* (net_maxping.h, "wish") The online session's step (x0 = the session), once a frame online. The game itself lets a player who
+ * waits alone search again: +0x26a50 after how many seconds (0: no more), +0x26a48 since when; it looks at them only while
+ * nothing is under way (+0x30, +0x60, +0x70) and does it when nobody else is in the room (+0xa000, a bit for each player).
+ * That happens once a search. When the lobby asks, the time is set as if it were over, and the step does the rest as ever. */
+#define SEARCH_STEP 0x7101686850ull
+static GuestFn *search_step_orig;
+static void search_step_hook(Cpu *c) {
+    if (net_search_again(0)) {
+        u64 m = c->x[0];
+        u32 who = ld32(m + 0xa000);
+        if (who && !(who & (who - 1)) && !ld64(m + 0x30) && !ld64(m + 0x60) && !ld32(m + 0x70)) {
+            net_search_again(1);
+            fprintf(stderr, "[net] search: alone in the waiting room (state %u, the game's own time %u s): searching again\n", ld32(m + 0x269c0), ld32(m + 0x26a50));
+            st32(m + 0x26a50, 1);
+            st64(m + 0x26a48, 1);
+        }
+    }
+    search_step_orig(c);
+}
+static void search_step_install(void) {   /* (at the first wish: a game never asked runs as before) */
+    static int done;
+    if (done || !net_search_again(0)) return;
+    done = 1;
+    u64 o = rt_hook_function(SEARCH_STEP, rt_native(search_step_hook, "the online session's step (Max ping: search again)"));
+    if (o) search_step_orig = rt_lookup(o);
+    if (!search_step_orig) fprintf(stderr, "[net] search: the online session's step not hooked: alone in a waiting room the game searches again only by itself\n");
+}
 void online_search_frame(void) {
     static u32 n;
     if (n++ % 15) return;
+    search_step_install();
     u64 t = GetTickCount64();
     net_search_now(penalty_session_state() == 2, step_seen_ms && t - step_seen_ms < 2000);
 }

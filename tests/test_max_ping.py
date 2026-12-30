@@ -63,6 +63,18 @@ int main(void) {
     CHECK(!max_ping_answer(p + 29, 7, 17, &limit, &left));
     p[31] = 2;
     CHECK(!max_ping_answer(p, 36, 17, &limit, &left));   /* another version */
+
+    /* the lobby's wish that this game searches again: 4 bytes before the tail, which is read as ever */
+    unsigned char q[29 + 11] = {0};
+    memcpy(q + 29, "MS\1\7ML\1\0\x32\0\xFC", 11);
+    limit = left = -1;
+    CHECK(max_ping_answer(q, 40, 17, &limit, &left) && limit == 50 && left == 252);
+    CHECK(max_ping_again(q, 40, 17) == 7 && max_ping_again(q + 12, 28, 17) == 7 && !max_ping_again(q + 13, 27, 17));
+    CHECK(!max_ping_again(q, 33, 17));   /* the wish alone, no tail after it */
+    q[31] = 2;
+    CHECK(!max_ping_again(q, 40, 17));
+    memcpy(p + 29, "ML\1\0\x32\0\xFC", 7);
+    CHECK(!max_ping_again(p, 36, 17));   /* no wish */
     puts("ok");
     return 0;
 }
@@ -107,6 +119,15 @@ class MaxPingWiring(unittest.TestCase):
         step = read('runtime/hle_online_delay.c')
         self.assertIn('net_search_now(penalty_session_state() == 2, step_seen_ms && t - step_seen_ms < 2000);', step)
         self.assertEqual(step.count('step_seen_ms = GetTickCount64();'), 1)
+
+    def test_again(self):
+        """The lobby's wish: once per number, and only a player alone with nothing under way searches again, by the game's own clock."""
+        relay, step = read('runtime/net_relay.c'), read('runtime/hle_online_delay.c')
+        self.assertIn('if (wish && wish != wish_was) {', relay)
+        self.assertIn('(LONG64)last_pong + MAX_PING_WISH_MS', relay)
+        self.assertIn('if (who && !(who & (who - 1)) && !ld64(m + 0x30) && !ld64(m + 0x60) && !ld32(m + 0x70)) {', step)
+        self.assertLess(step.index('st64(m + 0x26a48, 1);'), step.index('    search_step_orig(c);'))
+        self.assertIn('if (done || !net_search_again(0)) return;', step)
 
     def test_shown(self):
         """The line only while the server holds a limit, in both renderers' entry points."""

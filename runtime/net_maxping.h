@@ -8,7 +8,10 @@
  *   PING, last 8 bytes: 'M' 'L' version u8 (1) limit u16 search u8 elapsed u16. limit: ms of one's own part of the way (the
  *     ping the game shows, net_ping.h), 0 off, sent always; search: 0 not searching, else 1 .. 255, another for each search
  *     the player begins; elapsed: seconds since it began.
- *   PONG, last 7 bytes, only as the answer to such a PING: 'M' 'L' version u8 (1) limit in force u16 (0 none) seconds left u16. */
+ *   PONG, last 7 bytes, only as the answer to such a PING: 'M' 'L' version u8 (1) limit in force u16 (0 none) seconds left u16.
+ *   PONG, the 4 bytes before those, only while the lobby wants this game to search again: 'M' 'S' version u8 (1) wish u8. The
+ *     same number (1 .. 255) is said for some seconds: acted on once. Two players a limit kept apart each wait alone in a room
+ *     of their own when it ends, and the game searches again by itself only once: they would never meet. */
 #ifndef NET_MAXPING_H
 #define NET_MAXPING_H
 #include <stdlib.h>
@@ -17,6 +20,8 @@
 #define MAX_PING_TOP 200
 #define MAX_PING_TAIL 8
 #define MAX_PING_PONG_TAIL 7
+#define MAX_PING_AGAIN 4
+#define MAX_PING_WISH_MS 8000     /* (a wish the game could not follow within this is dropped: the lobby asks again later) */
 #define MAX_PING_AGAIN_MS 30000   /* (a search begun again this soon after the last one, no match between them, goes on with it: the game asks again by itself) */
 
 /* the file's first line: 0 off (also anything that is no number), else a multiple of 25 from 25 to 200 */
@@ -61,5 +66,12 @@ static inline int max_ping_answer(const unsigned char *p, int n, int min, int *l
     if (t[0] != 'M' || t[1] != 'L' || t[2] != 1) return 0;
     *limit = t[3] << 8 | t[4]; *left_s = t[5] << 8 | t[6];
     return 1;
+}
+/* the wish in such a PONG, 0 none */
+static inline int max_ping_again(const unsigned char *p, int n, int min) {
+    int limit, left;
+    if (n < min + MAX_PING_AGAIN + MAX_PING_PONG_TAIL || !max_ping_answer(p, n, min, &limit, &left)) return 0;
+    const unsigned char *t = p + n - MAX_PING_PONG_TAIL - MAX_PING_AGAIN;
+    return t[0] == 'M' && t[1] == 'S' && t[2] == 1 ? t[3] : 0;
 }
 #endif

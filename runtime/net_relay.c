@@ -973,6 +973,7 @@ static volatile LONG members, rooms_open, ping_ms = -1;
 /* (net_maxping.h) the search: the guest's thread writes, the client's sends it with each PING; mp_soon: a PING at once */
 static volatile LONG mp_id, mp_soon, mp_limit, mp_left;
 static volatile LONG64 mp_began, mp_heard;   /* (when the search began; when a PONG last said a limit) */
+static volatile LONG64 mp_wish;                /* (until when the lobby's wish that this game searches again holds; 0 none) */
 int net_max_ping_setting(void) {
     char line[32] = "";
     return settings_line_read(config_path(CONFIG_ONLINE_MAX_PING), line, sizeof line) ? max_ping_parse(line) : 0;
@@ -985,6 +986,12 @@ void net_search_now(int on, int match) {
     if (!s.on) InterlockedExchange(&mp_limit, 0);
     InterlockedExchange(&mp_soon, 1);
     fprintf(stderr, s.on ? "[net] search %d: began (max ping %d ms, 0: none)\n" : "[net] search %d: over (max ping %d ms, 0: none)\n", s.id, net_max_ping_setting());
+}
+int net_search_again(int done) {
+    LONG64 until = mp_wish;
+    int on = until && (LONG64)now_ms() < until;
+    if (until && (done || !on)) InterlockedCompareExchange64(&mp_wish, 0, until);
+    return on;
 }
 int net_max_ping_now(int *limit, int *left_s) {
     LONG l = mp_limit;
@@ -3130,6 +3137,13 @@ static DWORD WINAPI client_thread(LPVOID unused) {
                     InterlockedExchange(&mp_left, left);
                     InterlockedExchange64(&mp_heard, (LONG64)last_pong);
                     InterlockedExchange(&mp_limit, limit);
+                    static int wish_was;
+                    int wish = max_ping_again(buf, n, 17);
+                    if (wish && wish != wish_was) {
+                        wish_was = wish;
+                        InterlockedExchange64(&mp_wish, (LONG64)last_pong + MAX_PING_WISH_MS);
+                        fprintf(stderr, "[net] search: the lobby asks this game to search again (wish %d: another player waits alone too)\n", wish);
+                    }
                 }
                 if (n >= 29 && buf[21] == 'N' && buf[22] == 'A') {   /* (where the lobby sees this game; its PROBE port) */
                     int was = my_nat();
