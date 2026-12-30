@@ -666,7 +666,8 @@ class InstallerDecisionTests(unittest.TestCase):
                           "Invoke-UpdateGameBuild; 'CALLS: ' + ($global:calls -join '|')")
             self.assertEqual('shader_aot.py --forget-stale' in out.split('CALLS: ')[-1], forgets, out)
         # (the setup window's build: the same, after Step-Build in Main)
-        self.assertRegex(SCRIPT.read_text(encoding='utf-8'), r'\$built = Step-Build \$answers\s+if \(\$built\) \{ Step-StaleShaders \}')
+        self.assertRegex(SCRIPT.read_text(encoding='utf-8'), r'\$built = Step-Build \$answers\s+if \(\$built -and -not \$DryRun -and -not \$SkipBuild\) \{ Assert-GameStillThere \}\s+'
+                         r'if \(\$built\) \{ Step-StaleShaders \}')
 
     def test_firmware_question_optional(self):
         # -NoWizard: the question says it is optional and what for; Enter on nothing, or none over the one found, is none
@@ -1666,7 +1667,7 @@ class SecondTryTests(unittest.TestCase):
             f"function Install-PortableCompiler {{ '{'done' if portable else 'failed'}' }}; "
             f"function Test-Compiler {{ @{{ Ok = (${str(portable).lower()} -and $global:builds) -or (Test-Path '{tmp}\\vs.txt'); Output = 'clang-cl: here' }} }}; "
             "function Invoke-Python { param($Arguments) $n = Split-Path $Arguments[0] -Leaf; $global:calls += $n; "
-            "  if ($n -eq 'build_game.py') { $global:builds++; if ($global:builds -eq 1) { return 3 } }; return 0 }; "
+            "  if ($n -eq 'build_game.py') { $global:builds++; if ($global:builds -eq 1) { return 3 }; [void](New-Item (Join-Path $Root 'build\\ssbu.exe') -Force) }; return 0 }; "
             "$r = @(Main); 'RESULT: ' + ($r -join '|') + ' BUILDS: ' + $global:builds + ' CALLS: ' + ($global:calls -join '|')")
 
     def test_the_shaders_follow_a_build_that_worked_at_the_second_try(self):

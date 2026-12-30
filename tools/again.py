@@ -22,7 +22,8 @@ import sys
 import tempfile
 import traceback
 
-import patient
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (the embeddable Python leaves it out: tests/test_tool_imports.py)
+import patient  # noqa: E402
 
 HELD, KEPT, FAULT, VIRUS = 41, 42, 43, 44   # (exit codes: disk_room.EXIT is 28, cc.LINK_FAILED 29, cc.COMPILER_OLD 30)
 FAULTS = (struct.error, TypeError, ValueError, KeyError, IndexError, AttributeError, OverflowError, ZeroDivisionError)

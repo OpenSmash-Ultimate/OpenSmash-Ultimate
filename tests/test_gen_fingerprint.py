@@ -195,14 +195,16 @@ class UpdateGate(unittest.TestCase):
         return skyline
 
     def test_not_built(self):
-        on = self.load('1').NOT_BUILT
+        gate = self.load('1')
+        on, same = gate.NOT_BUILT, gate.SAME_PROGRAM
         for rel in ('tools/source_version.txt', 'tools/release/make_release.py', 'tools/launcher_fetch.py',
                     'tools/runtime_fetch.py', 'tools/build_avalonia.py', 'tools/rebuild_avalonia_after_update.ps1'):
             self.assertTrue(rel.startswith(on), rel)
             self.assertTrue((ROOT / rel).exists(), rel)
         for rel in ['tools/' + n for n in modcache.GENERATOR] + ['tools/cc.py', 'tools/hooks.txt', 'tools/game_dll.py',
                                                                   'tools/build_game.py', 'runtime/host.c']:
-            self.assertFalse(rel.startswith(on), rel)
+            # (build_game.py: but for the one edit that is named by its hash, tests/test_same_program.py)
+            self.assertFalse(rel.startswith(tuple(n for n in on if n not in same)), rel)
         off = self.load('0').NOT_BUILT
         self.assertFalse('tools/source_version.txt'.startswith(off))
         self.assertTrue('tools/modmanager/x.py'.startswith(off))
