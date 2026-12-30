@@ -1466,6 +1466,8 @@ static class Program
         // (the installer's own figures, tests/test_installer.py Get-SetupNeedGb: the window and the setup ask for the same)
         Check(DiskSpace.SetupNeedGb(true, false) == 8 && DiskSpace.SetupNeedGb(true, true) == 11 && DiskSpace.SetupNeedGb(false, false) == 11
               && DiskSpace.SetupNeedGb(false, true) == 18 && DiskSpace.CopyNeedGb == 45, "save disk space: the free space a setup asks for");
+        Check(DiskSpace.SlowFormat("exFAT") == "exFAT" && DiskSpace.SlowFormat("FAT32") == "FAT32" && DiskSpace.SlowFormat("NTFS") == "" && DiskSpace.SlowFormat("ReFS") == "" && DiskSpace.SlowForMany(@"\\nowhere\x") == "",
+              "a drive that is slow with the shaders' many files: exFAT and FAT32");
         Check(!DiskSpace.Compresses(@"\\nowhere\x"), "save disk space: a drive that cannot be asked counts as one that does not compress");
         Directory.CreateDirectory(Path.Combine(droot, "build", "occ"));
         File.WriteAllText(Path.Combine(droot, "build", "occ", "blocked.txt"), "x");

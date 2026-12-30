@@ -134,6 +134,7 @@ public sealed partial class ClassicSurface
         int n = (files ? windows ? 4 : 3 : mac ? 3 : 4) + (!files && SaveDiskSupported ? 1 : 0); float h = (n > 5 ? 56 : n > 4 ? 59 : 68) * s, gap = (n > 5 ? 12 : n > 4 ? 13 : 18) * s;
         string note = files ? windows ? "Building downloads Microsoft's compiler, about 570 MB." : "Missing build tools are installed first. Your system may ask for your password."
             : mac ? "If your firewall is on, macOS asks once about connections when you host a room: choose Allow." : "The shaders are prepared after the build: Play opens when they are done.";
+        if (!files && windows && SlowDrive(Project!.Root) is { Length: > 0 } slow) note = SlowDriveNote(slow);
         bool tight = files && ShortOfSpace, doubt = files && !tight && _unconfirmed;
         if (doubt) note = "Some of your game files are not confirmed. Check files says what to do.";
         if (tight) note = OpenSmash.Launcher.UiLocale.Format("Only {0} GB free on this drive. Building needs about {1} GB.", Math.Floor(FreeSpace(Project!.Root)!.Value), BuildSpace(Project, SaveDiskOn));

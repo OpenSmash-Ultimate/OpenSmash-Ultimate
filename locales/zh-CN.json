@@ -2772,6 +2772,8 @@
     "The shaders could not be prepared.": "无法准备着色器。",
     "The shaders could not be prepared. Press to see why.": "无法准备着色器。点按查看原因。",
     "The game starts by itself when they are done.": "准备完成后，游戏会自动开始。",
+    "This drive is {0}. The shaders take about 5 times longer on it than on an NTFS drive.": "此驱动器为 {0}。着色器在其上所需时间约为 NTFS 驱动器的 5 倍。",
+    "This drive is not NTFS: the shaders take longer on it.": "此驱动器不是 NTFS：着色器需要更长时间。",
     "Direct3D 11's shaders take longer than Vulkan's.": "Direct3D 11 的着色器比 Vulkan 需要更长时间。",
     "Play opens when they are done.": "完成后即可开始游戏。",
     "The shaders are prepared after the build, before the first start: Play opens when they are done.": "着色器会在构建之后、首次启动之前准备。完成后即可开始游戏。",

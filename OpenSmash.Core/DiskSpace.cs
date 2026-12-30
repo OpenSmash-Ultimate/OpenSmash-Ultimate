@@ -48,6 +48,17 @@ namespace OpenSmash.Core
             catch { return false; }
         }
 
+        /// <summary>the file system's name when it is slow with the shaders' tens of thousands of files in one folder (exFAT, FAT32: about 5 times
+        /// NTFS' time in the installs of our testers), else "". Windows; the Mac's installer says it itself (tools/mac/install_mac.py).
+        /// tools/shader_aot.py slow_drive has the same names.</summary>
+        public static string SlowForMany(string path)
+        {
+            if (!OperatingSystem.IsWindows()) return "";
+            try { return SlowFormat(new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path)) ?? "").DriveFormat); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return ""; }
+        }
+        public static string SlowFormat(string format) => format.ToUpperInvariant() is "EXFAT" or "FAT32" or "FAT" ? format : "";
+
         /// <summary>whether OpenSmash's own compiler is known not to run here (Test-SlowCompiler)</summary>
         public static bool SlowCompiler(string root) =>
             SmartAppControl.On(SmartAppControl.State()) || File.Exists(Path.Combine(root, "build", "occ", "blocked.txt"));

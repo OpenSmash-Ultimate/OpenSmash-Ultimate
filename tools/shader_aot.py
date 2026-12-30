@@ -1110,6 +1110,8 @@ def prepare(a, tree, cache, t0):
         forget_vulkan_ready(cache, SPIRV)
     if PREP and not SPIRV:
         PREP.say("rest")   # (no Vulkan shaders are made by this run: a game that starts does not wait for it)
+    if not (a.dry or a.early or LINUX or os.environ.get("SSBU_AOT_BY_GAME")):   # (by the game: it waits for this)
+        ready_slow_drive(tree, cache)
     jobs = jobs_for(a.priority, a.jobs)
     try:
         if a.parts and not a.dry:
@@ -2424,6 +2426,27 @@ def drop_unused_on(tree):
         return value.strip() == "1"
     import save_disk   # (config/save_disk.txt; on with no file in a new install)
     return save_disk.saving(tree)
+
+
+def slow_drive(path):
+    """The file system's name when it looks for each file through the whole folder (exFAT, FAT32): with the shaders' tens of thousands of
+    files in one folder an install took a median of 27 minutes for them, 5 on NTFS. Else "" (OpenSmash.Core/DiskSpace.cs SlowForMany)."""
+    if sys.platform != "win32":
+        return ""
+    import disk_room
+    v = disk_room.volume(path)
+    return v[0] if v and v[0].upper() in ("EXFAT", "FAT32", "FAT") else ""
+
+
+def ready_slow_drive(tree, cache):
+    """Before the files are made on such a drive: it is said, and what an older version made goes first, not last (store_shaders), so that
+    the folder does not hold both. Five minutes at most; the end of the preparation takes the rest."""
+    kind = slow_drive(cache)
+    if not kind:
+        return
+    print(f"this drive is {kind}: the shaders take about 5 times longer on it than on an NTFS drive (many small files)", flush=True)
+    if drop_unused_on(tree):
+        drop_old_versions(cache, seconds=300, busy=lambda: game_running(cache))
 
 
 def drop_unused_translation(cache, spirv, log=None):

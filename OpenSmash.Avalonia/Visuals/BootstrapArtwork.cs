@@ -75,6 +75,17 @@ public sealed partial class ClassicSurface
         return _needs.Gb;
     }
     static (string? At, long When, int Gb) _needs;
+    // A drive that is slow with the shaders' many files: said where the folder is chosen and while they are prepared. The player can go on.
+    internal Func<string, string>? SlowDriveForTest;
+    (string Drive, string Kind) _slowDrive = ("?", "");
+    string SlowDrive(string at)
+    {
+        if (SlowDriveForTest != null) return SlowDriveForTest(at);
+        string drive = Path.GetPathRoot(at) ?? "";
+        if (_slowDrive.Drive != drive) _slowDrive = (drive, OpenSmash.Core.DiskSpace.SlowForMany(at));
+        return _slowDrive.Kind;
+    }
+    string SlowDriveNote(string kind) => OpenSmash.Launcher.UiLocale.Format("This drive is {0}. The shaders take about 5 times longer on it than on an NTFS drive.", kind);
     /// <summary>a new build does not fit on the drive: its script would stop at its first step. Once some of it is there, only the script knows how much is still needed.</summary>
     bool ShortOfSpace => !Installed && Project != null && !Directory.Exists(Project.PathIn("dump")) && !Directory.Exists(Project.PathIn("build", "gen")) && FreeSpace(Project.Root) is { } free && free < BuildSpace(Project, SaveDiskOn);
     /// <summary>a build was started here before, perhaps by a launcher that has been closed since, and has not ended</summary>
@@ -131,7 +142,7 @@ public sealed partial class ClassicSurface
         {
             double? free = FreeSpace(_bootstrapParent); bool here = BootstrapHere, taken = _bootstrapPlace == FolderState.Taken, tight = !here && !taken && free < BuildSpace(null, true, _bootstrapParent);
             float end = PaintInstallCard(g, x, y, w, "folder", "Install location", free is { } gb ? [("Folder", BootstrapTarget), ("Free space", OpenSmash.Launcher.UiLocale.Format("{0} GB", OpenSmash.Launcher.UiLocale.Number(Math.Floor(gb))))] : [("Folder", BootstrapTarget)],
-                here ? "OpenSmash is in this folder already. Open it and go on from there." : taken ? "There is a folder called OpenSmash with other files in it here. Choose another place." : tight ? OpenSmash.Launcher.UiLocale.Format("The game needs about {0} GB while it is built. Choose a folder on a drive with more room.", BuildSpace(null, true, _bootstrapParent)) : "OpenSmash and the game you build are kept here. Next, you choose your own game files.", bad: tight ? "Free space" : taken ? "Folder" : "");
+                here ? "OpenSmash is in this folder already. Open it and go on from there." : taken ? "There is a folder called OpenSmash with other files in it here. Choose another place." : tight ? OpenSmash.Launcher.UiLocale.Format("The game needs about {0} GB while it is built. Choose a folder on a drive with more room.", BuildSpace(null, true, _bootstrapParent)) : SlowDrive(_bootstrapParent) is { Length: > 0 } slow ? SlowDriveNote(slow) : "OpenSmash and the game you build are kept here. Next, you choose your own game files.", bad: tight ? "Free space" : taken ? "Folder" : "");
             PopFade(g, st); st = PushIn(g, 1); PaintNeeds(g, x, end, w, by - end);
         }
         PopFade(g, st); st = PushIn(g, 2);

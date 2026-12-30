@@ -2111,6 +2111,8 @@
     "The shaders could not be prepared.": "Les shaders n’ont pas pu être préparés.",
     "The shaders could not be prepared. Press to see why.": "Shaders non préparés. Appuyez pour savoir pourquoi.",
     "The game starts by itself when they are done.": "Le jeu démarre tout seul dès qu’ils sont prêts.",
+    "This drive is {0}. The shaders take about 5 times longer on it than on an NTFS drive.": "Ce disque est en {0}. Les shaders y prennent environ 5 fois plus de temps que sur un disque NTFS.",
+    "This drive is not NTFS: the shaders take longer on it.": "Ce disque n'est pas en NTFS : les shaders y prennent plus de temps.",
     "Direct3D 11's shaders take longer than Vulkan's.": "Les shaders de Direct3D 11 prennent plus de temps que Vulkan.",
     "Play opens when they are done.": "Vous pourrez jouer dès qu’ils seront prêts.",
     "The shaders are prepared after the build, before the first start: Play opens when they are done.": "Les shaders sont préparés après la compilation, avant le premier démarrage : vous pourrez jouer dès qu’ils seront prêts.",

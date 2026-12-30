@@ -163,7 +163,7 @@ static class SetupChecks
             && MainWindow.DownloadTrouble(new IOException("full", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28)).Contains("drive is full")
             && MainWindow.DownloadTrouble(new InvalidDataException("The download was interrupted. Try again.")) == "The download was interrupted. Try again.", "setup: a stopped download says what to do");
         Opening(p); p.Set("_setupSel", "bootstrap:download"); p.Step();
-        p.S.SpaceForTest = _ => 5; p.Step(); p.Clear("folder without room"); p.S.SpaceForTest = _ => 500; p.Step();
+        p.S.SpaceForTest = _ => 5; p.Step(); p.Clear("folder without room"); p.S.SpaceForTest = _ => 500; p.S.SlowDriveForTest = _ => "exFAT"; p.Step(); p.Clear("folder on an exFAT drive"); p.S.SlowDriveForTest = null; p.Step();
         p.Clear("folder"); p.Reach("folder", w => p.Key(Arrow(w))); p.Reach("folder with a pad", w => p.Press("dp" + w));
         p.Press("east"); Check(p.S.HasPrompt && !p.Asked.Contains("close"), "setup: a pad's back asks before it closes the launcher"); p.Press("east"); Check(!p.S.HasPrompt, "setup: and back again stays");
         p.Set("_setupSel", "bootstrap:browse"); p.Asked.Clear(); p.Press("south"); Check(p.Asked.Contains("bootstrap:browse"), "setup: a pad's confirm asks for the folder");

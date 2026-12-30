@@ -169,7 +169,41 @@ class OldVersions(unittest.TestCase):
 
     def test_on_and_off_with_the_others(self):
         text = (Path(S.ROOT) / "tools" / "shader_aot.py").read_text(encoding="utf-8")
-        self.assertEqual(text.count("drop_old_versions(cache"), 4)   # (itself, and three callers that ask drop_unused_on)
+        self.assertEqual(text.count("drop_old_versions(cache"), 5)   # (itself, and four callers that ask drop_unused_on)
+
+
+class SlowDrive(unittest.TestCase):
+    """exFAT and FAT32: an older version's files go before the new ones are made; elsewhere at the end, as before."""
+    def run_it(self, volume, saving=True, game=False, **args):
+        a = argparse.Namespace(dry=False, early=False, menus=False, parts=False, priority="low", jobs=1, no_warm=True, rewarm=False)
+        vars(a).update(args)
+        with tempfile.TemporaryDirectory() as d:
+            cache = os.path.join(d, "dump", "shadercache")
+            for n in ("dump/modules", "dump/shadercache"):
+                os.makedirs(os.path.join(d, n))
+            Path(d, "dump/modules/romfs.cfg").write_text("x")
+            old, new = "g1.01100600_vs_0000000000000005_00000001_0000000000000000.spv", "complete.txt.keep"
+            for n in (old, new):
+                Path(cache, n).write_bytes(b"x")
+            seen = []
+            says = {"find_programs": ([(0, b"code", {1})], 0), "store_pack": None, "build_tool": None, "spirv_names": "g1.0", "discover": ([], 0),
+                    "keep_list": None, "forget_vulkan_ready": None, "vulkan_part_only": False, "marker_text": "done", "write_vulkan_ready": None,
+                    "d3d11_first_warm": "", "store_shaders": None, "drop_pack": None, "game_running": game, "drop_unused_on": saving}
+            made_up = {n: mock.Mock(return_value=v) for n, v in says.items()}
+            made_up["run_queue"] = lambda *_a, **_k: seen.append(sorted(os.listdir(cache))) or True
+            with mock.patch.multiple(S, HOST_LINUX=False, LINUX=False, SPIRV=None, PREP=None, **made_up), mock.patch.object(S.A, "Arc"), \
+                    mock.patch.object(S.sys, "platform", "win32"), mock.patch("disk_room.volume", return_value=volume), mock.patch("builtins.print") as said:
+                S.prepare(a, d, cache, time.time())
+            return seen == [[new]], any("5 times longer" in str(c.args[0]) for c in said.call_args_list if c.args)
+
+    def test_only_there_and_only_with_the_switch(self):
+        exfat, ntfs = ("exFAT", 0x20006), ("NTFS", 0x3E72EFF)
+        self.assertEqual(self.run_it(exfat), (True, True))
+        self.assertEqual(self.run_it(("FAT32", 6)), (True, True))
+        self.assertEqual(self.run_it(ntfs), (False, False))
+        self.assertEqual(self.run_it(None), (False, False))
+        self.assertEqual(self.run_it(exfat, saving=False), (False, True))   # ("Save disk space" off: they stay)
+        self.assertEqual(self.run_it(exfat, early=True), (False, False))
 
 
 class Prepare(unittest.TestCase):

@@ -2110,6 +2110,8 @@
     "The shaders could not be prepared.": "シェーダーを準備できませんでした。",
     "The shaders could not be prepared. Press to see why.": "シェーダーを準備できませんでした。押すと理由を表示します。",
     "The game starts by itself when they are done.": "準備が終わると、ゲームは自動で始まります。",
+    "This drive is {0}. The shaders take about 5 times longer on it than on an NTFS drive.": "このドライブは {0} です。シェーダーの準備に NTFS ドライブの約 5 倍の時間がかかります。",
+    "This drive is not NTFS: the shaders take longer on it.": "このドライブは NTFS ではないため、シェーダーに時間がかかります。",
     "Direct3D 11's shaders take longer than Vulkan's.": "Direct3D 11のシェーダーはVulkanより時間がかかります。",
     "Play opens when they are done.": "完了するとプレイできます。",
     "The shaders are prepared after the build, before the first start: Play opens when they are done.": "シェーダーはビルド後、最初の起動の前に準備されます。完了するとプレイできます。",

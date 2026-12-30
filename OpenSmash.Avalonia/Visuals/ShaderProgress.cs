@@ -39,7 +39,7 @@ public sealed partial class ClassicSurface
         return gate.Now switch
         {
             OpenSmash.Core.ShaderGate.Phase.Failed=>("Try again","The shaders could not be prepared. Press to see why."),
-            OpenSmash.Core.ShaderGate.Phase.Preparing=>("Preparing shaders",gate.What.StartsWith("Direct3D 11",StringComparison.Ordinal)?"Direct3D 11's shaders take longer than Vulkan's.":"Play opens when they are done."),
+            OpenSmash.Core.ShaderGate.Phase.Preparing=>("Preparing shaders",gate.What.StartsWith("Direct3D 11",StringComparison.Ordinal)?"Direct3D 11's shaders take longer than Vulkan's.":SlowDrive(Project!.Root)!=""?"This drive is not NTFS: the shaders take longer on it.":"Play opens when they are done."),
             _=>null,   // (being asked, under a second at the start: only grey)
         };
     }

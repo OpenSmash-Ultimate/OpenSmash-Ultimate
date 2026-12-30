@@ -91,7 +91,8 @@ static class SetupReportChecks
             Check(Told(caused)=="zlib.error: Error -3 while decompressing data"&&((string)typeof(MainWindow).GetMethod("StepSays",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[caused.Message,caused])!).EndsWith("zlib.error: Error -3 while decompressing data"),"update stop: the error itself, not the closing words: "+Told(caused));
             typeof(MainWindow).GetMethod("ReportUpdateStop",flags)!.Invoke(window,[project,caused,"rebuild"]);
             Until(()=>File.Exists(request),"setup report: the report of a build with a known cause written");
-            Check(Request(request).GetProperty("exception").GetString()!.StartsWith("zlib.error: Error -3"),"setup report: a build's own error first");
+            string first=Request(request).GetProperty("exception").GetString()!;
+            Check(first.Contains("update: rebuild: zlib.error: Error -3"),"setup report: a build's own error first: "+first);   // ("[code] where: error")
             File.Delete(request);
             // (0.6.4) ended with 1 as Task Manager does, or as Windows shuts down: said the same, with the place it had got to
             string Full(Exception e)=>(string)typeof(MainWindow).GetMethod("StepSays",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[e.Message,e])!;
