@@ -30,6 +30,11 @@ class SameProgram(unittest.TestCase):
             self.assertEqual(skyline._same_program(tmp), ())
             self.assertEqual(skyline._same_program(tmp + '/none'), ())
 
+    def test_a_new_version_number_is_no_reason(self):
+        """Every release changes tools/release_version.txt: only the launchers and the installers read it, on every system."""
+        for system in ('windows', 'linux', 'macos'):
+            self.assertIn('tools/release_version.txt', skyline.not_built(system))
+
 
 if __name__ == '__main__':
     unittest.main()
