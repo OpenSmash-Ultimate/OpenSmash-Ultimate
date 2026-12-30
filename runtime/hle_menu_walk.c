@@ -259,8 +259,12 @@ static void local_inner_step(u64 inner) {
     InterlockedExchange(&waiting_host, 1);
     if (!last_notice_at || t - last_notice_at >= 2500) {
         last_notice_at = t;
-        char peer[40] = "", msg[180];
+        char peer[64] = "", msg[180];
         net_peer_name(peer, sizeof peer);
+        if (!peer[0]) {
+            const char *env_host = getenv("SSBU_PRIVATE_HOST_NAME");
+            if (env_host && *env_host) snprintf(peer, sizeof peer, "%s", env_host);
+        }
         if (js == NET_JOIN_UNREACHABLE) {
             snprintf(msg, sizeof msg, "Connecting to host... (Press B to cancel)");
         } else if (count > 0) {

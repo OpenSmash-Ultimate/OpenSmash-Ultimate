@@ -278,6 +278,7 @@ int mods_new(char *names, size_t size) {
 void mods_are_in(int n) { running += n; }
 
 void mod_share_start(const char *root);   /* (hle_mod_share.c) */
+void friend_bridge_start(const char *root);   /* (hle_friend_bridge.c) */
 void mods_start(const char *data_dir) {
     root_from(data_dir);
     char path[1200];
@@ -316,6 +317,7 @@ void mods_start(const char *data_dir) {
     plugins_first = skyline_file("live_plugins.txt");
     mod_share_start(root);
     swap_watch_start(root);
+    friend_bridge_start(root);
 }
 
 int rt_code_patches_on(void) {
