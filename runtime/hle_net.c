@@ -453,10 +453,8 @@ void ldn_list_end(u32 seq) {
     ReleaseSRWLockExclusive(&L.lock);
 }
 
-static void rooms_install(void);   /* (below: the Rooms List's 10-room cap) */
 HLE(_ZN2nn3ldn10InitializeEv) { LDN_TRACE;
     net_backend_ldn_sink=ldn_backend_receive;
-    rooms_install();
     if (!net_configured() || net_unreachable()) { c->x[0] = R_UNAVAILABLE; return; }   /* (offline, as without netplay) */
     AcquireSRWLockExclusive(&L.lock);
     if (!L.agent) { L.agent = 1; CloseHandle(CreateThread(NULL, 0, ldn_agent, NULL, 0, NULL)); }
@@ -605,10 +603,10 @@ static void test_room_make(u8 *n, int i) {
  * room records (+ 0x150 of 0x7103706340's object) both have room for 24, the list on screen
  * scrolls. So for Local Wireless (the network's mode, + 0x14, is 1) the request asks for 24, as
  * many as the scan gives (SEEN_NETWORKS). Once per browse, about once a second while the Rooms
- * List is open: nothing per frame. */
-#define ROOMS_BROWSE 0x71037081c0ull
-static u64 rooms_browse_original;
-static void rooms_browse(Cpu *c) {
+ * List is open: nothing per frame. A wrap, not a run-time hook: the game calls this function
+ * directly, which a run-time hook sees on Windows only (hle_detour.c). */
+/* signature: 16 words, sha256 1663990a7ebd29b8 */
+HLE_WRAP(71037081c0) {
     u64 net = c->x[0], request = c->x[1];
     if (net && request && ld8(net + 0x14) == 1) {
         u32 size = ld16(request + 0xE);
@@ -618,13 +616,7 @@ static void rooms_browse(Cpu *c) {
             if (!said && net_log()) { said = 1; fprintf(stderr, "[net] ldn: rooms list: up to %d rooms (the game asked for %u)\n", SEEN_NETWORKS, size); }
         }
     }
-    rt_call(c, rooms_browse_original);
-}
-static void rooms_install(void) {
-    static volatile LONG done;
-    if (InterlockedExchange(&done, 1)) return;
-    rooms_browse_original = rt_hook_function(ROOMS_BROWSE, rt_native(rooms_browse, "local wireless rooms list"));
-    if (!rooms_browse_original) fprintf(stderr, "[net] ldn: rooms list hook missed: 10 rooms at most\n");
+    f_71037081c0_orig(c);
 }
 
 /* The networks seen lately that match a scan filter (flags: 1 local communication id,
