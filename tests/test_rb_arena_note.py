@@ -34,6 +34,9 @@ class ArenaNote(unittest.TestCase):
         p = body('static int peek(u64 a, void *out, size_t n) {')
         self.assertIn('ReadProcessMemory(GetCurrentProcess(), P(void, a), out, n, &got) && got == n', p.split('#else')[0])
         self.assertNotIn('readable(', p.split('#else')[0])
+        linux = p.split('#ifdef __linux__')[1].split('#endif')[0]
+        self.assertIn('process_vm_readv(getpid(), &to, 1, &from, 1, 0)', linux)
+        self.assertNotIn('readable(', linux)
 
 
 if __name__ == '__main__':
