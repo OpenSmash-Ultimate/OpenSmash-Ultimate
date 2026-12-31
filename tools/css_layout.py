@@ -47,7 +47,7 @@ NORMAL_COLS, NORMAL_ROWS = 13, 7                # what fits at size 07 (1868 x 5
 COMPE_W = 7 * 138.0                             # the tournament screen: 13 rows of 7 at size 08 (138 x 82)
 MAX_ROWS = 13                                   # the game keeps 13 row counts (object + 0x1d4)
 MAX_TILES = 1000                                # (they fit at the smallest size, the tournament screen too; chara_num a u16 past 255)
-VERSION = 4                                     # (tools/mods.py makes the files again when this changes)
+VERSION = 6                                     # (tools/mods.py makes the files again when this changes)
 CHR, CHR_BG = "set_parts_chr_s_{:02d}", "set_parts_chr_bg_s_{:02d}"
 
 
@@ -413,6 +413,15 @@ def sharing_cards(arc):
                     t, b = 544.5/1728, 788.5/1728
                     struct.pack_into("<HBB8f",pic,100,nm,1,0,l,t,r,t,l,b,r,b)
                     after.append(pic)
+            if names[j] == "set_txt_chara_name" and secs[j][:4] == b"txt1" and len(secs[j]) >= 168:
+                txt = bytearray(secs[j][:168]) + bytearray(128)
+                struct.pack_into("<I", txt, 4, len(txt))
+                txt[8] &= ~1
+                set_name(txt, 12, "oss_name", 24)
+                struct.pack_into("<HH", txt, 84, 128, 2)
+                struct.pack_into("<I", txt, 100, 168)
+                struct.pack_into("<I", txt, 128, 0)
+                after.append(txt)
             secs[end:end] = after
             secs[j:j] = [group, struct.pack("<4sI", b"pas1", 8)]
         body = b"".join(secs)
@@ -467,12 +476,24 @@ def sharing_marks(lyt, atlas=False):
     set_name(template, 0, "oss_ink", 28)
     template[40:44] = bytes([255]*4)
     more = [template]
+    has_tname = False
     if atlas:
         image = template.copy()
         set_name(image, 0, "oss_atlas", 28)
         struct.pack_into("<H", image, 44, atlas_index)
         more.append(image)
-    indices = offsets[:-1] + [len(mat)+i*len(template) for i in range(len(more))]
+        if any(s[:4] == b"fnl1" for s in secs):
+            tname_mat = bytearray(44)
+            set_name(tname_mat, 0, "oss_tname", 28)
+            struct.pack_into("<IIII", tname_mat, 28, 0, 0x08040200, 0, 0xffffffff)
+            more.append(tname_mat)
+            has_tname = True
+    pos = len(mat)
+    added_offs = []
+    for m in more:
+        added_offs.append(pos)
+        pos += len(m)
+    indices = offsets[:-1] + added_offs
     mat[12:12+4*count] = struct.pack(f"<{len(indices)}I", *(a+4*len(more) for a in indices))
     mat.extend(b"".join(more))
     struct.pack_into("<IH", mat, 4, len(mat), len(indices))
@@ -517,6 +538,20 @@ def sharing_marks(lyt, atlas=False):
             pictures.append(sec)
         for i in range(64):
             picture(f"oss_face{i:02d}", i%12*160,i//12*90,160,90)
+        if has_tname:
+            # Native tile fighter-name labels cloned from chara_select_btn0_00.bflyt's set_txt_name_l (FOT-RodinNTLGPro-EB64).
+            for i in range(64):
+                txt = bytearray(296)
+                struct.pack_into("<4sIBBBB", txt, 0, b"txt1", 296, 0x00, 0x08, 0xff, 0x02)
+                set_name(txt, 12, f"oss_tname{i:02d}", 24)
+                struct.pack_into("<10f", txt, 44, 0.0, -40.0, 0.0, 0.0, 0.0, 0.0, 0.28, 0.28, 472.0, 200.0)
+                struct.pack_into("<HHHHBBBBfIIIffffIffffIIf", txt, 84,
+                                 128, 2, count + 2, 0,
+                                 8, 0, 0x2b, 0,
+                                 0.0, 168, 0xffffffff, 0xffffffff,
+                                 64.0, 110.0, 0.0, -40.0,
+                                 0, 2.0, -1.5, 1.0, 1.0, 0xff000000, 0xff000000, 0.0)
+                pictures.append(txt)
         for i in range(4):
             picture(f"oss_card{i}", i*452,544,449,245,-726.5+457*i,-273.5)
         picture("oss_status",0,792,890,64,485,502)

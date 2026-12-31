@@ -160,14 +160,13 @@ class Install(unittest.TestCase):
     def test_standalone_plugin_catalog_and_install(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            for core in share.CORE_PLUGINS:
-                write(root / "skyline/plugins" / core, b"core")
+            write(root / "skyline/plugins/libsmashline_plugin.nro", b"smashline-v2")
             write(root / "skyline/plugins/custom_hud.nro", b"v2-bytes")
             lines = list(share.catalog(root))
-            self.assertEqual(len(lines), 1)
-            parts = lines[0].rstrip("\n").split("\t")
-            self.assertEqual(parts[1], "@plugin_custom_hud.nro")
-            self.assertEqual(parts[3], "0")
+            self.assertEqual(len(lines), 2)
+            names = [line.rstrip("\n").split("\t")[1] for line in lines]
+            self.assertEqual(names, ["@plugin_custom_hud.nro", "@plugin_libsmashline_plugin.nro"])
+            self.assertEqual(lines[0].rstrip("\n").split("\t")[3], "0")
             # Pack and install into a peer that has an older copy
             data = share.known_manifest(root, "@plugin_custom_hud.nro")
             scratch = root / "peer/mods/.incoming/s1"

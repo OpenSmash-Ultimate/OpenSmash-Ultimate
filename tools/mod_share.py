@@ -30,7 +30,6 @@ NEVER = set(".exe .bat .cmd .com .scr .pif .msi .ps1 .psm1 .vbs .vbe .js .jse .w
 SLOT = re.compile(r"^fighter/([a-z0-9_]+)/.*?/c([0-9]{2,3})(?:/|$)", re.I)
 RELEASE = re.compile(r"(?:^|[\s(_-])(?:release\s*)?(?:v(?:ersion)?[ ._-]*\d+|\d+\.\d+)(?:\.\d+)*\)?\s*$", re.I)
 PLUGIN_PREFIX = "@plugin_"
-CORE_PLUGINS = {"libarcropolis.nro", "libsmashline_plugin.nro", "libthe_csk_collection.nro"}
 
 
 def is_plugin_name(name):
@@ -492,7 +491,7 @@ def plugin_set(name):
 
 def plugin_allowed(name):
     return (valid(name) and "/" not in name and name.casefold().endswith(".nro")
-            and name.casefold() not in CORE_PLUGINS and len(name.encode()) + len(PLUGIN_PREFIX) < 100)
+            and len(name.encode()) + len(PLUGIN_PREFIX) < 100)
 
 
 def plugin_group_manifest(root, name):

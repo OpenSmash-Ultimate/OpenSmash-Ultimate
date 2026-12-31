@@ -170,7 +170,7 @@ class Layout(unittest.TestCase):
         mark[36:40] = b"\xff\xff\xff\0"
         secs = [section(b"txl1", struct.pack("<HHI", 1, 0, 4) + b"old\0"),
                 section(b"mat1", struct.pack("<HHI", 1, 0, 16) + mark)]
-        secs.extend(pane(b"pan1", n) for n in names)
+        secs.extend(pane(b"txt1", n, bytes(92)) if n == "set_txt_chara_name" else pane(b"pan1", n) for n in names)
         body = b"".join(secs)
         panel = b"FLYT" + struct.pack("<HHIIHH", 0xfeff, 20, 0x09000000, 20 + len(body), len(secs), 0) + body
         tex = bytearray(1024)
@@ -193,6 +193,11 @@ class Layout(unittest.TestCase):
         for i, name in enumerate(names):
             self.assertIn(name, panels)
             self.assertTrue(panels[f"oss_stock{i}"][8] & 1)
+        txt = panels["oss_name"]
+        self.assertEqual(txt[:4], b"txt1")
+        self.assertFalse(txt[8] & 1)
+        self.assertEqual(struct.unpack_from("<HH", txt, 84), (128, 2))
+        self.assertEqual(len(txt), 296)
         mat = parts[1]
         start = struct.unpack_from("<I", mat, 16)[0]
         self.assertEqual(mat[start+36:start+44], bytes(4) + bytes([255]*4))

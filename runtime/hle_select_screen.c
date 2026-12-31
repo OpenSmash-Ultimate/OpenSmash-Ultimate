@@ -40,6 +40,7 @@
 #define GRID        0x71019eb840ull   /* the select screen's grid */
 #define PANE_LOOKUP 0x7103776910ull   /* (layout, name format, index) -> [x8] {.., holder}: [holder] = the pane */
 #define FREE        0x710392eb40ull   /* operator delete */
+#define TEXTBOX_SET 0x71037a2270ull   /* (TextBox *, const u16 *str, int len, int flag) */
 #define FMT_CHR     0x71044122caull   /* "set_parts_chr_s_%02d" */
 #define FMT_CHR_BG  0x710436bc2eull   /* "set_parts_chr_bg_s_%02d" */
 #define GAME_TILES  91
@@ -106,25 +107,65 @@ static int place(u64 p, float x, float y, float sx, float sy) {
 /* These nodes are children of the actual player panel and inherit its
  * mask, transforms, colours and draw order. Never edit animation targets. */
 static unsigned preview_seats;
-int select_screen_portrait(u64 pane) {
+static char preview_names[4][64];
+static u32 set_native_name_text(Cpu *c, u64 pane, const char *utf8, int upper, int *changed) {
+    wchar_t w[64] = L"";
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, 64);
+    u32 len = n > 1 ? (u32)(n - 1) : 0;
+    if (len > 63) len = 63;
+    if (upper && len) CharUpperW(w);
+    w[len] = 0;
+    u64 buf = ld64(pane + 0xd8);
+    u16 cur = ld16(pane + 0x112);
+    if (!buf || cur != len || (len && memcmp(G2W(buf, (size_t)len * 2), w, (size_t)len * 2))) {
+        Cpu saved = *c;
+        u64 gstr = (c->sp - 0x200) & ~0xFull;
+        memcpy(G2W(gstr, (size_t)(len + 1) * 2), w, (size_t)(len + 1) * 2);
+        c->sp = gstr - 0x40;
+        c->x[0] = pane; c->x[1] = gstr; c->x[2] = 0xffffffffu; c->x[3] = 1;
+        rt_call(c, TEXTBOX_SET);
+        *c = saved;
+        *changed = 1;
+    }
+    return len;
+}
+static int set_native_name(Cpu *c, u64 pane, const char *utf8) {
+    int ch = 0;
+    u32 len = set_native_name_text(c, pane, utf8, 0, &ch);
+    float sx = len > 11 ? 11.0f / (float)len : 1.0f;
+    if (*P(float, pane + 0x48) != sx) { *PW(float, pane + 0x48) = sx; ch = 1; }
+    return ch;
+}
+int select_screen_portrait(Cpu *c, u64 pane) {
     const char *name = P(char,pane+0xb0);
     int stock = !strncmp(name,"oss_stock",9);
-    if (!stock && strncmp(name,"oss_portrait",12)) return 0;
+    int label = !strcmp(name,"oss_name");
+    if (!stock && !label && strncmp(name,"oss_portrait",12)) return 0;
     for (u64 parent=ld64(pane+0x18); parent; parent=ld64(parent+0x18)) {
         const char *part = P(char,parent+0xb0);
         if (strncmp(part,"set_panel_",10) || part[10]<'1' || part[10]>'4' || strcmp(part+11,"p")) continue;
         int seat = part[10]-'1', preview = (preview_seats>>seat)&1;
+        if (label) {
+            int ch = visible(pane, preview);
+            if (preview) ch |= set_native_name(c, pane, preview_names[seat]);
+            return ch;
+        }
         return visible(pane,stock ? !preview : preview && name[12]=='0'+seat);
     }
     return 0;
 }
-int select_screen_marks(u64 panel) {
+int select_screen_marks(Cpu *c, u64 panel) {
     u64 head = panel + 0x20, node = ld64(head);
     if (node == head || strncmp(P(char, node - 8 + 0xb0), "oss_mark", 8)) return 0;
     ShareView v;
     int n = mod_room_view(&v) ? v.ntiles : 0, changed = 0;
     preview_seats = 0;
-    for (int i=0;i<4;i++) if (v.card[i].preview) preview_seats |= 1u<<i;
+    for (int i=0;i<4;i++) {
+        if (v.card[i].preview) {
+            preview_seats |= 1u<<i;
+            snprintf(preview_names[i], sizeof preview_names[i], "%s", v.card[i].name);
+        } else preview_names[i][0] = 0;
+    }
     for (int i = 0; i < 64 && node != head; ++i, node = ld64(node)) {
         u64 p = node - 8;
         if (strncmp(P(char, p + 0xb0), "oss_mark", 8)) break;
@@ -154,6 +195,20 @@ int select_screen_marks(u64 panel) {
         /* Legacy grid card panes stay hidden. Portraits belong to the player panels. */
         int on = v.dy > 0 && k == 1;
         if ((ld8(p+0x58) & 1) != on) { visible(p, on); changed = 1; }
+    }
+    for (int i = 0; i < 64 && node != head; ++i, node = ld64(node)) {
+        u64 p = node - 8;
+        if (strncmp(P(char, p + 0xb0), "oss_tname", 9)) break;
+        int j = 63 - i;
+        if (j >= v.nextra) {
+            if (ld8(p + 0x58) & 1) { visible(p, 0); changed = 1; }
+            continue;
+        }
+        float sy = 0.28f * (v.dy / 82.0f), sx = 0.28f * (v.dx / 138.0f);
+        u32 len = set_native_name_text(c, p, v.extra[j].name, 1, &changed);
+        if (len > 9) sx *= 9.0f / (float)len;
+        changed |= place(p, v.extra[j].x, v.extra[j].y - 44.0f * (v.dy / 82.0f), sx, sy);
+        changed |= visible(p, 1);
     }
     for (int i = 0; i < 64 && node != head; ++i, node = ld64(node)) {
         u64 p = node - 8;

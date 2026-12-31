@@ -42,13 +42,8 @@ static void share_card(const unsigned char *face, const char *title, const unsig
             dst[0]=(u8)c[0]; dst[1]=(u8)c[1]; dst[2]=(u8)c[2]; dst[3]=(u8)a;
         }
     }
-    wchar_t name[64] = L"";
-    MultiByteToWideChar(CP_UTF8, 0, title, -1, name, 64);
-    if (grey) CharUpperW(name);
-    float wide = gb_line(name, 1, size, 0, 0, 0, 0, 0, 1), most = w - (grey ? 6 : 44) * s;
-    if (wide > most) { size *= most / wide; wide = most; }
-    if (grey) gb_line(name, 1, size, left + w / 2, top + h - size * 0.62f, 0, OVL_RGBA(225, 225, 225, 255), (int)(2 * s + 0.5f), 0);
-    else gb_line(name, 1, size, left + w - 22 * s - wide, top + h - 46 * s, 1, OVL_RGBA(255, 255, 255, 255), (int)(4 * s + 0.5f), 0);
+    /* Fighter names render through Smash's native txt1 panes (oss_tname00..63 on tiles, oss_name on player cards). */
+    (void)title; (void)size; (void)s;
 }
 
 /* A custom layout may omit these materials. Keep normal system prompts
