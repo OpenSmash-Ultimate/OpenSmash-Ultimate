@@ -114,6 +114,13 @@ static class StabilityChecks
                 Check(never.IsCompletedSuccessfully, "a web view that never answers does not hold the look at the mods");
             }
             finally { MainWindow.ModStatusPatience = patience; File.WriteAllText(tool, ""); s.Activate("modal:yes"); }
+            {   // the look ends well: the question comes, and the mod no longer waits on the page, whatever is answered
+                var told = new List<string>(); s.MarketplaceTold = told.Add; var looking = typeof(MainWindow).GetField("_checkingChanges", Any)!; looking.SetValue(window, true);
+                typeof(MainWindow).GetMethod("MarketplaceMessage", Any)!.Invoke(window, [System.Text.Json.JsonSerializer.Serialize(new { type = "remove", modId = "77", fileId = "770", name = "Red Suit" }), false, false]);
+                bool asked = s.HasPrompt; looking.SetValue(window, false);
+                for (var waited = Stopwatch.StartNew(); !s.HasPrompt && waited.Elapsed.TotalSeconds < 5;) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(10); }
+                Check(!asked && s.HasPrompt && told.Count > 1 && told[0].Contains("waiting") && told[^1].Contains("gone"), "a mod to be removed is asked about after the look, and Cancel leaves nothing waiting"); s.Activate("modal:no"); s.MarketplaceTold = null;
+            }
 
             // a folder that the system opens with nothing (no xdg-open, or it is gone)
             if (!OperatingSystem.IsMacOS()) { string gone = Path.Combine(root, "no such folder"), was = Environment.GetEnvironmentVariable("PATH")!; try { if (OperatingSystem.IsLinux()) Environment.SetEnvironmentVariable("PATH", ""); s.OpenOrSay(gone); } finally { Environment.SetEnvironmentVariable("PATH", was); } Check(s.HasPrompt, "a folder that can't be opened is named"); s.Activate("modal:yes"); }

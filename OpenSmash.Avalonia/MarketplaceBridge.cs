@@ -82,7 +82,8 @@ public sealed partial class MainWindow
                 script = "std_plugins.py";
                 arguments = ["fetch", "--tree", RequireProject().Root, plugin];
             }
-            if (_checkingChanges && !queued && !installs)
+            bool waited = _checkingChanges && !queued && !installs;
+            if (waited)
             {   // (the mods are being looked at, a second or two: a mod to be installed waits in the queue, the rest here)
                 await MarketplaceStatus(id, "waiting", "Waiting", 0);
                 while (_checkingChanges && !Surface.HasPrompt && !_closed) await Task.Delay(100);
@@ -92,7 +93,8 @@ public sealed partial class MainWindow
             if (elsewhere || _checkingChanges || Surface.OperationRunning)
             { await MarketplaceStatus(id, "error", "Close the game and wait for the current operation to finish.", 0); return; }
             if (type == "remove" && !sure)
-            {   // (asked as on the Mods page)
+            {   // (asked as on the Mods page. One that waited is no longer waiting: Cancel tells the page nothing)
+                if (waited) _ = MarketplaceStatus(id, "gone", "", 0);
                 Surface.Confirm("Remove mod?", OpenSmash.Launcher.UiLocale.Format("Remove {0} from your mods?", name), () => _ = MarketplaceMessage(message, true), "Remove");
                 return;
             }
