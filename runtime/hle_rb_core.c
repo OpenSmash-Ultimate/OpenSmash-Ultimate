@@ -7104,20 +7104,33 @@ static void online_here_busy(void) {
  * (HERE) and can look on at it (SPEC). What a game has said holds while it is here: an older one says nothing in a match of its own.
  * A new one has HERE_ASK_MS to speak. SSBU_RB_ARENA_NOTE=0: not shown. */
 #define HERE_ASK_MS 5000.0
+/* n bytes of the game's memory, for what is asked again and again: 0 where they cannot be read. readable() asks Windows how far the
+ * area at an address reaches, which for the game's write-watched heap (2 GB in one) took 33-42 ms: asked twice a second by the note
+ * below, in every menu and every offline fight, it held up a frame each time (0.6.6: 3.5 % of the frames late, 0.03 % without). */
+static int peek(u64 a, void *out, size_t n) {
+#ifdef _WIN32
+    SIZE_T got = 0;
+    return a && ReadProcessMemory(GetCurrentProcess(), P(void, a), out, n, &got) && got == n;
+#else
+    if (!readable(a, n)) return 0;
+    memcpy(out, P(void, a), n);
+    return 1;
+#endif
+}
 /* The arena's members by the game's own list (13.0.5; found 29 Dec): the object at main's 0x71052ab958, from + 0x40018 on 120 bytes each,
  * the player's id twice, 24 bytes of its session, the name's hash, its length and the name in UTF-16; after the last, id 0. Read only,
  * and every field checked: another object there gives no names. */
 #define ARENA_LIST_PTR 0x71052ab958ull
 static int arena_names(char (*out)[33], int max) {
     int n = 0;
-    if (!readable(ARENA_LIST_PTR, 8)) return 0;
-    u64 p = ld64(ARENA_LIST_PTR);
-    if (!p || (p & 7) || !readable(p + 0x40018, 8 * 120)) return 0;
-    p += 0x40018;
-    for (int i = 0; i < 8 && n < max; i++, p += 120) {
-        u64 id = ld64(p); u32 len = ld32(p + 44);
-        if (!id || id != ld64(p + 8) || !len || len > 16) break;
-        const u16 *w = G2H(p + 48);
+    struct { u64 id, again; u8 session[28]; u32 len; u16 name[36]; } list[8];
+    _Static_assert(sizeof list == 8 * 120, "the arena's list, 120 bytes a member");
+    u64 p = 0;
+    if (!peek(ARENA_LIST_PTR, &p, 8) || !p || (p & 7) || !peek(p + 0x40018, list, sizeof list)) return 0;
+    for (int i = 0; i < 8 && n < max; i++) {
+        u32 len = list[i].len;
+        if (!list[i].id || list[i].id != list[i].again || !len || len > 16) break;
+        const u16 *w = list[i].name;
         int k = 0;
         u32 j = 0;
         for (; j < len && w[j]; j++) {   /* (UTF-8, as net_player_name's; what the note's font lacks it shows as it does elsewhere) */
@@ -7155,7 +7168,7 @@ static void arena_name_rest(RbmHere *h, int n) {
 void menu_arena_note(const char *text, int kind);   /* (gpu_menu.c) */
 /* (a match's fighters are there, from its loading to the end of its results: FighterManager's entry count, impl + 0xa0. The note is the
  * arena's alone: without this it lay over the results screen) */
-static int note_fighters(void) { u64 impl = fm_impl(); return impl && readable(impl + 0xa0, 4) && ld32(impl + 0xa0) > 0; }
+static int note_fighters(void) { u64 impl = fm_impl(); u32 n = 0; return impl && peek(impl + 0xa0, &n, 4) && n > 0; }
 /* This game's own rollback is off (rbw_say_off's thread, twice a second): its player is told too, in an arena with others, outside fights. */
 void rb_off_note(void) {
     static int on = -1, was;
@@ -7201,7 +7214,7 @@ static void online_arena_note(void) {
     char text[400];
     arena_name_rest(h, n);
     int kind = rbm_arena_note(h, n, text, sizeof text);
-    if (note_fighters()) kind = -1;
+    if (kind >= 0 && note_fighters()) kind = -1;   /* (nobody else here: nothing to show, nothing asked) */
     menu_arena_note(kind < 0 ? NULL : text, kind);
     if (kind != said || strcmp(text, was)) {
         int by[RBH_FULL + 1] = {0};
