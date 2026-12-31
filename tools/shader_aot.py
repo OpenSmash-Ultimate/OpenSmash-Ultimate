@@ -2160,7 +2160,8 @@ def store_shaders(tree, cache, log, busy):
     """SSBU_COMPACT, or "Save disk space": the shader files and the pack stored compressed by Windows. Never fails the run.
     Two minutes at most: every shader is made by now and the player waits for nothing else. On a mechanical disk an older version's
     65,000 files took longer to remove than the 10 minutes after which the launcher stops a run that moves no further (0.6.6). The
-    old files left go at the next preparations; the storing, by the launcher in the background (compact.py's LATER)."""
+    old files left go at the next preparations; the storing, by the launcher in the background (Windows: compact.py's LATER)
+    or at the next preparation."""
     end = time.time() + STORE_S
 
     def ends():
@@ -2175,8 +2176,11 @@ def store_shaders(tree, cache, log, busy):
             drop_old_versions(cache, log, seconds=end - time.time(), busy=busy)
         compact.run_from_env(tree, only=("shaders",), log=log, busy=ends)
         if time.time() > end and "shaders" in compact.chosen(tree):
-            compact.leave_for_later(tree)
-            log("  (this disk is slow: the launcher stores the rest later, in the background)")
+            if sys.platform == "win32":
+                compact.leave_for_later(tree)
+                log("  (this disk is slow: the launcher stores the rest later, in the background)")
+            else:   # (only Windows' launcher goes on with it: MainWindow.UpdateBuild.cs StoreTheRest)
+                log("  (this disk is slow: the rest is stored at the next preparation)")
         return True
     except Exception as e:
         log(f"  (nothing compressed: {e})")
