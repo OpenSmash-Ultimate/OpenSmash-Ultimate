@@ -1,4 +1,4 @@
-"""Movesets and standalone plugins. Local catalog, SHA-256 manifests and clean installs for hle_mod_share.c."""
+"""Movesets, replacement stages and standalone plugins. Local catalog, SHA-256 manifests and clean installs for hle_mod_share.c."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -167,6 +167,46 @@ def portrait_info(folder, portraits, slots):
     return key, hash40("ui_chara_" + fighter), fighter_label(folder, fighter), pics[0][2] if pics else ""
 
 
+def stage_slot(folder):
+    """One independent stage replacement. Never offer a whole pack for a single stage."""
+    slot = None
+    for base, files in walk(folder):
+        for file in files:
+            if file.startswith("."):
+                continue
+            path = base / file
+            rel = path.relative_to(folder).as_posix()
+            if linked(path) or not valid(rel) or path.suffix.lower() in (".nro", ".nso"):
+                return None
+            if rel in ("config.json", "info.toml", "preview.png", "preview.jpg", "README.md"):
+                continue
+            match = re.fullmatch(r"stage/([a-z0-9_]{1,50})/.+", rel)
+            if not match or slot and slot != match[1]:
+                return None
+            slot = match[1]
+    cfg = folder / "config.json"
+    if slot and cfg.is_file():
+        if cfg.stat().st_size > MAX_LIST:
+            return None
+        data = json.loads(cfg.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict) or data.keys() - {"new-dir-files"}:
+            return None
+        dirs = data.get("new-dir-files", {})
+        if not isinstance(dirs, dict):
+            return None
+        for directory, files in dirs.items():
+            if not isinstance(files, list):
+                return None
+            for path in [directory, *files]:
+                if not isinstance(path, str) or not valid(path) or not path.startswith(f"stage/{slot}/"):
+                    return None
+    return slot
+
+
+def stage_key(slot):
+    return hashlib.sha256(("stage:" + slot).encode()).hexdigest()
+
+
 def catalog(root, temporary=None):
     """Read slot and identity metadata independently of the background file comparison."""
     if temporary is not None:
@@ -189,12 +229,19 @@ def catalog(root, temporary=None):
             except (OSError, ValueError, KeyError) as e:
                 print(f"[share] skipped borrowed {entry.name}: {e}", file=sys.stderr)
         return
+    stages = {}
     for name in mounted(root):
         if name.lower() in ("hdr", "hdr-assets", "hdr-stages", "hdr-motion") and (root / "dump/hdr/installed.json").exists():
             continue
         folder = root / "mods" / name
         try:
             check_name(name)
+            if (folder / "stage").is_dir() and not (folder / "fighter").is_dir():
+                slot = stage_slot(folder)
+                if slot and not name.startswith(PLUGIN_PREFIX) and not plugin_set(name):
+                    # Two overlays for one slot cannot be individually compared.
+                    stages[slot] = name if slot not in stages else None
+                continue
             slots = set()
             portraits = []
             for base, files in walk(folder):
@@ -218,6 +265,9 @@ def catalog(root, temporary=None):
                     yield f"S\t{hash40('ui_chara_' + fighter):x}\t{hash40('fighter_kind_' + fighter):x}\t{slot}\n"
         except (OSError, ValueError) as e:
             print(f"[share] skipped {name}: {e}", file=sys.stderr)
+    for slot, name in stages.items():
+        if name:
+            yield f"M\t{name}\t{stage_key(slot)}\tt\t{slot}\t\t\n"
     if temporary is None:
         plugins_dir = root / "skyline/plugins"
         if plugins_dir.is_dir() and not linked(plugins_dir):
@@ -613,8 +663,10 @@ def install_plugin(tree, scratch, name, length, expected, previous):
             raise
 
 
-def install(tree, scratch, name, length, expected, previous, version=""):
+def install(tree, scratch, name, length, expected, previous, version="", stage_id=None):
     if is_plugin_name(name) or plugin_set(name):
+        if stage_id is not None:
+            raise ValueError("a plugin cannot be installed as a stage")
         install_plugin(tree, scratch, name, length, expected, previous)
         return
     import mods
@@ -637,7 +689,16 @@ def install(tree, scratch, name, length, expected, previous, version=""):
             # folder the player did not agree to update. Reuse an identical copy.
             if name in mounted(Path(tree.root)) or hashlib.sha256(manifest(dest)).hexdigest() != expected:
                 raise ValueError("another folder already has this name and different files")
-        unpack(scratch / "data.part", length, expected, stage, mine)
+        unpack(scratch / "data.part", length, expected, stage, mine, require_fighter=stage_id is None)
+        if stage_id is not None:
+            slot = stage_slot(stage)
+            if not slot or stage_key(slot) != stage_id:
+                raise ValueError("files do not match the requested stage")
+            if old and stage_slot(dest) != slot:
+                raise ValueError("cannot replace an unrelated mod")
+            for other in mounted(Path(tree.root)):
+                if other != name and (Path(tree.mods) / other / "stage" / slot).is_dir():
+                    raise ValueError("another active mod already changes this stage")
         if version and metadata(stage)[1] != version:
             raise ValueError("info.toml does not match the offered version")
         state = tree.load()
@@ -979,14 +1040,17 @@ def main(root, action, session, *args):
         folder = borrow_dir(session_dir(root, session), name)
         if os.path.lexists(folder) and not linked(folder):
             shutil.rmtree(folder)
-    elif action in ("borrow", "install"):
+    elif action in ("borrow", "install", "install-stage"):
         try:
             if action == "borrow":
                 borrow(root, session, *args)
             else:
                 import mods
+                stage_id = None
+                if action == "install-stage":
+                    *args, stage_id = args
                 name, length, expected, previous, version = args
-                install(mods.Tree(root), scratch, name, int(length), expected, previous, version)
+                install(mods.Tree(root), scratch, name, int(length), expected, previous, version, stage_id)
         except (Exception, SystemExit) as exc:
             # Surface the failed step in-game. Full path and traceback stay in the local log.
             if isinstance(exc, OSError):

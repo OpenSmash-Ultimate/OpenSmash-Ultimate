@@ -47,9 +47,12 @@ static u32 me;
 static const char *responses;
 static const char *python;
 static int in_fight;
+static int room_gone;
+static int relay_peers_empty;
 int game_fight_on(void) { return in_fight; }
-int ldn_role(void) { return (int)me; }
-int ldn_in_network(u32 ip) { return ip == 3 - me; }
+int ldn_role(void) { return room_gone ? 0 : (int)me; }
+int ldn_in_network(u32 ip) { return !room_gone && ip == 3 - me; }
+int ldn_room_peers(u32 *out, int max) { if (room_gone || max <= 0) return 0; out[0] = 3 - me; return 1; }
 void menu_walk_start(void) {}
 int select_again(void) { return 0; }
 void settings_restart(void) { abort(); }
@@ -58,7 +61,7 @@ int net_configured(void) { return 1; }
 int net_share_on(void) { return 1; }
 int net_share_fast(u32 ip) { return 1; }
 void net_share_sink(NetRbSink s) {}
-int net_room_members(u32 *ids, int max) { ids[0] = 1; ids[1] = 2; return 2; }
+int net_room_members(u32 *ids, int max) { if (relay_peers_empty) { ids[0] = me; return 1; } ids[0] = 1; ids[1] = 2; return 2; }
 const char *net_player_name(void) { return my_name; }
 u32 net_local_ip(void) { return me; }
 void menu_progress(const char *title, const char *detail, float part, unsigned ms) {}
@@ -156,6 +159,23 @@ int main(int argc, char **argv) {
             if (nmods < 1 || !prepare(mods)) return 9;
             package_close(&mods[0].pack);  /* only the background fingerprint is available */
             index_tick();
+        } else if (!strcmp(line, "stage") || !strcmp(line, "matched")) {
+            room.stage = 1;
+            ShareView v;
+            u64 buttons = 1, cards[8];
+            if (!mod_room_view(&v) || !v.stage || !v.msg || mod_room_extras(cards, 8)) return 21;
+            fprintf(stderr, "stage: %s\n", v.msg);
+            mod_room_pad(0, &buttons);
+            if (buttons != 1) return 22;
+            if (!strcmp(line, "matched")) {
+                if (v.stage_request || v.stage_status != SHARE_SAME) return 23;
+            } else {
+                buttons = 2048;
+                mod_room_pad(0, &buttons);
+                if (buttons || !v.stage_request) return 24;
+                mod_room_pad(0, &buttons);
+                if (same(room.want, empty_hash)) return 25;
+            }
         } else if (!strcmp(line, "request")) {
             u64 cards[8] = {0}, buttons = 1;
             int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
@@ -207,8 +227,23 @@ int main(int argc, char **argv) {
             /* Drive the worker to completion before the next virtual network tick. */
             for (int i = 0; i < 4; i++) while (zips[i].state == Z_MAKING) Sleep(5);
             serve_tick();
-        } else if (!strcmp(line, "leave")) leave_room();
-        else {
+        } else if (!strcmp(line, "leave")) {
+            room_gone = 1;
+            leave_room();
+        } else if (!strcmp(line, "rejoin")) {
+            /* Simulate re-entering a new Local Wireless room while the lobby's T_PEERS
+             * has not refreshed yet (net_room_members only returns me; ldn_room_peers has peer). */
+            room_gone = 0;
+            relay_peers_empty = 1;
+            if (!room_members()) return 14;
+        } else if (!strcmp(line, "check_extras")) {
+            u64 ui[8] = {0};
+            if (mod_room_extras(ui, 8) != 1) return 15;
+            /* Empty grid before extras arrive must keep extras_changed armed! */
+            ShareTile empty = {0x123456789ull, 0, 0};
+            mod_room_grid(&empty, 1, 144, 82);
+            if (!extras_changed) return 16;
+        } else {
             u8 buf[1500];
             size_t n = strlen(line) / 2;
             for (size_t i = 0; i < n; i++) {

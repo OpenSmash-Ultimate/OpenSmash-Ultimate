@@ -162,6 +162,36 @@ class Archive(unittest.TestCase):
 
 
 class Layout(unittest.TestCase):
+    def share_texture(self):
+        tex = bytearray(1024)
+        tex[4:8] = b"BRTI"
+        struct.pack_into("<I4xII", tex, 32, 0x1d01, 32, 32)
+        struct.pack_into("<Q", tex, 100, 158)
+        struct.pack_into("<Q", tex, 116, 144)
+        struct.pack_into("<Q", tex, 144, 512)
+        tex[160:188] = b"com_white32^s\0com_white16^s\0"
+        return tex
+
+    def test_stage_badge_precedes_hand_and_uses_shared_atlas(self):
+        material = bytearray(84)
+        material[:4] = b"bgLT"
+        material[28] = 0x15
+        secs = [section(b"txl1", struct.pack("<HHI", 1, 0, 4) + b"old\0"),
+                section(b"mat1", struct.pack("<HHI", 1, 0, 16) + material), pane(b"pan1", "hand")]
+        body = b"".join(secs)
+        panel = b"FLYT" + struct.pack("<HHIIHH", 0xfeff, 20, 0x09000000, 20 + len(body), len(secs), 0) + body
+        archive = css_layout.sarc_write([(css_layout.STAGE_PANEL, panel, 4),
+                                         ("timg/__Combined.bntx", self.share_texture(), 4)])
+        result = css_layout.sharing_stages(archive)
+        files = {n: b for n, b, _ in css_layout.sarc_read(result)}
+        _, parts = css_layout.sections(files[css_layout.STAGE_PANEL])
+        self.assertEqual([css_layout.pane_name(s) for s in parts[-2:]], ["oss_stages", "hand"])
+        pic = parts[-2]
+        self.assertEqual(pic[:4], b"pic1")
+        self.assertEqual(struct.unpack_from("<H", pic, 100)[0], 1)
+        self.assertIn(b"com_white32^s\0", parts[0])
+        self.assertIsNone(css_layout.sharing_stages(result))
+
     def test_player_portraits_are_native_full_color_and_hidden_by_default(self):
         names = ["set_rep_chara_change", "chara_change", "set_rep_mark_l", "set_rep_mark_m", "set_txt_chara_name"]
         mark = bytearray(84)
@@ -173,13 +203,7 @@ class Layout(unittest.TestCase):
         secs.extend(pane(b"txt1", n, bytes(92)) if n == "set_txt_chara_name" else pane(b"pan1", n) for n in names)
         body = b"".join(secs)
         panel = b"FLYT" + struct.pack("<HHIIHH", 0xfeff, 20, 0x09000000, 20 + len(body), len(secs), 0) + body
-        tex = bytearray(1024)
-        tex[4:8] = b"BRTI"
-        struct.pack_into("<I4xII", tex, 32, 0x1d01, 32, 32)
-        struct.pack_into("<Q", tex, 100, 158)
-        struct.pack_into("<Q", tex, 116, 144)
-        struct.pack_into("<Q", tex, 144, 512)
-        tex[160:188] = b"com_white32^s\0com_white16^s\0"
+        tex = self.share_texture()
         archive = css_layout.sarc_write([(css_layout.PLAYER_PANEL, panel, 4), ("timg/__Combined.bntx", tex, 4)])
         files = {n: b for n, b, _ in css_layout.sarc_read(css_layout.sharing_cards(archive))}
         _, parts = css_layout.sections(files[css_layout.PLAYER_PANEL])

@@ -33,6 +33,7 @@ static int nextras;
 static u64 extras_changed;
 static struct {
     int live, seat, pad, fighter, pressed, pending, accepted, retry;
+    unsigned stage, stage_index, stage_pad, stage_cycle;
     int css, random;                 /* the select screen is up, by the game's scene; Random under the hand and it may not be */
     u64 cards[8], frame, replay, since, pressed_at;
     int pads[8], colors[8];
@@ -93,6 +94,10 @@ static void extra_named(const Pick *p) {
     if (!e || e->named || !same(e->pick.item.key, p->item.key)) return;
     e->pick = *p;
     e->named = 1; e->asked = 0; e->tries = 0;
+    if (p->item.stage) {
+        SAY("Stage advertised by %s: %s", p->who, p->item.name);
+        return;
+    }
     extras_changed = now();
     face_version++;
     SAY("Moveset advertised by %s: %s", p->who, p->item.name);
@@ -142,13 +147,22 @@ static int availability(int id) {
     return status;
 }
 static int room_members(void) {
-    u32 all[16], valid[PEERS];
+    u32 all[16], ldn[8], valid[PEERS];
     int n = 0;
     if (ldn_role() && net_share_on()) {
         u32 me = net_local_ip();
+        /* Always read connected LDN nodes directly too: after leaving and recreating a
+         * Local Wireless room in the same lobby, the lobby's T_PEERS may lag behind L.net. */
+        int ldn_n = me ? ldn_room_peers(ldn, 8) : 0;
+        for (int i = 0; i < ldn_n && n < PEERS; i++)
+            if (ldn[i] && ldn[i] != me && ldn_in_network(ldn[i])) valid[n++] = ldn[i];
         int count = me ? net_room_members(all, 16) : 0;
-        for (int i = 0; i < count && n < PEERS; i++)
-            if (all[i] && all[i] != me && ldn_in_network(all[i])) valid[n++] = all[i];
+        for (int i = 0; i < count && n < PEERS; i++) {
+            if (!all[i] || all[i] == me || !ldn_in_network(all[i])) continue;
+            int seen = 0;
+            for (int k = 0; k < n; k++) seen |= valid[k] == all[i];
+            if (!seen) valid[n++] = all[i];
+        }
     }
     if (!n) return 0;
     AcquireSRWLockExclusive(&lock);
@@ -280,6 +294,8 @@ static void index_in(Member *m, u32 rev, const u8 *p, u32 len) {
             memcpy(m->files[j].b, key + 32, 32);
             m->has[j / 8] |= (u8)(1 << j % 8);
             here = 1;
+            if (mods[j].item.stage && !same(m->files[j], mods[j].index_hash))
+                extra_seen(m->ip, key, key + 32, rev);
         }
         if (!here) extra_seen(m->ip, key, key + 32, rev);
     }
@@ -383,14 +399,24 @@ void mod_room_hands(const ShareHand hands[8]) {
     memcpy(room.hands, hands, sizeof room.hands);
     ReleaseSRWLockExclusive(&lock);
 }
+static int unlisted_extras_locked(void) {
+    for (int i = 0; i < nextras; i++) {
+        u64 u = extras[i].named ? extras[i].pick.item.ui : 0;
+        if (!u || ui_mod(u, -1) >= 0) continue;
+        int listed = 0;
+        for (unsigned j = 0; j < room.count; j++) if (room.tiles[j].ui == u) { listed = 1; break; }
+        if (!listed) return 1;
+    }
+    return 0;
+}
 void mod_room_grid(const ShareTile *tiles, unsigned count, float dx, float dy) {
     if (count > 256 || !(dx > 0 && dy > 0)) return;
     AcquireSRWLockExclusive(&lock);
     memcpy(room.tiles, tiles, count * sizeof *tiles);
-    extras_changed = 0;
     room.count = count; room.dx = dx; room.dy = dy;
     room.listed = 0;
     for (unsigned i = 0; i < count; i++) room.listed |= extra_ui(tiles[i].ui) && ui_mod(tiles[i].ui, -1) < 0;
+    extras_changed = unlisted_extras_locked() ? now() : 0;
     ReleaseSRWLockExclusive(&lock);
 }
 static void room_change(int id) {
@@ -463,7 +489,10 @@ static void publish_mods(Mod *next, int count) {
     for (int k = 0; k < nmods; k++) { free(mods[k].slots); free(mods[k].face); free(mods[k].card); package_close(&mods[k].pack); }
     memcpy(mods, next, sizeof mods);
     InterlockedExchange(&nmods, count);
-    for (int i = nextras - 1; i >= 0; i--) if (counterpart(&extras[i].pick.item)) extra_drop(i);
+    for (int i = nextras - 1; i >= 0; i--) {
+        Mod *local = counterpart(&extras[i].pick.item);
+        if (local && (!local->item.stage || same(local->index_hash, extras[i].pick.req.hash))) extra_drop(i);
+    }
     room.over = room.want = empty_hash;
     room.listed = 0;
     for (unsigned i = 0; i < room.count; i++) room.listed |= extra_ui(room.tiles[i].ui) && ui_mod(room.tiles[i].ui, -1) < 0;
@@ -554,12 +583,76 @@ void mod_room_popup(int open) {
 }
 /* Don't let a missing fighter lock in, including when a player confirms with
  * Plus. A fresh press is a new pick even when the cursor hasn't moved. */
+/* Stage replacements use the stage resource directory as their identity. The order
+ * of the game's tiles can change. List incoming requests first, then our own stages. */
+static Extra *stage_choice(ShareView *view, unsigned *count) {
+    Extra *incoming[EXTRAS];
+    int local[MODS];
+    unsigned n = 0, own = 0;
+    for (int i = 0; i < nextras; i++) {
+        Extra *e = extras + i;
+        if (!e->named || !e->pick.item.stage) continue;
+        Mod *m = counterpart(&e->pick.item);
+        if (!m || !same(m->index_hash, e->pick.req.hash)) incoming[n++] = e;
+    }
+    for (int j = 0; j < nmods; j++) {
+        if (!mods[j].item.stage) continue;
+        unsigned i = 0;
+        while (i < n && !same(incoming[i]->pick.item.key, mods[j].item.key)) i++;
+        if (i == n) local[own++] = j;
+    }
+    *count = n + own;
+    if (!*count) return NULL;
+    unsigned at = room.stage_index % *count;
+    Extra *e = at < n ? incoming[at] : NULL;
+    if (view) {
+        const Item *item = e ? &e->pick.item : &mods[local[at-n]].item;
+        int status = e ? (counterpart(item) ? SHARE_DIFFERENT : SHARE_MISSING) : availability(local[at-n]);
+        const char *action = e ? (status == SHARE_DIFFERENT ? "Differs  (-) Request" : "(-) Request") :
+            status == SHARE_SAME ? "Matched" : status == SHARE_MISSING ? "Friend missing" :
+            status == SHARE_DIFFERENT ? "Differs" : "Checking...";
+        view->stage_status = status;
+        view->stage_request = e != NULL;
+        snprintf(view->stage_name, sizeof view->stage_name, "%s", item->name);
+        snprintf(view->hover, sizeof view->hover, "%s  |  %s%s", item->label, action,
+                 *count > 1 ? "   (-)+Right Next" : "");
+        if (view->hover[0] >= 'a' && view->hover[0] <= 'z') view->hover[0] -= 'a' - 'A';
+        view->msg = view->hover;
+    }
+    return e;
+}
 void mod_room_pad(u32 id, u64 *buttons) {
     enum { A = 1, B = 2, PLUS = 1024, MINUS = 2048 };
     if (!enabled || id >= 8) return;
     AcquireSRWLockExclusive(&lock);
     u64 t = now();
-    if (room_up(t)) {
+    if (room.live && room.stage) {
+        enum { RIGHT = 1 << 14 };
+        unsigned bit = 1u << id, count;
+        /* Only CSS has a per-frame modal close callback. The pad hook refreshes
+         * popup_until while a stage-select modal is open. */
+        if (t < room.popup_until) {
+            room.stage_pad &= ~bit;
+            room.stage_cycle &= ~bit;
+        } else if ((*buttons & MINUS) || (room.stage_pad & bit)) {
+            Extra *e = stage_choice(NULL, &count);
+            if (*buttons & MINUS) {
+                if (count > 1 || e) {
+                    room.stage_pad |= bit;
+                    *buttons &= ~(u64)MINUS;
+                    if (count > 1 && (*buttons & RIGHT)) {
+                        if (!(room.stage_cycle & bit)) room.stage_index = (room.stage_index + 1) % count;
+                        room.stage_cycle |= bit;
+                        *buttons &= ~(u64)RIGHT;
+                    }
+                }
+            } else {
+                if (e && !(room.stage_cycle & bit)) room.want = e->pick.req.hash;
+                room.stage_pad &= ~bit;
+                room.stage_cycle &= ~bit;
+            }
+        }
+    } else if (room_up(t)) {
         if (room.popup || t < room.popup_until) {
             room.pressed = (int)*buttons;
             ReleaseSRWLockExclusive(&lock);
@@ -685,7 +778,7 @@ static void preview_tick(void) {
 int mod_room_visible(void) {
     if (!enabled) return 0;
     AcquireSRWLockShared(&lock);
-    int show = room.live && now() - room.frame < 450;
+    int show = room.live && (room.stage || now() - room.frame < 450);
     ReleaseSRWLockShared(&lock);
     return show;
 }
@@ -693,6 +786,13 @@ int mod_room_view(ShareView *v) {
     memset(v, 0, sizeof *v);
     if (!enabled) return 0;
     AcquireSRWLockShared(&lock);
+    if (room.live && room.stage) {
+        unsigned count;
+        v->stage = 1;
+        stage_choice(v, &count);
+        ReleaseSRWLockShared(&lock);
+        return 1;
+    }
     if (!room.live || now() - room.frame >= 450) { ReleaseSRWLockShared(&lock); return 0; }
     int status[MODS], silent = 0, differ = 0;
     for (int j = 0; j < nmods; j++) status[j] = availability(j);

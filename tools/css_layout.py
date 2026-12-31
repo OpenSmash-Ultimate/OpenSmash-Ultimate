@@ -47,7 +47,7 @@ NORMAL_COLS, NORMAL_ROWS = 13, 7                # what fits at size 07 (1868 x 5
 COMPE_W = 7 * 138.0                             # the tournament screen: 13 rows of 7 at size 08 (138 x 82)
 MAX_ROWS = 13                                   # the game keeps 13 row counts (object + 0x1d4)
 MAX_TILES = 1000                                # (they fit at the smallest size, the tournament screen too; chara_num a u16 past 255)
-VERSION = 6                                     # (tools/mods.py makes the files again when this changes)
+VERSION = 7                                     # (tools/mods.py makes the files again when this changes)
 CHR, CHR_BG = "set_parts_chr_s_{:02d}", "set_parts_chr_bg_s_{:02d}"
 
 
@@ -340,6 +340,77 @@ PLAYER_LAYOUT = "ui/layout/menu/chara_select_base/chara_select_base/layout.arc"
 PLAYER_PANEL = "blyt/chara_select_base_lct_panel.bflyt"
 
 
+STAGE_LAYOUT = "ui/layout/patch/stage_select2/stage_select2/layout.arc"
+STAGE_PANEL = "blyt/stage_select2.bflyt"
+
+
+def _atlas_material(secs, source, material):
+    tx = next((s for s in secs if s[:4] == b"txl1"), None)
+    if not tx or b"com_white32^s\0" in tx:
+        return None
+    count = struct.unpack_from("<H", tx, 8)[0]
+    offsets = struct.unpack_from(f"<{count}I", tx, 12)
+    tx[12:12+4*count] = struct.pack(f"<{count+1}I", *(o+4 for o in offsets), len(tx)-8)
+    tx.extend(b"com_white32^s\0\0\0")
+    struct.pack_into("<IH", tx, 4, len(tx), count+1)
+    mat = next((s for s in secs if s[:4] == b"mat1"), None)
+    if not mat:
+        return None
+    nm = struct.unpack_from("<H", mat, 8)[0]
+    offsets = struct.unpack_from(f"<{nm}I", mat, 12)
+    image = next((mat[o:o+84] for o in offsets if mat[o:o+len(source)+1] == source + b"\0"), None)
+    if not image or image[28:32] != b"\x15\0\0\0":
+        return None
+    set_name(image, 0, material, 28)
+    # Keep the atlas colors independent of the source material.
+    image[36:44] = bytes(4) + bytes([255]*4)
+    struct.pack_into("<H", image, 44, count)
+    mat[12:12+4*nm] = struct.pack(f"<{nm+1}I", *(o+4 for o in offsets), len(mat)+4)
+    mat.extend(image)
+    struct.pack_into("<IH", mat, 4, len(mat), nm+1)
+    return nm
+
+
+def sharing_stages(arc):
+    """Sample the status strip from the native menu atlas, behind the stage hand."""
+    files = sarc_read(arc)
+    by = {name: i for i, (name, _, _) in enumerate(files)}
+    if STAGE_PANEL not in by or "timg/__Combined.bntx" not in by:
+        return None
+    ti = by["timg/__Combined.bntx"]
+    name, tex, align = files[ti]
+    tagged = sharing_texture(tex)
+    if tagged is tex or b"com_white16^s\0" not in tex:
+        return None
+    files[ti] = name, tagged, align
+    for i, (name, data, align) in enumerate(files):
+        if not name.endswith(".bflyt"):
+            continue
+        if name != STAGE_PANEL:
+            files[i] = name, data.replace(b"com_white32^s\0", b"com_white16^s\0"), align
+            continue
+        head, secs = sections(data)
+        names = [pane_name(s) for s in secs]
+        if names.count("hand") != 1 or "oss_stages" in names:
+            return None
+        nm = _atlas_material(secs, b"bgLT", "oss_stages")
+        if nm is None:
+            return None
+        pic = bytearray(136)
+        struct.pack_into("<4sIBBBB", pic, 0, b"pic1", 136, 3, 0, 255, 0)
+        set_name(pic, 12, "oss_stages", 24)
+        struct.pack_into("<10f", pic, 44, 726, 497, 0, 0, 0, 0, 1, 1, 444, 68)
+        pic[84:100] = bytes([255]*16)
+        l, r, t, b = .5/2048, 443.5/2048, 792.5/1728, 855.5/1728
+        struct.pack_into("<HBB8f", pic, 100, nm, 1, 0, l,t,r,t,l,b,r,b)
+        secs.insert(names.index("hand"), pic)
+        body = b"".join(secs)
+        hdr = bytearray(head)
+        struct.pack_into("<IH", hdr, 12, len(hdr)+len(body), len(secs))
+        files[i] = name, bytes(hdr+body), align
+    return sarc_write(files)
+
+
 def sharing_cards(arc):
     """Put the four atlas regions in the game's masked player panel. The panel
     is instanced once per seat. Wrappers leave its animation targets intact."""
@@ -364,29 +435,9 @@ def sharing_cards(arc):
         wrap = ["set_rep_chara_change", "chara_change", "set_rep_mark_l", "set_rep_mark_m", "set_txt_chara_name"]
         if any(names.count(n) != 1 for n in wrap) or "oss_portrait0" in names:
             return None
-        tx = next((s for s in secs if s[:4] == b"txl1"), None)
-        if not tx or b"com_white32^s\0" in tx:
+        nm = _atlas_material(secs, b"set_rep_mark_l", "oss_portrait")
+        if nm is None:
             return None
-        count = struct.unpack_from("<H", tx, 8)[0]
-        offsets = struct.unpack_from(f"<{count}I", tx, 12)
-        tx[12:12+4*count] = struct.pack(f"<{count+1}I", *(o+4 for o in offsets), len(tx)-8)
-        tx.extend(b"com_white32^s\0\0\0")
-        struct.pack_into("<IH", tx, 4, len(tx), count+1)
-        mat = next((s for s in secs if s[:4] == b"mat1"), None)
-        if not mat:
-            return None
-        nm = struct.unpack_from("<H", mat, 8)[0]
-        offsets = struct.unpack_from(f"<{nm}I", mat, 12)
-        image = next((mat[o:o+84] for o in offsets if mat[o:o+15] == b"set_rep_mark_l\0"), None)
-        if not image or image[28:32] != b"\x15\0\0\0":
-            return None
-        set_name(image, 0, "oss_portrait", 28)
-        # Preserve the portrait colors. The series mark maps black to white.
-        image[36:44] = bytes(4) + bytes([255]*4)
-        struct.pack_into("<H", image, 44, count)
-        mat[12:12+4*nm] = struct.pack(f"<{nm+1}I", *(o+4 for o in offsets), len(mat)+4)
-        mat.extend(image)
-        struct.pack_into("<IH", mat, 4, len(mat), nm+1)
         for j in sorted((names.index(n) for n in wrap), reverse=True):
             end = j+1
             if end < len(secs) and secs[end][:4] == b"pas1":

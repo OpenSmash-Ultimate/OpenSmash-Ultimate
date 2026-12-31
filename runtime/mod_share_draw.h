@@ -67,6 +67,7 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
         if (going) snprintf(line,sizeof line,"%s  %s",title,detail);
         else if (toast_now(toast, sizeof toast)) snprintf(line,sizeof line,"%s",toast);
         else if (v.msg) snprintf(line,sizeof line,"%s",v.msg);
+        int badge = v.stage && v.msg && !going && !strcmp(line,v.msg);
         for (char *q=line; *q; q++) if (*q=='\n') *q=' ';
         char key[8192];
         int at = snprintf(key,sizeof key,"atlas %u",v.faces);
@@ -74,7 +75,7 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
             at += snprintf(key+at,sizeof key-(size_t)at,"/%llx:%s",v.extra[i].ui,v.extra[i].name);
         for (int i=0; i<4; i++)
             at += snprintf(key+at,sizeof key-(size_t)at,"/%d:%s",v.card[i].preview,v.card[i].name);
-        snprintf(key+at,sizeof key-(size_t)at,"/%s/%d",line,(int)(part*100));
+        snprintf(key+at,sizeof key-(size_t)at,"/%s/%s/%d/%d/%d",line,v.stage_name,(int)(part*100),badge ? 1+v.stage_status : 0,v.stage_request);
         static char portraits[6400];
         int fresh = !atlas.px || strncmp(portraits,key,(size_t)at) || portraits[at];
         GamePicture saved = gb;
@@ -103,11 +104,38 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
             if (*line) {
                 wchar_t label[460]=L"";
                 MultiByteToWideChar(CP_UTF8,0,line,-1,label,460);
-                gb_fill(0,792,890,64,GB_BLACK);
-                gb_fill(3,795,884,58,GB_PALE);
-                if (going && part >= 0) gb_fill(3,845,884*fminf(part,1),8,GB_ORANGE);
-                float width=gb_line(label,0,32,0,0,0,0,0,1);
-                gb_line(label,0,width>854?32*854/width:32,445,going && part>=0?820:824,0,GB_BLACK,0,0);
+                float w = v.stage ? 444 : 890;
+                gb_fill(0,792,w,64,GB_BLACK);
+                gb_fill(3,795,w-6,58,GB_PALE);
+                if (going && part >= 0) gb_fill(3,845,(w-6)*fminf(part,1),8,GB_ORANGE);
+                if (badge) {
+                    unsigned color = v.stage_status == SHARE_DIFFERENT ? GB_ORANGE :
+                        v.stage_request ? OVL_RGBA(67,221,255,255) :
+                        v.stage_status == SHARE_SAME ? OVL_RGBA(112,237,121,255) : OVL_RGBA(255,205,69,255);
+                    gb_fill(0,792,64,64,GB_BLACK);
+                    gb_fill(4,796,56,56,color);
+                    if (v.stage_request || v.stage_status == SHARE_MISSING) {
+                        int dir = v.stage_request ? 1 : -1;
+                        gb_fill(27,dir > 0 ? 806 : 821,10,20,GB_BLACK);
+                        for (int k=0;k<14;k++) gb_fill(17+k,824+k*dir,30-2*k,2,GB_BLACK);
+                        gb_fill(15,dir > 0 ? 839 : 804,34,4,GB_BLACK);
+                    } else if (v.stage_status == SHARE_SAME) {
+                        for (int k=0;k<12;k++) gb_fill(12+k,822+k,7,7,GB_BLACK);
+                        for (int k=0;k<23;k++) gb_fill(23+k,833-k,7,7,GB_BLACK);
+                    } else {
+                        gb_fill(28,805,8,23,GB_BLACK);
+                        gb_fill(28,834,8,8,GB_BLACK);
+                    }
+                    wchar_t name[100]=L"";
+                    MultiByteToWideChar(CP_UTF8,0,v.stage_name,-1,name,100);
+                    float width=gb_line(name,0,26,0,0,0,0,0,1);
+                    gb_line(name,0,width>364?26*364/width:26,254,811,0,GB_BLACK,0,0);
+                    width=gb_line(label,0,24,0,0,0,0,0,1);
+                    gb_line(label,0,width>364?24*364/width:24,254,838,0,GB_BLACK,0,0);
+                } else {
+                    float width=gb_line(label,0,32,0,0,0,0,0,1), limit=w-36;
+                    gb_line(label,0,width>limit?32*limit/width:32,w/2,going && part>=0?820:824,0,GB_BLACK,0,0);
+                }
             }
         }
         atlas=gb;

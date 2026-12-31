@@ -302,7 +302,7 @@ class Peers(unittest.TestCase):
         self.addCleanup(d.cleanup)
         self.a, self.b = [Path(d.name) / name for name in ("A", "B")]
 
-    def exchange(self, responses=("1", "1"), damage=False, both=False, later_pick=None, check_both=False, from_grid=False, plugins=False):
+    def exchange(self, responses=("1", "1"), damage=False, both=False, later_pick=None, check_both=False, from_grid=False, plugins=False, schedule=None, ticks=35):
         peers, logs = [], []
         for i, root in enumerate((self.a, self.b)):
             root.mkdir(parents=True, exist_ok=True)
@@ -327,17 +327,20 @@ class Peers(unittest.TestCase):
             self.addCleanup(p.wait, 5)
             self.addCleanup(p.kill)
         installed, sent = [], [[], []]
-        for tick in range(35):
+        for tick in range(ticks):
             for i, p in enumerate(peers):
-                cmd = "pick 0" if not tick and (not i or both) else "tick"
-                if plugins:
-                    cmd = "plugins" if not tick else "tick"
-                if from_grid:
-                    cmd = {(0, 0): "list", (4, 1): "request"}.get((tick, i), "tick")
-                if tick == 15 and later_pick:
-                    cmd = later_pick(i) or cmd
-                if tick == 34 and check_both:
-                    cmd = "check"
+                if schedule is not None:
+                    cmd = schedule(tick, i) or "tick"
+                else:
+                    cmd = "pick 0" if not tick and (not i or both) else "tick"
+                    if plugins:
+                        cmd = "plugins" if not tick else "tick"
+                    if from_grid:
+                        cmd = {(0, 0): "list", (4, 1): "request"}.get((tick, i), "tick")
+                    if tick == 15 and later_pick:
+                        cmd = later_pick(i) or cmd
+                    if tick == 34 and check_both:
+                        cmd = "check"
                 p.stdin.write(cmd + "\n")
                 p.stdin.flush()
                 for line in p.stdout:
@@ -556,12 +559,75 @@ class Peers(unittest.TestCase):
         self.assertEqual(logs[1].count("Ask P1 for this moveset"), 1, logs)
         self.assertFalse((self.b / "mods/Fighter").exists())
 
+    def stage(self, root, name="Heart", contents=b"model"):
+        path = root / "mods" / name
+        write(path / "stage/battlefield/normal/model/heart.numdlb", contents)
+        write(root / "dump/skyline/mods.txt", (name + "\n").encode())
+        return path
+
+    def test_stage_request_then_match(self):
+        a = self.stage(self.a)
+        cmds = {(0, 0): "list", (5, 1): "stage", (32, 1): "matched"}
+        installed, _, logs = self.exchange(schedule=lambda t, i: cmds.get((t, i)))
+        self.assertEqual(installed, [1], logs)
+        self.assertIn("wants your stage", logs[0])
+        self.assertIn("Request this stage", logs[1])
+        self.assertEqual(share.manifest(a), share.manifest(self.b / "mods/Heart"))
+
+    def test_stage_difference_by_slot_keeps_backup(self):
+        a = self.stage(self.a)
+        b = self.stage(self.b, "Other", b"old")
+        cmds = {(0, 0): "list", (0, 1): "list", (5, 1): "stage", (32, 1): "matched"}
+        installed, _, logs = self.exchange(schedule=lambda t, i: cmds.get((t, i)))
+        self.assertEqual(installed, [1], logs)
+        self.assertIn("Differs", logs[1])
+        self.assertEqual(share.manifest(a), share.manifest(b))
+        backup = next((b.parent / ".share-backups").glob("*/Other"))
+        self.assertEqual(next(backup.rglob("*.numdlb")).read_bytes(), b"old")
+
+    def test_stage_declined(self):
+        self.stage(self.a)
+        cmds = {(0, 0): "list", (5, 1): "stage"}
+        installed, sent, logs = self.exchange(responses=("0", "1"), schedule=lambda t, i: cmds.get((t, i)))
+        self.assertEqual(installed, [], logs)
+        self.assertFalse(any(sent))
+        self.assertIn("wants your stage", logs[0])
+
+    def test_stage_skips_mixed_packs_and_foreign_config(self):
+        a = self.stage(self.a)
+        self.assertIn("\tt\tbattlefield\t", "".join(share.catalog(self.a)))
+        for path, data in [("stage/end/file", b"x"), ("plugin.nro", b"code"),
+                           ("config.json", b'{"new-dir-files":{"fighter/mario":[]}}')]:
+            write(a / path, data)
+            self.assertFalse(list(share.catalog(self.a)))
+            (a / path).unlink()
+
     def test_request_from_guest_tile_without_owner_picking(self):
         a = fixture(self.a, "1.0", b"new")
         write(a / "ui/replace/chara/chara_7/chara_7_custom_00.bntx", b"tile")
         installed, _, logs = self.exchange(from_grid=True)
         self.assertEqual(installed, [1], logs)
         self.assertIn("Ask P1 for this moveset", logs[1])
+        self.assertEqual(share.manifest(a), share.manifest(self.b / "mods/Fighter"))
+
+    def test_leave_and_rejoin_new_room_restores_extras_and_sharing(self):
+        a = fixture(self.a, "1.0", b"new")
+        write(a / "ui/replace/chara/chara_7/chara_7_custom_00.bntx", b"tile")
+        # Room 1: exchange list, leave both sides, rejoin Room 2 with relay T_PEERS empty
+        # (LDN-only peer discovery), check guest sees missing fighter & keeps extras_changed armed,
+        # then host picks Fighter in Room 2 and shares it cleanly.
+        cmds = {
+            (0, 0): "list",
+            (4, 0): "leave",
+            (4, 1): "leave",
+            (5, 0): "rejoin",
+            (5, 1): "rejoin",
+            (6, 0): "list",
+            (10, 1): "check_extras",
+            (11, 0): "pick 0",
+        }
+        installed, _, logs = self.exchange(schedule=lambda t, i: cmds.get((t, i)), ticks=48)
+        self.assertEqual(installed, [1], logs)
         self.assertEqual(share.manifest(a), share.manifest(self.b / "mods/Fighter"))
 
 

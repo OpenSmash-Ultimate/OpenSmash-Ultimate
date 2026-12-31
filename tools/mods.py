@@ -2854,26 +2854,33 @@ def select_screen_arcropolis(tree, on, log):
         reserve = 64 if os.name == "nt" and os.environ.get("SSBU_MOD_SHARE") != "0" else 0
         folder = os.path.join(tree.work, "select_screen")
         made = select_screen(tree, on, table, folder, log, private_slots=reserve)
-        if made and reserve:
+        if reserve:
             import css_layout
-            path = css_layout.PLAYER_LAYOUT
-            own = [os.path.join(base, *path.split("/")) for n in on
-                   for base in (find_roots(os.path.join(tree.mods,n)) or [os.path.join(tree.mods,n)])]
-            source = next((p for p in reversed(own) if os.path.isfile(p)), None)
-            if source:
-                with open(source, "rb") as f:
-                    raw = f.read()
-            else:
-                raw = table.original(*table.file_targets(path)[0])
-            out = os.path.join(folder, f"panel-{css_layout.VERSION}-" + hashlib.sha256(raw).hexdigest() + ".arc")
-            if not os.path.isfile(out):
-                panel = css_layout.sharing_cards(raw)
-                if panel:
-                    with open(out + ".tmp", "wb") as f:
-                        f.write(panel)
-                    os.replace(out + ".tmp", out)
-            if os.path.isfile(out):
-                made.append((path, out))
+            os.makedirs(folder, exist_ok=True)
+            layouts = [(css_layout.STAGE_LAYOUT, css_layout.sharing_stages, "stage")]
+            if made:
+                layouts.append((css_layout.PLAYER_LAYOUT, css_layout.sharing_cards, "panel"))
+            for path, build, tag in layouts:
+                own = [os.path.join(base, *path.split("/")) for n in on
+                       for base in (find_roots(os.path.join(tree.mods,n)) or [os.path.join(tree.mods,n)])]
+                source = next((p for p in reversed(own) if os.path.isfile(p)), None)
+                if source:
+                    with open(source, "rb") as f:
+                        raw = f.read()
+                else:
+                    targets = table.file_targets(path)
+                    if not targets:
+                        continue
+                    raw = table.original(*targets[0])
+                out = os.path.join(folder, f"{tag}-{css_layout.VERSION}-" + hashlib.sha256(raw).hexdigest() + ".arc")
+                if not os.path.isfile(out):
+                    panel = build(raw)
+                    if panel:
+                        with open(out + ".tmp", "wb") as f:
+                            f.write(panel)
+                        os.replace(out + ".tmp", out)
+                if os.path.isfile(out):
+                    made.append((path, out))
     finally:
         close_image(image)
     if not made:

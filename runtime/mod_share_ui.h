@@ -10,6 +10,8 @@ enum { SHARE_SAME, SHARE_CHECKING, SHARE_MISSING, SHARE_DIFFERENT };
 enum { SHARE_FACE_W = 240, SHARE_FACE_H = 128, SHARE_EXTRAS = 64 };
 typedef struct ShareView {
     float dx, dy;                                     /* the tiles' size and their marks (the game's 1920x1080, middle 0, up +) */
+    int stage, stage_status, stage_request;
+    char stage_name[100];
     int ntiles;
     struct { float x, y; int status; } tile[256];
     int nextra;                                       /* the others' fighters that are not here: their tiles at the end */

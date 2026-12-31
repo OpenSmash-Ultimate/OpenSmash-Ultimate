@@ -754,6 +754,21 @@ int ldn_in_network(u32 ip) {
     ReleaseSRWLockShared(&L.lock);
     return in;
 }
+int ldn_room_peers(u32 *out, int max) {
+    if (!out || max <= 0) return 0;
+    u32 me = net_local_ip();
+    int n = 0;
+    AcquireSRWLockShared(&L.lock);
+    if (has_network()) {
+        for (int i = 0; i < 8 && n < max; i++) {
+            if (!L.net[NODE(i) + 0xB]) continue;
+            u32 ip = get_u32(L.net + NODE(i));
+            if (ip && ip != me) out[n++] = ip;
+        }
+    }
+    ReleaseSRWLockShared(&L.lock);
+    return n;
+}
 HLE(_ZN2nn3ldn14GetNetworkInfoEPNS0_11NetworkInfoE) { LDN_TRACE;
     AcquireSRWLockShared(&L.lock);
     int ok = has_network();
