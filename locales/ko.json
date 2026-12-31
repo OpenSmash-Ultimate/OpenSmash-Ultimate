@@ -1777,6 +1777,8 @@
     "Error code {0} — sending it to the developers…": "오류 코드 {0} — 개발자에게 보내는 중…",
     "The launcher was updated to {0}, but the game was not: it is still another version's ({1}). Press Update to bring the game up to date and rebuild it.": "런처는 {0}(으)로 업데이트되었지만 게임은 아직 다른 버전({1})입니다. 업데이트를 누르면 게임도 최신으로 맞추고 다시 빌드합니다.",
     "This launcher ({0}) is older than the game ({1}). Press Update to get the new launcher.": "이 런처({0})는 게임({1})보다 오래되었습니다. 업데이트를 눌러 새 런처를 받으세요.",
+    "This launcher ({0}) is older than the game ({1}), and it is not the one in the game's folder. Open OpenSmash.exe in the game's folder instead.": "이 런처({0})는 게임({1})보다 오래되었고, 게임 폴더에 있는 런처가 아닙니다. 게임 폴더의 OpenSmash.exe를 여세요.",
+    "This launcher ({0}) is older than the game ({1}). Close it and open it again: it then gets the new one.": "이 런처({0})는 게임({1})보다 오래되었습니다. 닫았다가 다시 열면 새 런처로 바뀝니다.",
     "This launcher ({0}) is older than the game ({1}) and can't replace itself where it is. Get the new one from its page.": "이 런처({0})는 게임({1})보다 오래되었지만 지금 위치에서는 스스로 교체할 수 없습니다. 새 런처는 배포 페이지에서 받으세요.",
     "The game can be played as it is. The launcher tries again the next time it is opened, or get it from its page.": "게임은 지금 그대로 할 수 있습니다. 런처는 다음에 열 때 다시 시도합니다. 배포 페이지에서 받을 수도 있습니다.",
     "The game was not rebuilt after the update: it was built from {0} and the sources are {1}. Press Update (or Rebuild in Settings) to build it again.": "업데이트 후 게임이 다시 빌드되지 않았습니다(게임은 {0}, 소스는 {1}). 업데이트(또는 설정의 다시 빌드)를 눌러 다시 빌드하세요.",

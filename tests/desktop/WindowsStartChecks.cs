@@ -5,6 +5,46 @@ using OpenSmash.Core;
 
 static class WindowsStartChecks
 {
+    /// <summary>an OpenSmash.exe that is not the game folder's (OpenSmash.Core/LauncherCopy.cs)</summary>
+    static void Outside(string root, Action<bool, string> check)
+    {
+        // (a program that says it is a launcher of this version: this one's own, with the number in its version resource changed)
+        byte[] real = File.ReadAllBytes(typeof(MainWindow).Assembly.Location), number = System.Text.Encoding.Unicode.GetBytes("0.0.0-dev");
+        byte[] Launcher(string version)
+        {
+            var made = (byte[])real.Clone(); var to = System.Text.Encoding.Unicode.GetBytes(version);
+            for (int i = 0; (i = made.AsSpan(i).IndexOf(number) is var at and >= 0 ? i + at : -1) >= 0; i += to.Length) to.CopyTo(made, i);
+            return made;
+        }
+        string install = Path.Combine(root, "outside"), downloads = Path.Combine(root, "outside's Downloads"), mine = Path.Combine(install, "OpenSmash.exe"), copy = Path.Combine(downloads, "OpenSmash (1).exe");
+        Directory.CreateDirectory(Path.Combine(install, "runtime")); Directory.CreateDirectory(Path.Combine(install, "tools")); Directory.CreateDirectory(downloads); File.WriteAllText(Path.Combine(install, "tools", "os_mods.py"), "");
+        byte[] now = Launcher("0.6.8-dev"), old = Launcher("0.6.6-dev"), later = Launcher("0.7.0-dev");
+        void Put(string file, byte[] what) => File.WriteAllBytes(file, what);
+        string Left() => string.Join(", ", Directory.GetFiles(downloads).Select(Path.GetFileName).Order());
+        Put(mine, now); Put(copy, old);
+        check(LauncherCopy.VersionOf(mine)?.ToString() == "0.6.8-dev" && LauncherCopy.VersionOf(copy)?.ToString() == "0.6.6-dev", $"outside: a launcher's version is read from its file ({LauncherCopy.VersionOf(mine)}, {LauncherCopy.VersionOf(copy)})");
+        check(LauncherCopy.Replace(copy, mine, 1) && File.ReadAllBytes(copy).SequenceEqual(now) && Left() == "OpenSmash (1).exe", "outside: the older one becomes the folder's, and nothing is left beside it: " + Left());
+        void Stays(string what) { byte[] before = File.ReadAllBytes(copy); check(!LauncherCopy.Replace(copy, mine, 1) && File.ReadAllBytes(copy).SequenceEqual(before) && Left() == "OpenSmash (1).exe", "outside: " + what + " stays as it is: " + Left()); }
+        Stays("one that is as new"); Put(copy, later); Stays("a newer one"); Put(copy, real); Stays("a developer's"); Put(copy, [.. "MZ someone else's program"u8]); Stays("someone else's program");
+        Put(copy, old); using (File.Open(copy, FileMode.Open, FileAccess.Read, FileShare.Read)) check(!LauncherCopy.Replace(copy, mine, 1) && Left() == "OpenSmash (1).exe", "outside: one that is in use is left alone, without an error: " + Left());
+        File.SetAttributes(copy, FileAttributes.ReadOnly); Stays("one that cannot be written to"); File.SetAttributes(copy, FileAttributes.Normal);
+        Directory.CreateDirectory(Path.Combine(downloads, "tools")); File.WriteAllText(Path.Combine(downloads, "tools", "os_mods.py"), ""); Stays("another game folder's own"); Directory.Delete(Path.Combine(downloads, "tools"), true);
+        check(!LauncherCopy.Replace(mine, mine, 1) && !LauncherCopy.Replace(Path.Combine(downloads, "gone.exe"), mine, 1), "outside: never itself, nor one that is gone");
+
+        string? before = Environment.GetEnvironmentVariable("OPENSMASH_SETTINGS_DIR"); Environment.SetEnvironmentVariable("OPENSMASH_SETTINGS_DIR", Path.Combine(root, "outside's settings"));
+        try
+        {
+            InstallFolder.Remember(install); var six = SemVer.Parse("0.6.6");
+            check(WindowsStart.GoesOn([], downloads, six) == mine && WindowsStart.GoesOn(["--play"], downloads, six) == mine, "outside: an older one leaves the start to the folder's");
+            check(new[] { "--handoff", "--updated", "--first-run", "--project" }.All(word => WindowsStart.GoesOn([word], downloads, six) == null), "outside: never one that was started by another, nor with a folder given");
+            check(WindowsStart.GoesOn([], install, six) == null, "outside: the folder's own never leaves it to anyone");
+            check(new[] { "0.6.8-dev", "0.6.8", "0.7.0", "0.0.0-dev" }.All(v => WindowsStart.GoesOn([], downloads, SemVer.Parse(v)) == null), "outside: never to one that is as old or older, nor from a developer's");
+            Put(mine, [.. "MZ not a launcher"u8]); check(WindowsStart.GoesOn([], downloads, six) == null, "outside: nor to a file that is no launcher");
+            File.Delete(mine); check(WindowsStart.GoesOn([], downloads, six) == null, "outside: nor to one that is gone");
+        }
+        finally { Environment.SetEnvironmentVariable("OPENSMASH_SETTINGS_DIR", before); }
+    }
+
     public static void Run(string temporary, Action<bool, string> check)
     {
         string root = Path.Combine(temporary, "windows-start"), install = Path.Combine(root, "install"), downloads = Path.Combine(root, "Downloads");
@@ -33,6 +73,7 @@ static class WindowsStartChecks
         check(Commands.IsInstallsLauncher(project, Path.Combine(install, "OpenSmash.exe")) && !Commands.IsInstallsLauncher(project, Path.Combine(downloads, "OpenSmash.exe"))
             && !Commands.IsInstallsLauncher(new Project(install, DesktopPlatform.Linux), Path.Combine(install, "OpenSmash.exe")), "the install's OpenSmash.exe is known from one that lies elsewhere");
         check(!Commands.GuiEnvironment(project).ContainsKey("OPENSMASH_LAUNCHER_REBUILDS"), "a launcher from elsewhere lets the installer bring OpenSmash.exe up to date");
+        if (OperatingSystem.IsWindows()) Outside(root, check);
         string here = AppContext.BaseDirectory; while (!File.Exists(Path.Combine(here, "tools", "install_opensmash.ps1"))) here = Path.GetDirectoryName(here)!;
         byte[] today = File.ReadAllBytes(Path.Combine(here, "tools", "install_opensmash.ps1"));
         check(!OldInstaller.Outdated(System.Text.Encoding.UTF8.GetString(today)), "today's installer is new enough for an update");

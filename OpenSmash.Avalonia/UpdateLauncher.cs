@@ -77,6 +77,18 @@ public sealed partial class MainWindow
     /// Windows' installer does (tools/launcher_fetch.py)</summary>
     static bool TakesItself(Project p)=>p.Platform!=DesktopPlatform.Windows&&Updater.Current is{} v&&(v.Major|v.Minor|v.Patch)!=0&&!Updater.Off&&!Updater.DevCopy(p.Root)&&UpdateChannel(p)!="main"&&OwnLauncher(p);
     static string LauncherOlder(Release r)=>UiLocale.Format("This launcher ({0}) is older than the game ({1}). Press Update to get the new launcher.",Updater.Current,r.Version);
+    /// <summary>(Windows) what Play says of a launcher that is older than the game: one outside the game's folder is not replaced from here, and
+    /// one that came in the middle of an update takes no second one before it is opened again</summary>
+    static string LauncherOlderHere(Project p,Release r)=>!InstallsLauncher(p)
+        ?UiLocale.Format("This launcher ({0}) is older than the game ({1}), and it is not the one in the game's folder. Open OpenSmash.exe in the game's folder instead.",Updater.Current,r.Version)
+        :AfterSwap?UiLocale.Format("This launcher ({0}) is older than the game ({1}). Close it and open it again: it then gets the new one.",Updater.Current,r.Version):LauncherOlder(r);
+    /// <summary>(Windows) after an update that a launcher outside the game's folder ran: the folder's own, new now, goes on (OpenSmash.Core/LauncherCopy.cs)</summary>
+    bool LeavesToFolder(Project p)
+    {
+        if(p.Platform!=DesktopPlatform.Windows||!_backgroundActions||InstallsLauncher(p)||LauncherCopy.NewerIn(p.Root,Updater.Current) is not {} newer)return false;
+        try{WindowsStart.StartOther(newer,["--project",p.Root]);return true;}
+        catch(Exception error){Updater.Log(p.Root,"the newer launcher in the game's folder did not start: "+error.Message);return false;}
+    }
     static string LauncherPage(Release r)=>r.Page is{Length:>0} page?page:"https://github.com/"+Releases.Repo+"/releases";
     static string LauncherElsewhere(Release r)=>UiLocale.Format("This launcher ({0}) is older than the game ({1}) and can't replace itself where it is. Get the new one from its page.",Updater.Current,r.Version);
     /// <summary>said, with the page of the release a button away (an address does not fit in the box)</summary>

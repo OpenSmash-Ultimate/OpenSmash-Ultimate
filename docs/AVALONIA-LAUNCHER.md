@@ -61,7 +61,14 @@ package, the installer and every launcher since v0.3.0-alpha.3 look for that nam
 A program whose own file was replaced can fail on a part it has not loaded yet. So this launcher takes its own new version
 first, starts it with `--updated`, and the new one goes on with the update (`UpdateLauncher.cs`). While it works it sets
 `OPENSMASH_LAUNCHER_REBUILDS=1`, which tells the installer to leave `OpenSmash.exe` alone. If the new version does not start,
-the one before is put back. A copy that follows `main` without the .NET SDK takes main's launcher as its last step.
+the one before is put back.
+
+An `OpenSmash.exe` outside the game's folder (the downloaded one, opened from there) is not replaced this way. When it opens and
+the folder's one is newer, it starts that one and closes. The installer it starts for an update also starts the folder's new
+one with `--replace-copy <process>`: without a window, it waits until the launcher outside has closed and takes its place
+(`OpenSmash.Core/LauncherCopy.cs`).
+
+A copy that follows `main` without the .NET SDK takes main's launcher as its last step.
 
 `tests/test_avalonia_old_install.py` takes a WinForms install through that update, and this launcher through its next one, on
 Windows.

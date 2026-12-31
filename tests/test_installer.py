@@ -1252,6 +1252,34 @@ class InstallerDecisionTests(unittest.TestCase):
         for helper in ('tools/rebuild_launcher_after_update.ps1', 'tools/rebuild-all.ps1'):
             self.assertIn('-LauncherOnly', (ROOT / helper).read_text(encoding='utf-8'), helper)
 
+    def test_launcher_outside_the_folder(self):
+        # the OpenSmash.exe that was downloaded and is opened from there: the folder's new one is started to take its place
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, 'tools'))
+            Path(root, 'tools', 'release_version.txt').write_text('0.6.8\n')
+
+            def asked(before='', here='0.6.8', its='0.6.6', product='OpenSmash.Avalonia', path='C:\\Downloads\\OpenSmash.exe'):
+                return ps_text(f"$Root = '{root}'; $env:SSBU_GUI_INSTALL = '1'; $env:OPENSMASH_LAUNCHER_REBUILDS = ''; "
+                               "function Get-CimInstance { [pscustomobject]@{ ParentProcessId = 4321 } }; "
+                               f"function Get-Process {{ param($Id) if ($Id -ne 4321) {{ throw 'which' }}; [pscustomobject]@{{ Path = '{path}' }} }}; "
+                               f"function Get-Item {{ param($LiteralPath) if ($LiteralPath -eq '{os.path.join(root, 'OpenSmash.exe')}') {{ $v = '{here}'; $p = 'OpenSmash.Avalonia' }} else {{ $v = '{its}'; $p = '{product}' }}; "
+                               "[pscustomobject]@{ VersionInfo = [pscustomobject]@{ ProductName = $p; ProductVersion = $v } } }; "
+                               "function Start-Process { param($FilePath, $ArgumentList, $WorkingDirectory) \"started $(Split-Path -Leaf $FilePath) $ArgumentList\" }; "
+                               + before + "Update-LauncherCopy; 'over'")
+            self.assertIn('started OpenSmash.exe --replace-copy 4321', asked())
+            for why, how in (('the folder\'s own', {'path': os.path.join(root, 'OpenSmash.exe')}), ('as new', {'its': '0.6.8'}),
+                             ('another program', {'product': 'Windows PowerShell'}), ('a launcher that may not know the word', {'here': '0.6.6', 'its': '0.6.5'}),
+                             ('no launcher', {'before': "$env:SSBU_GUI_INSTALL = ''; "}), ('one that replaces itself', {'before': "$env:OPENSMASH_LAUNCHER_REBUILDS = '1'; "}),
+                             ('a dry run', {'before': '$DryRun = $true; '}), ('a PC that does not say', {'before': "function Get-CimInstance { throw 'no' }; "})):
+                out = asked(**how)
+                self.assertNotIn('started', out, why)
+                self.assertIn('over', out, why)
+            os.mkdir(os.path.join(root, '.git'))
+            self.assertNotIn('started', asked())
+        text = SCRIPT.read_text(encoding='utf-8')
+        # (by the update's build as well: a launcher of 0.6.4 to 0.6.7 runs its own version's installer for the files, this one for the build)
+        self.assertRegex(text, r"if \(\$BuildAfterUpdate\) \{\s+Update-LauncherCopy")
+
     def test_shortcuts_on_the_desktop_and_in_the_start_menu(self):
         with tempfile.TemporaryDirectory() as root:
             places = [os.path.join(root, 'desk'), os.path.join(root, 'programs')]

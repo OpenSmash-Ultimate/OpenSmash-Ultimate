@@ -361,6 +361,7 @@ public sealed partial class MainWindow
             return;
         }
         if(restart){try{ScheduleLauncherBuildAndRestart();return;}catch(Exception error){Surface.Alert("The launcher was not updated",error.Message);return;}}
+        if(LeavesToFolder(p)){Close();return;}
         await CheckUpdates();
         if(!_closed&&_missedLauncher is {} missing)Surface.Alert("The launcher was not updated",LauncherOlder(missing));
         else if(!_closed&&_launcherAway is {} outside)SayUpdated(p,()=>SayWithPage("OpenSmash updated",OpenSmash.Launcher.UiLocale.Text("Your game files, settings and save were kept.")+"\n\n"+LauncherElsewhere(outside),LauncherPage(outside)));
