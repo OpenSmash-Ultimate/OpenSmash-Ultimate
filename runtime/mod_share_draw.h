@@ -29,22 +29,21 @@ static void share_card(const unsigned char *face, const char *title, const unsig
                 for (int j = 0; j < 3; j++) sum[j] += part * p[j];
             }
             a = (unsigned)(alpha + 0.5f);
-            if (alpha > 0) for (int k = 0; k < 3; k++) c[k] = (unsigned)((c[k] * (255 - alpha) + sum[k]) / 255);
+            if (alpha > 0) for (int k = 0; k < 3; k++) c[k] = (unsigned)(grey ? (c[k] * (255 - alpha) + sum[k]) / 255 : sum[k] / alpha);
         }
         if (grey)
         {
             unsigned l = (c[0] * 77 + c[1] * 150 + c[2] * 29) >> 8;
             for (int k = 0; k < 3; k++) c[k] = (c[k] + 3 * l) * 5 / 32;
         }
-        gb_dot((int)left + x, (int)top + y, OVL_RGBA(c[0], c[1], c[2], 255), 255);
+        if (grey) gb_dot((int)left + x, (int)top + y, OVL_RGBA(c[0], c[1], c[2], 255), 255);
+        else if (a) {
+            unsigned char *dst = gb.px + 4*((gb.w*((int)top+y))+(int)left+x);
+            dst[0]=(u8)c[0]; dst[1]=(u8)c[1]; dst[2]=(u8)c[2]; dst[3]=(u8)a;
+        }
     }
-    wchar_t name[64] = L"";
-    MultiByteToWideChar(CP_UTF8, 0, title, -1, name, 64);
-    if (grey) CharUpperW(name);
-    float wide = gb_line(name, 1, size, 0, 0, 0, 0, 0, 1), most = w - (grey ? 6 : 44) * s;
-    if (wide > most) { size *= most / wide; wide = most; }
-    if (grey) gb_line(name, 1, size, left + w / 2, top + h - size * 0.62f, 0, OVL_RGBA(225, 225, 225, 255), (int)(2 * s + 0.5f), 0);
-    else gb_line(name, 1, size, left + w - 22 * s - wide, top + h - 32 * s, 1, OVL_RGBA(255, 255, 255, 255), (int)(4 * s + 0.5f), 0);
+    /* Fighter names render through Smash's native txt1 panes (oss_tname00..63 on tiles, oss_name on player cards). */
+    (void)title; (void)size; (void)s;
 }
 
 /* A custom layout may omit these materials. Keep normal system prompts
@@ -65,19 +64,18 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
         char title[200], detail[200], toast[480], line[460] = "";
         float part = -1;
         int going = going_now(title, detail, sizeof title, &part);
-        int question = confirm == R_ASK && ask_opened;
         if (going) snprintf(line,sizeof line,"%s  %s",title,detail);
         else if (toast_now(toast, sizeof toast)) snprintf(line,sizeof line,"%s",toast);
         else if (v.msg) snprintf(line,sizeof line,"%s",v.msg);
+        int badge = v.stage && v.msg && !going && !strcmp(line,v.msg);
         for (char *q=line; *q; q++) if (*q=='\n') *q=' ';
         char key[8192];
         int at = snprintf(key,sizeof key,"atlas %u",v.faces);
         for (int i=0; i<v.nextra; i++)
             at += snprintf(key+at,sizeof key-(size_t)at,"/%llx:%s",v.extra[i].ui,v.extra[i].name);
-        for (int i=0;i<4;i++)
-            at += snprintf(key+at,sizeof key-(size_t)at,"/%d/%d/%s",v.card[i].preview,v.card[i].status,v.card[i].name);
-        snprintf(key+at,sizeof key-(size_t)at,"/%s/%d/%d/%s/%s",line,(int)(part*100),question?ask_yes+3*ask_scope:-1,
-                 question?ask_q:"",question?ask_detail:"");
+        for (int i=0; i<4; i++)
+            at += snprintf(key+at,sizeof key-(size_t)at,"/%d:%s",v.card[i].preview,v.card[i].name);
+        snprintf(key+at,sizeof key-(size_t)at,"/%s/%s/%d/%d/%d",line,v.stage_name,(int)(part*100),badge ? 1+v.stage_status : 0,v.stage_request);
         static char portraits[6400];
         int fresh = !atlas.px || strncmp(portraits,key,(size_t)at) || portraits[at];
         GamePicture saved = gb;
@@ -90,6 +88,8 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
             if (fresh) {
                 memcpy(portraits,key,(size_t)at);
                 portraits[at]=0;
+                for (int i=0; i<4; i++) if (v.card[i].preview)
+                    share_card(mod_room_face(i,face) ? face : NULL,v.card[i].name,tile,0,i*452,544,449,245,46,1);
                 for(int i=0;i<v.nextra;i++){
                     float x=(float)(i%12*160), y=(float)(i/12*90);
                     share_card(mod_room_extra_face(v.extra[i].ui,face)?face:NULL,v.extra[i].name,tile,1,x,y,160,90,21,1);
@@ -100,32 +100,42 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
                     for(int k=0;k<5;k++) gb_fill(x+137+k,y+14+k,14-2*k,2,ink);
                     gb_fill(x+137,y+21,14,2,ink);
                 }
-                static const unsigned char colors[4][3]={{186,34,62},{30,98,200},{206,148,16},{28,140,84}};
-                for(int i=0;i<4;i++) if(v.card[i].preview)
-                    share_card(mod_room_face(i,face)?face:NULL,v.card[i].name,colors[i],0,(float)(i*452),544,449,245,42,1);
             }
             if (*line) {
                 wchar_t label[460]=L"";
                 MultiByteToWideChar(CP_UTF8,0,line,-1,label,460);
-                gb_fill(0,792,890,64,GB_BLACK);
-                gb_fill(3,795,884,58,GB_PALE);
-                if (going && part >= 0) gb_fill(3,845,884*fminf(part,1),8,GB_ORANGE);
-                float width=gb_line(label,0,32,0,0,0,0,0,1);
-                gb_line(label,0,width>854?32*854/width:32,445,going && part>=0?820:824,0,GB_BLACK,0,0);
-            }
-            if (question) {
-                static GamePicture dialog;
-                GamePicture target=gb;
-                gb=dialog;
-                char text[620];
-                const char *names[3];
-                gb_choices(names);
-                snprintf(text,sizeof text,"%s\n\n%s",ui_text(ask_q),ui_text(ask_detail));
-                if (gb_question(text,names,ask_yes,1)>=0)
-                    for (unsigned i=0;i<GB_H;i++)
-                        memcpy(target.px+(864+i)*2048*4,gb.px+i*GB_W*4,GB_W*4);
-                dialog=gb;
-                gb=target;
+                float w = v.stage ? 444 : 890;
+                gb_fill(0,792,w,64,GB_BLACK);
+                gb_fill(3,795,w-6,58,GB_PALE);
+                if (going && part >= 0) gb_fill(3,845,(w-6)*fminf(part,1),8,GB_ORANGE);
+                if (badge) {
+                    unsigned color = v.stage_status == SHARE_DIFFERENT ? GB_ORANGE :
+                        v.stage_request ? OVL_RGBA(67,221,255,255) :
+                        v.stage_status == SHARE_SAME ? OVL_RGBA(112,237,121,255) : OVL_RGBA(255,205,69,255);
+                    gb_fill(0,792,64,64,GB_BLACK);
+                    gb_fill(4,796,56,56,color);
+                    if (v.stage_request || v.stage_status == SHARE_MISSING) {
+                        int dir = v.stage_request ? 1 : -1;
+                        gb_fill(27,dir > 0 ? 806 : 821,10,20,GB_BLACK);
+                        for (int k=0;k<14;k++) gb_fill(17+k,824+k*dir,30-2*k,2,GB_BLACK);
+                        gb_fill(15,dir > 0 ? 839 : 804,34,4,GB_BLACK);
+                    } else if (v.stage_status == SHARE_SAME) {
+                        for (int k=0;k<12;k++) gb_fill(12+k,822+k,7,7,GB_BLACK);
+                        for (int k=0;k<23;k++) gb_fill(23+k,833-k,7,7,GB_BLACK);
+                    } else {
+                        gb_fill(28,805,8,23,GB_BLACK);
+                        gb_fill(28,834,8,8,GB_BLACK);
+                    }
+                    wchar_t name[100]=L"";
+                    MultiByteToWideChar(CP_UTF8,0,v.stage_name,-1,name,100);
+                    float width=gb_line(name,0,26,0,0,0,0,0,1);
+                    gb_line(name,0,width>364?26*364/width:26,254,811,0,GB_BLACK,0,0);
+                    width=gb_line(label,0,24,0,0,0,0,0,1);
+                    gb_line(label,0,width>364?24*364/width:24,254,838,0,GB_BLACK,0,0);
+                } else {
+                    float width=gb_line(label,0,32,0,0,0,0,0,1), limit=w-36;
+                    gb_line(label,0,width>limit?32*limit/width:32,w/2,going && part>=0?820:824,0,GB_BLACK,0,0);
+                }
             }
         }
         atlas=gb;

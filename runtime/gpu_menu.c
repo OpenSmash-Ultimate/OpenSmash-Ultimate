@@ -5013,15 +5013,6 @@ static void confirm_draw(float w, float h, float s)
     { /* (as the game asks) */
         GbRect at[3];
         nhits = 0;
-#ifdef _WIN32
-        if (share_native_active()) {
-            float zoom = fminf(w / 1920, h / 1080);
-            for (int k=0;k<2+ask_scope;k++) {
-                GbRect b=gb_button(k,k==ask_yes);
-                at[k]=(GbRect){w/2+(b.x-GB_W/2)*zoom,h/2+(b.y-GB_H/2)*zoom,b.w*zoom,b.h*zoom};
-            }
-        } else
-#endif
         gb_ask(w, h, ask_q, ask_detail, ask_yes, at);
         for (int k = 0; k < 2 + ask_scope; k++)
             hit_add(at[k].x, at[k].y, at[k].w, at[k].h, k == 2 ? HIT_SESSION : k ? HIT_YES : HIT_NO, 0, 0);

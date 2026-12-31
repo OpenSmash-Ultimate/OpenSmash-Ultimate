@@ -34,12 +34,14 @@
 #include <windows.h>
 #endif
 
+#include "frame_hooks.h"
 #include "host.h"
 #include "mod_share_ui.h"
 
 #define GRID        0x71019eb840ull   /* the select screen's grid */
 #define PANE_LOOKUP 0x7103776910ull   /* (layout, name format, index) -> [x8] {.., holder}: [holder] = the pane */
 #define FREE        0x710392eb40ull   /* operator delete */
+#define TEXTBOX_SET 0x71037a2270ull   /* (TextBox *, const u16 *str, int len, int flag) */
 #define FMT_CHR     0x71044122caull   /* "set_parts_chr_s_%02d" */
 #define FMT_CHR_BG  0x710436bc2eull   /* "set_parts_chr_bg_s_%02d" */
 #define GAME_TILES  91
@@ -103,11 +105,98 @@ static int place(u64 p, float x, float y, float sx, float sy) {
     *PW(float,p+0x48)=sx; *PW(float,p+0x4c)=sy;
     return 1;
 }
-int select_screen_marks(u64 panel) {
+/* These nodes are children of the actual player panel and inherit its
+ * mask, transforms, colours and draw order. Never edit animation targets. */
+static unsigned preview_seats;
+static char preview_names[4][64];
+static u32 set_native_name_text(Cpu *c, u64 pane, const char *utf8, int upper, int *changed) {
+    wchar_t w[64] = L"";
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, 64);
+    u32 len = n > 1 ? (u32)(n - 1) : 0;
+    if (len > 63) len = 63;
+    if (upper && len) CharUpperW(w);
+    w[len] = 0;
+    u64 buf = ld64(pane + 0xd8);
+    u16 cur = ld16(pane + 0x112);
+    if (!buf || cur != len || (len && memcmp(G2W(buf, (size_t)len * 2), w, (size_t)len * 2))) {
+        Cpu saved = *c;
+        u64 gstr = (c->sp - 0x200) & ~0xFull;
+        memcpy(G2W(gstr, (size_t)(len + 1) * 2), w, (size_t)(len + 1) * 2);
+        c->sp = gstr - 0x40;
+        c->x[0] = pane; c->x[1] = gstr; c->x[2] = 0xffffffffu; c->x[3] = 1;
+        rt_call(c, TEXTBOX_SET);
+        *c = saved;
+        *changed = 1;
+    }
+    return len;
+}
+static u64 find_stock_chara_name(u64 oss_name) {
+    u64 parent = ld64(oss_name + 0x18);
+    if (!parent) return 0;
+    u64 head = parent + 0x20;
+    for (u64 node = ld64(head + 8); node && node != head; node = ld64(node + 8)) {
+        u64 p = node - 8;
+        if (strcmp(P(char, p + 0xb0), "oss_stock4")) continue;
+        u64 chead = p + 0x20;
+        for (u64 cnode = ld64(chead + 8); cnode && cnode != chead; cnode = ld64(cnode + 8)) {
+            u64 child = cnode - 8;
+            if (!strcmp(P(char, child + 0xb0), "set_txt_chara_name")) return child;
+        }
+        break;
+    }
+    return 0;
+}
+static int set_native_name(Cpu *c, u64 pane, const char *utf8) {
+    int ch = 0;
+    u32 len = set_native_name_text(c, pane, utf8, 0, &ch);
+    float base_sx = 1.0f;
+    u64 src = find_stock_chara_name(pane);
+    if (src) {
+        /* Mirror the native set_txt_chara_name layout animation (2p/4p/6p/8p panels). */
+        float x = *P(float, src + 0x30), y = *P(float, src + 0x34), z = *P(float, src + 0x38);
+        float sy = *P(float, src + 0x4c), w = *P(float, src + 0x50), h = *P(float, src + 0x54);
+        base_sx = *P(float, src + 0x48);
+        if (*P(float, pane + 0x30) != x) { *PW(float, pane + 0x30) = x; ch = 1; }
+        if (*P(float, pane + 0x34) != y) { *PW(float, pane + 0x34) = y; ch = 1; }
+        if (*P(float, pane + 0x38) != z) { *PW(float, pane + 0x38) = z; ch = 1; }
+        if (*P(float, pane + 0x4c) != sy) { *PW(float, pane + 0x4c) = sy; ch = 1; }
+        if (*P(float, pane + 0x50) != w) { *PW(float, pane + 0x50) = w; ch = 1; }
+        if (*P(float, pane + 0x54) != h) { *PW(float, pane + 0x54) = h; ch = 1; }
+    }
+    float sx = base_sx * (len > 11 ? 11.0f / (float)len : 1.0f);
+    if (*P(float, pane + 0x48) != sx) { *PW(float, pane + 0x48) = sx; ch = 1; }
+    return ch;
+}
+int select_screen_portrait(Cpu *c, u64 pane) {
+    const char *name = P(char,pane+0xb0);
+    int stock = !strncmp(name,"oss_stock",9);
+    int label = !strcmp(name,"oss_name");
+    if (!stock && !label && strncmp(name,"oss_portrait",12)) return 0;
+    for (u64 parent=ld64(pane+0x18); parent; parent=ld64(parent+0x18)) {
+        const char *part = P(char,parent+0xb0);
+        if (strncmp(part,"set_panel_",10) || part[10]<'1' || part[10]>'4' || strcmp(part+11,"p")) continue;
+        int seat = part[10]-'1', preview = (preview_seats>>seat)&1;
+        if (label) {
+            int ch = visible(pane, preview);
+            if (preview) ch |= set_native_name(c, pane, preview_names[seat]);
+            return ch;
+        }
+        return visible(pane,stock ? !preview : preview && name[12]=='0'+seat);
+    }
+    return 0;
+}
+int select_screen_marks(Cpu *c, u64 panel) {
     u64 head = panel + 0x20, node = ld64(head);
     if (node == head || strncmp(P(char, node - 8 + 0xb0), "oss_mark", 8)) return 0;
     ShareView v;
     int n = mod_room_view(&v) ? v.ntiles : 0, changed = 0;
+    preview_seats = 0;
+    for (int i=0;i<4;i++) {
+        if (v.card[i].preview) {
+            preview_seats |= 1u<<i;
+            snprintf(preview_names[i], sizeof preview_names[i], "%s", v.card[i].name);
+        } else preview_names[i][0] = 0;
+    }
     for (int i = 0; i < 64 && node != head; ++i, node = ld64(node)) {
         u64 p = node - 8;
         if (strncmp(P(char, p + 0xb0), "oss_mark", 8)) break;
@@ -134,8 +223,23 @@ int select_screen_marks(u64 panel) {
     for (int k = 0; k < 6 && node != head; k++, node = ld64(node)) {
         u64 p = node - 8;
         if (strcmp(P(char, p + 0xb0), panels[k])) return changed;
-        int on = v.dy > 0 && (k < 2 || v.card[5-k].preview);
+        /* Legacy grid card panes stay hidden. Portraits belong to the player panels. */
+        int on = v.dy > 0 && k == 1;
         if ((ld8(p+0x58) & 1) != on) { visible(p, on); changed = 1; }
+    }
+    for (int i = 0; i < 64 && node != head; ++i, node = ld64(node)) {
+        u64 p = node - 8;
+        if (strncmp(P(char, p + 0xb0), "oss_tname", 9)) break;
+        int j = 63 - i;
+        if (j >= v.nextra) {
+            if (ld8(p + 0x58) & 1) { visible(p, 0); changed = 1; }
+            continue;
+        }
+        float sy = 0.28f * (v.dy / 82.0f), sx = 0.28f * (v.dx / 138.0f);
+        u32 len = set_native_name_text(c, p, v.extra[j].name, 1, &changed);
+        if (len > 9) sx *= 9.0f / (float)len;
+        changed |= place(p, v.extra[j].x, v.extra[j].y - 44.0f * (v.dy / 82.0f), sx, sy);
+        changed |= visible(p, 1);
     }
     for (int i = 0; i < 64 && node != head; ++i, node = ld64(node)) {
         u64 p = node - 8;
@@ -198,6 +302,41 @@ static void share_tiles(Cpu *c, Cpu entry, u64 layout, u64 screen, u64 begin, u6
     if (cols < 2 || cols >= placed) mod_room_grid(grid, 0, 1, 1);
     else mod_room_grid(grid, placed, grid[1].x - grid[0].x, grid[0].y - grid[cols].y);
     *c = saved;
+}
+#define LAYOUT_ROW   0x7103280ec0ull   /* (ui_layout_db's table, ui_chara, costume): the row, -1 for none */
+#define LAYOUT_FLOAT 0x710326ad60ull   /* (its rows, row, field's hash40, s0 the value without one) */
+static float layout_float(Cpu *c, u64 rows, u32 row, u64 field, float none) {
+    Cpu saved = *c;
+    c->sp = (c->sp - 0x200) & ~0xFull;
+    c->x[0] = rows; c->x[1] = row; c->x[2] = field;
+    memset(&c->v[0], 0, sizeof c->v[0]);
+    memcpy(&c->v[0], &none, 4);
+    rt_call(c, LAYOUT_FLOAT);
+    float out;
+    memcpy(&out, &c->v[0], 4);
+    *c = saved;
+    return out;
+}
+/* Once a frame: the chara_7 framing the sharing thread wants before it sends a fighter's tile, as the grid reads it
+ * (0x71019ee668). The chara_7_1 values, the ones of every select screen of 49 tiles or more. */
+static void share_framing(Cpu *c, const u64 args[8], void *ctx) {
+    (void)args; (void)ctx;
+    u64 ui = mod_room_framing_wanted();
+    if (!ui) return;
+    u64 main_db = ld64(MAIN_DB), tables = main_db ? ld64(main_db + 8) : 0, db = tables ? ld64(tables + 0x2a8) : 0;
+    u64 rows = db ? ld64(db + 8) : 0;
+    if (!rows) return;
+    Cpu saved = *c;
+    c->sp = (c->sp - 0x200) & ~0xFull;
+    c->x[0] = db; c->x[1] = 0xC100000000000000ull | ui; c->x[2] = 0;
+    rt_call(c, LAYOUT_ROW);
+    u32 row = (u32)c->x[0];
+    *c = saved;
+    float x = layout_float(c, rows, row, 0x12e5da6aafull, 0), y = layout_float(c, rows, row, 0x1292dd5a39ull, 0);
+    float scale = layout_float(c, rows, row, 0xfe6bbbfc3ull, 1);
+    if (!(scale > 0.05f && scale < 20)) scale = 1;
+    say("[css] the tile of %llx: moved %.1f %.1f, scale %.2f%s\n", (unsigned long long)ui, x, y, scale, row == ~0u ? " (no row)" : "");
+    mod_room_framing(ui, x, y, scale);
 }
 #define NEW 0x710392e290ull   /* (align, size), the other half of FREE */
 #define UI_RANDOM 0xfd5f7fa78ull   /* ui_chara_random */
@@ -291,6 +430,7 @@ void select_screen_install(void) {
         return;
     }
 #ifdef _WIN32
+    frame_hook_add(FRAME_HOOK_END, FRAME_ORDER_FIGHT_TEST + 100, NULL, share_framing, NULL);
     /* the roster component's guard (N10_GRID_MAX, 91 by default) stands aside: this file guards */
     if (!getenv("N10_GRID_MAX")) { _putenv("N10_GRID_MAX=0"); SetEnvironmentVariableA("N10_GRID_MAX", "0"); }
 #endif

@@ -743,7 +743,9 @@ namespace OpenSmash.Launcher
             {
                 string ready = Path.Combine(_repo, "deps", "venv", ".opensmash-ready");
                 string bundled = Path.Combine(_repo, "deps", "python", "python.exe");
-                bool ok = await Task.Run(() => File.Exists(ready) || (File.Exists(bundled) && PythonHasPackages(bundled)));
+                string own = Path.Combine(_repo, "deps", "venv", "Scripts", "python.exe");
+                string selected = File.Exists(ready) && File.Exists(own) ? own : bundled;
+                bool ok = await Task.Run(() => File.Exists(selected) && PythonHasPackages(selected));
                 if (!ok) await RunPythonStepAsync("SETTING UP PYTHON");
             }
             catch { }
@@ -769,7 +771,7 @@ namespace OpenSmash.Launcher
             try
             {
                 var psi = new ProcessStartInfo { FileName = exe, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-                psi.ArgumentList.Add("-c"); psi.ArgumentList.Add("import Cryptodome");
+                psi.ArgumentList.Add("-c"); psi.ArgumentList.Add("from Cryptodome.Cipher import AES");
                 using var p = Process.Start(psi);
                 if (p == null) return false;
                 _ = p.StandardOutput.ReadToEndAsync(); _ = p.StandardError.ReadToEndAsync();

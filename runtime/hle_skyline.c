@@ -1708,10 +1708,24 @@ static DWORD WINAPI probe_timer(void *unused) {   /* (SSBU_SKYLINE_PROBE with th
     ExitProcess(0);
 }
 static u64 csk_current;   /* (the ui_chara_id of the entry being written) */
-typedef struct { u64 ui_chara, base; int start; } Redirect;   /* (base: the fighter's own ui_chara, found when needed) */
+static int csk_color_num; /* (the color_num of the entry being written; 0 if unset) */
+typedef struct { u64 ui_chara, base; int start, count; } Redirect;   /* (base: the fighter's own ui_chara, found when needed; count: color_num, 0 unknown) */
 static Redirect redirects[64];
 static u32 redirect_n;
 static int csk_items;
+static void redirect_record(u64 id, int start, int count) {
+    id &= 0xFFFFFFFFFFull;
+    if (!id || start < 1 || start > 255) return;
+    for (u32 r = 0; r < redirect_n; r++) {
+        if ((redirects[r].ui_chara & 0xFFFFFFFFFFull) != id) continue;
+        if (count > 0) redirects[r].count = count;
+        return;
+    }
+    if (redirect_n < 64) {
+        redirects[redirect_n++] = (Redirect){id, 0, start, count};
+        LOG("redirect recorded: character %#llx uses costumes from c%02d (count %d)", (unsigned long long)id, start, count);
+    }
+}
 
 static void json_str(FILE *f, const char *s) {
     fputc('"', f);
@@ -1766,8 +1780,9 @@ static void json_map(FILE *f, int type, u64 map, int *first) {
         u32 tag = *P(u32, v);
         u64 val = tag == 0 ? v + FTYPE[vtype].payload : tag == 1 ? option_value(vtype, v + FTYPE[vtype].payload) : 0;
         if (!val) continue;
-        if (key == 0x11895f00fcull && redirect_n < 64 && csk_current)   /* (color_start_index: csk redirect) */
-            redirects[redirect_n++] = (Redirect){csk_current, 0, *P(u8, val)};
+        if (type == F_U8MAP && (key & 0xFFFFFFFFFFull) == 0x11895f00fcull && csk_current)   /* (color_start_index: csk redirect) */
+            redirect_record(csk_current, *P(u8, val), csk_color_num);
+        if (!f) continue;
         fprintf(f, "%s\"%#llx\": [\"%s\", ", *first ? "" : ", ", (unsigned long long)key, FTYPE[vtype].prc);
         json_value(f, vtype, val);
         fputc(']', f);
@@ -1787,14 +1802,19 @@ static const char *caller_module(Cpu *c, char *buf, size_t n) {
     return buf;
 }
 static void json_entry(Cpu *c, const char *kind, const char *id_key, const Field *fields, u64 at) {
-    if (!csk) return;
-    char who[96];
-    csk_current = !strcmp(kind, "ui_chara_db") ? *P(u64, at) : 0;
-    fprintf(csk, "%s  {\"kind\": \"%s\", \"plugin\": \"%s\", \"%s\": \"%#llx\", \"clone_from\": ", csk_items++ ? ",\n" : "", kind,
-            caller_module(c, who, sizeof who), id_key, (unsigned long long)*P(u64, at));
-    if (*P(u8, at + 8) == 1) fprintf(csk, "\"%#llx\"", (unsigned long long)*P(u64, at + 16));
-    else fprintf(csk, "null");
-    fprintf(csk, ", \"set\": {");
+    /* Live additions still need costume redirects after the JSON stream closes.
+     * Decode the same typed fields once in both cases. */
+    csk_current = fields == CHARA_FIELDS ? *P(u64, at) : 0;
+    if (!csk && !csk_current) return;
+    csk_color_num = 0;
+    if (csk) {
+        char who[96];
+        fprintf(csk, "%s  {\"kind\": \"%s\", \"plugin\": \"%s\", \"%s\": \"%#llx\", \"clone_from\": ", csk_items++ ? ",\n" : "", kind,
+                caller_module(c, who, sizeof who), id_key, (unsigned long long)*P(u64, at));
+        if (*P(u8, at + 8) == 1) fprintf(csk, "\"%#llx\"", (unsigned long long)*P(u64, at + 16));
+        else fprintf(csk, "null");
+        fprintf(csk, ", \"set\": {");
+    }
     u64 o = 24;
     int first = 1;
     for (const Field *fl = fields; fl->name; fl++) {
@@ -1803,12 +1823,15 @@ static void json_entry(Cpu *c, const char *kind, const char *id_key, const Field
         u64 v = at + o, p = v + FTYPE[fl->type].payload;
         u32 tag = *P(u32, v);
         if (fl->type == F_U8MAP || fl->type == F_H40MAP) {
-            if (tag <= 1) json_map(csk, fl->type, p, &first);
+            if (tag <= 1 && (csk || fl->type == F_U8MAP)) json_map(csk, fl->type, p, &first);
         } else {
+            if (!csk && strcmp(fl->name, "color_num")) { o += FTYPE[fl->type].size; continue; }
             u64 val = tag == 0 ? p : tag == 1 ? option_value(fl->type, p) : 0;
             if (val && csk_current && !strcmp(fl->name, "fighter_kind") && csk_kind_n < 64)
                 csk_kinds[csk_kind_n][0] = csk_current, csk_kinds[csk_kind_n++][1] = *P(u64, val) & 0xFFFFFFFFFFull;
-            if (val) {
+            if (val && csk_current && !strcmp(fl->name, "color_num"))
+                csk_color_num = *P(u8, val);
+            if (csk && val) {
                 fprintf(csk, "%s\"%s\": [\"%s\", ", first ? "" : ", ", fl->name, FTYPE[fl->type].prc);
                 json_value(csk, fl->type, val);
                 fputc(']', csk);
@@ -1817,7 +1840,7 @@ static void json_entry(Cpu *c, const char *kind, const char *id_key, const Field
         }
         o += FTYPE[fl->type].size;
     }
-    fprintf(csk, "}}");
+    if (csk) fprintf(csk, "}}");
 }
 
 /* The mod plugins call the CSK Collection's own add, not the native one, so the costume a new
@@ -1828,24 +1851,6 @@ static void csk_record_added(Cpu *c) {
     json_entry(c, "ui_chara_db", "ui_chara_id", CHARA_FIELDS, c->x[0]);
     ReleaseSRWLockExclusive(&csk_lock);
     if (csk_loaded) csk_publish();
-    u64 at = c->x[0], id = *P(u64, at) & 0xFFFFFFFFFFull;
-    if (!id) return;
-    for (u32 r = 0; r < redirect_n; r++) if ((redirects[r].ui_chara & 0xFFFFFFFFFFull) == id) return;
-    for (u64 o = 0; o + 16 <= 0x600; o += 8) {
-        if ((*P(u64, at + o) & 0xFFFFFFFFFFull) != 0x11895f00fcull) continue;   /* hash40("color_start_index") */
-        int start = *P(u8, at + o + 12);   /* Overwrite's byte sits 4 bytes after the tag */
-        if (start < 8 || start > 200) {
-            start = 0;
-            for (int k = 8; k <= 20; k++) {
-                int b = *P(u8, at + o + k);
-                if (b >= 8 && b <= 200) { start = b; break; }
-            }
-        }
-        if (!start || redirect_n >= 64) return;
-        redirects[redirect_n++] = (Redirect){id, 0, start};
-        LOG("redirect recorded: character %#llx uses costumes from c%02d", (unsigned long long)id, start);
-        return;
-    }
 }
 
 /* The characters as the plugins gave them, for a second read of the game's character table (hle_open_add.c): the CSK
@@ -2042,7 +2047,8 @@ static void ui_path(Cpu *c) {
     bench_picture(h, c->x[2]);
     for (u32 i = 0; i < redirect_n; i++) {
         Redirect *r = &redirects[i];
-        if (color < r->start || color >= r->start + 64) continue;
+        int span = r->count > 0 ? r->count : 64;
+        if (color < r->start || color >= r->start + span) continue;
         if (h == r->ui_chara || (r->base && h == r->base)) {
             c->x[0] = (c->x[0] & ~0xFFFFFFFFFFull) | r->ui_chara;
             c->x[1] = (u64)(color - r->start);
@@ -2137,7 +2143,7 @@ static void load_prcxml_redirects(const char *path) {
         id &= 0xFFFFFFFFFFull;
         for (u32 r = 0; r < redirect_n; r++) known |= redirects[r].ui_chara == id;
         if (known) continue;
-        redirects[redirect_n++] = (Redirect){id, 0, start};
+        redirects[redirect_n++] = (Redirect){id, 0, start, 0};
         LOG("redirect recorded: character %#llx uses costumes from c%02d (.prcxml)", id, start);
     }
     fclose(f);
@@ -2180,9 +2186,13 @@ static void fighter_setup(Cpu *c) {
         if (n) { snprintf(ui, sizeof ui, "ui_chara_%s", n); r->base = hash40(ui, strlen(ui)); }
     }
     if (r && *P(u8, rec + 0x19) < r->start) {
-        LOG("redirect: entry %d (%#llx): costume c%02u -> c%02u", entry, (unsigned long long)r->ui_chara,
-            *P(u8, rec + 0x19), *P(u8, rec + 0x19) + r->start);
-        *PW(u8, rec + 0x19) += (u8)r->start;
+        u8 raw = *P(u8, rec + 0x19);
+        /* Waiting-room practice CPUs clone P1's ui_chara with vanilla costumes c00..c07.
+         * Wrap by color_num so fighters with fewer than 8 alts never request missing slots. */
+        u8 slot = r->count > 0 ? (u8)(raw % r->count) : raw;
+        LOG("redirect: entry %d (%#llx): costume c%02u -> c%02u%s", entry, (unsigned long long)r->ui_chara,
+            raw, slot + r->start, r->count > 0 && raw >= r->count ? " (wrapped)" : "");
+        *PW(u8, rec + 0x19) = (u8)(slot + r->start);
     } else if (getenv("SSBU_REDIRECT_PROBE")) {
         LOG("fighter set-up: entry %d kind %d costume %u: no redirect", entry, *P(i8, rec + 8), *P(u8, rec + 0x19));
     }

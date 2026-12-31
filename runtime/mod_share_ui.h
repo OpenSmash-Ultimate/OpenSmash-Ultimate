@@ -10,6 +10,8 @@ enum { SHARE_SAME, SHARE_CHECKING, SHARE_MISSING, SHARE_DIFFERENT };
 enum { SHARE_FACE_W = 240, SHARE_FACE_H = 128, SHARE_EXTRAS = 64 };
 typedef struct ShareView {
     float dx, dy;                                     /* the tiles' size and their marks (the game's 1920x1080, middle 0, up +) */
+    int stage, stage_status, stage_request;
+    char stage_name[100];
     int ntiles;
     struct { float x, y; int status; } tile[256];
     int nextra;                                       /* the others' fighters that are not here: their tiles at the end */
@@ -21,9 +23,13 @@ typedef struct ShareView {
 } ShareView;
 int mod_room_enabled(void);
 void mod_room_grid(const ShareTile *tiles, unsigned count, float dx, float dy);
+/* The fighter whose tile framing (its ui_layout_db row's chara_7 values) is wanted, or 0; and the game thread's answer. */
+u64 mod_room_framing_wanted(void);
+void mod_room_framing(u64 ui, float x, float y, float scale);
 unsigned mod_room_extras(u64 *ui, unsigned most);
 void mod_room_hands(const ShareHand hands[8]);
 void mod_room_cards(const u64 ui[8], const int pads[8]);
+void mod_room_popup(int open);
 void mod_room_pad(u32 id, u64 *buttons);
 int mod_room_visible(void);
 int mod_room_view(ShareView *v);

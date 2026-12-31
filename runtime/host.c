@@ -967,12 +967,14 @@ static GuestFn *pane_place_orig, *pane_calc_orig;
  * changes takes the new shape at once. Only then: a fight's loading places everything fresh anyway. */
 static volatile u64 hud_again_until;
 #ifdef _WIN32
-int select_screen_marks(u64 panel);
+int select_screen_marks(Cpu *c, u64 panel);
+int select_screen_portrait(Cpu *c, u64 pane);
 #endif
 static void pane_calc(Cpu *c) {
 #ifdef _WIN32
     if (*P(char, c->x[0] + 0xb0) == 'c' && !strcmp(P(char, c->x[0] + 0xb0), "chr_s_btn") &&
-        select_screen_marks(c->x[0])) c->x[3] |= 1;
+        select_screen_marks(c, c->x[0])) c->x[3] |= 1;
+    if (*P(char,c->x[0]+0xb0)=='o' && select_screen_portrait(c, c->x[0])) c->x[3] |= 1;
 #endif
     if (!*P(u64, c->x[0] + 0x18)) {
         static float placed_for;   /* (0: no fight's scene) */
@@ -2746,6 +2748,11 @@ u64 rt_hook_function(u64 target, u64 replace) {
 }
 
 #ifdef _WIN32
+static struct { u64 addr; GuestFn **orig_slot; } mono_wraps[32];
+static u32 mono_wrap_n;
+void rt_register_wrap(u64 addr, GuestFn **orig_slot) {
+    if (mono_wrap_n < 32) { mono_wraps[mono_wrap_n].addr = addr; mono_wraps[mono_wrap_n].orig_slot = orig_slot; mono_wrap_n++; }
+}
 /* A function the runtime itself wraps (HLE_WRAP, HLE_WRAP_EXPORT): the wrapper stays, and what it calls as the original is
  * the live code. NULL: not wrapped. */
 #define LIVE_WRAPPED_BY_SLOT ((GuestFn *)1)
@@ -2760,6 +2767,13 @@ static GuestFn *live_wrapped(u32 m, u64 start) {
             if (!rt_game_funcs[k].addr && !strncmp(rt_game_funcs[k].name, "hle_wrap_", 9) && !strcmp(rt_game_funcs[k].name + 9, modules[m]->exports[i].name))
                 in = live_wrapper((GuestFn *)(void *)rt_game_funcs[k].fn, in ? in : live_original(start));
     }
+#else
+    (void)m;
+    for (u32 k = 0; k < mono_wrap_n; k++)
+        if (mono_wraps[k].addr == start && mono_wraps[k].orig_slot) {
+            *mono_wraps[k].orig_slot = live_original(start);
+            return LIVE_WRAPPED_BY_SLOT;
+        }
 #endif
     return in;
 }

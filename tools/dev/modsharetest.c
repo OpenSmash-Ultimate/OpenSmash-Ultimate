@@ -13,10 +13,32 @@ const char *fs_run_folder(void) {
     return run;
 }
 int swap_borrow(const char *name) {
-    char path[1400];
-    snprintf(path,sizeof path,"%s/borrowed/files/%s/plugin.nro",fs_run_folder(),name);
-    DWORD a = GetFileAttributesA(path);
-    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_ENCRYPTED)) return 0;
+    char plain[1400], dir[1400], meta[1500], nro[1500], skin[1500];
+    snprintf(plain, sizeof plain, "%s/borrowed/files/%s", fs_run_folder(), name);
+    if (GetFileAttributesA(plain) != INVALID_FILE_ATTRIBUTES) return 0; /* must never unpack under plaintext mod name */
+    session_borrow_dir(dir, sizeof dir, fs_run_folder(), name);
+    snprintf(meta, sizeof meta, "%s/m.dat", dir);
+    if (GetFileAttributesA(meta) == INVALID_FILE_ATTRIBUTES) return 0;
+    session_borrow_file(nro, sizeof nro, fs_run_folder(), name, "plugin.nro");
+    DWORD a = GetFileAttributesA(nro);
+    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+    FILE *pf = fopen(nro, "rb");
+    if (!pf) return 0;
+    u8 raw[16] = {0};
+    size_t pn = fread(raw, 1, sizeof raw, pf);
+    fclose(pf);
+    if (pn != 3 || !memcmp(raw, "new", 3)) return 0; /* plugin.nro must be encrypted on disk */
+    session_crypt_xor(raw, pn, 0);
+    if (memcmp(raw, "new", 3)) return 0; /* must decrypt to plaintext in RAM */
+    session_borrow_file(skin, sizeof skin, fs_run_folder(), name, "fighter/test/model/body/c80/skin.bin");
+    FILE *sf = fopen(skin, "rb");
+    if (!sf) return 0;
+    u8 sraw[16] = {0};
+    size_t sn = fread(sraw, 1, sizeof sraw, sf);
+    fclose(sf);
+    if (sn < 6 || !memcmp(sraw, "common", 6)) return 0; /* fighter assets must also be encrypted on disk */
+    session_crypt_xor(sraw, sn, 0);
+    if (memcmp(sraw, "common", 6)) return 0;
     fprintf(stderr,"verified encrypted session mod %s\n", name);
     printf("installed %s\n",name);
     return 1;
@@ -24,9 +46,13 @@ int swap_borrow(const char *name) {
 static u32 me;
 static const char *responses;
 static const char *python;
-int game_fight_on(void) { return 0; }
-int ldn_role(void) { return (int)me; }
-int ldn_in_network(u32 ip) { return ip == 3 - me; }
+static int in_fight;
+static int room_gone;
+static int relay_peers_empty;
+int game_fight_on(void) { return in_fight; }
+int ldn_role(void) { return room_gone ? 0 : (int)me; }
+int ldn_in_network(u32 ip) { return !room_gone && ip == 3 - me; }
+int ldn_room_peers(u32 *out, int max) { if (room_gone || max <= 0) return 0; out[0] = 3 - me; return 1; }
 void menu_walk_start(void) {}
 int select_again(void) { return 0; }
 void settings_restart(void) { abort(); }
@@ -35,7 +61,7 @@ int net_configured(void) { return 1; }
 int net_share_on(void) { return 1; }
 int net_share_fast(u32 ip) { return 1; }
 void net_share_sink(NetRbSink s) {}
-int net_room_members(u32 *ids, int max) { ids[0] = 1; ids[1] = 2; return 2; }
+int net_room_members(u32 *ids, int max) { if (relay_peers_empty) { ids[0] = me; return 1; } ids[0] = 1; ids[1] = 2; return 2; }
 const char *net_player_name(void) { return my_name; }
 u32 net_local_ip(void) { return me; }
 void menu_progress(const char *title, const char *detail, float part, unsigned ms) {}
@@ -51,6 +77,7 @@ int menu_ask_answer(void) {
     if (!*responses) abort();
     return *responses++ - '0';
 }
+int mods_tools_ready(void) { return GetFileAttributesA("no-packages") == INVALID_FILE_ATTRIBUTES; }
 int mods_run_script(const char *script, const char *args, unsigned wait_ms, void (*tick)(unsigned ms)) {
     char cmd[2400];
     snprintf(cmd, sizeof cmd, "\"%s\" helper.py %s", python, args);
@@ -74,22 +101,55 @@ void net_share_send(u32 dst, const void *data, u32 len) {
 }
 void game_scene(char name[32]) { strcpy(name, ""); }
 int main(int argc, char **argv) {
+    if (argc == 7 && !strcmp(argv[1], "frame")) {   /* texture, offset x, y, scale, where the tile's picture goes */
+        static u8 tile[FACE_BYTES], data[8 << 20];
+        FILE *f = fopen(argv[2], "rb");
+        u32 n = f ? (u32)fread(data, 1, sizeof data, f) : 0;
+        if (f) fclose(f);
+        Framing framing = {(float)atof(argv[3]), (float)atof(argv[4]), (float)atof(argv[5])};
+        if (!thumbnail(data, n, tile, &framing) || !(f = fopen(argv[6], "wb"))) return 30;
+        fwrite(tile, 1, sizeof tile, f);
+        return fclose(f) ? 31 : 0;
+    }
     if (argc != 4) return 1;
     me = (u32)atoi(argv[1]);
     responses = argv[2]; python = argv[3];
     if (compare_versions("v1.10", "1.9") != 1 || compare_versions("1.0", "1.0.0") ||
         compare_versions("1.1-beta", "1.0") || compare_versions("", "1") || compare_versions("2", "10") != -1) return 2;
     snprintf(my_name, sizeof my_name, "P%u", me);
+    session_crypt_init();
     GetCurrentDirectoryA(sizeof root, root);
     get.answer = -1;
     memset(&no_hash, 0xff, sizeof no_hash);
     read_mods();
     enabled = 1;
     room_members();
+    int plugins = 0;
     char line[3000];
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\r\n")] = 0;
         if (!strcmp(line, "quit")) return 0;
+        if (!strcmp(line, "popup_check")) {
+            /* While a native Smash popup is open over CSS, A and PLUS must pass straight
+             * through even when the cursor is over a fighter the other player lacks. */
+            u64 cards[8] = {mods[0].item.ui}, buttons = 1;
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
+            room.css = 1;
+            mod_room_cards(cards, pads);
+            room_change(room.fighter);
+            mod_room_popup(1);
+            mod_room_pad(0, &buttons);
+            if (buttons != 1 || room.pending) return 14;
+            buttons = 1024;
+            mod_room_pad(0, &buttons);
+            if (buttons != 1024 || room.pending) return 15;
+            mod_room_popup(0);
+            puts(".");
+            fflush(stdout);
+            continue;
+        }
+        if (!strcmp(line, "fight 1")) { in_fight = 1; puts("."); fflush(stdout); continue; }
+        if (!strcmp(line, "fight 0")) { in_fight = 0; puts("."); fflush(stdout); continue; }
         if (!strcmp(line, "check")) {
             if (room.fighter != 0 || !room.accepted || availability(0) != SHARE_SAME) return 6;
             u64 buttons = 0;
@@ -100,10 +160,32 @@ int main(int argc, char **argv) {
             fflush(stdout);
             continue;
         }
-        if (!strcmp(line, "list")) {
-            if (nmods != 1 || !prepare(mods)) return 9;
+        if (!strcmp(line, "plugins")) {
+            plugins = 1;
+            for (int j = 0; j < nmods; j++)
+                if (is_plugin_name(mods[j].item.name) && !prepare(mods + j)) return 12;
+            index_tick();
+        } else if (!strcmp(line, "list")) {
+            if (nmods < 1 || !prepare(mods)) return 9;
             package_close(&mods[0].pack);  /* only the background fingerprint is available */
             index_tick();
+        } else if (!strcmp(line, "stage") || !strcmp(line, "matched")) {
+            room.stage = 1;
+            ShareView v;
+            u64 buttons = 1, cards[8];
+            if (!mod_room_view(&v) || !v.stage || !v.msg || mod_room_extras(cards, 8)) return 21;
+            fprintf(stderr, "stage: %s\n", v.msg);
+            mod_room_pad(0, &buttons);
+            if (buttons != 1) return 22;
+            if (!strcmp(line, "matched")) {
+                if (v.stage_request || v.stage_status != SHARE_SAME) return 23;
+            } else {
+                buttons = 2048;
+                mod_room_pad(0, &buttons);
+                if (buttons || !v.stage_request) return 24;
+                mod_room_pad(0, &buttons);
+                if (same(room.want, empty_hash)) return 25;
+            }
         } else if (!strcmp(line, "request")) {
             u64 cards[8] = {0}, buttons = 1;
             int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
@@ -136,17 +218,42 @@ int main(int argc, char **argv) {
             picks_look();
             if (picked != &mods[i]) return 4;
         } else if (!strcmp(line, "tick")) {
-            if (InterlockedExchange(&list_again, 0)) read_mods();
-            if (get.state == G_WAIT) get.asked_at = 0;
+            if (InterlockedExchange(&list_again, 0)) {
+                read_mods();
+                /* Reproduce the background reindex before the next peer announcement. */
+                if (plugins) for (int j = 0; j < nmods; j++)
+                    if (is_plugin_name(mods[j].item.name) && !prepare(mods + j)) return 13;
+            }
+            if (get.state == G_WAIT) {
+                get.asked_at = 0;
+                if (GetFileAttributesA("repeat-request") != INVALID_FILE_ATTRIBUTES) room.want = get.pick.req.hash;
+            }
             extras_tick();
+            ack_matching_picks(game_fight_on());
             preview_tick();
-            taker_tick();
+            if (plugins) plugin_diff_tick();
+            if (!game_fight_on()) taker_tick();
             owner_tick();
             /* Drive the worker to completion before the next virtual network tick. */
             for (int i = 0; i < 4; i++) while (zips[i].state == Z_MAKING) Sleep(5);
             serve_tick();
-        } else if (!strcmp(line, "leave")) leave_room();
-        else {
+        } else if (!strcmp(line, "leave")) {
+            room_gone = 1;
+            leave_room();
+        } else if (!strcmp(line, "rejoin")) {
+            /* Simulate re-entering a new Local Wireless room while the lobby's T_PEERS
+             * has not refreshed yet (net_room_members only returns me; ldn_room_peers has peer). */
+            room_gone = 0;
+            relay_peers_empty = 1;
+            if (!room_members()) return 14;
+        } else if (!strcmp(line, "check_extras")) {
+            u64 ui[8] = {0};
+            if (mod_room_extras(ui, 8) != 1) return 15;
+            /* Empty grid before extras arrive must keep extras_changed armed! */
+            ShareTile empty = {0x123456789ull, 0, 0};
+            mod_room_grid(&empty, 1, 144, 82);
+            if (!extras_changed) return 16;
+        } else {
             u8 buf[1500];
             size_t n = strlen(line) / 2;
             for (size_t i = 0; i < n; i++) {
