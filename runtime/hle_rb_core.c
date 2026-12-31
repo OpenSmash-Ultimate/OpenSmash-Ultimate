@@ -5770,6 +5770,10 @@ static void savestates(Cpu *c, u64 frame) {
         }
     }
     if (net_mode == 2 && net_online && (S.in_fight || online_match)) online_here_busy();
+    /* (hle_fiber.c SSBU_RB_FIBER_FIGHT: an offline fight with a state kept - F7, SSBU_RB_AUTO, _RING, _VERIFY, _BENCH, the loop
+     * mode - leaves stacks behind as an online one does, some 0.3 a frame, and a state kept for a whole fight kept them all. An
+     * online fight's and run-ahead's frames ask for this themselves; busy: a frame run again) */
+    if (S.in_fight && !(net_mode == 2 && net_armed) && !ra_engaged) { u32 fiber_rb_sweep_fight(int busy); fiber_rb_sweep_fight(rb_fast > 0); }
     if (net_mode && S.in_fight && (net_mode != 2 || net_armed)) { net_step(c, frame); return; }
     io_live = 0;   /* (SSBU_RB_IO_BARRIER: no fight safe points now) */
     if (kernel_rb_late()) kernel_rb_start_late();   /* (SSBU_RB_LATE_START: the fight is over, nothing rolls back any more) */
