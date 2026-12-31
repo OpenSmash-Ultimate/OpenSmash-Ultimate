@@ -24,11 +24,6 @@
  * Elsewhere these stand-ins keep the other files and the wraps (hle_rb_wraps.c) as they are with
  * it off. */
 #include <string.h>
-#ifdef __linux__
-#include <errno.h>
-#include <sys/uio.h>   /* process_vm_readv (peek) */
-#include <unistd.h>
-#endif
 #include "host.h"
 #include "net_results.h"   /* (MatchMastery: rb_mastery_take) */
 int rb_on, rb_log;
@@ -76,6 +71,11 @@ int rb_fight_counts(long long *frame, long long *rollbacks) { *frame = 0; *rollb
 #endif
 #ifdef __APPLE__
 #include <sys/sysctl.h>   /* (cpu_brand) */
+#endif
+#ifdef __linux__
+#include <errno.h>
+#include <sys/uio.h>   /* process_vm_readv (peek) */
+#include <unistd.h>
 #endif
 #include <xmmintrin.h>
 #include <time.h>
@@ -755,7 +755,7 @@ static int peek(u64 a, void *out, size_t n) {
 #else
 #ifdef __linux__
     /* (its map is a text of thousands of lines, read whole at each question on a kernel before 6.11: 1 to 20 ms) */
-    struct iovec to = {out, n}, from = {P(void, a), n};
+    struct iovec to = {out, n}, from = {G2V(a), n};   /* (iov_base has no const) */
     if (!a) return 0;
     ssize_t got = process_vm_readv(getpid(), &to, 1, &from, 1, 0);
     if (got >= 0 || errno == EFAULT) return got == (ssize_t)n;   /* (else a system that does not allow it: the question) */
