@@ -1445,7 +1445,7 @@
     "Build did not finish": "Erstellung nicht abgeschlossen",
     "Launcher build pending": "Launcher muss noch erstellt werden",
     "Game built": "Spiel erstellt",
-    "The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.": "Das Spiel wurde neu erstellt, der Launcher nicht: Installiere dafür das .NET 8 SDK oder nimm den fertigen Launcher.",
+    "The game was rebuilt. The launcher stays as it is: a rebuild is for the game only.": "Das Spiel wurde neu erstellt. Der Launcher bleibt, wie er ist: Neu erstellt wird nur das Spiel.",
     "Finish launcher update?": "Launcher-Update abschließen?",
     "The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.": "Das Launcher-Update wurde letztes Mal nicht fertig. Jetzt neu erstellen und neu starten? Das .NET SDK ist nötig.",
     "Launcher update pending": "Launcher-Update steht aus",

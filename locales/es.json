@@ -1445,7 +1445,7 @@
     "Build did not finish": "La compilación no terminó",
     "Launcher build pending": "Falta compilar el lanzador",
     "Game built": "Juego compilado",
-    "The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.": "El juego se recompiló. El lanzador no: instala el SDK de .NET 8 para recompilarlo o usa el lanzador publicado.",
+    "The game was rebuilt. The launcher stays as it is: a rebuild is for the game only.": "Se ha vuelto a compilar el juego. El launcher se queda como está: solo se recompila el juego.",
     "Finish launcher update?": "¿Terminar la actualización del lanzador?",
     "The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.": "La actualización del lanzador no terminó la última vez. ¿Recompilarlo y reiniciarlo ahora? Se necesita el SDK de .NET.",
     "Launcher update pending": "Actualización del lanzador pendiente",

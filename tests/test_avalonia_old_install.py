@@ -312,6 +312,8 @@ class OldInstallTests(unittest.TestCase):
         self.wait('Python is ready', 240, lambda: (self.root / 'deps/venv/.opensmash-ready').is_file())
         time.sleep(8)
         self.picture('5-asks')
+        if p.poll() is not None:   # (outside the folder: the update is over, and it left the rest to the folder's one)
+            return
         user32.SetForegroundWindow(wintypes.HWND(windows_of(p.pid)[0]))
         user32.keybd_event(0x1B, 0, 0, 0)   # (Escape: Later)
         user32.keybd_event(0x1B, 0, 2, 0)

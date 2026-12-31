@@ -1188,7 +1188,7 @@
     "Build did not finish": "构建未完成",
     "Launcher build pending": "启动器尚待构建",
     "Game built": "游戏已构建",
-    "The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.": "游戏已重新构建，但启动器没有：请安装 .NET 8 SDK 来构建，或使用发布版启动器。",
+    "The game was rebuilt. The launcher stays as it is: a rebuild is for the game only.": "游戏已重新构建。启动器保持不变：重新构建只针对游戏。",
     "Finish launcher update?": "完成启动器更新？",
     "The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.": "上次启动器更新未完成。现在重新构建并重启吗？需要 .NET SDK。",
     "Launcher update pending": "启动器更新待完成",

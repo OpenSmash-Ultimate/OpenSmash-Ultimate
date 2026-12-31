@@ -1444,7 +1444,7 @@
     "Build did not finish": "빌드가 끝나지 않았습니다",
     "Launcher build pending": "런처 빌드가 남아 있습니다",
     "Game built": "게임 빌드 완료",
-    "The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.": "게임은 다시 빌드했지만 런처는 아닙니다. .NET 8 SDK를 설치해 다시 빌드하거나 배포된 런처를 사용하세요.",
+    "The game was rebuilt. The launcher stays as it is: a rebuild is for the game only.": "게임을 다시 빌드했습니다. 런처는 그대로입니다. 다시 빌드하는 것은 게임뿐입니다.",
     "Finish launcher update?": "런처 업데이트를 마칠까요?",
     "The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.": "지난번에 런처 업데이트가 끝나지 않았습니다. 지금 다시 빌드하고 재시작할까요? .NET SDK가 필요합니다.",
     "Launcher update pending": "런처 업데이트 대기 중",

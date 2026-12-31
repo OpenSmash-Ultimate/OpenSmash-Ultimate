@@ -1444,7 +1444,7 @@
     "Build did not finish": "ビルドが終わりませんでした",
     "Launcher build pending": "ランチャーのビルドが残っています",
     "Game built": "ゲームをビルドしました",
-    "The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.": "ゲームは再ビルドしましたが、ランチャーはまだです。.NET 8 SDK を入れてビルドするか、配布版のランチャーを使ってください。",
+    "The game was rebuilt. The launcher stays as it is: a rebuild is for the game only.": "ゲームを再ビルドしました。ランチャーはそのままです。再ビルドの対象はゲームだけです。",
     "Finish launcher update?": "ランチャーの更新を終えますか?",
     "The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.": "前回、ランチャーの更新が終わりませんでした。今すぐ再ビルドして再起動しますか? .NET SDK が必要です。",
     "Launcher update pending": "ランチャーの更新が残っています",
