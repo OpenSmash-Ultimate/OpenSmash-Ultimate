@@ -1,4 +1,4 @@
-"""Selected movesets only. Local catalog, SHA-256 file manifests and clean installs for hle_mod_share.c."""
+"""Movesets and standalone plugins. Local catalog, SHA-256 manifests and clean installs for hle_mod_share.c."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -183,9 +183,7 @@ def catalog(root, temporary=None):
         if plugins_dir.is_dir() and not linked(plugins_dir):
             for f in sorted(plugins_dir.iterdir(), key=lambda p: p.name.casefold()):
                 try:
-                    if not f.is_file() or linked(f) or f.suffix.lower() != ".nro":
-                        continue
-                    if f.name.casefold() in CORE_PLUGINS:
+                    if not f.is_file() or linked(f) or not plugin_allowed(f.name):
                         continue
                     pname = PLUGIN_PREFIX + f.name
                     check_name(pname)
@@ -274,7 +272,7 @@ def manifest(folder, known=None):
 
 def plugin_manifest(root, fname, known=None):
     path = root / "skyline/plugins" / fname
-    if not valid(fname) or linked(path) or not path.is_file():
+    if not plugin_allowed(fname) or linked(path) or not path.is_file():
         raise ValueError(f"cannot share plugin {fname}")
     info = path.stat()
     old, found = known or {}, {}
@@ -488,43 +486,95 @@ def inflate(source, packed, size, f, rel):
         raise ValueError(f"wrong contents for {rel}")
 
 
+def plugin_set(name):
+    return re.fullmatch(r"@plugins_[0-9a-f]{64}", name) is not None
+
+
+def plugin_allowed(name):
+    return (valid(name) and "/" not in name and name.casefold().endswith(".nro")
+            and name.casefold() not in CORE_PLUGINS and len(name.encode()) + len(PLUGIN_PREFIX) < 100)
+
+
+def plugin_group_manifest(root, name):
+    """Bits correspond to the sorted standalone plugin list in catalog()."""
+    mask = int(name[9:], 16)
+    folder = root / "skyline/plugins"
+    if not mask or linked(folder):
+        raise ValueError("invalid plugin selection")
+    choices = sorted((f.name for f in folder.iterdir() if plugin_allowed(f.name)
+                      and f.is_file() and not linked(f)), key=str.casefold)
+    if mask >> len(choices):
+        raise ValueError("plugin list changed")
+    names = sorted(f for i, f in enumerate(choices) if mask & (1 << i))
+    return struct.pack("<I", len(names)) + b"".join(plugin_manifest(root, f)[4:] for f in names)
+
+
 def install_plugin(tree, scratch, name, length, expected, previous):
+    """Verify the whole request before replacing files. Apply once, or restore all."""
     import mods
     import os_mods
-    fname = plugin_filename(name)
-    check_name(fname)
-    plugins_dir = Path(tree.root) / "skyline/plugins"
-    plugins_dir.mkdir(parents=True, exist_ok=True)
-    if linked(plugins_dir):
+    root = Path(tree.root)
+    plugins = root / "skyline/plugins"
+    plugins.mkdir(parents=True, exist_ok=True)
+    if linked(plugins):
         raise ValueError("invalid plugins folder")
-    dest = plugins_dir / fname
-    old = os.path.lexists(dest)
+    group = plugin_set(name)
+    with (scratch / "data.part").open("rb") as f:
+        data = f.read(length)
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError("plugin manifest changed")
+    names = [n for n, _, _ in listed(data)]
+    if not all(plugin_allowed(n) for n in names) or len(names) > 256:
+        raise ValueError("unexpected files in plugin package")
+    if not group and names != [plugin_filename(name)]:
+        raise ValueError("unexpected files in plugin package")
+    if group and len(names) != bin(int(name[9:], 16)).count("1"):
+        raise ValueError("wrong plugin count")
+    old = []
+    for n in names:
+        dest = plugins / n
+        if os.path.lexists(dest):
+            if linked(dest) or not dest.is_file():
+                raise ValueError("invalid plugin destination")
+            old.append(n)
+    mine = None
+    if previous != "new":
+        if group or not old:
+            raise ValueError("previous plugin missing")
+        current = plugin_manifest(root, names[0])
+        if hashlib.sha256(current).hexdigest() != previous:
+            raise ValueError("your plugin changed during the transfer")
+        mine = plugins, current
     with tempfile.TemporaryDirectory(dir=scratch) as temp:
         stage = Path(temp)
-        mine = None
-        if previous != "new":
-            if not old or linked(dest):
-                raise ValueError("previous plugin missing")
-            data = plugin_manifest(Path(tree.root), fname)
-            if hashlib.sha256(data).hexdigest() != previous:
-                raise ValueError("your plugin changed during the transfer")
-            mine = plugins_dir, data
         unpack(scratch / "data.part", length, expected, stage, mine, require_fighter=False)
-        src = stage / fname
-        if not src.is_file() or list(stage.iterdir()) != [src]:
-            raise ValueError("unexpected files in plugin package")
         if old:
             backups = Path(tree.mods) / ".share-backups"
             backups.mkdir(parents=True, exist_ok=True)
-            if not linked(backups):
-                bdir = Path(tempfile.mkdtemp(dir=backups))
-                shutil.copy2(dest, bdir / fname)
-        os.replace(src, dest)
-        mods.apply(tree, os_mods.log, require_plugins=True)
+            if linked(backups):
+                raise ValueError("invalid backup folder")
+            backup = Path(tempfile.mkdtemp(dir=backups))
+            for n in old:
+                shutil.copy2(plugins / n, backup / n)
+        changed = []
+        try:
+            for n in names:
+                os.replace(stage / n, plugins / n)
+                changed.append(n)
+            mods.apply(tree, os_mods.log, require_plugins=True)
+        except (Exception, SystemExit):
+            for n in reversed(changed):
+                if n in old:
+                    os.replace(backup / n, plugins / n)
+                else:
+                    (plugins / n).unlink()
+            if changed:
+                mods.apply(tree, os_mods.log)
+            raise
 
 
 def install(tree, scratch, name, length, expected, previous, version=""):
-    if is_plugin_name(name):
+    if is_plugin_name(name) or plugin_set(name):
         install_plugin(tree, scratch, name, length, expected, previous)
         return
     import mods
@@ -543,13 +593,24 @@ def install(tree, scratch, name, length, expected, previous, version=""):
                 raise ValueError("your copy changed during the transfer")
             mine = dest, data
         elif old:
-            raise ValueError("another folder already has this name")
+            # A disabled moveset is absent from the room catalog. Never replace a
+            # folder the player did not agree to update. Reuse an identical copy.
+            if name in mounted(Path(tree.root)) or hashlib.sha256(manifest(dest)).hexdigest() != expected:
+                raise ValueError("another folder already has this name and different files")
         unpack(scratch / "data.part", length, expected, stage, mine)
         if version and metadata(stage)[1] != version:
             raise ValueError("info.toml does not match the offered version")
         state = tree.load()
         if state.get("hdr_only") or (name.lower() in mods.HDR_FOLDERS and (Path(tree.root) / "dump/hdr/installed.json").exists()):
             raise ValueError("cannot replace HDR files")
+        if old and previous == "new":
+            try:
+                os_mods.share_add(tree, name)
+            except (Exception, SystemExit):
+                tree.save(state)
+                mods.apply(tree, os_mods.log)
+                raise
+            return
         backup = None
         if old:
             backups = Path(tree.mods) / ".share-backups"
@@ -730,8 +791,23 @@ def main(root, action, session, *args):
         folder = session_dir(root, session) / "files" / name
         if not linked(folder):
             shutil.rmtree(folder)
-    elif action == "borrow":
-        borrow(root, session, *args)
+    elif action in ("borrow", "install"):
+        try:
+            if action == "borrow":
+                borrow(root, session, *args)
+            else:
+                import mods
+                name, length, expected, previous, version = args
+                install(mods.Tree(root), scratch, name, int(length), expected, previous, version)
+        except (Exception, SystemExit) as exc:
+            # Surface the failed step in-game. Full path and traceback stay in the local log.
+            if isinstance(exc, OSError):
+                reason = exc.strerror or "file access failed"
+            else:
+                reason = str(exc).splitlines()[0] if str(exc) else "installer stopped"
+            if scratch.is_dir():
+                (scratch / "failure").write_text(reason[:180], encoding="utf-8")
+            raise
     elif action == "catalog":
         result = "".join(catalog(root))
         if args == ("borrowed",):
@@ -744,6 +820,7 @@ def main(root, action, session, *args):
         # Private-room badges only: read ahead of any room, each one said as it is done. No file names or bytes leave this process.
         background()
         names = [row.split("\t")[1] for row in catalog(root) if row.startswith("M\t")]
+        names.sort(key=lambda n: not is_plugin_name(n))
         with (scratch / "index").open("w", encoding="utf-8", newline="\n") as out:
             for name in names:
                 try:
@@ -758,13 +835,16 @@ def main(root, action, session, *args):
     elif action in ("pack", "zip"):
         name, *expected = args
         check_name(name)
-        is_plug = is_plugin_name(name)
-        if is_plug:
+        is_plug = is_plugin_name(name) or plugin_set(name)
+        if plugin_set(name):
+            data = plugin_group_manifest(root, name)
+        elif is_plug:
             if not (root / "skyline/plugins" / plugin_filename(name)).is_file():
                 raise ValueError("not an active standalone plugin")
         elif name not in mounted(root):
             raise ValueError("not an active standalone moveset")
-        data = known_manifest(root, name)
+        if not plugin_set(name):
+            data = known_manifest(root, name)
         if action == "zip":
             background()
             if [hashlib.sha256(data).hexdigest()] != expected:
@@ -783,13 +863,11 @@ def main(root, action, session, *args):
             # Local prefix only: the version for this pick, not part of the wire manifest.
             version = b"" if is_plug else metadata(root / "mods" / name)[1].encode("ascii")
             (scratch / "manifest").write_bytes(struct.pack("<32s", version) + data)
-    elif action == "install":
-        import mods
-        name, length, expected, previous, version = args
-        install(mods.Tree(root), scratch, name, int(length), expected, previous, version)
     else:
         raise ValueError("invalid share action")
 
 
 if __name__ == "__main__":
+    # Isolated launcher Python does not add the script directory to sys.path.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     main(Path(sys.argv[3]) if sys.argv[1] == "expire" else Path(__file__).resolve().parents[1], *sys.argv[1:])

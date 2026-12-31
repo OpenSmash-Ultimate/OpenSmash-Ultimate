@@ -5099,7 +5099,6 @@ void menu_draw(float w, float h)
         float part = -1;
         int going = !news_open_ && !game_fight_on() && going_now(title, detail, sizeof title, &part);
 #ifdef _WIN32
-        share_cards_draw(w, h);
         if (share_native_active())
             return;
 #endif

@@ -47,7 +47,7 @@ NORMAL_COLS, NORMAL_ROWS = 13, 7                # what fits at size 07 (1868 x 5
 COMPE_W = 7 * 138.0                             # the tournament screen: 13 rows of 7 at size 08 (138 x 82)
 MAX_ROWS = 13                                   # the game keeps 13 row counts (object + 0x1d4)
 MAX_TILES = 1000                                # (they fit at the smallest size, the tournament screen too; chara_num a u16 past 255)
-VERSION = 3                                     # (tools/mods.py makes the files again when this changes)
+VERSION = 4                                     # (tools/mods.py makes the files again when this changes)
 CHR, CHR_BG = "set_parts_chr_s_{:02d}", "set_parts_chr_bg_s_{:02d}"
 
 
@@ -334,6 +334,92 @@ def sharing_texture(data):
         body[at:at+len(tag)] = tag
         return bytes(body)
     return data
+
+
+PLAYER_LAYOUT = "ui/layout/menu/chara_select_base/chara_select_base/layout.arc"
+PLAYER_PANEL = "blyt/chara_select_base_lct_panel.bflyt"
+
+
+def sharing_cards(arc):
+    """Put the four atlas regions in the game's masked player panel. The panel
+    is instanced once per seat. Wrappers leave its animation targets intact."""
+    files = sarc_read(arc)
+    by = {name: i for i, (name, _, _) in enumerate(files)}
+    if PLAYER_PANEL not in by or "timg/__Combined.bntx" not in by:
+        return None
+    ti = by["timg/__Combined.bntx"]
+    name, tex, align = files[ti]
+    tagged = sharing_texture(tex)
+    if tagged is tex or b"com_white16^s\0" not in tex:
+        return None
+    files[ti] = name, tagged, align
+    for i, (name, data, align) in enumerate(files):
+        if not name.endswith(".bflyt"):
+            continue
+        if name != PLAYER_PANEL:
+            files[i] = name, data.replace(b"com_white32^s\0", b"com_white16^s\0"), align
+            continue
+        head, secs = sections(data)
+        names = [pane_name(s) for s in secs]
+        wrap = ["set_rep_chara_change", "chara_change", "set_rep_mark_l", "set_rep_mark_m", "set_txt_chara_name"]
+        if any(names.count(n) != 1 for n in wrap) or "oss_portrait0" in names:
+            return None
+        tx = next((s for s in secs if s[:4] == b"txl1"), None)
+        if not tx or b"com_white32^s\0" in tx:
+            return None
+        count = struct.unpack_from("<H", tx, 8)[0]
+        offsets = struct.unpack_from(f"<{count}I", tx, 12)
+        tx[12:12+4*count] = struct.pack(f"<{count+1}I", *(o+4 for o in offsets), len(tx)-8)
+        tx.extend(b"com_white32^s\0\0\0")
+        struct.pack_into("<IH", tx, 4, len(tx), count+1)
+        mat = next((s for s in secs if s[:4] == b"mat1"), None)
+        if not mat:
+            return None
+        nm = struct.unpack_from("<H", mat, 8)[0]
+        offsets = struct.unpack_from(f"<{nm}I", mat, 12)
+        image = next((mat[o:o+84] for o in offsets if mat[o:o+15] == b"set_rep_mark_l\0"), None)
+        if not image or image[28:32] != b"\x15\0\0\0":
+            return None
+        set_name(image, 0, "oss_portrait", 28)
+        # Preserve the portrait colors. The series mark maps black to white.
+        image[36:44] = bytes(4) + bytes([255]*4)
+        struct.pack_into("<H", image, 44, count)
+        mat[12:12+4*nm] = struct.pack(f"<{nm+1}I", *(o+4 for o in offsets), len(mat)+4)
+        mat.extend(image)
+        struct.pack_into("<IH", mat, 4, len(mat), nm+1)
+        for j in sorted((names.index(n) for n in wrap), reverse=True):
+            end = j+1
+            if end < len(secs) and secs[end][:4] == b"pas1":
+                depth = 1
+                end += 1
+                while depth:
+                    if end >= len(secs):
+                        return None
+                    depth += (secs[end][:4] == b"pas1") - (secs[end][:4] == b"pae1")
+                    end += 1
+            group = bytearray(84)
+            struct.pack_into("<4sIBBBB", group, 0, b"pan1", 84, 3, 0, 255, 0)
+            set_name(group, 12, f"oss_stock{wrap.index(names[j])}", 24)
+            struct.pack_into("<2f", group, 68, 1, 1)
+            after = [struct.pack("<4sI", b"pae1", 8)]
+            if names[j] == "chara_change":
+                for seat in range(4):
+                    pic = bytearray(136)
+                    struct.pack_into("<4sIBBBB", pic, 0, b"pic1", 136, 2, 0, 255, 0)
+                    set_name(pic, 12, f"oss_portrait{seat}", 24)
+                    struct.pack_into("<10f", pic, 44, 0, 65, 0, 0, 0, 0, 1, 1, 449, 245)
+                    pic[84:100] = bytes([255]*16)
+                    l, r = (452*seat+.5)/2048, (452*seat+448.5)/2048
+                    t, b = 544.5/1728, 788.5/1728
+                    struct.pack_into("<HBB8f",pic,100,nm,1,0,l,t,r,t,l,b,r,b)
+                    after.append(pic)
+            secs[end:end] = after
+            secs[j:j] = [group, struct.pack("<4sI", b"pas1", 8)]
+        body = b"".join(secs)
+        hdr = bytearray(head)
+        struct.pack_into("<IH", hdr, 12, len(hdr)+len(body), len(secs))
+        files[i] = name, bytes(hdr+body), align
+    return sarc_write(files)
 
 
 def sharing_marks(lyt, atlas=False):

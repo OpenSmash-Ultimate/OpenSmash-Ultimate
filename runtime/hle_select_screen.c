@@ -103,11 +103,28 @@ static int place(u64 p, float x, float y, float sx, float sy) {
     *PW(float,p+0x48)=sx; *PW(float,p+0x4c)=sy;
     return 1;
 }
+/* These nodes are children of the actual player panel and inherit its
+ * mask, transforms, colours and draw order. Never edit animation targets. */
+static unsigned preview_seats;
+int select_screen_portrait(u64 pane) {
+    const char *name = P(char,pane+0xb0);
+    int stock = !strncmp(name,"oss_stock",9);
+    if (!stock && strncmp(name,"oss_portrait",12)) return 0;
+    for (u64 parent=ld64(pane+0x18); parent; parent=ld64(parent+0x18)) {
+        const char *part = P(char,parent+0xb0);
+        if (strncmp(part,"set_panel_",10) || part[10]<'1' || part[10]>'4' || strcmp(part+11,"p")) continue;
+        int seat = part[10]-'1', preview = (preview_seats>>seat)&1;
+        return visible(pane,stock ? !preview : preview && name[12]=='0'+seat);
+    }
+    return 0;
+}
 int select_screen_marks(u64 panel) {
     u64 head = panel + 0x20, node = ld64(head);
     if (node == head || strncmp(P(char, node - 8 + 0xb0), "oss_mark", 8)) return 0;
     ShareView v;
     int n = mod_room_view(&v) ? v.ntiles : 0, changed = 0;
+    preview_seats = 0;
+    for (int i=0;i<4;i++) if (v.card[i].preview) preview_seats |= 1u<<i;
     for (int i = 0; i < 64 && node != head; ++i, node = ld64(node)) {
         u64 p = node - 8;
         if (strncmp(P(char, p + 0xb0), "oss_mark", 8)) break;
@@ -134,7 +151,7 @@ int select_screen_marks(u64 panel) {
     for (int k = 0; k < 6 && node != head; k++, node = ld64(node)) {
         u64 p = node - 8;
         if (strcmp(P(char, p + 0xb0), panels[k])) return changed;
-        /* Only oss_status draws inside chr_s_btn; modal dialogs and player-card previews draw above the player cards in gpu_menu.c. */
+        /* Legacy grid card panes stay hidden. Portraits belong to the player panels. */
         int on = v.dy > 0 && k == 1;
         if ((ld8(p+0x58) & 1) != on) { visible(p, on); changed = 1; }
     }

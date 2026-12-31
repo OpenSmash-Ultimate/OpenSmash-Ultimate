@@ -44,7 +44,7 @@ void game_scene(char name[32]);   /* (gpu_news.c) */
 /* MS v4: every pick has its own sequence. OK is a positive, per-member
  * acknowledgement of the selected manifest, never just permission to send. Sequence 0: a fighter nobody picked, one of the
  * other player's that is not here (M_ITEM_GET asks for its name, M_FACE_GET its picture, M_WANT the fighter). */
-enum { M_PICK = 1, M_OFFER, M_WANT, M_ANSWER, M_INFO, M_GET, M_BLOCK, M_INDEX, M_OK, M_CLEAR, M_HOVER, M_FACE_GET, M_FACE, M_ITEM_GET, M_ITEM };
+enum { M_PICK = 1, M_OFFER, M_WANT, M_ANSWER, M_INFO, M_GET, M_BLOCK, M_INDEX, M_OK, M_CLEAR, M_HOVER, M_FACE_GET, M_FACE, M_ITEM_GET, M_ITEM, M_CARD_GET, M_CARD, M_PLUGINS };
 enum { HEAD = 40, VERSION = 4, VER = 32, LABEL = 64, NOTICE = HEAD + 72 + VER + NAME + LABEL + 10 };
 typedef struct Digest { u8 b[32]; } Digest;
 typedef struct Request { u32 ip, seq; Digest hash; } Request;
@@ -68,7 +68,8 @@ typedef struct Mod {
     Digest index_hash;
     int shown;                   /* the costume its fighter's card showed last */
     u8 *face;                    /* its picture, once somebody asked for it */
-    int faceless, borrowed;
+    int faceless, borrowed, no_card;
+    u8 *card;
 } Mod;
 const char *fs_run_folder(void);
 static int has_borrowed;
@@ -317,6 +318,7 @@ void mod_share_again(void) { InterlockedExchange(&list_again, 1); }
 
 static void advertise(Mod *m, u32 ip, u32 seq);
 static int apart(const char *action, const char *more, char dir[1200], void (*tick)(unsigned ms));
+static int plugin_set(const char *s);
 #include "mod_share_room.h"
 
 /* A portrait request alone isn't a pick (the grid and the other players
@@ -471,11 +473,18 @@ static Answer *remember(Request r, int yes) {
     answers[i] = (Answer){r, yes};
     return &answers[i];
 }
+typedef struct PluginGroup { u32 ip, epoch; u64 sent; Mod mod; } PluginGroup;
+static PluginGroup groups[PEERS];
+static int plugin_set(const char *s) {
+    return !strncmp(s,"@plugins_",9) && strlen(s+9)==64 && strspn(s+9,"0123456789abcdef")==64;
+}
+static int is_plugin_name(const char *s) { return !strncmp(s,"@plugin_",8) || plugin_set(s); }
 static int pick_seat;
 static void advertise(Mod *m, u32 ip, u32 seq) {
     u8 b[NOTICE] = {0};
     int hover = !ip && !picked, list = ip && !seq;
-    head(b, list ? M_ITEM : ip ? M_OFFER : hover ? M_HOVER : M_PICK, (Request){ip, seq, hover ? empty_hash : list ? m->index_hash : m->pack.hash});
+    int type = list ? (plugin_set(m->item.name) ? M_PLUGINS : M_ITEM) : ip ? M_OFFER : hover ? M_HOVER : M_PICK;
+    head(b, type, (Request){ip, seq, hover ? empty_hash : list ? m->index_hash : m->pack.hash});
     memcpy(b + HEAD, my_name, strlen(my_name));
     w64(b + HEAD + 32, m->item.size);
     memcpy(b + HEAD + 40, m->item.key.b, 32);
@@ -544,6 +553,11 @@ static void owner_tick(void) {
     if (!r.ip) return;
     int here = ldn_in_network(r.ip);
     Mod *m = mine(r.hash);
+    if (!r.seq) for (int i=0;i<PEERS;i++) {
+        PluginGroup *group = groups+i;
+        if (group->ip==r.ip && group->mod.pack.manifest && same(group->mod.pack.hash,r.hash))
+            m = &group->mod;
+    }
     if (here && !m && !r.seq) {   /* (asked for from the list: nobody picked it here) */
         for (LONG i = 0; i < nmods && !m; i++) if (!same(r.hash, empty_hash) && same(mods[i].index_hash, r.hash)) m = &mods[i];
         if (m && (!prepare(m) || !same(m->pack.hash, r.hash))) m = NULL;
@@ -559,12 +573,18 @@ static void owner_tick(void) {
     if (here && a < 0 && m && ((m == picked && r.seq == sequence) || !r.seq || asking == BY_OWNER || asking == BY_SESSION)) {
         const char *who = pending.who[0] ? pending.who : "A player";
         char q[200], d[300], s[32];
-        int is_plug = !strncmp(m->item.name, "@plugin_", 8);
+        int is_plug = is_plugin_name(m->item.name);
         const char *shown = is_plug ? m->item.name + 8 : m->item.name;
         snprintf(q, sizeof q, is_plug ? "%s wants your plugin!" : "%s wants your moveset!", who);
         snprintf(d, sizeof d, is_plug ? "Send plugin %s (%s)?" : "Send %s %s (%s), including its plugins?",
                  shown, is_plug ? size_text(m->item.size, s, sizeof s) : m->item.version,
                  is_plug ? "" : size_text(m->item.size, s, sizeof s));
+        if (plugin_set(m->item.name)) {
+            snprintf(q,sizeof q,"%s wants your Skyline plugins",who);
+            snprintf(d, sizeof d, "Send %u plugin%s (%s)?\n%s", m->pack.count, m->pack.count == 1 ? "" : "s",
+                     size_text(m->item.size, s, sizeof s), m->item.label);
+            shown = "Skyline plugins";
+        }
         if ((a = ask((!is_plug && pending.session_ok) ? BY_SESSION : BY_OWNER, q, d)) < 0) return;
         remember(r, a)->attempt = pending.attempt;
         if (!a) menu_say(is_plug ? "Sharing declined." : "Sharing declined. Pick another fighter or try again.", 5000);
@@ -694,7 +714,7 @@ static void get_close(void) {
 }
 static void get_fail(const char *why) {
     char t[300];
-    snprintf(t, sizeof t, "%s: %s", get.name, why);
+    snprintf(t, sizeof t, "%s: %s", plugin_set(get.name) ? "Skyline plugins" : get.name, why);
     SAY("%s", t);
     menu_progress(NULL, NULL, 0, 0);
     menu_say(t, 8000);
@@ -772,64 +792,72 @@ static int plan_files(void) {
     package_close(&p);
     return 1;
 }
-static int is_plugin_name(const char *s) { return s && !strncmp(s, "@plugin_", 8); }
-static const char *display_name(const char *s) { return is_plugin_name(s) ? s + 8 : s; }
-enum { PLUGIN_OFFERED = 64 };
-static Digest plugin_offered[PLUGIN_OFFERED];
-static int nplugin_offered;
-static int plugin_was_offered(Digest k) {
-    for (int i = 0; i < nplugin_offered; i++) if (same(plugin_offered[i], k)) return 1;
-    return 0;
+static const char *display_name(const char *s) {
+    return plugin_set(s) ? "Skyline plugins" : is_plugin_name(s) ? s+8 : s;
 }
-static void plugin_mark_offered(Digest k) {
-    if (nplugin_offered < PLUGIN_OFFERED && !plugin_was_offered(k)) plugin_offered[nplugin_offered++] = k;
-}
+
+/* Build a single manifest of exactly the plugins missing or different at this
+ * peer. The order of standalone plugins matches catalog()'s sorted filenames.
+ * A conflicting version goes from host to guest, never in both directions. */
 static void plugin_diff_tick(void) {
     if (get.state != G_NONE || asking || game_fight_on() || swap_on() || list_again) return;
-    Pick missing = {0}, diff = {0};
-    Mod *diff_local = NULL;
-    AcquireSRWLockExclusive(&lock);
-    for (int i = 0; i < nextras; i++) {
-        Extra *e = extras + i;
-        if (e->named && is_plugin_name(e->pick.item.name) && !plugin_was_offered(e->pick.item.key)) {
-            plugin_mark_offered(e->pick.item.key);
-            missing = e->pick;
-            break;
+    for (int i=0;i<PEERS;i++) {
+        Member *m = members+i;
+        Digest mask = {0};
+        int ready = 1, k = 0;
+        u32 ip;
+        AcquireSRWLockShared(&lock);
+        ip = m->ip;
+        if (!ip || !m->complete) ready = 0;
+        for (int j=0; ready && j<nmods; j++) {
+            if (strncmp(mods[j].item.name,"@plugin_",8)) continue;
+            int has = (m->has[j/8] >> (j%8)) & 1;
+            if (same(mods[j].index_hash,empty_hash) || (has && same(m->files[j],empty_hash))) ready = 0;
+            else if (!same(mods[j].index_hash,no_hash) && (!has ||
+                     (ldn_role()==1 && !same(m->files[j],mods[j].index_hash) && !same(m->files[j],no_hash))))
+                mask.b[31-k/8] |= 1u << (k%8);
+            k++;
         }
-    }
-    if (!missing.req.ip) {
-        for (int j = 0; j < nmods && !diff_local; j++) {
-            if (!is_plugin_name(mods[j].item.name) || same(mods[j].index_hash, empty_hash) || plugin_was_offered(mods[j].item.key)) continue;
-            for (int i = 0; i < PEERS; i++) {
-                Member *m = members + i;
-                if (!m->ip || !m->complete || !(m->has[j / 8] >> j % 8 & 1)) continue;
-                if (same(m->files[j], empty_hash) || same(m->files[j], no_hash) || same(m->files[j], mods[j].index_hash)) continue;
-                plugin_mark_offered(mods[j].item.key);
-                diff = (Pick){.req = {m->ip, 0, m->files[j]}, .item = mods[j].item};
-                snprintf(diff.who, sizeof diff.who, "%s", peers[i].who[0] ? peers[i].who : "The other player");
-                diff_local = mods + j;
-                break;
+        ReleaseSRWLockShared(&lock);
+        if (!ready || same(mask,empty_hash)) continue;
+        PluginGroup *group = groups+i;
+        Mod *out = &group->mod;
+        if (group->ip != ip || !same(mask,out->item.key) || group->epoch != catalog_epoch ||
+            (!out->pack.manifest && now() - group->sent >= 10000)) {
+            package_close(&out->pack);
+            *group = (PluginGroup){.ip=ip,.epoch=catalog_epoch};
+            out->item.key = mask;
+            memcpy(out->item.name,"@plugins_",9);
+            hex_digest(out->item.name+9,mask);
+            if (!prepare(out)) { group->sent = now(); continue; }
+            snprintf(out->item.version,VER,"%u",out->pack.count);
+            size_t used = 0;
+            for (u32 j=0;j<out->pack.count;j++) {
+                const char *file = out->pack.files[j].path;
+                size_t n = strlen(file);
+                if (n>4) n-=4;
+                if (used+n+6 >= LABEL) { snprintf(out->item.label+used,LABEL-used,"..."); break; }
+                used += snprintf(out->item.label+used,LABEL-used,"%s%.*s",j?", ":"",(int)n,file);
             }
         }
+        if (out->pack.manifest && now()-group->sent >= 1500) {
+            advertise(out,ip,0);
+            group->sent = now();
+        }
+    }
+    AcquireSRWLockExclusive(&lock);
+    for (int i=0;i<PEERS;i++) {
+        Member *m = members+i;
+        Pick *offer = &m->plugin_offer;
+        if (!m->ip || offer->req.ip != m->ip || same(offer->req.hash,m->plugin_seen) ||
+            now()-offer->heard>5000) continue;
+        get.pick = *offer;
+        snprintf(get.name,NAME,"%s",offer->item.name);
+        get.state = G_ASK;
+        m->plugin_seen = offer->req.hash;
+        break;
     }
     ReleaseSRWLockExclusive(&lock);
-    if (missing.req.ip) {
-        get.pick = missing;
-        get.local = NULL;
-        snprintf(get.name, NAME, "%s", missing.item.name);
-        get.state = G_ASK;
-        return;
-    }
-    if (diff_local) {
-        if (!prepare(diff_local)) return;
-        get.pick = diff;
-        get.local = diff_local;
-        get.previous = diff_local->pack.hash;
-        get.order = 0;
-        get.alternate = 1;
-        snprintf(get.name, NAME, "%s", diff_local->item.name);
-        get.state = G_ASK;
-    }
 }
 static void get_done(void) {
     char args[400], t[300], expected[65], previous[65] = "new", folder[NAME];
@@ -841,7 +869,18 @@ static void get_done(void) {
     snprintf(args, sizeof args, "%s %s \"%s\" %u %s %s \"%s\"", get.temporary ? "borrow" : "install", session, folder, get.manifest_len, expected, previous, get.pick.item.version);
     snprintf(t, sizeof t, "Installing %s", shown);
     menu_progress(t, is_plugin_name(folder) ? "Checking plugin..." : "Checking files and plugins...", 0.12f, 60000);
-    if (mods_run_script("mod_share.py", args, 600000, NULL)) { get_fail(is_plugin_name(folder) ? "could not verify or install the plugin" : "could not verify or install the moveset"); return; }
+    if (mods_run_script("mod_share.py", args, 600000, NULL)) {
+        char path[1400], reason[220] = "";
+        snprintf(path,sizeof path,"%s/failure",scratch);
+        FILE *failure = fopen(path,"rb");
+        if (failure) {
+            fgets(reason,sizeof reason,failure);
+            fclose(failure);
+            DeleteFileA(path);
+        }
+        get_fail(*reason ? reason : "installer stopped. Check build/play.log and update the sharing tools");
+        return;
+    }
     if (get.temporary) {
         if (!swap_borrow(folder)) {
             snprintf(args,sizeof args,"discard %s \"%s\"", session,folder);
@@ -858,7 +897,7 @@ static void get_done(void) {
         select_again();
         return;
     }
-    SAY("%s verified and installed", folder);
+    SAY("%s verified and installed", shown);
     installed = get.pick;
     snprintf(installed.item.name, NAME, "%s", folder);
     if (get.local) {
@@ -1007,7 +1046,10 @@ static int taker_tick(void) {
         const char *local = get.local ? get.local->item.version : "";
         int is_plug = is_plugin_name(get.name);
         const char *shown = display_name(get.name);
-        if (get.state == G_OFFER) {
+        if (plugin_set(get.name)) {
+            snprintf(q, sizeof q, "Request %s Skyline plugin%s from %s?", ver, !strcmp(ver, "1") ? "" : "s", who);
+            snprintf(d,sizeof d,"%s\nOne download (%s). Differing plugins will be backed up and replaced. Only accept code from someone you trust.",get.pick.item.label,size_text(get.pick.item.size,s,sizeof s));
+        } else if (get.state == G_OFFER) {
             snprintf(q, sizeof q, "Offer your %scopy to %s?", get.order > 0 ? "newer " : "", who);
             snprintf(d, sizeof d, "%s: files differ.\nYours: %s   Theirs: %s\nSend your moveset and plugins if they agree?\nNot Now: %s",
                      get.local->item.name, *local ? local : "unknown", *ver ? ver : "unknown",
@@ -1068,7 +1110,7 @@ static int taker_tick(void) {
             return 1;
         }
         if (waits) {   /* (they said yes: it is being packed) */
-            snprintf(d, sizeof d, "Downloading %s", get.name);
+            snprintf(d, sizeof d, "Downloading %s", display_name(get.name));
             menu_progress(d, "Getting it ready...", 0, 3000);
         }
         if (t - get.began > (waits ? 900000 : 180000)) { get_fail("no answer"); return 0; }
@@ -1108,7 +1150,7 @@ static int taker_tick(void) {
     if (!get.said_got) speed[0] = 0;
     if (t - drawn_at >= 100) {
         drawn_at = t;
-        snprintf(q, sizeof q, "Downloading %s", !strncmp(get.name, "@plugin_", 8) ? get.name + 8 : get.name);
+        snprintf(q, sizeof q, "Downloading %s", display_name(get.name));
         menu_progress(q, speed[0] ? speed : "You can keep playing.", (float)(got - get.reused) / (float)(get.blocks - get.reused), 5000);
     }
     if (t - get.said_at >= 1000) {
@@ -1116,7 +1158,7 @@ static int taker_tick(void) {
         u64 left = (u64)(get.blocks - got) * BLOCK;
         int eta = rate > 1 ? (int)((double)left / rate) : 0;
         int relayed = !net_share_fast(get.pick.req.ip);
-        snprintf(d, sizeof d, "Getting %s: %d%%, %.1f MB/s", get.name, (int)((u64)(got - get.reused) * 100 / (get.blocks - get.reused)), rate / (1 << 20));
+        snprintf(d, sizeof d, "Getting %s: %d%%, %.1f MB/s", display_name(get.name), (int)((u64)(got - get.reused) * 100 / (get.blocks - get.reused)), rate / (1 << 20));
         if (eta >= 60) snprintf(d + strlen(d), sizeof d - strlen(d), ", %d min left", (eta + 59) / 60);
         else if (eta) snprintf(d + strlen(d), sizeof d - strlen(d), ", %d s left", eta);
         if (eta) snprintf(speed, sizeof speed, relayed ? "%.1f MB/s, ~%d %s (relayed - turn off Always use the relay)" : "%.1f MB/s, about %d %s",
@@ -1170,19 +1212,25 @@ static void message(u32 src, const void *data, u32 len) {
     case M_OK:
         if (len == HEAD) room_accepted(r);
         break;
+    case M_CARD:
+        if (!r.seq && len == HEAD + 1 + BLOCK && p[HEAD] < FACE_BLOCKS)
+            extra_face_in(r, p[HEAD], p + HEAD + 1, 1);
+        break;
+    case M_CARD_GET:
     case M_FACE_GET:
         if (len == HEAD + 8 && !r.seq) {
+            sender->card_request = p[3] == M_CARD_GET;
             sender->icon_req = r;
             sender->icon_want = r64(p + HEAD) & FACE_ALL;
             wake = 1;
-        } else if (len == HEAD + 8 && r.seq == room.serial && room.fighter >= 0) {
+        } else if (p[3] == M_FACE_GET && len == HEAD + 8 && r.seq == room.serial && room.fighter >= 0) {
             sender->face_req = r;
             sender->face_want = r64(p + HEAD) & FACE_ALL;
             wake = 1;
         }
         break;
     case M_FACE:
-        if (len == HEAD + 1 + BLOCK && p[HEAD] < FACE_BLOCKS && !r.seq) extra_face_in(r, p[HEAD], p + HEAD + 1);
+        if (len == HEAD + 1 + BLOCK && p[HEAD] < FACE_BLOCKS && !r.seq) extra_face_in(r, p[HEAD], p + HEAD + 1, 0);
         else if (len == HEAD + 1 + BLOCK && p[HEAD] < FACE_BLOCKS && notice->face && matches(r, notice->req)) {
             unsigned block = p[HEAD];
             if (!(sender->received & (1ull << block))) {
@@ -1204,16 +1252,29 @@ static void message(u32 src, const void *data, u32 len) {
         if (len == HEAD && !r.seq) for (int i = 0; i < nmods; i++)
             if (!same(r.hash, empty_hash) && same(mods[i].index_hash, r.hash)) sender->told[i / 8] |= (u8)(1 << i % 8);
         break;
+    case M_PLUGINS: {
+        Pick candidate;
+        if (!r.seq && notice_in(&candidate,r,p,len) && plugin_set(candidate.item.name) &&
+            !candidate.item.ui && !same(r.hash,empty_hash) && !same(r.hash,no_hash)) {
+            unsigned count=0;
+            Digest mask = from_hex(candidate.item.name+9);
+            for (int i=0;i<32;i++) for (unsigned v=mask.b[i];v;v>>=1) count+=v&1;
+            char number[16];
+            snprintf(number,sizeof number,"%u",count);
+            if (count && !strcmp(number,candidate.item.version)) sender->plugin_offer = candidate;
+        }
+        break;
+    }
     case M_ITEM: {
         Pick candidate;
-        if (!r.seq && notice_in(&candidate, r, p, len)) extra_named(&candidate);
+        if (!r.seq && notice_in(&candidate, r, p, len) && !plugin_set(candidate.item.name)) extra_named(&candidate);
         break;
     }
     case M_HOVER:
     case M_PICK:
     case M_OFFER: {
         Pick candidate;
-        if (!r.seq || !notice_in(&candidate, r, p, len)) break;
+        if (!r.seq || !notice_in(&candidate, r, p, len) || plugin_set(candidate.item.name)) break;
         Pick *peer = candidate.offered ? notice + PEERS : notice;
         if (peer->heard && (i32)(r.seq - peer->req.seq) < 0) break;
         if (!candidate.offered && !matches(peer->req, r)) {
@@ -1301,7 +1362,8 @@ static void leave_room(void) {
     memset(members, 0, sizeof members);
     face_version++;
     memset(settled, 0, sizeof settled);
-    nplugin_offered = 0;
+    for (int i=0;i<PEERS;i++) package_close(&groups[i].mod.pack);
+    memset(groups,0,sizeof groups);
     extras_drop(0);
     room.want = empty_hash;
     room.over = empty_hash;

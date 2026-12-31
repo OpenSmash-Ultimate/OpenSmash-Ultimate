@@ -2486,8 +2486,16 @@ def apply(tree, log=print, *, require_plugins=False):
     """Make romfs.cfg read the turned-on mods (or the game as it is, when none is on)."""
     def update_plugins():
         # A shared moveset is a transaction: don't commit its data with an old plugin list.
-        if not sync_plugins(tree, log) and require_plugins:
-            raise Error("could not update the plugin list")
+        errors = []
+        def report(message):
+            if message.startswith("Skyline plugins: not updated: "):
+                errors.append(message.split("not updated: ", 1)[1])
+            log(message)
+        if not sync_plugins(tree, report if require_plugins else log) and require_plugins:
+            detail = errors[-1] if errors else ""
+            if "bases.txt" in detail and not os.path.isfile(os.path.join(tree.root, "build", "ssbu_jit.dll")):
+                detail = "missing live plugin runtime (ssbu_jit.dll). Update the game"
+            raise Error("could not update the plugin list" + (": " + detail if detail else ""))
 
     global ONE_SLOT_PLUGIN
     ONE_SLOT_PLUGIN = os.path.exists(os.path.join(tree.root, "skyline", "plugins", "libone_slot_eff.nro"))
@@ -2844,7 +2852,28 @@ def select_screen_arcropolis(tree, on, log):
         table = Table(Arc(lambda off, n: image.read(arc_at + off, n)))
         # Windows private rooms can list fighters before the first live install.
         reserve = 64 if os.name == "nt" and os.environ.get("SSBU_MOD_SHARE") != "0" else 0
-        made = select_screen(tree, on, table, os.path.join(tree.work, "select_screen"), log, private_slots=reserve)
+        folder = os.path.join(tree.work, "select_screen")
+        made = select_screen(tree, on, table, folder, log, private_slots=reserve)
+        if made and reserve:
+            import css_layout
+            path = css_layout.PLAYER_LAYOUT
+            own = [os.path.join(base, *path.split("/")) for n in on
+                   for base in (find_roots(os.path.join(tree.mods,n)) or [os.path.join(tree.mods,n)])]
+            source = next((p for p in reversed(own) if os.path.isfile(p)), None)
+            if source:
+                with open(source, "rb") as f:
+                    raw = f.read()
+            else:
+                raw = table.original(*table.file_targets(path)[0])
+            out = os.path.join(folder, f"panel-{css_layout.VERSION}-" + hashlib.sha256(raw).hexdigest() + ".arc")
+            if not os.path.isfile(out):
+                panel = css_layout.sharing_cards(raw)
+                if panel:
+                    with open(out + ".tmp", "wb") as f:
+                        f.write(panel)
+                    os.replace(out + ".tmp", out)
+            if os.path.isfile(out):
+                made.append((path, out))
     finally:
         close_image(image)
     if not made:

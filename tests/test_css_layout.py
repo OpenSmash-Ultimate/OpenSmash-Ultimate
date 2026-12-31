@@ -162,6 +162,41 @@ class Archive(unittest.TestCase):
 
 
 class Layout(unittest.TestCase):
+    def test_player_portraits_are_native_full_color_and_hidden_by_default(self):
+        names = ["set_rep_chara_change", "chara_change", "set_rep_mark_l", "set_rep_mark_m", "set_txt_chara_name"]
+        mark = bytearray(84)
+        mark[:14] = b"set_rep_mark_l"
+        mark[28] = 0x15
+        mark[36:40] = b"\xff\xff\xff\0"
+        secs = [section(b"txl1", struct.pack("<HHI", 1, 0, 4) + b"old\0"),
+                section(b"mat1", struct.pack("<HHI", 1, 0, 16) + mark)]
+        secs.extend(pane(b"pan1", n) for n in names)
+        body = b"".join(secs)
+        panel = b"FLYT" + struct.pack("<HHIIHH", 0xfeff, 20, 0x09000000, 20 + len(body), len(secs), 0) + body
+        tex = bytearray(1024)
+        tex[4:8] = b"BRTI"
+        struct.pack_into("<I4xII", tex, 32, 0x1d01, 32, 32)
+        struct.pack_into("<Q", tex, 100, 158)
+        struct.pack_into("<Q", tex, 116, 144)
+        struct.pack_into("<Q", tex, 144, 512)
+        tex[160:188] = b"com_white32^s\0com_white16^s\0"
+        archive = css_layout.sarc_write([(css_layout.PLAYER_PANEL, panel, 4), ("timg/__Combined.bntx", tex, 4)])
+        files = {n: b for n, b, _ in css_layout.sarc_read(css_layout.sharing_cards(archive))}
+        _, parts = css_layout.sections(files[css_layout.PLAYER_PANEL])
+        panels = {css_layout.pane_name(p): p for p in parts}
+        for i in range(4):
+            pic = panels[f"oss_portrait{i}"]
+            self.assertEqual(pic[:4], b"pic1")
+            self.assertFalse(pic[8] & 1)
+            self.assertEqual(struct.unpack_from("<2f", pic, 76), (449, 245))
+            self.assertEqual(struct.unpack_from("<H", pic, 100)[0], 1)
+        for i, name in enumerate(names):
+            self.assertIn(name, panels)
+            self.assertTrue(panels[f"oss_stock{i}"][8] & 1)
+        mat = parts[1]
+        start = struct.unpack_from("<I", mat, 16)[0]
+        self.assertEqual(mat[start+36:start+44], bytes(4) + bytes([255]*4))
+
     def test_more_tiles(self):
         out, had = css_layout.add_tiles(flyt(2), 5)
         self.assertEqual(had, 2)

@@ -3,6 +3,8 @@
 #include "mod_share_face.h"
 typedef struct Member {
     u32 ip;
+    Pick plugin_offer;
+    Digest plugin_seen;
     Digest files[MODS];              /* indexed by OUR catalog, not their order */
     u64 received, face_want, face_asked;
     Request ok, matched, face_req;
@@ -12,6 +14,7 @@ typedef struct Member {
     u8 has[MODS / 8], told[MODS / 8];   /* by OUR catalog: they have it (its hash may still be on its way); its name is to be told */
     Request icon_req;                /* the picture of one of our fighters they lack, and its blocks still to send */
     u64 icon_want;
+    int card_request;
     u8 face[FACE_BYTES];
 } Member;
 static Member members[PEERS];
@@ -19,10 +22,11 @@ static Member members[PEERS];
 enum { EXTRAS = 64 };
 typedef struct Extra {
     Pick pick;                       /* its name and size, once told (named); sequence 0 */
-    int named, tries;
+    int named, tries, card_tries;
     u32 revision;                    /* the list it was last in */
     u64 asked, received;
-    u8 *face;
+    u8 *face, *card;
+    u64 card_received, card_asked;
 } Extra;
 static Extra extras[EXTRAS];
 static int nextras;
@@ -59,7 +63,7 @@ static Extra *extra_of(u32 ip, Digest hash) {
     return NULL;
 }
 static void extra_drop(int i) {
-    free(extras[i].face);
+    free(extras[i].face); free(extras[i].card);
     memmove(extras + i, extras + i + 1, (size_t)(--nextras - i) * sizeof *extras);
     memset(extras + nextras, 0, sizeof *extras);
     face_version++;
@@ -76,7 +80,7 @@ static void extra_seen(u32 ip, const u8 *key, const u8 *hash, u32 rev) {
         if (e->pick.req.ip != ip) return;   /* (two of them have it: one tile) */
         e->revision = rev;
         if (same(e->pick.req.hash, h)) return;
-        free(e->face);
+        free(e->face); free(e->card);
         *e = (Extra){.pick = {.req = {ip, 0, h}, .item = {.key = k}}, .revision = rev};
         return;
     }
@@ -91,13 +95,15 @@ static void extra_named(const Pick *p) {
     face_version++;
     SAY("Moveset advertised by %s: %s", p->who, p->item.name);
 }
-static void extra_face_in(Request r, unsigned block, const u8 *data) {
+static void extra_face_in(Request r, unsigned block, const u8 *data, int card) {
     Extra *e = extra_of(r.ip, r.hash);
-    if (!e || !e->named || (e->received >> block & 1)) return;
-    if (!e->face && !(e->face = calloc(1, FACE_BYTES))) return;
-    memcpy(e->face + BLOCK * block, data, BLOCK);
-    e->received |= 1ull << block;
-    if (e->received == FACE_ALL) face_version++;
+    if (!e || !e->named) return;
+    u8 **image = card ? &e->card : &e->face;
+    u64 *bits = card ? &e->card_received : &e->received;
+    if ((*bits >> block & 1) || (!*image && !(*image = calloc(1, FACE_BYTES)))) return;
+    memcpy(*image + BLOCK * block, data, BLOCK);
+    *bits |= 1ull << block;
+    if (*bits == FACE_ALL) face_version++;
 }
 static Extra *extra_ui(u64 ui) {
     for (int i = 0; ui && i < nextras; i++) if (extras[i].named && extras[i].pick.item.ui == ui) return extras + i;
@@ -285,6 +291,27 @@ static int extras_tick(void) {
     u64 t = now();
     int asks = 0, busy = 0;
     u8 b[HEAD + 8];
+    /* A hovered guest tile needs its own Chara 1, independent of what
+     * the owner is pointing at and of the Chara 7 thumbnail cache. */
+    for (int seat = 0; seat < 4; seat++) {
+        AcquireSRWLockExclusive(&lock);
+        Extra *e = extra_ui(room.cards[seat]);
+        u32 ip = 0;
+        if (e && e->card_received != FACE_ALL && e->card_tries < 40) {
+            /* Card and icon requests share one send queue. Allow time for the
+             * portrait to arrive, without blocking icons on older clients. */
+            if (t - e->card_asked >= 450) {
+                ip = e->pick.req.ip;
+                head(b, M_CARD_GET, e->pick.req);
+                w64(b + HEAD, FACE_ALL ^ e->card_received);
+                e->card_asked = t;
+                e->card_tries++;
+            }
+            if (t - e->card_asked < 300) asks = 16;
+        }
+        ReleaseSRWLockExclusive(&lock);
+        if (ip && ldn_in_network(ip)) net_share_send(ip, b, sizeof b);
+    }
     for (int i = 0; i < EXTRAS; i++) {
         int len = 0;
         AcquireSRWLockExclusive(&lock);
@@ -316,14 +343,16 @@ static int extras_tick(void) {
         }
         AcquireSRWLockShared(&lock);
         Request r = m->icon_req;
-        int wants = m->ip && m->icon_want;
+        int wants = m->ip && m->icon_want, card = m->card_request;
         ReleaseSRWLockShared(&lock);
         for (int j = 0; wants && j < nmods; j++) if (same(mods[j].index_hash, r.hash)) {
             Mod *o = mods + j;
-            if (!o->face && !o->faceless) {
+            u8 **image = card ? &o->card : &o->face;
+            int *missing = card ? &o->no_card : &o->faceless;
+            if (!*image && !*missing) {
                 u8 *face = malloc(FACE_BYTES);
-                if (face && local_face(o, face, 1)) o->face = face;
-                else { free(face); o->faceless = 1; }
+                if (face && local_face(o, face, !card)) *image = face;
+                else { free(face); *missing = 1; }
             }
             break;
         }
@@ -376,6 +405,7 @@ static void member_has(Member *m, int id, Digest hash) {
  * Retain the peers' picks so an outstanding request can be acknowledged without another press. */
 static void publish_mods(Mod *next, int count) {
     int old[MODS], added = -1;
+    int plugins_changed = installed.req.ip && plugin_set(installed.item.name);
     AcquireSRWLockExclusive(&lock);
     for (int j = 0; j < count; j++) {
         Mod *o = next + j;
@@ -383,6 +413,9 @@ static void publish_mods(Mod *next, int count) {
         for (int k = 0; k < nmods; k++) if (!strcmp(o->item.name, mods[k].item.name) && same(o->item.key, mods[k].item.key)) {
             old[j] = k;
             o->shown = mods[k].shown;
+            /* One bundle can replace several existing plugins. Reindex them
+             * instead of publishing the pre-install hashes as current. */
+            if (plugins_changed && !strncmp(o->item.name, "@plugin_", 8)) break;
             o->index_hash = mods[k].index_hash;
             o->item.size = mods[k].item.size;
             memcpy(o->item.version, mods[k].item.version, VER);
@@ -418,7 +451,7 @@ static void publish_mods(Mod *next, int count) {
             }
         }
     }
-    for (int k = 0; k < nmods; k++) { free(mods[k].slots); free(mods[k].face); package_close(&mods[k].pack); }
+    for (int k = 0; k < nmods; k++) { free(mods[k].slots); free(mods[k].face); free(mods[k].card); package_close(&mods[k].pack); }
     memcpy(mods, next, sizeof mods);
     InterlockedExchange(&nmods, count);
     for (int i = nextras - 1; i >= 0; i--) if (counterpart(&extras[i].pick.item)) extra_drop(i);
@@ -572,14 +605,14 @@ static int preview_send(u8 *out, u32 *ip) {
         if (!m->ip || !m->icon_want) continue;
         const u8 *face = NULL;
         for (int j = 0; j < nmods; j++) if (same(mods[j].index_hash, m->icon_req.hash)) {
-            if (mods[j].faceless) m->icon_want = 0;
-            face = mods[j].face;
+            if (m->card_request ? mods[j].no_card : mods[j].faceless) m->icon_want = 0;
+            face = m->card_request ? mods[j].card : mods[j].face;
         }
         if (!face || !m->icon_want) continue;
         unsigned block = 0;
         while (!(m->icon_want >> block & 1)) block++;
         m->icon_want &= ~(1ull << block);
-        head(out, M_FACE, m->icon_req);
+        head(out, m->card_request ? M_CARD : M_FACE, m->icon_req);
         out[HEAD] = (u8)block;
         memcpy(out + HEAD + 1, face + BLOCK * block, BLOCK);
         *ip = m->ip;
@@ -717,6 +750,8 @@ int mod_room_face(int seat, unsigned char *rgba) {
     Member *m = from < 0 ? NULL : member(peers[from].req.ip);
     int there = m && m->received == FACE_ALL;
     if (there) face_rgba(m->face, rgba);
+    Extra *e = from < 0 ? extra_ui(ui) : NULL;
+    if (e && e->card_received == FACE_ALL) { face_rgba(e->card, rgba); there = 1; }
     ReleaseSRWLockShared(&lock);
-    return there || (from < 0 && mod_room_extra_face(ui, rgba));
+    return there;
 }

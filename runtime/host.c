@@ -968,11 +968,13 @@ static GuestFn *pane_place_orig, *pane_calc_orig;
 static volatile u64 hud_again_until;
 #ifdef _WIN32
 int select_screen_marks(u64 panel);
+int select_screen_portrait(u64 pane);
 #endif
 static void pane_calc(Cpu *c) {
 #ifdef _WIN32
     if (*P(char, c->x[0] + 0xb0) == 'c' && !strcmp(P(char, c->x[0] + 0xb0), "chr_s_btn") &&
         select_screen_marks(c->x[0])) c->x[3] |= 1;
+    if (*P(char,c->x[0]+0xb0)=='o' && select_screen_portrait(c->x[0])) c->x[3] |= 1;
 #endif
     if (!*P(u64, c->x[0] + 0x18)) {
         static float placed_for;   /* (0: no fight's scene) */

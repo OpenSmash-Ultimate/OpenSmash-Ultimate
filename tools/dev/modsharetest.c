@@ -95,6 +95,7 @@ int main(int argc, char **argv) {
     read_mods();
     enabled = 1;
     room_members();
+    int plugins = 0;
     char line[3000];
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\r\n")] = 0;
@@ -109,7 +110,12 @@ int main(int argc, char **argv) {
             fflush(stdout);
             continue;
         }
-        if (!strcmp(line, "list")) {
+        if (!strcmp(line, "plugins")) {
+            plugins = 1;
+            for (int j = 0; j < nmods; j++)
+                if (is_plugin_name(mods[j].item.name) && !prepare(mods + j)) return 12;
+            index_tick();
+        } else if (!strcmp(line, "list")) {
             if (nmods < 1 || !prepare(mods)) return 9;
             package_close(&mods[0].pack);  /* only the background fingerprint is available */
             index_tick();
@@ -149,6 +155,7 @@ int main(int argc, char **argv) {
             if (get.state == G_WAIT) get.asked_at = 0;
             extras_tick();
             preview_tick();
+            if (plugins) plugin_diff_tick();
             taker_tick();
             owner_tick();
             /* Drive the worker to completion before the next virtual network tick. */

@@ -87,6 +87,33 @@ class Install(unittest.TestCase):
         self.assertEqual((self.old / "plugin.nro").read_bytes(), b"old")
         self.assertEqual(self.tree.read_state(), state)
 
+    @unittest.skipIf(sys.version_info < (3, 11), "isolated Python requires tomllib")
+    def test_launcher_isolated_python_can_import_install_helpers(self):
+        root = Path(self.tree.root)
+        tools = root / "tools"
+        tools.mkdir()
+        shutil.copy2(ROOT / "tools/mod_share.py", tools)
+        # Isolated mode has the same script search path as the embedded Windows runtime.
+        write(tools / "mods.py", b"class Tree:\n    def __init__(self, root): raise ValueError('installer reached')\n")
+        scratch = root / "mods/.incoming/abc"
+        scratch.mkdir()
+        proc = subprocess.run([sys.executable, "-I", tools / "mod_share.py", "install", "abc",
+                               "Fighter", "42", "digest", "new", ""], cwd=root, capture_output=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual((scratch / "failure").read_text(), "installer reached")
+
+    def test_disabled_matching_copy_is_enabled_without_replacing_it(self):
+        root = Path(self.tree.root)
+        state = self.tree.load()
+        state["mods"]["Fighter"]["enabled"] = False
+        self.tree.save(state)
+        write(root / "dump/skyline/mods.txt", b"Other\n")
+        with patch.object(mods, "apply") as apply:
+            share.install(self.tree, self.scratch, "Fighter", *bundle(self.old, self.scratch), "new")
+            apply.assert_called_once()
+        self.assertTrue(self.tree.load()["mods"]["Fighter"]["enabled"])
+        self.assertFalse((root / "mods/.share-backups").exists())
+
     def test_local_change_during_transfer_stays(self):
         write(self.old / "plugin.nro", b"new local edit")
         with self.assertRaisesRegex(ValueError, "changed"):
@@ -154,6 +181,23 @@ class Install(unittest.TestCase):
             self.assertEqual((peer / "skyline/plugins/custom_hud.nro").read_bytes(), b"v2-bytes")
             backup = next((peer / "mods/.share-backups").glob("*/custom_hud.nro"))
             self.assertEqual(backup.read_bytes(), b"v1-old")
+
+    def test_plugin_group_rolls_back_every_file_on_apply_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            peer = root / "peer"
+            write(root / "skyline/plugins/a.nro", b"new")
+            write(root / "skyline/plugins/b.nro", b"v2")
+            write(peer / "skyline/plugins/b.nro", b"v1")
+            scratch = peer / "mods/.incoming/s1"
+            scratch.mkdir(parents=True)
+            name = "@plugins_" + f"{3:064x}"
+            data = share.plugin_group_manifest(root, name)
+            share.package(root / "skyline/plugins", data, scratch / "data.part")
+            with patch.object(mods, "apply", side_effect=[mods.Error("failed"), None]), self.assertRaises(mods.Error):
+                share.install(mods.Tree(peer), scratch, name, len(data), hashlib.sha256(data).hexdigest(), "new")
+            self.assertFalse((peer / "skyline/plugins/a.nro").exists())
+            self.assertEqual((peer / "skyline/plugins/b.nro").read_bytes(), b"v1")
 
     def test_linked_moveset_backs_up_only_link_and_preserves_external_files(self):
         external = Path(self.tree.root) / "developer"
@@ -259,7 +303,7 @@ class Peers(unittest.TestCase):
         self.addCleanup(d.cleanup)
         self.a, self.b = [Path(d.name) / name for name in ("A", "B")]
 
-    def exchange(self, responses=("1", "1"), damage=False, both=False, later_pick=None, check_both=False, from_grid=False):
+    def exchange(self, responses=("1", "1"), damage=False, both=False, later_pick=None, check_both=False, from_grid=False, plugins=False):
         peers, logs = [], []
         for i, root in enumerate((self.a, self.b)):
             root.mkdir(parents=True, exist_ok=True)
@@ -287,6 +331,8 @@ class Peers(unittest.TestCase):
         for tick in range(35):
             for i, p in enumerate(peers):
                 cmd = "pick 0" if not tick and (not i or both) else "tick"
+                if plugins:
+                    cmd = "plugins" if not tick else "tick"
                 if from_grid:
                     cmd = {(0, 0): "list", (4, 1): "request"}.get((tick, i), "tick")
                 if tick == 15 and later_pick:
@@ -317,6 +363,30 @@ class Peers(unittest.TestCase):
         for log in logs:
             log.seek(0)
         return installed, sent, [log.read().decode(errors="replace") for log in logs]
+
+    def test_declining_a_plugin_group_skips_all_files(self):
+        for name in ("a.nro", "b.nro", "c.nro"):
+            write(self.a / "skyline/plugins" / name, b"new")
+        installed, sent, logs = self.exchange(plugins=True, responses=("", "0"))
+        self.assertEqual(installed, [], logs)
+        self.assertEqual(sent, [[], []])
+        self.assertEqual(logs[1].count("Request 3 Skyline plugins"), 1, logs)
+        self.assertFalse((self.b / "skyline/plugins").exists())
+
+    def test_request_all_plugin_differences_once(self):
+        for root in self.a, self.b:
+            write(root / "skyline/plugins/same.nro", b"same")
+        write(self.a / "skyline/plugins/a.nro", b"new")
+        write(self.a / "skyline/plugins/b.nro", b"v2")
+        write(self.b / "skyline/plugins/b.nro", b"v1")
+        installed, sent, logs = self.exchange(plugins=True)
+        self.assertEqual(installed, [1], logs)
+        self.assertEqual(len(sent[0]), 3, sent)
+        self.assertEqual(logs[1].count("Request 2 Skyline plugins"), 1, logs)
+        self.assertEqual(logs[0].count("wants your Skyline plugins"), 1, logs)
+        self.assertEqual((self.b / "skyline/plugins/a.nro").read_bytes(), b"new")
+        self.assertEqual((self.b / "skyline/plugins/b.nro").read_bytes(), b"v2")
+        self.assertEqual(next((self.b / "mods/.share-backups").glob("*/b.nro")).read_bytes(), b"v1")
 
     def test_only_changed_files_and_clean_replacement(self):
         a = fixture(self.a, "1.10", b"new", "Fighter v1.10")

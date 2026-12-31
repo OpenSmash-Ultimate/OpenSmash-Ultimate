@@ -29,14 +29,18 @@ static void share_card(const unsigned char *face, const char *title, const unsig
                 for (int j = 0; j < 3; j++) sum[j] += part * p[j];
             }
             a = (unsigned)(alpha + 0.5f);
-            if (alpha > 0) for (int k = 0; k < 3; k++) c[k] = (unsigned)((c[k] * (255 - alpha) + sum[k]) / 255);
+            if (alpha > 0) for (int k = 0; k < 3; k++) c[k] = (unsigned)(grey ? (c[k] * (255 - alpha) + sum[k]) / 255 : sum[k] / alpha);
         }
         if (grey)
         {
             unsigned l = (c[0] * 77 + c[1] * 150 + c[2] * 29) >> 8;
             for (int k = 0; k < 3; k++) c[k] = (c[k] + 3 * l) * 5 / 32;
         }
-        gb_dot((int)left + x, (int)top + y, OVL_RGBA(c[0], c[1], c[2], 255), 255);
+        if (grey) gb_dot((int)left + x, (int)top + y, OVL_RGBA(c[0], c[1], c[2], 255), 255);
+        else if (a) {
+            unsigned char *dst = gb.px + 4*((gb.w*((int)top+y))+(int)left+x);
+            dst[0]=(u8)c[0]; dst[1]=(u8)c[1]; dst[2]=(u8)c[2]; dst[3]=(u8)a;
+        }
     }
     wchar_t name[64] = L"";
     MultiByteToWideChar(CP_UTF8, 0, title, -1, name, 64);
@@ -44,7 +48,7 @@ static void share_card(const unsigned char *face, const char *title, const unsig
     float wide = gb_line(name, 1, size, 0, 0, 0, 0, 0, 1), most = w - (grey ? 6 : 44) * s;
     if (wide > most) { size *= most / wide; wide = most; }
     if (grey) gb_line(name, 1, size, left + w / 2, top + h - size * 0.62f, 0, OVL_RGBA(225, 225, 225, 255), (int)(2 * s + 0.5f), 0);
-    else gb_line(name, 1, size, left + w - 22 * s - wide, top + h - 32 * s, 1, OVL_RGBA(255, 255, 255, 255), (int)(4 * s + 0.5f), 0);
+    else gb_line(name, 1, size, left + w - 22 * s - wide, top + h - 46 * s, 1, OVL_RGBA(255, 255, 255, 255), (int)(4 * s + 0.5f), 0);
 }
 
 /* A custom layout may omit these materials. Keep normal system prompts
@@ -73,6 +77,8 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
         int at = snprintf(key,sizeof key,"atlas %u",v.faces);
         for (int i=0; i<v.nextra; i++)
             at += snprintf(key+at,sizeof key-(size_t)at,"/%llx:%s",v.extra[i].ui,v.extra[i].name);
+        for (int i=0; i<4; i++)
+            at += snprintf(key+at,sizeof key-(size_t)at,"/%d:%s",v.card[i].preview,v.card[i].name);
         snprintf(key+at,sizeof key-(size_t)at,"/%s/%d",line,(int)(part*100));
         static char portraits[6400];
         int fresh = !atlas.px || strncmp(portraits,key,(size_t)at) || portraits[at];
@@ -86,6 +92,8 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
             if (fresh) {
                 memcpy(portraits,key,(size_t)at);
                 portraits[at]=0;
+                for (int i=0; i<4; i++) if (v.card[i].preview)
+                    share_card(mod_room_face(i,face) ? face : NULL,v.card[i].name,tile,0,i*452,544,449,245,46,1);
                 for(int i=0;i<v.nextra;i++){
                     float x=(float)(i%12*160), y=(float)(i/12*90);
                     share_card(mod_room_extra_face(v.extra[i].ui,face)?face:NULL,v.extra[i].name,tile,1,x,y,160,90,21,1);
@@ -113,39 +121,4 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
     if (atlas.px) share_sampled = GetTickCount64();
     *version=atlas.version;
     return atlas.px;
-}
-
-/* Draw missing-fighter Chara 1 previews directly over the placeholder Mario area of each
- * player card so they sit above the player-card layout and align cleanly to all 4 slots. */
-static void share_cards_draw(float w, float h) {
-    if (!mod_room_visible() || game_fight_on()) return;
-    ShareView v;
-    if (!mod_room_view(&v)) return;
-    static GamePicture cards[4];
-    static const unsigned char colors[4][3] = {{186, 34, 62}, {30, 98, 200}, {206, 148, 16}, {28, 140, 84}};
-    float sx = w / 1920.0f, sy = h / 1080.0f;
-    for (int i = 0; i < 4; i++) {
-        if (!v.card[i].preview) continue;
-        char key[256];
-        snprintf(key, sizeof key, "card%d:%u:%s", i, v.faces, v.card[i].name);
-        GamePicture saved = gb;
-        gb = cards[i];
-        int made = gb_begin(key, 414, 230);
-        if (made > 0) {
-            unsigned char face[SHARE_FACE_W * SHARE_FACE_H * 4];
-            share_card(mod_room_face(i, face) ? face : NULL, v.card[i].name, colors[i], 0, 0, 0, 414, 230, 40, 1);
-            gb_fill(0, 0, 414, 4, GB_BLACK);
-            gb_fill(0, 226, 414, 4, GB_BLACK);
-            gb_fill(0, 0, 4, 230, GB_BLACK);
-            gb_fill(410, 0, 4, 230, GB_BLACK);
-            gb.version = 0x47430001u + (unsigned)i * 0x10000u + (gb.version & 0xFFFFu);
-        }
-        cards[i] = gb;
-        gb = saved;
-        if (cards[i].px) {
-            float dx = (52.0f + 434.0f * (float)i) * sx, dy = 688.0f * sy, dw = 414.0f * sx, dh = 230.0f * sy;
-            ovl_image_tint(cards[i].px, cards[i].w, cards[i].h, cards[i].version,
-                           0, 0, (float)cards[i].w, (float)cards[i].h, dx, dy, dw, dh, 0xFFFFFFFFu, 1);
-        }
-    }
 }
