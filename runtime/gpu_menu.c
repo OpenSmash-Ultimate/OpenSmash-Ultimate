@@ -30,6 +30,7 @@
 #include "gpu_backend.h"   /* (ShaderPrep) */
 #include "gpu_menu.h"
 #include "gpu_news.h"
+#include "gpu_friends.h"
 #include "audio.h"
 #include "gpu_overlay.h"
 #include "gpu_renderer.h"
@@ -59,8 +60,9 @@ int gfx_adapter_names(char names[][64], int max); /* (gpu_d3d11.c) the graphics 
 static volatile int open_, releasing;
 static volatile int news_open_;   /* the news window (below) */
 static volatile int wait_on;      /* the wait for the shaders before the first picture (menu_shader_wait) */
-int menu_is_open(void) { return open_ || news_open_ || wait_on; }   /* (the window's keys and pointer come here: the news window's too) */
-int menu_blocks_input(void) { return open_ || news_open_ || wait_on || releasing; }
+int menu_is_open(void) { return open_ || news_open_ || wait_on || friends_ui_open(); }   /* (the window's keys and pointer come here: the news window's and the friends' too) */
+int menu_blocks_input(void) { return open_ || news_open_ || wait_on || friends_ui_open() || releasing; }
+void menu_let_go(void) { releasing = 1; }   /* (the friends screen closed: the game gets input back once nothing is held) */
 
 /* ---- messages ------------------------------------------------------------------------- */
 static SRWLOCK toast_lock = SRWLOCK_INIT;
@@ -228,7 +230,7 @@ static void private_play_notices(void)
 int menu_visible(void)
 {
     private_play_notices();
-    return open_ || news_open_ || wait_on || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
+    return open_ || news_open_ || wait_on || friends_ui_open() || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
 
 /* ---- keys from the window's thread ---------------------------------------------------- */
 static volatile LONG q[64], q_head, q_tail;
@@ -254,7 +256,7 @@ void menu_char(unsigned ch)
 static volatile LONG mouse_at = -1, mouse_moved;
 
 void menu_mouse_move(int x, int y, int w, int h) {
-    if (!(open_ || news_open_ || wait_on) || w <= 0 || h <= 0) return;
+    if (!menu_is_open() || w <= 0 || h <= 0) return;
     unsigned fx, fy, fw, fh;
     display_fit((unsigned)w, (unsigned)h, &fx, &fy, &fw, &fh);
     x -= (int)fx;
@@ -2752,7 +2754,9 @@ enum
     NB_L = 64,
     NB_R = 128,
     NB_Y = 256,
-    NB_PLUS = 512
+    NB_PLUS = 512,
+    NB_X = 1024,
+    NB_MINUS = 2048
 };
 
 static int glyph_slot = -1;  /* the pad pressed last, -1 none yet, -2 the keyboard */
@@ -2782,6 +2786,10 @@ static u64 pad_nav(int *combo, u32 *guide)
             nb |= NB_LEFT;
         if (b & 1ull << 14 || p.lx > 16384)
             nb |= NB_RIGHT;
+        if (b & 1ull << 2)
+            nb |= NB_X;
+        if (b & 1ull << 11)
+            nb |= NB_MINUS;
         if (b & 1ull << 0)
             nb |= NB_A;
         if (b & 1ull << 1)
@@ -3531,7 +3539,7 @@ static int news_tab_up(void)
     const News *n = news_now();
     return !open_ && !news_open_ && !osk_state && n && n->n > 0 && news_on_main_menu();
 }
-int menu_tab_visible(void) { return news_tab_up() || corner_on || arena_note_up(); }
+int menu_tab_visible(void) { return news_tab_up() || friends_ui_visible() || corner_on || arena_note_up(); }
 
 /* At each present, before the menu's own keys: opens the window when asked (not over the menu or the game's text box),
  * and while it is open takes the keys and the pads' presses. Returns 1 while it is open (the menu then gets nothing). */
@@ -3622,6 +3630,76 @@ static int news_frame(u64 nb, int *toggle)
     return 1;
 }
 
+/* The friends (gpu_friends.c), after the news: their keys, levels here and presses there. - counts when it is let go, and
+ * only without +: the two together are the settings menu's. Returns 1 while their screen has the keys. */
+static int friends_frame(u64 nb, int focused, int *toggle)
+{
+    static const struct { u64 nav; unsigned key; int binding, vk; } KEYS[] = {
+        {NB_UP, FK_UP, 13, VK_UP}, {NB_DOWN, FK_DOWN, 15, VK_DOWN}, {NB_LEFT, FK_LEFT, 12, VK_LEFT}, {NB_RIGHT, FK_RIGHT, 14, VK_RIGHT},
+        {NB_A, FK_A, 0, VK_RETURN}, {NB_B, FK_B, 1, VK_ESCAPE}, {NB_X, FK_X, 2, 0}, {NB_Y, FK_Y, 3, 0}, {NB_L, FK_L, 6, 0}, {NB_R, FK_R, 7, 0},
+        {NB_MINUS, FK_MINUS, 11, 0}, {NB_PLUS, 0, 10, 0}};
+    static unsigned held;
+    static int minus_alone, had;
+    static ULONGLONG again;
+    const unsigned DIRS = FK_UP | FK_DOWN | FK_LEFT | FK_RIGHT;
+    unsigned now = 0, pressed;
+    int plus = 0, was = friends_ui_open();
+    ULONGLONG t = GetTickCount64();
+    for (u32 i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
+    {
+        int down = (nb & KEYS[i].nav) != 0 || (kb_held >> KEYS[i].binding & 1) || (was && focused && KEYS[i].vk && menu_key_down(KEYS[i].vk));
+        if (down)
+            now |= KEYS[i].key;
+        plus |= down && KEYS[i].nav == NB_PLUS;
+    }
+    pressed = now & ~held & ~(unsigned)FK_MINUS;
+    if (pressed & DIRS)
+        again = t + 400; /* (held: repeats, as in the settings menu) */
+    else if (now & DIRS && t >= again)
+    {
+        pressed |= now & DIRS;
+        again = t + 80;
+    }
+    if (now & FK_MINUS)
+        minus_alone = !(held & FK_MINUS) ? !plus : minus_alone && !plus;
+    else if (held & FK_MINUS && minus_alone)
+        pressed |= FK_MINUS;
+    held = now;
+    int over = open_ || news_open_ || osk_state;
+    if (was && !over)
+    {
+        while (q_tail != q_head)
+        { /* (its keys are read above: only the pointer comes this way) */
+            LONG v = q[q_tail & 63];
+            InterlockedIncrement(&q_tail);
+            if (v == MENU_MOUSE_LEFT && mouse_at != -1)
+                friends_ui_pointer((float)(mouse_at >> 16 & 0xffff) / 65534, (float)(mouse_at & 0xffff) / 65534, 1);
+        }
+        if (InterlockedExchange(&mouse_moved, 0) && mouse_at != -1)
+            friends_ui_pointer((float)(mouse_at >> 16 & 0xffff) / 65534, (float)(mouse_at & 0xffff) / 65534, 0);
+        if (*toggle)
+            pressed |= FK_B; /* (the Home button: one step back) */
+        *toggle = 0;
+    }
+    if (!focused && !was)
+        pressed = 0;
+    friends_ui_frame(pressed, !over, news_on_main_menu());
+    had = friends_ui_open();
+    static ULONGLONG closed;
+    if (was && !had)
+        closed = t;
+    else if (closed && !over && (t - closed < 200 || menu_key_down(VK_ESCAPE)))
+    { /* (the Esc that closed it may reach the queue only now: not also the settings menu's) */
+        q_tail = q_head;
+        return had;
+    }
+    else
+        closed = 0;
+    if (had && !over)
+        nav_held = nb;
+    return (was || had) && !over;
+}
+
 int menu_frame(int *overlay, int f3)
 {
     if (!ui_locale_initialized) ui_locale_load(display_ini_path());
@@ -3705,6 +3783,8 @@ int menu_frame(int *overlay, int f3)
         nav_held = nb;
         InterlockedExchange(&picks_state, 2);
     }
+    if (friends_frame(nb, focused, &toggle))
+        return shot ? MENU_SHOT : 0;
     if (osk_state == 1)
     { /* the game asked for text: the menu opens on the grid */
         if (!open_)
@@ -3895,7 +3975,7 @@ int menu_frame(int *overlay, int f3)
         nav_held = nb;
         nhits = 0;
     }
-    if (releasing && !open_ && !news_open_ && !nb && !keys_held())
+    if (releasing && !open_ && !news_open_ && !friends_ui_open() && !nb && !keys_held())
         releasing = 0;
     if (osk_scripted && (osk_state == 3 || osk_state == 4))
     { /* (SSBU_MENU_OSK's keyboard: nobody waits for it) */
@@ -4965,6 +5045,73 @@ static void news_tab_draw(float w, float h, float s, float yoff)
     }
 }
 
+/* The editor's letters: the menu's, or over the friends screen that one's face, which has no shadow to smudge a light ground. */
+static float editor_text(int friends, float x, float y, float size, unsigned color, const char *t)
+{
+#ifdef _WIN32
+    if (friends)
+        return ovl_face_text(x, y + size / 2, size, color, t, 1);
+#endif
+    (void)friends;
+    return ovl_text(x, y, size, color, t);
+}
+static float editor_width(int friends, const char *t, float size)
+{
+#ifdef _WIN32
+    if (friends)
+        return ovl_face_width(t, size, 1);
+#endif
+    (void)friends;
+    return text_w(t, size);
+}
+
+/* The text being typed, on the grid of letters: the settings menu's colours, or the friends screen's over that. */
+static void draw_editor(float w, float h, float s)
+{
+    static const struct { unsigned title, note, field, typed, key, letter, on, on_letter; } LOOK[2] = {
+        {OVL_RGBA(150, 155, 170, 255), OVL_RGBA(110, 115, 130, 255), OVL_RGBA(16, 18, 26, 255), OVL_RGBA(240, 240, 245, 255),
+         OVL_RGBA(40, 45, 62, 255), OVL_RGBA(240, 240, 245, 255), OVL_RGBA(225, 60, 60, 255), OVL_RGBA(240, 240, 245, 255)},
+        {OVL_RGBA(28, 38, 46, 255), OVL_RGBA(90, 104, 112, 255), OVL_RGBA(255, 255, 255, 255), OVL_RGBA(0, 0, 0, 255),
+         OVL_RGBA(203, 209, 212, 255), OVL_RGBA(28, 38, 46, 255), OVL_RGBA(232, 116, 0, 255), OVL_RGBA(255, 255, 255, 255)}};
+    const int friends = editing == R_OSK && friends_ui_open();
+    float bw = 900 * s, bh = 600 * s, bx = (w - bw) / 2, by = (h - bh) / 2, cs = 56 * s;
+    modal_box(w, h, bx, by, bw, bh, s);
+    if (friends)
+    {
+        ovl_rect(bx, by, bw, bh, OVL_RGBA(239, 240, 234, 255));
+        ovl_rect(bx, by, bw, 6 * s, LOOK[1].on);
+    }
+    editor_text(friends, bx + 36 * s, by + 28 * s, 30 * s, LOOK[friends].title, editing == R_OSK ? osk_title : ui_text(editing == R_NET_NAME ? "Your name"
+                                                                                : editing == R_NET_CODE   ? (net.mode == NET_HOST ? "Room name" : "Lobby code")
+                                                                                                          : "Server (host:port)"));
+    char t[80];
+    snprintf(t, sizeof t, "%s_", edit_buf);
+    ovl_rect(bx + 30 * s, by + 72 * s, bw - 60 * s, 56 * s, LOOK[friends].field);
+    editor_text(friends, bx + 44 * s, by + 82 * s, 34 * s, LOOK[friends].typed, t);
+    float gx = bx + (bw - GRID_COLS * cs) / 2, gy = by + 160 * s;
+    for (int r = 0; r < GRID_ROWS; r++)
+        for (int c = 0; c < grid_cols(r); c++)
+        {
+            char cell[16];
+            float cx = gx + c * cs, cw = cs - 6 * s;
+            if (r < GRID_ROWS - 1)
+                snprintf(cell, sizeof cell, "%c", GRID[r][c]);
+            else if (c == 0)
+                snprintf(cell, sizeof cell, ":");
+            else
+            {
+                snprintf(cell, sizeof cell, "%s", ui_text(GRID_KEYS[c - 1]));
+                cx = gx + cs + (c - 1) * 2.75f * cs;
+                cw = 2.75f * cs - 6 * s;
+            }
+            int on = r == grid_r && c == grid_c;
+            hit_add(cx, gy + r * cs, cw + 6 * s, cs, HIT_GRID, r, c);
+            ovl_rect(cx, gy + r * cs, cw, cs - 6 * s, on ? LOOK[friends].on : LOOK[friends].key);
+            editor_text(friends, cx + (cw - editor_width(friends, cell, 30 * s)) / 2, gy + r * cs + 10 * s, 30 * s, on ? LOOK[friends].on_letter : LOOK[friends].letter, cell);
+        }
+    editor_text(friends, bx + 36 * s, by + bh - 52 * s, 22 * s, LOOK[friends].note, ui_text("Type, then Enter (Esc: cancel). Pad: A types, B deletes, + done, L cancels."));
+}
+
 void menu_draw(float w, float h)
 {
     if (wait_on)
@@ -5012,12 +5159,20 @@ void menu_draw(float w, float h)
             news_tab_draw(w, h, s, -(1 - k) * (48 * 1.35f * s + 4 * s));
         draw_corner(w, s);
         draw_arena_note(w, h, s);
+        if (!news_open_)
+            friends_ui_draw(w, h, k, news_tab_up());
         draw_toast(w, h, s);
         return;
     }
     nhits = 0;
     draw_w = w;
     draw_h = h;
+    if (editing == R_OSK && friends_ui_open())
+    { /* (a friend's name: over the friends screen, not the settings) */
+        friends_ui_draw(w, h, 1, 0);
+        draw_editor(w, h, s);
+        return;
+    }
     const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(150, 155, 170, 255), DIM = OVL_RGBA(110, 115, 130, 255),
                    AMBER = OVL_RGBA(245, 190, 90, 255), ACCENT = OVL_RGBA(225, 60, 60, 255);
     ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 150));
@@ -5273,39 +5428,7 @@ void menu_draw(float w, float h)
         mouse_button(bx + 300 * s, by + bh - 72 * s, text_w(ui_text("B / Esc: cancel"), 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: cancel");
     }
     else if (editing)
-    {
-        float bw = 900 * s, bh = 600 * s, bx = (w - bw) / 2, by = (h - bh) / 2, cs = 56 * s;
-        modal_box(w, h, bx, by, bw, bh, s);
-        ovl_text(bx + 36 * s, by + 28 * s, 30 * s, GREY, editing == R_OSK ? osk_title : ui_text(editing == R_NET_NAME ? "Your name"
-                                                                                    : editing == R_NET_CODE   ? (net.mode == NET_HOST ? "Room name" : "Lobby code")
-                                                                                                              : "Server (host:port)"));
-        char t[80];
-        snprintf(t, sizeof t, "%s_", edit_buf);
-        ovl_rect(bx + 30 * s, by + 72 * s, bw - 60 * s, 56 * s, OVL_RGBA(16, 18, 26, 255));
-        ovl_text(bx + 44 * s, by + 82 * s, 34 * s, WHITE, t);
-        float gx = bx + (bw - GRID_COLS * cs) / 2, gy = by + 160 * s;
-        for (int r = 0; r < GRID_ROWS; r++)
-            for (int c = 0; c < grid_cols(r); c++)
-            {
-                char cell[16];
-                float cx = gx + c * cs, cw = cs - 6 * s;
-                if (r < GRID_ROWS - 1)
-                    snprintf(cell, sizeof cell, "%c", GRID[r][c]);
-                else if (c == 0)
-                    snprintf(cell, sizeof cell, ":");
-                else
-                {
-                    snprintf(cell, sizeof cell, "%s", ui_text(GRID_KEYS[c - 1]));
-                    cx = gx + cs + (c - 1) * 2.75f * cs;
-                    cw = 2.75f * cs - 6 * s;
-                }
-                int on = r == grid_r && c == grid_c;
-                hit_add(cx, gy + r * cs, cw + 6 * s, cs, HIT_GRID, r, c);
-                ovl_rect(cx, gy + r * cs, cw, cs - 6 * s, on ? OVL_RGBA(225, 60, 60, 255) : OVL_RGBA(40, 45, 62, 255));
-                ovl_text(cx + (cw - text_w(cell, 30 * s)) / 2, gy + r * cs + 10 * s, 30 * s, WHITE, cell);
-            }
-        ovl_text(bx + 36 * s, by + bh - 52 * s, 22 * s, DIM, ui_text("Type, then Enter (Esc: cancel). Pad: A types, B deletes, + done, L cancels."));
-    }
+        draw_editor(w, h, s);
     else if (capture_key >= 0)
     {
         static const char *const KEYS = "a letter, digit, arrow, Enter, Space, Shift, Ctrl, Alt, Tab or the number pad";
