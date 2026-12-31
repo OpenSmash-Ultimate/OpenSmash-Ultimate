@@ -97,8 +97,29 @@ public sealed partial class MainWindow
                 }
             }
             else if (OpenSmash.Core.PrivatePlay.IsLobbyRoom(code))
-            {   // (a room in the official lobby: no host of its own to ask)
+            {
                 if (!await SignedInForLobby()) return;
+                while (true)
+                {
+                    string ticket = await AccountTicket(p.Root) ?? LobbyBoard.StoredTicket(p.Root) ?? "";
+                    var answer = await OpenSmash.Core.PrivatePlay.AskLobbyRoomAsync(code, ticket, p.Root);
+                    if (!Surface.RoomAsked(asked)) return;
+                    if (answer == OpenSmash.Core.PrivatePlay.LobbyAnswer.Found) break;
+                    if (answer == OpenSmash.Core.PrivatePlay.LobbyAnswer.Unauthorized)
+                    {
+                        if (await Surface.RoomWarn("Sign in to play online.", "The online lobby needs your OpenSmash account.", "Sign in", main: true) == "yes")
+                            await CommunityAction("community:signin");
+                        return;
+                    }
+                    string next = answer == OpenSmash.Core.PrivatePlay.LobbyAnswer.NoNetwork
+                        ? await Surface.RoomWarn("No internet connection", "Check your internet connection, then try again.", "Try again", main: true)
+                        : answer == OpenSmash.Core.PrivatePlay.LobbyAnswer.Empty
+                            ? await Surface.RoomWarn("The host does not answer", "The host's game has to be running. If it is, ask for a new code.", "Try again", main: true)
+                            : await Surface.RoomWarn("The host does not answer", "Check your internet connection, then try again.", "Try again", "Join anyway", main: true);
+                    if (next == "no") return;
+                    if (next == "mid") break;
+                    Surface.RoomAskAgain(asked);
+                }
                 Keep("join_code", code);
             }
             else

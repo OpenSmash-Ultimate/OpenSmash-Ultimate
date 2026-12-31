@@ -42,7 +42,7 @@ public partial class LauncherForm
             if (!host) try { SetIni(ini, "opensmash", "join_code", code); } catch { }
             _startingPlay = true;
             bool go;
-            try { go = host ? await CheckRouter(ini, room => lobbyRoom = room) : OpenSmash.Core.PrivatePlay.IsLobbyRoom(code) || await CheckHost(code); }
+            try { go = host ? await CheckRouter(ini, room => lobbyRoom = room) : OpenSmash.Core.PrivatePlay.IsLobbyRoom(code) ? await CheckLobbyRoom(code) : await CheckHost(code); }
             finally
             {
                 ClearLoad();
@@ -102,6 +102,39 @@ public partial class LauncherForm
         if (chosen != go) return false;
         if (never.Checked) try { SetIni(ini, "opensmash", "upnp_warn", "off"); } catch { }
         return true;
+    }
+
+    // Join: a lobby room with nobody hosting is warned before the game starts.
+    async Task<bool> CheckLobbyRoom(string code)
+    {
+        SetLoad("LOOKING FOR THE HOST", -1);
+        string ticket = OpenSmash.Core.LobbyBoard.StoredTicket(_repo) ?? "";
+        var answer = await OpenSmash.Core.PrivatePlay.AskLobbyRoomAsync(code, ticket, _repo);
+        ClearLoad();
+        if (answer == OpenSmash.Core.PrivatePlay.LobbyAnswer.Found) return true;
+        if (answer == OpenSmash.Core.PrivatePlay.LobbyAnswer.Unauthorized)
+        {
+            UiLocale.Message("Sign in to play online.", "OpenSmash");
+            return false;
+        }
+        if (answer == OpenSmash.Core.PrivatePlay.LobbyAnswer.Empty)
+        {
+            UiLocale.Message("Check the room code, and that the host's game is running.", "OpenSmash");
+            return false;
+        }
+        var go = new TaskDialogButton(UiLocale.Text("Join anyway"));
+        var back = new TaskDialogButton(UiLocale.Text("Back"));
+        var page = new TaskDialogPage
+        {
+            Caption = "OpenSmash",
+            Heading = UiLocale.Text("The host does not answer."),
+            Text = UiLocale.Text("Check the room code, and that the host's game is running."),
+            Icon = TaskDialogIcon.Warning,
+            Buttons = { go, back },
+            DefaultButton = back,
+            AllowCancel = true
+        };
+        return TaskDialog.ShowDialog(this, page) == go;
     }
 
     // Join: a host that does not answer is said before the game starts.

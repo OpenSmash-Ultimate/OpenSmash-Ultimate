@@ -143,11 +143,151 @@ namespace OpenSmash.Core
         static char LobbyCheck(string nine) => Digits[nine.Select((c, i) => (2 * i + 1) * Digits.IndexOf(c)).Sum() & 31];
         /// <summary>whether a room code's first letter can be this one: an address's is 0 to 7, a lobby's its region's</summary>
         public static bool FirstLetter(char c) => c is >= '0' and <= '7' || LobbyLetters.ContainsKey(c);
+        static string NormalizeLobbyCode(string text) => string.Concat((text ?? "").Where(c => c != '-' && c != ' ')).ToUpperInvariant().Replace('O', '0').Replace('I', '1').Replace('L', '1');
         /// <summary>whether it is the code of a room in an official lobby</summary>
         public static bool IsLobbyRoom(string text)
         {
-            string code = string.Concat((text ?? "").Where(c => c != '-' && c != ' ')).ToUpperInvariant().Replace('O', '0').Replace('I', '1').Replace('L', '1');
+            string code = NormalizeLobbyCode(text);
             return code.Length == 10 && code.All(c => Digits.Contains(c)) && LobbyLetters.ContainsKey(code[0]) && code[1] is >= '2' and <= '9' && code[9] == LobbyCheck(code[..9]);
+        }
+
+        public enum LobbyAnswer { Found, Empty, NoAnswer, NoNetwork, Unauthorized }
+
+        // 13.0.5 main module build id (runtime/hle_frame_rate.c FR_BUILD): required by official lobbies on protocol 2.
+        const string MainBuildId = "21450C647B8C5940ED5B68218EA128FD3C5D597D";
+
+        // Official lobbies isolate protocol 2 (the game's default, runtime/net.h NET_PROTOCOL_DEFAULT)
+        // from protocol 3. Check protocol 2 first (PONG players counts members in this room code),
+        // then protocol 3 (PONG code_players) so hosts on either protocol are found.
+        public static async Task<LobbyAnswer> AskLobbyRoomAsync(string text, string ticket, string root = null, int tries = 2, int waitMs = 1200)
+        {
+            if (!IsLobbyRoom(text)) return LobbyAnswer.Empty;
+            string raw = NormalizeLobbyCode(text);
+            string code = raw[..5] + "-" + raw[5..];
+            string server = OfficialLobby.Override(root) ?? ServerRegion.ById(LobbyLetters[raw[0]])?.Lobby ?? OfficialLobby.Default;
+            int colon = server.LastIndexOf(':');
+            string host = colon > 0 ? server[..colon] : server;
+            int port = colon > 0 && int.TryParse(server[(colon + 1)..], out int parsed) ? parsed : OfficialLobby.Port;
+
+            byte[] auth = System.Text.Encoding.UTF8.GetBytes(ticket ?? "");
+            if (auth.Length > ushort.MaxValue) return LobbyAnswer.Unauthorized;
+
+            IPAddress address;
+            try
+            {
+                var addresses = await Dns.GetHostAddressesAsync(host).ConfigureAwait(false);
+                address = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
+                if (address == null) return LobbyAnswer.NoNetwork;
+            }
+            catch (SocketException e) when (e.SocketErrorCode is SocketError.NetworkUnreachable or SocketError.NetworkDown or SocketError.HostUnreachable or SocketError.AddressNotAvailable or SocketError.HostNotFound or SocketError.TryAgain)
+            {
+                return LobbyAnswer.NoNetwork;
+            }
+            catch (SocketException)
+            {
+                return LobbyAnswer.NoAnswer;
+            }
+
+            var v2 = await AskLobbyProtocolAsync(address, port, code, auth, protocol: 2, tries, waitMs).ConfigureAwait(false);
+            if (v2 is LobbyAnswer.Found or LobbyAnswer.Unauthorized or LobbyAnswer.NoNetwork) return v2;
+            var v3 = await AskLobbyProtocolAsync(address, port, code, auth, protocol: 3, tries, waitMs).ConfigureAwait(false);
+            if (v3 is LobbyAnswer.Found or LobbyAnswer.Unauthorized or LobbyAnswer.NoNetwork) return v3;
+            return v2 == LobbyAnswer.Empty || v3 == LobbyAnswer.Empty ? LobbyAnswer.Empty : LobbyAnswer.NoAnswer;
+        }
+
+        static async Task<LobbyAnswer> AskLobbyProtocolAsync(IPAddress address, int port, string code, byte[] auth, byte protocol, int tries, int waitMs)
+        {
+            // Same JOIN as runtime/net_relay.c, empty mod set, optional ticket and client level.
+            byte[] nonce = RandomNumberGenerator.GetBytes(8);
+            byte[] Packet(byte type, int length)
+            {
+                var bytes = new byte[length];
+                bytes[0] = (byte)'S';
+                bytes[1] = (byte)'N';
+                bytes[2] = protocol;
+                bytes[3] = type;
+                nonce.CopyTo(bytes, 4);
+                return bytes;
+            }
+
+            int head = protocol == 2 ? 123 : 121;
+            var join = Packet(1, head + (auth.Length == 0 ? 0 : 4 + auth.Length) + 4);
+            System.Text.Encoding.ASCII.GetBytes(code).CopyTo(join, 12);
+            "check"u8.CopyTo(join.AsSpan(44));
+            if (protocol == 2)
+            {
+                System.Text.Encoding.ASCII.GetBytes(MainBuildId).CopyTo(join, 76);
+                "WS"u8.CopyTo(join.AsSpan(116));
+                join[121] = 6; // SIM_VERSION
+            }
+            else
+            {
+                join[119] = 6; // SIM_VERSION
+            }
+            if (auth.Length > 0)
+            {
+                "TK"u8.CopyTo(join.AsSpan(head));
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(join.AsSpan(head + 2), (ushort)auth.Length);
+                auth.CopyTo(join, head + 4);
+            }
+            "CV"u8.CopyTo(join.AsSpan(join.Length - 4));
+            join[^1] = 3; // NET_CLIENT_LEVEL
+
+            try
+            {
+                using var udp = new UdpClient(AddressFamily.InterNetwork);
+                udp.Connect(address, port);
+                var ping = Packet(4, 30);
+                nonce.CopyTo(ping, 12); // echoed by PONG
+                ping[28] = ping[29] = 0xff;
+                bool joined = false;
+                try
+                {
+                    for (int i = 0; i < tries; i++)
+                    {
+                        using var deadline = new System.Threading.CancellationTokenSource(waitMs);
+                        var request = joined ? ping : join;
+                        await udp.SendAsync(request, request.Length).ConfigureAwait(false);
+                        while (!deadline.IsCancellationRequested)
+                        {
+                            UdpReceiveResult got;
+                            try { got = await udp.ReceiveAsync(deadline.Token).ConfigureAwait(false); }
+                            catch (OperationCanceledException) { break; }
+                            var b = got.Buffer;
+                            if (b.Length < 12 || b[0] != 'S' || b[1] != 'N' || b[2] != protocol || !b.AsSpan(4, 8).SequenceEqual(nonce)) continue;
+                            if (b[3] == 3 && b.Length >= 13) // REJECT
+                                return b[12] == 7 ? LobbyAnswer.Unauthorized : LobbyAnswer.NoAnswer;
+                            if (b[3] == 2 && b.Length >= 26 && !joined) // WELCOME
+                            {
+                                joined = true;
+                                Buffer.BlockCopy(b, 16, ping, 20, 8);
+                                await udp.SendAsync(ping, ping.Length).ConfigureAwait(false);
+                            }
+                            if (joined && b[3] == 5)
+                            {
+                                if (protocol == 2 && b.Length >= 17)
+                                    return ((b[12] << 8) | b[13]) >= 2 ? LobbyAnswer.Found : LobbyAnswer.Empty;
+                                if (protocol == 3 && b.Length >= 21)
+                                    return ((b[19] << 8) | b[20]) >= 2 ? LobbyAnswer.Found : LobbyAnswer.Empty;
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    if (joined)
+                    {
+                        try { await udp.SendAsync(Packet(8, 12), 12).ConfigureAwait(false); }
+                        catch (SocketException) { }
+                    }
+                }
+            }
+            catch (SocketException e) when (e.SocketErrorCode is SocketError.NetworkUnreachable or SocketError.NetworkDown or SocketError.HostUnreachable or SocketError.AddressNotAvailable or SocketError.HostNotFound or SocketError.TryAgain)
+            {
+                return LobbyAnswer.NoNetwork;
+            }
+            catch (SocketException) { }
+            return LobbyAnswer.NoAnswer;
         }
 
         /// <summary>whether the router opens the hosting port by UPnP and its own address is on the internet. Windows
