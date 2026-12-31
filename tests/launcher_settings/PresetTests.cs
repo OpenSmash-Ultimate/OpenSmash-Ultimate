@@ -165,9 +165,9 @@ static partial class Tests
         Environment.SetEnvironmentVariable("OPENSMASH_ARENA_CARD", null);
         // (a made-up account in the board: TIER, RATING, RANK under the title)
         var acc = new Account(root);
-        typeof(Account).GetProperty("Me")!.SetValue(acc, new Profile { Id = "x", Username = "Nicolo", Tag = "1234" });
+        typeof(Account).GetProperty("Me")!.SetValue(acc, new Profile { Id = "x", Username = "Player", Tag = "1234" });
         Set("_account", acc);
-        Set("_rankedRows", new List<RankedRow> { new RankedRow { Rank = 87, Username = "Nicolo", Tag = "1234", Tier = "Gold II", TierColor = "#E8B84A", Rating = 1412, Placed = true } });
+        Set("_rankedRows", new List<RankedRow> { new RankedRow { Rank = 87, Username = "Player", Tag = "1234", Tier = "Gold II", TierColor = "#E8B84A", Rating = 1412, Placed = true } });
         Arena("ready");
         Set("_keys", true); Set("_playFocus", "arena:play");
         PlayPaint(form, 1280, 720, Shot("play-arena-ready-with-rank.png"));
