@@ -25,6 +25,7 @@ static void load_text(const char *text) {
     memset(&cfg, 0, sizeof cfg);
     cfg.keyboard_slot = 0; cfg.background = 1; cfg.rumble = 1;
     cfg.def.layout = cfg.def.style = cfg.def.deadzone = cfg.def.rumble = cfg.def.trigger = cfg.def.invert = cfg.def.dpad_moves = cfg.def.stick_taunts = -1;
+    cfg.def.outer = cfg.def.deadzone_r = cfg.def.outer_r = -1;   /* (unset, as config_defaults; the right stick's own: as the left's) */
     kb_defaults();
     char path[MAX_PATH], dir[MAX_PATH];
     GetTempPathA(sizeof dir, dir);
@@ -525,7 +526,7 @@ static u64 keys(i32 *lx, i32 *ly, i32 *rx, i32 *ry, int n, ...) {
 
 static void test_keyboard(void) {
     i32 lx, ly, rx, ry;
-    load_text("[general]\nkeyboard_player = 1\n");
+    load_text("[general]\nkeyboard_player = 1\n[keyboard]\nmovement = full\n");
     CHECK(keys(&lx, &ly, &rx, &ry, 4, 'Z', 'X', 'C', 'V') == (1ull << N_A | 1ull << N_B | 1ull << N_X | 1ull << N_Y), "Z X C V are A B X Y");
     CHECK(keys(&lx, &ly, &rx, &ry, 4, 'A', 'S', 'Q', 'W') == (1ull << N_L | 1ull << N_R | 1ull << N_ZL | 1ull << N_ZR), "A S Q W are L R ZL ZR");
     CHECK(keys(&lx, &ly, &rx, &ry, 2, VK_RETURN, VK_BACK) == (1ull << N_PLUS | 1ull << N_MINUS), "Enter, Backspace");
@@ -548,7 +549,7 @@ static void test_keyboard(void) {
     CHECK(keys(&lx, &ly, &rx, &ry, 2, 0x68, 0x62) == (1ull << N_UP | 1ull << N_DOWN), "the d-pad on Num8, 0x62");
     CHECK(keys(&lx, &ly, &rx, &ry, 1, VK_F1 + 4) == 1ull << N_ZR && keys(&lx, &ly, &rx, &ry, 1, VK_SHIFT) == 1ull << N_RSTICK, "F5, Shift");
     CHECK(keys(&lx, &ly, &rx, &ry, 1, 'C') == 1ull << N_X, "a bad key name skipped, the rest kept");
-    CHECK(cfg.nkb[N_L] == 0, "L = none");
+    CHECK(cfg.nkb[KB_KEYBOARD][N_L] == 0, "L = none");
     char names[64];
     pad_key_names(N_A, names, sizeof names);
     CHECK(!strcmp(names, "Space, J"), "names '%s'", names);
@@ -575,9 +576,9 @@ static void test_keyboard(void) {
               "RSTICK_LEFT = none\nRSTICK_UP = none\nRSTICK_RIGHT = none\nRSTICK_DOWN = none\nmovement = ssf2\n");
     CHECK(cfg.keyboard_slot == 1, "player = 2");
     CHECK(keys(&lx, &ly, &rx, &ry, 2, 'Q', 'E') == (1ull << N_L | 1ull << N_R), "L R on Q E");
-    CHECK(keys(&lx, &ly, &rx, &ry, 1, 'T') == 1ull << N_RSTICK && cfg.nkb[N_LSTICK] == 0, "STICK_R = T, STICK_L none");
+    CHECK(keys(&lx, &ly, &rx, &ry, 1, 'T') == 1ull << N_RSTICK && cfg.nkb[KB_KEYBOARD][N_LSTICK] == 0, "STICK_R = T, STICK_L none");
     CHECK(keys(&lx, &ly, &rx, &ry, 2, 'J', 'K') == (1ull << N_LEFT | 1ull << N_DOWN) && rx == 0 && ry == 0, "IJKL the d-pad");
-    CHECK(cfg.kb_ssf2 == 1, "movement = ssf2 read");
+    CHECK(cfg.kb_movement == PAD_MOVE_SSF2, "movement = ssf2 read");
 
     /* movement = ssf2 (kb_ssf2): one call a poll */
     load_text("[keyboard]\nmovement = ssf2\n");
@@ -600,7 +601,128 @@ static void test_keyboard(void) {
     for (int i = 0; i < 20; i++) keys(&lx, &ly, &rx, &ry, 0);
     load_text("[keyboard]\nmovement = full\n");
     keys(&lx, &ly, &rx, &ry, 1, VK_RIGHT);
-    CHECK(lx == 32767 && cfg.kb_ssf2 == 0, "movement = full: fully at once");
+    CHECK(lx == 32767 && cfg.kb_movement == PAD_MOVE_FULL, "movement = full: fully at once");
+}
+
+/* movement = leverless (kb_leverless) against HayBox's own numbers: stick counts over 80, on the circle. */
+static int near_to(i32 v, double want) { return fabs(v - want * 32767) <= 2; }
+#define STICK(what, x, y, ...) do { u64 got_ = keys(&lx, &ly, &rx, &ry, __VA_ARGS__); (void)got_; \
+    CHECK(near_to(lx, (x) / 80.0) && near_to(ly, (y) / 80.0), "leverless %s: %d %d, want %.0f %.0f", what, lx, ly, (x) / 80.0 * 32767, (y) / 80.0 * 32767); } while (0)
+#define CSTICK(what, x, y, ...) do { u64 got_ = keys(&lx, &ly, &rx, &ry, __VA_ARGS__); (void)got_; \
+    CHECK(near_to(rx, (x) / 80.0) && near_to(ry, (y) / 80.0), "leverless %s: C %d %d, want %.0f %.0f", what, rx, ry, (x) / 80.0 * 32767, (y) / 80.0 * 32767); } while (0)
+
+static void test_leverless(void) {
+    enum { LEFT = '2', DOWN = '3', RIGHT = '4', UP = 0xDD, MX = 'V', MY = 'B', A = 'M', B = 'O', SHIELD = 'Q', CL = 'N', CU = 'K', CR = 0xBC, CD = ' ' };
+    i32 lx, ly, rx, ry;
+    const double half = 80 / sqrt(2);
+    /* a box controller's layout with both modifiers: all HayBox's own numbers */
+    load_text("[keyboard]\nmovement = leverless\n[leverless]\nA = M\nB = O\nX = P\nY = 0\nL = Minus\nR = LBracket, Equals\nZL = Q\nZR = 9\nPLUS = 7, Enter\n"
+              "UP = none\nDOWN = none\nLEFT = none\nRIGHT = none\nLSTICK_LEFT = 2\nLSTICK_UP = RBracket\nLSTICK_RIGHT = 4\nLSTICK_DOWN = 3\n"
+              "RSTICK_LEFT = N\nRSTICK_UP = K\nRSTICK_RIGHT = Comma\nRSTICK_DOWN = Space\nMODX = V\nMODY = B\n");
+    CHECK(pad_keyboard_movement() == PAD_MOVE_LEVERLESS && !strcmp(pad_key_section(), "leverless") && pad_key_count() == PAD_KEYS, "movement = leverless read");
+    CHECK(!strcmp(pad_key_label(24), "MODX") && !strcmp(pad_key_label(25), "MODY") && pad_key_index("MODY") == 25 && pad_key_index("WALK") < 0, "MODX, MODY");
+    CHECK(keys(&lx, &ly, &rx, &ry, 4, A, B, 'P', '0') == (1ull << N_A | 1ull << N_B | 1ull << N_X | 1ull << N_Y), "M O P 0 are A B X Y");
+    CHECK(keys(&lx, &ly, &rx, &ry, 4, 'Q', '9', 0xDB, 0xBD) == (1ull << N_ZL | 1ull << N_ZR | 1ull << N_R | 1ull << N_L), "Q 9 [ - are ZL ZR R L");
+    CHECK(keys(&lx, &ly, &rx, &ry, 1, 0xBB) == 1ull << N_R && keys(&lx, &ly, &rx, &ry, 1, '7') == 1ull << N_PLUS, "= is R too, 7 is +");
+    CHECK(keys(&lx, &ly, &rx, &ry, 2, 'Z', VK_LEFT) == 0 && !lx, "[keyboard]'s keys are not used");
+
+    /* opposite directions: the last pressed wins, the first is back when it is let go */
+    STICK("left", -80, 0, 1, LEFT);
+    STICK("left, then right too", 80, 0, 2, LEFT, RIGHT);
+    STICK("... held", 80, 0, 2, LEFT, RIGHT);
+    STICK("... right let go: left again", -80, 0, 1, LEFT);
+    STICK("nothing", 0, 0, 0);
+    STICK("right", 80, 0, 1, RIGHT);
+    STICK("right, then left too", -80, 0, 2, LEFT, RIGHT);
+    STICK("down", 0, -80, 1, DOWN);
+    STICK("down, then up too", 0, 80, 2, DOWN, UP);
+    CSTICK("C-left", -80, 0, 1, CL);
+    CSTICK("C-left, then C-right too", 80, 0, 2, CL, CR);
+    CSTICK("C-down", 0, -80, 1, CD);
+    CSTICK("C-down, then C-up too", 0, 80, 2, CD, CU);
+    STICK("a diagonal, on the circle", half, half, 2, RIGHT, UP);
+
+    /* the modifiers: walks, tilts, shield tilts */
+    STICK("MODX walk", 53, 0, 2, MX, RIGHT);
+    STICK("MODX tilt", -36, 0, 3, MX, LEFT, A);
+    STICK("MODX shield", 51, 0, 3, MX, RIGHT, SHIELD);
+    STICK("MODX up", 0, 44, 2, MX, UP);
+    STICK("MODX down", 0, -44, 2, MX, DOWN);
+    STICK("MODX shield down", 0, -51, 3, MX, DOWN, SHIELD);
+    STICK("MODX shield diagonal", 51, -30, 4, MX, RIGHT, DOWN, SHIELD);
+    STICK("MODX angled tilt", 36, 26, 4, MX, RIGHT, UP, A);
+    STICK("MODY walk", 41, 0, 2, MY, RIGHT);
+    STICK("MODY crouch", 0, -53, 2, MY, DOWN);
+    CHECK(ly < -(i32)(0.65 * 32767) && ly > -(i32)(0.67 * 32767), "MODY down crouches and does not drop through a platform (0.65-0.67: %d)", ly);
+    STICK("MODY up tilt", 0, 36, 3, MY, UP, A);
+    STICK("MODY pivot tilt", -34, -38, 4, MY, LEFT, DOWN, A);
+    STICK("MODY shield up", 38, 70, 4, MY, RIGHT, UP, SHIELD);
+    STICK("MODY shield down right", 40, -68, 4, MY, RIGHT, DOWN, SHIELD);
+    STICK("MODY shield down left", -40, -68, 4, MY, LEFT, DOWN, SHIELD);
+
+    /* the up special angles: each C key's own; with B longer, still at its angle on the circle */
+    static const struct { int key, near_, far_near; } ANGLE[] = {{0, 35, 44}, {CD, 43, 55}, {CL, 39, 49}, {CU, 31, 39}, {CR, 28, 35}};
+    for (int i = 0; i < 5; i++) {
+        double n = ANGLE[i].near_, e = ANGLE[i].far_near, r = sqrt(67 * 67 + e * e);
+        r = r > 80 ? r / 80 : 1;
+        STICK("MODX angle", 53, n, 4, MX, RIGHT, UP, ANGLE[i].key);
+        STICK("MODY angle", -n, 53, 4, MY, LEFT, UP, ANGLE[i].key);
+        STICK("MODX angle with B", 67 / r, e / r, 5, MX, RIGHT, UP, B, ANGLE[i].key);
+        STICK("MODY angle with B", e / r, 67 / r, 5, MY, RIGHT, UP, B, ANGLE[i].key);
+    }
+
+    /* the C-stick: slide-off diagonal, angled smash; both modifiers: the d-pad */
+    CSTICK("C diagonal", -42, 68, 2, CL, CU);
+    double r = sqrt(127 * 127 + 59 * 59) / 80;
+    CSTICK("angled smash", 127 / r, -59 / r, 4, MX, RIGHT, DOWN, CR);
+    CHECK(keys(&lx, &ly, &rx, &ry, 3, MX, MY, CU) == 1ull << N_UP && !rx && !ry, "MODX + MODY + C-up: d-pad up");
+    CHECK(keys(&lx, &ly, &rx, &ry, 3, MX, MY, CL) == 1ull << N_LEFT && !rx && !ry, "MODX + MODY + C-left: d-pad left");
+
+    const double rb = sqrt(67 * 67 + 44 * 44) / 80;   /* (just past the circle) */
+    /* the default keys: WASD, one modifier, whose down crouches as MODY's does */
+    load_text("[keyboard]\nmovement = leverless\n");
+    CHECK(keys(&lx, &ly, &rx, &ry, 4, 'U', 'O', VK_SPACE, 'N') == (1ull << N_A | 1ull << N_B | 1ull << N_X | 1ull << N_Y), "U O Space N are A B X Y");
+    CHECK(keys(&lx, &ly, &rx, &ry, 4, 'Q', 'P', 'E', 0xBA) == (1ull << N_L | 1ull << N_R | 1ull << N_ZL | 1ull << N_ZR), "Q P E ; are L R ZL ZR");
+    CHECK(keys(&lx, &ly, &rx, &ry, 2, VK_UP, VK_LEFT) == (1ull << N_UP | 1ull << N_LEFT) && !lx && !ly, "the arrows are the d-pad");
+    STICK("W A", -half, half, 2, 'W', 'A');
+    STICK("A, then D too", 80, 0, 2, 'A', 'D');
+    STICK("Shift walk", 53, 0, 2, VK_SHIFT, 'D');
+    STICK("Shift tilt", 48, 0, 3, VK_SHIFT, 'D', 'U');
+    STICK("Shift down: a crouch", 0, -53, 2, VK_SHIFT, 'S');
+    STICK("Shift down with A: still a crouch", 0, -53, 3, VK_SHIFT, 'S', 'U');
+    STICK("Shift down right: still a crouch", 35, -53, 3, VK_SHIFT, 'S', 'D');
+    STICK("Shift down left: still a crouch", -35, -53, 3, VK_SHIFT, 'S', 'A');
+    STICK("Shift down right with B: HayBox's angle", 67 / rb, -44 / rb, 4, VK_SHIFT, 'S', 'D', 'O');
+    STICK("Shift down right with a shield", 51, -30, 4, VK_SHIFT, 'S', 'D', 'E');
+    STICK("Shift angled tilt", 48, 35, 4, VK_SHIFT, 'D', 'W', 'U');
+    STICK("Shift angled tilt down", 48, -35, 4, VK_SHIFT, 'D', 'S', 'U');
+    STICK("Shift up", 0, 44, 2, VK_SHIFT, 'W');
+    STICK("Shift angle", 53, 35, 3, VK_SHIFT, 'D', 'W');
+    CSTICK("I J K L", 0, -80, 1, 'K');
+
+    /* its own keys and the other movements' stay apart */
+    load_text("[leverless]\nMODX = Space, Quote\nA = Period\n[keyboard]\nmovement = leverless\nA = J\n");
+    STICK("MODX on Quote", 53, 0, 2, 0xDE, 'D');
+    CHECK(keys(&lx, &ly, &rx, &ry, 1, 0xBE) == 1ull << N_A && keys(&lx, &ly, &rx, &ry, 1, 'J') == 0, "[leverless] A");
+    cfg.kb_movement = PAD_MOVE_FULL;
+    CHECK(keys(&lx, &ly, &rx, &ry, 1, 'J') == 1ull << N_A && !strcmp(pad_key_section(), "keyboard") && pad_key_index("WALK") == 24 && pad_key_index("MODY") < 0, "[keyboard] A");
+    /* which movement a file means: its line's; with none, the default (full) */
+    static const struct { const char *text; int movement; } MEANS[] = {
+        {"", PAD_MOVE_FULL}, {"[general]\nkeyboard_player = 1\n", PAD_MOVE_FULL}, {"[leverless]\nA = J\n", PAD_MOVE_FULL},
+        {"[keyboard]\nA = Z\n", PAD_MOVE_FULL}, {"[keyboard]\nSTICK_L = T\n", PAD_MOVE_FULL}, {"[keyboard]\nmovement = full\n", PAD_MOVE_FULL},
+        {"[keyboard]\nA = J\nmovement = leverless\nB = K\n", PAD_MOVE_LEVERLESS}, {"[keyboard]\nmovement = ssf2\nA = J\n", PAD_MOVE_SSF2}};
+    for (int i = 0; i < (int)(sizeof MEANS / sizeof *MEANS); i++) {
+        load_text(MEANS[i].text);
+        CHECK(cfg.kb_movement == MEANS[i].movement, "file %d: movement %d", i, cfg.kb_movement);
+    }
+    /* the file as it is written: the defaults */
+    load_text(DEFAULT_INI);
+    CHECK(cfg.kb_movement == PAD_MOVE_FULL, "the default file's movement");
+    for (int s = 0; s < KB_SETS; s++)
+        for (int i = 0; i < PAD_KEYS; i++) {
+            int d = KB_DEFAULT[s][i];
+            CHECK(cfg.nkb[s][i] == (d != 0) && (!d || cfg.kb[s][i][0] == d), "the default file's key %d.%d", s, i);
+        }
 }
 
 static void test_dpad_moves(void) {
@@ -722,12 +844,34 @@ static void test_device_sections(void) {
     Dev two = make_dev("0300fa67c82d00000631000014017801", "", "", "XInput Controller #2", "xboxone");
     dev_configure(&two, xbox_labels);
     CHECK((press(&two, 1u << RB_WEST, 0, 0) & 1ull << N_X) && two.rumble == 50, "the same model on another port: GUID's and type's");
+    CHECK(d.deadzone_r == -1 && d.outer_r == -1, "no deadzone_right / outer_zone_right: the right stick as the left (%d, %d)", d.deadzone_r, d.outer_r);
+    load_text("[device 0300fa67c82d00000631000014017801]\ndeadzone = 0\ndeadzone_right = 30\nouter_zone_right = 80\n");
+    dev_configure(&d, xbox_labels);
+    CHECK(d.deadzone == 0 && d.deadzone_r == 30 && d.outer_r == 80, "the right stick's own dead zone and outer zone (%d, %d, %d)", d.deadzone, d.deadzone_r, d.outer_r);
+    /* outer_zone in a [device]: above 1 this file's percent, 1 or less ssbu-recomp's fraction (the stick page writes the first) */
+    static const struct { const char *line; int outer; } ZONES[] = {{"80", 80}, {"100", 100}, {"0.95", 95}, {"1", 100}, {"1.0", 100}, {"0", 100}, {"x", 100}};
+    for (int i = 0; i < (int)(sizeof ZONES / sizeof *ZONES); i++) {
+        char ini[96];
+        snprintf(ini, sizeof ini, "[device 0300fa67c82d00000631000014017801]\nouter_zone = %s\n", ZONES[i].line);
+        load_text(ini);
+        dev_configure(&d, xbox_labels);
+        CHECK(d.outer == ZONES[i].outer && d.outer_r == -1, "outer_zone = %s of the pad's own: %d (%d expected)", ZONES[i].line, d.outer, ZONES[i].outer);
+    }
+    load_text("[device 0300fa67c82d00000631000014017801]\ndeadzone = 0\ndeadzone_right = 30\nouter_zone_right = 80\n");
+    dev_configure(&d, xbox_labels);
+    {
+        Raw rr = {0, {0, 0, 0, 0, 0, 0}};
+        PadState so;
+        rr.axis[RA_LEFTX] = rr.axis[RA_RIGHTX] = 32767 / 5;   /* (both sticks a fifth of the way right) */
+        dev_state(&d, &rr, &so);
+        CHECK(so.lx > 0 && so.rx == 0, "a fifth of the way: the left stick moves, the right one is inside its 30%% dead zone (%d, %d)", so.lx, so.rx);
+    }
 }
 
 /* A GameCube adapter in PC mode (GUID vendor 0x0079): the stick's travel taken as 100 counts (C-stick 87), then the console's 56 / 44. */
 static void test_gc_pcmode(void) {
     load_text("");
-    cfg.gc_switch = 1; cfg.def.outer = -1;   /* (load_text starts from zeros; the file's defaults are 1 and -1) */
+    cfg.gc_switch = 1;   /* (load_text starts from zeros; the file's default is 1) */
     Dev pc = make_dev("03004271790000004418000000016800", "", "", "Nintendo GameCube Controller", "gamecube");
     dev_configure(&pc, NULL);
     CHECK(dev_gc_pcmode(&pc), "the Mayflash GUID is a PC mode adapter");
@@ -790,6 +934,14 @@ static void test_gc_pcmode(void) {
     raw.axis[RA_LEFTX] = 32767 * 28 / 100; raw.axis[RA_RIGHTX] = raw.axis[RA_RIGHTY] = 0;
     dev_state(&pc, &raw, &o);
     CHECK(o.lx != 28 * 32767L / 56, "gc_switch = 0: the earlier scaling: %d", o.lx);
+    load_text("[device default]\ndeadzone_right = 12\n");
+    cfg.gc_switch = 1; cfg.def.outer = -1;
+    dev_configure(&pc, NULL);
+    raw.axis[RA_LEFTX] = 32767 * 28 / 100; raw.axis[RA_RIGHTX] = raw.axis[RA_RIGHTY] = 0;
+    dev_state(&pc, &raw, &o);
+    CHECK(o.lx != 28 * 32767L / 56, "a right stick zone the player set: the earlier way too: %d", o.lx);
+    dev_info(&pc, &raw, &info);
+    CHECK(info.pc_mode && !info.pc_scaled, "and the menu knows it is not scaled");
     load_text("[device gamecube]\ndeadzone = 5\n");
     cfg.gc_switch = 1; cfg.def.outer = -1;
     dev_configure(&pc, NULL);
@@ -799,9 +951,84 @@ static void test_gc_pcmode(void) {
     CHECK(!dev_gc_pcmode(&nin), "Nintendo's own adapter is not a PC mode adapter");
 }
 
+/* One stick rolled around its edge: reach left, right, up, down from a centre, read every 10 ms. */
+static void roll(Dev *d, ULONGLONG *t, int k, int cx, int cy, int l, int r, int u, int dn, double part) {
+    for (int i = 0; i <= 128 * part; i++) {
+        double a = i * 6.283185307179586 / 128, x = cos(a), y = sin(a);
+        Raw raw = {0};
+        raw.axis[k * 2] = cx + (i32)(x * (x < 0 ? l : r));
+        raw.axis[k * 2 + 1] = cy + (i32)(y * (y < 0 ? u : dn));
+        cal_measure(d, &raw, *t += 10);
+    }
+}
+
+static void test_calibration(void) {
+    int labels[4] = {N_A, N_B, N_X, N_Y};
+    PadState o;
+    load_text("[device g]\nleft_calibration = 2000, -1000, 24000, 28000, 26000, 30000\nright_calibration = 1, 2, 3\n");
+    Dev d = make_dev("g", "", "", "Xbox", "xboxone");
+    dev_configure(&d, labels);
+    CHECK(d.has_cal[0] && !d.has_cal[1], "a whole line is taken, half a one is not");
+    static const struct { i32 x, y, lx, ly; } AT[] = {{2000, -1000, 0, 0}, {30000, -1000, 32767, 0}, {-22000, -1000, -32767, 0},
+        {2000, -27000, 0, 32767}, {2000, 29000, 0, -32767}, {16000, -1000, 16384, 0}};
+    for (u32 i = 0; i < sizeof AT / sizeof *AT; i++) {
+        Raw raw = {0, {AT[i].x, AT[i].y, 5000, 0, 0, 0}};
+        dev_state(&d, &raw, &o);
+        CHECK(abs(o.lx - AT[i].lx) < 2 && abs(o.ly - AT[i].ly) < 2, "calibrated %d / %d: %d / %d", AT[i].x, AT[i].y, o.lx, o.ly);
+        CHECK(o.rx == 5000, "the other stick is as it was: %d", o.rx);
+    }
+    Raw corner = {0, {32767, -32768, 0, 0, 0, 0}};
+    dev_state(&d, &corner, &o);
+    CHECK(hypot(o.lx, o.ly) < 32769, "past the edge stays in the circle");
+    /* measured: a stick that rests off centre and stops short, then written back gives the whole range */
+    Dev m = make_dev("g", "", "", "Xbox", "xboxone");
+    ULONGLONG t = 1000;
+    Raw held = {0, {30000, 0, 0, 0, 0, 0}}, rest = {0, {1500, -900, 300, 200, 0, 0}};
+    m.cal_ask = 1;
+    for (int i = 0; i < 300; i++) cal_measure(&m, &held, t += 10);
+    CHECK(m.cal_run.phase == PAD_CAL_CENTRE, "a held stick is not a centre");
+    for (int i = 0; i < 99; i++) cal_measure(&m, &rest, t += 10);
+    CHECK(m.cal_run.phase == PAD_CAL_CENTRE, "not yet a second");
+    for (int i = 0; i < 5; i++) cal_measure(&m, &rest, t += 10);
+    CHECK(m.cal_run.phase == PAD_CAL_REACH && m.cal_run.cal[0][0] == 1500 && m.cal_run.cal[0][1] == -900 && m.cal_run.cal[1][0] == 300, "the centre");
+    roll(&m, &t, 0, 1500, -900, 12000, 13000, 12000, 13000, 0.5);
+    CHECK(m.cal_run.turn[0] != PAD_CAL_FULL, "half a turn is not all of it");
+    roll(&m, &t, 0, 1500, -900, 25000, 27000, 24000, 29000, 1);
+    CHECK(m.cal_run.turn[0] == PAD_CAL_FULL && !m.cal_run.turn[1], "the left stick all the way around, the right not touched: %x %x", m.cal_run.turn[0], m.cal_run.turn[1]);
+    const i32 *c = m.cal_run.cal[0];
+    CHECK(abs(c[2] - 25000) < 2 && abs(c[3] - 27000) < 2 && abs(c[4] - 24000) < 2 && abs(c[5] - 29000) < 2, "the reach: %d %d %d %d", c[2], c[3], c[4], c[5]);
+    m.cal_ask = -1;
+    cal_measure(&m, &rest, t += 10);
+    CHECK(m.cal_run.phase == PAD_CAL_OFF, "stopped");
+    /* two pads with one GUID: the one named by its serial number has its own, "none" included */
+    load_text("[device g]\nleft_calibration = 0, 0, 20000, 20000, 20000, 20000\n[device serial:B]\nleft_calibration = none\n[device serial:C]\nleft_calibration = 0, 0, 10000, 10000, 10000, 10000\n");
+    Dev a = make_dev("g", "A", "", "Xbox", "xboxone"), b = make_dev("g", "B", "", "Xbox", "xboxone"), e = make_dev("g", "C", "", "Xbox", "xboxone");
+    dev_configure(&a, labels); dev_configure(&b, labels); dev_configure(&e, labels);
+    CHECK(a.has_cal[0] && a.cal[0][2] == 20000 && !b.has_cal[0] && e.has_cal[0] && e.cal[0][2] == 10000, "each unit its own calibration");
+    CHECK(!*a.cal_unit && !strcmp(b.cal_unit, "serial:B") && !strcmp(b.section, "g"), "other settings stay in the GUID's section");
+    /* a GameCube adapter in Wii U mode measures itself */
+    load_text("[device g]\nleft_calibration = 0, 0, 10000, 10000, 10000, 10000\n");
+    Dev u = make_dev("g", "", "", "Adapter", "gamecube");
+    u.usb = 1;
+    dev_configure(&u, labels);
+    Raw five = {0, {5000, 0, 0, 0, 0, 0}};
+    u.deadzone = 0; u.outer = 100;
+    dev_state(&u, &five, &o);
+    CHECK(o.lx == 5000, "no calibration of ours on it: %d", o.lx);
+    /* the launcher's own Calibrate had measured the same short stick as a range: it is not shortened twice */
+    load_text("[device g]\ndeadzone = 0\nouter_zone = 80\nleft_calibration = 0, 0, 26000, 26000, 26000, 26000\n");
+    Dev w = make_dev("g", "", "", "Xbox", "xboxone");
+    dev_configure(&w, labels);
+    Raw half = {0, {13000, 0, 13000, 0, 0, 0}};
+    dev_state(&w, &half, &o);
+    CHECK(abs(o.lx - 16384) < 2, "half of a calibrated stick is half: %d", o.lx);
+    CHECK(o.rx > 16000 && o.rx < 16500, "the range still holds for the stick without a calibration: %d", o.rx);
+}
+
 int main(void) {
     _putenv("SSBU_GC_SWITCH=");   /* (the file decides here, not an environment this was started in) */
     test_keyboard();
+    test_leverless();
     test_config();
     test_mapping();
     test_gamecube();
@@ -819,6 +1046,7 @@ int main(void) {
     test_rumble();
     test_dpad_moves();
     test_stick_taunts();
+    test_calibration();
     test_device_sections();
     printf("%d of %d checks passed\n", checks - failures, checks);
     return failures != 0;

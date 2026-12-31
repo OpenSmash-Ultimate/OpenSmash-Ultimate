@@ -51,6 +51,16 @@ When your game folder has the game and its 13.0.5 update side by side, the insta
 
 Leave your game files where they are afterwards: the game reads its data from them.
 
+### The 14 GB copy an older version made
+
+An install set up with 0.6.3 or older may still have a decrypted copy of the game's data, about 14 GB, in `dump\modules`. With **Settings > Storage > Save disk space** on (as it is unless you turned it off), the launcher removes that copy by itself while it is open and no game runs. There is nothing to install again. It does it in this order:
+
+1. It finds your own game file in the game folder and compares all of its data with the copy. The file has to be an `.xci`, `.nsp` or `.nca`, not a compressed `.nsz` or `.xcz`, and on a drive inside your computer.
+2. It makes the game read your file, and starts the game once, hidden, to see that it does. If SSBU Arena uses the copy, its link is made again too.
+3. Only then it deletes the copy, and tells you how much space is free again.
+
+You can play meanwhile: it waits, and goes on afterwards. If any step fails, the copy stays, the game works as before, and **Save disk space** says why. From then on the game needs your game file: if you move it, the launcher asks where it is.
+
 ## A folder built from another version
 
 OpenSmash used to build other versions of the game too, and many OpenSmash folders were set up from 11.0.0. Such a folder is **set up again as 13.0.5** the next time you run the installer (`OpenSmash.exe`; on Linux `install-opensmash.sh`, on a Mac `Install OpenSmash.command`), once your game folder has the 13.0.5 update:

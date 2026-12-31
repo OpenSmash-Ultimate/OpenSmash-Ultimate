@@ -140,7 +140,7 @@ namespace OpenSmash.Launcher
             float s = _s, x = Gutter * s, cw = W - 2 * x;
             _playFocusables.Clear();
             PaintSectionHead(g, "03 / MODS", "PRESETS");
-            AddFocus("nav:back", x, (HeaderH + 6) * s, 96 * s, 32 * s);
+            AddFocus("nav:back", x, 78 * s, 140 * s, 32 * s);   // (the "MODS" link above the title)
             float top = (ContentTop + 30) * s, bottom = H - StatusH * s - 20 * s;
             float lw = Math.Min(300 * s, cw * 0.32f), rx = x + lw + 28 * s, rw = x + cw - rx;
             bool Hot(string id) => _hover == id || (_keys && _playFocus == id);

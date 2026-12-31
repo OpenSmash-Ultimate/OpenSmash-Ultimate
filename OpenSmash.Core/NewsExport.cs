@@ -21,6 +21,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace OpenSmash.Core
@@ -92,7 +93,7 @@ namespace OpenSmash.Core
                 DateTime at = File.GetLastWriteTimeUtc(file);
                 string page = File.ReadAllText(file).Trim();
                 File.Delete(file);
-                if (nowUtc - at > TimeSpan.FromMinutes(1)) return null;
+                if ((nowUtc - at).Duration() > TimeSpan.FromMinutes(1)) return null;   // (or from a clock that was ahead)
                 return Array.IndexOf(Notices.Pages, page) >= 0 ? page : null;
             }
             catch (IOException) { return null; }
@@ -156,6 +157,31 @@ namespace OpenSmash.Core
                 }
             return o;
         }
+
+        /// <summary>what the files in the folder were made from: one line for that, one for news.txt as it was written, since the
+        /// other launcher writes the same files in its own look</summary>
+        public const string MadeFile = "made.txt";
+        /// <summary>whether the folder already has the posts and cards made from the same things (Keep)</summary>
+        public static bool Kept(string folder, string made, IEnumerable<string> cardIds)
+        {
+            try
+            {
+                string file = Path.Combine(folder, MadeFile);
+                return File.Exists(file) && File.ReadAllText(file) == Made(folder, made) && cardIds.All(id => File.Exists(Path.Combine(folder, ImageFile(id))));
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+        /// <summary>notes what the files just written were made from</summary>
+        public static void Keep(string folder, string made)
+        {
+            try { File.WriteAllText(Path.Combine(folder, MadeFile), Made(folder, made)); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        static string Made(string folder, string made) => made + "\n" + Digest(File.ReadAllBytes(Path.Combine(folder, TextFile)));
+        /// <summary>a short name for these bytes</summary>
+        public static string Digest(byte[] bytes) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
 
         /// <summary>Writes the posts and their cards (by id) into the folder: each file through a temporary one, news.txt
         /// last; cards of posts no longer there are removed. False when the folder cannot be written.</summary>

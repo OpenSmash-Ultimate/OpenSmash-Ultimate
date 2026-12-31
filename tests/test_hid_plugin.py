@@ -29,6 +29,7 @@ typedef struct Cpu { u64 x[31]; } Cpu;
 typedef void GuestFn(Cpu *);
 #define HLE_WRAP_EXPORT(sym) void hle_wrap_##sym(Cpu *c, GuestFn *orig)
 #define P(T, a) ((T *)(uintptr_t)(a))
+#define G2W(a, n) ((void *)(uintptr_t)(a))   /* (host.h: the same place, to write n bytes) */
 enum { STYLE_FULLKEY=1, STYLE_GC=32, ATTR_CONNECTED=1, ATTR_WIRED=2, PAD_SLOTS=8 };
 typedef struct { u32 connected,gc; u64 buttons; i32 lx,ly,rx,ry,lt,rt; } PadState;
 static PadState pad;

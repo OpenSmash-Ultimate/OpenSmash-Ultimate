@@ -21,7 +21,11 @@ if (-not (Test-Path -LiteralPath $target)) {
         $out = "$target.new"
         if ([Management.Automation.WildcardPattern]::ContainsWildcardCharacters($out)) { $out = Join-Path ([IO.Path]::GetTempPath()) ('opensmash-' + [guid]::NewGuid().ToString('N') + '.ps1') }
         Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/$RepoOwner/$RepoName/$ref/tools/install_opensmash.ps1" -OutFile $out
-        Move-Item -LiteralPath $out -Destination $target -Force
+        try { Move-Item -LiteralPath $out -Destination $target -Force -ErrorAction Stop } catch [UnauthorizedAccessException] {
+            # (0.6.5, two PCs: gone in the middle of the setup, and Windows refused it back its name. Nothing goes round that: the player decides)
+            Write-Host "ERROR: An antivirus blocked tools\install_opensmash.ps1 (Windows refused to put it back: $($_.Exception.Message))."
+            exit 1
+        }
     } catch {
         Write-Host "tools\install_opensmash.ps1 is missing and could not be downloaded ($($_.Exception.Message)). Download OpenSmash again."
         exit 1

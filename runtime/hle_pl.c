@@ -238,13 +238,13 @@ static void pack_fonts(u8 *area, u64 base, size_t room, const char *firmware, co
 
 static BOOL CALLBACK load_fonts(INIT_ONCE *o, void *p, void **ctx) {
     (void)o; (void)p; (void)ctx;
-    if (VirtualAlloc(G2H(SHARED_BASE), AREA_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != G2H(SHARED_BASE))
+    if (VirtualAlloc(G2V(SHARED_BASE), AREA_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != G2H(SHARED_BASE))
         rt_fatal("cannot map the shared font area");
     kernel_add_region(SHARED_BASE, AREA_SIZE, 6 /* shared */, 1 /* read */);
     char firmware[1024], open_dir[1024];
     snprintf(firmware, sizeof firmware, "%s/../fonts", rt_data_dir);
     snprintf(open_dir, sizeof open_dir, "%s/../../third_party/fonts_open", rt_data_dir);
-    pack_fonts(G2H(SHARED_BASE), SHARED_BASE, AREA_SIZE, firmware, open_dir);
+    pack_fonts(G2W(SHARED_BASE, AREA_SIZE), SHARED_BASE, AREA_SIZE, firmware, open_dir);
     return TRUE;
 }
 

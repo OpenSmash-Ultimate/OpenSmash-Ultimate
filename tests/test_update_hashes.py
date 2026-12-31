@@ -217,7 +217,7 @@ class UnverifiedFilesTests(unittest.TestCase):
         patch = types.SimpleNamespace(block=BS)
         logged = []
         with mock.patch.object(update, 'verify', lambda p, cfg: bad), \
-                mock.patch.object(update, 'recover', lambda p, cfg, b: {k: ('src', 0) for k in found}), \
+                mock.patch.object(update, 'recover', lambda p, cfg, b, **_: {k: ('src', 0) for k in found}), \
                 mock.patch.object(update, 'log', logged.append):
             return update.check_result(patch, str(self.cfg), str(self.report)), logged
 
@@ -348,6 +348,37 @@ class RecoverTests(unittest.TestCase):
                     self.assertEqual(img.read(b * BS, BS), self.blk(b))
         finally:
             img.close()
+
+    def apart(self):
+        """`check --apart`: the search beside the build"""
+        apart, before = Path(self.dir.name) / update.APART, self.layers.read_bytes()
+        with mock.patch.object(update, 'report_unverified', lambda cfg, bad, size, report: []):
+            left = update.check_result(self.patch, str(self.cfg), None, str(apart))
+        self.assertEqual(self.layers.read_bytes(), before)            # (it only reads: the build beside it has one map)
+        return apart, left
+
+    def test_found_beside_the_build_and_put_in_afterwards(self):
+        apart, left = self.apart()
+        self.assertEqual(left, [self.GONE, self.NO_ANCHOR])
+        self.assertEqual(self.bad(), [self.LOST, self.ELSEWHERE, self.IN_PATCH, self.GONE, self.NO_ANCHOR])   # (not in the map yet)
+        self.assertTrue(update.mend(str(self.cfg), str(apart)))
+        self.assertEqual(self.bad(), [self.GONE, self.NO_ANCHOR])
+        mended = self.layers.read_bytes()
+        self.assertFalse(apart.exists())
+        self.assertFalse(update.mend(str(self.cfg), str(apart)))      # (once)
+        update.write_layers(str(self.layers), len(self.image), [(0, 0, 0)])
+        update.recover(self.patch, str(self.cfg), self.bad())
+        self.assertEqual(self.layers.read_bytes(), mended)            # (the same map as when it was mended at once)
+
+    def test_a_found_block_that_changed_meanwhile_leaves_the_map(self):
+        apart, _ = self.apart()
+        before, base = self.layers.read_bytes(), Path(self.dir.name) / 'base.bin'
+        data = bytearray(base.read_bytes())
+        data[self.where[self.LOST][1]] ^= 1
+        base.write_bytes(bytes(data))
+        with self.assertRaises(SystemExit):
+            update.mend(str(self.cfg), str(apart))
+        self.assertEqual(self.layers.read_bytes(), before)
 
     def test_a_block_of_original_release_data_by_its_guess(self):
         """No certain bytes in it (all of it the original release's): pieces of its best guess,

@@ -12,4 +12,9 @@
  * x86-64-v2 alike, must compute the same and meet. */
 #pragma once
 
-#define SIM_VERSION 1u
+/* 2 = 0.6.4: a match of 0.6.3 with it can drift apart (seen with the Ice Climbers, 24/12/2026), and everybody updates to
+ * play online: the two never meet.
+ * 3 = the second test version of 0.6.4: only the newest version plays online, so it does not meet 0.6.4-rc.5 and those before it.
+ * 4 = the third test version, for the same reason: not with 0.6.4-rc.6 and those before it.
+ * 5 = 0.6.4 itself (the final), for the same reason: not with 0.6.4-rc.7 and those before it. */
+#define SIM_VERSION 5u

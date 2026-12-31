@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -283,6 +284,31 @@ class RelayLinkTests(unittest.TestCase):
         self.assertLess(host.ip, guest.ip)   # (the lobby hands addresses out in turn)
         return server, host, guest
 
+    def test_another_message_version(self):
+        """A room that lets every OpenSmash in: a game whose HERE names another message version is not waited for, and
+        which side is older is known; once it names this game's (updated), it is heard as any other."""
+        from test_net_client_v3 import free_udp_port, until
+        port = free_udp_port()
+        host = self.game(None, name='Host', SSBU_NET_HOST=1, SSBU_NET_PORT=port, SSBU_NET_BIND='127.0.0.1')
+        host.join()
+        guest = self.game(f'127.0.0.1:{port}', name='Guest')
+        guest.join()
+        self.assertEqual(host.ask(f'online 0 {guest.ip}'), 'online 1 0', self.logs(host))
+        self.assertEqual(guest.ask(f'online 1 {host.ip}'), 'online 1 1', self.logs(guest))
+
+        def heard(g, other, want):
+            self.assertTrue(until(lambda: g.ask(f'heard {other.ip}') == want, 5), (want, g.ask(f'heard {other.ip}'), self.logs(host, guest)))
+        for g, other, version in ((host, guest, 15), (guest, host, 14), (host, guest, 15)):
+            self.assertEqual(g.ask(f'here {other.ip} {version}'), 'ok')
+        heard(guest, host, 'heard 0 15')
+        heard(host, guest, 'heard 0 14')
+        before = self.stats(host)['in_relayed']
+        self.assertEqual(guest.ask(f'greet {host.ip} 14'), 'ok')   # (its HELLO too: 0.6.3 says it every 16 ms)
+        self.assertTrue(until(lambda: self.stats(host)['in_relayed'] > before, 5), self.logs(host, guest))
+        heard(host, guest, 'heard 0 14')
+        self.assertEqual(guest.ask(f'here {host.ip} 15'), 'ok')
+        heard(host, guest, 'heard 1 0')
+
     def test_private_room(self):
         """A private room's relay in the host's game: numbered by the room's order (the host's game first),
         every message through the relay (a private room has no direct paths)."""
@@ -317,6 +343,36 @@ class RelayLinkTests(unittest.TestCase):
         self.pads(host, guest)
         self.assertIn("[rb] link: an Online match's players: this game, ", ''.join(host.log))
         self.assertEqual(host.ask('offline'), 'offline -1')
+
+    def test_match_said(self):
+        """What a game says of the match it sets up reaches the other one at once, is no message of the match itself, and
+        a game of another version is not listened to."""
+        from test_net_client_v3 import free_udp_port
+        port = free_udp_port()
+        host = self.game(None, name='Host', SSBU_NET_HOST=1, SSBU_NET_PORT=port, SSBU_NET_BIND='127.0.0.1')
+        host.join()
+        guest = self.game(f'127.0.0.1:{port}', name='Guest')
+        guest.join()
+        self.assertEqual(host.ask(f'online 0 {guest.ip}'), 'online 1 0', self.logs(host))
+        self.assertEqual(guest.ask(f'online 1 {host.ip}'), 'online 1 1', self.logs(guest))
+        self.assertEqual(guest.ask(f'said {host.ip}'), 'said 0')
+        def said(want):
+            for _ in range(50):
+                got = guest.ask(f'said {host.ip}')
+                if got == want: break
+                time.sleep(0.05)
+            self.assertEqual(got, want, self.logs(host, guest))
+        guest.ask(f'match {host.ip} 16 0 0 2 1 3000000000')   # (this game's own version is 16 from here on)
+        self.assertEqual(host.ask(f'match {guest.ip} 16 0 0 2 0 3000000000'), 'ok')
+        said('said 1 0 0 2 0 3000000000')
+        self.assertEqual(guest.ask(f'heard {host.ip}'), 'heard 1 0')
+        self.assertEqual(host.ask(f'match {guest.ip} 16 1 1 3 0 7'), 'ok')
+        said('said 1 1 1 3 0 7')
+        self.assertEqual(host.ask(f'match {guest.ip} 15 0 0 2 0 9'), 'ok')
+        time.sleep(0.3)
+        said('said 1 1 1 3 0 7')
+        self.assertEqual(guest.ask(f'heard {host.ip}'), 'heard 1 15')
+        self.assertEqual(self.both(host, guest, 'hello 20', 20), ('hello OK 0', 'hello OK 1'), self.logs(host, guest))
 
     def test_recent_peers(self):
         """The players the game's sockets sent to lately (Pia's in an Online match): most recent first, the lobby's

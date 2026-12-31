@@ -24,6 +24,7 @@ u32 rt_attach_system_event(Cpu *c,u64 e,int a){(void)c;(void)e;(void)a;return 0;
 u64 rt_guest_copy(const void *p,size_t n){(void)n;return (u64)p;}
 void f_7109199790_orig(Cpu *c){(void)c;}
 void f_71000b41f0_orig(Cpu *c){(void)c;}
+void f_71037081c0_orig(Cpu *c){(void)c;}
 u64 rt_hook_function(u64 a,u64 b){(void)a;(void)b;return 1;}
 u64 rt_native(GuestFn *fn,const char *n){(void)fn;(void)n;return 1;}
 void rt_call(Cpu *c,u64 a){(void)c;(void)a;}

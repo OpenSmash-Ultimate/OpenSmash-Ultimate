@@ -51,7 +51,8 @@ HLE(_ZN2nn4nifm20SubmitNetworkRequestEv) { (void)c; }
 HLE(_ZN2nn4nifm27SubmitNetworkRequestAndWaitEv) {
     /* (a request waits a little for the relay, as one waits for a connection - unless it has not
      * answered for a while: then the game is offline at once, not after a wait each time) */
-    for (int i = 0; i < 50 && net_configured() && !net_local_ip() && !net_unreachable(); i++) Sleep(100);
+    char why[8];   /* (nor once it has refused this game for its version or for want of a sign-in: waiting changes nothing) */
+    for (int i = 0; i < 50 && net_configured() && !net_local_ip() && !net_unreachable() && !net_too_old(why, sizeof why) && !net_sign_in_first(why, sizeof why); i++) Sleep(100);
     (void)c;
 }
 HLE(_ZN2nn4nifm20CancelNetworkRequestEv) { (void)c; }
@@ -152,6 +153,9 @@ static struct {
 } L = {SRWLOCK_INIT, CONDITION_VARIABLE_INIT};
 
 static u64 now_ms_(void) { return rt_now_ns() / 1000000; }
+/* (lock held) more than ms since heard, with the time read under the same lock as heard was written: a time read before
+ * the lock can be older than one another thread stored meanwhile, and t - heard would then wrap to a long silence */
+static int silent_for(u64 t, u64 heard, u64 ms) { return t > heard && t - heard > ms; }
 static u32 get_u32(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
 static void put_u32(u8 *p, u32 v) { memcpy(p, &v, 4); }
 static u16 get_u16(const u8 *p) { u16 v; memcpy(&v, p, 2); return v; }
@@ -230,8 +234,8 @@ static DWORD WINAPI ldn_agent(LPVOID unused) {   /* advertising, keeping in touc
     u64 last = 0;
     for (;;) {
         Sleep(250);
-        u64 t = now_ms_();
         AcquireSRWLockExclusive(&L.lock);
+        u64 t = now_ms_();   /* (under the lock: ldn_receive stamps host_heard and node_heard under it) */
         int tick = t - last >= 1000;
         if (tick) last = t;
         if (net_backend) {
@@ -243,10 +247,16 @@ static DWORD WINAPI ldn_agent(LPVOID unused) {   /* advertising, keeping in touc
             if (tick) ldn_send(net_broadcast_ip(), LM_ADVERTISE, L.net, NI_SIZE);
             if (tick) test_room_save();
             for (int i = 1; i < 8; i++)
-                if (L.net[NODE(i) + 0xB] && t - L.node_heard[i] > 6000) drop_node(i);
+                if (L.net[NODE(i) + 0xB] && silent_for(t, L.node_heard[i], 6000)) {
+                    if (net_log()) fprintf(stderr, "[net] ldn: node %d not heard from for %llu ms\n", i, (unsigned long long)(t - L.node_heard[i]));
+                    drop_node(i);
+                }
         } else if (L.state == LS_CONNECTED) {
             if (tick) ldn_send(get_u32(L.net + NODE(0)), LM_KEEP, L.net + NI_SESSION, 16);
-            if (t - L.host_heard > 6000) lost_network(DR_SIGNAL_LOST);
+            if (silent_for(t, L.host_heard, 6000)) {
+                if (net_log()) fprintf(stderr, "[net] ldn: the host not heard from for %llu ms\n", (unsigned long long)(t - L.host_heard));
+                lost_network(DR_SIGNAL_LOST);
+            }
         }
         int in_room = L.state == LS_AP_CREATED || L.state == LS_CONNECTED, players = L.net[NI_NODE_COUNT], most = L.net[NI_NODE_MAX];
         u32 host_ip = get_u32(L.net + NODE(0));
@@ -260,8 +270,8 @@ static void ldn_receive(u32 from, const u8 *p, u32 n) {
     if (n < 4 || p[0] != 'L') return;
     const u8 *m = p + 4;
     u32 len = n - 4;
-    u64 t = now_ms_();
     AcquireSRWLockExclusive(&L.lock);
+    u64 t = now_ms_();   /* (under the lock, as ldn_agent reads it) */
     switch (p[1]) {
     case LM_ADVERTISE: {
         if (len < NI_SIZE || get_u32(m + NODE(0)) != from) break;   /* (only a network's host advertises it) */
@@ -443,10 +453,8 @@ void ldn_list_end(u32 seq) {
     ReleaseSRWLockExclusive(&L.lock);
 }
 
-static void rooms_install(void);   /* (below: the Rooms List's 10-room cap) */
 HLE(_ZN2nn3ldn10InitializeEv) { LDN_TRACE;
     net_backend_ldn_sink=ldn_backend_receive;
-    rooms_install();
     if (!net_configured() || net_unreachable()) { c->x[0] = R_UNAVAILABLE; return; }   /* (offline, as without netplay) */
     AcquireSRWLockExclusive(&L.lock);
     if (!L.agent) { L.agent = 1; CloseHandle(CreateThread(NULL, 0, ldn_agent, NULL, 0, NULL)); }
@@ -595,10 +603,10 @@ static void test_room_make(u8 *n, int i) {
  * room records (+ 0x150 of 0x7103706340's object) both have room for 24, the list on screen
  * scrolls. So for Local Wireless (the network's mode, + 0x14, is 1) the request asks for 24, as
  * many as the scan gives (SEEN_NETWORKS). Once per browse, about once a second while the Rooms
- * List is open: nothing per frame. */
-#define ROOMS_BROWSE 0x71037081c0ull
-static u64 rooms_browse_original;
-static void rooms_browse(Cpu *c) {
+ * List is open: nothing per frame. A wrap, not a run-time hook: the game calls this function
+ * directly, which a run-time hook sees on Windows only (hle_detour.c). */
+/* signature: 16 words, sha256 1663990a7ebd29b8 */
+HLE_WRAP(71037081c0) {
     u64 net = c->x[0], request = c->x[1];
     if (net && request && ld8(net + 0x14) == 1) {
         u32 size = ld16(request + 0xE);
@@ -608,13 +616,7 @@ static void rooms_browse(Cpu *c) {
             if (!said && net_log()) { said = 1; fprintf(stderr, "[net] ldn: rooms list: up to %d rooms (the game asked for %u)\n", SEEN_NETWORKS, size); }
         }
     }
-    rt_call(c, rooms_browse_original);
-}
-static void rooms_install(void) {
-    static volatile LONG done;
-    if (InterlockedExchange(&done, 1)) return;
-    rooms_browse_original = rt_hook_function(ROOMS_BROWSE, rt_native(rooms_browse, "local wireless rooms list"));
-    if (!rooms_browse_original) fprintf(stderr, "[net] ldn: rooms list hook missed: 10 rooms at most\n");
+    f_71037081c0_orig(c);
 }
 
 /* The networks seen lately that match a scan filter (flags: 1 local communication id,
@@ -636,29 +638,29 @@ static void scan(Cpu *c, u64 out, u64 count_p, i32 room, u64 filter) {
         if (L.list_done != seq && net_log()) fprintf(stderr, "[net] ldn: no room list from the lobby in time\n");
         ReleaseSRWLockExclusive(&L.lock);
     }
-    u64 t = now_ms_();
     i32 found = 0;
     /* (the room picked in F1's browser or by a Discord "Join", net_rooms_pick, first: over another network (net_backend.h)
      * the rooms answer in any order and nothing else puts it there; a lobby's LIST already has it first) */
     u32 picked = net_backend ? net_rooms_picked() : 0;
     AcquireSRWLockShared(&L.lock);
+    u64 t = now_ms_();   /* (under the lock: a room stamped after an earlier read would wrap to a stale one) */
     for (int pass = picked ? 0 : 1; pass < 2; pass++)
     for (int i = 0; i < SEEN_NETWORKS && found < room; i++) {
         const u8 *n = L.seen[i].info;
-        if (!L.seen[i].at || t - L.seen[i].at > 3500) continue;
+        if (!L.seen[i].at || silent_for(t, L.seen[i].at, 3500)) continue;
         if (picked && (get_u32(n + NODE(0)) == picked) != (pass == 0)) continue;
         if (L.state == LS_AP_CREATED && !memcmp(n + NI_SESSION, L.net + NI_SESSION, 16)) continue;
         if ((flags & 1) && memcmp(n + NI_LCID, P(void, filter), 8)) continue;
         if ((flags & 2) && memcmp(n + NI_SESSION, P(void, filter + 0x10), 16)) continue;
         if ((flags & 0x10) && (n[NI_SSID_LEN] != ld8(filter + 0x2A) || memcmp(n + NI_SSID, P(void, filter + 0x2B), n[NI_SSID_LEN]))) continue;
         if ((flags & 0x20) && memcmp(n + NI_SCENE, P(void, filter + 0xA), 2)) continue;
-        memcpy(P(void, out + (u64)NI_SIZE * found), n, NI_SIZE);
+        memcpy(G2W(out + (u64)NI_SIZE * found, NI_SIZE), n, NI_SIZE);
         found++;
     }
     ReleaseSRWLockShared(&L.lock);
     test_rooms_load();
     if (test_clone && found > 0 && !test_room) { memcpy(test_room_info, P(u8, out), NI_SIZE); test_room = test_room_info; }
-    for (int i = 0; test_room && i < test_rooms && found < room; i++) test_room_make(P(u8, out + (u64)NI_SIZE * found++), i);
+    for (int i = 0; test_room && i < test_rooms && found < room; i++) { test_room_make(G2W(out + (u64)NI_SIZE * found, NI_SIZE), i); found++; }
     st32(count_p, (u32)found);
     if (found) input_seq_mark("ldn:scan-found");
     if (net_log() > 1 || (net_log() && found)) fprintf(stderr, "[net] ldn: scan found %d network%s\n", found, found == 1 ? "" : "s");
@@ -692,8 +694,8 @@ static void join(Cpu *c, const u8 *session, u64 user, u16 version) {
         /* The yuzu room channel is reliable. Repeating Connect can add duplicate
          * stations in legacy peers; native UDP still retries once a second. */
         if (!net_backend || !tries) ldn_send(host, LM_JOIN, ask, sizeof ask);
-        u64 until = now_ms_() + 1000;
-        while (!L.join_answer && now_ms_() < until) SleepConditionVariableSRW(&L.changed, &L.lock, (DWORD)(until - now_ms_()), 0);
+        u64 until = now_ms_() + 1000, now;
+        while (!L.join_answer && (now = now_ms_()) < until) SleepConditionVariableSRW(&L.changed, &L.lock, (DWORD)(until - now), 0);
     }
     int accepted = L.join_answer == 1;
     if (accepted) {
@@ -727,6 +729,12 @@ HLE(_ZN2nn3ldn10DisconnectEv) { LDN_TRACE;
 }
 
 static int has_network(void) { return L.state == LS_AP_CREATED || L.state == LS_CONNECTED; }
+int ldn_active(void) {   /* (from the room list on, or the making of a room, to its leaving) */
+    AcquireSRWLockShared(&L.lock);
+    int on = L.state != LS_NONE && L.state != LS_INITIALIZED;
+    ReleaseSRWLockShared(&L.lock);
+    return on;
+}
 int ldn_in_network(u32 ip) {
     AcquireSRWLockShared(&L.lock);
     int in = has_network() && node_of(ip) >= 0;
@@ -736,7 +744,7 @@ int ldn_in_network(u32 ip) {
 HLE(_ZN2nn3ldn14GetNetworkInfoEPNS0_11NetworkInfoE) { LDN_TRACE;
     AcquireSRWLockShared(&L.lock);
     int ok = has_network();
-    if (ok) memcpy(P(void, c->x[0]), L.net, NI_SIZE);
+    if (ok) memcpy(G2W(c->x[0], NI_SIZE), L.net, NI_SIZE);
     ReleaseSRWLockShared(&L.lock);
     c->x[0] = ok ? 0 : R_LDN_STATE;
 }
@@ -744,7 +752,7 @@ HLE(_ZN2nn3ldn16GetNetworkConfigEPNS0_13NetworkConfigE) { LDN_TRACE;   /* intent
     AcquireSRWLockShared(&L.lock);
     int ok = has_network();
     if (ok) {
-        u8 *o = P(u8, c->x[0]);
+        u8 *o = G2W(c->x[0], 0x20);
         memset(o, 0, 0x20);
         memcpy(o, L.net + NI_LCID, 8);
         memcpy(o + 0xA, L.net + NI_SCENE, 2);
@@ -764,7 +772,7 @@ HLE(_ZN2nn3ldn14GetIpv4AddressEPNS0_11Ipv4AddressEPNS0_10SubnetMaskE) { LDN_TRAC
 HLE(_ZN2nn3ldn20GetSecurityParameterEPNS0_17SecurityParameterE) { LDN_TRACE;   /* data[16], session id[16] */
     AcquireSRWLockShared(&L.lock);
     int ok = has_network();
-    if (ok) { memcpy(P(void, c->x[0]), L.net + NI_SECPARAM, 16); memcpy(P(void, c->x[0] + 16), L.net + NI_SESSION, 16); }
+    if (ok) { memcpy(G2W(c->x[0], 16), L.net + NI_SECPARAM, 16); memcpy(G2W(c->x[0] + 16, 16), L.net + NI_SESSION, 16); }
     ReleaseSRWLockShared(&L.lock);
     c->x[0] = ok ? 0 : R_LDN_STATE;
 }
@@ -867,7 +875,7 @@ static void write_addr(u64 a, u64 alen_p, u32 ip, u16 port) {
     memcpy(b + 2, &p, 2);
     memcpy(b + 4, &i, 4);
     u32 cap = alen_p ? ld32(alen_p) : 16;
-    memcpy(P(void, a), b, cap < 16 ? cap : 16);
+    memcpy(G2W(a, cap < 16 ? cap : 16), b, cap < 16 ? cap : 16);
     if (alen_p) st32(alen_p, 16);
 }
 
@@ -1166,7 +1174,7 @@ static int wait_activity(Cpu *c, u64 deadline) {
 
 void rb_guest_writing(void *p, u64 n);   /* (hle_rb_state.c) */
 static void do_recvfrom(Cpu *c, i32 fd, u64 buf, u64 len, i32 flags, u64 addr, u64 alen_p) {
-    rb_guest_writing(P(void, buf), len);
+    rb_guest_writing(G2V(buf), len);
     if (is_stream(fd)) {
         AcquireSRWLockShared(&lock);
         VSock *ss = sock_of(fd);
@@ -1174,8 +1182,9 @@ static void do_recvfrom(Cpu *c, i32 fd, u64 buf, u64 len, i32 flags, u64 addr, u
         u32 ip = ss ? ss->peer_ip : 0;
         u16 port = ss ? ss->peer_port : 0;
         ReleaseSRWLockShared(&lock);
-        i64 r = online_stream_recv(fd, P(void, buf), len, (flags & MSG_PEEK_) != 0, nonblock);
+        i64 r = online_stream_recv(fd, G2V(buf), len, (flags & MSG_PEEK_) != 0, nonblock);
         if (r < 0) { fail(c, (int)-r); return; }
+        rt_wrote(buf, (u64)r);   /* (after it: a save may come while this waits) */
         write_addr(addr, alen_p, ip, port);
         c->x[0] = (u64)r;
         return;
@@ -1196,7 +1205,7 @@ static void do_recvfrom(Cpu *c, i32 fd, u64 buf, u64 len, i32 flags, u64 addr, u
     if (err) { ReleaseSRWLockExclusive(&lock); fail(c, err); return; }
     Datagram *d = s->head;
     u32 n = d->len < len ? d->len : (u32)len;
-    memcpy(P(void, buf), d->data, n);
+    memcpy(G2W(buf, n), d->data, n);
     u32 ip = d->src_ip;
     u16 port = d->src_port;
     if (!(flags & MSG_PEEK_)) {

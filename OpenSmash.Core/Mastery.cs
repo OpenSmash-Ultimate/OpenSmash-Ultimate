@@ -64,7 +64,7 @@ namespace OpenSmash.Core
     {
         public string Id = "", Name = "", MainFighter = "";
         public long Pos;   // the board's place (the accounts service's; 0 from a lobby)
-        public int Tag;
+        public string Tag = NameCode.None;
         public long Points;
         public int Veteran;
         public long? Given;   // the accounts service's total
@@ -87,12 +87,13 @@ namespace OpenSmash.Core
         public static bool TopOn => Switch("OPENSMASH_TOP_MASTERY");
 
         static long Long(JsonElement o, string name) =>
-            o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long n) ? Math.Max(0, n) : 0;
+            o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long n) ? Math.Clamp(n, 0, 1_000_000_000_000) : 0;
 
-        static int Int(JsonElement o, string name) => (int)Math.Min(int.MaxValue, Long(o, name));
+        // (no player gets near these: they keep a sum over every fighter and region a number, where a senseless answer overflowed it)
+        static int Int(JsonElement o, string name) => (int)Math.Min(10_000_000, Long(o, name));
 
         static string Str(JsonElement o, string name) =>
-            o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            o.TryGetProperty(name, out var v) ? v.Text() : "";
 
         /// <summary>a fighter key as the lobby sends it, or "" when it is not one (lowercase letters, digits, '_', at most 32)</summary>
         public static string Key(string k)
@@ -122,6 +123,7 @@ namespace OpenSmash.Core
                         Games = Int(f, "games"), Wins = Int(f, "wins"),
                     });
                 }
+                if (me.Fighters.Count == 0 && fs.GetArrayLength() > 0) return null;   // (rows, and not one that is a fighter's: no answer)
                 return Merge(new[] { me });
             }
             catch (JsonException) { return null; }
@@ -190,6 +192,7 @@ namespace OpenSmash.Core
                     if (id == "" || id.Length > 64) continue;
                     list.Add(new MasteryRow { Id = id, Name = Clean(Str(p, "name")), Points = Long(p, "points"), Veteran = Int(p, "veteran") });
                 }
+                if (list.Count == 0 && rows.GetArrayLength() > 0) return null;
                 return list;
             }
             catch (JsonException) { return null; }
@@ -235,11 +238,12 @@ namespace OpenSmash.Core
             {
                 using var d = JsonDocument.Parse(json);
                 if (d.RootElement.ValueKind != JsonValueKind.Array) return null;
-                var me = new MasteryMe { FromService = true };
+                var me = new MasteryMe { FromService = true }; bool read = false;
                 foreach (var f in Rows(d.RootElement))
                 {
                     string key = Key(Str(f, "fighter"));
                     if (key == "") continue;
+                    read = true;
                     var row = new MasteryFighter
                     {
                         Fighter = key, Points = Long(f, "points"), Veteran = Math.Min(1000, Int(f, "veteran")),
@@ -248,6 +252,7 @@ namespace OpenSmash.Core
                     if (f.TryGetProperty("total", out var t) && t.ValueKind == JsonValueKind.Number) row.Given = Long(f, "total");
                     if (row.Total > 0 || row.Games > 0) me.Fighters.Add(row);
                 }
+                if (!read && d.RootElement.GetArrayLength() > 0) return null;   // (rows, and not one that is a fighter's: not an account without points)
                 me.Fighters = me.Fighters.OrderByDescending(f => f.Total).ThenByDescending(f => f.Games).ThenBy(f => f.Fighter, StringComparer.Ordinal).ToList();
                 return me;
             }
@@ -282,10 +287,11 @@ namespace OpenSmash.Core
                     string name = Clean(Str(p, "name"));
                     list.Add(new MasteryRow
                     {
-                        Id = id, Name = name == "" ? "Anonymous" : name, Pos = Long(p, "pos"), Tag = Int(p, "tag"),
+                        Id = id, Name = name == "" ? "Anonymous" : name, Pos = Long(p, "pos"), Tag = NameCode.From(p),
                         MainFighter = Key(Str(p, "main_fighter")), Points = Long(p, "total"), Given = Long(p, "total"),
                     });
                 }
+                if (list.Count == 0 && d.RootElement.GetArrayLength() > 0) return null;   // (as above: the board shown stays)
                 return list;
             }
             catch (JsonException) { return null; }
@@ -373,6 +379,17 @@ namespace OpenSmash.Core
             ["miifighter"] = "Mii Brawler", ["miiswordsman"] = "Mii Swordfighter", ["miigunner"] = "Mii Gunner",
         };
 
+        // (keys that are a part or another spelling of a fighter listed under one key: not picked on their own)
+        static readonly HashSet<string> Parts = new HashSet<string>
+        {
+            "popo", "nana", "pzenigame", "pfushigisou", "plizardon",
+            "eflame", "elight", "eflame_first", "elight_first", "eflame_only", "elight_only",
+        };
+
+        /// <summary>every fighter to pick from, in the roster's order, each once: Ice Climbers, Pokemon Trainer (not
+        /// Squirtle, Ivysaur or Charizard) and Pyra &amp; Mythra (not Pyra or Mythra) are one fighter each</summary>
+        public static IReadOnlyList<string> FighterKeys { get; } = Names.Keys.Where(k => !Parts.Contains(k)).ToList();
+
         /// <summary>a fighter key's name ("pzenigame" -> "Squirtle"); an unknown key as itself, capitalized</summary>
         public static string FighterName(string key)
         {
@@ -383,28 +400,36 @@ namespace OpenSmash.Core
     }
 
     /// <summary>SSBU Arena, the competitive edition with the same account: its launcher writes the folder holding SSBU-Arena.exe
-    /// to %LOCALAPPDATA%\SSBU Arena\install_path.txt (one line) at each start. Windows only (Arena has no Linux or macOS build):
-    /// elsewhere only its site is linked.</summary>
+    /// to %LOCALAPPDATA%\SSBU Arena\install_path.txt (one line) at each start. On macOS and Linux it has no launcher: the folder's
+    /// SSBU-Arena is a command line program with the same commands (docs/ARENA.md, 10).</summary>
     public static class ArenaEdition
     {
         public const string Site = "https://www.ssbuarena.com";
         public const string DownloadPage = "https://www.ssbuarena.com/download";
         static readonly string[] ExeNames = { "SSBU-Arena.exe", "SSBU Arena.exe" };   // (the release's; a dev build's)
+        public const string CliName = "SSBU-Arena";   // (macOS, Linux)
+
+        /// <summary>The one switch of Ranked on macOS and Linux: false, and the card says there that it is not there yet, as in 0.6.4's
+        /// candidates; nothing of SSBU Arena is looked for, downloaded or started.</summary>
+        public static readonly bool OnMacAndLinux = true;
+        /// <summary>SSBU Arena can be installed and played from here on this system</summary>
+        public static bool Here => OperatingSystem.IsWindows() || OnMacAndLinux && (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux());
 
         public static string PathFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SSBU Arena", "install_path.txt");
 
         /// <summary>Arena's launcher named by <paramref name="file"/> (default PathFile) when the exe is there; null otherwise
-        /// (not Windows, no file, the folder moved). Never throws.</summary>
+        /// (no file, the folder moved). Never throws.</summary>
         public static string Find(string file = null, bool? windows = null)
         {
-            if (!(windows ?? OperatingSystem.IsWindows())) return null;
+            bool win = windows ?? OperatingSystem.IsWindows();
+            if (!win && !OnMacAndLinux) return null;
             try
             {
                 file ??= PathFile;
                 if (!File.Exists(file)) return null;
                 string folder = (File.ReadLines(file, Encoding.UTF8).FirstOrDefault() ?? "").Trim().Trim('"');
                 if (folder == "" || folder.Length > 1024 || folder.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || !Path.IsPathRooted(folder)) return null;
-                foreach (string n in ExeNames)
+                foreach (string n in win ? ExeNames : new[] { CliName })
                 {
                     string exe = Path.Combine(folder, n);
                     if (File.Exists(exe)) return Path.GetFullPath(exe);
@@ -418,7 +443,7 @@ namespace OpenSmash.Core
         /// with <paramref name="openUrl"/>. What was done, for the log.</summary>
         public static string Open(Action<string> openUrl)
         {
-            string exe = Find();
+            string exe = OperatingSystem.IsWindows() ? Find() : null;   // (elsewhere it has no window to open)
             if (exe != null)
             {
                 try

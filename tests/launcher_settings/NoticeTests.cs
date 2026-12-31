@@ -238,7 +238,7 @@ static partial class Tests
         }
         if (file != null) { form.Close(); return; }
         var hits = Hits();
-        Check(hits.Contains("news:open") && hits.Contains("news:card:2") && hits.Contains("nav:back"), "news: the link, the cards and BACK drawn");
+        Check(hits.Contains("news:open") && hits.Contains("news:card:2") && !hits.Contains("nav:back"), "news: the link and the cards drawn, no BACK");
         Check((bool)type.GetProperty("NewsUnseen", flags)!.GetValue(form)!, "news: the other posts still unseen");
         var keyDown = type.GetMethod("OnKeyDown", flags, new[] { typeof(KeyEventArgs) })!;
         keyDown.Invoke(form, new object[] { new KeyEventArgs(Keys.Right) });

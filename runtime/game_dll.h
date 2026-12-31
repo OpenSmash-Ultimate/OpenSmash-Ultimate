@@ -24,7 +24,9 @@
 #include "module.h"
 #include "hookable.h"
 
-#define RT_GAME_ABI 1
+/* (2: the library may ask for the marks' table, ssbu_store_marks: a program of 1 would not know, and its first store
+ * would end it. The number stays alone on its line: tools/game_dll.py abi() reads it) */
+#define RT_GAME_ABI 2
 #define RT_GAME_ENTRY "rt_game_tables"
 /* the library's file: beside the program (on macOS in the app's Contents/Frameworks) */
 #ifdef _WIN32

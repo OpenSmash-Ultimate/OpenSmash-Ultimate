@@ -26,6 +26,7 @@ namespace OpenSmash.Launcher
             ("display.ini", "", "hide_cursor", "1"),
             ("display.ini", "", "overlay", "1"),
             ("display.ini", "", "net_ping", "1"),   // (runtime/net_ping.h: the ping in online rollback fights)
+            ("display.ini", "", "aspect", "16:9"),   // (gpu_display.c cfg.aspect: the picture's shape; the in-game menu's Aspect ratio)
             ("display.ini", "", "volume", "100"),
             ("controllers.ini", "general", "keyboard_player", "1"),
             ("controllers.ini", "general", "background", "1"),
@@ -33,6 +34,18 @@ namespace OpenSmash.Launcher
             ("online_direct.txt", "", "", "on"),
             ("online_name.txt", "", "", ""),
             ("server_region.txt", "", "", "auto"),     // (runtime/net_region.c: the official lobby that answers soonest)
+        };
+
+        // Settings the game's own menu (Esc) has and its default display.ini leaves out: a missing key is the menu's
+        // default. tests/test_launcher_defaults.py checks each against runtime/gpu_menu.c, gpu_display.c and
+        // hle_online_delay.c. The launchers show them too, so a player need not start the game to change them.
+        public static readonly (string File, string Section, string Key, string Default)[] MenuTable =
+        {
+            ("display.ini", "", "show_advanced", "0"),   // (gpu_menu.c R_ADVANCED: the Display page's switch, shared with the launchers)
+            ("display.ini", "", "language", "auto"),     // (hle_env.c: the game's language; auto is the system's)
+            ("online_rooms_relay.txt", "", "", "on"),    // (gpu_menu.c R_NET_ROOMS_RELAY: rooms and arenas through the official servers only, until the player says otherwise)
+            ("online_max_ping.txt", "", "", "off"),      // (gpu_menu.c R_NET_MAX_PING, net_maxping.h: the ping accepted in the Quickplay search)
+            ("online_delay.txt", "", "", "auto"),        // (hle_online_delay.c: the game's own netcode's input delay, auto or 0-25)
         };
 
         // The values each list offers, as the game's settings menu (Esc) cycles through them.
@@ -47,7 +60,66 @@ namespace OpenSmash.Launcher
             // (our regions only: Europe, North America East, South America. "auto" - the game's default, the closest - is shown as the region
             // it plays on and written only when the player picks one: OpenSmash.Core.OnlineSettings.RegionShown)
             ["region"] = OpenSmash.Core.ServerRegion.All.Select(r => r.Id).ToArray(),
+            ["aspect"] = new[] { "16:9", "auto", "21:9", "32:9" },   // (gpu_menu.c R_ASPECT's SHAPES)
+            // (runtime/language.h LANGUAGE_CODES, after "auto")
+            ["language"] = new[] { "auto", "ja", "en-US", "en-GB", "fr", "fr-CA", "de", "it", "es", "es-419", "zh-Hans", "zh-Hant", "ko", "nl", "ru" },
+            ["online_delay"] = new[] { "auto" }.Concat(Enumerable.Range(0, OnlineDelayMax + 1).Select(d => d.ToString())).ToArray(),
+            ["max_ping"] = new[] { "off" }.Concat(Enumerable.Range(1, MaxPingTop / MaxPingStep).Select(k => (k * MaxPingStep).ToString())).ToArray(),
+            ["show_advanced"] = new[] { "0", "1" },
         };
+
+        // The most frames the in-game menu offers for the online input delay (gpu_menu.c R_NET_DELAY, hle_online_delay.c DELAY_MAX).
+        public const int OnlineDelayMax = 25;
+
+        // The in-game menu's "Max ping" (runtime/net_maxping.h MAX_PING_STEP, MAX_PING_TOP): off, or a multiple of 25 up to 200.
+        public const int MaxPingStep = 25, MaxPingTop = 200;
+
+        public static readonly string[] MaxPingLabels =
+            new[] { "Off" }.Concat(Enumerable.Range(1, MaxPingTop / MaxPingStep).Select(k => k * MaxPingStep + " ms")).ToArray();
+
+        // online_max_ping.txt's first line as net_maxping.h's max_ping_parse reads it: the nearest multiple of 25, 200 at most; no number is off.
+        public static string MaxPing(string? line)
+        {
+            line = (line ?? "").Trim();
+            int n = 0, i = 0;
+            while (i < line.Length && char.IsAsciiDigit(line[i]) && n < 100000) n = n * 10 + (line[i++] - '0');
+            n = Math.Min((n + MaxPingStep / 2) / MaxPingStep * MaxPingStep, MaxPingTop);
+            return n == 0 ? "off" : n.ToString();
+        }
+
+        public static readonly string[] LanguageLabels =
+        {
+            "System language", "Japanese", "English (US)", "English (UK)", "French", "French (Canada)", "German", "Italian",
+            "Spanish (Spain)", "Spanish (Latin America)", "Chinese (Simplified)", "Chinese (Traditional)", "Korean", "Dutch", "Russian",
+        };
+
+        public static readonly string[] OnlineDelayLabels =
+            new[] { "Auto" }.Concat(Enumerable.Range(0, OnlineDelayMax + 1).Select(d => d == 1 ? "1 frame" : d + " frames")).ToArray();
+
+        // The rows behind "Show advanced settings", as the in-game Display page hides them (gpu_menu.c's "rare" rows that the
+        // launchers have: Graphics card, Show FPS, Hide mouse cursor).
+        public static readonly string[] AdvancedKeys = { "gpu", "overlay", "hide_cursor" };
+
+        // display.ini's language line as the game reads it (runtime/language.h language_pick, simplified): a code the list has,
+        // any case; "auto" or nothing is auto; anything else is kept as typed (shown as it is, written back only if changed).
+        public static string Language(string? v)
+        {
+            v = (v ?? "").Trim();
+            if (v == "") return "auto";
+            foreach (var code in Choices["language"])
+                if (code.Equals(v, StringComparison.OrdinalIgnoreCase)) return code;
+            return v;
+        }
+
+        // online_delay.txt's first line as hle_online_delay.c reads it: a number (0 to 25, larger is 25), else auto.
+        public static string OnlineDelay(string? line)
+        {
+            line = (line ?? "").Trim();
+            if (line.Length == 0 || line[0] < '0' || line[0] > '9') return "auto";
+            int n = 0, i = 0;
+            while (i < line.Length && char.IsAsciiDigit(line[i]) && n <= OnlineDelayMax) n = n * 10 + (line[i++] - '0');
+            return Math.Min(n, OnlineDelayMax).ToString();
+        }
 
         // The server regions as the list shows them (OpenSmash.Core.ServerRegion: runtime/net.h's NET_REGION_TABLE).
         public static readonly string[] RegionLabels = OpenSmash.Core.ServerRegion.All.Select(r => r.Id switch { "eu" => "Europe", "na-east" => "North America East", "sa" => "South America", _ => r.Label }).ToArray();
@@ -59,14 +131,14 @@ namespace OpenSmash.Launcher
 
         public static string Of(string key)
         {
-            foreach (var row in Table)
+            foreach (var row in Table.Concat(MenuTable))
                 if (row.Key == key) return row.Default;
             throw new KeyNotFoundException(key);
         }
 
         public static string OfFile(string file)
         {
-            foreach (var row in Table)
+            foreach (var row in Table.Concat(MenuTable))
                 if (row.File == file && row.Key == "") return row.Default;
             throw new KeyNotFoundException(file);
         }

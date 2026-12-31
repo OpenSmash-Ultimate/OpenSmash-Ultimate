@@ -35,31 +35,50 @@ def find_font():
     return next((p for p in KNOWN if os.path.isfile(p)), None)
 
 
+def placed(font, chars):
+    """The font and its baseline in a cell, so that these letters are whole. The line begins 2 pixels down, as GDI's; a font whose line
+    is taller than Consolas' (Noto Sans Mono: 55 pixels) goes up as far as its letters allow, then smaller: they were cut at the bottom."""
+    while True:
+        boxes = [font.getbbox(c, anchor="ls") for c in chars]
+        top, bottom = min(b[1] for b in boxes), max(b[3] for b in boxes)
+        if bottom - top <= CELL_H or font.size <= SIZE // 2:
+            return font, max(min(2 + font.getmetrics()[0], CELL_H - bottom), -top)
+        font = font.font_variant(size=font.size - 1)
+
+
 def atlas(font):
     """The atlas's coverage, one byte per pixel, rows top to bottom."""
     from PIL import Image, ImageDraw
     img = Image.new("L", (ATLAS_W, ATLAS_H), 0)
     draw = ImageDraw.Draw(img)
+    wide = [c for c in map(chr, GLYPHS) if unicodedata.east_asian_width(c) in ("W", "F")]
+    narrow = [c for c in [*map(chr, range(32, 127)), *map(chr, GLYPHS)] if c not in wide]
+    font, base = placed(font, narrow)
     for c in range(32, 127):
-        x, y = (c - 32) % COLS * CELL_W, (c - 32) // COLS * CELL_H + 2
-        draw.text((x, y), chr(c), fill=255, font=font, anchor="la")   # (the top of the line, as GDI's TextOut)
+        x, y = (c - 32) % COLS * CELL_W, (c - 32) // COLS * CELL_H + base
+        draw.text((x, y), chr(c), fill=255, font=font, anchor="ls")
     from PIL import ImageFont
     fallbacks = {}
+
+    def language_of(cp):
+        return "ko" if 0xac00 <= cp <= 0xd7af else "ja" if 0x3040 <= cp <= 0x30ff else "zh-cn"
+
     def glyph_font(cp):
         if unicodedata.east_asian_width(chr(cp)) not in ("W", "F"):
-            return font
-        language = "ko" if 0xac00 <= cp <= 0xd7af else "ja" if 0x3040 <= cp <= 0x30ff else "zh-cn"
+            return font, base
+        language = language_of(cp)
         if language not in fallbacks:
             fallback = font
             if shutil.which("fc-match"):
                 result = subprocess.run(["fc-match", "-f", "%{file}", "sans-serif:lang=" + language], capture_output=True, text=True)
                 if result.returncode == 0 and os.path.isfile(result.stdout.strip()):
                     fallback = ImageFont.truetype(result.stdout.strip(), 38)
-            fallbacks[language] = fallback
+            fallbacks[language] = placed(fallback, [c for c in wide if language_of(ord(c)) == language])
         return fallbacks[language]
     for i, cp in enumerate(GLYPHS):
         cell = 96 + i * 2
-        draw.text((cell % COLS * CELL_W, cell // COLS * CELL_H + 2), chr(cp), fill=255, font=glyph_font(cp), anchor="la")
+        drawn, line = glyph_font(cp)
+        draw.text((cell % COLS * CELL_W, cell // COLS * CELL_H + line), chr(cp), fill=255, font=drawn, anchor="ls")
     return img.tobytes()
 
 

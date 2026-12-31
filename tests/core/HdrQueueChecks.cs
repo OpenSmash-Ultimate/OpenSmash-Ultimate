@@ -28,7 +28,9 @@ static class HdrQueueChecks
             Directory.CreateDirectory(Path.Combine(root, "dump", "hdr"));
             File.WriteAllText(Path.Combine(root, "dump", "hdr", "queue.json"), "{\"before\": \"auto\", \"set\": \"" + line + "\"}");
             check(HdrQueue.Set(root) && HdrQueue.State(root).Kind == HdrQueue.Kind.Queue && HdrQueue.State(root).Code == "hdr3", "HDR queue: set, as hdr_queue.py wrote it");
+            check(HdrQueue.PlayersLine(root, line) == "auto" && HdrQueue.PlayersLine(root, "lan") == "lan", "HDR queue: the player's own line is the one from before; one chosen since is the player's");
             File.Delete(Path.Combine(root, "dump", "hdr", "queue.json"));
+            check(HdrQueue.PlayersLine(root, line) == line, "HDR queue: HDR's code without its mark is the player's");
             File.WriteAllText(server, OfficialLobby.Default + " friends\n");
             check(!HdrQueue.Set(root) && HdrQueue.CardLine(root) == "Quickplay: your private code friends", "HDR queue: the player's own private code is kept and shown");
             File.WriteAllText(server, "myserver.example:39420\n");

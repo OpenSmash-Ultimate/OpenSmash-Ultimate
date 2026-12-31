@@ -2,7 +2,7 @@
  * Submission names, descriptions, authors, filenames and option values stay verbatim. */
 (() => {
   "use strict";
-  const selectors = "button,option,.tab,.eyebrow,.state,.empty,.desc-placeholder,.sec-head,.umc-loading,[data-msg],#pageInfo,#search";
+  const selectors = "button,option,.tab,.eyebrow,.state,.empty,.desc-placeholder,.sec-head,.umc-loading,[data-msg],#pageInfo,#search,#reqBody,.say,.badge.now,.sort-label,.credit";
   const external = ".title,.author,.byline,.filename,.file-name,#dTitle,#dByline,#dTags,#dCrumb,#reqTitle,#reqList,svg";
   const originals = new WeakMap();
   let locale = window.__opensmashLocale || {language: "en", messages: {}};

@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / 'tools' / 'dev'))
 import cc  # noqa: E402
 import game_dll  # noqa: E402
 import lift  # noqa: E402
+import marks  # noqa: E402
 import recomp  # noqa: E402
 import runtime_compile_check as check  # noqa: E402
 import test_mac_build as mac_tests  # noqa: E402  (build_mac.py loaded with its toolchain stood in for)
@@ -98,8 +99,9 @@ class Generated(unittest.TestCase):
                       '__attribute__((weak)) void f_7100001234_orig(Cpu *c) { rt_game_missing(c); }\n#endif\n', text)
         self.assertIn('static const RtGameOrig origs[] = {\n    {0x7100001234ull, f_7100001234_orig},\n    {0, 0}\n};\n', text)
         self.assertIn('static const RtModule *const boot[] = {&rt_module_main, &rt_module_subsdk0, &rt_module_sdk};\n', text)
-        # two names exported: the function that hands all of it over, and the commit the library was linked from
-        self.assertEqual(text.count('RT_GAME_EXPORT'), 2)   # (and rt_game_build_commit: SSBU_BUILD_COMMIT_CHECK)
+        # two names exported: the function that hands all of it over, and the commit the library was linked from; with
+        # the store marks (tools/marks.py) a third, which says that the game sets them
+        self.assertEqual(text.count('RT_GAME_EXPORT'), 2 + marks.on())   # (and rt_game_build_commit: SSBU_BUILD_COMMIT_CHECK)
         self.assertIn('RT_GAME_EXPORT const RtGameTables *rt_game_tables(void) {\n', text)
         self.assertIn('(RtGameTables){RT_GAME_ABI, RT_GAME_SIZES, RT_GAME_ISA, boot, rt_nro_modules, rt_nro_count,\n'
                       f'                       {n + 4}, imports, origs, 1, &hooks}};\n', text)
@@ -248,6 +250,8 @@ class WindowsLink(made_up.Folder):
         self.rt, self.exe = self.dir / 'build' / 'rt', self.dir / 'build' / 'ssbu.exe'
         self.dll = self.dir / 'build' / game_dll.DLL
 
+    broken = False   # (the library's link fails)
+
     def link(self, dll):
         self.linked, self.libraries = [], []
 
@@ -257,6 +261,8 @@ class WindowsLink(made_up.Folder):
 
         def link_library(objs, path):
             self.libraries.append((objs, path))
+            if self.broken:
+                raise RuntimeError('undefined symbol')
             Path(path).write_bytes(b'MZ library')
         out = io.StringIO()
         with mock.patch.object(recomp, 'GAME_DLL', dll), mock.patch.object(cc, 'link', link), \
@@ -289,6 +295,7 @@ class WindowsLink(made_up.Folder):
         self.assertEqual(self.libraries, [([self.obj('game_tables.obj'), self.obj('nro_table.obj'),
                                             str(self.module / 'g0000.obj'), str(self.module / 'g_module.obj')], str(self.dll))])
         self.assertIn(f'linked 4 objects into {self.dll}', self.said)
+        self.assertTrue((self.dll.parent / 'clang.txt').read_text().strip())   # (which clang made it: for a desync's report)
         self.assertEqual(self.link(True), (True, []))
 
     def test_a_failed_library_link_leaves_no_program(self):
@@ -320,6 +327,7 @@ class WindowsLink(made_up.Folder):
         An object compiled again links it again; SSBU_KEEP_GAME_DLL=0 links it every time, as before."""
         self.link(True)
         made_up.write(self.runtime / 'host.c', '#include "host.h"\nint host = 2;\n')
+        (self.dll.parent / 'clang.txt').unlink()   # (as an install made before it was kept)
         before = self.dll.stat().st_mtime_ns
         os.utime(self.dll, ns=(before - 10**9, before - 10**9))
         recomp.library_stamp(str(self.dll), recomp.library_objects([str(self.module)], str(self.rt)))
@@ -329,6 +337,7 @@ class WindowsLink(made_up.Folder):
         self.assertEqual(len(self.linked), 1)
         self.assertEqual(self.libraries, [])
         self.assertIn(f'{game_dll.DLL}: linked from these same 4 objects already: kept as it is', self.said)
+        self.assertTrue((self.dll.parent / 'clang.txt').exists())
         self.assertGreater(self.dll.stat().st_mtime_ns, before - 10**9)
         self.assertEqual(self.link(True)[1], [])
         self.assertEqual(self.libraries, [])
@@ -345,7 +354,7 @@ class WindowsLink(made_up.Folder):
     def test_the_prebuilt_runtime_first(self):
         """(SSBU_PREBUILT_RUNTIME=<tag>, build_game.py's for a release install) Only the runtime changed: the release's
         prebuilt runtime is put in place (tools/runtime_fetch.py) and nothing is compiled or linked. When it can't be,
-        or when the library has to be made again, the build is what it was."""
+        the build is what it was; when the library has to be made again, only it is linked."""
         import runtime_fetch
         self.link(True)
         made_up.write(self.runtime / 'host.c', '#include "host.h"\nint host = 3;\n')
@@ -375,16 +384,53 @@ class WindowsLink(made_up.Folder):
                 self.assertEqual(self.link(True)[1], ['host.c /O2'])
         made_up.write(self.module / 'g0000.obj', 'object compiled again\n')   # (the library is to be linked again)
         with mock.patch.dict(os.environ, {'SSBU_PREBUILT_RUNTIME': 'v9.9.9'}), mock.patch.object(runtime_fetch, 'fetch', fetch):
-            self.link(True)
-        self.assertEqual(len(fetched), 1)
-        self.assertEqual(len(self.libraries), 1)
+            ok, runs = self.link(True)
+        self.assertTrue(ok, self.said)
+        self.assertEqual((len(fetched), runs, self.linked, len(self.libraries)), (2, [], [], 1))
+        self.assertIn("v9.9.9's prebuilt runtime is in place: none compiled here", self.said)
         # a runtime header changed: the library's two own objects compile again, to the same bytes, and it still stays
         made_up.write(self.runtime / 'host.h', '#pragma once\n#include "module.h"\n/* changed */\n')
         with mock.patch.dict(os.environ, {'SSBU_PREBUILT_RUNTIME': 'v9.9.9'}), mock.patch.object(runtime_fetch, 'fetch', fetch):
             ok, runs = self.link(True)
         self.assertTrue(ok, self.said)
         self.assertEqual((runs, self.linked, self.libraries), (['game_tables.c /O1', 'nro_table.c /O1'], [], []))
-        self.assertEqual(len(fetched), 2)
+        self.assertEqual(len(fetched), 3)
+
+    def test_a_releases_first_build(self):
+        """No program yet: the library is linked and the release's runtime put beside it, none compiled. One that can't
+        be had, or that does not take the library, leaves no program behind: the runtime is compiled as before, and the
+        library is not linked twice. A library that does not link stops the build with no program."""
+        import runtime_fetch
+
+        def taken(tag, build=None, **_kw):
+            self.assertTrue(self.dll.exists() and Path(build, 'isa.txt').exists())
+            Path(build, 'ssbu.exe').write_bytes(b'MZ prebuilt')
+
+        def refused(tag, build=None, **_kw):
+            Path(build, 'ssbu.exe').write_bytes(b'MZ prebuilt')
+            raise runtime_fetch.Error('it does not take it')
+        with mock.patch.dict(os.environ, {'SSBU_PREBUILT_RUNTIME': 'v9.9.9'}):
+            with mock.patch.object(runtime_fetch, 'fetch', taken):
+                ok, runs = self.link(True)
+            self.assertTrue(ok, self.said)
+            self.assertEqual((runs, self.linked, len(self.libraries)), (['game_tables.c /O1', 'nro_table.c /O1'], [], 1))
+            self.assertEqual(self.exe.read_bytes(), b'MZ prebuilt')
+            self.exe.unlink()
+            self.dll.unlink()
+            with mock.patch.object(runtime_fetch, 'fetch', refused):
+                ok, runs = self.link(True)
+            self.assertTrue(ok, self.said)
+            self.assertIn('host.c /O2', runs)
+            self.assertEqual((len(self.linked), len(self.libraries)), (1, 1))
+            self.assertNotEqual(self.exe.read_bytes(), b'MZ prebuilt')
+
+    def test_a_library_that_does_not_link(self):
+        self.broken = True
+        for tag in ('0', 'v9.9.9'):
+            with mock.patch.dict(os.environ, {'SSBU_PREBUILT_RUNTIME': tag}):
+                with self.assertRaisesRegex(RuntimeError, 'undefined symbol'):
+                    self.link(True)
+            self.assertFalse(self.exe.exists())
 
     def test_back_and_forth(self):
         """Without the switch the build is what it was: the runtime compiled again (its command changed), the game's
@@ -430,6 +476,48 @@ class WindowsLink(made_up.Folder):
         with mock.patch.object(subprocess, 'run', lambda args, **kw: failed), self.assertRaises(RuntimeError) as e:
             cc.link_library(objs, dll)
         self.assertEqual(str(e.exception), "the game library's link failed\nlld-link: error: undefined symbol: rt_made_up")
+        self.assertIsInstance(e.exception, cc.LinkFailed)
+
+    def linked(self, *results):
+        """cc.link_library with a made-up linker that gives these (exit code, output) in turn: (the commands, what was
+        printed, the error or None)"""
+        dll, ran, left, said, error = str(self.dll), [], list(results), io.StringIO(), None
+        self.dll.parent.mkdir(parents=True, exist_ok=True)
+
+        def linker(args, **kw):
+            ran.append(args)
+            code, out = left.pop(0)
+            return subprocess.CompletedProcess(args, code, out, '')
+        with mock.patch.object(subprocess, 'run', linker), contextlib.redirect_stdout(said):
+            try:
+                cc.link_library([str(self.dir / 'g0000.obj')], dll)
+            except cc.LinkFailed as e:
+                error = str(e)
+        return ran, said.getvalue(), error
+
+    def test_a_map_that_cannot_be_written(self):
+        """The link is done again without the map, which only the profiler reads; one line says so. (A tester's linker
+        did not know /MAP: and took it for a file: five installs in a row stopped there.)"""
+        old = self.dir / 'build' / 'ssbu_game.map'
+        for words in (f"lld-link: error: could not open '/MAP:{old}': invalid argument\n",
+                      f"lld-link: error: cannot open {old}: permission denied\n"):
+            old.parent.mkdir(parents=True, exist_ok=True)
+            old.write_text('of an earlier link')
+            ran, said, error = self.linked((1, words), (0, ''))
+            self.assertIsNone(error)
+            self.assertEqual([[a for a in c if a.startswith('/MAP')] for c in ran], [['/MAP:' + str(old)], []])
+            self.assertEqual([a for a in ran[0] if not a.startswith('/MAP')], ran[1])
+            self.assertEqual(said.count('\n'), 1)
+            self.assertIn('ssbu_game.map', said)
+            self.assertFalse(old.exists())
+        # (an error of its own the second time is the one said; another error is not tried again)
+        ran, _said, error = self.linked((1, words), (1, 'lld-link: error: undefined symbol: rt_made_up\n'))
+        self.assertEqual((len(ran), error), (2, "the game library's link failed\nlld-link: error: undefined symbol: rt_made_up"))
+        self.assertEqual(len(self.linked((1, 'lld-link: error: undefined symbol: rt_made_up\n'))[0]), 1)
+
+    def test_a_library_in_use_is_named(self):
+        _ran, _said, error = self.linked((1, f"lld-link: error: failed to write output '{self.dll}': permission denied\n"))
+        self.assertIn('ssbu_game.dll is in use: close the game', error)
 
 
 class LinuxBuild(made_up.Folder):
@@ -444,6 +532,8 @@ class LinuxBuild(made_up.Folder):
         made_up.write(self.runtime / 'cpu_check.c', '#include "cpu_check.h"\n')
         made_up.write(self.runtime / 'linux' / 'win32.c', '#include "host.h"\nint win32;\n')
         made_up.write(self.runtime / 'linux' / 'include' / 'windows.h', '#pragma once\n')
+        made_up.write(self.runtime / 'linux' / 'include' / 'vk_compat.h', '#pragma once\n')
+        made_up.write(self.runtime / 'linux' / 'include' / 'read_guard.h', '#pragma once\n')
         os.remove(self.runtime / 'hle_a.c')   # (the build's HLE functions are the real runtime's: one file of them here)
         os.remove(self.runtime / 'hle_b.c')
         self.tree, self.out = self.dir / 'tree', self.dir / 'build-linux'
@@ -519,14 +609,14 @@ class LinuxBuild(made_up.Folder):
         self.assertIn('the compile command changed', self.said)
 
     def test_the_runtime_and_the_librarys_own(self):
-        default = ['cpu_check.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']
+        default = ['cpu_check.c -O2', 'glslang_shim.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']
         self.assertEqual(self.build(self.load(False), 'runtime'), (True, default))
         ns = self.load(True)
         self.assertEqual(self.build(ns, 'runtime'),
-                         (True, ['game_funcs.c -O1', 'game_tables.c -O1', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1',
+                         (True, ['game_funcs.c -O1', 'game_tables.c -O1', 'glslang_shim.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1',
                                  'win32.c -O2']))
         self.assertEqual(sorted(os.listdir(self.out / 'rt')),   # (the program is linked from every object there)
-                         ['cpu_check.o', 'game_funcs.o', 'hle_table.o', 'host.o', 'objcache.json', 'win32.o'])
+                         ['cpu_check.o', 'game_funcs.o', 'glslang_shim.o', 'hle_table.o', 'host.o', 'objcache.json', 'win32.o'])
         self.assertEqual(sorted(os.listdir(self.out / 'game')), ['game_tables.o', 'nro_table.o', 'objcache.json'])
         self.assertIn('-DSSBU_GAME_DLL', (self.out / 'rt' / 'host.o').read_text())
         tables = (self.out / 'game' / 'game_tables.o').read_text().split()
@@ -534,7 +624,7 @@ class LinuxBuild(made_up.Folder):
         self.assertGreater(tables.index('-fPIC'), tables.index('-fno-pic'))
         self.assertEqual(self.build(ns, 'runtime'), (True, []))
         self.assertEqual(self.build(self.load(False), 'runtime'),
-                         (True, ['hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']))
+                         (True, ['glslang_shim.c -O2', 'hle_table.c -O1', 'host.c -O2', 'nro_table.c -O1', 'win32.c -O2', 'wrap_missing.c -O1']))
         self.assertNotIn('game_funcs.o', os.listdir(self.out / 'rt'))
 
     def test_the_links(self):
@@ -546,7 +636,7 @@ class LinuxBuild(made_up.Folder):
         program, library = ran
         rsp = str(self.out / 'ssbu.rsp')
         self.assertEqual(self.listed(rsp), [str(self.out / 'rt' / n).replace('\\', '/') for n in
-                                            ('cpu_check.o', 'game_funcs.o', 'hle_table.o', 'host.o', 'win32.o')])
+                                            ('cpu_check.o', 'game_funcs.o', 'glslang_shim.o', 'hle_table.o', 'host.o', 'win32.o')])
         self.assertIn('-no-pie', program)
         lib = str(self.out / game_dll.SO)
         self.assertEqual(self.listed(lib + '.rsp'), [str(p).replace('\\', '/') for p in (
@@ -590,9 +680,10 @@ class MacBuild(unittest.TestCase):
 
     def test_the_games_cxx_shares_its_types_by_name(self):
         for ns, extra in ((self.ns, ['-fvisibility-ms-compat']), (self.default, [])):
+            mk = ns['STORE_MARKS_FLAGS']
             by_obj = {self.rel(j[1]): j for j in ns['game_jobs']()}
-            self.assertEqual(by_obj[os.path.join('main', 'g0001.o')][3], ['-I', str(ROOT / 'runtime'), *extra])
-            self.assertEqual(by_obj[os.path.join('main', 'g0000.o')][3], ['-I', str(ROOT / 'runtime')])
+            self.assertEqual(by_obj[os.path.join('main', 'g0001.o')][3], ['-I', str(ROOT / 'runtime'), *mk, *extra])
+            self.assertEqual(by_obj[os.path.join('main', 'g0000.o')][3], ['-I', str(ROOT / 'runtime'), *mk])
         runtime = {os.path.basename(j[0]): j[3] for j in self.ns['runtime_jobs']()}
         self.assertIn('-fvisibility-ms-compat', runtime['eh.cpp'])   # (the runtime's that throws)
         self.assertNotIn('-fvisibility-ms-compat', runtime['host.c'])
@@ -603,9 +694,10 @@ class MacBuild(unittest.TestCase):
                          [('hle_table.c', os.path.join('rt', 'gen', 'hle_table.o')),
                           ('game_funcs.c', os.path.join('rt', 'gen', 'game_funcs.o'))])
         library = self.ns['library_sources']()
+        mk = self.ns['STORE_MARKS_FLAGS']
         self.assertEqual([(os.path.basename(s), self.rel(o), f) for s, o, f in library],
-                         [('game_tables.c', os.path.join('game', 'game_tables.o'), ['-I', str(ROOT / 'runtime')]),
-                          ('nro_table.c', os.path.join('game', 'nro_table.o'), ['-I', str(ROOT / 'runtime')])])
+                         [('game_tables.c', os.path.join('game', 'game_tables.o'), ['-I', str(ROOT / 'runtime'), *mk]),
+                          ('nro_table.c', os.path.join('game', 'nro_table.o'), ['-I', str(ROOT / 'runtime'), *mk])])
         self.assertIn('rt_module_fighter', Path(library[1][0]).read_text())
         self.assertEqual(Path(library[0][0]).read_text(), game_dll.tables_text(str(ROOT / 'runtime')))
         self.assertTrue({o for _s, o, _f in library} <= {j[1] for j in self.ns['runtime_jobs']()})
@@ -621,9 +713,10 @@ class MacBuild(unittest.TestCase):
             self.assertTrue(self.ns['link_library'](objs))
         out = Path(self.ns['OUT'])
         [command] = ran
+        exp = ['-Wl,-exported_symbol,_rt_game_tables', *(['-Wl,-exported_symbol,_ssbu_store_marks'] if self.ns['STORE_MARKS'] else [])]
         self.assertEqual(command, ['clang', *self.ns['TARGET'], '-dynamiclib', '-Xlinker', '-filelist', '-Xlinker',
                                    str(out / 'ssbu_game.filelist'), '-o', str(out / 'ssbu_game.partial'), '-lc++',
-                                   '-Wl,-no_deduplicate', '-Wl,-exported_symbol,_rt_game_tables', '-install_name',
+                                   '-Wl,-no_deduplicate', *exp, '-install_name',
                                    '@rpath/ssbu_game.dylib'])
         self.assertEqual((out / 'ssbu_game.filelist').read_text(), ''.join(o + '\n' for o in objs))
         self.assertTrue(os.path.isfile(self.ns['LIBRARY']))
@@ -644,7 +737,7 @@ class BuildGame(unittest.TestCase):
         self.calls = []
         self.ns = runpy.run_path(str(ROOT / 'tools' / 'build_game.py'), run_name='build_game_dll')['build'].__globals__
         self.ns.update(ROOT=str(self.port), log=lambda msg='': None,
-                       run=lambda args, failure: self.calls.append([str(a) for a in args]))
+                       run=lambda args, failure, by_code=None: self.calls.append([str(a) for a in args]))
 
     def test_the_library_beside_the_program(self):
         for linux, macos, exe, library in ((True, False, ('build-linux', 'ssbu'), ('build-linux', 'ssbu_game.so')),
@@ -655,12 +748,15 @@ class BuildGame(unittest.TestCase):
             self.assertEqual(self.ns['game_library'](), str(self.port.joinpath(*library)))
 
     def test_handed_to_the_build(self):
-        """To build_linux.py and build_mac.py, which compile and link; not to the C's generation (recomp.py), which is
-        the same either way."""
-        tc = types.SimpleNamespace(VKD3D_BUILD=str(self.port / 'vkd3d'), ISA='avx2')
+        """To build_linux.py and build_mac.py, which compile and link; not to the C's generation (recomp.py;
+        gen_mac.py on a Mac), which is the same either way."""
+        tc = types.SimpleNamespace(VKD3D_BUILD=str(self.port / 'vkd3d'), ISA='avx2', vkd3d_current=lambda: False)
         fake_subprocess = types.SimpleNamespace(**{k: getattr(subprocess, k) for k in dir(subprocess) if not k.startswith('_')})
         fake_subprocess.Popen = lambda args, **kw: None   # (caffeinate, on a Mac)
-        self.ns.update(subprocess=fake_subprocess, linux_toolchain=lambda: tc)
+        # (Discord's file goes into the app before build_mac.py, which signs it; nothing is downloaded here)
+        signed_before = []
+        self.ns.update(subprocess=fake_subprocess, linux_toolchain=lambda: tc, unpack_objects=lambda: None,
+                       online_files=lambda log: signed_before.append(any(c[1].endswith('build_mac.py') for c in self.calls)))
         for dll in (False, True):
             self.calls.clear()
             self.ns['build_linux_program'](4, dll)
@@ -668,10 +764,11 @@ class BuildGame(unittest.TestCase):
             by_tool = {}
             for c in self.calls:
                 by_tool.setdefault(Path(c[1]).name, []).append(c)
-            self.assertEqual(sorted(by_tool), ['build_linux.py', 'build_mac.py', 'build_vkd3d.py', 'recomp.py'])
+            self.assertEqual(sorted(by_tool), ['build_linux.py', 'build_mac.py', 'build_vkd3d.py', 'gen_mac.py', 'recomp.py'])
             for name, commands in by_tool.items():
                 for command in commands:
                     self.assertEqual('--game-dll' in command, dll and name in ('build_linux.py', 'build_mac.py'), command)
+        self.assertEqual(signed_before, [False, False])
 
     def test_current_with_its_library(self):
         """On macOS (build_is_current's other checks are test_mac_build.py's): the program alone is current without the
@@ -680,7 +777,7 @@ class BuildGame(unittest.TestCase):
         for n in ('runtime/host.c', 'tools/recomp.py', 'tools/mac/build_mac.py', 'dump/exefs/main'):
             made_up.write(self.port / n, '', age=100)
         exe = self.port / 'build-mac' / 'OpenSmash.app' / 'Contents' / 'MacOS' / 'ssbu'
-        made_up.write(exe, '', age=0)
+        made_up.write(exe, 'program', age=0)   # (an empty one is no build)
         made_up.write(exe.parent.parent / 'Frameworks' / 'SDL3.framework' / 'SDL3', '')
         self.ns.update(LINUX=False, MACOS=True, EXE=str(exe), TOOLS=str(self.port / 'tools'), DUMP=str(dump),
                        EXEFS=str(dump / 'exefs'))

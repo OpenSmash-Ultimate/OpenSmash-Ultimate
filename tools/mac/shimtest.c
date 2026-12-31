@@ -67,6 +67,9 @@ extern char **environ;
 
 /* host.c's crash blame asks hle_skyline.c (not linked here) whether a plugin was built for 13.0.4: never, in this test */
 int skyline_plugin_built_for_1304(const char *name, size_t n) { (void)name; (void)n; return 0; }
+/* host.c starts hle_movie.c's hook (not linked here: this test's made-up game plays no movie) */
+void movie_start(void);
+void movie_start(void) {}
 
 /* (runtime/macos: not in windows.h, the shim's own) */
 int rt_ww_fault(void *address);
@@ -634,7 +637,7 @@ static void test_fibers(void) {
     u64 start, size;
     int prot, max;
     void *g = CreateFiberEx(0, 1 << 20, 0, pong, NULL);
-    u64 stack = *(u64 *)((u8 *)g + 24);   /* (Fiber.stack) */
+    u64 stack = *(u64 *)((u8 *)g + 0x20);   /* (the block's DeallocationStack: the guard is below the stack) */
     CHECK(region(stack, &start, &size, &prot, &max) && start == stack && size == 0x10000 && prot == 0, "a fiber's guard: %#llx +%#llx prot %d", start, size, prot);
     DeleteFiber(g);
 }
@@ -1110,7 +1113,9 @@ static void test_fault(void) {
 /* ---- UPnP's requests: a copy of runtime/linux/upnp.c, its state set by hand --------------- */
 #define rt_upnp_add shimtest_upnp_add
 #define rt_upnp_remove shimtest_upnp_remove
+#define now_ms upnp_now_ms   /* (this file has its own) */
 #include "linux/upnp.c"
+#undef now_ms
 #undef rt_upnp_add
 #undef rt_upnp_remove
 
@@ -1305,13 +1310,23 @@ u64 present_frames(void) { return 0; }
 void gpu_memory_unmapping(u64 addr, u64 size) { (void)addr; (void)size; }   /* (hle_nv.c's: no GPU here) */
 void gfx_report_compiles(void (*line)(const char *text)) { line("(shimtest: no shaders)\n"); }
 void gfx_status_lines(void) {}   /* (the renderer's [status] lines: none here) */
+int gfx_warm_shaders_main(const char *dir, const char *arg) { (void)dir; (void)arg; return 1; }   /* (ssbu --warm-shaders) */
 void settings_args(int argc, char **argv) { (void)argc; (void)argv; }   /* (hle_settings.c's --online: no netplay here) */
 void display_dpi_aware(void) {}
 int input_seq_on(void) { return 0; }   /* (hle_hid.c's SSBU_SEQ, and hle_movie_skip.c's movies: none here) */
 void input_seq_mark(const char *what) { (void)what; }
 void movie_test_start(void) {}
+void elite_names_off(void) {}   /* (hle_online_elite.c: a replay's label; no game's text here) */
+void rb_shadow_note(u64 at, u64 size) { (void)at; (void)size; }   /* (hle_rb_*.c: no rollback here) */
+void rb_thread_record(void *kthread) { (void)kthread; }
+void *rb_thread_ended(void) { return 0; }
+void rb_wait_point(Cpu *c) { (void)c; }
+int rb_net_fight_now(void) { return 0; }
+volatile LONG rb_vi_point;
+void zstd_native_install(void) {}   /* (hle_zstd.c: no game code to unpack for here) */
 void test_fight_start(void) {}   /* (hle_fight_test.c's switches: none here) */
 void fiber_counts(u32 *slots, u32 *finalized, u64 *made) { *slots = *finalized = 0; *made = 0; }
+void fiber_host_counts(u32 *alive, u64 *back, u64 *bytes) { *alive = 0; *back = *bytes = 0; }
 void *ipc_connect(const char *port) { return !strcmp(port, "sm:") ? (void *)&checks : NULL; }
 u32 ipc_request(Cpu *c, void *session, u64 message, u64 size) { (void)c; (void)session; (void)message; (void)size; return 0; }
 void ipc_close(void *session) { (void)session; }
@@ -1323,7 +1338,7 @@ u64 rt_moved_in_13_0_5(u64 at) { return at; }
 void skyline_module_loaded(const char *name, u64 base) { (void)name; (void)base; }
 void native_mods_module_loaded(void) {}
 void fighter_src_module_loaded(const char *module, u64 base) { (void)module; (void)base; }
-void skyline_note_sleep(void) {}
+void skyline_note_sleep(unsigned long long ns) { (void)ns; }
 int movie_preroll_skip(u64 ns) { (void)ns; return 0; }
 void rtld_module_loaded(u64 base, u64 size) { (void)base; (void)size; }
 void discord_init(void) {}

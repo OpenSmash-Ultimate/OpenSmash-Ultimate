@@ -3,16 +3,20 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+import cc  # noqa: E402
 
 
 class GcStateLayoutTests(unittest.TestCase):
     def test_runtime_writes_gc_layout_without_overrunning_it(self):
         compiler = shutil.which('clang') or shutil.which('cc')
-        if not compiler:
+        ours = os.name == 'nt' and not compiler and (os.path.exists(cc.CLANG) or shutil.which(cc.CLANG))   # (clang-cl)
+        if not compiler and not ours:
             self.skipTest('C compiler not installed')
         source = (ROOT / 'runtime/hle_hid.c').read_text()
         begin = source.index('static void npad_state(')
@@ -58,6 +62,7 @@ static void st32(u64 p,u32 v) { memcpy((void*)(uintptr_t)p,&v,4); }
 /* (rollback and the benchmark: off) */
 static u32 rb_slot_phys(u32 id) { return id; }
 static void rb_pad(u32 id,u64*b,i32*lx,i32*ly,i32*rx,i32*ry,i32*lt,i32*rt) { (void)id;(void)b;(void)lx;(void)ly;(void)rx;(void)ry;(void)lt;(void)rt; }
+static void web_modes_pad(u32 id,u64*b) { (void)id;(void)b; }   /* (hle_applet.c: no list of modes open) */
 static int rb_pad_sampling(u64*s) { (void)s; return 0; }
 static int bench_on(void) { return 0; }
 static int bench_pads(void) { return 0; }
@@ -94,10 +99,13 @@ int main(void) {
             src = Path(tmp) / 'gc_layout.c'
             exe = Path(tmp) / ('gc_layout.exe' if os.name == 'nt' else 'gc_layout')
             src.write_text(harness)
-            build = subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', str(src), '-o', str(exe)],
-                                   capture_output=True, text=True)
+            command = [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', str(src), '-o', str(exe)]
+            if ours:
+                command = [cc.CLANG, *cc.LINK_FLAGS, *cc.BASE_CFLAGS, str(src), '/Fe' + str(exe), '/Fo' + str(exe) + '.obj',
+                           '/link', *cc.LINK_OPTIONS]
+            build = subprocess.run(command, capture_output=True, text=True)
             if build.returncode:
-                self.fail(f"the harness did not compile with {compiler}:\n{build.stdout}{build.stderr}")
+                self.fail(f"the harness did not compile with {command[0]}:\n{build.stdout}{build.stderr}")
             run = subprocess.run([str(exe)], capture_output=True, text=True)
             if run.returncode:
                 self.fail(f"the harness failed ({run.returncode}):\n{run.stdout}{run.stderr}")

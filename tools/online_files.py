@@ -72,6 +72,17 @@ def ensure(build=os.path.join(ROOT, "build"), log=print, windows=None, discord=N
     want = wanted(windows)
     if not want:
         return True
+    if sys.platform == "darwin" and not windows:   # (inside the signed app: tools/mac/app_files.py)
+        sys.path.insert(0, os.path.join(ROOT, "tools", "mac"))
+        import app_files
+        contents = app_files.contents_of(build)
+        if contents:
+            try:
+                return app_files.ensure(contents, lambda folder: ensure(folder, log, windows, discord),
+                                        [n for _, files in want for n in files], STAMP, log=log)
+            except OSError as e:
+                log(f"  (the online files could not be put into the app: {e})")
+                return False
     try:
         os.makedirs(build, exist_ok=True)
         if current(build, want):

@@ -6,6 +6,7 @@ Usage:
   nso.py elf  <nso> <out.elf>
 """
 import hashlib
+import os
 import struct
 import sys
 from collections import Counter
@@ -73,12 +74,24 @@ class Segment:
         return self.mem <= addr < self.end
 
 
+def build_id(path):
+    """A module's build id, as Module has it, from its header alone (main takes seconds to unpack)."""
+    with open(path, "rb") as f:
+        raw = f.read(0x60)
+    if raw[:4] != b"NSO0" and raw[0x10:0x14] != b"NRO0":
+        raise ValueError(f"{path}: not an NSO")
+    return raw[0x40:0x60].hex().rstrip("0").upper() or "0"
+
+
 class Module:
     """A decompressed NSO laid out at its link-time addresses (base 0)."""
 
-    def __init__(self, path):
+    def __init__(self, path, unpacked=None):
+        """unpacked: a folder that may hold this module laid out already (tools/recomp.py image_file's
+        image-<build id>.img): taken in place of unpacking it here when its segments have the NSO's own hashes."""
         self.path = path
-        raw = open(path, "rb").read()
+        with open(path, "rb") as f:
+            raw = f.read()
         if raw[0x10:0x14] == b"NRO0":
             self._load_nro(raw)
             return
@@ -86,6 +99,8 @@ class Module:
             raise ValueError(f"{path}: not an NSO")
         flags = struct.unpack_from("<I", raw, 0x0C)[0]
         segs = []
+        if unpacked and self._load_unpacked(raw, flags, unpacked):
+            return
         for i, name in enumerate(("text", "rodata", "data")):
             foff, mem, size = struct.unpack_from("<III", raw, 0x10 + i * 0x10)
             csize = struct.unpack_from("<I", raw, 0x60 + i * 4)[0]
@@ -94,15 +109,39 @@ class Module:
             if flags & (8 << i) and hashlib.sha256(body).digest() != raw[0xA0 + i * 0x20:0xC0 + i * 0x20]:
                 raise ValueError(f"{path}: {name} segment hash mismatch")
             segs.append((Segment(name, mem, size), body))
-        self.verified = flags & 0x38 == 0x38
-        self.bss_size = struct.unpack_from("<I", raw, 0x3C)[0]
-        self.build_id = raw[0x40:0x60].hex().rstrip("0").upper() or "0"
-        self.text, self.rodata, self.data = (s for s, _ in segs)
-        self.file_end = self.data.end
+        self._head(raw, flags, [s for s, _ in segs])
         self.image = bytearray(self.file_end)
         for seg, body in segs:
             self.image[seg.mem:seg.mem + seg.size] = body
         self._parse_dynamic()
+
+    def _head(self, raw, flags, segs):
+        self.verified = flags & 0x38 == 0x38
+        self.bss_size = struct.unpack_from("<I", raw, 0x3C)[0]
+        self.build_id = raw[0x40:0x60].hex().rstrip("0").upper() or "0"
+        self.text, self.rodata, self.data = segs
+        self.file_end = self.data.end
+
+    def _load_unpacked(self, raw, flags, folder):
+        if flags & 0x38 != 0x38:   # (no hashes to know it by)
+            return False
+        self._head(raw, flags, [Segment(name, *struct.unpack_from("<II", raw, 0x14 + i * 0x10))
+                                for i, name in enumerate(("text", "rodata", "data"))])
+        try:
+            with open(os.path.join(folder, f"image-{self.build_id[:16]}.img"), "rb") as f:
+                image = bytearray(os.fstat(f.fileno()).st_size)
+                f.readinto(image)
+        except OSError:
+            return False
+        view = memoryview(image)
+        if len(image) != self.file_end or any(
+                hashlib.sha256(view[s.mem:s.end]).digest() != raw[0xA0 + i * 0x20:0xC0 + i * 0x20]
+                for i, s in enumerate((self.text, self.rodata, self.data))):
+            return False
+        view.release()
+        self.image = image
+        self._parse_dynamic()
+        return True
 
     def _load_nro(self, raw):
         """An NRO (a module loaded at run time by nn::ro) is uncompressed and already laid out."""

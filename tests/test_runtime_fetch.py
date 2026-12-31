@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
 import runtime_fetch as rf  # noqa: E402
@@ -35,6 +36,9 @@ class FetchTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.build = self.tmp.name
+        root = mock.patch.object(rf, 'ROOT', self.build)   # (not this checkout's own tools/test_build.txt)
+        root.start()
+        self.addCleanup(root.stop)
         for name, data in (('ssbu.exe', b'old runtime'), ('ssbu_game.dll', b'game'), ('isa.txt', b'avx2\nchosen\n')):
             with open(os.path.join(self.build, name), 'wb') as f:
                 f.write(data)
@@ -59,6 +63,13 @@ class FetchTests(unittest.TestCase):
         with self.assertRaises(rf.Error):
             rf.fetch('runtime-v1', self.build, get=get, run_check=lambda exe: (True, ''), log=lambda _l: None)
         self.assertEqual(self.exe(), b'old runtime')
+
+    def test_a_full_disk_leaves_the_old_one_whole(self):
+        get, _ = release()
+        with mock.patch.object(rf.shutil, 'copyfileobj', side_effect=OSError(28, 'No space left on device')), self.assertRaises(OSError):
+            rf.fetch('runtime-v1', self.build, get=get, run_check=lambda exe: (True, ''), log=lambda _l: None)
+        self.assertEqual(self.exe(), b'old runtime')
+        self.assertEqual([n for n in os.listdir(self.build) if n.endswith('.new')], [])
 
     def test_refused_library_puts_the_old_one_back(self):
         get, _ = release()

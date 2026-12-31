@@ -35,9 +35,9 @@ internal sealed class YuzuRoomSettings
             return "The server port must be between 1 and 65535.";
         if (!Regex.IsMatch(Nickname, @"\A[ a-zA-Z0-9._-]{4,20}\z"))
             return "Use 4–20 letters, digits, spaces, dots, underscores or hyphens for your nickname.";
-        if (Profile != "eden" && Profile != "yuzu") return "Select a supported compatibility format.";
+        if (Profile != "eden" && Profile != "yuzu") return "Choose a room format.";
         if (password.Contains('\0') || Encoding.UTF8.GetByteCount(password) > 128)
-            return "The password must fit in 128 UTF-8 bytes and contain no null characters.";
+            return "The password is too long (128 bytes at most) or has characters that can't be used.";
         return null;
     }
 
@@ -127,7 +127,7 @@ internal static class YuzuRoomLaunch
                 await Task.WhenAll(ReadAsync(process.StandardOutput, false), ReadAsync(process.StandardError, true), process.WaitForExitAsync());
                 if (handedOff) return;
                 if (process.ExitCode != 0)
-                    ready.TrySetException(new IOException(errors.Count > 0 ? string.Join(Environment.NewLine, errors) : $"Preparation failed (exit {process.ExitCode}). Open the preparation log for details."));
+                    ready.TrySetException(new IOException(errors.Count > 0 ? string.Join(Environment.NewLine, errors) : $"Preparation failed (exit {process.ExitCode}). Open the setup log for details."));
                 else if (checkOnly) ready.TrySetResult(null);
                 else ready.TrySetException(new IOException("The launcher finished without reporting a game process. Update tools/yuzu_client.ps1."));
             }
@@ -187,7 +187,7 @@ internal static class YuzuRoomLaunch
             string state = line[14..];
             if (state == "connected") return "Connected to room. In the game, open Local Wireless to host or join a match.";
             if (state == "connecting") return "Connecting to the room server…";
-            if (state == "waiting for room admission") return "Connected to server. Waiting for room admission…";
+            if (state == "waiting for room admission") return "Connected to the server. Waiting for the room to let you in…";
             return "Room connection: " + state;
         }
         if (line.StartsWith("[yuzu] joined ")) return "Connected to room. In the game, open Local Wireless to host or join a match.";

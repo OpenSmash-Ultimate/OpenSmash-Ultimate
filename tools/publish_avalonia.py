@@ -16,40 +16,24 @@ import tarfile
 import tempfile
 import re
 import platform
-import struct
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RIDS = ("win-x64", "linux-x64", "osx-arm64", "osx-x64")
 
 
 
-# (.icns name, pixels) of the macOS app's icon, each an exact PNG picture of media/opensmash.ico
-ICONSET = (("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon_32x32@2x", 64),
-           ("icon_128x128", 128), ("icon_128x128@2x", 256), ("icon_256x256", 256))
-
-
 def mac_icon(resources):
-    """Contents/Resources/OpenSmash.icns from media/opensmash.ico's PNG pictures (iconutil, on a Mac only);
+    """Contents/Resources/OpenSmash.icns (tools/mac/icon.py: the game's icon too; iconutil, on a Mac only);
     False without iconutil or a picture: the app then has the system's icon (#542)."""
-    iconutil = shutil.which("iconutil")
-    if not iconutil:
+    if not shutil.which("iconutil"):
         return False
-    data = (ROOT / "media" / "opensmash.ico").read_bytes()
-    pictures = {}
-    for i in range(struct.unpack_from("<H", data, 4)[0]):
-        w, h, _c, _r, _planes, _bpp, length, offset = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
-        png = data[offset:offset + length]
-        if (w or 256) == (h or 256) and png.startswith(b"\x89PNG\r\n\x1a\n"):
-            pictures[w or 256] = png
-    if any(px not in pictures for _name, px in ICONSET):
-        return False
-    with tempfile.TemporaryDirectory(prefix="opensmash-icon-") as temporary:
-        iconset = pathlib.Path(temporary) / "OpenSmash.iconset"
-        iconset.mkdir()
-        for name, px in ICONSET:
-            (iconset / (name + ".png")).write_bytes(pictures[px])
-        resources.mkdir(parents=True, exist_ok=True)
-        return subprocess.run([iconutil, "-c", "icns", str(iconset), "-o", str(resources / "OpenSmash.icns")]).returncode == 0
+    sys.path.insert(0, str(ROOT / "tools" / "mac"))
+    import icon
+    why = icon.make(str(resources / "OpenSmash.icns"))
+    if why:
+        print(f"no icon: {why}", file=sys.stderr)
+    return not why
+
 
 def copy_notices(output):
     """Keep dependency notices from the exact NuGet packages that were restored."""
@@ -57,8 +41,8 @@ def copy_notices(output):
     destination = output / "ThirdPartyNotices"
     destination.mkdir(exist_ok=True)
     shutil.copy2(ROOT / "OpenSmash.Avalonia" / "Avalonia-LICENSE.md", destination)
-    shutil.copy2(ROOT / "OpenSmash.Avalonia" / "Inter-LICENSE.txt", destination)
     shutil.copy2(ROOT / "OpenSmash.Avalonia" / "Assets" / "CascadiaMono-LICENSE.txt", destination)
+    shutil.copy2(ROOT / "OpenSmash.Avalonia" / "Assets" / "MPLUS1p-OFL.txt", destination)
     shutil.copy2(ROOT / "OpenSmash.Avalonia" / "Assets" / "README.md", destination / "Font-Versions.md")
     packages = []
     for identity, metadata in assets["libraries"].items():
@@ -104,13 +88,53 @@ def icons_folder(rid, output):
     return output
 
 
+# (macOS) where the program looks for its .dlls and native libraries: Contents/Resources/app, seen from Contents/MacOS. Beside the
+# program, codesign signs each .dll as code of its own and keeps that signature in the file's attributes, which no archive of ours
+# and no launcher that unpacks one carries over; under Resources a file is sealed by the app's own signature.
+MAC_FILES = "../Resources/app/"
+
+
+def place_mac(published, program, target):
+    """What dotnet published, into the app: program alone in Contents/MacOS (target), the rest in Contents/Resources/app."""
+    if (MAC_FILES + "OpenSmash.Avalonia.dll\0").encode() not in (published / program).read_bytes():
+        raise ValueError(f"The macOS program does not look for its files in {MAC_FILES} (OpenSmash.csproj, ProgramApartFromItsFiles)")
+    target.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(published, target.parent / "Resources" / "app", ignore=lambda folder, names: [program] if pathlib.Path(folder) == published else [])
+    shutil.copy2(published / program, target / program)
+
+
+def codesign(*arguments, run=subprocess.run):
+    """What macOS's codesign answers: None, or what it complains of."""
+    done = run(["/usr/bin/codesign", *arguments], capture_output=True, text=True)
+    return ((done.stdout or "") + (done.stderr or "")).strip() or "codesign failed" if done.returncode else None
+
+
+def sign_mac(app, sign=codesign):
+    """The whole app signed (ad hoc) as the last thing done to it, and checked. .NET signs its program alone, and macOS then
+    says of the app "code has no resources but signature indicates they must be present"."""
+    for step in (("--force", "--deep", "--sign", "-", str(app)), ("--verify", str(app))):
+        why = sign(*step)
+        if why:
+            raise ValueError(f"The macOS app's signature is not right (codesign {step[0]}): {why}")
+
+
+def check_mac_archive(archive, sign=codesign):
+    """The app as a player gets it, unpacked from the archive: its signature must have come through the packing."""
+    with tempfile.TemporaryDirectory(prefix="opensmash-signature-") as temporary:
+        with tarfile.open(archive, "r:gz") as bundle:
+            bundle.extractall(temporary)   # (made by this script a moment ago)
+        why = sign("--verify", str(pathlib.Path(temporary) / "OpenSmash.Avalonia.app"))
+    if why:
+        raise ValueError(f"The macOS app's signature did not come through the archive: {why}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rid", required=True, choices=RIDS)
     parser.add_argument("--configuration", choices=("Release", "Debug"), default="Release")
     parser.add_argument("--output-root", type=pathlib.Path, default=ROOT / "dist" / "avalonia")
     parser.add_argument("--layout", choices=("single-file", "folder"),
-                        help="single-file bundles/compresses the runtime and native libraries (default on Windows and "
+                        help="single-file bundles the runtime and native libraries (default on Windows and "
                              "Linux); folder leaves them beside the program (default on macOS, see default_layout)")
     parser.add_argument("--version", help="the release's version (X.Y.Z[-pre]): the program's and the macOS bundle's")
     parser.add_argument("--icons", type=pathlib.Path,
@@ -130,6 +154,10 @@ def main():
     source_properties = []
     if args.version:
         source_properties.append(f"-p:Version={args.version}")
+        # (0.6.4) the commit it is built from: OpenSmash.Core Updater.OwnCommit
+        head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        if re.fullmatch(r"[0-9a-f]{40}", head):
+            source_properties.append(f"-p:OpenSmashCommit={head}")
     if args.source_manifest:
         manifest_path = args.source_manifest.resolve()
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -151,7 +179,8 @@ def main():
         raise OSError(f"Output is not empty: {output}. Choose a fresh --output-root; existing files are not deleted.")
     with tempfile.TemporaryDirectory(prefix="opensmash-publish-") as temporary:
         staging = pathlib.Path(temporary)
-        subprocess.run(["dotnet", "restore", str(ROOT / "OpenSmash.Avalonia"), "-r", rid], check=True)
+        subprocess.run(["dotnet", "restore", str(ROOT / "OpenSmash.Avalonia"), "-r", rid,
+                        "-p:PublishReadyToRun=true", "-p:PublishTrimmed=true"], check=True)
         notices = staging / "notices"
         notices.mkdir()
         copy_notices(notices)
@@ -166,10 +195,16 @@ def main():
             "-r", rid, "--self-contained", "true", "--no-restore",
             f"-p:PublishSingleFile={str(single).lower()}",
             f"-p:IncludeNativeLibrariesForSelfExtract={str(single).lower()}",
-            f"-p:EnableCompressionInSingleFile={str(single).lower()}",
+            # Compiled ahead of time and not compressed: a compressed program is unpacked and compiled at every start (1.7
+            # against 0.65 seconds). The parts of .NET that nothing uses are left out, which makes up for the size; the
+            # launcher's own code and Avalonia stay whole (TrimMode=partial), and JSON by reflection keeps working.
+            "-p:EnableCompressionInSingleFile=false", "-p:PublishReadyToRun=true",
+            "-p:PublishTrimmed=true", "-p:TrimMode=partial", "-p:JsonSerializerIsReflectionEnabledByDefault=true",
+            "-p:SuppressTrimAnalysisWarnings=true",
             "-p:DebugType=embedded", "-p:DebugSymbols=false",
             f"-p:EmbeddedNoticesArchive={notice_archive}",
             *source_properties,
+            *([f"-p:OpenSmashProgramFiles={MAC_FILES}"] if rid.startswith("osx") and not single else []),
             "-o", str(published),
         ], check=True)
         executable = "OpenSmash.Avalonia.exe" if rid.startswith("win") else "OpenSmash.Avalonia"
@@ -185,6 +220,8 @@ def main():
             shutil.copy2(published / executable, target / executable)
             for library in extras:
                 shutil.copy2(library, target / library.name)
+        elif rid.startswith("osx"):
+            place_mac(published, executable, target)
         else:
             shutil.copytree(published, target, dirs_exist_ok=True)
         legal = target.parent / "Resources" if rid.startswith("osx") else output
@@ -198,12 +235,17 @@ def main():
         icon = {"CFBundleIconFile": "OpenSmash"} if mac_icon(contents / "Resources") else {}
         with (contents / "Info.plist").open("wb") as stream:
             plistlib.dump({**icon,
-                "CFBundleName": "OpenSmash.Avalonia", "CFBundleDisplayName": "OpenSmash.Avalonia",
+                "CFBundleName": "OpenSmash Launcher", "CFBundleDisplayName": "OpenSmash Launcher",
                 "CFBundleIdentifier": "org.opensmash.launcher",
                 "CFBundleExecutable": "OpenSmash.Avalonia", "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": (args.version or "0.1.0").split("-")[0], "CFBundleVersion": args.version or "1",
                 "LSMinimumSystemVersion": "14.0", "NSHighResolutionCapable": True,
             }, stream)
+        if sys.platform == "darwin":
+            sign_mac(output / "OpenSmash.Avalonia.app")
+            print("Signed the app and checked its signature")
+        else:
+            print("Not signed: only macOS has codesign")
         # Cross-publishing on Windows cannot set the Unix executable bit; tar preserves it
         # when built on macOS/Linux. CI publishes each artifact on its target OS.
     # On native build runners, inspect the actual published host (including the
@@ -232,6 +274,9 @@ def main():
 
         with tarfile.open(archive, "w:gz") as bundle:
             bundle.add(output, arcname=".", filter=permissions)
+        if rid.startswith("osx") and sys.platform == "darwin":
+            check_mac_archive(archive)
+            print("The app's signature is right in the archive too")
     print(f"Published {rid}: {output}")
     print(f"Archive: {archive}")
 

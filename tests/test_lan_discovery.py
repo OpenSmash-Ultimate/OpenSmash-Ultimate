@@ -97,6 +97,24 @@ class LanDiscovery(unittest.TestCase):
         self.assertIn('no room on this network yet', g.status())
         self.assertTrue(any('of another game version or room only' in line for line in g.log), ''.join(g.log))
 
+    def test_other_opensmash_said(self):
+        """A host of the same game with another OpenSmash: not joined, and said which of the two has to update."""
+        for sim, says in ((SIM + 1, 'update OpenSmash to play online: the room on this network is newer'),
+                          (SIM - 1, 'the room on this network is older: its host must update OpenSmash')):
+            with self.subTest(sim), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                port = free_udp_port()
+                beacon = (b'SN\x02\x20LB' + struct.pack('>QHIB', 77, 1, sim, 1) + BUILD.encode().ljust(40, b'\0') + b'lanroom'.ljust(32, b'\0')
+                          + b'Host'.ljust(32, b'\0'))
+                self.assertEqual(len(beacon), BEACON_SIZE)
+                g = self.finder(SSBU_NET_LAN_PORT=port)
+
+                def heard():
+                    s.sendto(beacon, ('127.0.0.1', port))
+                    return says in g.status()
+                self.assertTrue(until(heard, 8), g.status())
+                self.assertEqual(self.lan(g)[:3], (LAN_NONE, 0, 1))
+                self.assertTrue(until(lambda: 'no room on this network yet' in g.status(), 8), g.status())   # (gone again)
+
     def test_room_named(self):
         self.host(room='theirs')
         g = self.finder(room='ours')

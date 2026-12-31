@@ -77,6 +77,7 @@ LEFT_OUT = {
               "gpu_window.c": "the Win32 / SDL2 window: macos/window.m is macOS's",
               "gpu_overlay.c": "the overlay, drawn with Direct3D 11: macos/gpu_metal_overlay.m is macOS's",
               "linux/d3dcompile_vkd3d.c": "D3DCompile through vkd3d-shader, for DXVK: the Metal renderer takes no DXBC",
+              "linux/power_profile.c": "the desktop's power profile, over Linux's system bus",
               "linux/profile.c": "Linux's profiler: macos/profile.c is macOS's",
               "linux/window.c": "Linux's SDL2 window: macos/window.m is macOS's"},
 }
@@ -251,10 +252,8 @@ def vkd3d_ready():
     question). tools/linux/toolchain.py stops here when clang and lld are missing."""
     sys.path.insert(0, os.path.join(TOOLS, "linux"))
     sys.path.insert(1, TOOLS)
-    import isa
     import toolchain
-    folder = os.path.join(toolchain.VKD3D_BUILD, "linux")
-    return os.path.isfile(os.path.join(folder, "libvkd3d-shader.a")) and (isa.recorded(folder) or (None,))[0] == toolchain.ISA
+    return toolchain.vkd3d_current()
 
 
 def built_for(tree, host):

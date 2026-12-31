@@ -327,6 +327,7 @@ def current(tree, names):
 def game_files(tree):
     """get(path) -> bytes or None over the game's own data.arc (mods/... romfs_vanilla.cfg, else romfs.cfg)."""
     import mods
+    mods.folder_moved(tree)   # (HDR reads the data here before mods.apply does)
     cfg = tree.vanilla_cfg if os.path.exists(tree.vanilla_cfg) else tree.cfg
     if not os.path.exists(cfg):
         raise Error("the game isn't set up here yet (no dump/modules/romfs.cfg): build it first")

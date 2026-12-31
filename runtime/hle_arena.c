@@ -80,7 +80,7 @@ static void next_state(u64 m, int deeper, u32 to) {
 }
 static void search_for(const char *id) {
     u32 h = 0x811C9DC5u;
-    memset(P(void, SEARCH), 0, SEARCH_SIZE);
+    memset(G2W(SEARCH, SEARCH_SIZE), 0, SEARCH_SIZE);
     st32(SEARCH, 1);
     st32(SEARCH + 8, ARENA_ID_LEN);
     for (int i = 0; i < ARENA_ID_LEN; i++) { st16(SEARCH + 12 + 2 * i, (u8)id[i]); h = (h * 0x89) ^ (u8)id[i]; }
@@ -106,7 +106,7 @@ static void machine_update(Cpu *c) {
                 if (state == ARENA_CONNECTING) step(ARENA_FAILED);
                 else if (!r || !ld32(r + ROOMS_COUNT)) step(ARENA_NOT_FOUND);
                 else {
-                    memcpy(P(void, window + PICKED), P(void, r + ROOMS_FOUND), ENTRY - 8);
+                    memcpy(G2W(window + PICKED, ENTRY - 8), P(void, r + ROOMS_FOUND), ENTRY - 8);
                     st8(window + PICKED + ENTRY - 8, 1);
                     step(ARENA_CONNECTING);
                     asked = 0;

@@ -108,6 +108,7 @@ void fighter_src_module_loaded(const char *module, u64 base) {
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) return;
     if (nmods == MODS) { fprintf(stderr, "[fighter] more than %d fighter libraries: %s left out\n", MODS, path); return; }
     if (fls == FLS_OUT_OF_INDEXES) fls = FlsAlloc(NULL);
+    rt_marks_refuse("a fighter's own library, which writes the game's memory unseen", path);   /* (rt_marks.h) */
     HMODULE dll = LoadLibraryA(path);
     FsBindFn bind = dll ? (FsBindFn)(void *)GetProcAddress(dll, "fighter_bind") : NULL;
     if (!bind) { fprintf(stderr, "[fighter] %s is not a fighter library (no fighter_bind)\n", path); return; }
@@ -153,6 +154,7 @@ int fighter_src_attach_clone(const char *name, const char *path, u64 base, u64 d
     for (int i = 0; i < nmods; i++) if (!strcmp(mods[i]->name, name) && mods[i]->base == base) return i;
     if (nmods == MODS) { fprintf(stderr, "[fighter] more than %d fighter libraries: %s left out\n", MODS, path); return -1; }
     if (fls == FLS_OUT_OF_INDEXES) fls = FlsAlloc(NULL);
+    rt_marks_refuse("a fighter's own library, which writes the game's memory unseen", path);   /* (rt_marks.h) */
     HMODULE dll = LoadLibraryA(path);
     FsBindFn bind = dll ? (FsBindFn)(void *)GetProcAddress(dll, "fighter_bind") : NULL;
     if (!bind) { fprintf(stderr, "[fighter] %s is not a fighter library (no fighter_bind, error %lu)\n", path, (unsigned long)GetLastError()); return -1; }

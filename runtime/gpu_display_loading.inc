@@ -43,9 +43,41 @@ typedef int (WINAPI *la_rot_t)(void *, float, int);
 typedef int (WINAPI *la_draw_t)(void *, void *, float, float, float, float);
 typedef int (WINAPI *la_del_t)(void *);
 typedef int (WINAPI *la_reset_t)(void *);
+typedef int (WINAPI *la_size_t)(void *, UINT *);
+typedef int (WINAPI *la_clone_t)(INT, INT, INT, INT, INT, void *, void **);
+typedef int (WINAPI *la_bitmap_t)(INT, INT, INT, INT, void *, void **);
+typedef int (WINAPI *la_ctx_t)(void *, void **);
+typedef int (WINAPI *la_drawi_t)(void *, void *, INT, INT, INT, INT);
+/* SSBU_LOADING_ANIM_FAST=1 (default 0 = as before): each picture is turned once into an in-memory 32-bit premultiplied
+ * bitmap (PixelFormat32bppPARGB, GDI+'s own drawing format) instead of drawing the PNG files' images, which GDI+ converts
+ * (WindowsCodecs) at every draw. The same pictures, the same transforms and quality. Measured (round 2, 21/12/2026,
+ * 3440x1440 window, ABBA n=2): the window thread's CPU over a warm boot 2,141 / 2,109 ms -> 1,891 / 1,844 ms (-12%); most
+ * of what is left is GDI+'s high-quality bicubic scaling of the three pictures, 30 times a second. */
+/* SSBU_LOADING_ANIM_FAST=2 (OpenSmash runtime round 3): the same, and the parts that do not move - Kong's black silhouette
+ * and Kong - drawn once, at the window's size, into a PARGB picture of their own (LA.still) that each frame puts 1:1 over
+ * the arm: one bicubic scaled draw a frame instead of three. Made again when the window's size changes. */
+static int la_fast(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_LOADING_ANIM_FAST"); v = e && (*e == '0' || *e == '1' || *e == '2') ? *e - '0' : 2; } return v; }   /* (test/os-opt: 2 by default; =0 off) */
+/* SSBU_LOADING_ANIM_STOP=1 (OpenSmash runtime round 3, default 0 = as before): the animation also stops at the game's first
+ * frame when that frame is not shown (no window to show it in: the display off, the window with no size), and paints
+ * nothing while the window is minimised or hidden. Before, with the monitor in standby, no present ever happened, so it
+ * painted all game long: ~4 ms of the window thread's CPU a frame in fights. */
+static int la_stop_unshown(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_LOADING_ANIM_STOP"); v = !(e && *e == '0'); }   /* (test/os-opt: on by default; =0 off) */ return v; }
+static void *la_pargb(HMODULE g, void *img) {   /* (the picture as a PARGB bitmap; the original kept if anything fails) */
+    la_size_t w_of = (la_size_t)(void *)GetProcAddress(g, "GdipGetImageWidth"), h_of = (la_size_t)(void *)GetProcAddress(g, "GdipGetImageHeight");
+    la_clone_t clone = (la_clone_t)(void *)GetProcAddress(g, "GdipCloneBitmapAreaI");
+    la_del_t dispose = (la_del_t)(void *)GetProcAddress(g, "GdipDisposeImage");
+    UINT w = 0, h = 0;
+    void *out = NULL;
+    if (!img || !w_of || !h_of || !clone || !dispose || w_of(img, &w) || h_of(img, &h) || !w || !h) return img;
+    if (clone(0, 0, (INT)w, (INT)h, 0x000E200B /* PixelFormat32bppPARGB */, img, &out) || !out) return img;
+    dispose(img);
+    return out;
+}
 static struct {
     la_from_hdc_t from_hdc; la_set_t smoothing, interp, pixoff; la_xy_t translate, scale; la_rot_t rotate; la_draw_t draw; la_del_t del; la_reset_t reset;
     void *kong, *arm, *back;
+    la_bitmap_t bitmap; la_ctx_t context; la_drawi_t drawi; la_del_t dispose;   /* (SSBU_LOADING_ANIM_FAST=2) */
+    void *still; int still_w, still_h; float still_s;                          /* (its picture of Kong, for scale still_s) */
     int on;                                /* window thread: painting (timer running) */
     RECT last;                             /* the client part painted last (bottom-right; the timer repaints it) */
     HFONT font; int font_h;
@@ -119,10 +151,35 @@ static void la_start(HWND h, int visible) {
         }
     }
     if (!LA.kong || !LA.arm || !LA.back) { printf("display: loading animation off: loading_kong.png / loading_arm.png / loading_kong_back.png not beside the exe\n"); InterlockedExchange(&g_la_off, 1); return; }
+    if (la_fast()) { LA.kong = la_pargb(g, LA.kong); LA.arm = la_pargb(g, LA.arm); LA.back = la_pargb(g, LA.back); }
+    if (la_fast() == 2) {
+        LA.bitmap = (la_bitmap_t)(void *)GetProcAddress(g, "GdipCreateBitmapFromScan0");
+        LA.context = (la_ctx_t)(void *)GetProcAddress(g, "GdipGetImageGraphicsContext");
+        LA.drawi = (la_drawi_t)(void *)GetProcAddress(g, "GdipDrawImageRectI");
+        LA.dispose = (la_del_t)(void *)GetProcAddress(g, "GdipDisposeImage");
+    }
     if (g_la_off) return;                  /* (a present already) */
     LA.on = 1;
     SetTimer(h, LA_TIMER, 33, NULL);       /* about 30 pictures a second */
     InvalidateRect(h, NULL, TRUE);
+}
+
+/* (window thread, SSBU_LOADING_ANIM_FAST=2) Kong's silhouette and Kong, drawn at scale s into an iw x ih PARGB picture with
+ * the same quality settings as a frame's draws (its top-left at a whole pixel, as ox, oy are): NULL if it cannot be made. */
+static void *la_still(float s, int iw, int ih) {
+    if (la_fast() != 2 || !LA.bitmap || !LA.context || !LA.drawi || !LA.dispose) return NULL;
+    if (LA.still && LA.still_w == iw && LA.still_h == ih && LA.still_s == s) return LA.still;
+    if (LA.still) { LA.dispose(LA.still); LA.still = NULL; }
+    void *bm = NULL, *g = NULL;
+    if (LA.bitmap(iw, ih, 0, 0x000E200B /* PixelFormat32bppPARGB */, NULL, &bm) || !bm) return NULL;
+    if (LA.context(bm, &g) || !g) { LA.dispose(bm); return NULL; }
+    LA.smoothing(g, 4); LA.interp(g, 7); LA.pixoff(g, 4);
+    LA.scale(g, s, s, 0);
+    LA.draw(g, LA.back, 0, 0, LA_KONG_W, LA_KONG_H);
+    LA.draw(g, LA.kong, 0, 0, LA_KONG_W, LA_KONG_H);
+    LA.del(g);
+    LA.still = bm; LA.still_w = iw; LA.still_h = ih; LA.still_s = s;
+    return bm;
 }
 
 /* window thread: one picture into the bottom-right corner (WM_PAINT) */
@@ -151,6 +208,12 @@ static void la_paint(HWND h, HDC dc) {
     LARGE_INTEGER now, fq; QueryPerformanceCounter(&now); QueryPerformanceFrequency(&fq);
     double ms = (double)(now.QuadPart - LA.t0.QuadPart) * 1000.0 / (double)fq.QuadPart;
     float turn = (float)fmod(ms, (double)LA_TURN_MS) / (float)LA_TURN_MS;
+    /* SSBU_LOADING_ANIM_SHOT=<file.bmp> (tests: the drawing switches compared) - the 10th picture with the arm at a fixed
+     * angle, written to that file as painted */
+    static const char *shot = (const char *)-1; static int paints;
+    if (shot == (const char *)-1) shot = getenv("SSBU_LOADING_ANIM_SHOT");
+    int shoot = shot && ++paints == 10;
+    if (shoot) turn = 0.125f;
     float ox = (float)(cw - margin - iw - r.left), oy = (float)(ch - margin - ih - r.top);
     void *g = NULL;
     if (LA.from_hdc(m, &g) == 0 && g) {
@@ -161,9 +224,13 @@ static void la_paint(HWND h, HDC dc) {
         LA.translate(g, -LA_ARM_PIN_X, -LA_ARM_PIN_Y, 0);
         LA.draw(g, LA.arm, 0, 0, LA_ARM_W, LA_ARM_H);            /* the arm, behind */
         LA.reset(g);
-        LA.translate(g, ox, oy, 0); LA.scale(g, s, s, 0);
-        LA.draw(g, LA.back, 0, 0, LA_KONG_W, LA_KONG_H);         /* Kong's black silhouette over it, Kong on top */
-        LA.draw(g, LA.kong, 0, 0, LA_KONG_W, LA_KONG_H);
+        void *still = la_still(s, iw, ih);
+        if (still) LA.drawi(g, still, (INT)ox, (INT)oy, iw, ih);   /* (SSBU_LOADING_ANIM_FAST=2: the two, drawn once at this size) */
+        else {
+            LA.translate(g, ox, oy, 0); LA.scale(g, s, s, 0);
+            LA.draw(g, LA.back, 0, 0, LA_KONG_W, LA_KONG_H);         /* Kong's black silhouette over it, Kong on top */
+            LA.draw(g, LA.kong, 0, 0, LA_KONG_W, LA_KONG_H);
+        }
         LA.del(g);
     }
     char note[sizeof g_la_note];
@@ -176,7 +243,19 @@ static void la_paint(HWND h, HDC dc) {
         SelectObject(m, of);
     }
     BitBlt(dc, r.left, r.top, w, hh, m, 0, 0, SRCCOPY);
-    SelectObject(m, old); DeleteObject(bm); DeleteDC(m);
+    SelectObject(m, old);
+    if (shoot) {   /* (SSBU_LOADING_ANIM_SHOT: a 32-bit top-down BMP) */
+        BITMAPINFOHEADER bi = {sizeof bi, w, -hh, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+        u8 *px = malloc((size_t)w * hh * 4);
+        FILE *f = px ? fopen(shot, "wb") : NULL;
+        if (f && GetDIBits(m, bm, 0, (UINT)hh, px, (BITMAPINFO *)&bi, DIB_RGB_COLORS)) {
+            BITMAPFILEHEADER fh = {0x4D42, (DWORD)(sizeof fh + sizeof bi + (size_t)w * hh * 4), 0, 0, (DWORD)(sizeof fh + sizeof bi)};
+            fwrite(&fh, sizeof fh, 1, f); fwrite(&bi, sizeof bi, 1, f); fwrite(px, (size_t)w * hh * 4, 1, f);
+        }
+        if (f) fclose(f);
+        free(px);
+    }
+    DeleteObject(bm); DeleteDC(m);
 }
 
 /* The wait popup (display_wait_popup): just Kong and his turning arm in a circle, drawn by the popup's window thread into
@@ -218,6 +297,11 @@ static int la_wndproc(HWND h, UINT msg, WPARAM w) {
     if (!LA.on) return 0;
     if (msg == WM_TIMER && w == LA_TIMER) {
         if (g_la_off) { KillTimer(h, LA_TIMER); LA.on = 0; return 1; }
+        if (la_stop_unshown() && (IsIconic(h) || !IsWindowVisible(h))) {   /* (SSBU_LOADING_ANIM_STOP: nobody sees it) */
+            static int told;
+            if (!told++) printf("display: loading animation not painted while the window is %s\n", IsIconic(h) ? "minimised" : "hidden");
+            return 1;
+        }
         InvalidateRect(h, LA.last.right ? &LA.last : NULL, FALSE);      /* the bottom-right part painted last (a resize repaints it all) */
         return 1;
     }

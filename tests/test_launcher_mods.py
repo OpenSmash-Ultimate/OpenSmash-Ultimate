@@ -58,6 +58,11 @@ class LauncherMods(unittest.TestCase):
   </PropertyGroup>
   <ItemGroup><Compile Include="{source}" Link="ModManagerProcess.cs" /></ItemGroup>
 </Project>""", encoding="utf-8")
+        # (what ModManagerProcess.LeaveHdr asks of the rest of the launcher, stood in for: it is tested with the real ones
+        # in tests/launcher_settings/PlayLeavesHdrTests.cs; here only the choice of Python and the results)
+        (folder / "StandIns.cs").write_text("""namespace OpenSmash.Core { class HdrInstall(string root) { public bool MustLeave => throw new NotSupportedException(root); } }
+namespace OpenSmash.Launcher { static class GameFolder { public static string BuildDir(string repo) => throw new NotSupportedException(repo); } }
+""", encoding="utf-8")
         (folder / "Program.cs").write_text("""using OpenSmash.Launcher;
 // (UTF-8 out, as the test reads it: a redirected console otherwise writes the OEM code page, and a
 // path with a character outside it comes back as "?" on such a PC, e.g. cp850 on an Italian Windows)

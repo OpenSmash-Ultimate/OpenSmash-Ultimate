@@ -64,6 +64,20 @@ namespace OpenSmash.Core
         /// isn't HDR's takes it back (os_mods.py hdr-only off)</summary>
         public static bool Set(string root) => File.Exists(MarkPath(root));
 
+        /// <summary>online_server.txt's line as the player chose it: while HDR's code is in the file (it stays there after an
+        /// HDR game, until a start that isn't HDR's), the line from before it, which that start puts back</summary>
+        public static string PlayersLine(string root, string line)
+        {
+            try
+            {
+                if (!File.Exists(MarkPath(root))) return line;
+                using var doc = JsonDocument.Parse(File.ReadAllText(MarkPath(root)));
+                if (!doc.RootElement.TryGetProperty("set", out var set) || set.GetString() != line.Trim()) return line;   // (chosen since)
+                return doc.RootElement.TryGetProperty("before", out var before) && before.GetString() is { } own && own.Trim() != "" ? own.Trim() : OnlineSettings.Official;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is JsonException || e is InvalidOperationException) { return line; }
+        }
+
         /// <summary>what HDR's Quickplay plays on (tools/hdr_queue.py state)</summary>
         public static (Kind Kind, string Code, string Region) State(string root)
         {

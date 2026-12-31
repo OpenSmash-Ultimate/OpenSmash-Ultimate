@@ -218,6 +218,7 @@ typedef struct Ctx {
     u32 out_attr_mask;            /* vertex: generic attributes written (from AST) */
     int uses_cc;
     int uses_gmem;                /* global memory loads (LDG) */
+    int uses_gload2, uses_gload4; /* two or four words at once (put_gload_words) */
     int uses_smem;                /* compute: shared memory */
     int uses_lmem;                /* local (per-thread) memory */
     u32 local[3], shared;         /* compute: workgroup size, shared memory bytes */
@@ -232,6 +233,7 @@ typedef struct Ctx {
     int four_gathers;             /* a gather with an offset per texel as four gathers (vkd3d-shader, MSL) */
     int lod_long;                 /* TMML from the coordinates' derivatives (vkd3d-shader) */
     int sb_words;                 /* compute storage buffers as structured buffers of words (vkd3d-shader) */
+    int msl_new;                  /* MSL as of SHADER_CACHE_MSL_VERSION, not the one before (shader_msl_old) */
     int texel_bufs;               /* buffers only read as Buffer<uint>, indexed by word (glslang) */
     int exit_flag;                /* (glslang, in the dispatch loop) an exit leaves the loop and returns after it: emit_body */
     u32 tex_counter;              /* MSL: texture results' names (HLSL's count on across programs) */
@@ -253,6 +255,13 @@ static void line(Ctx *c, const char *fmt, ...) {
     c->body.n += indent + plen + 1;
     c->body.s[c->body.n] = '\0';
 }
+/* The instruction a line comes from, beside it: not in Metal's, whose compiler is given 14,000 of these texts at the set-up (SSBU_SHADER_NOTES=1: there too). */
+static int notes(const Ctx *c) {
+    static volatile int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_SHADER_NOTES"); on = e && *e == '1'; }
+    return !c->msl_new || on;
+}
+#define note(c, ...) do { if (notes(c)) line(c, __VA_ARGS__); } while (0)
 
 static void unsupported(Ctx *c, const Insn *in, const char *why) {
     if (!c->info->unsupported[0])
@@ -295,6 +304,12 @@ static const char *cbuf(Ctx *c, u32 bank, u32 offset) {
         u32 o = offset & ~15u, k = 0;
         while (k < c->info->sb_count && c->info->sb_offset[k] != o) k++;
         if (k == c->info->sb_count && k < 16) c->info->sb_offset[c->info->sb_count++] = o;
+    }
+    if (c->msl_new) {   /* (no check of its own for each: a third of what Metal's compiler had to do) */
+#ifdef __APPLE__
+        if (c->info->cbuf_fixed[bank] < (offset & ~3u) + 4) c->info->cbuf_fixed[bank] = (offset & ~3u) + 4;
+#endif
+        return tmp("cb%u.p[%uu]", bank, offset >> 2);
     }
     return c->texel_bufs ? tmp("cb%u[%uu]", bank, offset >> 2) : tmp("cb%u.Load(%uu)", bank, offset & ~3u);
 }
@@ -1390,8 +1405,13 @@ static void emit_insn(Ctx *c, const Insn *in) {
             set_u(c, d, sg ? tmp("asuint(((int)(%s << %u)) >> %u)", word, 32 - bits, 32 - bits) : tmp("(%s & 0x%xu)", word, (1u << bits) - 1));
         } else {
             u32 words = size == 4 ? 1 : size == 5 ? 2 : 4;
-            for (u32 i = 0; i < words && d != RZ && d + i < RZ; i++)
-                set_u(c, d + i, i ? tmp("gload_(lo_ + %uu, hi_ + (lo_ + %uu < lo_ ? 1u : 0u))", 4 * i, 4 * i) : "gload_(lo_, hi_)");
+            if (words > 1 && c->stage == SHADER_COMPUTE && c->texel_bufs && d + words <= RZ) {
+                *(words == 2 ? &c->uses_gload2 : &c->uses_gload4) = 1;
+                line(c, "  uint%u w_ = gload%u_(lo_, hi_);", words, words);
+                for (u32 i = 0; i < words; i++) set_u(c, d + i, tmp("w_.%c", "xyzw"[i]));
+            } else
+                for (u32 i = 0; i < words && d != RZ && d + i < RZ; i++)
+                    set_u(c, d + i, i ? tmp("gload_(lo_ + %uu, hi_ + (lo_ + %uu < lo_ ? 1u : 0u))", 4 * i, 4 * i) : "gload_(lo_, hi_)");
         }
         line(c, "}");
         break;
@@ -1500,9 +1520,13 @@ static void decode_program(Ctx *c, const u8 *prog, u32 size) {
     }
 }
 
+static void note_insn(Ctx *c, const Insn *in) {
+    u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1);
+    note(c, "// %04x: %016llx %s%s%u %s", in->addr, in->w, p == PT && !neg ? "" : "@", neg ? "!P" : "P", p, OPS[in->op].name);
+}
 static void emit_guarded(Ctx *c, const Insn *in) {
     u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1);
-    line(c, "// %04x: %016llx %s%s%u %s", in->addr, in->w, p == PT && !neg ? "" : "@", neg ? "!P" : "P", p, OPS[in->op].name);
+    note_insn(c, in);
     if (p == PT && neg) return;   /* never executes */
     int guarded = p != PT;
     if (guarded) { line(c, "if (%s) {", PRED(c, p, neg)); c->indent++; }
@@ -1513,7 +1537,7 @@ static void emit_guarded(Ctx *c, const Insn *in) {
 /* Emit one control-flow instruction in dispatch mode; returns 1 if it ends the block. */
 static int emit_flow(Ctx *c, const Insn *in, u32 next) {
     u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1);
-    line(c, "// %04x: %016llx %s%s%u %s (test %u)", in->addr, in->w, p == PT && !neg ? "" : "@", neg ? "!P" : "P", p,
+    note(c, "// %04x: %016llx %s%s%u %s (test %u)", in->addr, in->w, p == PT && !neg ? "" : "@", neg ? "!P" : "P", p,
          OPS[in->op].name, BITS(in->w, 0, 5));
     if (p == PT && neg) return 0;
     const char *cond;
@@ -1547,8 +1571,11 @@ static int emit_flow(Ctx *c, const Insn *in, u32 next) {
         return 1;
     }
     case OP_BRX:
-        line(c, "{ uint t_ = %s + 0x%xu; npc_ = (t_ & 31u) == 16u ? t_ + 8u : t_; } break;", R(c, BITS(in->w, 8, 8)),
-             in->addr + 8 + (u32)branch_offset(in->w));
+        /* The game's tables only jump forward. One that reads as zeros (no address, memory given back) names the
+         * program's first block: the same path again for all of the loop's 1,000,000 turns, for every vertex. The
+         * program ends there instead (glslang's dialect only; its files' names: gpu_shader_cache.h SHADER_TABLE_SALT). */
+        line(c, "{ uint t_ = %s + 0x%xu; npc_ = (t_ & 31u) == 16u ? t_ + 8u : t_; } %sbreak;", R(c, BITS(in->w, 8, 8)),
+             in->addr + 8 + (u32)branch_offset(in->w), c->exit_flag ? tmp("exit_ = npc_ <= 0x%xu; ", in->addr) : "");
         return 1;
     case OP_EXIT:
         if (!taken) return 0;
@@ -1700,6 +1727,139 @@ static void resolve_stacks(Ctx *c, const u8 *ssy_target, const u8 *pbk_target) {
     free(k.work);
 }
 
+/* ---- the program's blocks as nested ifs, where they are nothing more ----
+ *
+ * The dispatch loop below runs any control flow, but a graphics driver sees a loop around a switch with every register
+ * alive around it: nine vertex programs of ten, for one "leave if this light is off". Where every branch goes forward,
+ * each block is reached by one way through nested ifs, and nothing leaves from inside one (all of the game's programs
+ * with branches but a few with real loops), the blocks are written as those ifs: the same instructions in the same order
+ * on every path, one return at the end. */
+typedef struct Ifs {
+    u32 n;             /* blocks; n itself: the exit */
+    u32 *start;        /* a block's first instruction; [n]: c->n */
+    u32 *ends;         /* the instruction that decides where it goes on, + 1, or 0: on to the next */
+    u32 *taken, *next; /* where to when that instruction's guard holds, and when not (the same: always there) */
+    u32 *join, *depth; /* the first block every way from it comes to (its immediate post-dominator), and how many follow that */
+    u8 *seen;
+    u32 last;          /* + 1: the block written last */
+    int in_order;
+} Ifs;
+
+/* Do blocks b.. up to `stop` make nested ifs? Marks them. */
+static int ifs_check(Ifs *k, u32 b, u32 stop, int depth) {
+    while (b != stop) {
+        if (b == k->n || k->seen[b] == 2 || depth > 60) return 0;   /* (an exit from inside, or a second way in) */
+        k->seen[b] = 2;
+        if (b < k->last) k->in_order = 0;
+        k->last = b + 1;
+        if (k->taken[b] == k->next[b]) { b = k->next[b]; continue; }
+        if (!ifs_check(k, k->next[b], k->join[b], depth + 1) || !ifs_check(k, k->taken[b], k->join[b], depth + 1)) return 0;
+        b = k->join[b];
+    }
+    return 1;
+}
+static void ifs_block(Ctx *c, const Ifs *k, u32 b) {   /* its instructions but the last, when that says where to go */
+    u32 end = k->ends[b] ? k->ends[b] - 1 : k->start[b + 1];
+    for (u32 i = k->start[b]; i < end; i++) {
+        const Insn *in = &c->ins[i];
+        if (is_branchy(in->op) || in->op == OP_EXIT) note_insn(c, in);   /* (SSY, PBK, one that never goes) */
+        else emit_guarded(c, in);
+    }
+}
+static void ifs_write(Ctx *c, const Ifs *k, u32 b, u32 stop) {
+    while (b != stop) {
+        ifs_block(c, k, b);
+        const Insn *in = k->ends[b] ? &c->ins[k->ends[b] - 1] : NULL;
+        if (k->taken[b] == k->next[b]) { if (in) note_insn(c, in); b = k->next[b]; continue; }
+        u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1), join = k->join[b];
+        const char *cond = "true";
+        flow_true(c, in, &cond);
+        const char *guard = p == PT ? NULL : PRED(c, p, neg);
+        if (strcmp(cond, "true")) guard = guard ? tmp("(%s && %s)", guard, cond) : cond;
+        note_insn(c, in);
+        if (k->next[b] == join) line(c, "if (%s) {", guard);
+        else {
+            line(c, guard[0] == '!' && !strchr(guard, ' ') ? "if (%s) {" : "if (!%s) {", guard[0] == '!' && !strchr(guard, ' ') ? guard + 1 : guard);
+            c->indent++;
+            ifs_write(c, k, k->next[b], join);
+            c->indent--;
+            if (k->taken[b] != join) line(c, "} else {");
+        }
+        if (k->taken[b] != join) { c->indent++; ifs_write(c, k, k->taken[b], join); c->indent--; }
+        line(c, "}");
+        b = join;
+    }
+}
+/* The whole body written so: 1; or 0 with nothing written. After resolve_stacks: where each SYNC and BRK goes is known. */
+static int emit_ifs(Ctx *c) {
+    static volatile int off = -1;
+    if (off < 0) { const char *e = getenv("SSBU_SHADER_IFS"); off = e && *e == '0'; }   /* =0: the dispatch loop always, to compare */
+    if (off || !c->stack_to) return 0;
+    u32 n = 0, words = 0;
+    for (u32 i = 0; i < c->n; i++) { n += c->leader[i]; if (c->ins[i].op == OP_BRX) return 0; }
+    u32 *mem = calloc(8 * ((size_t)n + 1) + c->n, 4), *block, *order, *work;
+    if (!mem) return 0;
+    Ifs k = {n};
+    u32 **parts[] = {&k.start, &k.ends, &k.taken, &k.next, &k.join, &k.depth, &order, &work};
+    for (u32 i = 0; i < 8; i++, words += n + 1) *parts[i] = mem + words;
+    block = mem + words;
+    k.seen = calloc(n + 1, 1);
+    u32 b = 0;
+    for (u32 i = 0; i < c->n; i++) { if (c->leader[i]) k.start[b++] = i; block[i] = b - 1; }
+    k.start[n] = c->n;
+    for (b = 0; b < n; b++) {
+        k.taken[b] = k.next[b] = b + 1;   /* (the last: the exit) */
+        for (u32 i = k.start[b]; i < k.start[b + 1] && !k.ends[b]; i++) {
+            const Insn *in = &c->ins[i];
+            u32 p = BITS(in->w, 16, 3), neg = BITS(in->w, 19, 1);
+            if ((in->op != OP_BRA && in->op != OP_SYNC && in->op != OP_BRK && in->op != OP_EXIT) || (p == PT && neg)) continue;
+            int test = flow_test(BITS(in->w, 0, 5)), at = -1;
+            if (!test) continue;
+            if (in->op != OP_EXIT) at = find(c, in->op == OP_BRA ? branch_target(in) : c->stack_to[i]);
+            k.ends[b] = i + 1;
+            k.taken[b] = at < 0 ? n : block[at];
+            if (p == PT && test == 1) k.next[b] = k.taken[b];
+        }
+    }
+    /* the blocks after all those they lead to (order), which there is none of when one leads back */
+    u32 count = 0, depth = 0;
+    int ok = 1;
+    k.seen[n] = 2;
+    k.join[n] = n;
+    if (n) { work[depth++] = 0; k.seen[0] = 1; }
+    while (depth && ok) {
+        b = work[depth - 1];
+        u32 to = k.seen[k.taken[b]] != 2 ? k.taken[b] : k.next[b];
+        if (k.seen[to] == 1) ok = 0;
+        else if (k.seen[to] == 2) { k.seen[b] = 2; order[count++] = b; depth--; }
+        else { k.seen[to] = 1; work[depth++] = to; }
+    }
+    for (u32 i = 0; i < count && ok; i++) {
+        b = order[i];
+        u32 x = k.taken[b], y = k.next[b];
+        while (x != y) { if (k.depth[x] >= k.depth[y]) x = k.join[x]; else y = k.join[y]; }
+        k.join[b] = x;
+        k.depth[b] = k.depth[x] + 1;
+    }
+    if (ok) {
+        k.in_order = count == n;
+        memset(k.seen, 0, n);
+        ok = n && ifs_check(&k, 0, n, 0);
+    }
+    if (ok) {
+        if (!k.in_order) {   /* info's textures and buffers in the order of the program's addresses, as ever: their numbers are the bindings' */
+            size_t at = c->body.n;
+            for (b = 0; b < n; b++) ifs_block(c, &k, b);
+            c->body.n = at;
+        }
+        ifs_write(c, &k, 0, n);
+        emit_exit(c);
+    }
+    free(k.seen);
+    free(mem);
+    return ok;
+}
+
 static void emit_body(Ctx *c) {
     int branchy = 0, brx = 0;
     for (u32 i = 0; i < c->n; i++) { branchy |= is_branchy(c->ins[i].op); brx |= c->ins[i].op == OP_BRX; }
@@ -1733,6 +1893,13 @@ static void emit_body(Ctx *c) {
             c->leader[i + 1] = 1;
     }
     resolve_stacks(c, ssy_target, pbk_target);
+    if ((c->texel_bufs || c->msl_new) && emit_ifs(c)) {   /* (glslang's dialect and Metal's: fxc keeps the loop it was tried with) */
+        free(ssy_target);
+        free(pbk_target);
+        free(c->stack_to);
+        c->stack_to = NULL;
+        return;
+    }
     if (c->stack_to) line(c, "uint pc_ = 0x%xu;", c->ins[0].addr);
     else line(c, "uint pc_ = 0x%xu; uint ssy_[16], pbk_[16]; uint ssp_ = 0u, psp_ = 0u;", c->ins[0].addr);
     /* An exit inside the loop, for glslang's SPIR-V: a flag and a break out of the switch, then out of the loop, and
@@ -1930,6 +2097,21 @@ int shader_exact_f16(void) {
     return v;
 }
 
+static int vertex_input = -1;   /* (as exact_f16; the tools ask the environment alone) */
+void shader_set_vertex_input(int on) { __atomic_store_n(&vertex_input, on != 0, __ATOMIC_RELEASE); }
+int shader_vertex_input(void) {
+    int v = __atomic_load_n(&vertex_input, __ATOMIC_ACQUIRE);
+#ifdef __linux__
+    if (v < 0) {
+        const char *e = getenv("SSBU_VK_VERTEX_INPUT");
+        int want = e && *e && atoi(e) != 0, none = -1;
+        __atomic_compare_exchange_n(&vertex_input, &none, want, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        v = __atomic_load_n(&vertex_input, __ATOMIC_ACQUIRE);
+    }
+#endif
+    return v > 0;
+}
+
 static const char LOP3[] =
     "uint lop3(uint a, uint b, uint c, uint lut) {\n"
     "  uint r = 0u;\n"
@@ -1971,6 +2153,34 @@ static void put_scale(Ctx *c, Str *out) {
         c->msl ? "rint" : "round");
 }
 
+/* n words from global memory at once, for glslang's compute programs: the same words as gload_ for each. A loop round one
+ * search, which goes round again only where the words run past the end of the buffer the first one is in. With gload_ a
+ * program with 114 words read and 10 buffers held 1,140 of its branches, and a Radeon's driver took up to 13 s to make a
+ * pipeline: a third of that with this (the 36 of the game's files: 168 s of a processor, now 64). */
+static void put_gload_words(Ctx *c, Str *out, u32 n) {
+    u32 count = c->info->sb_count;
+    put(out, "uint%u gload%u_(uint lo, uint hi) {\n  uint%u v = (uint%u)0u; uint i = 0u;\n"
+             "  [loop] do {\n    uint l_ = lo + 4u * i, h_ = hi + (l_ < lo ? 1u : 0u);\n    uint k = 99u, d = 0u, z = 0u;\n", n, n, n, n);
+    for (u32 k = count; k-- > 0;)   /* (the first buffer that holds the word, as gload_: the last one to be put in k) */
+        put(out, "    { uint4 s = params.sb[%u]; uint e = l_ - s.x; bool in_ = h_ - s.y - (l_ < s.x ? 1u : 0u) == 0u && e < s.z; "
+                 "k = in_ ? %uu : k; d = in_ ? e : d; z = in_ ? s.z : z; }\n", k, k);
+    /* (m: how many words from here on are this buffer's; a: the first; e_: the buffer's last) */
+    put(out, "    uint a = d >> 2u, e_ = z == 0u ? 0u : (z - 1u) >> 2u, m = z == 0u ? 1u : (z - d + 3u) >> 2u;\n"
+             "    uint%u w = (uint%u)0u;\n    switch (k) {\n", n, n);
+    for (u32 k = 0; k < count; k++) {
+        put(out, "      case %uu: w = uint%u(gm%u[a]", k, n, k);
+        for (u32 j = 1; j < n; j++) put(out, ", gm%u[min(a + %uu, e_)]", k, j);
+        put(out, "); break;\n");
+    }
+    put(out, "      default: break; }\n");
+    for (u32 j = 0; j < n; j++) {
+        put(out, "    v.%c = ", "xyzw"[j]);
+        for (u32 q = 0; q <= j; q++) put(out, "i == %uu && m > %uu ? w.%c : ", j - q, q, "xyzw"[q]);
+        put(out, "v.%c;\n", "xyzw"[j]);
+    }
+    put(out, "    i += min(m, %uu);\n  } while (i < %uu);\n  return v;\n}\n", n, n);
+}
+
 /* Global memory: a global address is looked up in each storage buffer in turn; outside them, 0. */
 static void put_gmem(Ctx *c, Str *out) {
     ShaderInfo *info = c->info;
@@ -1985,6 +2195,8 @@ static void put_gmem(Ctx *c, Str *out) {
                            : "  { uint4 s = params.sb[%u]; uint d = lo - s.x; if (hi - s.y - (lo < s.x ? 1u : 0u) == 0u && d < s.z) return gm%u.Load(d); }\n",
             first + k, k);
     put(out, "  return 0u;\n}\n");
+    if (c->uses_gload2) put_gload_words(c, out, 2);
+    if (c->uses_gload4) put_gload_words(c, out, 4);
     if (c->stage == SHADER_COMPUTE) {
         put(out, "void gstore_(uint lo, uint hi, uint v) {\n");
         for (u32 k = 0; k < info->sb_count; k++)
@@ -2015,29 +2227,40 @@ static void put_finish(Str *out, int msl) {
              "  return o;\n}\n", msl ? "  o.psize_ = 1.0f;\n" : "");
 }
 
-/* VERTEX_FETCH for glslang: given the five words it reads rather than the buffer (a Buffer<uint> passed to a
- * function, glslang's SPIR-V read nothing through it on NVIDIA), read by put_fetch_words. */
-static void put_vertex_fetch_words(Str *out) {
-    static const char HEAD[] = "uint4 decode_attr(%s b, uint addr, uint fmt) {\n";
-    static const char LOADS[] = "  uint4 w = b.Load4(base); uint w4 = b.Load(base + 16u);\n";
-    const char *at = strstr(VERTEX_FETCH, LOADS);
-    if (!at || strncmp(VERTEX_FETCH, HEAD, sizeof HEAD - 1)) rt_fatal("VERTEX_FETCH changed: put_vertex_fetch_words no longer fits it");
-    put(out, "uint4 decode_attr(uint4 w, uint w4, uint addr, uint fmt) {\n");
-    Str mid = {0};
-    put(&mid, "%.*s", (int)(at - VERTEX_FETCH - (sizeof HEAD - 1)), VERTEX_FETCH + sizeof HEAD - 1);
-    put(out, "%s", mid.s);
-    put(out, at + sizeof LOADS - 1, "[unroll] ");
-    free(mid.s);
-}
+/* What VERTEX_FETCH reads, for glslang: given the five words rather than the buffer (a Buffer<uint> passed to a
+ * function, glslang's SPIR-V read nothing through it on NVIDIA), and without its loop, its switches and its array. A
+ * vertex program has this once for each attribute, and unrolled the loop was most of the program: 18 KB of GPU code and
+ * 200 registers on a Radeon, two thirds of a second to make a pipeline with nine attributes. Every format, alignment
+ * and component gives the same bits (tests/test_vertex_fetch.py).
+ *   The format's part is the same for a whole draw, so the draw works it out (shader_attr_words, gpu_shader.h: what a's
+ * words are).
+ *   The words are put together at the address first (sh: 0 to 24 bits into the first), so each component is at a fixed
+ * place. (x << 1) << (31 - sh) is x << (32 - sh), and 0 when sh is 0. A component's word is picked, its bits moved to
+ * the word's top and back down (up), with its sign or without. */
+static const char VERTEX_FETCH_WORDS[] =
+    "uint4 decode_attr(uint4 w, uint w4, uint sh, uint4 a) {\n"
+    "  bool b32 = (a.x & 1u) != 0u, b16 = (a.x & 2u) != 0u;\n"
+    "  uint4 t = (w >> sh) | ((uint4(w.yzw, w4) << 1u) << (31u - sh)), up = (a.w >> uint4(15u, 15u, 15u, 20u)) & 31u;\n"
+    "  t = (b32 ? t : b16 ? t.xxyy : t.xxxx) << ((a.w >> uint4(0u, 5u, 10u, 31u)) & 31u);\n"
+    "  uint4 v = (a.x & 4u) != 0u ? asuint(asint(t) >> up) : t >> up;\n"
+    "  float s = asfloat(a.z);\n"
+    "  float4 f = ((a.x & 32u) != 0u ? float4(v) : float4(asint(v))) / float4(s, s, s, (a.w >> 25u) != 0u ? float(a.w >> 25u) : s);\n"
+    "  if ((a.x & 16u) != 0u) f = max(f, float4(-1.0f, -1.0f, -1.0f, -1.0f));\n"
+    "  v = (a.x & 8u) != 0u ? asuint(f) : (a.x & 64u) != 0u ? asuint(f16tof32(v)) : v;\n"
+    "  bool4 has = bool4((a.x & 128u) != 0u, (a.x & 256u) != 0u, (a.x & 512u) != 0u, (a.x & 1024u) != 0u);\n"
+    "  return has ? v : uint4(0u, 0u, 0u, (a.x & 2048u) != 0u ? 0x3F800000u : 1u);\n"
+    "}\n";
+static void put_vertex_fetch_words(Str *out) { put_bytes(out, VERTEX_FETCH_WORDS, sizeof VERTEX_FETCH_WORDS - 1); }
+/* (The branch is never dropped for a flag of the draw's: with it each attribute's part stays a block of its own, and a
+ * Radeon's driver makes the pipeline in 180 ms, 225 as one block.) */
 static void put_fetch_words(Str *out, u32 n) {
     put(out, "uint4 fetch%u(uint vid, uint iid) {\n"
-             "  uint4 a = params.attr[%u];\n"
-             "  if ((a.x & 0x40u) != 0u || a.w == 0u) return uint4(0u, 0u, 0u, 0x3F800000u);\n"
-             /* (never a division by 0, even in the branch not taken: undefined in SPIR-V, NVIDIA's compiler took
-              * the divisor for nonzero and the instanced branch always - every vertex read from index -1) */
-             "  uint index = a.z != 0u ? params.base.y + iid / max(a.z, 1u) : vid;\n"
-             "  uint addr = index * a.y + ((a.x >> 7) & 0x3FFFu), i_ = addr >> 2u;\n"
-             "  return decode_attr(uint4(vb%u[i_], vb%u[i_ + 1u], vb%u[i_ + 2u], vb%u[i_ + 3u]), vb%u[i_ + 4u], addr, a.x);\n"
+             "  uint4 a = params.attr[%u], o = uint4(0u, 0u, 0u, 0x3F800000u);\n"
+             "  if ((a.x & 0x1000u) != 0u) {\n"
+             "    uint addr = vid * (a.x >> 20u) + a.y, i_ = addr >> 2u;\n"
+             "    o = decode_attr(uint4(vb%u[i_], vb%u[i_ + 1u], vb%u[i_ + 2u], vb%u[i_ + 3u]), vb%u[i_ + 4u], (addr & 3u) * 8u, a);\n"
+             "  }\n"
+             "  return o;\n"
              "}\n", n, n, n, n, n, n, n);
 }
 
@@ -2148,10 +2371,12 @@ static void hlsl_out(Ctx *c, Str *out) {
     put(out, "};\n");
 
     if (stage == SHADER_VERTEX) {
-        if (c->texel_bufs) put_vertex_fetch_words(out);
+        int given = c->texel_bufs && shader_vertex_input();   /* (the attributes come fetched: gpu_spirv.c makes this block the inputs) */
+        if (given) put(out, "cbuffer VertexInputs : register(b31) { struct { uint4 a[32]; } given_; };\n");
+        else if (c->texel_bufs) put_vertex_fetch_words(out);
         else put(out, VERTEX_FETCH_COMPACT, raw, "[loop] ");
         for (u32 n = 0; n < 32; n++) {
-            if (!(info->inputs >> n & 1)) continue;
+            if (given || !(info->inputs >> n & 1)) continue;
             put(out, "%s vb%u : register(t%u);\n", raw, n, 18 + n);
             if (c->texel_bufs) put_fetch_words(out, n);
             else put_fetch(out, n);
@@ -2160,7 +2385,7 @@ static void hlsl_out(Ctx *c, Str *out) {
         put(out, "VSOut main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {\n");
         put(out, "  VSOut o = (VSOut)0; o.pos.w = 1.0f;\n");
         for (u32 n = 0; n < 32; n++)
-            if (info->inputs >> n & 1) put(out, "  uint4 va%u = fetch%u(vid, iid);\n", n, n);
+            if (info->inputs >> n & 1) put(out, given ? "  uint4 va%u = given_.a[%u];\n" : "  uint4 va%u = fetch%u(vid, iid);\n", n, n);
     } else {
         u32 target = *(const u32 *)(c->prog + 0x48), flags = *(const u32 *)(c->prog + 0x4C);
         put(out, "struct PSOut {\n");
@@ -2177,9 +2402,17 @@ static void hlsl_out(Ctx *c, Str *out) {
 }
 
 /* ---- Metal Shading Language ------------------------------------------------------------- */
-static const char MSL_PRELUDE[] =
-    "#include <metal_stdlib>\n"
-    "using namespace metal;\n"
+int shader_msl_old(void) {
+    static volatile int old = -1;
+    if (old < 0) { const char *e = getenv("SSBU_MSL_OLD"); old = e && *e == '1'; }
+    return old;
+}
+static const char MSL_HEAD[] = "#include <metal_stdlib>\nusing namespace metal;\n";
+static const char MSL_CASTS[] =   /* (as functions: a tenth more to compile) */
+    "#define asfloat(x) as_type<float>(x)\n"
+    "#define asuint(x) as_type<uint>(x)\n"
+    "#define asint(x) as_type<int>(x)\n";
+static const char MSL_CASTS_OLD[] =
     "inline float asfloat(uint x) { return as_type<float>(x); }\n"
     "inline float asfloat(int x) { return as_type<float>(x); }\n"
     "inline float asfloat(float x) { return x; }\n"
@@ -2188,7 +2421,8 @@ static const char MSL_PRELUDE[] =
     "inline uint asuint(uint x) { return x; }\n"
     "inline int asint(uint x) { return as_type<int>(x); }\n"
     "inline int asint(float x) { return as_type<int>(x); }\n"
-    "inline int asint(int x) { return x; }\n"
+    "inline int asint(int x) { return x; }\n";
+static const char MSL_PRELUDE[] =
     "inline float f16tof32(uint x) { return float(as_type<half>(ushort(x & 0xFFFFu))); }\n"
     "inline uint f32tof16(float x) { return uint(as_type<ushort>(half(x))); }\n"
     "inline float mad(float a, float b, float c) { return fma(a, b, c); }\n"
@@ -2320,6 +2554,9 @@ static void msl_out(Ctx *c, Str *out) {
     ShaderInfo *info = c->info;
     int stage = c->stage;
     const char *body = c->body.s ? c->body.s : "";
+    put_bytes(out, MSL_HEAD, sizeof MSL_HEAD - 1);
+    if (c->msl_new) put_bytes(out, MSL_CASTS, sizeof MSL_CASTS - 1);
+    else put_bytes(out, MSL_CASTS_OLD, sizeof MSL_CASTS_OLD - 1);
     put_bytes(out, MSL_PRELUDE, sizeof MSL_PRELUDE - 1);
     put(out, "struct Binds_ { Bind_ cb[18]; Bind_ gm[16];%s };\n", stage == SHADER_VERTEX ? " Bind_ vb[32];" : "");
     if (info->ntex) put_bytes(out, MSL_TEXTURES, sizeof MSL_TEXTURES - 1);
@@ -2531,6 +2768,7 @@ static char *translate(int lang, const u8 *program, u32 size, int stage, u32 vs_
     Ctx ctx = {0}, *c = &ctx;
     c->lang = lang;
     c->msl = lang == SHADER_MSL;
+    c->msl_new = c->msl && !shader_msl_old();
     c->four_gathers = lang != SHADER_HLSL_FXC;
     c->lod_long = c->sb_words = lang == SHADER_HLSL_VKD3D || lang == SHADER_HLSL_GLSLANG;
     c->texel_bufs = lang == SHADER_HLSL_GLSLANG;

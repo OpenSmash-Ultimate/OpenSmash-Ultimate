@@ -34,6 +34,18 @@ romfs_cfg_text() {
     fi
 }
 
+# The launcher's end, with the game's own exit code: the OpenSmash launcher says so when the game crashed (behind the pipe
+# to tee it was always 0, and nothing was said). 0 is a normal close; 129, 130, 137 and 143 are ends from outside (128 +
+# the signal: the terminal closed, Ctrl+C, SIGKILL, SIGTERM). A game that starts itself again (a changed language or
+# setting) goes on as the same process, so the code is the last one's.
+game_ended() {
+    case "$1" in
+        0 | 129 | 130 | 137 | 143) ;;
+        *) echo "The game stopped with an error (exit code $1). Its log is build/play.log; if it wrote a report, that is in reports/." ;;
+    esac
+    exit "$1"
+}
+
 file_size() {
     stat -L -c %s "$1" 2>/dev/null
 }

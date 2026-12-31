@@ -108,6 +108,40 @@ class ProbeTests(unittest.TestCase):
             self.probe()
         run.assert_not_called()
 
+    def test_it_leaves_no_mark_of_a_start_that_failed(self):
+        cache = self.tree / "dump/shadercache"
+        cache.mkdir(parents=True)
+        one, two = cache / "vulkan_1002_73bf.warm.warming", cache / "vulkan_10de_2684.warm.warming"
+        two.write_text("2")   # (the player's own, of a start that did fail)
+        code = 0
+        def boot(command, **kwargs):
+            for f in (one, two, cache / "vulkan_1002_73bf.warm.at-driver"):
+                f.write_text("3")
+            return subprocess.CompletedProcess(command, code)
+        with mock.patch.object(subprocess, "run", side_effect=boot):
+            self.assertFalse(self.probe())
+            self.assertEqual({f.name: f.read_text() for f in cache.iterdir()}, {two.name: "2"})
+            code = 5   # (a crash: what it noted stays)
+            with self.assertRaises(RuntimeError):
+                self.probe()
+            self.assertEqual(one.read_text(), "3")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows' short names")
+    def test_the_shader_folder_is_listed_without_short_names(self):
+        """27/12: an update stood still for 11 minutes, twice, in os.listdir of dump/shadercache (27,207 files; tools/bigdir.py: 0.1 s)."""
+        cache = self.tree / "dump/shadercache"
+        cache.mkdir(parents=True)
+        mark, real = cache / "vulkan_1002_73bf.warm.warming", os.listdir
+        def slow(path="."):
+            self.assertNotEqual(os.path.normcase(os.path.abspath(path)), os.path.normcase(str(cache.absolute())))
+            return real(path)
+        def boot(command, **kwargs):
+            mark.write_text("3")
+            return subprocess.CompletedProcess(command, 0)
+        with mock.patch.object(subprocess, "run", side_effect=boot), mock.patch.object(os, "listdir", side_effect=slow):
+            self.assertFalse(self.probe())
+        self.assertFalse(mark.exists())
+
     def test_data_is_fresh_plugin_free_and_removed_after_each_boot(self):
         roots = []
         def boot(command, **kwargs):
@@ -243,6 +277,7 @@ typedef uint64_t u64;
 typedef struct { u64 x[31]; } Cpu;
 static unsigned char memory[64];
 #define G2H(address) (memory + (address))
+#define G2W(address, bytes) G2H(address)
 """ + function + r"""
 int main(void) {
     Cpu c = {0};

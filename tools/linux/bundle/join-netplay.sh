@@ -17,3 +17,4 @@ echo "Starting the game, joining room \"$SSBU_NET_ROOM\" at $SSBU_NET_RELAY..."
 echo "In the game: Online > Local Wireless, then pick the host's room from the Rooms List."
 echo "The overlay (F2) shows whether the relay is reached and the ping to it."
 "$SSBU_EXE" dump/modules --status 30 > build/play.log 2>&1
+game_ended $?

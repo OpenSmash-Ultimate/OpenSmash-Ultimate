@@ -14,6 +14,7 @@ numbers, the players the game's sockets talk to) is run for real by tests/test_r
   the game sends again on a stream (the NEX connection and Pia's session survive rollbacks);
 - a lost player or a desync writes the log's last [rb] lines to reports\\rollback_<time>.txt."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,8 +43,15 @@ class OnlineMatch(unittest.TestCase):
         self.assertIn('#define ARENA_MELEE 20', core)
         self.assertIn('if (mode != ONLINE_MELEE && mode != ARENA_MELEE)', core,
                       'other matches (not Quickplay or a Battle Arena) are played alone or as a room match')
-        self.assertIn('peers = net_recent_peers(seen, 8, 30000);', core, 'the other game: the one Pia talks to')
-        self.assertIn('if (peers != 1)', core, 'more than 2 players: the game\'s own netcode')
+        self.assertIn('peers = net_recent_peers(seen, 8, 30000);', core, 'the other game: one of those Pia talks to')
+        up = core[core.index('static int online_setup_try(u64 st) {'):]
+        up = up[:up.index('\n}\n')]
+        self.assertLess(up.index('online_places(st, &key, &people)'), up.index('if (may != RBM_OK) {'), 'how many play: the match says it (tests/test_rb_match.py), not the traffic')
+        self.assertLess(up.index('if (may != RBM_OK) {'), up.index('online_take(own, seen[at])'))
+        whole = core[core.index('static int online_setup(u64 st) {'):]
+        whole = whole[:whole.index('\n}\n')]
+        self.assertLess(whole.index('online_left.until = 0;'), whole.index('online_setup_try(st)'), 'a new match starts anew')
+        self.assertIn('online_say(RBL_MATCH_LEFT);', whole, 'a match left to the game\'s own netcode: the other game is told')
         self.assertIn('int own = ld32(st + 0x78) == 0 && !ld8(st + 0x451) ? 0 : 1;', core, 'player 1 is the network player or this game')
         self.assertIn('if (waited >= ONLINE_WAIT_MS) {', core, 'a bounded wait for the other side')
         self.assertIn('if (heard > ONLINE_HEARD_MS || waited >= ONLINE_WAIT_MAX_MS) break;', core,
@@ -58,6 +66,15 @@ class OnlineMatch(unittest.TestCase):
         core = src('hle_rb_core.c')
         self.assertIn('f_71017880c0_orig(c);', core, 'the game\'s own record built again from its panel')
         self.assertIn('memcpy(online_rec[idx], P(u8, rec), ONLINE_REC); online_rec_have[idx] = 1;', core)
+        # (the results page lost the loser's card and the names: the record's + 0xc, the fighter's number, stays the fight's)
+        self.assertIn('rbm_record_back(G2W(rec, ONLINE_REC), online_rec[from], ONLINE_REC, keep); n++;', core)
+        self.assertIn('int from = ring_on ? ring_at[p] : p;', core, 'each its own record, but for an arena pair moved to the first two')
+        self.assertIn('if (ring_on) ring_results(rec, p, p < 2 ? p : -1);', core, 'the pair stays the first two for the results')
+        self.assertIn('    if (!net_online) return;\n    ring_places_back();', core, 'and goes back to its arena places after them')
+        self.assertIn('getenv("SSBU_RB_KEEP_FIGHTER"); keep = !(e && *e == \'0\');', core)
+        restore = core[core.index('static void online_restore(void) {'):core.index('static void online_forget(')]
+        self.assertNotIn('ONLINE_REC), online_rec[p], ONLINE_REC)', restore)
+        self.assertNotIn('ONLINE_REC), online_rec[from], ONLINE_REC)', restore)
         self.assertIn('online_restore();   /* (an Online match: the game\'s own set-up back for its results) */', core)
         self.assertIn('if (all || (k != 9 && k != 0xa) || now == online_hdr_rb[k]) { st8(MELEE_INFO + k, online_hdr[k]); undone++; continue; }', core,
                       'the header put back but for a sudden death: + 9 and + 0xa kept (Wuhu Island crashed at the results with + 0xa back to 0)')
@@ -150,6 +167,26 @@ class OnlineMatch(unittest.TestCase):
         self.assertIn('penalty_settle(c);', branch)
         self.assertIn('getenv("SSBU_RB_OVER_LATE")', branch)
         self.assertIn('played = 0; late_moved = 0;', step)
+
+    def test_arena_end_as_the_scene_asks_it(self):
+        # (a Battle Arena's match decided by rollback's fight: the scene's own end, main+0x16ce7c0(step, 1), over the
+        # "over" written before; Quickplay, rooms and a match somebody left keep theirs. SSBU_RB_ARENA_END=0)
+        step, core = src('hle_online_delay.c'), src('hle_rb_core.c')
+        f = step[step.index('static void arena_scene_end('):step.index('static int rb_sd_end_let(')]
+        self.assertIn('getenv("SSBU_RB_ARENA_END")', f)
+        order = [f.index(x) for x in ('if (ld8(0x71052C51B0ull) != 20) return;', '!rb_online_arena_decided()', 'st8(self + 0x63, 0);',
+                                      'keep_c = *c;', 'c->x[0] = self; c->x[1] = 1;', 'rt_call(c, SCENE_END);', '*c = keep_c;',
+                                      'if (ld8(self + 0x63) != 2', 'st8(self + 0x63, 1);', 'rb_online_match_reported();')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('#define SCENE_END 0x71016ce7c0ull', step)
+        self.assertEqual(len(re.findall(r'penalty_settle\(c\);\s+arena_scene_end\(c, self\);', step)), 2, 'both of its places')
+        self.assertEqual(step.count('arena_scene_end(c, self);'), 2)
+        d = core[core.index('static int arena_decided_now('):core.index('static void online_restore(void) {')]
+        for x in ('online_lw', 'online_hdr[0] != ARENA_MELEE', 'net_n != 2', 'net_self_cut', 'net_gone_shown[p]', 'MS.end != MASTERY_END_LEFT'):
+            self.assertIn(x, d)
+        r = core[core.index('static void online_restore(void) {'):]
+        self.assertLess(r.index('arena_decided_now()'), r.index('online_report_match();'), 'read before the report takes it')
+        self.assertIn('online_reported = 0; online_arena_decided = 0;', core)
 
     def test_time_out_end(self):
         # (a time-out said "time", not "left" with nobody named - a report the lobby refused. SSBU_MASTERY_TIME_END=0)

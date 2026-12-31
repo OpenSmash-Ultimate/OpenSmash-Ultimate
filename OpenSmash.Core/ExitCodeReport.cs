@@ -94,6 +94,9 @@ namespace OpenSmash.Core
             _ => null,
         };
 
+        /// <summary>how long Windows' event of a crash is waited for (only after one that left no report file)</summary>
+        public static readonly TimeSpan EventWait = TimeSpan.FromSeconds(5);
+
         static readonly int[] CrashSignals = { 4, 5, 6, 7, 8, 11 };   // SIGILL, SIGTRAP, SIGABRT, SIGBUS (Linux), SIGFPE, SIGSEGV
 
         static string SignalName(int sig, bool mac) => sig switch
@@ -132,12 +135,13 @@ namespace OpenSmash.Core
 
         /// <summary>the report's text: its first line (Describe), what it means, and the end of play.log (logPath; none if
         /// missing), whole lines within TailBytes. Cleaned by the caller.</summary>
-        public static string Text(int code, bool windows, bool mac, string logPath)
+        public static string Text(int code, bool windows, bool mac, string logPath, FaultEvent fault = null)
         {
             var sb = new StringBuilder();
             sb.Append(Describe(code, windows, mac)).Append('\n');
             string meaning = windows ? Meaning(unchecked((uint)code)) : null;
             if (meaning != null) sb.Append(meaning).Append('\n');
+            if (fault != null) sb.Append(fault).Append('\n');   // (0.6.4: the place, by Windows' own event: FaultEvent.cs)
             sb.Append("The game ended without writing a crash report: this one is the launcher's, from the exit code (").Append(Variable).Append("=0: none).\n");
             string tail = null;
             try { if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath)) tail = CrashReport.Tail(logPath, TailBytes); }

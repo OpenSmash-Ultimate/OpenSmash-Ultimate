@@ -16,7 +16,10 @@ int game_fight_on(void);   /* (hle_fight_test.c) */
 extern u64 gfx_stat_presented;   /* (the back end's: frames shown) */
 
 float aspect_widening(u32 w, u32 h) {
-    return (u64)w * 9 == (u64)h * 16 ? display_aspect() / (16.0f / 9) : 1.0f;
+    /* (a 16:9 target padded to 64 pixels counts too: some Final Smashes draw a 480x270 one beside a 512x270 one. With only
+     * the first made wider, Direct3D 11 could not draw them together: a black box, #850) */
+    int wide = (u64)w * 9 == (u64)h * 16 || (h % 9 == 0 && w == ((h / 9 * 16 + 63) & ~63u));
+    return wide ? display_aspect() / (16.0f / 9) : 1.0f;
 }
 
 /* (research, a wider picture: F9 steps through the kinds of squeezed 2D draw - vertex and pixel program -

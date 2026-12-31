@@ -2,13 +2,17 @@
 import glob
 import json
 import os
+import re
+import shutil
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import codec_libs   # (this folder, which every importer of cc puts on sys.path)
 import vkd3d_lib
 import isa
 import ladder
+import marks
 import progress
 from ladder import CRASH_SIGNS, RETRY, crash_cause, crash_report, crashed  # noqa: F401 (the crash retry's, here before)
 
@@ -72,9 +76,63 @@ def _find_toolchain():
 
 
 CLANG, WINSYSROOT, TOOLCHAIN = _find_toolchain()
+# The oldest clang that builds the game: __builtin_roundeven, which the generated C uses, came with 17. An older one lost
+# every plugin that rounds (ARCropolis, and with it the mods). Before 13 musttail was unknown as well, and -w hides the
+# warning: the game's tail calls would become plain calls that use up the stack. lld-link knows /MAP: since 11.
+MIN_CLANG = 17
+
+
+def clang_version(clang):
+    """(major, what --version says: "clang version 23.1.3") of a clang; (None, "") when it can't be read."""
+    try:
+        said = subprocess.run([clang, "--version"], capture_output=True, text=True, errors="replace").stdout
+    except OSError:
+        return None, ""
+    m = re.search(r"clang version (\d+)[.\w]*", said)
+    return (int(m.group(1)), m.group(0)) if m else (None, " ".join(said.split()[:3]))
+
+
+def too_old():
+    """What to tell the player when the compiler is older than MIN_CLANG, or None: for a build that compiles without
+    build_game.py's check of it (tools/skyline.py build: the mods' plugins)."""
+    clang = CLANG if os.path.isfile(CLANG) else shutil.which(CLANG)
+    major, version = clang_version(clang) if clang else (None, "")
+    if not major or major >= MIN_CLANG:
+        return None
+    return (f"the compiler on this PC is {version}, older than the clang {MIN_CLANG} OpenSmash needs. A mod's plugin may not "
+            "compile with it, and then that mod does not run. To mend it, " +
+            ("remove the setting SSBU_CLANG, which names it, or name a newer one." if os.environ.get("SSBU_CLANG") else
+             "open Setup and press Set up and build again: OpenSmash gets a compiler of its own."))
+
+
+COMPILER_OLD = 30   # (recomp.py's exit code for want_newer)
+
+
+def want_newer():
+    """Called before anything is compiled or an old object removed. In an update that goes on with a compiler older than
+    MIN_CLANG (build_game.py's SSBU_COMPILER_OLD=1) it ends the program: build_game.py gets a newer one, then runs it
+    again. An update that compiles nothing never comes here."""
+    if os.environ.get("SSBU_COMPILER_OLD") == "1":
+        print("something is to be compiled, and the compiler on this PC is too old for it", flush=True)
+        raise SystemExit(COMPILER_OLD)
+
+
+COMPILER_CRASHED = 31   # (recomp.py's exit code when a compiler that is not OpenSmash's own crashed on a file each time)
+
+
+def others():
+    """The compiler in use when it is not OpenSmash's own (deps\\llvm) and nobody asked for it (SSBU_CLANG): Visual Studio's, LLVM's
+    installer's or one on the PATH, in words; else None. One of those can stop at what ours compiles: Swift's (a build with the
+    compiler's own checks on) stopped at a function of Corrin's each time (0.6.5)."""
+    if os.environ.get("SSBU_CLANG") or os.path.normcase(os.path.abspath(CLANG)).startswith(os.path.normcase(DEPS_LLVM) + os.sep):
+        return None
+    clang = CLANG if os.path.isfile(CLANG) else shutil.which(CLANG)
+    return f"{clang_version(clang)[1] if clang else 'clang-cl'}, {TOOLCHAIN}"
+
+
 # The instruction set (tools/isa.py): avx2, or x86-64-v2 for older processors; why, in words; and
-# whether SSBU_ISA chose it (build/isa.txt keeps that for the next build).
-ISA, ISA_TOLD, ISA_WHY = isa.target(os.path.join(ROOT, "build"))
+# whether SSBU_ISA chose it (build/isa.txt keeps that for the next build; on Linux build-linux/isa.txt, tools/linux/toolchain.py).
+ISA, ISA_TOLD, ISA_WHY = isa.target(os.path.join(ROOT, "build-linux" if sys.platform.startswith("linux") else "build"))
 # Guest FP semantics need IEEE-exact arithmetic: no contraction, no fast-math. (BASE_CFLAGS is
 # also what the codec libraries are compiled with: same instruction set, same C runtime.) With
 # deps\msvc, /winsysroot is where the C runtime's and the Windows SDK's headers and libraries are.
@@ -85,13 +143,28 @@ def base_cflags(target):
 
 
 BASE_CFLAGS = base_cflags(ISA)
-CFLAGS = [*BASE_CFLAGS, "/I", RUNTIME, "/I", os.path.join(ROOT, "third_party", "enet", "include")]
+# The game's stores mark what they write (tools/marks.py): in GAME_CFLAGS, and recomp.py's link adds it to CFLAGS for the runtime. Not in
+# CFLAGS itself: a small program of a few of the runtime's files (the tests') has no table for the marks.
+STORE_MARKS = ["/DSSBU_STORE_MARKS"] if marks.on() else []
+# Windows: no 32-byte moves in the game's and the runtime's code (runtime/upper_halves.h: a page fault can lose the upper
+# halves of the registers there). The second one: pairs and constants it joined into 32 bytes all the same. Not the codec
+# libraries', which write their own memory. SSBU_UPPER_HALVES=1: as before.
+NARROW = [] if sys.platform != "win32" or os.environ.get("SSBU_UPPER_HALVES", "0").strip() not in ("", "0") else ["/clang:-mprefer-vector-width=128", "/clang:-fno-slp-vectorize"]
+# The runtime's own: P and G2H (runtime/rt_marks.h) give pointers to const, and one handed to what writes is an error. With -w clang says
+# nothing even of a warning made an error; -Wno-everything turns off the others alone. Not in the game's flags, which would compile it again.
+CONST_KEPT = ["-Wno-everything", "-Werror=incompatible-pointer-types-discards-qualifiers"]
+CFLAGS = [*(x for f in BASE_CFLAGS for x in (CONST_KEPT if f == "-w" else [f])), *NARROW, "/I", RUNTIME, "/I", os.path.join(ROOT, "third_party", "enet", "include")]
 # runtime/cpu_check.c's: for any x64 processor, as it checks the processor before anything else runs
 CHECK_CFLAGS = [*base_cflags(isa.ANY), "/I", RUNTIME]
 # The generated C's flags: it includes recomp.h or module.h, which read none of the runtime's defines and
 # include folders added to CFLAGS below (SDL3, libopus, libvpx). So their coming and going compiles the
 # runtime again (minutes), not the game (hours: tools/objcache.py keys each object on its command).
-GAME_CFLAGS = [*BASE_CFLAGS, "/I", RUNTIME]
+# And no loops made into vector ones by clang: the width above is a wish only, and its loops over the game's tables kept 32-byte
+# values over a write to the game's memory all the same (main+0x523a80: which slots are in use). With this none of the game's
+# functions has a 32-byte register (tools/upper_halves_check.py looks, before a release). It changes no result: nothing here
+# lets clang reorder floats, in a loop or out of one.
+GAME_NARROW = [*NARROW, "/clang:-fno-vectorize"] if NARROW else []
+GAME_CFLAGS = [*BASE_CFLAGS, *STORE_MARKS, *GAME_NARROW, "/I", RUNTIME]
 # Linking through clang-cl: with lld-link when it is next to clang-cl (else Visual Studio's link.exe),
 # and LINK_OPTIONS after /link. With deps\msvc both are given the system root. clang-cl, given
 # /winsysroot, hands lld-link the root's library folders (-libpath:). lld-link, given /winsysroot:,
@@ -173,6 +246,15 @@ if HAVE_VKD3D:
 NO_CRASH_FILES = "-fno-crash-diagnostics"
 
 
+def compiler_key():
+    """What compiles the game and the runtime, for their objects' keys (objcache.compiler_id): clang-cl, and with
+    deps\\msvc which C runtime and Windows SDK that holds (TOOLCHAIN says their versions; Microsoft's channel gives
+    the newest on the day). The keys do not say where the install stands, so an object moved to an install with
+    another C runtime's headers is told by this."""
+    import objcache
+    return objcache.compiler_id(CLANG) + ("\n" + TOOLCHAIN if WINSYSROOT else "")
+
+
 def compile_one(src, obj, opt="/O2"):
     r = subprocess.run([CLANG, "/c", opt, *CFLAGS, src, "/Fo" + obj], capture_output=True, text=True)
     if r.returncode:
@@ -221,6 +303,42 @@ def link_map(out):
     except OSError:
         pass
     return []
+
+
+LINK_FAILED = 29   # (recomp.py's exit code for LinkFailed: build_game.py then does not blame the PC's memory)
+
+
+LINK_AGAIN = 32   # (the same, and what it stopped at was removed: another run makes it again)
+
+
+class LinkFailed(RuntimeError):
+    """The linker stopped; its errors are the text."""
+
+
+def _run_link(command, out):
+    """command(the map's options) run: the link of `out`. Only the profiler reads the map, so a link that stops over it
+    is done again without it, and never fails a build for it."""
+    options = link_map(out)
+    r = subprocess.run(command(options), capture_output=True, text=True)
+    name = os.path.basename(out[:-4] + ".map")
+    if r.returncode and options and any(name in l and "error" in l.lower() for l in (r.stdout + r.stderr).splitlines()):
+        print(f"the linker could not write {name} (only the profiler reads it): linking again without it", flush=True)
+        try:   # (one left by an earlier link: another program's addresses)
+            os.remove(out[:-4] + ".map")
+        except OSError:
+            pass
+        r = subprocess.run(command([]), capture_output=True, text=True)
+    return r
+
+
+def _held_note(output, out):
+    """The line that names the program or library the linker could not write because it is in use, or ""."""
+    name = os.path.basename(out)
+    for line in output.splitlines():
+        if name in line and re.search(r"permission denied|access is denied|used by another process|user-mapped section", line, re.I):
+            return (f"\n{name} is in use: close the game, and any other program that has it open (an antivirus scanning it, a "
+                    "debugger, a mod tool), then build again")
+    return ""
 
 
 def write_response_file(rsp, paths, encoding="utf-8"):
@@ -306,9 +424,8 @@ def link(objs, exe, options=()):
     res = manifest_res(exe[:-4] + ".res")
     for inputs in ([*objs, res], objs):   # (a linker that takes no .res still links: without the manifest)
         write_response_file(rsp, inputs)
-        r = subprocess.run(link_command(rsp, exe, ["/HIGHENTROPYVA:NO", "/MANIFEST:NO", "/OPT:REF", "/OPT:NOICF",
-                                                   *link_map(exe), *options], EXTRA_LIBS),
-                           capture_output=True, text=True)
+        r = _run_link(lambda map_options: link_command(rsp, exe, ["/HIGHENTROPYVA:NO", "/MANIFEST:NO", "/OPT:REF", "/OPT:NOICF",
+                                                                  *map_options, *options], EXTRA_LIBS), exe)
         if not r.returncode:
             break
         if inputs is objs or ".res" not in r.stdout + r.stderr:
@@ -317,7 +434,7 @@ def link(objs, exe, options=()):
     if r.returncode:
         lines = (r.stdout + r.stderr).splitlines()
         errors = [l for l in lines if "error" in l.lower()] or lines   # (the third-party libraries' CRT warnings drown them)
-        raise RuntimeError("link failed\n" + "\n".join(errors)[:4000] + _damaged_note(r.stdout + r.stderr, objs))
+        raise LinkFailed("link failed\n" + "\n".join(errors)[:4000] + _held_note(r.stdout + r.stderr, exe) + _damaged_note(r.stdout + r.stderr, objs))
     return exe
 
 
@@ -332,22 +449,24 @@ def _damaged_note(output, objs):
     return "\n" + note if note else ""
 
 
-def library_command(rsp, dll):
+def library_command(rsp, dll, map_options=None):
     """clang-cl's command that links the objects listed in `rsp` into the DLL `dll`: the game's modules
     (--game-dll: tools/game_dll.py), as link() links the program but with none of its libraries, which only
     the runtime calls (the game's C reaches the runtime through the tables the library hands it). Placed as
-    the program is (/HIGHENTROPYVA:NO); its one export is the function that hands over those tables."""
+    the program is (/HIGHENTROPYVA:NO); its one export is the function that hands over those tables.
+    map_options: link_map's unless given."""
     return [CLANG, "/nologo", "/LD", *LINK_FLAGS, "@" + rsp, "/Fe" + dll, "/link", *LINK_OPTIONS, "/HIGHENTROPYVA:NO",
-            *link_map(dll)]
+            *(link_map(dll) if map_options is None else map_options)]
 
 
 def link_library(objs, dll):
     """Link objects into a DLL (library_command)."""
     rsp = dll + ".rsp"
     write_response_file(rsp, objs)
-    r = subprocess.run(library_command(rsp, dll), capture_output=True, text=True)
+    r = _run_link(lambda map_options: library_command(rsp, dll, map_options), dll)
     if r.returncode:
         lines = (r.stdout + r.stderr).splitlines()
         errors = [l for l in lines if "error" in l.lower()] or lines
-        raise RuntimeError("the game library's link failed\n" + "\n".join(errors)[:4000] + _damaged_note(r.stdout + r.stderr, objs))
+        raise LinkFailed("the game library's link failed\n" + "\n".join(errors)[:4000] + _held_note(r.stdout + r.stderr, dll) +
+                         _damaged_note(r.stdout + r.stderr, objs))
     return dll

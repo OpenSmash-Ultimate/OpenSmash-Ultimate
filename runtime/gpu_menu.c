@@ -27,6 +27,7 @@
 #include "host.h"
 #include "config_folder.h"
 #include "display.h"
+#include "gpu_backend.h"   /* (ShaderPrep) */
 #include "gpu_menu.h"
 #include "gpu_news.h"
 #include "gpu_friends.h"
@@ -38,6 +39,7 @@
 #include "ui_utf8.h"
 #include "mod_switch.h"
 #include "net.h"
+#include "net_maxping.h"
 #include "pad.h"
 #include "padusb.h"
 #include "settings.h"
@@ -46,15 +48,20 @@
 int gfx_window_focused(void);
 void gfx_closing(void); /* (gpu_d3d11.c) the game is about to end */
 #ifdef _WIN32
+#define D3D11_WORDS "Direct3D 11"
+#else
+#define D3D11_WORDS "DXVK"
+#endif
+#ifdef _WIN32
 int gfx_adapter_names(char names[][64], int max); /* (gpu_d3d11.c) the graphics cards, fastest first */
 #endif
 
 
 static volatile int open_, releasing;
 static volatile int news_open_;   /* the news window (below) */
-int menu_is_open(void) { return open_ || news_open_ || friends_ui_open(); }   /* (the window's keys and pointer come here: the news window's and the friends' too) */
-int menu_blocks_input(void) { return open_ || news_open_ || friends_ui_open() || releasing; }
-const char *menu_text(const char *source) { return ui_text(source); }
+static volatile int wait_on;      /* the wait for the shaders before the first picture (menu_shader_wait) */
+int menu_is_open(void) { return open_ || news_open_ || wait_on || friends_ui_open(); }   /* (the window's keys and pointer come here: the news window's and the friends' too) */
+int menu_blocks_input(void) { return open_ || news_open_ || wait_on || friends_ui_open() || releasing; }
 void menu_let_go(void) { releasing = 1; }   /* (the friends screen closed: the game gets input back once nothing is held) */
 
 /* ---- messages ------------------------------------------------------------------------- */
@@ -73,7 +80,76 @@ static void toast_for(const char *text, unsigned ms)
 }
 
 void menu_toast(const char *text) { toast_for(text, 4000); }
+const char *menu_text(const char *source)
+{
+    if (!ui_locale_initialized) ui_locale_load(display_ini_path());
+    return ui_text(source);
+}
+
+static char corner[240]; /* (menu_corner; toast_lock) */
+static volatile LONG corner_on, corner_lit, corner_w; /* (corner_w: its width as drawn last, in 1080p pixels) */
+#define CORNER_X 40 /* right of the character select's title, in the green strip (1080p pixels from the middle, and from the top) */
+#define CORNER_Y 10
+#define CORNER_H 58
+#define CORNER_MOST 880
+void menu_corner(const char *modes, int lit)
+{
+    AcquireSRWLockExclusive(&toast_lock);
+    snprintf(corner, sizeof corner, "%s%s%s", ui_text("Custom Modes"), modes && *modes ? ": " : "", modes ? modes : "");
+    InterlockedExchange(&corner_lit, lit);
+    InterlockedExchange(&corner_on, modes != NULL);
+    ReleaseSRWLockExclusive(&toast_lock);
+}
+int menu_corner_hit(float x, float y)
+{
+    float top = 540 - y;
+    return corner_on && x >= CORNER_X && x <= CORNER_X + corner_w && top >= CORNER_Y && top <= CORNER_Y + CORNER_H;
+}
+/* The arena's note (hle_rb_core.c online_arena_note): whether the people here can play and watch with rollback, over the player's card at the
+ * right, beside the Message button. Said again twice a second; gone 1.5 s after the last time (a match starts, the arena is left). kind: 0 red, 1 green, 2 grey. */
+static char arena_text[400]; /* (toast_lock) */
+static int arena_kind;
+static volatile ULONGLONG arena_until;
+void menu_arena_note(const char *text, int kind)
+{
+    AcquireSRWLockExclusive(&toast_lock);
+    snprintf(arena_text, sizeof arena_text, "%s", text ? text : "");
+    arena_kind = kind;
+    arena_until = text ? GetTickCount64() + 1500 : 0;
+    ReleaseSRWLockExclusive(&toast_lock);
+}
+static int arena_note_up(void) { return arena_until > GetTickCount64(); }
 void menu_toast_for(const char *text, unsigned ms) { toast_for(text, ms); }   /* (a longer message: hle_rb_core.c quit_watch) */
+
+int game_fight_on(void);      /* (hle_fight_test.c) */
+int game_fight_stale(void);
+int menu_too_old(void)
+{
+    char why[300], t[480];
+    if (!net_too_old(why, sizeof why))
+        return 0;
+    if (!ui_locale_initialized) ui_locale_load(display_ini_path());   /* (it can come before the menu's first frame) */
+    snprintf(t, sizeof t, "%s\n%s", ui_text("Your OpenSmash is too old to play online. Close the game and update it in the launcher."), why);
+    toast_for(t, 12000);
+    fprintf(stderr, "[net] said on screen: this OpenSmash is too old to play online (%s)\n", why);
+    return 1;
+}
+
+int menu_lobby_refused(void)
+{
+    char why[300], t[480];
+    if (menu_too_old())
+        return 1;
+    if (!net_sign_in_first(why, sizeof why))
+        return 0;
+    if (!ui_locale_initialized) ui_locale_load(display_ini_path());
+    /* (the lobby's own words below, where they are not these) */
+    snprintf(t, sizeof t, "%s%s%s", ui_text("Sign in to OpenSmash in the launcher to play online."), strncmp(why, "sign in to OpenSmash", 20) ? "\n" : "",
+             strncmp(why, "sign in to OpenSmash", 20) ? why : "");
+    toast_for(t, 12000);
+    fprintf(stderr, "[net] said on screen: not signed in (%s)\n", why);
+    return 1;
+}
 
 static void copy_room_code(void)
 {
@@ -97,7 +173,7 @@ static void copy_room_code(void)
 static void private_play_notices(void)
 {
     static ULONGLONG next, said;
-    static int copied, connected;
+    static int copied, connected, old;
     ULONGLONG now = GetTickCount64();
     if (now < next)
         return;
@@ -105,7 +181,7 @@ static void private_play_notices(void)
     int kind = net_private_play();
     if (!kind)
         return;
-    char why[480];
+    char why[480], old_why[300];   /* (net_too_old empties its own when this game is not the old one) */
     int state = net_join_state(why, sizeof why);
     if (kind == 1)
     {
@@ -115,8 +191,8 @@ static void private_play_notices(void)
             copied = 1;
             copy_room_code();
         }
-        else if (state == NET_JOIN_REFUSED && (!said || now - said >= 30000))
-        { /* (the port in use: another game hosts already) */
+        else if (state == NET_JOIN_REFUSED && !said)
+        { /* (the port in use: another game hosts already; once, only a new start of the game helps) */
             said = now;
             toast_for(why, 10000);
         }
@@ -130,6 +206,12 @@ static void private_play_notices(void)
             toast_for("Connected to host", 4000);
         }
         said = 0;
+        old = 0;
+    }
+    else if (state == NET_JOIN_REFUSED && (old || net_too_old(old_why, sizeof old_why)))
+    { /* (once, as only an update helps; not over a fight on this PC that goes on meanwhile: after it) */
+        if (!old && !(game_fight_on() && !game_fight_stale()))
+            old = menu_too_old();
     }
     else if ((state == NET_JOIN_REFUSED || state == NET_JOIN_UNREACHABLE) && (!said || now - said >= 30000))
     {
@@ -148,7 +230,7 @@ static void private_play_notices(void)
 int menu_visible(void)
 {
     private_play_notices();
-    return open_ || news_open_ || friends_ui_open() || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
+    return open_ || news_open_ || wait_on || friends_ui_open() || (toast_until && (toast_until == 1 || GetTickCount64() < toast_until)); }
 
 /* ---- keys from the window's thread ---------------------------------------------------- */
 static volatile LONG q[64], q_head, q_tail;
@@ -222,6 +304,7 @@ enum
     P_CUSTOM,
     P_ASSIGN,
     P_CTRLS,
+    P_PICKS, /* the game's page of switches (menu_picks_run): no tab, L / R and the page keys do nothing there */
     PAGES = P_REMAP
 }; /* (the pad's buttons, the keyboard's keys, the pad's sticks: no key of their own) */
 #define SUB_PAGE(p) ((p) == P_REMAP || (p) == P_KEYS || (p) == P_STICKS || (p) == P_RUMBLE || (p) == P_INPUTS || (p) == P_CUSTOM || (p) == P_ASSIGN || (p) == P_CTRLS) /* (a page of the Controllers page's) */
@@ -233,13 +316,13 @@ enum { W_NONE, W_NOW, W_RESTART };
 enum {
     R_NONE, R_WINDOW, R_PACING, R_LATENCY, R_CURSOR, R_OVERLAY, R_SIZE, R_SCALE, R_ASPECT, R_VIEW, R_TIMER, R_GPU,
     R_PAD_LAYOUT, R_PAD_DEADZONE, R_PAD_RUMBLE, R_PAD_TRIGGER, R_PAD_DPAD, R_PAD_STICKTAUNT, R_PAD_REMAP, R_PAD_TEST, R_PAD_RESET,
-    R_PAD_STICKS, R_PAD_RECAL, R_STICKS_BACK, R_PAD_RUMBLEPAGE, R_PAD_INPUTS, R_RUMBLE_BACK, R_INPUTS_BACK, R_CUSTOM_BACK,
+    R_PAD_STICKS, R_PAD_RECAL, R_PAD_CAL, R_STICKS_BACK, R_PAD_RUMBLEPAGE, R_PAD_INPUTS, R_RUMBLE_BACK, R_INPUTS_BACK, R_CUSTOM_BACK,
     R_RUMBLE, R_GC_SWITCH, R_KEYBOARD, R_BACKGROUND, R_PADS_FILE,
-    R_NET_STATUS, R_NET_COPY_CODE, R_NET_MODE, R_NET_CODE, R_NET_SERVER, R_NET_NAME, R_NET_DIRECT, R_NET_PROTOCOL,
+    R_NET_STATUS, R_NET_COPY_CODE, R_NET_MODE, R_NET_CODE, R_NET_SERVER, R_NET_NAME, R_NET_DIRECT, R_NET_ROOMS_RELAY, R_NET_PROTOCOL,
     R_LOBBY, R_MATCH_FIND, R_MATCH_CANCEL, R_ROOMS,
     R_UI_LANGUAGE, R_LANGUAGE, R_VOLUME, R_UW_ONLINE, R_OPEN_LOGS, R_RESTART, R_QUIT, R_REMAP_BACK, R_MODS_STATE, R_MOD_CODE, R_MODS_OFF, R_LAN_ROOMS,
-    R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION,
-    R_FRAMERATE, R_MOTION,
+    R_KEYS, R_KEYS_BACK, R_KEYS_RESET, R_RENDERER, R_ROOMS_PREV, R_ROOMS_NEXT, R_ROOMS_GAME_PAGE, R_RUNAHEAD, R_NET_ROLLBACK, R_NET_DELAY, R_NET_REGION, R_NET_MAX_PING,
+    R_FRAMERATE, R_MOTION, R_KB_MOVE,
     R_PADSEL_FIRST = 300, /* + the controller's place (PAD_SLOTS at most): opens its settings */
     R_REMAP_FIRST = 100,  /* + console button */
     R_MOD_FIRST = 200,    /* + the mod's place in mods.json (MENU_MODS at most) */
@@ -247,9 +330,11 @@ enum {
     R_OSK = 500,          /* the game's own text box (menu_osk_run) */
     /* (after the ranges above) */
     R_ASSIGN, R_ASSIGN_BACK, R_ASSIGN_WAIT, R_REMAP_RESET, R_STICKS_RESET, R_RUMBLE_RESET, R_CTRLS, R_CTRLS_BACK,
-    R_ROOM_FIRST = 600    /* + the room's place on the page of rooms shown (ROOM_PAGE at most); the plain ids before R_REMAP_FIRST (100) stay under it */
+    R_PICK_PLAY, R_PICK_CYCLE, /* (menu_picks_run's page) */
+    R_ROOM_FIRST = 600,   /* + the room's place on the page of rooms shown (ROOM_PAGE at most); the plain ids before R_REMAP_FIRST (100) stay under it */
+    R_PICK_FIRST = 700    /* + the switch's place on menu_picks_run's page (MENU_PICKS at most) */
 };
-_Static_assert(R_MOTION < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
+_Static_assert(R_KB_MOVE < R_REMAP_FIRST, "the plain row ids must stay under R_REMAP_FIRST");
 #define IS_KEY(id) ((id) >= R_KEY_FIRST && (id) < R_KEY_FIRST + PAD_KEYS)
 #define IS_REMAP(id) ((id) >= R_REMAP_FIRST && (id) < R_REMAP_FIRST + 16)
 
@@ -285,7 +370,7 @@ static Row *add(int id, int kind, int when, const char *label, const char *help)
 }
 
 /* ---- state ---------------------------------------------------------------------------- */
-static int page, sel[P_CTRLS + 1], top[P_CTRLS + 1];
+static int page, sel[P_PICKS + 1], top[P_PICKS + 1];
 static int pad_slot = -1;           /* the pad the Controllers page sets up */
 static int confirm;                 /* a row asking yes or no */
 static int foot, foot_page;         /* the cursor on Restart game (1) or Quit game (2), under foot_page's rows */
@@ -296,9 +381,12 @@ static u32 capture_held;
 static ULONGLONG capture_until;
 static int capture_key = -1;     /* the keyboard binding a new key is wanted for */
 static int capture_key_held = 1; /* (keys still held from before: they must go first) */
+int menu_takes_text(void) { return open_ && capture_key < 0 && capture_button < 0; }   /* (Linux's window: gpu_menu.h) */
 static ULONGLONG capture_quiet;  /* until then the window's queued keys are passed over (the key just bound) */
 static int restart_pending;
 static int *overlay_on;           /* the frame-rate overlay's switch (gpu_d3d11.c) */
+static int *overlay_details;      /* and the switch of its details (F2), so that the row can show and set all three steps */
+void menu_overlay_details(int *details) { overlay_details = details; }
 /* Switch player: the controllers claimed so far, in player order */
 static int assign_n = 1, assign_dirty, assign_wait;
 static char assign_guid[PAD_SLOTS][100]; /* (each claimed pad's own unit) */
@@ -330,13 +418,20 @@ static int built_page = -1; /* the page build() made last (-1: none since the me
 static volatile LONG osk_state;
 static char osk_title[160], osk_text[1024];
 static int osk_max = 32, osk_min, osk_scripted; /* (osk_scripted: SSBU_MENU_OSK's, nobody waits for it) */
+/* The game's page of switches (menu_picks_run, hle_applet.c's web pages): asked from the game's thread, shown as the
+ * P_PICKS page and answered here, as the keyboard is. 0 none, 1 asked, 2 open, 3 Play, 4 backed out. */
+static volatile LONG picks_state;
+static char picks_title[160];
+static const MenuPick *picks_toggles, *picks_cycle;
+static int picks_n, picks_ncycle, picks_max, picks_cycle_at, picks_back_page;
+static int picks_on[MENU_PICKS], picks_live;
 
-static struct { int mode; char custom[128], code[40], name[40], host_room[40]; int direct, protocol, rollback; } net;
+static struct { int mode; char custom[128], code[40], name[40], host_room[40]; int direct, rooms_relay, protocol, rollback; } net;
 enum { NET_PUBLIC, NET_PRIVATE, NET_CUSTOM, NET_OFFLINE, NET_LAN, NET_HOST, NET_MODE_COUNT };
-/* (the first choice is the official lobby: relay only, one server a region - net_region.c. OpenSmash 0.5.0: Epic Online
- * Services are gone, and an "eos" line in online_server.txt reads as the official lobby, net_relay.c) */
-static const char *const NET_MODES[NET_MODE_COUNT] = {"official lobby (relay only, EU / NA East / SA)", "private lobby (a code)", "your own server", "offline",
-                                                      "this network (LAN)", "host a room (this PC)"};
+/* (the first choice is the official lobby: one server a region - net_region.c. OpenSmash 0.5.0: Epic Online
+ * Services are gone, and an "eos" line in online_server.txt reads as the official lobby, net_relay.c. The names are the
+ * launchers' own: OpenSmash.Launcher/SettingCatalog.cs, lobby) */
+static const char *const NET_MODES[NET_MODE_COUNT] = {"Official servers", "Private lobby", "Your own server", "Offline", "LAN", "Host a room"};
 
 static void net_load(void)
 {
@@ -365,6 +460,8 @@ static void net_load(void)
     settings_line_read(config_path(CONFIG_ONLINE_NAME), net.name, sizeof net.name);
     char direct[16] = "";
     net.direct = !(settings_line_read(config_path(CONFIG_ONLINE_DIRECT), direct, sizeof direct) && !_strnicmp(direct, "off", 3));
+    char relay[16] = "";   /* (net_relay.c reads it the same way) */
+    net.rooms_relay = !(settings_line_read(config_path(CONFIG_ONLINE_ROOMS_RELAY), relay, sizeof relay) && !_strnicmp(relay, "off", 3));   /* (on until the player chose) */
     char rollback[16] = "";   /* (net_relay.c's net_rollback_default reads it the same way) */
     net.rollback = !(settings_line_read(config_path(CONFIG_ONLINE_ROLLBACK), rollback, sizeof rollback) && !_strnicmp(rollback, "off", 3));   /* (on by default: net_relay.c) */
     char protocol[16] = "";   /* (net_relay.c reads it the same way) */
@@ -466,13 +563,19 @@ static void open_menu(void)
     fprintf(stderr, "[menu] open\n");
 }
 
+static void cal_close(void);
 static void close_menu(void)
 {
     if (!open_)
         return;
     if (osk_state == 2)
         InterlockedExchange(&osk_state, 4); /* (the game's text box closed with the menu: cancelled) */
+    if (picks_state == 2)
+        InterlockedExchange(&picks_state, 4); /* (the game's page of switches closed with the menu: backed out) */
+    if (page == P_PICKS)
+        page = picks_back_page; /* (the menu opens on the page it was on before, next time) */
     confirm = editing = 0;
+    cal_close();
     capture_button = capture_key = -1;
     releasing = 1; /* (the game gets input back once nothing is held) */
     open_ = 0;
@@ -521,7 +624,59 @@ static void load_pins(void)
 static PadInfo pads[PAD_SLOTS];
 static int npads_connected;
 
-static const char *on_off(int v) { return ui_text(v ? "on" : "off"); }
+/* Calibrate sticks: the pad it measures (its slot + 1), 0 not open. */
+static int cal_open;
+static const PadInfo *cal_pad(void) { return cal_open && pads[cal_open - 1].connected ? &pads[cal_open - 1] : NULL; }
+/* The sticks rolled all the way around: bit 0 the left, bit 1 the right. */
+static int cal_done(const PadInfo *p) { return p->cal_phase != PAD_CAL_REACH ? 0 : (p->cal_turn[0] == PAD_CAL_FULL) | (p->cal_turn[1] == PAD_CAL_FULL) << 1; }
+static void cal_close(void)
+{
+    if (cal_open)
+        pad_cal_stop((u32)cal_open - 1);
+    cal_open = 0;
+}
+static const char *const CAL_KEYS[2] = {"left_calibration", "right_calibration"};
+static void cal_save(void)
+{
+    const PadInfo *p = cal_pad();
+    int done = p ? cal_done(p) : 0;
+    if (!done)
+        return;
+    char section[128];
+    snprintf(section, sizeof section, "device %s", p->cal_section);
+    for (int k = 0; k < 2; k++)
+        if (done >> k & 1)
+        { /* (a stick not rolled around keeps what it had) */
+            char v[96];
+            const i32 *c = p->cal[k];
+            snprintf(v, sizeof v, "%d, %d, %d, %d, %d, %d", c[0], c[1], c[2], c[3], c[4], c[5]);
+            settings_ini_set(pad_ini_path(), section, CAL_KEYS[k], v);
+            fprintf(stderr, "[menu] [%s] %s = %s\n", section, CAL_KEYS[k], v);
+        }
+    pad_reload();
+    cal_close();
+    menu_toast(done == 3 ? "Both sticks calibrated" : done == 1 ? "Left stick calibrated" : "Right stick calibrated");
+}
+
+static const char *on_off(int v) { return ui_text(v ? "On" : "Off"); }
+
+/* What a row shows, in the launchers' words (OpenSmash.Launcher/SettingCatalog.cs Labels, SettingDefaults.cs); the
+ * values written to the files stay as they are. */
+static const char *region_name(const NetRegion *r)
+{
+    return !strcmp(r->id, "eu") ? "Europe" : !strcmp(r->id, "na-east") ? "North America East" : r->label;
+}
+
+static const char *language_name(const char *code) /* (SettingDefaults.LanguageLabels, in LANGUAGE_CODES' order) */
+{
+    static const char *const NAMES[LANGUAGE_COUNT] = {"Japanese", "English (US)", "English (UK)", "French", "French (Canada)", "German", "Italian",
+                                                      "Spanish (Spain)", "Spanish (Latin America)", "Chinese (Simplified)", "Chinese (Traditional)",
+                                                      "Korean", "Dutch", "Russian"};
+    for (int k = 0; k < LANGUAGE_COUNT; k++)
+        if (!strcmp(code, LANGUAGE_CODES[k]))
+            return NAMES[k];
+    return code;
+}
 
 static void note_env(Row *r, const char *var)
 {
@@ -566,7 +721,7 @@ static void help_set(Row *r, const char *fmt, ...)
 
 static const char *who(const char *name) { return name[0] ? name : "the other player"; }
 
-/* This game looks for its private room on the local network (Play online in > this network: net.h's LAN discovery). */
+/* This game looks for its private room on the local network (Online mode > LAN: net.h's LAN discovery). */
 static int net_on_lan(void)
 {
     int st = net_lan(NULL, NULL);
@@ -591,7 +746,7 @@ static void lan_row(int looking)
     else if (lan == NET_LAN_ANNOUNCING)
     {
         snprintf(r->value, sizeof r->value, "announced");
-        r->help = "Games on this network set to Play online in > this network find your room by themselves, no address or code needed.";
+        r->help = "Games on this network set to Online mode > LAN find your room by themselves, no address or code needed.";
     }
     else
     {
@@ -892,7 +1047,7 @@ static void build_lobby(int fresh)
     {
     case LB_OFFLINE:
         snprintf(r->value, sizeof r->value, "offline");
-        r->help = "The online lobby's room browser and matchmaking. You're offline: choose a lobby in Online > Play online in, set "
+        r->help = "The online lobby's room browser and matchmaking. You're offline: choose a lobby in Online > Online mode, set "
                   "Netplay version to 3 (below), then restart the game.";
         break;
     case LB_HOSTING:
@@ -911,7 +1066,7 @@ static void build_lobby(int fresh)
             snprintf(r->value, sizeof r->value, "no room on this network yet");
         else
             snprintf(r->value, sizeof r->value, "looking on this network...");
-        r->help = "Play online in > this network: the game joins a private room hosted on your local network by itself, and keeps "
+        r->help = "Online mode > LAN: the game joins a private room hosted on your local network by itself, and keeps "
                   "looking until one starts. Its players find each other's rooms in Local Wireless > Rooms List. The room browser and "
                   "matchmaking are the online lobby's.";
         break;
@@ -924,6 +1079,12 @@ static void build_lobby(int fresh)
                   "SSBU_NET_PROTOCOL=3.";
         break;
     case LB_CONNECTING:
+        if (net_too_old((char[300]){0}, 300))
+        {
+            snprintf(r->value, sizeof r->value, "update your OpenSmash");
+            r->help = "Your OpenSmash is too old to play online. Close the game and update it in the launcher.";
+            break;
+        }
         snprintf(r->value, sizeof r->value, "%s", net_unreachable() ? "no answer from the lobby" : "connecting...");
         r->help = "Waiting for the lobby (Online > Now says more).";
         break;
@@ -1052,18 +1213,19 @@ static void build(void)
     {
     case P_DISPLAY:
 #ifdef __APPLE__
-        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window", "Windowed: a normal window. Borderless and full screen: macOS's full screen, in a space of its own. Option+Return switches too.");
+        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window mode", "Windowed: a normal window. Borderless and Fullscreen: macOS's full screen, in a space of its own. Option+Return switches too.");
 #else
-        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window", "Windowed: a normal window. Borderless: covering the monitor. Full screen: borderless and always on top. F11 switches too.");
+        r = add(R_WINDOW, K_CHOICE, W_NOW, "Window mode", "Windowed: a normal window. Borderless: covering the monitor. Fullscreen: borderless and always on top. F11 switches too.");
 #endif
-        snprintf(r->value, sizeof r->value, "%s", ds.mode == DISPLAY_BORDERLESS ? "borderless" : ds.mode == DISPLAY_FULLSCREEN ? "full screen"
-                                                                                                                               : "windowed");
+        snprintf(r->value, sizeof r->value, "%s", ds.mode == DISPLAY_BORDERLESS ? "Borderless" : ds.mode == DISPLAY_FULLSCREEN ? "Fullscreen"
+                                                                                                                               : "Windowed");
         note_env(r, "SSBU_WINDOW");
         r = add(R_PACING, K_CHOICE, W_NOW, "Frame pacing",
-                "Clock: a steady 60 frames a second. VRR: for G-Sync / FreeSync monitors, smoothest with borderless (tears without VRR). Display: follow a 60/120/240 Hz monitor's own refresh.");
-        snprintf(r->value, sizeof r->value, "%s", ds.pacing == PACING_VRR ? "vrr" : ds.pacing == PACING_DISPLAY ? "display"
-                                                                                                                : "clock");
+                "Steady 60: always 60 frames a second. G-Sync / FreeSync: for those monitors, smoothest with borderless (tears on other monitors). Match monitor refresh: follow a 60/120/240 Hz monitor's own refresh.");
+        snprintf(r->value, sizeof r->value, "%s", ds.pacing == PACING_VRR ? "G-Sync / FreeSync" : ds.pacing == PACING_DISPLAY ? "Match monitor refresh"
+                                                                                                                              : "Steady 60");
         note_env(r, "SSBU_PACING");
+#ifndef __APPLE__   /* (macOS draws 60 whatever is chosen: gpu_display.c display_refresh_mult) */
         r = add(R_FRAMERATE, K_CHOICE, W_NOW, "Frame rate",
                 "How many frames a second the game draws during offline fights: 60, 120 or 240. Its logic stays at 60, so it plays at "
                 "its normal speed (240 keeps Steve's NIL timing as at 60). Menus and online matches run at 60. The PC must keep up: a missed frame is a slowdown.");
@@ -1075,6 +1237,7 @@ static void build(void)
                 "second at most. Extrapolate: no delay, may overshoot a little when something turns at once. Off: as the game draws it.");
         { int mo = display_motion(); snprintf(r->value, sizeof r->value, "%s", mo == 2 ? "extrapolate" : mo == 1 ? "interpolate" : "off"); }
         note_env(r, "SSBU_MOTION");
+#endif
         r = add(R_LATENCY, K_CHOICE, W_NOW, "Frames queued ahead", "How many frames the graphics card may work ahead: 1 is the most responsive, 3 the smoothest on a busy PC. "
                 "Vulkan keeps 2 at least (with 1 the processor and the card wait for each other every frame).");
         snprintf(r->value, sizeof r->value, "%d", ds.latency);
@@ -1093,10 +1256,13 @@ static void build(void)
             note_env(r, "SSBU_RUNAHEAD");
         }
 #endif
-        r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide the mouse pointer", "Hides the pointer over the game after 2 seconds without moving it.");
-        snprintf(r->value, sizeof r->value, "%s", on_off(ds.hide_cursor));
-        r = add(R_OVERLAY, K_CHOICE, W_NOW, "Frame rate in the corner", "The frame rate and a graph of frame times (F1 shows or hides it while playing; F2 adds details).");
-        snprintf(r->value, sizeof r->value, "%s", on_off(overlay_on ? *overlay_on : ds.overlay));
+        r = add(R_CURSOR, K_CHOICE, W_NOW, "Hide mouse cursor", "Hides the cursor over the game after 2 seconds without moving it.");
+        snprintf(r->value, sizeof r->value, "%s", ds.hide_cursor ? "When idle" : "Never");
+        r = add(R_OVERLAY, K_CHOICE, W_NOW, "Show FPS", "The frame rate and a graph of frame times (F1 shows or hides it while playing; F2 adds details).");
+        {   /* (overlay = 0, 1, 2 in display.ini: off, the frame rate, with its details) */
+            int level = overlay_on ? (*overlay_on ? (overlay_details && *overlay_details ? 2 : 1) : 0) : ds.overlay;
+            snprintf(r->value, sizeof r->value, "%s", ui_text(level == 2 ? "Details" : level ? "FPS" : "Off"));
+        }
         note_env(r, "SSBU_OVERLAY");
 #ifdef __APPLE__
         r = add(R_SIZE, K_CHOICE, W_RESTART, "Window size", "The size of the game's window when it is not full screen, in points (on a Retina display, a point is 2 x 2 pixels).");
@@ -1117,17 +1283,18 @@ static void build(void)
         r = add(R_SCALE, K_CHOICE, scale_when, "Render scale",
                 "How many times 1920x1080 the game draws at: sharper on a big screen, more work for the graphics card. Auto: as many pixels as the window has.");
         if (ds.render_scale <= 0)
-            snprintf(r->value, sizeof r->value, "auto");
-        else
-            snprintf(r->value, sizeof r->value, "%gx", ds.render_scale);
+            snprintf(r->value, sizeof r->value, "Auto (match window)");
+        else /* (x, not the launchers' ×: the menu's font has only the characters its catalogs use) */
+            snprintf(r->value, sizeof r->value, "%gx%s", ds.render_scale, ds.render_scale == 1 ? " (1080p)" : ds.render_scale == 1.5f ? " (1620p)"
+                                                                           : ds.render_scale == 2 ? " (4K)" : ds.render_scale == 3 ? " (6K)" : "");
         note_env(r, "SSBU_RENDER_SCALE");
         int original = !_stricmp(display_aspect_setting(), "16:9"), locked = display_shape_locked();
         r = add(R_ASPECT, K_CHOICE, W_NOW, "Aspect ratio",
                 "16:9 (original) is the game as it was made. A wider aspect ratio shows more of the stage at the sides without stretching "
                 "anything, and fights play exactly as they do at 16:9. The damage meters stay in the middle; menus and panels move to the sides. 21:9 and 32:9 match your monitor "
-                "when it is close to that shape, and auto always matches your monitor. Online matches are played at 16:9. "
+                "when it is close to that shape, and Auto always matches your monitor. Online matches are played at 16:9. "
                 "Not on macOS yet.");
-        snprintf(r->value, sizeof r->value, "%s%s", display_aspect_setting(), original ? " (original)" : "");
+        snprintf(r->value, sizeof r->value, "%s", !_stricmp(display_aspect_setting(), "auto") ? "Auto (match monitor)" : display_aspect_setting());
         if (locked && !original) snprintf(r->note, sizeof r->note, "not on macOS yet");
         note_env(r, "SSBU_ASPECT");
         r = add(R_VIEW, original || locked ? K_INFO : K_CHOICE, W_NOW, "Viewtype",
@@ -1149,26 +1316,29 @@ static void build(void)
         note_env(r, "SSBU_TIMER");
 #ifdef _WIN32
         r = add(R_GPU, K_CHOICE, W_RESTART, "Graphics card", "Auto picks the fastest card (on a laptop, the NVIDIA or AMD one). Pick another to use it instead.");
-        snprintf(r->value, sizeof r->value, "%s", ds.gpu);
+        snprintf(r->value, sizeof r->value, "%s", !_stricmp(ds.gpu, "auto") ? "Auto (fastest)" : !_stricmp(ds.gpu, "warp") ? "WARP (no card, slow)" : ds.gpu);
         note_env(r, "SSBU_GPU");
 #endif
-#ifndef __APPLE__
+#ifndef __APPLE__   /* (Linux too: since 0.6.4 it draws with Vulkan, and DXVK is the other choice) */
         r = add(R_RENDERER, K_CHOICE, W_RESTART, "Renderer",
 #ifdef _WIN32
-                "auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. direct3d11 or vulkan: that one on any card."
+                "Auto: Vulkan on an AMD, NVIDIA or Intel card (no first-use stutter there), Direct3D 11 on any other. Direct3D 11 or Vulkan: that one on any card."
                 " If Vulkan cannot start (its shaders come from ssbu_glslang.dll beside the game, which needs the Visual C++ runtime), or"
                 " stopped the game in its first seconds twice in a row, or lost the graphics device with this driver, Direct3D 11 draws and the log says why."
+#elif defined(__linux__)
+                "auto: Vulkan, and DXVK (Direct3D 11 on Vulkan) if Vulkan cannot start, or stopped the game in its first seconds twice in a row;"
+                " the log says why. direct3d11: DXVK. vulkan: Vulkan."
 #else
                 "DXVK: Direct3D 11 on Vulkan, the renderer the game is played and tested with. Vulkan: in development; until it can draw the game, "
                 "the game checks Vulkan at its start, says what it found in its log, and draws as before."
 #endif
                 );
-        snprintf(r->value, sizeof r->value, "%s", renderer_name(ds.renderer));
-#ifdef _WIN32
+        snprintf(r->value, sizeof r->value, "%s", ds.renderer == RENDERER_VULKAN ? "Vulkan" : ds.renderer == RENDERER_D3D11 ? D3D11_WORDS : "Auto");
+#ifndef __APPLE__
         /* (auto says which one it picked: a player on an NVIDIA card read "auto" as Vulkan, 2026-11-10. Only while the
          * setting is the one this start began with: display_renderer() is what the renderer was chosen from.) */
         if (ds.renderer == RENDERER_DEFAULT && display_renderer() == RENDERER_DEFAULT)
-            snprintf(r->value, sizeof r->value, "auto (%s)", gfx_renderer() == RENDERER_VULKAN ? "Vulkan" : "Direct3D 11");
+            snprintf(r->value, sizeof r->value, "Auto (%s)", gfx_renderer() == RENDERER_VULKAN ? "Vulkan" : D3D11_WORDS);
 #endif
         note_env(r, "SSBU_RENDERER");
 #endif
@@ -1186,14 +1356,21 @@ static void build(void)
         }
         if (npads_connected >= 2) /* (one controller has nothing to switch) */
             add(R_ASSIGN, K_ACTION, W_NONE, "Switch player...", "Choose which controller is player 1, 2, 3 ...: press A on each, in order.");
-        r = add(R_KEYBOARD, K_CHOICE, W_NOW, "Keyboard plays as",
+        r = add(R_KEYBOARD, K_CHOICE, W_NOW, "Keyboard player",
                 "The keyboard adds to this player. Its keys: Keyboard keys... (by default arrows move, Z X C V are A B X Y, A S are L R, Q W are ZL ZR, Enter is +, I J K L the right stick).");
         if (pad_keyboard_slot() < 0)
-            snprintf(r->value, sizeof r->value, ui_text("nobody"));
+            snprintf(r->value, sizeof r->value, ui_text("None"));
         else
-            snprintf(r->value, sizeof r->value, ui_text("player %d"), pad_keyboard_slot() + 1);
-        add(R_KEYS, K_ACTION, W_NONE, "Keyboard keys...", "Which key is each of the game's buttons and stick directions ([keyboard] in controllers.ini).");
-        r = add(R_BACKGROUND, K_CHOICE, W_NOW, "Pads when not focused", "On: controllers work while another window is in front. Off: only while the game's window is.");
+            snprintf(r->value, sizeof r->value, ui_text("Player %d"), pad_keyboard_slot() + 1);
+        r = add(R_KB_MOVE, K_CHOICE, W_NOW, "Keyboard controls",
+                "Standard: a direction key pushes the stick fully, Shift part way. Smash Flash 2: a key walks, pressed twice it dashes. Leverless: plays like a leverless controller, after HayBox, on W A S D with one modifier (Shift); it has its own Keyboard keys...");
+        {
+            static const char *const MOVES[PAD_MOVES] = {"Standard", "Smash Flash 2", "Leverless (WASD)"};
+            snprintf(r->value, sizeof r->value, "%s", ui_text(MOVES[pad_keyboard_movement()]));
+        }
+        note_env(r, "SSBU_KEYBOARD_MOVEMENT");
+        add(R_KEYS, K_ACTION, W_NONE, "Keyboard keys...", "Which key is each of the game's buttons and stick directions ([keyboard] in controllers.ini; [leverless] for the Leverless controls).");
+        r = add(R_BACKGROUND, K_CHOICE, W_NOW, "Controllers in background", "On: controllers work while another window is in front. Off: only while the game's window is.");
         snprintf(r->value, sizeof r->value, "%s", on_off(pad_background()));
         r = add(R_PADS_FILE, K_ACTION, W_NONE, "Open controllers.ini", "Everything else, by hand: settings per kind of pad, more remaps. Changes there count at the next start.");
         snprintf(r->value, sizeof r->value, "%s", pad_ini_path());
@@ -1233,7 +1410,7 @@ static void build(void)
                     pad_is_gc(pad) ? "How far L / R are pulled before the game counts them as pressed. (1:1 w/ Switch) is the game's own press point."
                                    : "How far a trigger is pulled before it counts as ZL / ZR. (default) marks the value the game starts with.");
             snprintf(r->value, sizeof r->value, "%d%%%s", pad->trigger, pad->trigger != trigger_default(pad) ? "" : pad_is_gc(pad) ? " (1:1 w/ Switch)" : " (default)");
-            add(R_PAD_RESET, K_ACTION, W_NOW, "Reset controller to defaults", "Everything set for this controller on these pages (face buttons, buttons, dead zone, stick taunts, rumble strength, D-pad moves, trigger press point) goes back to the defaults. Asks first.");
+            add(R_PAD_RESET, K_ACTION, W_NOW, "Reset controller to defaults", "Everything set for this controller on these pages (face buttons, buttons, dead zone, stick range, stick taunts, rumble strength, D-pad moves, trigger press point) goes back to the defaults. Asks first.");
             set_pad_notes(pad);
         }
         break;
@@ -1277,13 +1454,16 @@ static void build(void)
     case P_KEYS:
         r = add(R_KEYS_BACK, K_ACTION, W_NONE, "< Back", "Back to the controllers' settings.");
         snprintf(r->value, sizeof r->value, "Controllers");
-        for (int i = 0; i < PAD_KEYS; i++)
+        for (int i = 0; i < pad_key_count(); i++)
         {
             int b = i < 16 ? REMAP_ORDER[i] : i;
             r = add(R_KEY_FIRST + b, K_ACTION, W_NOW, pad_key_label(b), "A or Enter: then press the key for this. Y or Delete: its default again.");
             pad_key_names(b, r->value, sizeof r->value);
         }
-        add(R_KEYS_RESET, K_ACTION, W_NOW, "Reset keys to defaults", "Every key back to its default: arrows, Z X C V, A S, Q W, Enter, Backspace, I J K L, Shift to walk. Asks first.");
+        add(R_KEYS_RESET, K_ACTION, W_NOW, "Reset keys to defaults",
+            pad_keyboard_movement() == PAD_MOVE_LEVERLESS
+                ? "Every key of the WASD layout back to its default: W A S D move, Shift is the modifier, U is A, O is B, Space jumps, E and Semicolon shield, Q and P grab, I J K L the right stick, the arrows the d-pad. Asks first."
+                : "Every key back to its default: arrows, Z X C V, A S, Q W, Enter, Backspace, I J K L, Shift to walk. Asks first.");
         break;
     case P_STICKS:
     {
@@ -1303,6 +1483,11 @@ static void build(void)
                     "Measures the sticks' centre and reach again: let go of the sticks and triggers, then A or Enter. "
                     "(They are measured as the controller is plugged in, too.)");
         }
+        if (pad && pad->usb_port < 0)
+        {
+            r = add(R_PAD_CAL, K_ACTION, W_NOW, "Calibrate sticks", "Measures this controller's sticks: where they rest, and how far they go each way. For a stick that drifts or stops short of the edge.");
+            snprintf(r->value, sizeof r->value, "%s", ui_text(pad->calibrated == 3 ? "Both sticks" : pad->calibrated == 1 ? "Left stick" : pad->calibrated == 2 ? "Right stick" : "None"));
+        }
         if (pad)
         {
             r = add(R_PAD_DEADZONE, K_CHOICE, W_NOW, "Stick dead zone", "How much of the sticks' travel around the centre is ignored: raise it if a worn stick drifts.");
@@ -1311,8 +1496,43 @@ static void build(void)
                 snprintf(r->value, sizeof r->value, "none (1:1 Switch)"); /* (the default 10 stands aside there; another value counts) */
             r = add(R_PAD_STICKTAUNT, K_CHOICE, W_NOW, "Stick taunts", "On: the left stick's four directions press the taunt buttons and the stick no longer moves (use with D-pad moves). Off: the stick is the stick.");
             snprintf(r->value, sizeof r->value, "%s", on_off(pad->stick_taunts));
-            add(R_STICKS_RESET, K_ACTION, W_NOW, "Reset sticks to defaults", "The dead zone and stick taunts of this controller back to their defaults (and, for a GameCube adapter, the stick scaling). Asks first.");
+            add(R_STICKS_RESET, K_ACTION, W_NOW, "Reset sticks to defaults", "The dead zone, the range, the calibration and stick taunts of this controller back to their defaults (and, for a GameCube adapter, the stick scaling). Asks first.");
             set_pad_notes(pad);
+        }
+        break;
+    }
+    case P_PICKS:
+    {
+        int n_on = 0;
+        for (int k = 0; k < picks_n; k++)
+            n_on += picks_on[k] != 0;
+        r = add(R_PICK_PLAY, K_ACTION, W_NONE, picks_live ? "Done" : "Play!",
+                picks_live ? "Use the modes switched on below. B or Esc: back, with nothing changed." : "Start with the modes switched on below. B or Esc: back, with none of them.");
+        if (n_on || (picks_ncycle && picks_cycle_at > 0))
+        {
+            char *v = r->value;
+            size_t room = sizeof r->value;
+            v[0] = 0;
+            if (picks_ncycle && picks_cycle_at > 0)
+                snprintf(v, room, "%s", picks_cycle[picks_cycle_at].label);
+            for (int k = 0; k < picks_n; k++)
+                if (picks_on[k])
+                {
+                    size_t len = strlen(v);
+                    snprintf(v + len, room - len, "%s%s", len ? ", " : "", picks_toggles[k].label);
+                }
+        }
+        else
+            snprintf(r->value, sizeof r->value, "%s", ui_text("No modes"));
+        if (picks_ncycle)
+        {
+            r = add(R_PICK_CYCLE, K_CHOICE, W_NONE, picks_cycle[0].label, picks_cycle[picks_cycle_at].help);
+            snprintf(r->value, sizeof r->value, "%s", picks_cycle_at > 0 ? picks_cycle[picks_cycle_at].label : ui_text("None"));
+        }
+        for (int k = 0; k < picks_n && k < MENU_PICKS; k++)
+        {
+            r = add(R_PICK_FIRST + k, K_CHOICE, W_NONE, picks_toggles[k].label, picks_toggles[k].help);
+            snprintf(r->value, sizeof r->value, "%s", on_off(picks_on[k]));
         }
         break;
     }
@@ -1425,10 +1645,10 @@ static void build(void)
             snprintf(r->value, sizeof r->value, ui_text("yuzu version 1"));
             break;
         }
-        r = add(R_NET_MODE, K_CHOICE, W_RESTART, "Play online in",
-                "Official lobby: everyone's rooms on your region's server (EU / NA East / SA); every match is relayed, so no player's address reaches another. "
-                "Private: only players with the same code. Your own server: host:port. "
-                "Offline: no netplay. This network: a private room hosted on your local network, found by itself.");
+        r = add(R_NET_MODE, K_CHOICE, W_RESTART, "Online mode",
+                "Official servers: everyone's rooms on your region's server (EU / NA East / SA). "
+                "Private lobby: only players with the same code. Your own server: host:port. "
+                "Offline: no netplay. LAN: a private room hosted on your local network, found by itself.");
         snprintf(r->value, sizeof r->value, "%s", ui_text(NET_MODES[net.mode]));
         if (net.mode == NET_HOST)
             r->help = ui_text("Host a room: this PC runs the room while the game is open, and friends can see your IP address. Once the game "
@@ -1445,13 +1665,13 @@ static void build(void)
             else
             {
                 r = add(R_NET_CODE, K_TEXT, W_RESTART, "Lobby code", "Players with the same code see each other's rooms (letters and digits, no spaces).");
-                snprintf(r->value, sizeof r->value, "%s", net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "(none)"));
+                snprintf(r->value, sizeof r->value, "%s", net.code[0] ? net.code : (net.mode == NET_PRIVATE ? "friends" : "Not set"));
             }
         }
         if (net.mode == NET_CUSTOM)
         {
-            r = add(R_NET_SERVER, K_TEXT, W_RESTART, "Server", "The lobby server's address and port, e.g. 192.168.1.20:39420.");
-            snprintf(r->value, sizeof r->value, "%s", net.custom[0] ? net.custom : "(none)");
+            r = add(R_NET_SERVER, K_TEXT, W_RESTART, "Server address", "The lobby server's address and port, e.g. 192.168.1.20:39420.");
+            snprintf(r->value, sizeof r->value, "%s", net.custom[0] ? net.custom : "Not set");
         }
         if (net.mode == NET_PUBLIC || net.mode == NET_PRIVATE)
         { /* (the official lobbies, one a region: net_region.c; config/server_region.txt, the launcher's too) */
@@ -1462,21 +1682,37 @@ static void build(void)
             if (other)
                 snprintf(r->value, sizeof r->value, "%.60s", net_official_lobby());
             else if (region >= 0)
-                snprintf(r->value, sizeof r->value, "%s", NET_REGIONS[region].label);
+                snprintf(r->value, sizeof r->value, "%s", region_name(&NET_REGIONS[region]));
             else if (pick >= 0 && ms >= 0)
-                snprintf(r->value, sizeof r->value, "Auto (%s, %d ms)", NET_REGIONS[pick].label, ms);
+                snprintf(r->value, sizeof r->value, "Auto (%s, %d ms)", region_name(&NET_REGIONS[pick]), ms);
             else if (pick >= 0)
-                snprintf(r->value, sizeof r->value, "Auto (%s)", NET_REGIONS[pick].label);
+                snprintf(r->value, sizeof r->value, "Auto (%s)", region_name(&NET_REGIONS[pick]));
             else
                 snprintf(r->value, sizeof r->value, "%s", ui_text("Auto"));
         }
         r = add(R_NET_NAME, K_TEXT, W_RESTART, "Your name", "What other players see (up to 32 letters).");
         snprintf(r->value, sizeof r->value, "%s", net.name[0] ? net.name : "(picked at the first online start)");
         r = add(R_NET_DIRECT, K_CHOICE, W_RESTART, "Direct connections",
-                "Private rooms and This network (LAN) only. On: players connect to each other directly (less lag), and a room on this network is announced. Off: everything goes through the host's game. The official lobbies never use direct connections.");
+                "Private rooms and LAN only. On: players connect to each other directly (less lag), and a room on this network is announced. Off: everything goes through the host's game. The official servers have a setting of their own: Always use the relay.");
         snprintf(r->value, sizeof r->value, "%s", on_off(net.direct));
+        if (net.mode == NET_PUBLIC || net.mode == NET_PRIVATE)
+        {   /* (0.6.4: the players of a room or an arena are introduced to each other, net_relay.c) */
+            r = add(R_NET_ROOMS_RELAY, K_CHOICE, W_RESTART, "Always use the relay",
+                    "Local Wireless rooms and Battle Arenas on the official servers. "
+                    "Off: the game connects you straight to the other players when it can: less delay, but whoever plays with you can see your internet (IP) address. "
+                    "On: everything goes through our servers and nobody sees it. Quickplay and Ranked always use our servers.");
+            snprintf(r->value, sizeof r->value, "%s", on_off(net.rooms_relay));
+        }
+        if (net.mode == NET_PUBLIC || net.mode == NET_PRIVATE)
+        {   /* (net_maxping.h, config/online_max_ping.txt: the launchers' too) */
+            int most = net_max_ping_setting();
+            r = add(R_NET_MAX_PING, K_CHOICE, W_NOW, "Max ping in Quickplay",
+                    "Only opponents whose own ping is up to this. After 5 minutes it opens to everyone.");
+            if (most) snprintf(r->value, sizeof r->value, "%d ms", most);
+            else snprintf(r->value, sizeof r->value, "%s", ui_text("Off"));
+        }
         r = add(R_NET_DELAY, K_CHOICE, W_NOW, "Input delay",
-                "The frames the game's own netcode waits before your inputs count online (Auto: its own choice, from the connection). Fewer frames answer sooner but stutter on a slow connection. Counts from the next match.");
+                "Only for matches without rollback: with rollback on, the delay is always automatic. The frames the game's own netcode waits before your inputs count (Auto: its own choice). Fewer answer sooner but can stutter. Counts from the next match.");
         {
             int d = online_delay_setting(), a = online_delay_last_auto();
             if (d >= 0)
@@ -1486,23 +1722,26 @@ static void build(void)
             else
                 snprintf(r->value, sizeof r->value, ui_text("Auto"));
         }
-#if defined(_WIN32) || defined(__linux__)   /* (rollback netplay: hle_rb_core.c) */
-        {   int kernel_rb_auto_allowed(void);   /* (kernel.c: Windows; Linux only with SSBU_RB_LINUX=1, 0.6.1) */
+        {   /* (rollback netplay: hle_rb_core.c) */
+            int kernel_rb_auto_allowed(void);   /* (kernel.c: Windows and macOS; Linux but for SSBU_RB_LINUX=0 or a kernel before 6.7) */
             if (kernel_rb_auto_allowed()) {
                 r = add(R_NET_ROLLBACK, K_CHOICE, W_RESTART, "Rollback netcode",
                         "On: Quickplay and Local Wireless room matches are played with rollback when the other player has it on too (your inputs answer at once). Off: the game's own netcode.");
                 snprintf(r->value, sizeof r->value, "%s", on_off(net.rollback));
             } else {   /* (Linux: off and not a choice, whatever online_rollback.txt says - kernel_rb_switch) */
                 r = add(R_NET_ROLLBACK, K_INFO, W_NONE, "Rollback netcode",
-                        "Not available on Linux yet: matches use the game's own netcode. Rollback on Linux is being fixed.");
+                        "Off on this PC: it needs Linux 6.7 or newer, or SSBU_RB_LINUX=0 is set. Matches use the game's own netcode.");
                 snprintf(r->value, sizeof r->value, "%s", on_off(0));
             }
         }
-#endif
         for (int i = 1; i < nrows; i++)
         {
             if (rows[i].id == R_NET_COPY_CODE || (rows[i].id == R_NET_ROLLBACK && rows[i].kind == K_INFO))
                 continue; /* (no setting: nothing overrides it) */
+#ifdef __APPLE__
+            if (rows[i].id == R_NET_ROLLBACK && launcher)
+                continue; /* (every start names the lobby in SSBU_NET_RELAY, tools/mac/launch.sh, which says nothing about this row) */
+#endif
             if (launcher)
                 snprintf(rows[i].note, sizeof rows[i].note, "%s", launcher);
             else if (!settings_online())
@@ -1550,10 +1789,10 @@ static void build(void)
         snprintf(r->value, sizeof r->value, "%s", ui_locale_match(ui_locale_preference, "auto") ? ui_text("System language") : ui_catalogs[ui_locale_pick(ui_locale_preference)].name);
         note_env(r, "SSBU_UI_LANGUAGE");
         r = add(R_LANGUAGE, K_CHOICE, W_RESTART, "Game language",
-                "Auto: the language Windows shows its menus in. Chinese, Japanese and Korean text needs your console's firmware fonts.");
+                "System language: the language Windows shows its menus in. Chinese, Japanese and Korean text needs your console's firmware fonts.");
         if (!settings_ini_get(display_ini_path(), NULL, "language", lang, sizeof lang) || !lang[0])
             snprintf(lang, sizeof lang, "auto");
-        snprintf(r->value, sizeof r->value, "%s", _stricmp(lang, "auto") ? language_pick(lang) : "auto");
+        snprintf(r->value, sizeof r->value, "%s", _stricmp(lang, "auto") ? language_name(language_pick(lang)) : "System language");
         note_env(r, "SSBU_LANGUAGE");
         r = add(R_VOLUME, K_CHOICE, W_NOW, "Volume", "The game's whole sound, over the game's own sound settings; 0% is silent.");
         snprintf(r->value, sizeof r->value, "%d%%", audio_master_volume());
@@ -1627,7 +1866,7 @@ static void build(void)
                 a->kind = K_CHOICE;
                 a->when = W_NONE;
                 snprintf(a->label, sizeof a->label, "%s", ui_text("Show advanced settings"));
-                a->help = ui_text("On: shows more rows under this one (the mouse pointer, the timer, frames queued ahead, the frame rate in the corner and the graphics card). Off: only the everyday ones.");
+                a->help = ui_text("On: shows more rows under this one (Hide mouse cursor, Timer position, Frames queued ahead, Show FPS and Graphics card). Off: only the everyday ones.");
                 snprintf(a->value, sizeof a->value, "%s", on_off(show_advanced));
                 continue;
             }
@@ -1757,6 +1996,26 @@ static void finish_edit(void)
 
 static void change(const Row *row, int dir)
 {
+    if (row->id == R_PICK_CYCLE && picks_ncycle > 0)
+    {
+        picks_cycle_at = (picks_cycle_at + (dir > 0 ? 1 : picks_ncycle - 1)) % picks_ncycle;
+        return;
+    }
+    if (row->id >= R_PICK_FIRST && row->id < R_PICK_FIRST + picks_n)
+    {
+        int k = row->id - R_PICK_FIRST, n_on = 0;
+        for (int i = 0; i < picks_n; i++)
+            n_on += picks_on[i] != 0;
+        if (!picks_on[k] && picks_max > 0 && n_on >= picks_max)
+        {
+            char t[120];
+            snprintf(t, sizeof t, ui_text("At most %d modes: switch one off first"), picks_max);
+            menu_toast(t);
+            return;
+        }
+        picks_on[k] = !picks_on[k];
+        return;
+    }
     if (row->id == R_MOD_CODE || (row->id >= R_MOD_FIRST && row->id < R_MOD_FIRST + nmenu_mods))
     {
         (void)dir;
@@ -1851,10 +2110,16 @@ static void change(const Row *row, int dir)
         set_display("hide_cursor", ds.hide_cursor ? "0" : "1");
         break;
     case R_OVERLAY:
+    {   /* off, the frame rate, with its details: as the launcher's row has them */
+        int level = overlay_on && *overlay_on ? (overlay_details && *overlay_details ? 2 : 1) : 0;
+        level = cycle(level, overlay_details ? 3 : 2, dir);
         if (overlay_on)
-            *overlay_on = !*overlay_on;
-        set_display("overlay", overlay_on && *overlay_on ? "1" : "0");
+            *overlay_on = level != 0;
+        if (overlay_details)
+            *overlay_details = level == 2;
+        set_display("overlay", level == 2 ? "2" : level ? "1" : "0");
         break;
+    }
     case R_SIZE:
 #ifndef __APPLE__
     { /* the height, among those that fit the monitor at the picture's shape; the width follows the shape */
@@ -1953,8 +2218,8 @@ static void change(const Row *row, int dir)
         break;
     }
     case R_RENDERER:
-    { /* the system's own (Windows: auto), then vulkan; on Windows direct3d11 too */
-#ifdef _WIN32
+    { /* the system's own (auto), then vulkan; on Windows and Linux direct3d11 too */
+#ifndef __APPLE__
         static const int ORDER[] = {RENDERER_DEFAULT, RENDERER_D3D11, RENDERER_VULKAN};
         int at = ds.renderer == RENDERER_D3D11 ? 1 : ds.renderer == RENDERER_VULKAN ? 2 : 0;
         int next = ORDER[cycle(at, 3, dir)];
@@ -2037,6 +2302,10 @@ static void change(const Row *row, int dir)
         settings_ini_set(pad_ini_path(), "general", "keyboard_player", v);
         pad_reload();
         break;
+    case R_KB_MOVE:
+        settings_ini_set(pad_ini_path(), "keyboard", "movement", pad_movement_name(cycle(pad_keyboard_movement(), PAD_MOVES, dir)));
+        pad_reload();
+        break;
     case R_BACKGROUND:
         settings_ini_set(pad_ini_path(), "general", "background", pad_background() ? "0" : "1");
         pad_reload();
@@ -2063,6 +2332,18 @@ static void change(const Row *row, int dir)
         net.direct = !net.direct;
         settings_line_write(config_path(CONFIG_ONLINE_DIRECT), net.direct ? "on" : "off");
         break;
+    case R_NET_ROOMS_RELAY:
+        net.rooms_relay = !net.rooms_relay;
+        settings_line_write(config_path(CONFIG_ONLINE_ROOMS_RELAY), net.rooms_relay ? "on" : "off");
+        break;
+    case R_NET_MAX_PING: /* Off, 25 .. 200, round */
+    {
+        int most = max_ping_next(net_max_ping_setting(), dir);
+        char v[8];
+        snprintf(v, sizeof v, "%d", most);
+        settings_line_write(config_path(CONFIG_ONLINE_MAX_PING), most ? v : "off");
+        break;
+    }
     case R_NET_DELAY: /* Auto, 0 .. 25, round */
     {
         int d = online_delay_setting() + dir;
@@ -2089,9 +2370,21 @@ static void change(const Row *row, int dir)
     changed(row->when);
 }
 
+/* (one pad of two with the same GUID: "none", or it would take the other's) */
+static void cal_reset(const PadInfo *pad)
+{
+    char section[128];
+    int unit = !strncmp(pad->cal_section, "serial:", 7) || !strncmp(pad->cal_section, "path:", 5);
+    snprintf(section, sizeof section, "device %s", pad->cal_section);
+    for (int k = 0; k < 2 && pad->usb_port < 0 && pad->calibrated; k++)
+        settings_ini_set(pad_ini_path(), section, CAL_KEYS[k], unit ? "none" : NULL);
+}
+
 /* The Controllers pages' resets, run after the player has said yes (the question: the confirm box). */
 static void do_reset(int what)
 {
+    /* (each stick's dead zone and range, as the launcher's Controls page saves them) */
+    static const char *const STICK_KEYS[] = {"deadzone", "deadzone_right", "outer_zone", "outer_zone_right", "stick_taunts"};
     PadInfo *pad = pad_slot >= 0 && pads[pad_slot].connected ? &pads[pad_slot] : NULL;
     char section[128] = "";
     if (pad)
@@ -2100,8 +2393,8 @@ static void do_reset(int what)
     switch (what)
     {
     case R_KEYS_RESET:
-        for (int i = 0; i < PAD_KEYS; i++)
-            settings_ini_set(pad_ini_path(), "keyboard", pad_key_label(i), NULL);
+        for (int i = 0; i < pad_key_count(); i++)
+            settings_ini_set(pad_ini_path(), pad_key_section(), pad_key_label(i), NULL);
         done = "Keyboard keys reset to defaults";
         break;
     case R_REMAP_RESET:
@@ -2114,8 +2407,9 @@ static void do_reset(int what)
     case R_STICKS_RESET:
         if (!pad)
             return;
-        settings_ini_set(pad_ini_path(), section, "deadzone", NULL);
-        settings_ini_set(pad_ini_path(), section, "stick_taunts", NULL);
+        for (u32 i = 0; i < sizeof STICK_KEYS / sizeof *STICK_KEYS; i++)
+            settings_ini_set(pad_ini_path(), section, STICK_KEYS[i], NULL);
+        cal_reset(pad);
         if (pad->usb_port >= 0)
             settings_ini_set(pad_ini_path(), "general", "gc_switch", NULL);
         done = "Sticks reset to defaults";
@@ -2130,11 +2424,14 @@ static void do_reset(int what)
     {
         if (!pad)
             return;
-        static const char *const KEYS[] = {"layout", "deadzone", "rumble", "trigger_threshold", "dpad_moves", "stick_taunts"};
+        static const char *const KEYS[] = {"layout", "rumble", "trigger_threshold", "dpad_moves"};
         for (u32 i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
             settings_ini_set(pad_ini_path(), section, KEYS[i], NULL);
+        for (u32 i = 0; i < sizeof STICK_KEYS / sizeof *STICK_KEYS; i++)
+            settings_ini_set(pad_ini_path(), section, STICK_KEYS[i], NULL);
         for (int b = 0; b < 16; b++)
             settings_ini_set(pad_ini_path(), section, pad_button_name(b), NULL);
+        cal_reset(pad);
         done = "Controller reset to defaults";
         break;
     }
@@ -2147,6 +2444,13 @@ static void do_reset(int what)
 
 static void action(const Row *row)
 {
+    if (row->id == R_PICK_PLAY)
+    {
+        if (picks_state == 2)
+            InterlockedExchange(&picks_state, 3);
+        close_menu();
+        return;
+    }
     PadInfo *pad = pad_slot >= 0 && pads[pad_slot].connected ? &pads[pad_slot] : NULL;
     switch (row->kind)
     {
@@ -2206,6 +2510,8 @@ static void action(const Row *row)
     switch (row->id)
     {
     case R_MATCH_FIND:
+        if (menu_too_old())
+            break;
         if (match.state == NET_MATCH_ASKING || match.state == NET_MATCH_SEARCHING)
             menu_toast("Searching already");
         else if (match.state == NET_MATCH_MATCHED)
@@ -2228,7 +2534,8 @@ static void action(const Row *row)
         net_match_cancel();
         break;
     case R_ROOMS:
-        net_rooms_ask();
+        if (!menu_too_old())
+            net_rooms_ask();
         break;
     case R_NET_COPY_CODE:
         copy_room_code();
@@ -2299,6 +2606,13 @@ static void action(const Row *row)
             padusb_recalibrate(pad->usb_port);
             pad_reset_axes((u32)pad->slot);
             menu_toast("Recalibrating: keep the sticks and triggers still for a moment");
+        }
+        break;
+    case R_PAD_CAL:
+        if (pad && pad->slot >= 0)
+        {
+            cal_open = pad->slot + 1;
+            pad_cal_start((u32)pad->slot);
         }
         break;
     case R_REMAP_BACK:
@@ -2451,6 +2765,8 @@ static u64 news_kb_y;        /* NB_Y when the keyboard's Y is down (for the news
 static u32 glyph_held;       /* (a bit a slot with a button held) */
 
 /* Every pad's buttons as the menu's: the d-pad or left stick, A, B, L/ZL, R/ZR, Y, +. */
+static void quit_now(void);
+static void wait_input(u64 nb);
 static u64 pad_nav(int *combo, u32 *guide)
 {
     u64 nb = 0;
@@ -2495,7 +2811,7 @@ static u64 pad_nav(int *combo, u32 *guide)
         if (pads[s].connected && pads[s].raw & 1u << PAD_RAW_GUIDE_BIT)
             *guide = 1;
     }
-    if (open_ && page == P_INPUTS)
+    if (open_ && (page == P_INPUTS || cal_open))
         nb &= ~(NB_UP | NB_DOWN | NB_LEFT | NB_RIGHT); /* (the sticks are being tested: they must not move the menu; B goes back) */
     if (open_ && page == P_ASSIGN && !(sel[page] < nrows && rows[sel[page]].id == R_ASSIGN_BACK))
         nb &= ~(u64)NB_A; /* (A claims a player there; on the Back row it is the menu's again) */
@@ -2526,6 +2842,9 @@ static int menu_key_pressed(void)
             return vk;
     for (int vk = 0x60; vk <= 0x69; vk++) /* (the number pad's digits) */
         if (GetAsyncKeyState(vk) & 0x8000)
+            return vk;
+    for (int vk = 0xBA; vk <= 0xDE; vk++) /* (the punctuation keys: Semicolon .. Grave, LBracket .. Quote) */
+        if ((vk <= 0xC0 || vk >= 0xDB) && GetAsyncKeyState(vk) & 0x8000)
             return vk;
     return 0;
 }
@@ -2760,15 +3079,19 @@ static void event(int ev, unsigned ch)
                 do_reset(what);
             else
             {
-                fprintf(stderr, "[menu] quit\n");
-                { void perf_session_clean_exit(void); perf_session_clean_exit(); }   /* (a clean end: debug_perf_session.c) */
-                gfx_closing();
-                fflush(stderr);
-                ExitProcess(0);
+                quit_now();
             }
         }
         else if (ev == EV_B || ev == EV_BKSP || ev == EV_ESC)
             confirm = 0;
+        return;
+    }
+    if (cal_open)
+    {
+        if (ev == EV_A || ev == EV_ENTER)
+            cal_save();
+        else if (ev == EV_B || ev == EV_BKSP || ev == EV_ESC)
+            cal_close();
         return;
     }
     if (editing)
@@ -2837,7 +3160,7 @@ static void event(int ev, unsigned ch)
         }
         if (page == P_KEYS && row && IS_KEY(row->id))
         {
-            settings_ini_set(pad_ini_path(), "keyboard", pad_key_label(row->id - R_KEY_FIRST), NULL);
+            settings_ini_set(pad_ini_path(), pad_key_section(), pad_key_label(row->id - R_KEY_FIRST), NULL);
             pad_reload();
         }
         break;
@@ -2853,9 +3176,13 @@ static void event(int ev, unsigned ch)
         break;
     case EV_NEXT:
     case EV_PREV:
+        if (page == P_PICKS)
+            break; /* (the game's page: no other page until it is answered) */
         page = SUB_PAGE(page) ? P_PADS : cycle(page, PAGES, ev == EV_NEXT ? 1 : -1);
         break;
     case EV_CHAR:
+        if (page == P_PICKS && ch != ' ')
+            break;
         if (ch >= '1' && ch < '1' + PAGES)
             page = (int)(ch - '1');
         else if (ch == ' ' && row && selectable(row))
@@ -2870,7 +3197,7 @@ static void mouse_press(int v)
     int capturing = capture_key >= 0 || capture_button >= 0;
     if (v == MENU_WHEEL_UP || v == MENU_WHEEL_DOWN)
     {
-        if (!confirm && !editing && !capturing)
+        if (!confirm && !editing && !capturing && !cal_open)
         {
             if (view_fit > 0 && nrows > view_fit && !at_foot())
                 wheel_scroll(v == MENU_WHEEL_UP ? -1 : 1);
@@ -2899,7 +3226,8 @@ static void mouse_press(int v)
     switch (h.kind)
     {
     case HIT_PAGE:
-        page = h.a;
+        if (page != P_PICKS)
+            page = h.a;
         break;
     case HIT_PREV:
     case HIT_NEXT:
@@ -3211,7 +3539,7 @@ static int news_tab_up(void)
     const News *n = news_now();
     return !open_ && !news_open_ && !osk_state && n && n->n > 0 && news_on_main_menu();
 }
-int menu_tab_visible(void) { return news_tab_up() || friends_ui_visible(); }
+int menu_tab_visible(void) { return news_tab_up() || friends_ui_visible() || corner_on || arena_note_up(); }
 
 /* At each present, before the menu's own keys: opens the window when asked (not over the menu or the game's text box),
  * and while it is open takes the keys and the pads' presses. Returns 1 while it is open (the menu then gets nothing). */
@@ -3399,6 +3727,14 @@ int menu_frame(int *overlay, int f3)
     int combo;
     u32 guide;
     u64 nb = pad_nav(&combo, &guide);
+    if (wait_on)
+    {
+        wait_input(nb);
+        guide_held = guide;   /* (still held when the wait ends: not a press that opens the settings) */
+        if (combo)
+            combo_armed = 0;
+        return 0;
+    }
     int focused = gfx_window_focused();
     int toggle = guide && !guide_held && (focused || open_);
     guide_held = guide;
@@ -3423,7 +3759,7 @@ int menu_frame(int *overlay, int f3)
     news_kb_y = 0;
     if (focused && pad_keyboard_slot() >= 0)
     { /* the keyboard is no pad slot: its buttons, for the NEWS tab's glyph and its Y */
-        u64 kb = pad_keyboard_buttons(menu_key_down); /* (not pad_keyboard_state: its ssf2 step is the game's) */
+        u64 kb = pad_keyboard_buttons(menu_key_down); /* (not pad_keyboard_state: its ssf2 and leverless steps are the game's) */
         if (kb & ~kb_held)
             glyph_slot = -2;
         kb_held = kb;
@@ -3433,6 +3769,20 @@ int menu_frame(int *overlay, int f3)
     else
         kb_held = 0;
     news_frame(nb, &toggle);
+    if (picks_state == 1 && !osk_state)
+    { /* the game asked for its page of switches: the menu opens on it */
+        if (news_open_)
+            news_close_now();
+        if (!open_)
+            open_menu();
+        if (page != P_PICKS)
+            picks_back_page = page;
+        page = P_PICKS;
+        sel[P_PICKS] = top[P_PICKS] = 0;
+        confirm = foot = editing = 0;
+        nav_held = nb;
+        InterlockedExchange(&picks_state, 2);
+    }
     if (friends_frame(nb, focused, &toggle))
         return shot ? MENU_SHOT : 0;
     if (osk_state == 1)
@@ -3441,6 +3791,7 @@ int menu_frame(int *overlay, int f3)
             open_menu();
         editing = R_OSK;
         confirm = foot = 0;
+        cal_close();
         grid_r = grid_c = 0;
         snprintf(edit_buf, sizeof edit_buf, "%s", osk_text);
         nav_held = nb;
@@ -3448,6 +3799,8 @@ int menu_frame(int *overlay, int f3)
     }
     if (open_)
         build();
+    if (cal_open && !cal_pad())
+        cal_close(); /* (unplugged) */
     if (InterlockedExchange(&mouse_moved, 0) && open_)
         mouse_hover();
     while (q_tail != q_head)
@@ -3505,7 +3858,7 @@ int menu_frame(int *overlay, int f3)
         {
             char name[16];
             pad_key_name(vk, name, sizeof name);
-            settings_ini_set(pad_ini_path(), "keyboard", pad_key_label(capture_key), name);
+            settings_ini_set(pad_ini_path(), pad_key_section(), pad_key_label(capture_key), name);
             pad_reload();
             fprintf(stderr, "[menu] keyboard: %s = %s\n", pad_key_label(capture_key), name);
             capture_key = -1;
@@ -3682,6 +4035,214 @@ static void modal_box(float w, float h, float x, float y, float bw, float bh, fl
     ovl_rect(x, y, bw, 3 * s, OVL_RGBA(225, 60, 60, 255));
 }
 
+/* ---- the wait before the first picture: the shaders are prepared --------------------------------------
+ * A game started without the launcher (or after a new graphics driver) prepares them itself: what is done, about how long it still
+ * takes, and, when it failed, why, with a way on. The texts are the launchers' (OpenSmash.Core/ShaderGate.cs). */
+static ShaderPrep wait_p;
+static int wait_sel, wait_failed, wait_choice;   /* wait_sel -1: none (while it runs, until a direction is pressed: A alone must not quit) */
+static u64 wait_held;
+enum { WAIT_QUIT = 3 };
+static const char *const WAIT_NAMES[] = {"", "Try again", "Play anyway", "Quit the game"};
+
+static int wait_buttons(int id[3])
+{
+    int n = 0;
+    if (wait_p.state == SHADERS_FAILED)
+        id[n++] = MENU_WAIT_AGAIN;
+    if (n && wait_p.tries >= 2)
+        id[n++] = MENU_WAIT_ANYWAY;
+    id[n++] = WAIT_QUIT;
+    return n;
+}
+
+static void quit_now(void)
+{
+    fprintf(stderr, "[menu] quit\n");
+    { void perf_session_clean_exit(void); perf_session_clean_exit(); }   /* (a clean end: debug_perf_session.c) */
+    gfx_closing();
+    fflush(stderr);
+    ExitProcess(0);
+}
+
+int menu_shader_wait(const ShaderPrep *p)
+{
+    int chosen = wait_choice, id[3], before = wait_buttons(id);
+    wait_choice = 0;
+    if (!p || (p->state != SHADERS_RUNNING && p->state != SHADERS_FAILED))   /* (ready: over, also when the caller forgets to say so) */
+    {
+        if (wait_on)
+        {
+            q_tail = q_head;
+            nhits = 0;
+            releasing = 1; /* (the button that chose is not the game's first press) */
+        }
+        wait_on = 0;
+        return chosen;
+    }
+    int first = !wait_on;
+    wait_failed = p->state == SHADERS_FAILED;
+    wait_p = *p;
+    if (first || wait_buttons(id) != before)
+    { /* (other buttons: what is still held or queued from before chooses none of them) */
+        wait_sel = wait_failed ? 0 : -1;
+        wait_held = ~0ull;
+        q_tail = q_head;
+        nhits = 0;
+    }
+    wait_on = 1;
+    return chosen;
+}
+
+static void wait_choose(int i)
+{
+    int id[3], n = wait_buttons(id);
+    if (i < 0 || i >= n || wait_choice)
+        return;
+    if (id[i] == WAIT_QUIT)
+        quit_now();
+    wait_choice = id[i];
+}
+
+/* (menu_frame, instead of all the rest) nb: the pads' buttons now */
+static void wait_input(u64 nb)
+{
+    int id[3], n = wait_buttons(id);
+    if (InterlockedExchange(&mouse_moved, 0))
+    {
+        const Hit *t = hit_at(NULL);
+        if (t && t->a < n)
+            wait_sel = t->a;
+    }
+    int step = 0, enter = 0;
+    while (q_tail != q_head)
+    {
+        LONG v = q[q_tail & 63];
+        InterlockedIncrement(&q_tail);
+        if (v == MENU_MOUSE_LEFT)
+        {
+            const Hit *t = hit_at(NULL);
+            if (t)
+                wait_choose(t->a);
+        }
+        else if (v == MENU_KEY_LEFT || v == MENU_KEY_UP || v == MENU_KEY_SHIFT_TAB)
+            step--;
+        else if (v == MENU_KEY_RIGHT || v == MENU_KEY_DOWN || v == MENU_KEY_TAB)
+            step++;
+        else if (v == MENU_KEY_ENTER)
+            enter = 1;
+    }
+    u64 pressed = nb & ~wait_held;
+    wait_held = nb;
+    step += ((pressed & (NB_RIGHT | NB_DOWN)) != 0) - ((pressed & (NB_LEFT | NB_UP)) != 0);
+    if (step)
+        wait_sel = wait_sel < 0 ? 0 : (wait_sel + n + (step > 0 ? 1 : -1)) % n;
+    if (enter || pressed & NB_A)
+        wait_choose(wait_sel);
+}
+
+/* fmt with {0} and {1} in it (the launchers' texts), translated */
+static void wait_fill(char *out, size_t size, const char *fmt, int a, int b)
+{
+    size_t n = 0;
+    out[0] = 0;
+    for (const char *p = ui_text(fmt); *p && n + 1 < size;)
+    {
+        if (p[0] == '{' && (p[1] == '0' || p[1] == '1') && p[2] == '}')
+        {
+            int k = snprintf(out + n, size - n, "%d", p[1] == '0' ? a : b);
+            n += k > 0 && (size_t)k < size - n ? (size_t)k : 0;
+            p += 3;
+        }
+        else
+            out[n++] = *p++;
+    }
+    out[n] = 0;
+}
+
+/* the buttons side by side; one alone as wide as one of three */
+static void wait_row(const int *id, int n, float ix, float by, float iw, float s)
+{
+    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255);
+    float gap = 20 * s, b = n > 1 ? (iw - gap * (float)(n - 1)) / (float)n : iw / 3;
+    if (n == 1)
+        ix += (iw - b) / 2;
+    for (int i = 0; i < n; i++)
+    {
+        float bx = ix + (float)i * (b + gap), size = 28 * s, tw = text_w(WAIT_NAMES[id[i]], size);
+        const Hit *over = hit_add(bx, by, b, 60 * s, HIT_ROW, i, 0);
+        if (tw > b - 20 * s)
+            size *= (b - 20 * s) / tw, tw = b - 20 * s;
+        ovl_rect(bx, by, b, 60 * s, i == wait_sel ? OVL_RGBA(225, 60, 60, 255) : hit_at(NULL) == over ? OVL_RGBA(55, 62, 90, 255) : OVL_RGBA(40, 45, 62, 255));
+        ovl_text(bx + (b - tw) / 2, by + (60 * s - size) / 2, size, WHITE, ui_text(WAIT_NAMES[id[i]]));
+    }
+}
+
+static void wait_draw(float w, float h)
+{
+    const unsigned WHITE = OVL_RGBA(240, 240, 245, 255), GREY = OVL_RGBA(150, 155, 170, 255);
+    float s = h / 1080.0f, bw = 1240 * s, bh = wait_failed ? 470 * s : 350 * s;
+    nhits = 0;
+    draw_w = w;
+    draw_h = h;
+    if (bw > w * 0.94f)
+        bw = w * 0.94f;
+    float x = (w - bw) / 2, y = (h - bh) / 2, ix = x + 40 * s, iw = bw - 80 * s;
+    char t[900];
+    int id[3], n = wait_buttons(id), cols = (int)(iw / (14 * s));
+    ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 255));
+    box(x, y, bw, bh, s);
+    if (!wait_failed)
+    {
+        double done = wait_p.total > 0 ? (double)wait_p.done / wait_p.total : 0;
+        done = done < 0 ? 0 : done > 1 ? 1 : done;
+        ovl_text(ix, y + 34 * s, 44 * s, WHITE, ui_text("PREPARING SHADERS"));
+        if (wait_p.total > 0)
+        {
+            snprintf(t, sizeof t, "%d %%", (int)(done * 100));
+            ovl_text(ix + iw - text_w(t, 44 * s), y + 34 * s, 44 * s, WHITE, t);
+        }
+        ovl_rect(ix, y + 110 * s, iw, 18 * s, OVL_RGBA(40, 45, 62, 255));
+        ovl_rect(ix, y + 110 * s, iw * (float)done, 18 * s, OVL_RGBA(225, 60, 60, 255));
+        ovl_text(ix, y + 154 * s, 28 * s, WHITE, ui_text("The game starts by itself when they are done."));
+        int left = wait_p.left_s, min = (left + 59) / 60;
+        if (left >= 0)
+        { /* (as ShaderGate.Left) */
+            if (left < 60)
+                snprintf(t, sizeof t, "%s", ui_text("less than a minute left"));
+            else if (min < 60)
+                wait_fill(t, sizeof t, "about {0} min left", min, 0);
+            else
+                wait_fill(t, sizeof t, "about {0} h {1} min left", (left + 30) / 3600, (left + 30) / 60 % 60);
+            ovl_text(ix, y + 196 * s, 28 * s, GREY, t);
+        }
+        wait_row(id, n, ix, y + bh - 92 * s, iw, s);
+        return;
+    }
+    static const struct { const char *code, *text; } CAUSES[] = {
+        {"disk_full", "The disk is full. Free some space, then press Try again. What is done is kept."},
+        {"driver", "The graphics driver stopped while it prepared the shaders. Update the driver or restart the PC, then press Try again."},
+        {"program", "The preparation could not start: a file of OpenSmash is missing or blocked. Press Try again, or run the update again."},
+        {"no_vulkan", "No graphics card with Vulkan was found. Update the graphics driver, then press Try again."}};
+    const char *cause = "The preparation of the shaders stopped. Press Try again: it goes on where it stopped.";
+    for (u32 i = 0; i < sizeof CAUSES / sizeof *CAUSES; i++)
+        if (!strcmp(wait_p.code, CAUSES[i].code))
+            cause = CAUSES[i].text;
+    ovl_text(ix, y + 34 * s, 40 * s, WHITE, ui_text("The shaders could not be prepared."));
+    wrap(cause, cols, t, sizeof t);
+    float ty = ovl_text(ix, y + 104 * s, 28 * s, WHITE, t) + 14 * s;
+    if (wait_p.why[0])
+    {
+        ui_wrap(wait_p.why, (int)(iw / (12 * s)), t, sizeof t);
+        ty = ovl_text(ix, ty, 24 * s, GREY, t) + 14 * s;
+    }
+    if (n == 3)
+    {
+        wrap("Play anyway: missing shaders are made on the loading screens, which take longer then.", cols, t, sizeof t);
+        ovl_text(ix, ty, 28 * s, GREY, t);
+    }
+    wait_row(id, n, ix, y + bh - 92 * s, iw, s);
+}
+
 static void draw_toast(float w, float h, float s)
 {
     char t[480];
@@ -3705,6 +4266,64 @@ static void draw_toast(float w, float h, float s)
     float x = (w - tw) / 2, y = h - th - 40 * s;
     box(x, y, tw, th, s);
     ovl_text(x + 24 * s, y + 14 * s, size, OVL_RGBA(240, 240, 240, 255), lines);
+}
+
+static void draw_arena_note(float w, float h, float s)
+{
+    static const unsigned COLOUR[] = {OVL_RGBA(255, 84, 84, 255), OVL_RGBA(120, 226, 130, 255), OVL_RGBA(190, 194, 206, 255)};
+    char t[400];
+    int kind;
+    if (!arena_note_up())
+        return;
+    AcquireSRWLockExclusive(&toast_lock);
+    snprintf(t, sizeof t, "%s", arena_text);
+    kind = arena_kind < 0 || arena_kind > 2 ? 2 : arena_kind;
+    ReleaseSRWLockExclusive(&toast_lock);
+    /* From the arena's Message button to the right end of the player's card, over the card (the arena's own places, of a 1920x1080
+     * picture in the middle of the window); every line as large as fits that width, more lines upwards. */
+    char *line[12];
+    float size[12], bw = 442 * s, pad = 12 * s, bh = 16 * s;
+    int n = 0;
+    for (char *at = t, *nl; at && n < 12; at = nl ? nl + 1 : NULL)
+    {
+        nl = strchr(at, '\n');
+        if (nl) *nl = 0;
+        float most = (n ? 25 : 36) * s, lw = text_w(at, most);
+        line[n] = at;
+        size[n] = lw > bw - 2 * pad ? most * (bw - 2 * pad) / lw : most;
+        bh += size[n++] + 4 * s;
+    }
+    float x = w / 2 + (1423 - 960) * s, y = h / 2 + (910 - 540) * s - bh;
+    ovl_rect(x, y, bw, bh, OVL_RGBA(8, 8, 12, 205));
+    y += 10 * s;
+    for (int i = 0; i < n; i++)
+    {
+        ovl_text(x + (bw - text_w(line[i], size[i])) / 2, y, size[i], i ? OVL_RGBA(240, 240, 245, 255) : COLOUR[kind], line[i]);
+        y += size[i] + 4 * s;
+    }
+}
+
+/* menu_corner's button: from the character select's title to the right, as wide as its text. */
+static void draw_corner(float w, float s)
+{
+    char t[240];
+    if (!corner_on)
+        return;
+    AcquireSRWLockExclusive(&toast_lock);
+    snprintf(t, sizeof t, "%s", corner);
+    ReleaseSRWLockExclusive(&toast_lock);
+    float size = 36 * s, pad = 26 * s, most = CORNER_MOST * s - 2 * pad, tw = text_w(t, size);
+    if (tw > most)
+    {
+        size *= most / tw;
+        tw = most;
+    }
+    float x = w / 2 + CORNER_X * s, y = CORNER_Y * s, bw = tw + 2 * pad, bh = CORNER_H * s;
+    int lit = corner_lit;
+    InterlockedExchange(&corner_w, (LONG)(bw / s + 0.5f));
+    ovl_rect(x, y, bw, bh, lit ? OVL_RGBA(225, 60, 60, 255) : OVL_RGBA(40, 45, 62, 255));
+    ovl_rect(x, y + bh - 4 * s, bw, 4 * s, lit ? OVL_RGBA(255, 150, 150, 255) : OVL_RGBA(78, 84, 110, 255));
+    ovl_text(x + pad, y + (bh - 4 * s - size) / 2, size, OVL_RGBA(240, 240, 245, 255), t);
 }
 
 static void mouse_button(float x, float y, float bw, float bh, float size, float s, int kind, unsigned color, const char *text)
@@ -4495,6 +5114,11 @@ static void draw_editor(float w, float h, float s)
 
 void menu_draw(float w, float h)
 {
+    if (wait_on)
+    {
+        wait_draw(w, h);
+        return;
+    }
     float s = h / 1080.0f;
     static int entries_seen;
     static ULONGLONG on_menu_since;
@@ -4533,6 +5157,8 @@ void menu_draw(float w, float h)
             news_draw(w, h, s);
         else if (news_tab_up() && k > 0)
             news_tab_draw(w, h, s, -(1 - k) * (48 * 1.35f * s + 4 * s));
+        draw_corner(w, s);
+        draw_arena_note(w, h, s);
         if (!news_open_)
             friends_ui_draw(w, h, k, news_tab_up());
         draw_toast(w, h, s);
@@ -4552,7 +5178,7 @@ void menu_draw(float w, float h)
     ovl_rect(0, 0, w, h, OVL_RGBA(0, 0, 0, 150));
     float px = w * 0.06f, py = h * 0.06f, pw = w * 0.88f, ph = h * 0.88f;
     box(px, py, pw, ph, s);
-    ovl_text(px + 32 * s, py + 22 * s, 44 * s, WHITE, ui_text("Settings"));
+    ovl_text(px + 32 * s, py + 22 * s, 44 * s, WHITE, page == P_PICKS ? picks_title : ui_text("Settings"));
     char banner[600] = "";
     char status[512];
     net_status(status, sizeof status);
@@ -4575,7 +5201,7 @@ void menu_draw(float w, float h)
         const char *key = ui_text("Takes effect on next start");
         float ls = 22 * s, lw = text_w(key, ls), sq = 14 * s, lx0 = px + pw - 32 * s - lw - sq - 10 * s;
         const char *msg = have_toast ? t : banner;
-        if (!msg[0] || px + 300 * s + text_w(msg, 24 * s) + 24 * s < lx0)
+        if (page != P_PICKS && (!msg[0] || px + 300 * s + text_w(msg, 24 * s) + 24 * s < lx0))
         {
             ovl_rect(lx0, py + 40 * s, sq, sq, AMBER);
             ovl_text(lx0 + sq + 10 * s, py + 36 * s, ls, GREY, key);
@@ -4585,9 +5211,11 @@ void menu_draw(float w, float h)
     float tab_y = py + 92 * s, tab_h = 56 * s, icon = 56 * s;
     float lx = px + 32 * s, rx_icon = px + pw - 32 * s - icon;
     float tabs_x = lx + icon + 16 * s, tab_w = (rx_icon - 16 * s - tabs_x) / PAGES;
-    button_icon(lx, tab_y + 4 * s, icon, tab_h - 8 * s, s, HIT_PREV, "L");
-    button_icon(rx_icon, tab_y + 4 * s, icon, tab_h - 8 * s, s, HIT_NEXT, "R");
-    for (int i = 0; i < PAGES; i++)
+    if (page != P_PICKS) /* (the game's page of switches: no tabs, it is answered or backed out of) */
+        button_icon(lx, tab_y + 4 * s, icon, tab_h - 8 * s, s, HIT_PREV, "L");
+    if (page != P_PICKS)
+        button_icon(rx_icon, tab_y + 4 * s, icon, tab_h - 8 * s, s, HIT_NEXT, "R");
+    for (int i = 0; i < PAGES && page != P_PICKS; i++)
     {
         int on = page == i || (SUB_PAGE(page) && i == P_PADS);
         float x = tabs_x + (float)i * tab_w;
@@ -4739,6 +5367,8 @@ void menu_draw(float w, float h)
              page == P_REMAP    ? "Up/Down: choose   A/Enter: press a new control   Y/Delete: default   B/Backspace: back   Esc: close"
              : page == P_KEYS   ? "Up/Down: choose   A/Enter: press a new key   Y/Delete: default   B/Backspace: back   Esc: close"
              : page == P_INPUTS ? "The numbers update live   B/Backspace: back   Esc: close"
+             : page == P_PICKS && picks_live ? "Up/Down: choose   Left/Right, A/Enter: switch   A on Done: use   B/Esc: back"
+             : page == P_PICKS  ? "Up/Down: choose   Left/Right, A/Enter: switch   A on Play!: start   B/Esc: back"
              : page == P_ASSIGN ? "A on a controller: its player (not on Back)   B/Backspace or A on Back: done   Esc: close"
              : page == P_STICKS || page == P_RUMBLE || page == P_CUSTOM || page == P_CTRLS ? "Up/Down: choose   Left/Right: change   A/Enter: select   B/Backspace: back   Esc: close"
                                 : "Up/Down: choose   Left/Right: change   A/Enter: select   L/R, Q/E or Tab: page   B/Esc: close"));
@@ -4755,7 +5385,7 @@ void menu_draw(float w, float h)
                                                     : "Reset controller to defaults?";
         const char *q2 = confirm == R_RESTART || confirm == R_QUIT ? "A match in progress is lost."
                          : confirm == R_REMAP_RESET  ? "Every button of this controller goes back to its default control."
-                         : confirm == R_STICKS_RESET ? "Dead zone and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
+                         : confirm == R_STICKS_RESET ? "Dead zone, range, calibration and stick taunts (and a GameCube adapter's scaling) go back to the defaults."
                          : confirm == R_RUMBLE_RESET ? "Rumble goes back on, at this controller's default strength."
                          : confirm == R_KEYS_RESET   ? "Every keyboard key goes back to its default."
                                                      : "This controller's face buttons, buttons, sticks, rumble, D-pad and triggers go back to the defaults.";
@@ -4774,16 +5404,40 @@ void menu_draw(float w, float h)
         mouse_button(bx + 24 * s, by + 128 * s + extra, text_w("A / Enter: yes", 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_YES, AMBER, "A / Enter: yes");
         mouse_button(bx + 300 * s, by + 128 * s + extra, text_w("B / Esc: no", 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: no");
     }
+    else if (cal_open)
+    { /* a stick's edge as 16 marks, lit where it has been pushed all the way, and the stick as it is now */
+        const PadInfo *pad = cal_pad();
+        int reach = pad && pad->cal_phase == PAD_CAL_REACH, done = pad ? cal_done(pad) : 0;
+        float bw = 900 * s, bh = 520 * s, bx = (w - bw) / 2, by = (h - bh) / 2;
+        modal_box(w, h, bx, by, bw, bh, s);
+        ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, ui_text(reach ? "Roll both sticks around their edge" : "Let go of both sticks"));
+        for (int k = 0; k < 2 && pad; k++)
+        {
+            float cx = bx + bw * (k ? 0.72f : 0.28f), cy = by + 240 * s, r = 120 * s;
+            for (int i = 0; i < PAD_CAL_TURNS; i++)
+            {
+                float a = (float)i * 6.2831853f / PAD_CAL_TURNS, m = (reach && pad->cal_turn[k] >> i & 1 ? 22 : 14) * s;
+                ovl_rect(cx + cosf(a) * r - m / 2, cy + sinf(a) * r - m / 2, m, m, reach && pad->cal_turn[k] >> i & 1 ? OVL_RGBA(90, 210, 120, 255) : OVL_RGBA(78, 84, 110, 255));
+            }
+            float x = (float)(pad->axis[k * 2] - (reach ? pad->cal[k][0] : 0)) / 32767, y = (float)(pad->axis[k * 2 + 1] - (reach ? pad->cal[k][1] : 0)) / 32767, d = hypotf(x, y);
+            if (d > 1) { x /= d; y /= d; }
+            ovl_rect(cx + x * (r - 22 * s) - 11 * s, cy + y * (r - 22 * s) - 11 * s, 22 * s, 22 * s, done >> k & 1 ? OVL_RGBA(90, 210, 120, 255) : WHITE);
+        }
+        if (done)
+            mouse_button(bx + 24 * s, by + bh - 72 * s, text_w(ui_text("A / Enter: save"), 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_YES, AMBER, "A / Enter: save");
+        mouse_button(bx + 300 * s, by + bh - 72 * s, text_w(ui_text("B / Esc: cancel"), 26 * s) + 24 * s, 50 * s, 26 * s, s, HIT_NO, AMBER, "B / Esc: cancel");
+    }
     else if (editing)
         draw_editor(w, h, s);
     else if (capture_key >= 0)
     {
-        float bw = 900 * s, bh = 200 * s, bx = (w - bw) / 2, by = (h - bh) / 2;
+        static const char *const KEYS = "a letter, digit, arrow, Enter, Space, Shift, Ctrl, Alt, Tab or the number pad";
+        float want = text_w(KEYS, 26 * s) + 72 * s, bw = want > 900 * s ? want : 900 * s, bh = 200 * s, bx = (w - bw) / 2, by = (h - bh) / 2; /* (as wide as its longest line) */
         modal_box(w, h, bx, by, bw, bh, s);
         char t[480];
         snprintf(t, sizeof t, ui_text("Press the key for %s"), pad_key_label(capture_key));
         ovl_text(bx + 36 * s, by + 34 * s, 34 * s, WHITE, t);
-        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, ui_text("a letter, digit, arrow, Enter, Space, Shift, Ctrl, Alt, Tab or the number pad"));
+        ovl_text(bx + 36 * s, by + 84 * s, 26 * s, GREY, ui_text(KEYS));
         ULONGLONG now = GetTickCount64();
         snprintf(t, sizeof t, ui_text("Esc: cancel   (%d s)"), capture_until > now ? (int)((capture_until - now + 999) / 1000) : 0);
         ovl_text(bx + 36 * s, by + 140 * s, 26 * s, AMBER, t);
@@ -4828,5 +5482,56 @@ int menu_osk_run(const char *title, const char *guide, const char *initial, int 
     if (ok)
         snprintf(out, cap, "%s", osk_text);
     InterlockedExchange(&osk_state, 0);
+    return ok;
+}
+
+int menu_picks_busy(void) { return picks_state != 0; }
+
+int menu_picks_open(const char *title, const MenuPick *toggles, int ntoggles, int max_on, const MenuPick *cycle, int ncycle,
+                    const int *on, int cycle_at, int live)
+{
+    if (picks_state)
+        return 0;
+    snprintf(picks_title, sizeof picks_title, "%s", title && *title ? title : "Choose");
+    picks_toggles = toggles;
+    picks_n = ntoggles < MENU_PICKS ? ntoggles : MENU_PICKS;
+    picks_cycle = cycle;
+    picks_ncycle = ncycle;
+    picks_max = max_on;
+    picks_live = live;
+    picks_cycle_at = cycle_at >= 0 && cycle_at < ncycle ? cycle_at : 0;
+    for (int k = 0; k < MENU_PICKS; k++)
+        picks_on[k] = k < picks_n && on ? on[k] != 0 : 0;
+    InterlockedExchange(&picks_state, 1);
+    return 1;
+}
+
+int menu_picks_done(int *on, int *cycle_at)
+{
+    if (picks_state == 1 || picks_state == 2)
+        return -1;
+    int ok = picks_state == 3;
+    if (ok)
+    {
+        for (int k = 0; k < picks_n && on; k++)
+            on[k] = picks_on[k];
+        if (cycle_at)
+            *cycle_at = picks_cycle_at;
+    }
+    InterlockedExchange(&picks_state, 0);
+    return ok;
+}
+
+int menu_picks_run(const char *title, const MenuPick *toggles, int ntoggles, int max_on, const MenuPick *cycle, int ncycle,
+                   int *on, int *cycle_at)
+{
+    if (!gfx_present_again() || !menu_picks_open(title, toggles, ntoggles, max_on, cycle, ncycle, on, cycle_at ? *cycle_at : 0, 0))
+        return -1;
+    int ok;
+    while ((ok = menu_picks_done(on, cycle_at)) < 0)
+    {
+        gfx_present_again();
+        Sleep(16);
+    }
     return ok;
 }

@@ -61,11 +61,32 @@ static void guest_longjmp(Cpu *c) {
  * a host stack the savestate puts back too). Records made since a save stay: a guest buffer is
  * set again before it is jumped to. */
 typedef struct RSave { Record *r; Record v; } RSave;
+/* SSBU_RB_KPOOL=1 (OpenSmash runtime round 5, default off): a freed snapshot (~0.5 KB a record, ~40 KB a
+ * save) is kept for the next save instead of going back to the heap; a fresh one cost ~0.1 ms a save in
+ * page faults once the kernel and fiber snapshots were pooled too. Its capacity sits in a header. */
+#define SJ_POOL_MAX 4
+typedef struct SjHead { u64 cap; u64 pad; } SjHead;
+static SjHead *sj_pool[SJ_POOL_MAX];
+static int sj_pool_n, sj_pool_want = -1;
+static SRWLOCK sj_pool_lock = SRWLOCK_INIT;
+
 void *setjmp_rb_save(u32 *count) {
     u32 n = 0;
+    if (sj_pool_want < 0) { const char *e = getenv("SSBU_RB_KPOOL"); sj_pool_want = !(e && *e == '0'); }   /* (test/os-opt: on by default) */
     AcquireSRWLockShared(&lock);
     for (u32 b = 0; b < BUCKETS; b++) for (Record *r = table[b]; r; r = r->next) n++;
-    RSave *s = _aligned_malloc(sizeof *s * (n + 1), 16);
+    SjHead *h = NULL;
+    if (sj_pool_want) {
+        AcquireSRWLockExclusive(&sj_pool_lock);
+        for (int i = 0; i < sj_pool_n; i++) if (sj_pool[i]->cap >= n + 1) { h = sj_pool[i]; sj_pool[i] = sj_pool[--sj_pool_n]; break; }
+        ReleaseSRWLockExclusive(&sj_pool_lock);
+    }
+    if (!h) {
+        u64 cap = sj_pool_want ? n + 1 + 32 : n + 1;   /* (room for records made later) */
+        h = _aligned_malloc(sizeof *h + sizeof(RSave) * cap, 16);
+        h->cap = cap;
+    }
+    RSave *s = (RSave *)(h + 1);
     u32 i = 0;
     for (u32 b = 0; b < BUCKETS; b++) for (Record *r = table[b]; r; r = r->next) { s[i].r = r; s[i].v = *r; i++; }
     ReleaseSRWLockShared(&lock);
@@ -84,7 +105,16 @@ void setjmp_rb_load(const void *p) {
     ReleaseSRWLockExclusive(&lock);
 }
 
-void setjmp_rb_free(void *p) { _aligned_free(p); }
+void setjmp_rb_free(void *p) {
+    if (!p) return;
+    SjHead *h = (SjHead *)p - 1;
+    if (sj_pool_want > 0) {
+        AcquireSRWLockExclusive(&sj_pool_lock);
+        if (sj_pool_n < SJ_POOL_MAX) { sj_pool[sj_pool_n++] = h; h = NULL; }
+        ReleaseSRWLockExclusive(&sj_pool_lock);
+    }
+    if (h) _aligned_free(h);
+}
 
 HLE(longjmp) { guest_longjmp(c); }
 HLE(_longjmp) { guest_longjmp(c); }

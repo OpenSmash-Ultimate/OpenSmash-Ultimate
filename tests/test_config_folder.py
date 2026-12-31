@@ -163,8 +163,8 @@ class ConfigTestCase(unittest.TestCase):
         self.top = Path(t.name) / 'Win Smash'
         self.top.mkdir()
 
-    def run_test(self, *args, ok=True):
-        env = {k: v for k, v in os.environ.items() if not k.startswith('SSBU_')}
+    def run_test(self, *args, ok=True, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('SSBU_')} | extra
         r = subprocess.run([self.exe, *args], cwd=self.top, capture_output=True, text=True, env=env, timeout=60)
         if ok:
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -192,8 +192,9 @@ class FolderTests(ConfigTestCase):
         self.assertEqual(got, {'display': self.config('display.ini'), 'controllers': self.config('controllers.ini'),
                                'launcher': self.config('launcher.ini'), 'online_server': 'online_server.txt',
                                'online_name': self.config('online_name.txt'), 'online_direct': self.config('online_direct.txt'),
+                               'online_rooms_relay': self.config('online_rooms_relay.txt'),
                                'online_protocol': self.config('online_protocol.txt'), 'online_rollback': self.config('online_rollback.txt'),
-                               'online_delay': self.config('online_delay.txt')})
+                               'online_delay': self.config('online_delay.txt'), 'online_max_ping': self.config('online_max_ping.txt')})
         self.assertEqual(sorted(tree(self.top)), ['config/version.ini'])
         text = self.version()
         self.assertIn('\nversion = 1\n', text.replace('\r\n', '\n'))
@@ -431,7 +432,7 @@ class ControllersTests(ConfigTestCase):
         sr = '\r\n'.join(['[keyboard]', 'player = 3', 'A = Z', 'B = X', 'L = Q', 'R = E', 'ZL = A', 'ZR = S', 'STICK_L = none',
                           'STICK_R = T', 'LEFT = J', 'UP = I', 'LSTICK_LEFT = LEFT', 'RSTICK_LEFT = none', 'movement = ssf2', '']).encode()
         write(self.top / 'sr.ini', sr)
-        want = ('keyboard_player=3 background=1 rumble=1\nkey RSTICK = T\nkey L = Q\nkey R = E\nkey ZL = A\nkey ZR = S\n'
+        want = ('keyboard_player=3 background=1 rumble=1\nmovement = ssf2\nkey RSTICK = T\nkey L = Q\nkey R = E\nkey ZL = A\nkey ZR = S\n'
                 'key LEFT = J\nkey UP = I\nkey RSTICK_LEFT = none\n'
                 '[device default] layout=-1 style=-1 deadzone=-1 rumble=-1 trigger_threshold=-1\n')
         r = self.run_test('dump', str(self.top / 'sr.ini'))
@@ -448,6 +449,45 @@ class ControllersTests(ConfigTestCase):
         self.assertNotIn('key L =', self.dump(self.top / 'c2.ini'))
         self.run_test('set', str(self.top / 'c2.ini'), 'keyboard', 'A', 'Space')   # (the menu's new key)
         self.assertIn('key A = Space\n', self.dump(self.top / 'c2.ini'))
+
+    def test_first_start(self):
+        """pad_start itself, not only the parser: what the file does not say is unset (-1) from the first start on, the right
+        stick's own outer zone too, and reading the file again (the settings menu) changes nothing."""
+        unset = 'deadzone_r=-1 outer_r=-1 invert=-1 stick_taunts=-1 dpad_moves=-1\nread again: the same\n'
+        self.top.joinpath('config').mkdir()
+        file = self.top / 'config' / 'controllers.ini'
+        for text, left in ((b'[general]\nrumble = 1\n', 'deadzone=-1 outer=-1 '), (b'[device default]\ndeadzone = 5\nouter_zone = 90\n', 'deadzone=5 outer=90 ')):
+            with self.subTest(text=text):
+                write(file, text)
+                self.assertEqual(self.run_test('start', SSBU_VK_WARM_ONLY='1').stdout, left + unset)
+        write(file, b'[device default]\nouter_zone_right = 80\n')
+        self.assertIn('deadzone_r=-1 outer_r=80 ', self.run_test('start', SSBU_VK_WARM_ONLY='1').stdout)
+
+    def test_leverless_keys(self):
+        """[leverless]: the keys of movement = leverless, apart from [keyboard]'s, whichever is in use."""
+        write(self.top / 'c.ini', b'[keyboard]\nmovement = leverless\nA = J\n[leverless]\nMODX = Space\nR = LBracket\nZR = Semicolon\nWALK = Z\n')
+        r = self.run_test('dump', str(self.top / 'c.ini'))
+        self.assertEqual(r.stdout.split('[device default]')[0],
+                         'keyboard_player=1 background=1 rumble=1\nmovement = leverless\nkey A = J\nleverless R = LBracket\nleverless MODX = Space\n')
+        self.assertIn("unknown setting 'WALK'", r.stderr)
+        r = self.run_test('load')   # (the default file: nothing differs there either)
+        self.assertNotIn('leverless', r.stdout)
+        self.assertIn('\n[leverless]\n', (self.top / 'config' / 'controllers.ini').read_text())
+        self.assertIn('\nmovement = full\n', (self.top / 'config' / 'controllers.ini').read_text())
+
+    def test_movement_default(self):
+        """Full is what a new file has, and a file with no movement line; leverless only where the line asks for it, here and
+        through the conversion of ssbu-recomp's file."""
+        cases = ((b'[keyboard]\nplayer = 2\nA = Z\n', 'full'), (b'[keyboard]\nSTICK_L = T\n', 'full'),
+                 (b'[keyboard]\nplayer = 2\n', 'full'), (b'[general]\nkeyboard_player = 2\n', 'full'),
+                 (b'[keyboard]\nA = Z\nmovement = leverless\n', 'leverless'), (b'[keyboard]\nmovement = full\n', 'full'))
+        for i, (text, movement) in enumerate(cases):
+            with self.subTest(text=text):
+                write(self.top / 'm.ini', text)
+                self.run_test('convert', str(self.top / 'm.ini'), str(self.top / f'to{i}.ini'))
+                self.assertIn(f'\nmovement = {movement}\n', (self.top / f'to{i}.ini').read_text())
+                for name in ('m.ini', f'to{i}.ini'):
+                    self.assertEqual('movement = leverless\n' in self.dump(self.top / name), movement == 'leverless', name)
 
     def test_unknown_keys_kept_on_rewrite(self):
         write(self.top / 'c.ini', b'[general]\r\nkeyboard_player = 1\r\nmade_up = 7   ; a key of a later version\r\n'

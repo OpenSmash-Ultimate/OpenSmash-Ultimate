@@ -13,7 +13,7 @@ Please read the three rules below before anything else. They are not style prefe
 
 ### 1. Nothing derived from the game goes into the repository
 
-No game code, no lifted or decompiled game functions, no assets, no parameter files, no shader binaries, no save data, no keys, no firmware. Everything of that kind is generated on each person's PC from their own dump and stays there. The `.gitignore` files list the generated paths. CI's no-game-data check fails on Switch file types, key files and any file over 10 MB, and ssbu-recomp's release script audits each package it makes (`audit_package` in `ssbu-recomp/scripts/make_release.py`).
+No game code, no lifted or decompiled game functions, no assets, no parameter files, no shader binaries, no save data, no keys, no firmware. Everything of that kind is generated on each person's PC from their own dump and stays there. The `.gitignore` files list the generated paths. CI's no-game-data check fails on Switch file types, key files and any file over 10 MB (only `media/vulkan_pipelines.warm`, a list of graphics pipelines, may have up to 20 MB), and ssbu-recomp's release script audits each package it makes (`audit_package` in `ssbu-recomp/scripts/make_release.py`).
 
 In practice:
 

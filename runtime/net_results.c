@@ -110,9 +110,10 @@ size_t results_match_data(const MatchPlayed *m, char *out, size_t cap) {
     int seconds = m->seconds < 0 ? 0 : m->seconds > 3600 ? 3600 : m->seconds;
     const char *mode = m->mode == 14 ? "quickplay" : m->mode == 20 ? "arena" : "room";
     int n = snprintf(out, cap, "{\"id\":\"%016llx\",\"mode\":\"%s\",\"players\":%d,\"seconds\":%d,\"ranked\":%s,\"net\":\"%s\","
-                               "\"via\":\"%s\",\"exact\":%s",
+                               "\"via\":\"%s\",\"exact\":%s,\"path\":\"%s\"",
                      (unsigned long long)m->id, mode, players, seconds, m->mode == 14 ? "true" : "false",
-                     m->rollback ? "rollback" : "game", "lobby", m->exact ? "true" : "false");   /* ("via": "eos" was EOS's) */
+                     m->rollback ? "rollback" : "game", "lobby", m->exact ? "true" : "false",
+                     m->path == 1 ? "direct" : m->path == 2 ? "relay" : m->path == 3 ? "mixed" : "unknown");   /* ("via": "eos" was EOS's) */
     if (n <= 0 || (size_t)n >= cap) return 0;
     if (m->mastery.have && m->mastery.n >= 1) {
         size_t k = mastery_json(&m->mastery, out + n, cap - (size_t)n);

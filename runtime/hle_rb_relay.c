@@ -31,7 +31,10 @@ typedef int hle_rb_relay_unused;   /* (rollback netplay is written for Windows: 
 #include <stdlib.h>
 #include <string.h>
 #include "net.h"
+#include "mod_play.h"
 #include "hle_rb_link.h"
+#include "hle_rb_watch.h"
+#include "hle_rb_net.h"   /* (a HELLO names its sender's message version) */
 
 #define LP 8
 #define QN 1024
@@ -60,29 +63,49 @@ static void ip_text(u32 ip, char *s, size_t n) { snprintf(s, n, "%u.%u.%u.%u", i
  * runs rollback and is up, whether or not its match set-up has come yet. A HERE message (RBL_HERE_MSG, below) only says
  * that and is not queued. */
 #define SEEN_N 16
-static struct { u32 ip; double at; } seen_ip[SEEN_N];
+static struct { u32 ip; double at; int version; double said_at; RblMatch said; double mods_at; ModPlay mods; } seen_ip[SEEN_N];   /* (version: the last it named, 0 none; at 0: only that) */
 static SRWLOCK seen_lock = SRWLOCK_INIT;
 static volatile int here_version = -1;
-static void seen_note(u32 ip, double at) {
+static void seen_note(u32 ip, double at, int version, const RblMatch *said) {   /* (version: 0 when the message names none; another than this game's: not one to wait for) */
     AcquireSRWLockExclusive(&seen_lock);
     int k = -1, old = 0;
     for (int i = 0; i < SEEN_N; i++) {
         if (seen_ip[i].ip == ip) { k = i; break; }
         if (seen_ip[i].at < seen_ip[old].at) old = i;
     }
-    if (k < 0) k = old;
-    seen_ip[k].ip = ip; seen_ip[k].at = at;
+    if (k < 0) { k = old; seen_ip[k].ip = ip; seen_ip[k].at = 0; seen_ip[k].version = 0; seen_ip[k].said_at = 0; seen_ip[k].mods_at = 0; }
+    if (version) seen_ip[k].version = version;
+    if (at > 0) seen_ip[k].at = at;
+    if (said && at > 0) { seen_ip[k].said = *said; seen_ip[k].said_at = at; }
+    ReleaseSRWLockExclusive(&seen_lock);
+}
+static void seen_mods(u32 ip, const ModPlay *m) {
+    seen_note(ip, 0, 0, NULL);   /* (its place, made if need be) */
+    AcquireSRWLockExclusive(&seen_lock);
+    for (int i = 0; i < SEEN_N; i++) if (seen_ip[i].ip == ip) { seen_ip[i].mods = *m; seen_ip[i].mods_at = clock_ms(); }
     ReleaseSRWLockExclusive(&seen_lock);
 }
 /* (the netplay client's thread) a message from the room, kept with when it came, as hle_rb_link.c's receive thread */
 static void sink(u32 src, const void *data, u32 len) {
     if (!open_now || !len || len > QBYTES) return;
     double at = clock_ms();
+    if (rbw_sink(src, data, len)) return;   /* (delayed spectating: its own messages) */
     if (len == RBL_HERE_BYTES && ((const u8 *)data)[0] == RBL_HERE_MSG && !memcmp((const u8 *)data + 1, "HERE", 4)) {
-        if (((const u8 *)data)[5] == here_version) seen_note(src, at);   /* (another rollback version: not one to wait for) */
+        int v = ((const u8 *)data)[5];
+        seen_note(src, v == here_version ? at : 0, v, NULL);   /* (another rollback version: not one to wait for) */
         return;
     }
-    seen_note(src, at);
+    if (len == RBL_MATCH_BYTES && ((const u8 *)data)[0] == RBL_MATCH_MSG && !memcmp((const u8 *)data + 1, "MTCH", 4)) {
+        const u8 *b = data;
+        RblMatch m = {b[6], b[7], b[8], b[9], (u32)b[10] | (u32)b[11] << 8 | (u32)b[12] << 16 | (u32)b[13] << 24};
+        seen_note(src, b[5] == here_version ? at : 0, b[5], &m);
+        return;
+    }
+    ModPlay mods;
+    if (mod_play_get(data, len, RBL_MODS_MSG, &mods)) { seen_mods(src, &mods); return; }
+    /* (a HELLO of another version is not one to wait for either: its game says it every 16 ms, and the wait would last its longest) */
+    int v = len == RBN_HELLO_BYTES && ((const u8 *)data)[0] == RBN_MSG_HELLO ? ((const u8 *)data)[2] : 0;
+    seen_note(src, v && here_version > 0 && v != here_version ? 0 : at, v, NULL);
     AcquireSRWLockExclusive(&q_lock);
     if (q_tail - q_head < QN) {
         unsigned k = q_tail++ % QN;
@@ -146,6 +169,7 @@ static int rbr_number(void) {
 static void rbr_players(int n) { link_players = n < 2 ? 2 : n > LP ? LP : n; }
 static void rbr_send_to(int p, const void *buf, int len) {
     if (!open_now || p < 0 || p >= LP || len <= 0) return;
+    if (online && local >= link_players) return;   /* (a watcher says nothing to the players) */
     if (have[p]) { net_rb_send(peers[p], buf, (u32)len); sent++; return; }
     if (!is_host && p == 0 && numbered) { net_rb_send(0, buf, (u32)len); sent++; }   /* (the host not found yet: to every player of the room) */
 }
@@ -277,12 +301,47 @@ void rbl_relay_here(u32 ip, int version) {
     u8 here[RBL_HERE_BYTES] = {RBL_HERE_MSG, 'H', 'E', 'R', 'E', (u8)version};
     net_rb_send(ip, here, RBL_HERE_BYTES);
 }
+void rbl_relay_match(u32 ip, int version, const RblMatch *m) {
+    here_version = version;
+    if (rbl_relay != &ops || !online || !ip) return;
+    u8 b[RBL_MATCH_BYTES] = {RBL_MATCH_MSG, 'M', 'T', 'C', 'H', (u8)version, (u8)m->state, (u8)m->reason, (u8)m->players, (u8)m->slot,
+                             (u8)m->key, (u8)(m->key >> 8), (u8)(m->key >> 16), (u8)(m->key >> 24)};
+    net_rb_send(ip, b, RBL_MATCH_BYTES);
+}
+double rbl_relay_match_said(u32 ip, RblMatch *m) {
+    double at = 0;
+    AcquireSRWLockShared(&seen_lock);
+    for (int i = 0; i < SEEN_N; i++) if (seen_ip[i].ip == ip && ip && seen_ip[i].said_at > 0) { at = seen_ip[i].said_at; *m = seen_ip[i].said; }
+    ReleaseSRWLockShared(&seen_lock);
+    return at > 0 ? clock_ms() - at : 1e12;
+}
+void rbl_relay_mods(u32 ip, const ModPlay *m) {
+    if (rbl_relay != &ops || !online || !ip || !m) return;
+    u8 b[MOD_PLAY_BYTES];
+    mod_play_put(b, RBL_MODS_MSG, m);
+    net_rb_send(ip, b, MOD_PLAY_BYTES);
+}
+int rbl_relay_mods_said(u32 ip, ModPlay *m) {
+    int has = 0;
+    double now = clock_ms();
+    AcquireSRWLockShared(&seen_lock);
+    for (int i = 0; i < SEEN_N; i++) if (seen_ip[i].ip == ip && ip && seen_ip[i].mods_at > 0 && now - seen_ip[i].mods_at < RBL_MODS_MS) { *m = seen_ip[i].mods; has = 1; }
+    ReleaseSRWLockShared(&seen_lock);
+    return has;
+}
 double rbl_relay_heard_ago(u32 ip) {
     double at = 0;
     AcquireSRWLockShared(&seen_lock);
     for (int i = 0; i < SEEN_N; i++) if (seen_ip[i].ip == ip && ip) at = seen_ip[i].at;
     ReleaseSRWLockShared(&seen_lock);
     return at > 0 ? clock_ms() - at : 1e12;
+}
+int rbl_relay_other_version(u32 ip) {
+    int v = 0;
+    AcquireSRWLockShared(&seen_lock);
+    for (int i = 0; i < SEEN_N; i++) if (seen_ip[i].ip == ip && ip) v = seen_ip[i].version;
+    ReleaseSRWLockShared(&seen_lock);
+    return v == here_version ? 0 : v;
 }
 
 #endif   /* _WIN32 */

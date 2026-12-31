@@ -25,7 +25,7 @@ enum {   /* ModuleObject (skyline-rs' rtld crate, repr(C)) */
     MO_REL_COUNT = 0x90, MO_RELA_COUNT = 0x98, MO_NCHAIN = 0xA0, MO_NBUCKET = 0xA8, MO_GOT_STUB = 0xB0, MO_SONAME = 0xB8,
     MO_NRO_SIZE = 0xC0, MO_SIZE = 0xD0,
 };
-#define MO(o, f) (*P(u64, (o) + (f)))
+#define MO(o, f) (*PW(u64, (o) + (f)))   /* (written, but for a few) */
 
 static u64 auto_list, manual_list;      /* the heads: {front, back} */
 static struct { u64 base, object; } objects[512];
@@ -36,8 +36,8 @@ static void link_back(u64 head, u64 o) {
     u64 back = *P(u64, head + 8);
     MO(o, MO_NEXT) = head;
     MO(o, MO_PREV) = back;
-    *P(u64, back == head ? head : back + MO_NEXT) = o;   /* (the head's front when the list was empty) */
-    *P(u64, head + 8) = o;
+    *PW(u64, back == head ? head : back + MO_NEXT) = o;   /* (the head's front when the list was empty) */
+    *PW(u64, head + 8) = o;
 }
 
 static u64 make_object(u64 base, u64 size) {
@@ -57,7 +57,7 @@ static u64 make_object(u64 base, u64 size) {
         case 4: hash = base + v; break;                                    /* DT_HASH */
         case 5: MO(o, MO_DYNSTR) = base + v; break;                       /* DT_STRTAB */
         case 6: MO(o, MO_DYNSYM) = base + v; break;                       /* DT_SYMTAB */
-        case 7: MO(o, MO_RELA) = base + v; *P(u8, o + MO_IS_RELA) = 1; break;   /* DT_RELA */
+        case 7: MO(o, MO_RELA) = base + v; *PW(u8, o + MO_IS_RELA) = 1; break;   /* DT_RELA */
         case 8: MO(o, MO_RELA_DYN_SIZE) = v; break;                       /* DT_RELASZ */
         case 10: MO(o, MO_DYNSTR_SIZE) = v; break;                        /* DT_STRSZ */
         case 12: MO(o, MO_INIT) = base + v; break;
@@ -105,15 +105,15 @@ void rtld_init(void) {
     u64 heads[4] = {0, 0, 0, 0};
     auto_list = rt_guest_copy(heads, sizeof heads);
     manual_list = auto_list + 16;
-    *P(u64, auto_list) = *P(u64, auto_list + 8) = auto_list;
-    *P(u64, manual_list) = *P(u64, manual_list + 8) = manual_list;
+    *PW(u64, auto_list) = *PW(u64, auto_list + 8) = auto_list;
+    *PW(u64, manual_list) = *PW(u64, manual_list + 8) = manual_list;
     ready = 1;
     u32 n = rt_module_count();
     for (u32 i = 0; i < n; i++)
         link_back(i < 3 ? auto_list : manual_list, make_object(rt_module_base(i), rt_module_size(i)));
     u64 a = rt_symbol("_ZN2nn2ro6detail15g_pAutoLoadListE"), m = rt_symbol("_ZN2nn2ro6detail17g_pManualLoadListE");
-    if (a) *P(u64, a) = auto_list;
-    if (m) *P(u64, m) = manual_list;
+    if (a) *PW(u64, a) = auto_list;
+    if (m) *PW(u64, m) = manual_list;
     u64 internal = rt_symbol("_ZN2nn2ro18LoadModuleInternalEPNS0_6ModuleEPKvPvmib");
     if (internal) load_internal_original = rt_hook_function(internal, rt_native(load_internal, "nn::ro::LoadModuleInternal"));
     fprintf(stderr, "[rtld] %u modules on nn::ro's lists; LoadModuleInternal %s\n", n, load_internal_original ? "native" : "not found");
@@ -135,7 +135,7 @@ static void lookup_module_symbol(Cpu *c) {
     for (u32 i = 0; i < object_n && !base; i++)
         if (objects[i].object == object || objects[i].base == object) base = objects[i].base;
     u64 at = base ? rt_module_export(base, P(char, c->x[2])) : 0;
-    if (at) *P(u64, c->x[0]) = at;
+    if (at) *PW(u64, c->x[0]) = at;
     c->x[0] = at ? 0 : RESULT(22, 1100);
 }
 void rtld_plugin_shims(void) {

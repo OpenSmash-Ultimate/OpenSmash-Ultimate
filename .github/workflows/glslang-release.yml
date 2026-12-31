@@ -1,5 +1,5 @@
 # The Vulkan back end's shader translator, prebuilt: ssbu_glslang.dll (tools/glslang_lib.py, tools/glslang_shim.c) made here
-# and published as the release glslang-<version>-<key>, the key a hash of glslang's version, the shim and the binding map
+# and published as the release glslang-<version>-<key>, the key a hash of glslang's version, the shim, the binding map, spirv_simplify.h and hlsl_spirv.h
 # (glslang_lib.py --key). tools/build_game.py takes it from there (glslang_lib.ensure), so a player's PC needs no
 # compiler or C runtime libraries for it; a build where the download fails still makes it there as before (2026-11-11:
 # players' builds without it fell back to Direct3D 11 without a word). Runs when the sources change on main.
@@ -8,7 +8,7 @@ name: glslang release
 on:
   push:
     branches: [main]
-    paths: ['tools/glslang_shim.c', 'tools/glslang_lib.py', 'runtime/gpu_spirv.h', '.github/workflows/glslang-release.yml']
+    paths: ['tools/glslang_shim.c', 'tools/spirv_simplify.h', 'tools/hlsl_spirv.h', 'tools/glslang_lib.py', 'runtime/gpu_spirv.h', '.github/workflows/glslang-release.yml']
   workflow_dispatch:
 
 permissions:

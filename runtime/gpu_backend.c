@@ -51,8 +51,8 @@ static BOOL CALLBACK choose(PINIT_ONCE o, PVOID p, PVOID *c) {
     (void)o; (void)p; (void)c;
     const GfxBackend *b = &D3D11;
     int asked = display_renderer();
-#ifdef _WIN32
-    int automatic = asked == RENDERER_DEFAULT;   /* (auto: Vulkan on an AMD, NVIDIA or Intel card) */
+#ifndef __APPLE__
+    int automatic = asked == RENDERER_DEFAULT;   /* (auto: Vulkan on an AMD, NVIDIA or Intel card; on Linux, where Direct3D 11 is DXVK on the same driver, on any) */
 #else
     int automatic = 0;
 #endif
@@ -79,10 +79,10 @@ static BOOL CALLBACK choose(PINIT_ONCE o, PVOID p, PVOID *c) {
 #endif
     if (asked == RENDERER_VULKAN || automatic) {
         const GfxBackend *v = vk_backend_start(why, sizeof why, automatic);
-        if (v) { b = v; gfx_renderer_chosen(RENDERER_VULKAN, NULL); }
+        if (v) { b = v; gfx_renderer_chosen(RENDERER_VULKAN, NULL); vk_warm_only_go(); }
         else gfx_renderer_chosen(RENDERER_DEFAULT, why);
     }
-#ifdef _WIN32
+#ifndef __APPLE__
     /* (#665) SSBU_VK_WARM_ONLY=1 is tools/shader_aot.py's windowless start that fills the driver's Vulkan pipeline cache
      * (gpu_vk.c vk_warm_only_run). Drawing with Direct3D 11 it has nothing to make, and it ran on as a headless game for
      * up to an hour, holding a GameCube adapter, the shader preparation waiting on it: it ends here, code 0 with no
@@ -168,6 +168,8 @@ int gfx_present_again(void) {
 static int vk_drawing(void) { return gfx_backend.present != start_present && gfx_backend.present != d3d11_present; }
 void gfx_match_want(unsigned long long key, int first) { if (vk_drawing()) vk_match_want(key, first); }
 void gfx_match_wait(void) { if (vk_drawing()) vk_match_wait(); }
+void gfx_match_setup(void) { if (vk_drawing()) vk_match_setup(); }   /* (hle_rb_core.c, before the games agree on a match) */
+void gfx_match_refused(void) { if (vk_drawing()) vk_match_refused(); }   /* (they did not) */
 void gfx_warm_hint(unsigned long long key, int pick) { if (vk_drawing()) vk_warm_hint(key, pick); }
 /* (a wait of seconds on the game's thread - the match's shaders, gpu_vk.c vk_match_wait: called every few ms of it.
  * hle_rb_core.c's, online: this game goes on telling the others it is there and still loading) */

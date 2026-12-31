@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -377,6 +378,23 @@ class ServeTests(unittest.TestCase):
         self.assertLessEqual(totals['died'], S.Worker.IN_FLIGHT)
         self.assertEqual(totals['compiled'] + totals['died'], len(todo))
         self.assertEqual(shown[-1][:2], ([(len(todo), len(todo))], True))
+
+    def test_a_worker_stuck_at_a_key_is_ended(self):
+        todo = keys(6) + [S.Key('vs', 's1' + 'a' * 14, None, 100)]
+        said = {}
+        totals = S.serve('exe', 'pack', 'cache', todo, 2, {}, lambda state, final=False, work=None: None, every=0.01, popen=fake_popen_factory(),
+                         out=io.StringIO(), answered=said.__setitem__, still=0.4)
+        self.assertEqual((totals['compiled'], said[todo[-1].key]), (6, 'died'))
+
+    def test_a_key_that_ends_its_worker_twice_is_given_up_by_name(self):
+        """One run of the preparation: all the others are made, that one is named, and it counts as made."""
+        bad, serve, make = S.Key('vs', 'dead' + 'a' * 12, None, 1000), S.serve, fake_popen_factory()
+        with mock.patch.object(S, 'spirv_keys', return_value=set()), mock.patch.object(S, 'cached', return_value=False), mock.patch.object(S, 'game_running', return_value=False), \
+                mock.patch.object(S, 'serve', side_effect=lambda *a, **k: serve(*a, **{**k, 'popen': make, 'every': 0.01})), mock.patch('builtins.print') as said:
+            self.assertTrue(S.run_spirv_pass('exe', 'pack', 'cache', [bad] + keys(8), 2))
+        lines = [str(c.args[0]) for c in said.call_args_list if c.args]
+        self.assertTrue(any('given up' in x and bad.line in x for x in lines), lines)
+        self.assertTrue(any(x.startswith("the Vulkan renderer's shaders: 8 made") and '1 given up' in x for x in lines), lines)
 
     def test_times_are_saved_as_it_goes_and_at_the_end(self):
         todo = [S.Key('vs', 's1' + 'a' * 14, None, 100)] + keys(6)

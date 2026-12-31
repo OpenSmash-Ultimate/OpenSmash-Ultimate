@@ -104,3 +104,21 @@ void gfx_closing(void);        /* the game is about to end (Direct3D: see gpu_d3
  * top down, malloc'd into *pixels), when a 4-byte colour surface starts there. */
 int gfx_surface_pixels(u64 guest, u32 *width, u32 *height, u8 **pixels);
 #endif
+/* The shaders' preparation of this start, when the game has to make it itself (started without the launcher, a new graphics
+ * driver): what a wait screen shows. The fields are prepared.json's (tools/shader_aot.py --state). Any thread.
+ * A screen that can ask sets gfx_shader_prep_asks = 1 before the game's first frame: a preparation that failed then waits for
+ * one of the two answers. Without one the game goes on with gaps. */
+enum { SHADERS_NONE, SHADERS_RUNNING, SHADERS_READY, SHADERS_FAILED };
+typedef struct ShaderPrep {
+    int state;
+    char code[16];        /* none, disk_full, driver, program, no_vulkan, other */
+    char why[160];
+    int tries;            /* failures so far in this start */
+    int done, total;
+    int left_s;           /* -1: not known yet */
+} ShaderPrep;
+extern volatile int gfx_shader_prep_asks;
+void gfx_shader_prep(ShaderPrep *out);
+void gfx_shader_prep_again(void);
+void gfx_shader_prep_anyway(void);
+

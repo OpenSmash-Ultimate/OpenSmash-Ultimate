@@ -254,6 +254,8 @@ static u64 keyboard_buttons(i32 *lx, i32 *ly, i32 *rx, i32 *ry) {
  * logic frame, and the sampling number follows the logic frame. */
 void rb_pad(u32 id, u64 *buttons, i32 *lx, i32 *ly, i32 *rx, i32 *ry, i32 *lt, i32 *rt);
 int rb_pad_sampling(u64 *sampling);
+void web_modes_poll(void);                        /* (hle_applet.c) */
+void web_modes_pad(u32 id, u64 *buttons);
 static void npad_state(u64 out, u32 id, u32 style) {
     u64 buttons = 0;
     i32 lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
@@ -275,6 +277,7 @@ static void npad_state(u64 out, u32 id, u32 style) {
         if (menu_blocks_input() || (input_gate && !bench_on() && !input_seq_on() && !getenv("SSBU_INPUT"))) {
             buttons = 0; lx = ly = rx = ry = 0;   /* (the menu, or the shader preparation, has them; still connected) */
         }
+        web_modes_pad(id, &buttons);
         rb_pad(id, &buttons, &lx, &ly, &rx, &ry, &lt, &rt);
         if (id == NPAD_NO1) { void vi_lat_poll(u64 b); vi_lat_poll(buttons); }   /* (SSBU_LAT_TRACE: ipc_vi.c) */
         {
@@ -306,12 +309,12 @@ static void npad_state(u64 out, u32 id, u32 style) {
     }
 }
 
-HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKj) { npad_state(c->x[0], ld32(c->x[1]), STYLE_FULLKEY); }
+HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKj) { npad_state(c->x[0], ld32(c->x[1]), STYLE_FULLKEY); web_modes_poll(); }
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_17NpadHandheldStateERKj) { npad_state(c->x[0], ld32(c->x[1]), 0); }
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyDualStateERKj) { npad_state(c->x[0], ld32(c->x[1]), 0); }
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyLeftStateERKj) { npad_state(c->x[0], ld32(c->x[1]), 0); }
 HLE(_ZN2nn3hid12GetNpadStateEPNS0_17NpadJoyRightStateERKj) { npad_state(c->x[0], ld32(c->x[1]), 0); }
-HLE(_ZN2nn3hid12GetNpadStateEPNS0_11NpadGcStateERKj) { npad_state(c->x[0], ld32(c->x[1]), STYLE_GC); }
+HLE(_ZN2nn3hid12GetNpadStateEPNS0_11NpadGcStateERKj) { npad_state(c->x[0], ld32(c->x[1]), STYLE_GC); web_modes_poll(); }
 
 HLE(_ZN2nn3hid15GetNpadStyleSetERKj) { c->x[0] = pad_style(ld32(c->x[0])); }
 HLE(_ZN2nn3hid19GetPlayerLedPatternERKj) {   /* the console's lights per player: 1, 12, 123, 1234, 14, 13, 134, 23 */
@@ -356,14 +359,14 @@ HLE(_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE) { c->x[0] = 
  * then a 3x3 orientation (identity at rest), attributes. */
 HLE(_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE) {
     u64 s = c->x[0];
-    memset(P(void, s), 0, 0x60);
+    memset(G2W(s, 0x60), 0, 0x60);
     st64(s, 1);
     st64(s + 8, (u64)InterlockedIncrement64(&sampling));
     f32 one = 1.0f, down = -1.0f;
-    memcpy(P(void, s + 0x18), &down, 4);   /* gravity along -z */
-    memcpy(P(void, s + 0x34), &one, 4);    /* orientation: identity */
-    memcpy(P(void, s + 0x44), &one, 4);
-    memcpy(P(void, s + 0x54), &one, 4);
+    memcpy(G2W(s + 0x18, 4), &down, 4);   /* gravity along -z */
+    memcpy(G2W(s + 0x34, 4), &one, 4);    /* orientation: identity */
+    memcpy(G2W(s + 0x44, 4), &one, 4);
+    memcpy(G2W(s + 0x54, 4), &one, 4);
     st32(s + 0x58, 1);
 }
 HLE(_ZN2nn3hid28InitializeSevenSixAxisSensorEPvm) { c->x[0] = RESULT(202, 100); }
@@ -423,8 +426,8 @@ HLE(_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14Vibrati
 }
 HLE(_ZN2nn3hid23GetActualVibrationValueEPNS0_14VibrationValueERKNS0_21VibrationDeviceHandleE) {
     u32 handle = ld32(c->x[1]), id = handle >> 8 & 0xFF;
-    if (id < PAD_SLOTS) memcpy(P(void, c->x[0]), vibration_sent[id][handle & 1], 16);
-    else memset(P(void, c->x[0]), 0, 16);
+    if (id < PAD_SLOTS) memcpy(G2W(c->x[0], 16), vibration_sent[id][handle & 1], 16);
+    else memset(G2W(c->x[0], 16), 0, 16);
 }
 /* A GameCube pad's motor: VibrationGcErmCommand 0 stop, 1 start, 2 stop hard. */
 static u32 gc_erm_sent[PAD_SLOTS];
@@ -464,9 +467,9 @@ static void hid_plugin_note(const char *what) {
 
 /* KeyboardState { s64 sampling; u32 modifiers; u32 attributes; u8 keys[32] } (0x30), attributes 0: not connected. */
 enum { KEYBOARD_STATE = 0x30, MOUSE_STATE = 0x28 };
-static void keyboard_none(u64 out) { memset(P(void, out), 0, KEYBOARD_STATE); st64(out, (u64)InterlockedIncrement64(&plugin_sampling)); }
+static void keyboard_none(u64 out) { memset(G2W(out, KEYBOARD_STATE), 0, KEYBOARD_STATE); st64(out, (u64)InterlockedIncrement64(&plugin_sampling)); }
 /* MouseState { s64 sampling; s32 x, y, dx, dy, wheel dx, wheel dy; u32 buttons; u32 attributes } (0x28): not connected. */
-static void mouse_none(u64 out) { memset(P(void, out), 0, MOUSE_STATE); st64(out, (u64)InterlockedIncrement64(&plugin_sampling)); }
+static void mouse_none(u64 out) { memset(G2W(out, MOUSE_STATE), 0, MOUSE_STATE); st64(out, (u64)InterlockedIncrement64(&plugin_sampling)); }
 /* (out, int count) -> int written: one state, the newest. */
 static void states_one(Cpu *c, void (*fill)(u64)) {
     if ((i32)c->x[1] < 1 || !c->x[0]) { c->x[0] = 0; return; }
@@ -493,7 +496,7 @@ static void npad_peek(u64 out, u32 id, u32 style, u32 size) {
     u64 buttons = 0;
     i32 lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
     u32 attributes = 0;
-    memset(P(void, out), 0, size);
+    memset(G2W(out, size), 0, size);
     if (style && id < PAD_SLOTS && !rb_slot_remote(id) && pad_style(id) == style) {
         attributes = ATTR_CONNECTED | ATTR_WIRED;
         PadState p;

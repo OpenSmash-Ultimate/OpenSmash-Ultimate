@@ -46,7 +46,8 @@
 // (game closed, lock free, backup save_backups/system_data.bin.before-unlock-<time>, nothing to do: nothing written).
 // On by default; config/unlock_fighters.txt "off" turns it off; SSBU_UNLOCK_FIGHTERS=1 / 0 wins. With the complete save
 // on the fighters are always unlocked (they are part of it).
-// A first start without a save: the game makes it; the next start completes it.
+// A first start without a save: OpenSmash.Avalonia/Core/FirstSave.cs has the game make one first, on a folder of its own, and TakeFirst
+// completes it and gives it to the player. Where that does not work the game makes it itself, and the next start completes it.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -257,8 +258,8 @@ namespace OpenSmash.Core
             catch { return ""; }
         }
 
-        /// <summary>a game of this folder runs: a live save/&lt;user&gt;.work.&lt;pid&gt; (the game's mounted save, runtime/hle_fs.c) or, on
-        /// Windows, an ssbu process started from this folder's build</summary>
+        /// <summary>a game of this folder runs: a live save/&lt;user&gt;.work.&lt;pid&gt; (the game's mounted save, runtime/hle_fs.c) or
+        /// an ssbu process started from this folder's build</summary>
         public static bool GameRunning(string root)
         {
             try
@@ -266,16 +267,16 @@ namespace OpenSmash.Core
                 string saves = Path.Combine(root, "save");
                 if (Directory.Exists(saves))
                     foreach (string w in Directory.GetDirectories(saves, User + ".work.*"))
-                        if (int.TryParse(Path.GetExtension(w).TrimStart('.'), out int pid) && Alive(pid)) return true;
+                        if (int.TryParse(Path.GetExtension(w).TrimStart('.'), out int pid) && Alive(pid, w)) return true;
             }
             catch { }
-            if (OperatingSystem.IsWindows())
+            // (a game that is still starting has no save mounted yet. Off Windows it is build-linux/ssbu or in build-mac)
             {
-                string build = Path.GetFullPath(Path.Combine(root, "build")) + Path.DirectorySeparatorChar;
+                string build = Path.GetFullPath(Path.Combine(root, "build")) + (OperatingSystem.IsWindows() ? Path.DirectorySeparatorChar : '-');
                 foreach (string name in new[] { "ssbu", "ssbu_new" })
                     foreach (var p in Process.GetProcessesByName(name))
                     {
-                        try { if ((p.MainModule?.FileName ?? "").StartsWith(build, StringComparison.OrdinalIgnoreCase)) return true; }
+                        try { if ((p.MainModule?.FileName ?? "").StartsWith(build, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return true; }
                         catch { }
                         finally { p.Dispose(); }
                     }
@@ -283,9 +284,17 @@ namespace OpenSmash.Core
             return false;
         }
 
-        static bool Alive(int pid)
+        // A game that was ended with the PC's power leaves its folder behind, and the system gives its number to another program some day:
+        // with that one open, no game could be started any more ("already open"). So a program that is not called as the game is, and
+        // began after the folder was last written in, is not the game. Both: neither a renamed game nor a clock that was set is enough.
+        static bool Alive(int pid, string work)
         {
-            try { using var p = Process.GetProcessById(pid); return !p.HasExited; }
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                if (p.HasExited) return false;
+                return p.ProcessName.StartsWith("ssbu", StringComparison.OrdinalIgnoreCase) || p.StartTime.ToUniversalTime() <= Directory.GetLastWriteTimeUtc(work).AddSeconds(2);
+            }
             catch (ArgumentException) { return false; }
             catch { return true; }      // (one we may not look at is running)
         }
@@ -325,7 +334,7 @@ namespace OpenSmash.Core
                 string f = LogFile(root);
                 Directory.CreateDirectory(Path.GetDirectoryName(f));
                 if (File.Exists(f) && new FileInfo(f).Length > 256 * 1024) File.Delete(f);
-                File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + s + Environment.NewLine);
+                File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ", System.Globalization.CultureInfo.InvariantCulture) + s + Environment.NewLine);
             }
             catch { }
         }
@@ -342,12 +351,79 @@ namespace OpenSmash.Core
             return said;
         }
 
+        /// <summary>the game that uses data as its data folder has written its new save, and nothing of it is still to be finished</summary>
+        public static bool Made(string data)
+        {
+            try { return new FileInfo(SaveFile(data)) is { Exists: true, Length: Size } && !File.Exists(SaveDir(data) + ".commit") && !Directory.EnumerateFiles(Path.Combine(data, "save"), User + ".journal.*").Any(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+
+        // Options > Online: the game opens this page by itself the first time a save goes online, and goes on only once it was saved. What
+        // the page's Save writes when nothing was changed on it (the block after the profile icon, and two marks), as SSBU Arena's
+        // launcher writes it (tools/launcher/arena/BaseSave.cs). Only in the save the game has just made (CompleteFirst), and only over
+        // the values it makes it with: options a player chose are never touched.
+        public const int OnlineOptions = 0x424082;
+        public static readonly int[] OnlineOptionsMarks = { 0x482964, 0x55EBE4 };
+        static readonly byte[] OnlineOptionsNew = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0 },
+                               OnlineOptionsSaved = { 9, 0, 5, 0x24, 0x2E, 0x16, 0x3F, 0x4F, 0x30, 0x42, 1, 0, 0, 1, 0, 0 };
+        /// <summary>the page's own values written in a save where it was never saved; whether they were</summary>
+        public static bool OnlineOptionsIn(byte[] d)
+        {
+            if (OnlineOptionsMarks.Any(o => d[o] != 0) || !d.AsSpan(OnlineOptions, 16).SequenceEqual(OnlineOptionsNew)) return false;
+            OnlineOptionsSaved.CopyTo(d, OnlineOptions);
+            foreach (int o in OnlineOptionsMarks) d[o] = 1;
+            return true;
+        }
+
+        /// <summary>the save the game made in data, its own folder, completed as root's settings say; what was done</summary>
+        public static string CompleteFirst(string root, string data)
+        {
+            byte[] d = File.ReadAllBytes(SaveFile(data));
+            string why = NotKnown(d);
+            if (why != null) return why;
+            var c = Enabled(root) ? CompleteIn(d, DateTime.Now) : UnlockEnabled(root) ? UnlockFightersIn(d, DateTime.Now) : new Changes();
+            bool options = OnlineOptionsIn(d);
+            if (c.Total > 0 || options) File.WriteAllBytes(SaveFile(data), d);
+            return c + (options ? ", Options > Online as its Save leaves it" : "");
+        }
+
+        /// <summary>the save the game made in data, completed as the settings say, becomes the player's first one: file by file, the save
+        /// itself last. Never over a save that is there. What was done (done: what CompleteFirst had to do before).</summary>
+        public static string TakeFirst(string root, string data, string done = null)
+        {
+            byte[] d = File.ReadAllBytes(SaveFile(data));
+            string why = NotKnown(d);
+            if (why != null) return "first save: not taken, " + why;
+            var c = Enabled(root) ? CompleteIn(d, DateTime.Now) : UnlockEnabled(root) ? UnlockFightersIn(d, DateTime.Now) : new Changes();
+            string from = SaveDir(data), to = SaveDir(root), last = SaveFile(root);
+            Directory.CreateDirectory(to);
+            using (var held = LockSaves(root))
+            {
+                if (held == null) return "first save: not taken, the save is being written by another process";
+                if (File.Exists(last) || File.Exists(to + ".commit")) return "first save: not taken, there is a save already";
+                foreach (string f in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+                {
+                    string at = Path.Combine(to, Path.GetRelativePath(from, f));
+                    if (at == last) continue;
+                    Directory.CreateDirectory(Path.GetDirectoryName(at));
+                    File.Copy(f, at, true);
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(last));
+                string tmp = last + ".complete.tmp";
+                using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None)) { f.Write(d, 0, d.Length); f.Flush(true); }
+                File.Move(tmp, last, false);
+            }
+            string said = "first save: made by the game, " + (c.Total == 0 && done != null ? done : c.ToString());
+            Log(root, said);
+            return said;
+        }
+
         static string ApplyCore(string root, bool complete, bool unlock)
         {
             if (!complete && !unlock) return "";
             string what = complete ? "complete save" : "unlock fighters";
             string file = SaveFile(root);
-            if (!File.Exists(file)) return "";      // (the game makes its save at its first start; the next start completes it)
+            if (!File.Exists(file)) return "";      // (the game makes its save at its first start: FirstSave.cs)
             string id = MainBuildId(root);
             if (id != BuildId1305) return what + ": not applied, the game built here is not 13.0.5 (main " + (id == "" ? "unreadable" : id.Substring(0, Math.Min(16, id.Length))) + ")";
             if (File.Exists(SaveDir(root) + ".commit")) return what + ": not applied, a save the game was writing is still to be finished (its next start does it)";
@@ -364,7 +440,7 @@ namespace OpenSmash.Core
                 if (c == null || c.Total == 0) return "";
                 string backups = Path.Combine(root, "save_backups");
                 Directory.CreateDirectory(backups);
-                string backup = Path.Combine(backups, "system_data.bin.before-" + (complete ? "complete-" : "unlock-") + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                string backup = Path.Combine(backups, "system_data.bin.before-" + (complete ? "complete-" : "unlock-") + DateTime.Now.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture));
                 if (File.Exists(backup)) backup += "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
                 File.WriteAllBytes(backup, before);
                 string tmp = file + ".complete.tmp";
