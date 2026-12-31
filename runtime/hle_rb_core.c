@@ -740,6 +740,19 @@ static int readable(u64 a, u64 n) {
     } while (p < end);
     return 1;
 }
+/* n bytes of the game's memory, for what is asked again and again: 0 where they cannot be read. readable() asks Windows how far the
+ * area at an address reaches, which for the game's write-watched heap (2 GB in one) took 33-42 ms: asked twice a second by the
+ * arena's note, in every menu and every offline fight, it held up a frame each time (0.6.6: 3.5 % of the frames late, 0.03 % without). */
+static int peek(u64 a, void *out, size_t n) {
+#ifdef _WIN32
+    SIZE_T got = 0;
+    return a && ReadProcessMemory(GetCurrentProcess(), P(void, a), out, n, &got) && got == n;
+#else
+    if (!readable(a, n)) return 0;
+    memcpy(out, P(void, a), n);
+    return 1;
+#endif
+}
 /* (M6: the chain is found once a fight, then only followed: each VirtualQuery costs PC 2 some 5 ms over this
  * build's write-watched areas, and a fight hash asked 8 of them, 40 ms a hash there against 4 here (twopc19).
  * The pointers read the same as when they were checked: the same memory, still there, since nothing in a fight
@@ -5496,9 +5509,10 @@ u64 net_panel0;   /* (the first panel state at the last set-up: the record build
 #define CD_S3 0x7101d66aa0ull
 #define CD_S4 0x7101d66bc0ull
 #define CD_S5 0x7101d66d40ull
-static int cd_part_is(u64 o) {
-    return readable(o, 0xf8) && ld64(o + 0x40) == CD_S1 && ld64(o + 0x50) == CD_S2 && ld64(o + 0x60) == CD_S3 && ld64(o + 0x70) == CD_S4 &&
-           ld64(o + 0x80) == CD_S5 && ld32(o + 0xdc) <= 0x12;
+static int cd_part_is(u64 o) {   /* (each frame of the results, once every A is in: peek) */
+    u64 w[0xf8 / 8];
+    return peek(o, w, sizeof w) && w[0x40 / 8] == CD_S1 && w[0x50 / 8] == CD_S2 && w[0x60 / 8] == CD_S3 && w[0x70 / 8] == CD_S4 &&
+           w[0x80 / 8] == CD_S5 && (u32)(w[0xd8 / 8] >> 32) <= 0x12;   /* (+0xdc) */
 }
 static u64 results_countdown_find(void) {
     static const u64 rg[][2] = {{ALIAS_BASE, ALIAS_SIZE}, {HEAP_BASE, HEAP_LIMIT}};
@@ -5581,7 +5595,7 @@ static void net_results_frame(Cpu *c) {
     u64 cnt = impl ? fm_ask(c, mgr, "_ZN3app8lua_bind32FighterManager__entry_count_implEPNS_14FighterManagerE") & 0xffffffff : 0, num = impl ? fm_ask(c, mgr, "_ZN3app8lua_bind38FighterManager__total_fighter_num_implEPNS_14FighterManagerE") & 0xffffffff : 0;
     u64 rg = impl ? fm_ask(c, mgr, "_ZN3app8lua_bind32FighterManager__is_ready_go_implEPNS_14FighterManagerE") & 0xff : 0;
     static u64 ph;
-    if (frames % 30 == 1) ph = net_panel0 && readable(net_panel0, 0x460) ? hfnv(0xcbf29ce484222325ull, G2H(net_panel0), 0x460) : 0;
+    if (frames % 30 == 1) { u8 panel[0x460]; ph = net_panel0 && peek(net_panel0, panel, sizeof panel) ? hfnv(0xcbf29ce484222325ull, panel, sizeof panel) : 0; }
     u64 v[6] = {(u64)rm, cnt, num, rg, ld32(0x710530a968ull), ph};
     if (memcmp(v, seen, sizeof v) && frames < 20000)
         fprintf(stderr, "[rb] results: frame %lld after the fight: result mode %llu, entry count %llu, fighters %llu, ready-go %llu, stage choice %llu, panel 1 %016llx\n",
@@ -7104,19 +7118,6 @@ static void online_here_busy(void) {
  * (HERE) and can look on at it (SPEC). What a game has said holds while it is here: an older one says nothing in a match of its own.
  * A new one has HERE_ASK_MS to speak. SSBU_RB_ARENA_NOTE=0: not shown. */
 #define HERE_ASK_MS 5000.0
-/* n bytes of the game's memory, for what is asked again and again: 0 where they cannot be read. readable() asks Windows how far the
- * area at an address reaches, which for the game's write-watched heap (2 GB in one) took 33-42 ms: asked twice a second by the note
- * below, in every menu and every offline fight, it held up a frame each time (0.6.6: 3.5 % of the frames late, 0.03 % without). */
-static int peek(u64 a, void *out, size_t n) {
-#ifdef _WIN32
-    SIZE_T got = 0;
-    return a && ReadProcessMemory(GetCurrentProcess(), P(void, a), out, n, &got) && got == n;
-#else
-    if (!readable(a, n)) return 0;
-    memcpy(out, P(void, a), n);
-    return 1;
-#endif
-}
 /* The arena's members by the game's own list (13.0.5; found 29 Dec): the object at main's 0x71052ab958, from + 0x40018 on 120 bytes each,
  * the player's id twice, 24 bytes of its session, the name's hash, its length and the name in UTF-16; after the last, id 0. Read only,
  * and every field checked: another object there gives no names. */
@@ -7148,9 +7149,9 @@ const char *net_player_name(void);   /* (net_relay.c) */
 /* An older version doesn't say its player's name: the arena's names less this player's and those that were said are theirs. */
 static void arena_name_rest(RbmHere *h, int n) {
     char all[8][33];
-    int left = 0, k = arena_names(all, 8);
+    int left = 0, k;
     for (int i = 0; i < n; i++) left += !h[i].name[0];
-    if (!left || !k) return;
+    if (!left || !(k = arena_names(all, 8))) return;   /* (every name said, or nobody here: nothing asked) */
     for (int i = -1; i < n; i++) {
         const char *said = i < 0 ? net_player_name() : h[i].name;
         if (!said || !*said) continue;
