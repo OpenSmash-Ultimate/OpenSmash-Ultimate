@@ -481,6 +481,7 @@ namespace OpenSmash.Core
                 throw new AccountException(Unreachable + e.Message + (e.InnerException != null ? " (" + e.InnerException.Message + ")" : ""));
             }
             DateWrong = false;
+            PcDate.Answered(rs.Headers.Date, DateTimeOffset.UtcNow);
             using (rs)
             {
                 string text = await rs.Content.ReadAsStringAsync();
