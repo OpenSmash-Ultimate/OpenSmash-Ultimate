@@ -364,6 +364,11 @@ static class BetaChecks
             // (0.6.4-rc.4: where the present step of a slow PC blocks, gpu_vk.c)
             plain += "\n[vulkan] slow presents: 59.2 ms apart over 170 frames, 42.3 ms of it in the present step (average / longest ms: before 0.1 / 1.2, acquire 0.0 / 0.1, recording 0.1 / 0.4, submit 0.1 / 0.3, vkQueuePresentKHR 42.0 / 61.5, after 0.0 / 0.1; "
                 + "waiting for the GPU 0.0); swap chain 1920x1080 fifo, 3 images, fullscreen, 180 Hz monitor, clock pacing\n[vulkan]   in the game: Smooth Motion no, Steam overlay yes, RivaTuner no, OBS no, Discord overlay no";
+            // (0.6.6: a desync's own record, hle_rb_core.c desync_first: numbers and fixed words, of the other game too)
+            plain += "\n[desync] fight 1: the first difference at fight frame 900 (logic frame 901, found at 903) with player 2: ours f59b69d1, theirs d9e65b7c; 862 frames compared, the last alike 899"
+                + "\n[desync] match c69e79d89182d409: 2 players, this game player 1; input delay 3; through the server, round trip 63 ms; 8 rollbacks, 55 frames run again, 0 wrong guesses with no state to go back to; stage 0x3e"
+                + "\n[desync] the other's: build 4b4a2799, Windows, avx2, AMD processor with FMA, mods off\n[desync] mods: the same; this game's: 0 files that change the game (0000000000000000), 0 that may (0000000000000000)"
+                + "\n[desync] the last rollbacks, by logic frame: 222->215 225->215 843->839(older)\n[desync] frames run again with the same pads here: 14, all alike";
             check(BetaClean.Log(plain, root, new[] { "Player One" }) == plain, "beta data: lines without a name stay as they are, versions and drivers too");
             foreach (var x in JsonSerializer.Deserialize<string[][]>(Addresses)) check(BetaClean.Clean(x[0], null) == x[1] && BetaClean.Addresses(x[0]) == x[1], "beta data: " + x[0] + " -> " + BetaClean.Clean(x[0], null));
             // folders and game files, by the examples the server's rules are held to (beta-send tests/paths.json); cleaned twice, the same
