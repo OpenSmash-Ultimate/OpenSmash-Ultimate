@@ -96,12 +96,13 @@ static class StabilityChecks
             Check(s.GetSetting("volume") == "40", "settings that can't be read again keep their values");
             Check(true, $"{files.Length} files held by another program, or a folder in their place: the launcher opens and so do its pages");
 
-            // a mods tool that never ends: what is clicked meanwhile is passed over, so the launcher must come back by itself
+            // a mods tool that never ends: most of what is clicked meanwhile is passed over, so the launcher must come back by itself
             string tool = Path.Combine(root, "tools", "os_mods.py"); File.WriteAllText(tool, "import time\nprint('{', flush=True)\ntime.sleep(20)\n");
             var patience = MainWindow.ModStatusPatience; MainWindow.ModStatusPatience = TimeSpan.FromSeconds(1); s.Navigate("mods");
             try
             {
                 var check = (Task)typeof(MainWindow).GetMethod("CheckExternalChanges", Any)!.Invoke(window, [false, true])!;
+                foreach (var (press, page) in new[] { ("act:browse", "mods_browser"), ("act:setup", "setup_modding") }) { s.Navigate("mods_home"); typeof(MainWindow).GetMethod("Action", Any)!.Invoke(window, [press]); Check(!check.IsCompleted && s.CurrentView == page, $"{press} opens its page while the mods are looked at ({s.CurrentView})"); }
                 for (var waited = Stopwatch.StartNew(); !check.IsCompleted && waited.Elapsed.TotalSeconds < 10;) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(10); }
                 Check(check.IsCompleted && s.HasPrompt && !(bool)typeof(MainWindow).GetField("_checkingChanges", Any)!.GetValue(window)!, "a mods tool that hangs is ended, and said");
             }

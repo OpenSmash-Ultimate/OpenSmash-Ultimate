@@ -207,7 +207,8 @@ public sealed partial class MainWindow : Window
             {   // (pressed during the look for an update, or at the mods folder: it goes on after it, and is seen to have been pressed)
                 _playQueued=id;if(id=="play"&&!Surface.HasPrompt&&!Surface.OperationRunning)Surface.StartingGame=true;return;
             }
-            if((_checkingChanges||_playPreflight)&&id is not ("close" or "min" or "max" or "arena:cancel" or "hdr:cancel" or "play:stop"))return;
+            // (Mods' own look at the folder as it opens: Browse mods and Plugins open meanwhile. It took their press away unseen)
+            if((_checkingChanges||_playPreflight)&&!(!_playPreflight&&id is "act:browse" or "act:setup")&&id is not ("close" or "min" or "max" or "arena:cancel" or "hdr:cancel" or "play:stop"))return;
             switch(id)
             {
                 case "close":_closeButton=true;try{Close();}finally{_closeButton=false;}break;
@@ -244,7 +245,7 @@ public sealed partial class MainWindow : Window
                 case "mods:refresh":await CheckExternalChanges();break;   // (Mods was opened: a question answered with Later comes again when there is something new, and with Play, not with every visit)
                 case "act:refresh":await CheckExternalChanges(force:true);break;
                 case "act:open":Commands.OpenPath(RequireProject().PathIn("mods"));break;
-                case "act:setup":Surface.Navigate("setup_modding");await RefreshMods();break;
+                case "act:setup":Surface.Navigate("setup_modding");if(!_checkingChanges)await RefreshMods();break;   // (else the look reads them)
                 case "act:browse":Surface.Navigate("mods_browser");Surface.EnsureMarketplace();break;
                 case "act:check":await CheckMods();break;
                 case "act:share":Surface.ShowSharePrompt();break;
