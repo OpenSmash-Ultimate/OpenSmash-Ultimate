@@ -2187,13 +2187,14 @@ static void system_save_language(u64 total, i64 offset, u8 *buf, u64 size) {
 /* A mod's files added while the game is open (hle_open_add.c): the file table has their data from OPEN_ADD_AT on, far past
  * data.arc's end, and it is read from these files, each at the place after the one before. */
 #define OPEN_ADD_AT (1ll << 40)
-static struct { HANDLE file; u64 at, size; } open_added[64];
+#include "session_crypt.h"
+static struct { HANDLE file; u64 at, size; int encrypted; } open_added[64];
 static LONG open_added_n;
 u64 open_add_next(void) {
     LONG n = open_added_n;
     return n ? (open_added[n - 1].at + open_added[n - 1].size + 15) & ~15ull : (u64)OPEN_ADD_AT;
 }
-int open_add_data(const char *path) {
+int open_add_data_enc(const char *path, int encrypted) {
     LONG n = open_added_n;
     if (n == (LONG)(sizeof open_added / sizeof *open_added)) return 0;
     HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
@@ -2201,15 +2202,19 @@ int open_add_data(const char *path) {
     if (f == INVALID_HANDLE_VALUE) return 0;
     GetFileSizeEx(f, &s);
     open_added[n].file = f; open_added[n].at = open_add_next(); open_added[n].size = (u64)s.QuadPart;
+    open_added[n].encrypted = encrypted;
     InterlockedIncrement(&open_added_n);
     return 1;
 }
+int open_add_data(const char *path) { return open_add_data_enc(path, 0); }
 static u64 open_add_read(u64 at, void *buf, u64 size) {
     for (LONG i = 0, n = open_added_n; i < n; i++)
         if (at - open_added[i].at < open_added[i].size) {
-            u64 left = open_added[i].size - (at - open_added[i].at);
+            u64 off = at - open_added[i].at;
+            u64 left = open_added[i].size - off;
             if (size > left) size = left;
-            int ok = pread_all(open_added[i].file, at - open_added[i].at, buf, size);
+            int ok = pread_all(open_added[i].file, off, buf, size);
+            if (ok && open_added[i].encrypted && !session_crypt_xor((u8 *)buf, size, off)) ok = 0;
             rt_wrote(H2G(buf), size);
             return ok ? size : ~0ull;
         }

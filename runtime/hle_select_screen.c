@@ -134,7 +134,8 @@ int select_screen_marks(u64 panel) {
     for (int k = 0; k < 6 && node != head; k++, node = ld64(node)) {
         u64 p = node - 8;
         if (strcmp(P(char, p + 0xb0), panels[k])) return changed;
-        int on = v.dy > 0 && (k < 2 || v.card[5-k].preview);
+        /* Only oss_status draws inside chr_s_btn; modal dialogs and player-card previews draw above the player cards in gpu_menu.c. */
+        int on = v.dy > 0 && k == 1;
         if ((ld8(p+0x58) & 1) != on) { visible(p, on); changed = 1; }
     }
     for (int i = 0; i < 64 && node != head; ++i, node = ld64(node)) {

@@ -22,6 +22,7 @@
 #include "frame_hooks.h"
 #include "swap.h"
 #include "mod_switch.h"
+#include "session_crypt.h"
 
 #ifndef _WIN32
 int open_add_can(void) { return 0; }
@@ -46,6 +47,7 @@ int live_game(void);
 u64 announcer_names(void);             /* (hle_announcer.c) */
 void announcer_again(Cpu *c, u64 before);
 int open_add_data(const char *path);   /* (hle_fs.c: the new files' data, past data.arc's end) */
+int open_add_data_enc(const char *path, int encrypted);
 
 static u64 r64(u64 a) { return *P(u64, a); }
 static u32 r32(u64 a) { return *P(u32, a); }
@@ -508,7 +510,7 @@ static void frame_end(Cpu *c, const u64 args[8], void *unused) {
         if (!swap_may_go() || in_use()) { InterlockedExchange(&state, 1); return; }
         char path[800];
         snprintf(path, sizeof path, "%s/new_data.bin", work);
-        ok = open_add_data(path) && put_in(c);
+        ok = open_add_data_enc(path, borrowing) && put_in(c);
         for (int i = 0; ok && i < adds_n; i++) fs_mod_added(adds[i].name, borrowing);
         ok = ok && add_texts(c) && add_reads(c);
         names = announcer_names();
@@ -571,6 +573,7 @@ static int make(const char *names) {
         else snprintf(path, sizeof path, "%s/mods/%s/plugin.nro", mods_root(), adds[i].name);
         adds[i].code = read_file(path, &adds[i].size);
         if (!adds[i].code && GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return 0;
+        if (borrowing && adds[i].code && !session_crypt_xor(adds[i].code, adds[i].size, 0)) return 0;
     }
     return 1;
 }
@@ -585,10 +588,9 @@ int open_add_try(const char *names, void (*progress)(float part, const char *det
     char session_path[1200];
     snprintf(session_path,sizeof session_path,"%s/borrowed/files/%s",run,names);
     DWORD attr = GetFileAttributesA(session_path);
-    borrowing = attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_ENCRYPTED);
+    borrowing = attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_REPARSE_POINT);
     if (snprintf(work,sizeof work,"%s/%sadd%d",run,borrowing ? "borrowed/" : "",++tries) >= (int)sizeof work ||
         !CreateDirectoryA(work,NULL)) return 0;
-    if (borrowing && !(GetFileAttributesA(work) & FILE_ATTRIBUTE_ENCRYPTED)) return 0;
     ULONGLONG t0 = GetTickCount64();
     int made = make(names);
     SAY("%s in %.1f s", made ? "the longer tables are made" : "not in the open game: looked", (double)(GetTickCount64() - t0) / 1000);

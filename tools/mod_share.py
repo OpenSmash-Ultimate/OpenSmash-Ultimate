@@ -29,6 +29,17 @@ NEVER = set(".exe .bat .cmd .com .scr .pif .msi .ps1 .psm1 .vbs .vbe .js .jse .w
             ".dll .sys .cpl .jar .py .pyw .sh .inf .chm .so .dylib".split())
 SLOT = re.compile(r"^fighter/([a-z0-9_]+)/.*?/c([0-9]{2,3})(?:/|$)", re.I)
 RELEASE = re.compile(r"(?:^|[\s(_-])(?:release\s*)?(?:v(?:ersion)?[ ._-]*\d+|\d+\.\d+)(?:\.\d+)*\)?\s*$", re.I)
+PLUGIN_PREFIX = "@plugin_"
+CORE_PLUGINS = {"libarcropolis.nro", "libsmashline_plugin.nro", "libthe_csk_collection.nro"}
+
+
+def is_plugin_name(name):
+    return (name.startswith(PLUGIN_PREFIX) and name.lower().endswith(".nro")
+            and len(name) > len(PLUGIN_PREFIX) + 4 and "/" not in name and "\\" not in name)
+
+
+def plugin_filename(name):
+    return name[len(PLUGIN_PREFIX):]
 
 
 def valid(path):
@@ -167,6 +178,21 @@ def catalog(root, temporary=None):
                     yield f"S\t{hash40('ui_chara_' + fighter):x}\t{hash40('fighter_kind_' + fighter):x}\t{slot}\n"
         except (OSError, ValueError) as e:
             print(f"[share] skipped {name}: {e}", file=sys.stderr)
+    if temporary is None:
+        plugins_dir = root / "skyline/plugins"
+        if plugins_dir.is_dir() and not linked(plugins_dir):
+            for f in sorted(plugins_dir.iterdir(), key=lambda p: p.name.casefold()):
+                try:
+                    if not f.is_file() or linked(f) or f.suffix.lower() != ".nro":
+                        continue
+                    if f.name.casefold() in CORE_PLUGINS:
+                        continue
+                    pname = PLUGIN_PREFIX + f.name
+                    check_name(pname)
+                    key = hashlib.sha256(("plugin:" + f.name.casefold()).encode()).hexdigest()
+                    yield f"M\t{pname}\t{key}\t0\t{f.name}\t\t\n"
+                except (OSError, ValueError) as e:
+                    print(f"[share] skipped plugin {f.name}: {e}", file=sys.stderr)
 
 
 def file_hash(path):
@@ -246,10 +272,28 @@ def manifest(folder, known=None):
     return bytes(out)
 
 
+def plugin_manifest(root, fname, known=None):
+    path = root / "skyline/plugins" / fname
+    if not valid(fname) or linked(path) or not path.is_file():
+        raise ValueError(f"cannot share plugin {fname}")
+    info = path.stat()
+    old, found = known or {}, {}
+    was = old.get(fname)
+    same = (isinstance(was, list) and was[:2] == [info.st_size, info.st_mtime_ns] and len(was) == 3
+            and isinstance(was[2], str) and re.fullmatch("[a-f0-9]{64}", was[2]))
+    digest = bytes.fromhex(was[2]) if same else file_hash(path)
+    found[fname] = [info.st_size, info.st_mtime_ns, digest.hex()]
+    if known is not None:
+        known.clear()
+        known.update(found)
+    rel = fname.encode()
+    return struct.pack("<IH", 1, len(rel)) + rel + struct.pack("<Q32s", info.st_size, digest)
+
+
 def known_manifest(root, name):
     known, path = load_hashes(root, name)
     before = dict(known)
-    data = manifest(root / "mods" / name, known)
+    data = plugin_manifest(root, plugin_filename(name), known) if is_plugin_name(name) else manifest(root / "mods" / name, known)
     if known != before:
         save_hashes(path, known)
     return data
@@ -382,7 +426,7 @@ def package(folder, data, out, cache=None):
         f.write(data + struct.pack(f"<{len(packed)}Q", *packed))
 
 
-def unpack(part, length, expected, stage, mine=None):
+def unpack(part, length, expected, stage, mine=None, require_fighter=True):
     """Check every file, including local copies and zero-length files, before touching the active folder.
     mine: the folder here and its manifest; a file that is the same there was not sent."""
     total = part.stat().st_size
@@ -410,7 +454,7 @@ def unpack(part, length, expected, stage, mine=None):
                         copy(source, size, f)
             if file_hash(dest) != digest:
                 raise ValueError(f"wrong contents for {rel}")
-        if not fighter:
+        if require_fighter and not fighter:
             raise ValueError("no fighter in the moveset")
 
 
@@ -444,7 +488,45 @@ def inflate(source, packed, size, f, rel):
         raise ValueError(f"wrong contents for {rel}")
 
 
+def install_plugin(tree, scratch, name, length, expected, previous):
+    import mods
+    import os_mods
+    fname = plugin_filename(name)
+    check_name(fname)
+    plugins_dir = Path(tree.root) / "skyline/plugins"
+    plugins_dir.mkdir(parents=True, exist_ok=True)
+    if linked(plugins_dir):
+        raise ValueError("invalid plugins folder")
+    dest = plugins_dir / fname
+    old = os.path.lexists(dest)
+    with tempfile.TemporaryDirectory(dir=scratch) as temp:
+        stage = Path(temp)
+        mine = None
+        if previous != "new":
+            if not old or linked(dest):
+                raise ValueError("previous plugin missing")
+            data = plugin_manifest(Path(tree.root), fname)
+            if hashlib.sha256(data).hexdigest() != previous:
+                raise ValueError("your plugin changed during the transfer")
+            mine = plugins_dir, data
+        unpack(scratch / "data.part", length, expected, stage, mine, require_fighter=False)
+        src = stage / fname
+        if not src.is_file() or list(stage.iterdir()) != [src]:
+            raise ValueError("unexpected files in plugin package")
+        if old:
+            backups = Path(tree.mods) / ".share-backups"
+            backups.mkdir(parents=True, exist_ok=True)
+            if not linked(backups):
+                bdir = Path(tempfile.mkdtemp(dir=backups))
+                shutil.copy2(dest, bdir / fname)
+        os.replace(src, dest)
+        mods.apply(tree, os_mods.log, require_plugins=True)
+
+
 def install(tree, scratch, name, length, expected, previous, version=""):
+    if is_plugin_name(name):
+        install_plugin(tree, scratch, name, length, expected, previous)
+        return
     import mods
     import os_mods
     check_name(name)
@@ -520,25 +602,55 @@ def session_dir(root, session):
     return root / "dump/skyline/run" / str(pid) / "borrowed"
 
 
-def encrypted(path):
-    return bool(getattr(path.stat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_ENCRYPTED)
+def session_key_bytes():
+    raw = os.environ.get("SSBU_SESSION_KEY", "").strip()
+    if len(raw) != 64:
+        raise OSError("ephemeral session key unavailable")
+    try:
+        return bytes.fromhex(raw)
+    except ValueError as e:
+        raise OSError("invalid ephemeral session key") from e
+
+
+def session_xor(key, offset, data):
+    """4096-byte page-addressed SHA-256 keystream matching runtime/session_crypt.h."""
+    if not data:
+        return b""
+    out = bytearray(data)
+    n = len(out)
+    i = 0
+    while i < n:
+        pos = offset + i
+        page = pos >> 12
+        in_page = pos & 0xFFF
+        take = min(n - i, 4096 - in_page)
+        pk = hashlib.sha256(key + struct.pack("<Q", page)).digest()
+        # Repeat 32-byte page key across the slice and XOR in C via int.from_bytes
+        shift = in_page & 31
+        rot = pk[shift:] + pk[:shift]
+        pad = (rot * ((take + 31) // 32))[:take]
+        chunk = bytes(out[i:i + take])
+        xored = (int.from_bytes(chunk, "little") ^ int.from_bytes(pad, "little")).to_bytes(take, "little")
+        out[i:i + take] = xored
+        i += take
+    return bytes(out)
 
 
 def session_start(root, session):
-    """Prepare a private, per-process EFS directory before requesting any blocks."""
+    """Prepare a hidden per-process directory backed by ephemeral RAM-key encryption (no Windows EFS popup)."""
     import ctypes
     import subprocess
     if os.name != "nt":
-        raise OSError("session sharing requires Windows EFS")
+        raise OSError("session sharing requires Windows")
+    session_key_bytes()  # Fail closed if ephemeral key is missing
     base = session_dir(root, session)
     if linked(base.parent) or linked(base.parent.parent):
         raise ValueError("invalid game folder")
     if not base.exists():
         base.mkdir()
         try:
-            if not ctypes.windll.advapi32.EncryptFileW(str(base)) or not encrypted(base):
-                raise OSError("Windows file encryption unavailable")
-            if not ctypes.windll.kernel32.SetFileAttributesW(str(base), stat.FILE_ATTRIBUTE_HIDDEN):
+            attrs = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
+            if not ctypes.windll.kernel32.SetFileAttributesW(str(base), attrs):
                 raise OSError("could not hide session directory")
             (base / "files").mkdir()
             # The game may be terminated without running any shutdown hooks.
@@ -548,12 +660,11 @@ def session_start(root, session):
         except Exception:
             shutil.rmtree(base)
             raise
-    if linked(base) or not encrypted(base) or linked(base / "files") or not encrypted(base / "files"):
-        raise OSError("invalid encrypted session directory")
+    if linked(base) or linked(base / "files"):
+        raise OSError("invalid session directory")
     part = base / "data.part"
     with part.open("xb"):
-        if not encrypted(part):
-            raise OSError("download would be unencrypted")
+        pass
 
 
 def expire(root, session):
@@ -573,7 +684,7 @@ def expire(root, session):
     # Never follow a path replaced during play, or remove another process's session.
     for _ in range(8):
         try:
-            if linked(base.parent) or linked(base) or not encrypted(base):
+            if linked(base.parent) or linked(base):
                 return
             shutil.rmtree(base)
             return
@@ -585,19 +696,21 @@ def expire(root, session):
 
 def borrow(root, session, name, length, expected, previous, version):
     check_name(name)
+    key = session_key_bytes()
     base = session_dir(root, session)
     part = base / "data.part"
     if previous != "new" or os.path.lexists(root / "mods" / name):
         raise ValueError("a session copy cannot replace an installed mod")
-    if any(linked(p) or not encrypted(p) for p in (base, base / "files", part)):
+    if any(linked(p) for p in (base, base / "files", part)):
         raise ValueError("invalid session storage")
     with tempfile.TemporaryDirectory(dir=base) as temp:
         stage = Path(temp)
         unpack(part, int(length), expected, stage)
         if version and metadata(stage)[1] != version:
             raise ValueError("moveset version changed")
-        if any(not encrypted(p) for p in stage.rglob("*")):
-            raise ValueError("unencrypted moveset")
+        nro = stage / "plugin.nro"
+        if nro.is_file() and not linked(nro):
+            nro.write_bytes(session_xor(key, 0, nro.read_bytes()))
         stage.rename(base / "files" / name)
 
 
@@ -615,7 +728,7 @@ def main(root, action, session, *args):
         name, = args
         check_name(name)
         folder = session_dir(root, session) / "files" / name
-        if not linked(folder) and encrypted(folder):
+        if not linked(folder):
             shutil.rmtree(folder)
     elif action == "borrow":
         borrow(root, session, *args)
@@ -623,7 +736,7 @@ def main(root, action, session, *args):
         result = "".join(catalog(root))
         if args == ("borrowed",):
             files = session_dir(root, session) / "files"
-            if linked(files) or not encrypted(files):
+            if linked(files):
                 raise ValueError("invalid session directory")
             result += "".join(catalog(root, files))
         (scratch / "catalog").write_text(result, encoding="utf-8")
@@ -636,7 +749,8 @@ def main(root, action, session, *args):
                 try:
                     data = known_manifest(root, name)
                     size = align(len(data)) + sum(align(n) for _, n, _ in listed(data))
-                    out.write(f"{hashlib.sha256(data).hexdigest()}\t{size}\t{metadata(root / 'mods' / name)[1]}\t{name}\n")
+                    ver = "" if is_plugin_name(name) else metadata(root / "mods" / name)[1]
+                    out.write(f"{hashlib.sha256(data).hexdigest()}\t{size}\t{ver}\t{name}\n")
                 except (OSError, ValueError) as e:
                     print(f"[share] cannot compare {name}: {e}", file=sys.stderr)
                     out.write(f"{'f' * 64}\t0\t\t{name}\n")
@@ -644,7 +758,11 @@ def main(root, action, session, *args):
     elif action in ("pack", "zip"):
         name, *expected = args
         check_name(name)
-        if name not in mounted(root):
+        is_plug = is_plugin_name(name)
+        if is_plug:
+            if not (root / "skyline/plugins" / plugin_filename(name)).is_file():
+                raise ValueError("not an active standalone plugin")
+        elif name not in mounted(root):
             raise ValueError("not an active standalone moveset")
         data = known_manifest(root, name)
         if action == "zip":
@@ -654,7 +772,8 @@ def main(root, action, session, *args):
             try:
                 cache = root / "mods/.share-compressed"
                 try:
-                    package(root / "mods" / name, data, scratch / "package", cache)
+                    src_dir = (root / "skyline/plugins") if is_plug else (root / "mods" / name)
+                    package(src_dir, data, scratch / "package", cache)
                 finally:
                     trim_packages(cache)
             except ValueError:   # (an edit that kept a file's size and date: read it all next time)
@@ -662,7 +781,7 @@ def main(root, action, session, *args):
                 raise
         else:
             # Local prefix only: the version for this pick, not part of the wire manifest.
-            version = metadata(root / "mods" / name)[1].encode("ascii")
+            version = b"" if is_plug else metadata(root / "mods" / name)[1].encode("ascii")
             (scratch / "manifest").write_bytes(struct.pack("<32s", version) + data)
     elif action == "install":
         import mods

@@ -65,7 +65,6 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
         char title[200], detail[200], toast[480], line[460] = "";
         float part = -1;
         int going = going_now(title, detail, sizeof title, &part);
-        int question = confirm == R_ASK && ask_opened;
         if (going) snprintf(line,sizeof line,"%s  %s",title,detail);
         else if (toast_now(toast, sizeof toast)) snprintf(line,sizeof line,"%s",toast);
         else if (v.msg) snprintf(line,sizeof line,"%s",v.msg);
@@ -74,10 +73,7 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
         int at = snprintf(key,sizeof key,"atlas %u",v.faces);
         for (int i=0; i<v.nextra; i++)
             at += snprintf(key+at,sizeof key-(size_t)at,"/%llx:%s",v.extra[i].ui,v.extra[i].name);
-        for (int i=0;i<4;i++)
-            at += snprintf(key+at,sizeof key-(size_t)at,"/%d/%d/%s",v.card[i].preview,v.card[i].status,v.card[i].name);
-        snprintf(key+at,sizeof key-(size_t)at,"/%s/%d/%d/%s/%s",line,(int)(part*100),question?ask_yes+3*ask_scope:-1,
-                 question?ask_q:"",question?ask_detail:"");
+        snprintf(key+at,sizeof key-(size_t)at,"/%s/%d",line,(int)(part*100));
         static char portraits[6400];
         int fresh = !atlas.px || strncmp(portraits,key,(size_t)at) || portraits[at];
         GamePicture saved = gb;
@@ -100,9 +96,6 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
                     for(int k=0;k<5;k++) gb_fill(x+137+k,y+14+k,14-2*k,2,ink);
                     gb_fill(x+137,y+21,14,2,ink);
                 }
-                static const unsigned char colors[4][3]={{186,34,62},{30,98,200},{206,148,16},{28,140,84}};
-                for(int i=0;i<4;i++) if(v.card[i].preview)
-                    share_card(mod_room_face(i,face)?face:NULL,v.card[i].name,colors[i],0,(float)(i*452),544,449,245,42,1);
             }
             if (*line) {
                 wchar_t label[460]=L"";
@@ -113,20 +106,6 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
                 float width=gb_line(label,0,32,0,0,0,0,0,1);
                 gb_line(label,0,width>854?32*854/width:32,445,going && part>=0?820:824,0,GB_BLACK,0,0);
             }
-            if (question) {
-                static GamePicture dialog;
-                GamePicture target=gb;
-                gb=dialog;
-                char text[620];
-                const char *names[3];
-                gb_choices(names);
-                snprintf(text,sizeof text,"%s\n\n%s",ui_text(ask_q),ui_text(ask_detail));
-                if (gb_question(text,names,ask_yes,1)>=0)
-                    for (unsigned i=0;i<GB_H;i++)
-                        memcpy(target.px+(864+i)*2048*4,gb.px+i*GB_W*4,GB_W*4);
-                dialog=gb;
-                gb=target;
-            }
         }
         atlas=gb;
         gb=saved;
@@ -134,4 +113,39 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
     if (atlas.px) share_sampled = GetTickCount64();
     *version=atlas.version;
     return atlas.px;
+}
+
+/* Draw missing-fighter Chara 1 previews directly over the placeholder Mario area of each
+ * player card so they sit above the player-card layout and align cleanly to all 4 slots. */
+static void share_cards_draw(float w, float h) {
+    if (!mod_room_visible() || game_fight_on()) return;
+    ShareView v;
+    if (!mod_room_view(&v)) return;
+    static GamePicture cards[4];
+    static const unsigned char colors[4][3] = {{186, 34, 62}, {30, 98, 200}, {206, 148, 16}, {28, 140, 84}};
+    float sx = w / 1920.0f, sy = h / 1080.0f;
+    for (int i = 0; i < 4; i++) {
+        if (!v.card[i].preview) continue;
+        char key[256];
+        snprintf(key, sizeof key, "card%d:%u:%s", i, v.faces, v.card[i].name);
+        GamePicture saved = gb;
+        gb = cards[i];
+        int made = gb_begin(key, 414, 230);
+        if (made > 0) {
+            unsigned char face[SHARE_FACE_W * SHARE_FACE_H * 4];
+            share_card(mod_room_face(i, face) ? face : NULL, v.card[i].name, colors[i], 0, 0, 0, 414, 230, 40, 1);
+            gb_fill(0, 0, 414, 4, GB_BLACK);
+            gb_fill(0, 226, 414, 4, GB_BLACK);
+            gb_fill(0, 0, 4, 230, GB_BLACK);
+            gb_fill(410, 0, 4, 230, GB_BLACK);
+            gb.version = 0x47430001u + (unsigned)i * 0x10000u + (gb.version & 0xFFFFu);
+        }
+        cards[i] = gb;
+        gb = saved;
+        if (cards[i].px) {
+            float dx = (52.0f + 434.0f * (float)i) * sx, dy = 688.0f * sy, dw = 414.0f * sx, dh = 230.0f * sy;
+            ovl_image_tint(cards[i].px, cards[i].w, cards[i].h, cards[i].version,
+                           0, 0, (float)cards[i].w, (float)cards[i].h, dx, dy, dw, dh, 0xFFFFFFFFu, 1);
+        }
+    }
 }

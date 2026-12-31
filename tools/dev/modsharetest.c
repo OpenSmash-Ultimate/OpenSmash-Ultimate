@@ -16,7 +16,15 @@ int swap_borrow(const char *name) {
     char path[1400];
     snprintf(path,sizeof path,"%s/borrowed/files/%s/plugin.nro",fs_run_folder(),name);
     DWORD a = GetFileAttributesA(path);
-    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_ENCRYPTED)) return 0;
+    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+    FILE *pf = fopen(path, "rb");
+    if (!pf) return 0;
+    u8 raw[16] = {0};
+    size_t pn = fread(raw, 1, sizeof raw, pf);
+    fclose(pf);
+    if (pn != 3 || !memcmp(raw, "new", 3)) return 0; /* must be encrypted on disk */
+    session_crypt_xor(raw, pn, 0);
+    if (memcmp(raw, "new", 3)) return 0; /* must decrypt to plaintext in RAM */
     fprintf(stderr,"verified encrypted session mod %s\n", name);
     printf("installed %s\n",name);
     return 1;
@@ -80,6 +88,7 @@ int main(int argc, char **argv) {
     if (compare_versions("v1.10", "1.9") != 1 || compare_versions("1.0", "1.0.0") ||
         compare_versions("1.1-beta", "1.0") || compare_versions("", "1") || compare_versions("2", "10") != -1) return 2;
     snprintf(my_name, sizeof my_name, "P%u", me);
+    session_crypt_init();
     GetCurrentDirectoryA(sizeof root, root);
     get.answer = -1;
     memset(&no_hash, 0xff, sizeof no_hash);
@@ -101,7 +110,7 @@ int main(int argc, char **argv) {
             continue;
         }
         if (!strcmp(line, "list")) {
-            if (nmods != 1 || !prepare(mods)) return 9;
+            if (nmods < 1 || !prepare(mods)) return 9;
             package_close(&mods[0].pack);  /* only the background fingerprint is available */
             index_tick();
         } else if (!strcmp(line, "request")) {

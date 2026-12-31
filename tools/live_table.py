@@ -502,11 +502,17 @@ def add(root, work, data_at, file_section, log=print):
             else:
                 added.append(path)
     table.commit_files()
+    session_key = None
+    if temporary:
+        import mod_share
+        session_key = mod_share.session_key_bytes()
     with open(os.path.join(work, "new_data.bin"), "wb") as out:
         def place(data, a):
             at = mods.align(out.tell(), a)
-            out.write(b"\0" * (at - out.tell()))
-            out.write(data)
+            pad = at - out.tell()
+            if pad:
+                out.write(mod_share.session_xor(session_key, out.tell(), b"\0" * pad) if session_key else b"\0" * pad)
+            out.write(mod_share.session_xor(session_key, at, data) if session_key else data)
             return data_at + at
 
         def alias(*_):

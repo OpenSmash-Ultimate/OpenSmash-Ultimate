@@ -116,9 +116,44 @@ class Install(unittest.TestCase):
         write(root / "dump/skyline/mods.txt", b"Fighter\nPack\nPack/Second\n")
         with patch.object(share, "file_hash", side_effect=AssertionError("hashed before selection")):
             lines = list(share.catalog(root))
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 3)
         self.assertTrue(lines[0].startswith("M\tFighter\t"))
         self.assertTrue(lines[1].endswith("\t80\n"))
+        self.assertTrue(lines[2].startswith("M\t@plugin_other.nro\t"))
+
+    def test_session_xor_roundtrip(self):
+        key = bytes(range(32))
+        plain = bytes(i & 255 for i in range(9000))
+        enc = share.session_xor(key, 0, plain)
+        self.assertNotEqual(enc, plain)
+        self.assertEqual(share.session_xor(key, 0, enc), plain)
+        # Arbitrary sub-slice spanning 4096-byte page boundary
+        self.assertEqual(share.session_xor(key, 4000, enc[4000:4300]), plain[4000:4300])
+
+    def test_standalone_plugin_catalog_and_install(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for core in share.CORE_PLUGINS:
+                write(root / "skyline/plugins" / core, b"core")
+            write(root / "skyline/plugins/custom_hud.nro", b"v2-bytes")
+            lines = list(share.catalog(root))
+            self.assertEqual(len(lines), 1)
+            parts = lines[0].rstrip("\n").split("\t")
+            self.assertEqual(parts[1], "@plugin_custom_hud.nro")
+            self.assertEqual(parts[3], "0")
+            # Pack and install into a peer that has an older copy
+            data = share.known_manifest(root, "@plugin_custom_hud.nro")
+            scratch = root / "peer/mods/.incoming/s1"
+            scratch.mkdir(parents=True)
+            share.package(root / "skyline/plugins", data, scratch / "data.part")
+            peer = root / "peer"
+            write(peer / "skyline/plugins/custom_hud.nro", b"v1-old")
+            prev = hashlib.sha256(share.plugin_manifest(peer, "custom_hud.nro")).hexdigest()
+            with patch.object(mods, "apply"):
+                share.install(mods.Tree(peer), scratch, "@plugin_custom_hud.nro", len(data), hashlib.sha256(data).hexdigest(), prev)
+            self.assertEqual((peer / "skyline/plugins/custom_hud.nro").read_bytes(), b"v2-bytes")
+            backup = next((peer / "mods/.share-backups").glob("*/custom_hud.nro"))
+            self.assertEqual(backup.read_bytes(), b"v1-old")
 
     def test_linked_moveset_backs_up_only_link_and_preserves_external_files(self):
         external = Path(self.tree.root) / "developer"

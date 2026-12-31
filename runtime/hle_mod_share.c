@@ -5,6 +5,7 @@
  * Test switches: SSBU_SHARE_PICK=<folder>, SSBU_SHARE_YES=1 or 0, SSBU_SHARE_STAY=1,
  * SSBU_SHARE_LOG=1. SSBU_MOD_SHARE=0 disables sharing. */
 #define _CRT_SECURE_NO_WARNINGS
+#define _CRT_RAND_S
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include "net.h"
 #include "gpu_menu.h"
 #include "mod_share_ui.h"
+#include "session_crypt.h"
 
 void mod_share_start(const char *root);
 void mod_share_picture(unsigned long long chara, unsigned long long kind, unsigned slot);
@@ -557,12 +559,16 @@ static void owner_tick(void) {
     if (here && a < 0 && m && ((m == picked && r.seq == sequence) || !r.seq || asking == BY_OWNER || asking == BY_SESSION)) {
         const char *who = pending.who[0] ? pending.who : "A player";
         char q[200], d[300], s[32];
-        snprintf(q, sizeof q, "%s wants your moveset!", who);
-        snprintf(d, sizeof d, "Send %s %s (%s), including its plugins?", m->item.name, m->item.version, size_text(m->item.size, s, sizeof s));
-        if ((a = ask(pending.session_ok ? BY_SESSION : BY_OWNER, q, d)) < 0) return;
+        int is_plug = !strncmp(m->item.name, "@plugin_", 8);
+        const char *shown = is_plug ? m->item.name + 8 : m->item.name;
+        snprintf(q, sizeof q, is_plug ? "%s wants your plugin!" : "%s wants your moveset!", who);
+        snprintf(d, sizeof d, is_plug ? "Send plugin %s (%s)?" : "Send %s %s (%s), including its plugins?",
+                 shown, is_plug ? size_text(m->item.size, s, sizeof s) : m->item.version,
+                 is_plug ? "" : size_text(m->item.size, s, sizeof s));
+        if ((a = ask((!is_plug && pending.session_ok) ? BY_SESSION : BY_OWNER, q, d)) < 0) return;
         remember(r, a)->attempt = pending.attempt;
-        if (!a) menu_say("Sharing declined. Pick another fighter or try again.", 5000);
-        if (a) { snprintf(sending, sizeof sending, "Sending %s to %s", m->item.name, who); menu_progress(sending, "", 0, 4000); }
+        if (!a) menu_say(is_plug ? "Sharing declined." : "Sharing declined. Pick another fighter or try again.", 5000);
+        if (a) { snprintf(sending, sizeof sending, "Sending %s to %s", shown, who); menu_progress(sending, "", 0, 4000); }
     }
     u8 p[HEAD + 16];
     int yes = (a == 1 || a == 2) && m && here, ready = yes ? sender_ready(m) : 0;
@@ -707,8 +713,7 @@ static int get_open(void) {
         if (!run || get.local || mods_run_script("mod_share.py",args,30000,NULL)) return 0;
         snprintf(get.part,sizeof get.part,"%s/borrowed/data.part",run);
         DWORD attrs = GetFileAttributesA(get.part);
-        if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_ENCRYPTED) ||
-            (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
     } else snprintf(get.part, sizeof get.part, "%s/data.part", scratch);
     get.file = CreateFileA(get.part, GENERIC_READ | GENERIC_WRITE, 0, NULL,
                            get.temporary ? OPEN_EXISTING : CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -767,16 +772,76 @@ static int plan_files(void) {
     package_close(&p);
     return 1;
 }
+static int is_plugin_name(const char *s) { return s && !strncmp(s, "@plugin_", 8); }
+static const char *display_name(const char *s) { return is_plugin_name(s) ? s + 8 : s; }
+enum { PLUGIN_OFFERED = 64 };
+static Digest plugin_offered[PLUGIN_OFFERED];
+static int nplugin_offered;
+static int plugin_was_offered(Digest k) {
+    for (int i = 0; i < nplugin_offered; i++) if (same(plugin_offered[i], k)) return 1;
+    return 0;
+}
+static void plugin_mark_offered(Digest k) {
+    if (nplugin_offered < PLUGIN_OFFERED && !plugin_was_offered(k)) plugin_offered[nplugin_offered++] = k;
+}
+static void plugin_diff_tick(void) {
+    if (get.state != G_NONE || asking || game_fight_on() || swap_on() || list_again) return;
+    Pick missing = {0}, diff = {0};
+    Mod *diff_local = NULL;
+    AcquireSRWLockExclusive(&lock);
+    for (int i = 0; i < nextras; i++) {
+        Extra *e = extras + i;
+        if (e->named && is_plugin_name(e->pick.item.name) && !plugin_was_offered(e->pick.item.key)) {
+            plugin_mark_offered(e->pick.item.key);
+            missing = e->pick;
+            break;
+        }
+    }
+    if (!missing.req.ip) {
+        for (int j = 0; j < nmods && !diff_local; j++) {
+            if (!is_plugin_name(mods[j].item.name) || same(mods[j].index_hash, empty_hash) || plugin_was_offered(mods[j].item.key)) continue;
+            for (int i = 0; i < PEERS; i++) {
+                Member *m = members + i;
+                if (!m->ip || !m->complete || !(m->has[j / 8] >> j % 8 & 1)) continue;
+                if (same(m->files[j], empty_hash) || same(m->files[j], no_hash) || same(m->files[j], mods[j].index_hash)) continue;
+                plugin_mark_offered(mods[j].item.key);
+                diff = (Pick){.req = {m->ip, 0, m->files[j]}, .item = mods[j].item};
+                snprintf(diff.who, sizeof diff.who, "%s", peers[i].who[0] ? peers[i].who : "The other player");
+                diff_local = mods + j;
+                break;
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&lock);
+    if (missing.req.ip) {
+        get.pick = missing;
+        get.local = NULL;
+        snprintf(get.name, NAME, "%s", missing.item.name);
+        get.state = G_ASK;
+        return;
+    }
+    if (diff_local) {
+        if (!prepare(diff_local)) return;
+        get.pick = diff;
+        get.local = diff_local;
+        get.previous = diff_local->pack.hash;
+        get.order = 0;
+        get.alternate = 1;
+        snprintf(get.name, NAME, "%s", diff_local->item.name);
+        get.state = G_ASK;
+    }
+}
 static void get_done(void) {
     char args[400], t[300], expected[65], previous[65] = "new", folder[NAME];
     snprintf(folder, sizeof folder, "%s", get.local ? get.local->item.name : get.name);
+    const char *shown = display_name(folder);
     hex_digest(expected, get.pick.req.hash);
     if (get.local) hex_digest(previous, get.previous);
     unmap();
     snprintf(args, sizeof args, "%s %s \"%s\" %u %s %s \"%s\"", get.temporary ? "borrow" : "install", session, folder, get.manifest_len, expected, previous, get.pick.item.version);
-    snprintf(t, sizeof t, "Installing %s", folder);
-    menu_progress(t, "Checking files and plugins...", 0.12f, 60000);
-    if (mods_run_script("mod_share.py", args, 600000, NULL)) { get_fail("could not verify or install the moveset"); return; }
+    snprintf(t, sizeof t, "Installing %s", shown);
+    menu_progress(t, is_plugin_name(folder) ? "Checking plugin..." : "Checking files and plugins...", 0.12f, 60000);
+    if (mods_run_script("mod_share.py", args, 600000, NULL)) { get_fail(is_plugin_name(folder) ? "could not verify or install the plugin" : "could not verify or install the moveset"); return; }
     if (get.temporary) {
         if (!swap_borrow(folder)) {
             snprintf(args,sizeof args,"discard %s \"%s\"", session,folder);
@@ -803,13 +868,13 @@ static void get_done(void) {
     get_close();
     const char *stay = getenv("SSBU_SHARE_STAY");
     int role = ldn_role();
-    swap_name(folder, 0.18f);
+    swap_name(shown, 0.18f);
     if (!(stay && *stay == '1') && swap_begin(role == 1 ? "host" : "join")) {   /* (hle_swap.c: the game with it gets ready behind this one) */
-        snprintf(t, sizeof t, "%s is here. Getting it ready", folder);
+        snprintf(t, sizeof t, "%s is here. Getting it ready", shown);
         SAY("%s", t);
         return;
     }
-    snprintf(t, sizeof t, "%s is ready. Back in the room in a moment...", folder);
+    snprintf(t, sizeof t, "%s is ready. Back in the room in a moment...", shown);
     SAY("%s", t);
     menu_say(t, 6000);
     if (stay && *stay == '1') { mod_share_again(); return; }
@@ -940,16 +1005,24 @@ static int taker_tick(void) {
     if (get.local && get.local->borrowed) { get_fail("a temporary moveset cannot be replaced or shared"); return 0; }
     if (get.state == G_ASK || get.state == G_OFFER) {
         const char *local = get.local ? get.local->item.version : "";
+        int is_plug = is_plugin_name(get.name);
+        const char *shown = display_name(get.name);
         if (get.state == G_OFFER) {
             snprintf(q, sizeof q, "Offer your %scopy to %s?", get.order > 0 ? "newer " : "", who);
             snprintf(d, sizeof d, "%s: files differ.\nYours: %s   Theirs: %s\nSend your moveset and plugins if they agree?\nNot Now: %s",
                      get.local->item.name, *local ? local : "unknown", *ver ? ver : "unknown",
                      get.alternate ? "cancel." : "choose whether to use theirs.");
+        } else if (get.local && is_plug) {
+            snprintf(q, sizeof q, "Use %s's plugin?", who);
+            snprintf(d, sizeof d, "Plugin %s differs from yours.\nOK: back up and replace your plugin.\nNot Now: keep yours.", shown);
         } else if (get.local) {
             snprintf(q, sizeof q, "Use %s's %scopy?", who, get.order < 0 ? "newer " : "");
             snprintf(d, sizeof d, "Files differ.\nYours: %s (%s)\nTheirs: %s (%s)\nOK: back up and replace yours, including plugins.\nNot Now: %s",
                      get.local->item.name, *local ? local : "unknown", get.name, *ver ? ver : "unknown",
                      !get.alternate && !get.pick.offered ? "choose whether to offer yours." : "keep yours.");
+        } else if (is_plug) {
+            snprintf(q, sizeof q, "%s has a plugin\nyou don't have!", who);
+            snprintf(d, sizeof d, "Plugin %s (%s)\nAsk %s to send it?", shown, size_text(get.pick.item.size, s, sizeof s), who);
         } else {
             if (req.seq) snprintf(q, sizeof q, "%s picked a moveset\nyou don't have!", who);
             else snprintf(q, sizeof q, "Ask %s for this moveset?", who);
@@ -974,7 +1047,7 @@ static int taker_tick(void) {
             return 0;
         }
         if (!a) { get_close(); return 0; }
-        snprintf(d, sizeof d, "Asked %s for %s...", who, get.name);
+        snprintf(d, sizeof d, "Asked %s for %s...", who, shown);
         menu_say(d, 5000);
         AcquireSRWLockExclusive(&lock);
         if (!++attempt) attempt++;
@@ -1006,7 +1079,7 @@ static int taker_tick(void) {
             w32(p + HEAD + 32, attempt);
             /* Older owners ignore the extension. Retry in their original format. */
             p[HEAD + 36] = 1;
-            net_share_send(req.ip, p, HEAD + 36 + (!get.local && t-get.began < 5000));
+            net_share_send(req.ip, p, HEAD + 36 + (!get.local && !is_plugin_name(get.name) && t - get.began < 5000));
             get.asked_at = t;
         }
         return 0;
@@ -1031,22 +1104,24 @@ static int taker_tick(void) {
     if (t > heard && t - heard > 30000) { get_fail("the connection stopped"); return 0; }
     get_ask_blocks();
     static u64 drawn_at;
-    static char speed[60];
+    static char speed[140];
     if (!get.said_got) speed[0] = 0;
     if (t - drawn_at >= 100) {
         drawn_at = t;
-        snprintf(q, sizeof q, "Downloading %s", get.name);
+        snprintf(q, sizeof q, "Downloading %s", !strncmp(get.name, "@plugin_", 8) ? get.name + 8 : get.name);
         menu_progress(q, speed[0] ? speed : "You can keep playing.", (float)(got - get.reused) / (float)(get.blocks - get.reused), 5000);
     }
     if (t - get.said_at >= 1000) {
         double sec = (double)(t - get.said_at) / 1000, rate = (double)(got - get.said_got) * BLOCK / sec;
         u64 left = (u64)(get.blocks - got) * BLOCK;
         int eta = rate > 1 ? (int)((double)left / rate) : 0;
+        int relayed = !net_share_fast(get.pick.req.ip);
         snprintf(d, sizeof d, "Getting %s: %d%%, %.1f MB/s", get.name, (int)((u64)(got - get.reused) * 100 / (get.blocks - get.reused)), rate / (1 << 20));
         if (eta >= 60) snprintf(d + strlen(d), sizeof d - strlen(d), ", %d min left", (eta + 59) / 60);
         else if (eta) snprintf(d + strlen(d), sizeof d - strlen(d), ", %d s left", eta);
-        snprintf(speed, sizeof speed, "%.1f MB/s", rate / (1 << 20));
-        if (eta) snprintf(speed + strlen(speed), sizeof speed - strlen(speed), eta >= 60 ? ", about %d min left" : ", %d s left", eta >= 60 ? (eta + 59) / 60 : eta);
+        if (eta) snprintf(speed, sizeof speed, relayed ? "%.1f MB/s, ~%d %s (relayed - turn off Always use the relay)" : "%.1f MB/s, about %d %s",
+                          rate / (1 << 20), eta >= 60 ? (eta + 59) / 60 : eta, eta >= 60 ? "min left" : "s left");
+        else snprintf(speed, sizeof speed, relayed ? "%.1f MB/s (relayed - turn off Always use the relay)" : "%.1f MB/s", rate / (1 << 20));
         SAY("%s (window %.0f, %.0f ms)", d, window, rtt);
         get.said_at = t; get.said_got = got;
     }
@@ -1226,6 +1301,7 @@ static void leave_room(void) {
     memset(members, 0, sizeof members);
     face_version++;
     memset(settled, 0, sizeof settled);
+    nplugin_offered = 0;
     extras_drop(0);
     room.want = empty_hash;
     room.over = empty_hash;
@@ -1290,6 +1366,7 @@ static DWORD WINAPI share_thread(void *unused) {
                 picks_look();
                 preview_tick();
                 busy |= extras_tick();
+                plugin_diff_tick();
                 /* The host can already be at fighter select when the guest joins.
                  * Group late listings into one layout pass after their names arrive. */
                 AcquireSRWLockExclusive(&lock);
@@ -1317,6 +1394,7 @@ void mod_share_start(const char *at) {
     const char *e = getenv("SSBU_MOD_SHARE"), *yes = getenv("SSBU_SHARE_YES");
     int live_game(void);
     if ((e && *e == '0') || !live_game() || root[0]) return;
+    session_crypt_init();
     snprintf(root, sizeof root, "%s", at);
     for (char *s = root; *s; s++) if (*s == '\\') *s = '/';
     if (yes && (*yes == '0' || *yes == '1' || *yes == '2')) auto_answer = *yes - '0';
