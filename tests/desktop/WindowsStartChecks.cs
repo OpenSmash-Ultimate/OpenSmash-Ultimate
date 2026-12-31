@@ -30,6 +30,7 @@ static class WindowsStartChecks
         File.SetAttributes(copy, FileAttributes.ReadOnly); Stays("one that cannot be written to"); File.SetAttributes(copy, FileAttributes.Normal);
         Directory.CreateDirectory(Path.Combine(downloads, "tools")); File.WriteAllText(Path.Combine(downloads, "tools", "os_mods.py"), ""); Stays("another game folder's own"); Directory.Delete(Path.Combine(downloads, "tools"), true);
         check(!LauncherCopy.Replace(mine, mine, 1) && !LauncherCopy.Replace(Path.Combine(downloads, "gone.exe"), mine, 1), "outside: never itself, nor one that is gone");
+        check(LauncherCopy.IsOwn(install, Path.Combine(install, ".", "opensmash.EXE")) && !LauncherCopy.IsOwn(install, copy) && !LauncherCopy.IsOwn(install, null), "outside: a report says whether the launcher is the folder's own");
 
         string? before = Environment.GetEnvironmentVariable("OPENSMASH_SETTINGS_DIR"); Environment.SetEnvironmentVariable("OPENSMASH_SETTINGS_DIR", Path.Combine(root, "outside's settings"));
         try

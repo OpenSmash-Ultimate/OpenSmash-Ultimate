@@ -22,6 +22,13 @@ namespace OpenSmash.Core
         public const string Argument = "--replace-copy";
         const string Product = "OpenSmash.Avalonia";   // (what every launcher since 0.6.4 says it is; those before replace themselves)
 
+        /// <summary>program is root's own OpenSmash.exe (Commands.IsInstallsLauncher, for a report)</summary>
+        public static bool IsOwn(string root, string program)
+        {
+            try { return program != null && Path.GetFullPath(program).Equals(Path.GetFullPath(Path.Combine(root, "OpenSmash.exe")), StringComparison.OrdinalIgnoreCase); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
+        }
+
         /// <summary>the version of an OpenSmash launcher; null for any other program, and for a developer's build (0.0.0)</summary>
         public static SemVer VersionOf(string exe)
         {
