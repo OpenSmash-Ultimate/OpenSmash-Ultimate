@@ -47,7 +47,7 @@ public sealed partial class ClassicSurface
             long? Free(string place) { try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(place))!).AvailableFreeSpace; } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; } }
             other = OpenSmash.Core.InstallFiles.OtherPlace(parent, need, Free, OtherPlacesForTest) ?? ""; return true;
         }
-        void Seen(FolderState state) { if (at == BootstrapTarget && _bootstrapPlace != state) { _bootstrapPlace = state; BootstrapOther = other; InvalidateVisual(); } }
+        void Seen(FolderState state) { if (at == BootstrapTarget && _bootstrapPlace != state) { _bootstrapPlace = state; BootstrapOther = other; if (state == FolderState.Refused && other != "") _setupSel = "bootstrap:other"; InvalidateVisual(); } }
         if (FrozenTime != null) Seen(Look()); else Task.Run(() => { var state = Look(); Avalonia.Threading.Dispatcher.UIThread.Post(() => Seen(state)); });
     }
 
