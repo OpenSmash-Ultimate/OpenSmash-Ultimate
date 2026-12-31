@@ -1728,6 +1728,7 @@ HLE(_ZN2nn2fs12SetAllocatorEPFPvmEPFvS1_mE) { (void)c; ready(); }
 HLE(_ZN2nn2fs22QueryMountRomCacheSizeEPm) { ready(); st64(c->x[0], 0x1000); c->x[0] = 0; }
 void skyline_load_plugins(Cpu *c);        /* (hle_skyline.c) */
 void native_mods_load(void);             /* (hle_native_mods.c) */
+void arena_install(void);                /* (hle_arena.c) */
 void mod_play_start(void);               /* (hle_mod_play.c: the mods, as compared online) */
 
 /* Skyline mounts the SD card as sd: for its plugins: here <data dir>/../skyline/sd, with the mods
@@ -1750,7 +1751,7 @@ static void rb_map_install(void) {}
 HLE(_ZN2nn2fs8MountRomEPKcPvm) {
     ready();
     u32 r = add_mount(P(char, c->x[0]), M_ROM, "", NULL, 0);
-    if (!r) { select_screen_install(); replay_video_install(); skyline_load_plugins(c); native_mods_load(); rb_map_install(); mod_play_start(); }   /* (rb_map_install: hle_rb_map.c, the rollback state map's allocator hooks) */   /* (more select-screen tiles: hle_select_screen.c; the fighter SDK's hook.h mods: hle_native_mods.c) */
+    if (!r) { select_screen_install(); replay_video_install(); skyline_load_plugins(c); native_mods_load(); rb_map_install(); mod_play_start(); arena_install(); }   /* (rb_map_install: hle_rb_map.c, the rollback state map's allocator hooks) */   /* (more select-screen tiles: hle_select_screen.c; the fighter SDK's hook.h mods: hle_native_mods.c) */
     c->x[0] = r;
 }
 HLE(_ZN2nn2fs17MountCacheStorageEPKc) {
