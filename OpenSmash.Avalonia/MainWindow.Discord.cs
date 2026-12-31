@@ -63,6 +63,7 @@ public sealed partial class MainWindow
             _communityRoot = _project.Root;
             c.HasApp = DiscordAccount.AppId(_communityRoot) != "";
             c.Account = null; c.Avatar = null; c.Rank = 0; c.Records = new(); c.FighterRanks = new(); c.Error = "";
+            if (_backgroundActions && !Surface.IsInstalling && _project is { } here) _ = Task.Run(() => FirstSave.Clean(here));
             AccountInit(_communityRoot);   // (v0.5.0: MainWindow.Account.cs; the account replaces the Discord token)
             c.Shown = AccountMode || DiscordAccount.ShowsName(_communityRoot);   // (a signed-in account is listed by default)
             bool discord = c.HasApp && !AccountMode, region = _backgroundActions;
@@ -271,9 +272,9 @@ public sealed partial class MainWindow
         if (_account == null || !AccountMode || !c.SignedIn || c.Me is not { Username.Length: > 0 } me || !Visuals.ClassicSurface.CompetitiveOn) return;
         if (_matchesOf == me.Display && SteadyClock.UtcNow - _matchesAt < TimeSpan.FromMinutes(1)) return;
         (_matchesOf, _matchesAt) = (me.Display, SteadyClock.UtcNow);
-        var got = await RankedBoard.MatchesAsync(_account);
+        var (got, rank) = await RankedBoard.MineAsync(_account);
         if (c.Me?.Display != me.Display) return;
-        (c.Matches, c.MatchesAsked) = (got ?? c.Matches, true);   // (no answer: what was known stays)
+        (c.Matches, c.MyRank, c.MatchesAsked) = (got ?? c.Matches, rank ?? c.MyRank, true);   // (no answer: what was known stays)
         Surface.InvalidateVisual();
     }
 

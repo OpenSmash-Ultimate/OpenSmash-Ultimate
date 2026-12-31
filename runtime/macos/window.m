@@ -32,6 +32,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 
 #include "../display.h"
@@ -236,7 +237,7 @@ int rt_window_init(void) {
             height = (int)(height * fit);
         }
     }
-    window = SDL_CreateWindow("Super Smash Bros. Ultimate (native)", width, height,
+    window = SDL_CreateWindow("Super Smash Bros. Ultimate", width, height,
                               SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!window) {
         fprintf(stderr, "[gfx] cannot create the window: %s\n", SDL_GetError());
@@ -260,9 +261,11 @@ int rt_window_init(void) {
     SDL_SetWindowMinimumSize(window, 640, 360);
     SDL_SetWindowAspectRatio(window, 16.0f / 9, 16.0f / 9);   /* (a window keeps the picture's shape while resized) */
     SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
-    if (display_window_mode() != DISPLAY_WINDOWED) set_full(1);
-    SDL_ShowWindow(window);
-    [NSApp activate];   /* (started from a terminal, the game comes to the front all the same) */
+    if (!getenv("SSBU_MAKES_SAVE")) {   /* (the launcher's first save, FirstSave.cs: never seen) */
+        if (display_window_mode() != DISPLAY_WINDOWED) set_full(1);
+        SDL_ShowWindow(window);
+        [NSApp activate];   /* (started from a terminal, the game comes to the front all the same) */
+    }
     mouse_moved_at = SDL_GetTicks();
     note_size();
     note_refresh();
@@ -454,6 +457,6 @@ static void set_title(void *text) {
 }
 void gfx_set_status(const char *text) {
     char *title = NULL;
-    if (!window || asprintf(&title, "Super Smash Bros. Ultimate (native)%s%s", text && *text ? "  -  " : "", text ? text : "") < 0) return;
+    if (!window || asprintf(&title, "Super Smash Bros. Ultimate%s%s", text && *text ? "  -  " : "", text ? text : "") < 0) return;
     if (!SDL_RunOnMainThread(set_title, title, false)) free(title);
 }

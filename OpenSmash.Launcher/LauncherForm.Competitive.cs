@@ -672,7 +672,7 @@ namespace OpenSmash.Launcher
                 }
                 // the player and its tag, clipped to their column (the tag only when it fits after the name)
                 float nameW = cTier - cName - 12 * s;
-                string tag = "#" + r.Tag.ToString("0000", CultureInfo.InvariantCulture);
+                string tag = "#" + r.Tag;
                 var nf = FB((narrow ? 15 : 16) * s, true);
                 float tagW = Theme.TextWidth(g, tag, FM(12 * s), 0, false) + 4 * s;
                 bool showTag = Theme.TextWidth(g, r.Username, nf, 0, false) + tagW <= nameW;

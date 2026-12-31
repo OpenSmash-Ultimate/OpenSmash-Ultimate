@@ -179,8 +179,12 @@ go_online() {
     if [ -n "$SSBU_NET_RELAY" ]; then
         if [ ! -f "$name_file" ]; then
             pick="Player$((RANDOM % 9000 + 1000))"
-            say "Online, other players see your name (it is kept in $name_file)."
-            name=$(ask "Your online name" "$pick") || exit 0
+            if [ "$gui" = 1 ]; then   # (never a question: signed in, the account's name is used)
+                name=$pick
+            else
+                say "Online, other players see your name (it is kept in $name_file)."
+                name=$(ask "Your online name" "$pick") || exit 0
+            fi
             printf '%s\n' "$name" > "$name_file"
         fi
         while IFS= read -r name || [ -n "$name" ]; do
@@ -190,6 +194,7 @@ go_online() {
                 break
             fi
         done < "$name_file"
+        [ -n "$account_name" ] && SSBU_NET_NAME=$account_name
     fi
     # "off" in online_direct.txt: all of a room's traffic through the lobby (no direct connections, so
     # the players in your rooms don't learn your internet address)
@@ -321,6 +326,8 @@ follow() {
 }
 
 mode_play() {
+    account_name=
+    [ "$gui" = 1 ] && account_name=$SSBU_NET_NAME   # (the OpenSmash launcher's, signed in: MainWindow.Account.cs WithAccountName)
     clear_net SSBU_NET_ROOM SSBU_NET_NAME
     pick_game
     go_online

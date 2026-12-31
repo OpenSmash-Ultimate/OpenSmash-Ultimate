@@ -65,7 +65,7 @@ public sealed partial class ClassicSurface
         bool ours = IsFocused || VisualChildren.OfType<Spot>().Any(p => p.IsFocused);
 
         void Box(TextBox? box, string name) { if (box is { IsVisible: true }) AutomationProperties.SetName(box, UiLocaleText(name)); }
-        Box(_username, "Your name"); Box(_presetName, "Presets"); Box(_roomServer, "Server"); Box(_roomNick, "Nickname"); Box(_roomPassword, "Password");
+        Box(_presetName, "Presets"); Box(_roomServer, "Server"); Box(_roomNick, "Nickname"); Box(_roomPassword, "Password");
         if (_editingKey is { } editing) Box(_settingEdit, _settings.FirstOrDefault(s => s.Key == editing)?.Label ?? "");
 
         var fresh = order.Where(id => !_spots.ContainsKey(id)).Select(id => new Spot(this, id)).ToArray();
@@ -246,7 +246,7 @@ public sealed partial class ClassicSurface
         if (IsInstaller) return Joined(T(SetupWaits && _view == "build" ? "Preparing the shaders" : _view == "build" ? "Building the game" : "Set up the game"), Working ? (int)(Progress * 10) * 10 + "%" : _succeeded ? T("Done") : "", _errShown != "" ? T(_errShown) : _errMsg != "" ? T(_errMsg) : "");
         string page = _view switch
         {
-            "play" when _playOpen != "" && MenuOf(_playOpen, PlayMenus()) is { } menu => Sentences([T(menu.Title), T(menu.Line), T(menu.Detail), menu.Percent >= 0 ? menu.Percent / 10 * 10 + "%" : ""]),
+            "play" when _playOpen != "" && MenuOf(_playOpen, PlayMenus()) is { } menu => Sentences([T(menu.Title), T(menu.Line), T(menu.Detail), menu.Percent >= 0 ? menu.Percent / 10 * 10 + "%" : "", RankCardOn(menu) ? RankCardRead() : ""]),
             "play" => T("Play"),
             "news" when NewsPost is { } post && _newsOpen => Sentences([post.Title, post.Subtitle, post.Text]),
             "news" => T("News"),

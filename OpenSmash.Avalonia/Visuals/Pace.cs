@@ -16,7 +16,7 @@ public sealed partial class ClassicSurface
     internal void TellProgress() { if (FrozenTime != null || !_resting) base.InvalidateVisual(); }
 
     /// <summary>1 while what is selected breathes and pictures float, 0 once they rest</summary>
-    float Life => _calm ? 0 : FrozenTime != null ? 1 : Plain ? 0 : SetupBusy || ArenaInstalls ? Clamp01((float)(Full - (Now - _wokenAt)) / .4f) : Clamp01((float)(Living - (Now - _wokenAt)) / 1.5f);
+    float Life => _calm ? 0 : FrozenTime != null ? 1 : Plain ? 0 : SetupBusy && !JobRests ? 1 : SetupBusy || ArenaInstalls ? Clamp01((float)(Full - (Now - _wokenAt)) / .4f) : Clamp01((float)(Living - (Now - _wokenAt)) / 1.5f);
 
     /// <summary>called while painting by what goes on by itself until its work is done (a bar that runs, a light over a job): it is
     /// not left standing when the rest of the page comes to rest</summary>
@@ -50,8 +50,9 @@ public sealed partial class ClassicSurface
     double _madeAt = -9;   // (when a kept picture was last made: more are waiting, one a frame, PlayArtwork.cs)
 
     /// <summary>beside an install of SSBU Arena the page is painted twice a second: by the processor, on a slow PC, and behind other windows.
-    /// The light over the tile is left out there (Feel.cs): in steps of half a second it looked as if the launcher hung.</summary>
-    bool JobRests => ArenaInstalls && (Plain || !WindowFrame.OnCard || TopLevel.GetTopLevel(this) is Window { IsActive: false });
+    /// The light over the tile is left out there (Feel.cs): in steps of half a second it looked as if the launcher hung. Setup's pages
+    /// while something is built or downloaded: the same (SetupMenu.cs SetupPace).</summary>
+    bool JobRests => (ArenaInstalls || SetupBusy) && (Plain || !WindowFrame.OnCard || TopLevel.GetTopLevel(this) is Window { IsActive: false });
 
     // Seconds between two frames: 0 is as fast as the screen.
     double Pace()

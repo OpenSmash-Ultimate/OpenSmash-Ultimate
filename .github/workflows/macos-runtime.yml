@@ -93,7 +93,7 @@ jobs:
           python -m pip install --quiet Pillow capstone unicorn
           git -c advice.detachedHead=false clone --quiet --depth 1 --branch v1.4.351 https://github.com/KhronosGroup/Vulkan-Headers.git deps/Vulkan-Headers
           git -c advice.detachedHead=false clone --quiet --depth 1 --branch v1.91.9b https://github.com/ocornut/imgui.git deps/imgui     # U2: the settings menu (F1)
-          git clone --quiet --depth 1 --filter=blob:none --sparse https://git.eden-emu.dev/eden-emu/eden.git deps/suyu
+          git clone --quiet --depth 1 --filter=blob:none --sparse https://github.com/eden-emulator/mirror.git deps/suyu
           git -C deps/suyu sparse-checkout set src/core/hle/service/mii
           clang --version
 

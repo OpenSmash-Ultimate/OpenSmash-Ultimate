@@ -121,7 +121,7 @@ static DWORD WINAPI window_thread(LPVOID done) {
     wc.lpszClassName = L"ssbu";
     wc.hIconSm = small_icon ? small_icon : icon;
     RegisterClassExW(&wc);
-    window = display_create_window(wc.hInstance, L"ssbu", L"Super Smash Bros. Ultimate (native)");
+    window = display_create_window(wc.hInstance, L"ssbu", L"Super Smash Bros. Ultimate");
     /* Keep the screen saver and display sleep away while the game runs, as a game or a video player
      * does (#101). ES_CONTINUOUS holds for this thread's life, which is the window's: set once, no
      * per-frame cost. (Linux/macOS: SDL turns the screen saver off when it makes the window.) */

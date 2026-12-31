@@ -75,7 +75,7 @@ static class OddFilesChecks
             Keys(game, game, "prod.keys was not found in this folder", false, "the folder of the game"); File.WriteAllText(Path.Combine(Dir(at, "no keys"), "prod.keys"), ""); Keys(Path.Combine(at, "no keys"), Path.Combine(at, "no keys"), "prod.keys is empty", false, "a file of 0 bytes");
             p.S.SetFolder("game", game); p.S.SetFolder("keys", keys);
             p.S.SetFolder("firmware", Dir(at, "nothing")); Check(!Ok("_fwOk") && Status("_fwStatus") == "No firmware files in this folder", "a firmware folder without any"); p.Asked.Clear(); p.S.Activate("act:install"); p.Step(); Check(p.Chosen == "pick:firmware" && p.Asked.Count == 0, "is said before the build"); Snap(p, "no-firmware");
-            p.S.SetFolder("firmware", ""); p.Get<Avalonia.Controls.TextBox>("_username").Text = "Synthetic"; Check(p.S.CheckFolders(), "and can be left out");
+            p.S.SetFolder("firmware", ""); Check(p.S.CheckFolders(), "and can be left out");
 
             string said = ClassicSurface.ForThePage("ERROR: The game folder is not usable (No game files (.nca, .nsp or .xci) found here. Problem: there are no game files here (.nsp, .xci, .nsz or .nca). Choose the folder with the game's .nsp or .xci and its 13.0.5 update.). Name it with --game (see bash install-opensmash.sh --help).");
             Check(said == "There are no game files here (.nsp, .xci, .nsz or .nca). Choose the folder with the game's .nsp or .xci and its 13.0.5 update.", "what the setup says about a folder has no command line in it: " + said);
@@ -159,7 +159,7 @@ static class OddFilesChecks
     {
         string root = NewProject(at, "build", "OpenSmash"), game = Path.GetDirectoryName(Put(at, "build", "game", "made up.nsp"))!, keys = Path.GetDirectoryName(Put(at, "build", "keys", "prod.keys"))!;
         string script = Put(root, "tools", OperatingSystem.IsMacOS() ? "mac" : "linux", "install.sh"); File.WriteAllText(script, "echo '[1/2] Check this PC'\necho \"$@\" >> given.txt\nsleep 60\n");
-        SetupChecks.Page Open() { var p = new SetupChecks.Page(["--project", root], root); p.S.SpaceForTest = _ => 500; p.S.SetFolder("game", game); p.S.SetFolder("keys", keys); p.Get<Avalonia.Controls.TextBox>("_username").Text = "Synthetic"; return p; }
+        SetupChecks.Page Open() { var p = new SetupChecks.Page(["--project", root], root); p.S.SpaceForTest = _ => 500; p.S.SetFolder("game", game); p.S.SetFolder("keys", keys); return p; }
         var a = Open(); var b = Open();
         try
         {
@@ -247,7 +247,7 @@ static class OddFilesChecks
     /// <summary>a launcher that builds until it is killed</summary>
     public static void One(string root, string game, string keys)
     {
-        var p = new SetupChecks.Page(["--project", root], root); p.S.SpaceForTest = _ => 500; p.S.SetFolder("game", game); p.S.SetFolder("keys", keys); p.Get<Avalonia.Controls.TextBox>("_username").Text = "Synthetic";
+        var p = new SetupChecks.Page(["--project", root], root); p.S.SpaceForTest = _ => 500; p.S.SetFolder("game", game); p.S.SetFolder("keys", keys); p.Set("_ownName", "Synthetic");   // (a name chosen before: the setup has no box for it)
         Do(p.Window, "Install"); while (true) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); Thread.Sleep(10); }
     }
 }

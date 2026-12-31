@@ -56,20 +56,28 @@ public sealed partial class ClassicSurface
             // the player: their picture (or first letter) and name; signed out, the way to sign in
             bool profile = _view is "profile" or "replay", signedIn = Community.SignedIn;
             string who = signedIn ? Community.ShownName ?? "You" : (Community.AccountMode || Community.HasApp) && !Community.Resuming && !Community.Unreachable ? "Sign in" : "Profile";
+            // (without a picture only the name: a letter on a disc of the page's colour changed with everything the pointer passed)
+            bool face = !signedIn || AvatarImage() != null;
             float av = 30 * s, room = right - 20 * s - (wx + w1) - navW - 2 * 30 * s;
             var pf = FH(16 * s);
-            float nameW = Math.Min(ArtworkTheme.TextWidth(g, who, pf, 0, !signedIn), 170 * s);
-            bool named = av + 12 * s + nameW <= room;
-            float chipW = av + (named ? 12 * s + nameW : 0), px = right - 20 * s - chipW;
+            float nameW = ArtworkTheme.TextWidth(g, who, pf, 0, !signedIn);
+            if (!signedIn || !Community.AccountMode) nameW = Math.Min(nameW, 170 * s);
+            else if (nameW > room)
+            {   // (an account's name with its number is never cut: smaller, and the marks before the pages' names give way to it)
+                pf = FH(MathF.Floor(Math.Clamp(16 * room / nameW, 12.5f, 16) * 4) / 4 * s); nameW = ArtworkTheme.TextWidth(g, who, pf, 0, false);
+                if (nameW > room) room += lead * names.Length;
+            }
+            bool named = (face ? av + 12 * s : 0) + nameW <= room; face |= !named;
+            float beside = face ? av + 12 * s : 0, chipW = named ? beside + nameW : av, px = right - 20 * s - chipW;
             float ph = ArtworkTheme.Ease(Hov("nav:profile", _hover == "nav:profile"));
             var chip = g.Save(); NavLift(g, "nav:profile", px + chipW / 2, cy, ph);
-            PaintAvatar(g, px, cy - av / 2, av);
+            if (face) PaintAvatar(g, px, cy - av / 2, av, ArtworkTheme.Fade(ArtworkTheme.Text, 0.16f));
             if (named)
             {
                 string shown = signedIn ? Fit(g, who, pf, nameW + 1) : ArtworkTheme.FitText(g, who, pf, 0, nameW + 1);
                 var (cap, top) = ArtworkTheme.Caps(pf);
                 using var b = new SolidBrush(A(profile ? ArtworkTheme.Text : ArtworkTheme.Mix(ArtworkTheme.Muted, ArtworkTheme.Text, 0.6f + 0.4f * ph)));
-                g.DrawString(shown, pf, b, px + av + 12 * s, cy - cap / 2 - top, ArtworkTheme.Typo);
+                g.DrawString(shown, pf, b, px + beside, cy - cap / 2 - top, ArtworkTheme.Typo);
             }
             g.Restore(chip);
             if (profile) NavPointer(g, NavPlace(px + chipW / 2), h); else NavPeek(g, "profile", px + chipW / 2, h, ph);

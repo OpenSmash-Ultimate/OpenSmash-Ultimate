@@ -208,9 +208,9 @@ int rt_window_init(void) {
     display_window_size(&width, &height);
     width = (int)((float)height * display_aspect() + 0.5f);   /* (the picture's shape: no bars when windowed) */
     mode = display_window_mode();
-    window = SDL_CreateWindow("Super Smash Bros. Ultimate (native)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
+    window = SDL_CreateWindow("Super Smash Bros. Ultimate", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
                               SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
-                              (warm_only() ? SDL_WINDOW_HIDDEN : mode == DISPLAY_WINDOWED ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP));
+                              (warm_only() || getenv("SSBU_MAKES_SAVE") ? SDL_WINDOW_HIDDEN : mode == DISPLAY_WINDOWED ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP));
     if (!window) {
         fprintf(stderr, "[gfx] cannot create the window: %s\n", SDL_GetError());
         return 0;
@@ -312,7 +312,7 @@ void rt_window_loop(int every, void (*status)(void)) {
 /* (gpu_window.h; hle_rb_core.c's net waits) the window title: the wait, or the game's own */
 void gfx_set_status(const char *text) {
     if (!window) return;
-    SDL_SetWindowTitle(window, text && *text ? text : "Super Smash Bros. Ultimate (native)");
+    SDL_SetWindowTitle(window, text && *text ? text : "Super Smash Bros. Ultimate");
 }
 
 #ifdef __linux__

@@ -142,7 +142,7 @@ static class PadTourChecks
         var c = s.Community; c.Enabled = c.AccountMode = c.AccountPage = true; c.RankedAsked = c.TopMasteryAsked = c.MasteryAsked = true;
         c.TopMastery = Enumerable.Range(0, 10).Select(i => new MasteryRow { Id = "p" + i, Name = "Player " + i, Points = 9000 - i * 500, Veteran = 1000, Pos = i + 1, MainFighter = "fox" }).ToList();
         Tour("profile out", () => { c.Me = null; s.Navigate("profile"); });
-        Tour("profile in", () => { c.Me = new Profile { Username = "Player", Tag = 7 }; c.Mastery = Mastery.ParseServiceMe("[{\"fighter\":\"gamewatch\",\"points\":8300,\"veteran\":1000,\"total\":12400,\"games\":131,\"wins\":80},{\"fighter\":\"kirby\",\"points\":2100,\"veteran\":0,\"total\":2100,\"games\":37,\"wins\":15}]"); s.Navigate("profile"); });
+        Tour("profile in", () => { c.Me = new Profile { Username = "Player", Tag = "0007" }; c.Mastery = Mastery.ParseServiceMe("[{\"fighter\":\"gamewatch\",\"points\":8300,\"veteran\":1000,\"total\":12400,\"games\":131,\"wins\":80},{\"fighter\":\"kirby\",\"points\":2100,\"veteran\":0,\"total\":2100,\"games\":37,\"wins\":15}]"); s.Navigate("profile"); });
         Tour("profile fighters", () => { s.Navigate("profile"); s.Activate("comp:tab:mastery"); Step(); if (!(bool)Get("_fighterPickOpen")!) s.Activate("comp:fighter"); });
 
         var tabs = ((Array)Get("_settingsTabs")!).Cast<object>().Select(t => (string)t.GetType().GetField("Name")!.GetValue(t)!).ToArray();
@@ -243,7 +243,7 @@ static class PadTourChecks
         });
         Tasks("fighter", () =>
         {
-            s.Community.Me = new Profile { Username = "Player", Tag = 7 }; Page("profile"); Do("comp:tab:mastery"); Do("comp:fighter"); Snap("fighters");
+            s.Community.Me = new Profile { Username = "Player", Tag = "0007" }; Page("profile"); Do("comp:tab:mastery"); Do("comp:fighter"); Snap("fighters");
             Press("west"); Step(); Type("kir"); Press("start"); Step(); Say(((System.Collections.IList)Call("FighterEntries")!).Cast<object?>().Any(f => f as string == "kirby") && ((System.Collections.IList)Call("FighterEntries")!).Count <= 3, "a fighter is found by name");
             for (int i = 0; i < 4 && Focus() != "comp:pick:kirby"; i++) Press("dpdown"); Press("south"); Step(); Say(!(bool)Get("_fighterPickOpen")! && asked.LastOrDefault() == "community:fighter", "the fighter's board is chosen");
         });
@@ -297,7 +297,7 @@ static class PadTourChecks
         {
             s.Community.Me = null; Page("profile"); Do("community:signin"); Say(asked.LastOrDefault() == "community:signin", "sign in is asked for");
             s.Community.Busy = true; Step(); Step(); Do("community:cancel"); Say(asked.LastOrDefault() == "community:cancel", "a sign in is given up");
-            s.Community.Busy = false; s.Community.Me = new Profile { Username = "Player", Tag = 7 }; Step(); Step(); Do("community:signout"); Say(asked.LastOrDefault() == "community:signout" || s.HasPrompt, "sign out is reached");
+            s.Community.Busy = false; s.Community.Me = new Profile { Username = "Player", Tag = "0007" }; Step(); Step(); Do("community:signout"); Say(asked.LastOrDefault() == "community:signout" || s.HasPrompt, "sign out is reached");
             while (s.HasPrompt) { Press("east"); Step(); }
         });
         Tasks("settings", () =>

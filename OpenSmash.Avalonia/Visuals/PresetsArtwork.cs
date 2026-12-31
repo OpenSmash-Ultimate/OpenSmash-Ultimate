@@ -140,6 +140,13 @@ public sealed partial class ClassicSurface
     /// <summary>the preset that is played and has this mod in it, or null</summary>
     internal string PresetPlayedWith(string mod) => _presets.Base != null && _presets.Find(_presets.Applied) is { } p && p.Mods.Contains(mod) ? p.Id : null;
     /// <summary>told at once, or after what is told or asked now</summary>
+    /// <summary>asked at once, or after what is told or asked now</summary>
+    internal void AskAfter(string title, string words, string yes, string no, Action onYes)
+    {
+        var ask = new Prompt { Title = title, Body = words, Yes = yes, No = no, OnYes = onYes, Main = true };
+        if (_modal != null) { _toldLate.Enqueue(ask); return; }
+        _modal = ask; UpdateNativeControls(); InvalidateVisual();
+    }
     internal void TellAfter(string title, string words) { if (_modal == null) Alert(title, words); else _toldLate.Enqueue(new Prompt { Title = title, Body = words }); }
 
     // The preset's mods: the ones that are not installed any more first (they keep it from being played), then by title.

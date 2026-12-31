@@ -81,7 +81,7 @@ static class ProfileChecks
             c.Resuming=true;Frame($"profile-new-resume-{w}x{h}");Check(!hits.Any(x=>x.Id=="community:signin"),"Profile: nobody is asked to sign in while the last session is taken up");
             c.Resuming=false;c.Unreachable=true;Frame($"profile-new-lost-{w}x{h}");Clear("no answer about the account",w,h);Reach("no answer about the account",w,h);
             Check(hits.Any(x=>x.Id=="community:retry:account")&&!hits.Any(x=>x.Id=="community:signin"),$"Profile: an account out of reach can be tried again at {w}x{h}");c.Unreachable=false;
-            c.Me=new Profile{Username="Player",Tag=7};
+            c.Me=new Profile{Username="Player",Tag="0007"};
             c.Mastery=Mastery.ParseServiceMe("[{\"fighter\":\"gamewatch\",\"points\":8300,\"veteran\":1000,\"total\":12400,\"games\":131,\"wins\":80},{\"fighter\":\"trail\",\"points\":6000,\"veteran\":1000,\"total\":7150,\"games\":84,\"wins\":45},{\"fighter\":\"kirby\",\"points\":2100,\"veteran\":0,\"total\":2100,\"games\":37,\"wins\":15},{\"fighter\":\"snake\",\"points\":900,\"veteran\":0,\"total\":900,\"games\":12,\"wins\":7},{\"fighter\":\"yoshi\",\"points\":310,\"veteran\":0,\"total\":310,\"games\":6,\"wins\":2}]")!;
             c.Mastery.Rank=Mastery.ParseServiceRank("[{\"pos\":5,\"id\":\"p4\",\"total\":22860,\"total_count\":340,\"main_fighter\":\"gamewatch\"}]");
             surface.Activate("comp:tab:me");Frame($"profile-new-me-{w}x{h}");Clear("the account",w,h);Reach("the account",w,h);
@@ -125,7 +125,7 @@ static class ProfileChecks
             surface.Activate("comp:fighter");
             // the player further down than the ten: a row of their own under them, on the boards they are on
             {
-                var ten=c.RankedRows!;var mine=RankedBoard.Player(ten,"Player",7)!;long was=mine.Rank;var place=c.Mastery.Rank;
+                var ten=c.RankedRows!;var mine=RankedBoard.Player(ten,"Player","0007")!;long was=mine.Rank;var place=c.Mastery.Rank;
                 bool Below(string tab)=>(bool)type.GetMethod("MeBelow",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(surface,[tab])!;
                 Check(!Below("ranked")&&!Below("mastery"),"Profile: the player's row is not shown twice");
                 c.RankedRows=ten.Where(r=>r!=mine).ToList();c.RankedMine=mine;(mine.Rank,mine.Region,mine.RegionRank)=(1204,"eu",318);

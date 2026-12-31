@@ -978,7 +978,7 @@ static class Program
             Check(sr != null && sr.Pos == 12 && sr.TotalCount == 340 && Mastery.Place(sr) == "#12" && Mastery.ParseServiceRank("[]") == null &&
                   Mastery.ParseServiceRank("[{\"pos\":null}]") == null && Mastery.Place(null) == "", "mastery service: the place (none without points)");
             var sb = Mastery.ParseServiceBoard("[{\"pos\":1,\"id\":\"a\",\"name\":\"Ann\",\"tag\":7,\"total\":5200,\"main_fighter\":\"fox\"},{\"pos\":2,\"id\":\"b\",\"name\":null,\"total\":3100},{\"id\":\"\",\"total\":9}]");
-            Check(sb != null && sb.Count == 2 && sb[0].Total == 5200 && sb[0].Tag == 7 && sb[0].MainFighter == "fox" && sb[1].Name == "Anonymous" && Mastery.Who(sb[1]) == "Anonymous",
+            Check(sb != null && sb.Count == 2 && sb[0].Total == 5200 && sb[0].Tag == "0007" && sb[0].MainFighter == "fox" && sb[1].Name == "Anonymous" && Mastery.Who(sb[1]) == "Anonymous",
                   "mastery service: the board read (a hidden name is Anonymous)");
 
             string repoDir = AppContext.BaseDirectory;
@@ -1069,6 +1069,16 @@ static class Program
                   "ranked board: rows read (no name skipped, 3 fighters at most, colours checked, numeric ratings)");
             Check(RankedBoard.Parse("{\"message\":\"x\"}") == null && RankedBoard.Parse("[]")?.Count == 0, "ranked board: an error is no answer, an empty board is one");
             Check(await RankedBoard.TopAsync(null, null) == null, "ranked board: no accounts service, no answer");
+            // (behind the name: a number today, letters later, in "tag" or in a "code" of its own)
+            string Code(string fields) => RankedBoard.Parse("[{\"username\":\"Ann\",\"placed\":true" + fields + "}]")[0].Shown;
+            var codes = new[] { (",\"tag\":7", "Ann#0007"), (",\"tag\":1234", "Ann#1234"), (",\"tag\":123456", "Ann#123456"), (",\"tag\":\"7\"", "Ann#0007"), (",\"tag\":\"48K1\"", "Ann#48K1"), (",\"tag\":\"48k1\"", "Ann#48K1"),
+                (",\"tag\":7,\"code\":\"48K1\"", "Ann#48K1"), (",\"tag\":7,\"code\":null", "Ann#0007"), (",\"tag\":7,\"code\":\"4 K!\"", "Ann#0007"), (",\"tag\":\"ABCDEFGHI\"", "Ann#0000"), (",\"tag\":\"\u00c95\"", "Ann#0000"),
+                (",\"tag\":-5", "Ann#0000"), (",\"tag\":1.5", "Ann#0000"), (",\"tag\":{}", "Ann#0000"), (",\"tag\":\"\\ud83d\"", "Ann#0000"), (",\"tag\":null", "Ann#0000"), ("", "Ann#0000") };
+            var wrong = codes.Where(c => Code(c.Item1) != c.Item2).Select(c => c.Item1 + " gives " + Code(c.Item1)).ToArray();
+            Check(wrong.Length == 0, "the code behind a name: a number as ever, letters in capitals, \"code\" before \"tag\", nonsense and nothing are 0000 " + string.Join("; ", wrong));
+            var lettered = RankedBoard.Parse("[{\"username\":\"Ann\",\"tag\":\"48K1\",\"placed\":true},{\"username\":\"Ann\",\"tag\":7,\"placed\":true}]");
+            Check(RankedBoard.Player(lettered, "ann", "48k1") == lettered[0] && RankedBoard.Player(lettered, "Ann", "0007") == lettered[1] && RankedBoard.Player(lettered, "Ann", "48K2") == null && RankedBoard.Player(lettered, "Ann", null) == null
+                  && Mastery.ParseServiceBoard("[{\"id\":\"a\",\"name\":\"Ann\",\"tag\":\"48K1\"}]")[0].Tag == "48K1", "the code behind a name: found on the board by it, letters too");
             var last = RankedBoard.ParseMatches("{\"username\":\"Vex\",\"recent\":[{\"match\":\"a\",\"at\":\"2026-12-28T20:15:00+01:00\",\"fighter\":\"Joker\",\"opponent\":\"Ann\",\"opponent_fighter\":\"Fox\"," +
                                                 "\"won\":true,\"rating_before\":\"1100.0\",\"rating_after\":1112.34,\"rating_delta\":12.34,\"counted\":true},{\"fighter\":\"Ike\",\"before\":1112,\"after\":1100,\"won\":false}," +
                                                 "{\"fighter\":\"Ike\",\"rating_before\":1100,\"rating_after\":1100,\"counted\":false},7]}");
@@ -1077,8 +1087,8 @@ static class Program
             Check(RankedBoard.ParseMatches("{\"recent\":[" + string.Join(",", Enumerable.Repeat("{\"won\":true}", 14)) + "]}")?.Count == 10 && RankedBoard.ParseMatches("null")?.Count == 0 && RankedBoard.ParseMatches("{\"recent\":null}")?.Count == 0
                   && RankedBoard.ParseMatches("{\"message\":\"x\"}") == null && RankedBoard.ParseMatches("[]") == null && RankedBoard.ParseMatches("<html>") == null && await RankedBoard.MatchesAsync(null) == null,
                   "ranked matches: at most 10, none is an answer, an error is not");
-            Check(RankedBoard.Player(rb, "vex", 7) == rb[0] && RankedBoard.Player(rb, "Vex", 8) == null && RankedBoard.Player(rb, "Ann", 0) == null && RankedBoard.Player(null, "Vex", 7) == null
-                  && await RankedBoard.PlayerAsync(null, "Vex", 7) == null, "ranked board: a player's own row by name and number, once placed");
+            Check(RankedBoard.Player(rb, "vex", "7") == rb[0] && RankedBoard.Player(rb, "Vex", "0008") == null && RankedBoard.Player(rb, "Ann", "0000") == null && RankedBoard.Player(null, "Vex", "0007") == null
+                  && await RankedBoard.PlayerAsync(null, "Vex", "0007") == null, "ranked board: a player's own row by name and number, once placed");
         }
         // ---- the fighter icons kept on disk (Fighters.Icon): a made-up PNG from a fake address, the requests counted
         {

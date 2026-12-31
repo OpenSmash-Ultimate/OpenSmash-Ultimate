@@ -31,10 +31,10 @@ public sealed partial class ClassicSurface
     {
         ColorLogo();
         // (the page draws the boxes to write in: SettingsTabStrip.cs, Bare)
-        _settingEdit.Foreground = _settingEdit.CaretBrush = _username.Foreground = _username.CaretBrush = Avalonia.Media.Brush.Parse(Hex(OptInk));
-        _settingEdit.SelectionBrush = _username.SelectionBrush = Avalonia.Media.Brush.Parse(Hex(PillYellow));
+        _settingEdit.Foreground = _settingEdit.CaretBrush = Avalonia.Media.Brush.Parse(Hex(OptInk));
+        _settingEdit.SelectionBrush = Avalonia.Media.Brush.Parse(Hex(PillYellow));
         _settingEdit.PlaceholderForeground = Avalonia.Media.Brush.Parse(Hex(Color.FromArgb(255, 94, 102, 109)));
-        Bare(_settingEdit); Bare(_username);
+        Bare(_settingEdit);
     }
 
     static string Hex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";

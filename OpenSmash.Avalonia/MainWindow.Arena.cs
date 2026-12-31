@@ -96,6 +96,7 @@ public sealed partial class MainWindow
     /// one now, not only once an hour</summary>
     async Task ArenaLook(bool force = false, bool release = false)
     {
+        _ = MatchesRefresh(); _ = RankedMineRefresh();   // (the player's rank beside Play: RankCard.cs; each sees to it that it doesn't ask too often)
         if (_arena == null || _arena.Busy) return;
         if (!force && SteadyClock.UtcNow - _arenaLookedAt < TimeSpan.FromSeconds(30)) return;
         _arenaLookedAt = SteadyClock.UtcNow;
@@ -141,6 +142,7 @@ public sealed partial class MainWindow
         if (game) { PresenceStop(); if (Surface.StartRanked) _ = HideForArena(); else HideWindow(); return; }
         ShowAfterGame();   // (MainWindow.Play.cs)
         PresenceStart();
+        _matchesOf = _rankedMineOf = ""; _ = MatchesRefresh(); _ = RankedMineRefresh();   // (what was just played counts)
     }
 
     async Task HideForArena()
@@ -239,7 +241,7 @@ public sealed partial class MainWindow
 
     async Task ArenaChooseFolder()
     {
-        if (await PickFolder(UiLocale.Text("Where SSBU Arena is installed (about 5 GB)"), "SSBU Arena") is { } folder) await ArenaInstall(folder);
+        if (await PickFolder(UiLocale.Text("Where SSBU Arena is installed (about 4 GB)"), "SSBU Arena") is { } folder) await ArenaInstall(folder);
     }
 
     async Task ArenaInstall(string? folder = null)

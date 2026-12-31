@@ -25,7 +25,7 @@ public sealed partial class ClassicSurface
             }
             // Linux shader preparation runs separately after the backend finishes (the Mac's is part of its build).
             if (Project?.Platform is not (OpenSmash.Core.DesktopPlatform.Windows or OpenSmash.Core.DesktopPlatform.MacOS)
-                && !_steps.Any(step => step.Id == "shaders")) total += ShaderSeconds;
+                && !(_outer ?? _steps).Any(step => step.Id == "shaders")) total += ShaderSeconds;
             if (total > 0) _overallProgress = Math.Max(_overallProgress, Math.Min(.99, done / total));
         }
 
@@ -81,6 +81,8 @@ public sealed partial class ClassicSurface
             _fallbackN = n; _stepNames = names; _steps.Clear();
             if (names != null && _lists.TryGetValue(from, out var before)) { _steps.AddRange(before); return; }
             for (int k = 1; k <= n; k++) AddStep("s" + k, names?[k - 1] ?? OpenSmash.Launcher.UiLocale.Format("Step {0}", k), names != null ? EstFor(names[k - 1]) : 30);
+            // (Linux prepares them after the build, and the steps say so from the start: SetupMenu.cs SetupShaders)
+            if (from == installer && names != null && !OnWindows && !OnMac && !_jobDry && ShaderGate() != null) AddStep("shaders", "Prepare the shaders", ShaderSeconds);
             if (names != null) _lists[from] = [.. _steps];
         }
 
@@ -89,6 +91,14 @@ public sealed partial class ClassicSurface
             var s = new Step { Id = id, Title = title, Est = est > 0 ? est : 10 };
             _steps.Add(s);
             return s;
+        }
+
+        /// <summary>the setup's own last step, a quarter of a minute: the first save (Core/FirstSave.cs)</summary>
+        public void SaveStep()
+        {
+            if (_outer != null) { var all = _outer.ToList(); _outer = null; _steps.Clear(); _steps.AddRange(all); }
+            foreach (var one in _steps.Where(one => one.State == "run")) SetStepState(one, "done", null, "");
+            SetStepState(AddStep("save", "Making your save file", 15), "run", null, ""); UpdateOverallProgress();
         }
 
         void SetStepState(Step s, string state, double? secs, string msg)

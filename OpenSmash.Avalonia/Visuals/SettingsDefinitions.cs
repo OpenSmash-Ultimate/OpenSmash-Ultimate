@@ -169,6 +169,7 @@ void InitializeSettings() {
             if (s.Key == "preload_shaders") return Project?.IsBuilt == true;
             if (s.Key == "window_size") return _iniValues.GetValueOrDefault("window", SettingDefaults.Of("window")) == "windowed";   // (as the game's own menu: gpu_menu.c R_SIZE)
             if (s.Key == "game_files") return Project?.IsBuilt == true && !Busy;
+            if (s.Key == "name" && AccountName != "") return false;   // (the account's is used)
             if (s.Key == "setup_reports") return _iniValues.GetValueOrDefault("reports", "on") != "off";   // (that one stops both: SetupReport.cs Enabled)
             string lobby = _iniValues.GetValueOrDefault("lobby", OpenSmash.Core.OnlineSettings.Official);
             // (the Online rows: OpenSmash.Core.OnlineSettings, the same in every launcher. The official servers are relay
@@ -183,6 +184,7 @@ void InitializeSettings() {
         {
             if (s.Key == "preload_shaders") return "Compile shaders";
             if (s.Key == "game_files") return "Open setup";
+            if (s.Key == "name" && AccountName != "") return AccountName;
             if (s.Key.StartsWith("arena_") || IsArenaRow(s.Key) && s.Action != null) return ArenaSettingButton(s.Key);
             string v = _iniValues.GetValueOrDefault(s.Key, s.Text || s.Slider || s.Values.Length == 0 ? "" : s.Values[0]);
             if (s.Key == "region" && Project != null && SettingDefaults.RegionShown(Project.Root, v) is { } region) return region;   // (an install's own official server)
@@ -339,6 +341,9 @@ void InitializeSettings() {
                 if (Array.IndexOf(SettingDefaults.Choices[key], _iniValues[key] = _iniValues[key].ToLowerInvariant()) < 0) _iniValues[key] = SettingDefaults.Of(key);
             foreach (var (key, least) in new[] { ("width", 320), ("height", 180) })
                 _iniValues[key] = Math.Max(least, int.TryParse(_iniValues[key], out int n) ? n : 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string volume = OpenSmash.Core.IniFile.Value(display, null, "volume") ?? "";
+            if (volume == "" && OpenSmash.Core.FirstVolume.Starts(Project)) _iniValues["volume"] = OpenSmash.Core.FirstVolume.Percent;   // (as Install will write it)
+            _volumeUnset = volume == "" || _iniValues["volume"] == "100" && IniValue(Project.ConfigFile("launcher.ini"), "opensmash", "volume_set") != "1";   // (MenuSounds.cs)
             _iniValues["window_size"] = _iniValues["width"] + "x" + _iniValues["height"];
             _iniValues["renderer"] = SettingDefaults.RendererShown(D("renderer"), OpenSmash.Core.IniFile.Value(display, null, "renderer_menu", last: true));   // (#429)
             if (RowsOf == DesktopPlatform.MacOS && _iniValues["renderer"] == "direct3d11") _iniValues["renderer"] = "auto";   // (the same there)
@@ -431,6 +436,7 @@ void InitializeSettings() {
             foreach (string key in new[] { "window", "width", "height", "pacing", "render_scale", "gpu", "renderer", "hide_cursor", "overlay", "net_ping", "volume", "language", "aspect" })
                 if (_changedSettings.Contains(key)) SetIni(display, null, key, _iniValues.GetValueOrDefault(key, SettingDefaults.Of(key)));
             // (as the in-game menu writes it, so an older launcher's "renderer = d3d11" later still means this choice: runtime/gpu_display.c, #429)
+            if (_changedSettings.Contains("volume")) { SetIni(Project.ConfigFile("launcher.ini"), "opensmash", "volume_set", "1"); _volumeUnset = false; }   // (MenuSounds.cs)
             if (_changedSettings.Contains("renderer")) SetIni(display, null, "renderer_menu", _iniValues.GetValueOrDefault("renderer", SettingDefaults.Of("renderer")));
             if (_changedSettings.Contains("online_delay")) SetFirstLine(Project.ConfigFile("online_delay.txt"), _iniValues.GetValueOrDefault("online_delay", SettingDefaults.OfFile("online_delay.txt")));
             if (_changedSettings.Contains("keyboard_player")) SetIni(pads, "general", "keyboard_player", _iniValues.GetValueOrDefault("keyboard_player", SettingDefaults.Of("keyboard_player")));

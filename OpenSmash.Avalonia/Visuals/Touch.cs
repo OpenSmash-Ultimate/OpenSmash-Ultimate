@@ -108,7 +108,7 @@ public sealed partial class ClassicSurface
     /// <summary>the system took it: a palm, or a gesture of its own</summary>
     void FingerLost() { _finger = null; _pressed = _hover = ""; _pointerAt = null; _fling = 0; InvalidateVisual(); }
 
-    bool WantsText(string id) => id is "setup:name" or "modfind" or "ps:ask:name" or "play:room:code" || id.StartsWith("rooms:field:")
+    bool WantsText(string id) => id is "modfind" or "ps:ask:name" or "play:room:code" || id.StartsWith("rooms:field:")
         || id.StartsWith("set:") && int.TryParse(id.Split(':')[1], out int row) && row >= 0 && row < _settings.Length && _settings[row].Text;
 
     // What a finger moves here: called with how far it is from where it began. Null: nothing here is longer than the page.

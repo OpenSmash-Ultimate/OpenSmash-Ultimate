@@ -149,6 +149,14 @@ static class ArenaChecks
         Check(Keys().SequenceEqual(["arena_about", "arena_logs", "arena_remove"]), "no list read: its version and Remove");
     }
 
+    static byte[] Pixels(Avalonia.Media.Imaging.Bitmap frame, System.Drawing.RectangleF at)
+    {
+        int w = (int)at.Width, h = (int)at.Height; var all = new byte[w * h * 4];
+        var hold = System.Runtime.InteropServices.GCHandle.Alloc(all, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try { frame.CopyPixels(new Avalonia.PixelRect((int)at.X, (int)at.Y, w, h), hold.AddrOfPinnedObject(), all.Length, w * 4); } finally { hold.Free(); }
+        return all;
+    }
+
     public static void Run(string root, string? screenshotDir)
     {
         string? shots = screenshotDir == null ? null : Directory.CreateDirectory(Path.Combine(screenshotDir, "arena")).FullName;
@@ -204,6 +212,30 @@ static class ArenaChecks
         surface.Community.HasApp = false; asked.Clear();
         surface.Community.AccountMode = true;
         Buttons("ready", "arena:signin", "arena:offline"); Buttons("update-available", "arena:update", "arena:signin");
+        // signed in without a picture: only the name, the same whatever panel the pointer passes; where it does not fit, the plain disc
+        surface.Community.Me = new OpenSmash.Core.Profile { Username = "Player", Tag = "0007" };
+        surface.Navigate("play"); if (hits.Any(h => h.Id == "play:back")) surface.Activate("play:back"); Frame("header"); Frame("header"); byte[]? plain = null;
+        foreach (string panel in new[] { "play:open:vanilla", "play:open:hdr", "play:open:arena" })
+        {
+            var at = hits.First(h => h.Id == panel).R; window.MouseMove(new Avalonia.Point(at.X + at.Width / 2, at.Y + at.Height / 2)); Frame("header-" + panel[10..]);
+            var chip = hits.First(h => h.Id == "nav:profile").R; using var frame = window.CaptureRenderedFrame();
+            var seen = Pixels(frame!, chip); Check(plain == null || plain.AsSpan().SequenceEqual(seen), "the name at the top looks the same with the pointer on " + panel); plain ??= seen;
+        }
+        // the longest name with six numbers behind it: whole, and beside the pages' names, at every width of the window
+        surface.Community.Me = new OpenSmash.Core.Profile { Username = "MWMWMWMWMWMWMWMW", Tag = "123456" };
+        foreach (string language in new[] { "en", "de", "fr", "ja" })
+        {
+            UiLocale.Select(language);
+            foreach (int w in new[] { 900, 1040, 1280, 1440, 1920 })
+            {
+                window.Width = w; window.Height = w * 9 / 16; Frame($"header-long-{language}-{w}"); var name = hits.First(h => h.Id == "nav:profile").R; var last = hits.First(h => h.Id == "nav:settings").R;
+                Check(name.X >= last.Right - 16 && name.Right <= w, $"{language}, {w} wide: a name of 16 letters and 6 numbers stays beside Settings and in the window ({last.Right:0} / {name.X:0})");
+                if (w >= 1280) Check(name.Width > 120, $"{language}, {w} wide: the whole name is there");
+            }
+        }
+        UiLocale.Select("en"); surface.Community.Me = new OpenSmash.Core.Profile { Username = "Player", Tag = "0007" };
+        window.Width = 900; window.Height = 560; Frame("header-narrow"); Check(hits.Any(h => h.Id == "nav:profile" && h.R.Width >= 30), "a narrow window still opens the profile from the top"); window.Width = 1440; window.Height = 810;
+        surface.Community.Me = null;
         surface.Community.AccountMode = false;
         surface.GameRunning = true; Buttons("ready"); surface.GameRunning = false;
         Show("ready"); surface.Arena.PlayBusy = true; Frame("wide-window-open"); asked.Clear(); foreach (var id in Shown()) surface.Activate(id);

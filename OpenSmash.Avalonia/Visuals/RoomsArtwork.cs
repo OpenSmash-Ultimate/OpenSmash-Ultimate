@@ -1,7 +1,7 @@
 // The optional yuzu-compatible room client (main's YuzuRoomPage/RoomButton/LauncherForm.Yuzu), Windows only:
 // Settings > Online > Online mode's Yuzu room lists the room's rows (SettingsDefinitions.cs), and Play with it opens the
 // "rooms" view, which connects and shows how it goes. tools/yuzu_client.ps1 prepares and starts the game.
-// Text inputs are Avalonia TextBox overlays, like _username/_settingEdit; the rest is painted.
+// Text inputs are Avalonia TextBox overlays, like _settingEdit; the rest is painted.
 using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.CompilerServices;

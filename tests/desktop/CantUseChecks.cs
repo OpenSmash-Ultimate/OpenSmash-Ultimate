@@ -168,6 +168,37 @@ static class CantUseChecks
         string With(string volume, string sounds) { p.S.ChangeSetting("volume", volume); p.S.ChangeSetting("menu_sounds", sounds); p.Frame(); return Point(p, id); }
         Check(With("50", "on") == "", "Menu sounds: nothing to say while they are heard", Help(p)); Check(With("0", "off") == "", "Menu sounds: nor while they are off", Help(p));
         Check(With("0", "on") == "Silent while Volume is 0.", "Menu sounds: on, with Volume at 0, the help bar says that they are silent", Help(p)); p.Shot("menu-sounds");
+        // (an install from before the 25: the game's row says what the game does, the menus are at a quarter until Volume is set here)
+        double Loud() => (double)p.S.GetType().GetProperty("SoundVolume", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(p.S)!;
+        string display = p.S.Project!.ConfigFile("display.ini"), was = File.Exists(display) ? File.ReadAllText(display) : "";
+        string own = p.S.Project!.ConfigFile("launcher.ini"), wasOwn = File.Exists(own) ? File.ReadAllText(own) : ""; File.Delete(own);
+        void Reads(string ini) { File.WriteAllText(display, ini); p.Call("ReadSettings"); }
+        string Now() => Loud() + ", " + p.S.GetSetting("volume");
+        foreach (string old in new[] { "overlay = 0\n", "volume = 100\n" }) { Reads(old); Check(Now() == .25 + ", 100", $"Menu sounds: a quarter as loud until Volume was set here once, and the game's Volume stays 100 ({old.Trim()})", Now()); }
+        Reads("volume = 60\n"); Check(Loud() == .6, "Menu sounds: who had set a Volume keeps it", Now());
+        p.S.ChangeSetting("volume", "100"); Check(Loud() == 1, "Menu sounds: Volume set to 100 is 100", Now()); p.Call("ReadSettings"); Check(Loud() == 1, "Menu sounds: and is still when it is read again", Now());
+        Reads("volume = 40\n"); Check(Loud() == .4, "Menu sounds: they follow what the game's own menu wrote", Now());
+        File.WriteAllText(own, wasOwn); Reads(was); NewVolume(Path.Combine(temporary, "new volume"));
+    }
+
+    // A new install: Volume is 25 before the setup, during it, and in the file the game finds at its first start; then as the player likes.
+    static void NewVolume(string root)
+    {
+        Directory.CreateDirectory(Path.Combine(root, "tools")); Directory.CreateDirectory(Path.Combine(root, "runtime")); File.WriteAllText(Path.Combine(root, "tools", "os_mods.py"), "");
+        var project = new Project(root, DesktopPlatform.Windows); string display = Path.Combine(root, "display.ini"); const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        (double Loud, string Shown) Opened() { var s = new ClassicSurface(); s.SetProject(new Project(root, DesktopPlatform.Windows)); return ((double)typeof(ClassicSurface).GetProperty("SoundVolume", Any)!.GetValue(s)!, s.GetSetting("volume")); }
+        void Set(string volume) { var s = new ClassicSurface(); s.SetProject(new Project(root, DesktopPlatform.Windows)); s.ChangeSetting("volume", volume); }
+        Check(Opened() == (.25, "25") && !File.Exists(display), "Volume: 25 at the very first opening, before anything is there", Opened().ToString());
+        File.WriteAllText(display, "ui_language = it\n"); Check(Opened() == (.25, "25"), "Volume: and with a language chosen first", Opened().ToString());
+        FirstVolume.Write(project); Check(IniFile.Value(display, null, "volume") == "25" && IniFile.Value(display, null, "ui_language") == "it", "Volume: the setup writes 25 before the game starts, and keeps the rest", File.ReadAllText(display));
+        Set("80"); FirstVolume.Write(project); Check(IniFile.Value(display, null, "volume") == "80", "Volume: one set during the setup stays", File.ReadAllText(display));
+        // (the game started: it copied the file into config/)
+        string config = Path.Combine(root, "config"); Directory.CreateDirectory(config); File.WriteAllText(Path.Combine(config, "version.ini"), "version = 1\n"); File.WriteAllText(Path.Combine(config, "display.ini"), "volume = 25\n");
+        Directory.CreateDirectory(Path.GetDirectoryName(project.GameExecutable)!); File.WriteAllText(project.GameExecutable, "game");
+        Check(Opened() == (.25, "25"), "Volume: 25 after the setup, in the row and in the menus", Opened().ToString());
+        Set("100"); Check(Opened() == (1, "100"), "Volume: set to 100 it is 100, also after the launcher was opened again", Opened().ToString());
+        File.Delete(project.GameExecutable); File.WriteAllText(Path.Combine(config, "display.ini"), "overlay = 1\n"); FirstVolume.Write(project);
+        Check(IniFile.Value(Path.Combine(config, "display.ini"), null, "volume") == null && Opened().Shown == "100", "Volume: an install the game had started in is never changed, also with its game gone", Opened().ToString());
     }
 
     // Without a mouse and without a controller: every thing of a page is reached by the arrows, Tab leaves the choice where it is, and
@@ -192,11 +223,13 @@ static class CantUseChecks
             Home(); open(); s.Focus(); p.Frame(); p.Frame(); string place = s.CurrentView; bool Column() => place == "settings" && s.InColumn; string At() => Column() ? "tab" : s.ReaderAt(); var seen = new HashSet<string>(); var lost = new List<string>(); var random = new Random(3);
             bool grey(string id) => id.StartsWith("set:") && !(bool)p.Call("SettingOn", ((Array)p.Get("_settings")).GetValue(int.Parse(id.Split(':')[1])))!;
             string[] Never() => [.. ((List<(string Id, RectangleF R)>)p.Get("_hits")).Select(h => h.Id).Distinct().Where(id => s.Spoken(id) && !id.EndsWith(":block") && !id.StartsWith("nav:") && !id.StartsWith("tab") && !id.StartsWith("setup:tab") && !id.StartsWith("vol:") && !id.StartsWith("news:open") && !id.Contains(":opt:") && !id.StartsWith("keys:key:") && id is not ("keys:less" or "news:before" or "news:after" or "jobs:-" or "jobs:+" or "min" or "max" or "close" or "brand" or "play:back")).Where(id => !seen.Contains(id) && !grey(id))];
+            // (a way not yet tried from where one is comes first: chance alone went 22 times to a button and never once left from there)
+            var tried = new HashSet<(string, int)>(); int Untried() { string at = At(); int from = random.Next(4), way = Enumerable.Range(0, 4).Select(n => (from + n) % 4).FirstOrDefault(n => !tried.Contains((at, n)), from); tried.Add((at, way)); return way; }
             for (int i = 0; i < 1200 && (i < 40 || Never().Length > 0); i++)
             {
-                p.Press(Column() ? PhysicalKey.ArrowRight : ways[i < 48 ? i / 12 : random.Next(4)]); if (s.CurrentView != place) { lost.Add("the arrows left it"); break; }
+                p.Press(Column() ? PhysicalKey.ArrowRight : ways[i < 48 ? i / 12 : Untried()]); if (s.CurrentView != place) { lost.Add("the arrows left it"); break; }
                 seen.Add(At());
-                if (i % 20 == 5 && Focused() is not Avalonia.Controls.TextBox) { string at = At(); p.Press(PhysicalKey.Tab); if (Focused() is Avalonia.Controls.TextBox ? !(At().StartsWith("rooms:field:") || At() == "setup:name") : At() != at || Focused() != s) { lost.Add($"Tab went from {at} to {At()} ({Focused()?.GetType().Name})"); s.Focus(); } }
+                if (i % 20 == 5 && Focused() is not Avalonia.Controls.TextBox) { string at = At(); p.Press(PhysicalKey.Tab); if (Focused() is Avalonia.Controls.TextBox ? !At().StartsWith("rooms:field:") : At() != at || Focused() != s) { lost.Add($"Tab went from {at} to {At()} ({Focused()?.GetType().Name})"); s.Focus(); } }
                 if (Focused() is Avalonia.Controls.TextBox) { p.Press(place == "rooms" ? PhysicalKey.ArrowDown : PhysicalKey.Escape); if (Focused() != s) { lost.Add("the keys stay in a text box"); s.Focus(); } }
             }
             string[] never = Never(); Check(never.Length == 0, $"keys: everything on {name} is reached by the arrows ({seen.Count})", "not " + string.Join(" ", never)); Check(lost.Count == 0, $"keys: Tab and Esc lose nothing on {name}", string.Join("; ", lost.Distinct()));

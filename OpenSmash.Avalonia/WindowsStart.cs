@@ -127,7 +127,7 @@ static class WindowsStart
             if (account.Service.Configured && await account.ResumeAsync())
             {
                 pass = new OnlinePass(account, project.Root);
-                if (await pass.WriteAsync()) { ticket = new Dictionary<string, string> { ["SSBU_ONLINE_TICKET_FILE"] = pass.File }; pass.KeepFresh(); }
+                if (await pass.WriteAsync()) { ticket = MainWindow.WithAccountName(account, new() { ["SSBU_ONLINE_TICKET_FILE"] = pass.File }); pass.KeepFresh(); }
             }
         }
         catch (Exception error) { Updater.Log(project.Root, "--play: no lobby ticket: " + error.Message); }   // (it plays offline)
