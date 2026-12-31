@@ -3221,6 +3221,10 @@ static void bind_resources(const u32 *regs, const CbBinding cb[STAGES][18], int 
             }
             params->swz[stage][k] = swapped;
         }
+        /* a B5G6R5 target read through a B5G6R5 header (the stadiums' screens): red and blue exchanged, as gpu_d3d11.c
+         * does (gpu_texture.h) */
+        Surface *of = out->tex[k].surface;
+        if (of && !of->depth && rt565_read_swaps(of->format, tic[0] & 0x7F)) params->swz[stage][k] = swz_swap_rb(params->swz[stage][k]);
         /* Before macOS 26 a sampler has no LOD bias: the TSC's (13 bits, signed, 1/256ths) goes to
          * the shader above the swizzle's 12 bits, for the translator to apply (its swizzle reads
          * only those 12) */
