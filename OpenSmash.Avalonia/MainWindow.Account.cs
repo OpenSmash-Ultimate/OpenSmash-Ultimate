@@ -41,6 +41,7 @@ public sealed partial class MainWindow
         c.AccountMode = AccountMode; c.DateWrong = () => _account?.DateWrong == true;
         c.AccountPage = _account?.Service.AccountPage != null;
         c.Me = null; c.BoardId = null; c.Mastery = null; c.MasteryAsked = false; c.Resuming = c.Unreachable = false;
+        Surface.FriendsInit(_account, root);   // (Visuals/FriendsArtwork.cs)
         if (AccountMode && _backgroundActions) _ = AccountTakeUp(root);
     }
 

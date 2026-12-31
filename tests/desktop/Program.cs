@@ -92,6 +92,13 @@ if(args.Contains("--profile"))
     try{ProfileChecks.Run(only,args[^1]=="--profile"?null:args[^1]);}finally{Directory.Delete(only,true);}
     return;
 }
+if(args.Contains("--friends"))
+{   // (only the Friends page, FriendsChecks.cs; a folder after it: its pictures)
+    string only=Directory.CreateTempSubdirectory("opensmash-friends-").FullName;
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{FriendsChecks.Run(only,args[^1]=="--friends"?null:args[^1]);}finally{Directory.Delete(only,true);}
+    return;
+}
 if(args.Contains("--notice"))
 {   // (only the test version's message, NoticeChecks.cs; a folder after it: its pictures. And the controllers before a folder is chosen)
     string only=Directory.CreateTempSubdirectory("opensmash-notice-").FullName;
@@ -952,6 +959,7 @@ try
     AccountChecks.Run(root,fixture);
     OfflineChecks.Run(root);
     AccountChecks.Region(root);
+    FriendsChecks.Run(root,screenshot==null?null:Path.GetDirectoryName(screenshot));
     RoomsChecks.Run(root);
     PlaceEdgeChecks.Run(Directory.CreateDirectory(Path.Combine(root,"places")).FullName);
     LayoutDateChecks.Run(Directory.CreateDirectory(Path.Combine(root,"layout-dates")).FullName);

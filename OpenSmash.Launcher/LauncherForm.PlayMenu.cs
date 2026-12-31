@@ -134,7 +134,7 @@ namespace OpenSmash.Launcher
         void NavFocusables(int W, int H)
         {
             float s = _s, headerBottom = HeaderH * s, statusTop = H - StatusH * s;
-            bool all = _view is "competitive" or "setup_modding";   // (pages that add no focus of their own: every control drawn)
+            bool all = _view is "competitive" or "setup_modding" or "friends" or "friends_blocked";   // (pages that add no focus of their own: every control drawn)
             if (all) _playFocusables.Clear();
             var have = new HashSet<string>(_playFocusables.Select(f => f.Id));
             foreach (var h in _hits)

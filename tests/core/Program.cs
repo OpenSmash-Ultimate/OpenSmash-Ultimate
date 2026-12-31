@@ -17,7 +17,7 @@ static class Program
     static int failed, passed;
 
     // (0.6.0) a tiny HTTP server for the release check: path -> (status, location, body)
-    static (System.Net.Sockets.TcpListener, string) Serve(Func<string, (int, string, string)> answer)
+    internal static (System.Net.Sockets.TcpListener, string) Serve(Func<string, (int, string, string)> answer)
     {
         var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         l.Start();
@@ -1921,6 +1921,7 @@ static class Program
         HdrQueueChecks.Run(Check);   // (0.6.0: the HDR card's Quickplay line, HdrQueueChecks.cs)
         WindowsPathChecks.Run(Check);   // (a PATH without Windows' own folders, WindowsPathChecks.cs)
         IniFileChecks.Run(Check);   // (the settings files' writer both launchers share, IniFileChecks.cs)
+        await FriendsChecks.Run(Check);   // (docs/FRIENDS.md: the friends server's client, FriendsChecks.cs)
 
         // (OPENSMASH_RESUME_AFTER_SWAP) a launcher started by the one it replaced in the middle of an Update goes on with it,
         // the boot prompt on or off (stale_game 75F96337: "Don't show this again" left the sources at the old release)

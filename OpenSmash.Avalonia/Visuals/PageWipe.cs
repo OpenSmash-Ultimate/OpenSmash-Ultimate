@@ -11,7 +11,7 @@ public sealed partial class ClassicSurface
     /// <summary>pictures taken at a stopped clock show the page itself; the ones of the move ask for it</summary>
     internal bool WipeWhenFrozen;
 
-    static float PagePlace(string view) => view switch { "play" => 0, ModsHome => 1, "mods" or "mods_browser" or "setup_modding" or "presets" or DownloadsPage => 1.5f, "news" => 2, "settings" => 3, "profile" => 4, "replay" => 4.5f, _ => 3.5f };
+    static float PagePlace(string view) => view switch { "play" => 0, ModsHome => 1, "mods" or "mods_browser" or "setup_modding" or "presets" or DownloadsPage => 1.5f, "news" => 2, "friends" or "friends_blocked" => 2.5f, "settings" => 3, "profile" => 4, "replay" => 4.5f, _ => 3.5f };
 
     void KeepPage(string next)
     {

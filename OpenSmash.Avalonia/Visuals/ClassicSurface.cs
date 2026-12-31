@@ -347,6 +347,7 @@ public sealed partial class ClassicSurface : Control
         
         if(IsInstaller||_view!="settings"||HasPrompt)_settingEdit.IsVisible=false;
         UpdateRoomControls();   // rooms: RoomsArtwork.cs
+        UpdateFriendsBox();   // (FriendsArtwork.cs)
         UpdatePresetControls();   // PresetsArtwork.cs
         float s=(float)(Bounds.Height>0?PageScale(Bounds.Width,Bounds.Height):1);
         
@@ -356,7 +357,7 @@ public sealed partial class ClassicSurface : Control
     double PageScale(double width,double height)=>IsInstaller?Math.Min(height/720,width/1000):height/720;
     protected override Avalonia.Size ArrangeOverride(Avalonia.Size final)
     {
-        _settingEdit.Arrange(_settingRect);ArrangeMarketplace(final);ArrangeRooms();ArrangePresets();return final;
+        _settingEdit.Arrange(_settingRect);ArrangeMarketplace(final);ArrangeRooms();ArrangePresets();ArrangeFriendsBox();return final;
     }
 
     public override void Render(Avalonia.Media.DrawingContext context)
@@ -486,6 +487,7 @@ public sealed partial class ClassicSurface : Control
         else if(_view=="profile")ReplaysWheel(WheelWhole(e.Delta.Y));   // (ReplaysArtwork.cs)
         else if(_view=="presets")PresetsWheel(WheelWhole(e.Delta.Y),e.GetPosition(this).X);   // (PresetsArtwork.cs)
         else if(_view==DownloadsPage)DownloadsWheel(WheelWhole(e.Delta.Y));   // (DownloadsArtwork.cs)
+        else if(FriendsPage)FriendsScrollBy(-(float)e.Delta.Y*46);
         InvalidateVisual();base.OnPointerWheelChanged(e);
     }
     protected override void OnKeyDown(KeyEventArgs e)
@@ -518,6 +520,7 @@ public sealed partial class ClassicSurface : Control
         if(!IsInstaller&&_view=="settings"&&_modal==null&&HandleSettingsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
         if(!IsInstaller&&_view=="rooms"&&_modal==null&&HandleRoomsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (RoomsArtwork.cs)
         if(_view=="rooms"&&e.Key==Key.Escape&&_modal==null){Navigate("settings");e.Handled=true;return;}   // rooms: back to Settings, where Online mode's Yuzu room is
+        if(_view=="friends_blocked"&&e.Key==Key.Escape&&_modal==null){Activate("nav:back");e.Handled=true;return;}   // (FriendsArtwork.cs)
         if(e.Key==Key.Escape&&_modal==null&&!IsInstaller&&_view=="mods"&&ModsSearchOff()){e.Handled=true;return;}   // (Escape empties the Mods search first)
         if(!IsInstaller&&_view=="mods_browser"&&!HasPrompt&&MarketplaceKey(e.Key)){e.Handled=true;return;}   // (Marketplace.cs)
         if(_view=="profile"&&_modal==null&&FighterPickKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
@@ -533,6 +536,7 @@ public sealed partial class ClassicSurface : Control
         if(!IsInstaller&&_view==DownloadsPage&&!HasPrompt&&HandleDownloadsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (DownloadsArtwork.cs)
         if(CodeOpen&&!HasPrompt&&(e.Key==Key.V&&(e.KeyModifiers&(KeyModifiers.Control|KeyModifiers.Meta))!=0||e.Key==Key.Insert&&e.KeyModifiers==KeyModifiers.Shift)){RoomPaste();e.Handled=true;return;}   // (PlayRoom.cs)
         if(!IsInstaller&&_view is "play" or ModsHome&&!HasPrompt&&HandlePlayKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (PlayArtwork.cs)
+        if(!IsInstaller&&FriendsPage&&!HasPrompt&&HandleFriendsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (FriendsArtwork.cs)
         if(!IsInstaller&&_view=="news"&&!HasPrompt&&HandleNewsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (NewsArtwork.cs)
         if(!IsInstaller&&!HasPrompt&&!StartingGame&&StepTopBar(e.Key)){e.Handled=true;InvalidateVisual();}   // (Feel.cs)
     }
@@ -551,6 +555,7 @@ public sealed partial class ClassicSurface : Control
         if(_modal==null&&ActivateModDialog(id))return;
         if(OnPadPage&&_modal==null&&ActivateRemap(id)) { InvalidateVisual();return; } // (ControllerArtwork.cs)
         if(_modal==null&&ActivateRooms(id)) { UpdateNativeControls();InvalidateVisual();return; }   // rooms: RoomsArtwork.cs
+        if(_modal==null&&ActivateFriends(id)) { UpdateNativeControls();InvalidateVisual();return; }   // (FriendsArtwork.cs)
         if(_modal==null&&ActivatePresets(id)) { UpdateNativeControls();InvalidateVisual();return; }   // (PresetsArtwork.cs)
         if(_modal==null&&ActivateDownloads(id)) { InvalidateVisual();return; }   // (DownloadsArtwork.cs)
         if(ActivateDetails(id)) { InvalidateVisual();return; }
@@ -673,5 +678,5 @@ public sealed partial class ClassicSurface : Control
     void AddHit(string id,float x,float y,float w,float h)=>_hits.Add((id,new(x,y,w,h)));
     void Hit(string id,float x,float y,float w,float h)=>AddHit(id,x,y,w,h);
     /// <summary>where Back and Esc go from a page</summary>
-    string ParentView=>_view switch{"mods" or "mods_browser" or "setup_modding" or "presets" or DownloadsPage=>ModsHome,"rooms"=>"settings","replay"=>"profile",_=>"play"};
+    string ParentView=>_view switch{"mods" or "mods_browser" or "setup_modding" or "presets" or DownloadsPage=>ModsHome,"rooms"=>"settings","friends_blocked"=>"friends","replay"=>"profile",_=>"play"};
 }

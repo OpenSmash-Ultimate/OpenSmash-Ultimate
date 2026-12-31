@@ -46,6 +46,7 @@ public sealed partial class ClassicSurface
 
             var nf = FH(17.5f * s);
             string[] ids = ["nav:play", "nav:mods", "nav:news", "nav:settings"], names = ["Play", "Mods", "News", "Settings"], marks = ["play", "mods", "news", "gear"];
+            if (_friends != null) { ids = [.. ids[..3], "nav:friends", ids[3]]; names = [.. names[..3], "Friends", names[3]]; marks = [.. marks[..3], "person", marks[3]]; }   // (FriendsArtwork.cs)
             float z = 20 * s, lead = z + 9 * s, gap = 44 * s;   // (each name has its mark before it, where there is room)
             float NavWidth() => names.Sum(n => ArtworkTheme.TextWidth(g, n, nf) + lead) + gap * (names.Length - 1);
             float navW = NavWidth(), brandX = 28 * s, mark = 40 * s, wx = brandX + mark + 10 * s;
@@ -118,7 +119,7 @@ public sealed partial class ClassicSurface
                     PaintSign(g, before, x - off - l, cy, tall); PaintSign(g, after, x + navW + off, cy, tall); break;
                 }
             }
-            string active = _view switch { "play" => "nav:play", "news" => "nav:news", "settings" or "rooms" => "nav:settings", "profile" or "replay" => "", _ => "nav:mods" };
+            string active = _view switch { "play" => "nav:play", "news" => "nav:news", "friends" or "friends_blocked" => "nav:friends", "settings" or "rooms" => "nav:settings", "profile" or "replay" => "", _ => "nav:mods" };
             for (int i = 0; i < ids.Length; i++)
             {
                 float w = ArtworkTheme.TextWidth(g, names[i], nf) + lead;
@@ -131,6 +132,7 @@ public sealed partial class ClassicSurface
                 g.Restore(lift);
                 if (on) NavPointer(g, NavPlace(x + w / 2), h); else NavPeek(g, ids[i][4..], x + w / 2, h, hv);
                 if (ids[i] == "nav:news" && NewsUnseen) using (var b = new SolidBrush(A(NewsYellow))) g.FillEllipse(b, x + w + 4 * s, cy - 11 * s, 7 * s, 7 * s);   // (News' own colour)
+                if (ids[i] == "nav:friends") PaintFriendsDot(g, x + w + 4 * s, cy - 11 * s);
                 AddHit(ids[i], x - gap / 2, 0, w + gap, h - s);
                 x += w + gap;
             }
@@ -250,7 +252,7 @@ public sealed partial class ClassicSurface
 
         // A page's name. A page under another one (Plugins under Mods, Button layout under Settings) has a small Back button
         // over it; the others are left by the header's names and Esc.
-        static string Capital(string view) => view switch { ModsHome => "Mods", "settings" => "Settings", _ => "Play" };
+        static string Capital(string view) => view switch { ModsHome => "Mods", "settings" => "Settings", "friends" => "Friends", _ => "Play" };
         string _bandPage = "";
         void PaintSectionHead(Graphics g, string title, bool sub = false)
         {

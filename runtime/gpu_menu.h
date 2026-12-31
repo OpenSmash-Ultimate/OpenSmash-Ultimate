@@ -7,7 +7,8 @@ int menu_is_open(void);
 int menu_blocks_input(void);         /* open, or just closed and its keys or buttons still held */
 int menu_takes_text(void);           /* open, and typed characters mean something in it: not while it waits for the key to bind */
 int menu_visible(void);              /* open, or a message showing */
-int menu_tab_visible(void);          /* (not menu_visible) only the NEWS tab on the game's main menu, or menu_corner's button: menu_draw draws it */
+void menu_let_go(void);              /* the friends screen closed: input to the game again once nothing is held */
+int menu_tab_visible(void);          /* (not menu_visible) only the NEWS or FRIENDS tab on the game's main menu, or menu_corner's button: menu_draw draws them */
 /* HDR's custom game modes at the character select: a button right of the screen's title, "Custom Modes" and the modes on
  * ("" for none; NULL: no button), lit while a hand is on it. menu_corner_hit: whether a point is on it (from the middle of
  * a 1920x1080 picture, y up, as the game's hands). */

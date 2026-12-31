@@ -263,6 +263,13 @@ void news_ask_read(const char *id) { (void)id; }
 int news_open_url(const char *url) { (void)url; return 0; }
 int news_open_page(const char *page) { (void)page; return 0; }
 
+/* The game's friends (gpu_friends.c, not built here): off. */
+int friends_ui_open(void) { return 0; }
+int friends_ui_visible(void) { return 0; }
+void friends_ui_frame(unsigned pressed, int free, int tab) { (void)pressed; (void)free; (void)tab; }
+void friends_ui_pointer(float x, float y, int click) { (void)x; (void)y; (void)click; }
+void friends_ui_draw(float w, float h, float slide, int after_news) { (void)w; (void)h; (void)slide; (void)after_news; }
+
 /* ---- the commands ----------------------------------------------------------------------------- */
 static void say(const char *fmt, ...) {
     va_list a;
