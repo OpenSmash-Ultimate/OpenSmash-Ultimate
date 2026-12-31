@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import live_table  # noqa: E402
 import mods  # noqa: E402
+import mod_share  # noqa: E402
 import motion_list  # noqa: E402
 import prc  # noqa: E402
 from prc import hash40  # noqa: E402
@@ -138,6 +139,18 @@ class OpenGameTests(unittest.TestCase):
         live_table.check(self.tree, list(new), list(running), tiles)
 
     MOVESET = b'\0smashline_installer\0add_chara_db_entry_info\0'
+
+    def test_borrowed_moveset_checked_in_memory_before_first_install(self):
+        key = bytes(range(32))
+        encrypted = mod_share.session_xor(key, 0, self.MOVESET)
+        fighter = self.files('Borrowed', ['fighter/test/model/body/c00/model.numdlb'], encrypted)
+        with self.assertRaises(live_table.NewGame):
+            self.check(fighter)
+        live_table.check(self.tree, [fighter], [], 91, session_key=key)
+        self.assertEqual(Path(fighter.folder, 'plugin.nro').read_bytes(), encrypted)
+        other = self.files('Other', [], mod_share.session_xor(key, 0, b'not a moveset'))
+        with self.assertRaises(live_table.NewGame):
+            live_table.check(self.tree, [other], [], 91, session_key=key)
 
     def test_a_moveset_can(self):
         self.check(self.files('Shy Guys', ['fighter/pacman/model/body/c40/model.numdlb', 'fighter/pacman/param/vl.prcxml', 'ui/message/msg_name.xmsbt',

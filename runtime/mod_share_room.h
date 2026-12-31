@@ -431,6 +431,13 @@ static void publish_mods(Mod *next, int count) {
     for (int i = 0; i < PEERS; i++) {
         Member *m = members + i;
         if (!m->ip) continue;
+        /* An index received before installation has no slots for the
+         * newly installed plugins. Wait for a complete list in the new
+         * catalog before offering anything back. */
+        if (plugins_changed) {
+            m->pages = m->complete = 0;
+            m->plugin_offer = (Pick){0};
+        }
         Digest files[MODS];
         u8 has[MODS / 8];
         memcpy(files, m->files, sizeof files);

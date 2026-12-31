@@ -59,6 +59,7 @@ int menu_ask_answer(void) {
     if (!*responses) abort();
     return *responses++ - '0';
 }
+int mods_tools_ready(void) { return GetFileAttributesA("no-packages") == INVALID_FILE_ATTRIBUTES; }
 int mods_run_script(const char *script, const char *args, unsigned wait_ms, void (*tick)(unsigned ms)) {
     char cmd[2400];
     snprintf(cmd, sizeof cmd, "\"%s\" helper.py %s", python, args);
@@ -151,8 +152,16 @@ int main(int argc, char **argv) {
             picks_look();
             if (picked != &mods[i]) return 4;
         } else if (!strcmp(line, "tick")) {
-            if (InterlockedExchange(&list_again, 0)) read_mods();
-            if (get.state == G_WAIT) get.asked_at = 0;
+            if (InterlockedExchange(&list_again, 0)) {
+                read_mods();
+                /* Reproduce the background reindex before the next peer announcement. */
+                if (plugins) for (int j = 0; j < nmods; j++)
+                    if (is_plugin_name(mods[j].item.name) && !prepare(mods + j)) return 13;
+            }
+            if (get.state == G_WAIT) {
+                get.asked_at = 0;
+                if (GetFileAttributesA("repeat-request") != INVALID_FILE_ATTRIBUTES) room.want = get.pick.req.hash;
+            }
             extras_tick();
             preview_tick();
             if (plugins) plugin_diff_tick();

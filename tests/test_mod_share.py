@@ -364,6 +364,13 @@ class Peers(unittest.TestCase):
             log.seek(0)
         return installed, sent, [log.read().decode(errors="replace") for log in logs]
 
+    def test_missing_dependencies_stop_before_request_or_download(self):
+        write(self.a / "skyline/plugins/extra.nro", b"new")
+        write(self.b / "no-packages", b"")
+        installed, sent, logs = self.exchange(plugins=True, responses=("", ""))
+        self.assertEqual((installed, sent), ([], [[], []]), logs)
+        self.assertIn("Missing Python packages", logs[1])
+
     def test_declining_a_plugin_group_skips_all_files(self):
         for name in ("a.nro", "b.nro", "c.nro"):
             write(self.a / "skyline/plugins" / name, b"new")
@@ -524,6 +531,15 @@ class Peers(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertFalse(list(self.b.glob("dump/skyline/run/*/borrowed")))
+
+    def test_queued_press_during_failed_download_does_not_prompt_again(self):
+        a = fixture(self.a, "1.0", b"new")
+        write(a / "ui/replace/chara/chara_1/chara_1_test_00.bntx", b"portrait")
+        write(self.b / "repeat-request", b"")
+        installed, _, logs = self.exchange(from_grid=True, damage="plugin")
+        self.assertEqual(installed, [], logs)
+        self.assertEqual(logs[1].count("Ask P1 for this moveset"), 1, logs)
+        self.assertFalse((self.b / "mods/Fighter").exists())
 
     def test_request_from_guest_tile_without_owner_picking(self):
         a = fixture(self.a, "1.0", b"new")

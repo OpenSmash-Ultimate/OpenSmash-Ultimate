@@ -707,6 +707,9 @@ static void get_close(void) {
     if (get.part[0]) DeleteFileA(get.part);
     tidy();
     AcquireSRWLockExclusive(&lock);
+    /* A pressed during the prompt or download must not request it again
+     * as soon as the installer returns, even on a failed install. */
+    if (same(room.want, get.pick.req.hash)) room.want = empty_hash;
     free(get.have); free(get.fly);
     memset(&get, 0, sizeof get);
     get.answer = -1;
@@ -1046,6 +1049,10 @@ static int taker_tick(void) {
         const char *local = get.local ? get.local->item.version : "";
         int is_plug = is_plugin_name(get.name);
         const char *shown = display_name(get.name);
+        if (get.state == G_ASK && !mods_tools_ready()) {
+            get_fail("Missing Python packages. Run OpenSmash Python setup and restart the game.");
+            return 0;
+        }
         if (plugin_set(get.name)) {
             snprintf(q, sizeof q, "Request %s Skyline plugin%s from %s?", ver, !strcmp(ver, "1") ? "" : "s", who);
             snprintf(d,sizeof d,"%s\nOne download (%s). Differing plugins will be backed up and replaced. Only accept code from someone you trust.",get.pick.item.label,size_text(get.pick.item.size,s,sizeof s));

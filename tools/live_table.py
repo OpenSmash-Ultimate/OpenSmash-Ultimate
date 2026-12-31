@@ -291,7 +291,7 @@ class Mod:
                 self.files[path] = src
 
 
-def moveset(mod):
+def moveset(mod, session_key=None):
     """Whether the mod's code brings a fighter of its own. Only a moveset's can start in a game that is open: any other plugin may
     count on the game's start."""
     nro = os.path.join(mod.folder, "plugin.nro")
@@ -299,6 +299,11 @@ def moveset(mod):
         return False
     with open(nro, "rb") as f:
         code = f.read()
+    if session_key is not None:
+        # Borrowed plugin.nro is stored encrypted. Inspect the same bytes as
+        # the runtime loader, leaving the session copy untouched on disk.
+        import mod_share
+        code = mod_share.session_xor(session_key, 0, code)
     if b"smashline_" not in code:
         raise NewGame(f"{mod.name}: its plugin is no moveset's")
     return b"add_chara_db_entry_info" in code
@@ -324,14 +329,14 @@ def fighters_on(tree, running):
     return max(len(entries), len(mods.new_characters(tree, running)[0]))
 
 
-def check(tree, new, running, tiles):
+def check(tree, new, running, tiles, session_key=None):
     """What says at once that a mod needs a new game. tiles: how many the select screen has."""
     fighters = 0
     for mod in new:
         for n in os.listdir(mod.folder):
             if n.lower() in AT_START:
                 raise NewGame(f"{mod.name}: its {n} folder is read as the game starts")
-        fighters += moveset(mod)
+        fighters += moveset(mod, session_key)
         for paths in (mod.files, mod.motions, mod.patches):
             for path in paths:
                 if not READ_LATER.match(path) and path not in CAN_WAIT | IN_A_MODE and (path.split("/")[0] == "ui" or paths is not mod.files):
@@ -369,13 +374,16 @@ def add(root, work, data_at, file_section, log=print):
     running = [n for n in names["s"] + names["l"] if not n.startswith(".")]
     run = os.path.dirname(os.path.abspath(work))
     temporary = os.path.basename(run) == "borrowed"
+    session_key = None
     if temporary:
+        import mod_share
+        session_key = mod_share.session_key_bytes()
         run = os.path.dirname(run)
     borrowed = os.path.join(run, "borrowed", "files")
     normal = tree.mods
     new = [Mod(borrowed if temporary else tree.mods, n) for n in names["n"]]
     check(tree, new, running, screen_tiles([os.path.join(run, "characters")]   # (runtime/hle_fs.c fs_run_folder)
-                                           + [os.path.join(normal, *n.split("/")) for n in reversed(running)]))
+                                           + [os.path.join(normal, *n.split("/")) for n in reversed(running)]), session_key)
     with open(os.path.join(work, "table.bin"), "rb") as f:
         table = LiveTable(MemoryArc(f.read(), file_section))
     with open(os.path.join(work, "search.bin"), "rb") as f:
@@ -502,10 +510,6 @@ def add(root, work, data_at, file_section, log=print):
             else:
                 added.append(path)
     table.commit_files()
-    session_key = None
-    if temporary:
-        import mod_share
-        session_key = mod_share.session_key_bytes()
     with open(os.path.join(work, "new_data.bin"), "wb") as out:
         def place(data, a):
             at = mods.align(out.tell(), a)

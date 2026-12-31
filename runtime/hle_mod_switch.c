@@ -6,7 +6,7 @@
  * The paths are the port's: <root>/mods/mods.json, <root>/dump/skyline/mods.txt (the mods the
  * last apply turned on, which ARCropolis' mods: mount reads, hle_fs.c), <root>/dump/mods/apply_pending
  * (os_mods.py switch's: apply at the next start), with <root> two folders above the data folder
- * (dump/modules). The Python is the one the launchers find (tools/find_python.bat): deps/python,
+ * (dump/modules). The Python is the one the launchers find (tools/find_python.bat): the prepared venv or bundled Python,
  * else python on the PATH (python3 on Linux and macOS, or deps/venv's). */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
@@ -67,33 +67,7 @@ static int exists(const char *path) {
 /* ---- running tools/os_mods.py ---- */
 /* The command line (Windows) or argv (else) of a script of tools/ with these arguments. */
 #ifdef _WIN32
-static void python_command(char *out, size_t n, const char *script, const char *args) {
-    char py[1100];
-    snprintf(py, sizeof py, "%s\\deps\\python\\python.exe", root);
-    if (!exists(py)) {
-        /* (#173) the Python the installer chose (build\python_path.txt: a PC where only the py launcher
-         * finds it, "python" being Windows' Store shortcut), else plain python */
-        char file[1100], *t;
-        snprintf(file, sizeof file, "%s\\build\\python_path.txt", root);
-        py[0] = 0;
-        if ((t = read_all(file, 1000)) != NULL) {
-            size_t k = strcspn(t, "\r\n");
-            t[k] = 0;
-            while (k && (t[k - 1] == ' ' || t[k - 1] == '"')) t[--k] = 0;
-            const char *s = t;
-            while (*s == ' ' || *s == '"') s++;
-            if (*s && exists(s)) snprintf(py, sizeof py, "%s", s);
-            free(t);
-        }
-    }
-    if (py[0]) snprintf(out, n, "\"%s\" \"%s\\tools\\%s\" %s", py, root, script, args);
-    else snprintf(out, n, "python \"%s\\tools\\%s\" %s", root, script, args);
-}
-/* Runs it and waits (up to wait_ms; tick, if any, is called meanwhile with the time gone); its exit code, or -1 when it didn't
- * start or finish. Its output goes to the game's log. */
-static int run_script(const char *script, const char *args, DWORD wait_ms, void (*tick)(unsigned ms)) {
-    char cmd[3600];
-    python_command(cmd, sizeof cmd, script, args);
+static int run_command(char *cmd, DWORD wait_ms, void (*tick)(unsigned ms)) {
     STARTUPINFOA si = {sizeof si};
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
@@ -113,6 +87,58 @@ static int run_script(const char *script, const char *args, DWORD wait_ms, void 
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return (int)code;
+}
+/* Catalog generation can succeed with a bare Python while installation and
+ * live loading both import the full tools stack. Choose once, before either
+ * operation, and never retry a partially executed install. */
+static INIT_ONCE python_once = INIT_ONCE_STATIC_INIT;
+static char tools_python[1100];
+static int packages_ready;
+static BOOL CALLBACK choose_python(PINIT_ONCE once, PVOID param, PVOID *context) {
+    (void)once; (void)param; (void)context;
+    char venv[1100], bundled[1100], file[1100], saved[1100] = "", cmd[1500];
+    snprintf(venv, sizeof venv, "%s\\deps\\venv\\Scripts\\python.exe", root);
+    snprintf(bundled, sizeof bundled, "%s\\deps\\python\\python.exe", root);
+    snprintf(file, sizeof file, "%s\\build\\python_path.txt", root);
+    char *text = read_all(file, 1024);
+    if (text) {
+        char *start = text + strspn(text, " \"");
+        size_t n = strcspn(start, "\r\n\"");
+        while (n && start[n-1] == ' ') n--;
+        snprintf(saved, sizeof saved, "%.*s", (int)n, start);
+        free(text);
+    }
+    snprintf(file, sizeof file, "%s\\deps\\venv\\.opensmash-ready", root);
+    const char *choices[] = {exists(file) ? venv : "", saved, bundled, venv, "python"};
+    for (unsigned i = 0; i < sizeof choices / sizeof choices[0]; i++) {
+        const char *py = choices[i];
+        if (!*py || (strcmp(py, "python") && !exists(py))) continue;
+        int seen = 0;
+        for (unsigned j = 0; j < i; j++) if (!_stricmp(py, choices[j])) seen = 1;
+        if (seen) continue;
+        if (!*tools_python) snprintf(tools_python, sizeof tools_python, "%s", py);
+        snprintf(cmd, sizeof cmd, "\"%s\" -c \"import sys; from Cryptodome.Cipher import AES; "
+                 "__import__('compression.zstd' if sys.version_info >= (3,14) else 'zstandard'); "
+                 "__import__('tomllib' if sys.version_info >= (3,11) else 'tomli')\"", py);
+        if (!run_command(cmd, 10000, NULL)) {
+            snprintf(tools_python, sizeof tools_python, "%s", py);
+            packages_ready = 1;
+            fprintf(stderr, "[mods] Python for mod tools: %s\n", py);
+            return TRUE;
+        }
+    }
+    fprintf(stderr, "[mods] No Python has all the required packages. Run the launcher's Python setup.\n");
+    return TRUE;
+}
+int mods_tools_ready(void) {
+    InitOnceExecuteOnce(&python_once, choose_python, NULL, NULL);
+    return packages_ready;
+}
+static int run_script(const char *script, const char *args, DWORD wait_ms, void (*tick)(unsigned ms)) {
+    char cmd[3600];
+    mods_tools_ready();
+    snprintf(cmd, sizeof cmd, "\"%s\" \"%s\\tools\\%s\" %s", tools_python, root, script, args);
+    return run_command(cmd, wait_ms, tick);
 }
 static int run_python(const char *args, DWORD wait_ms) { return run_script("os_mods.py", args, wait_ms, NULL); }
 int mods_run_script(const char *script, const char *args, unsigned wait_ms, void (*tick)(unsigned ms)) { return run_script(script, args, wait_ms, tick); }
