@@ -2,6 +2,7 @@
 every part, shown as one bar with the time left. No compiler run; made-up lines."""
 from pathlib import Path
 import io
+import re
 import sys
 import types
 import unittest
@@ -61,6 +62,15 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(S.marker_text(10, None, 1002), 'version 10\ndxbc v1002\n')
         self.assertEqual(S.marker_text(10, 'g1002.01100600', 1002),
                          'version 10\ndxbc v1002\nspirv g1002.01100600\n')
+
+    def test_the_ink_program_is_optimised_and_named_apart(self):
+        # (#823: without fxc's optimiser NVIDIA's driver runs it without writing anything: no ink on the ground)
+        header = (ROOT / 'runtime' / 'gpu_shader_cache.h').read_text(encoding='utf-8')
+        self.assertIn('!strcmp(name, SHADER_INK_NAME) ? D3DCOMPILE_OPTIMIZATION_LEVEL0', header)
+        key = re.search(r'#define SHADER_INK_HASH 0x([0-9a-f]{16})ull', header).group(1)
+        salt = re.search(r'#define SHADER_INK_SALT 0x([0-9A-F]{16})ull', header).group(1).lower()
+        listed = [line for line in (ROOT / 'media' / 'shader_prewarm.txt').read_text(encoding='utf-8').split() if key in line]
+        self.assertEqual(listed, [f'cs_{key}_00000000_{salt}'])   # (the name the game gives it: the older one is never read)
 
     def test_parse(self):
         self.assertEqual(S.parse_progress('progress 16 11601\n'), (16, 11601))

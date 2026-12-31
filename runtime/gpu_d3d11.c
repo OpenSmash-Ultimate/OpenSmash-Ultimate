@@ -1741,12 +1741,17 @@ static u32 cache_files(const char *dir, Found **out, int all) {
     return n;
 }
 
-/* A cache file's name: its stage (-1: not one), program hash, pixel program's vs_outputs, tables. */
+/* A cache file's name: its stage (-1: not one, or the ink program's from before SHADER_INK_SALT), program hash,
+ * pixel program's vs_outputs, tables. */
 static int cache_name(const char *name, u64 *hash, u32 *vs_outputs, u64 *tables) {
     unsigned version, vo;
     char stage_name[4];
     unsigned long long h, t;
     if (sscanf(name, "v%u_%2[a-z]_%16llx_%8x_%16llx.dxbc", &version, stage_name, &h, &vo, &t) != 5) return -1;
+    if (h == SHADER_INK_HASH && !strcmp(stage_name, "cs")) {
+        if (t != SHADER_INK_SALT) return -1;
+        t = 0;
+    }
     *hash = h; *vs_outputs = vo; *tables = t;
     return !strcmp(stage_name, "vs") ? SHADER_VERTEX : !strcmp(stage_name, "ps") ? SHADER_PIXEL : !strcmp(stage_name, "cs") ? SHADER_COMPUTE : -1;
 }
