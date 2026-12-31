@@ -19,6 +19,7 @@ with no room shared (version 3's RB messages); players numbered by the room's or
 the host."""
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,21 @@ class NetcodeTests(unittest.TestCase):
         """The frame advantage holds the other back while one runs slower for a while."""
         self.assertIn('(B slow)', self.passes(2, 'slow').stdout)
         self.passes(2, 'slow', 3)
+
+    def test_a_peer_that_cannot_keep_60(self):
+        """A peer at 30 to 55 frames a second: the faster game takes its pace instead of running to RBN_MAX_BACK frames ahead."""
+        exe = build(self.dir, 'rbpacetest', ['tools/dev/rbpacetest.c', 'runtime/hle_rb_net.c'])
+        for slow in (33.3, 25, 22, 18):
+            for way in (30, 80):
+                with self.subTest(slow=slow, way=way):
+                    out = subprocess.run([exe, str(slow), str(way)], capture_output=True, text=True, timeout=60).stdout
+                    m = re.search(r': ([\d.]+) frames past .* waited (\d+) ms .* slowed ([\d.]+) ms a frame; after it: ([\d.]+) ms', out)
+                    self.assertTrue(m, out)
+                    self.assertLess(float(m[1]), 4, out)
+                    self.assertLess(int(m[2]), 200, out)
+                    self.assertLess(float(m[4]), 0.5, out)   # (the peer back at 60: so is this game)
+        out = subprocess.run([exe, '0', '30', 'hitch'], capture_output=True, text=True, timeout=60).stdout
+        self.assertLess(float(re.search(r'most slowed ([\d.]+)', out)[1]), 4.1, out)
 
     def test_three_and_four_players(self):
         for players in (3, 4):

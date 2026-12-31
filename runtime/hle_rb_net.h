@@ -217,7 +217,12 @@ int rbn_sync_wait(uint32_t frame);                              /* frames to wai
  * frame. Returns this frame's extra time in ms (0: none). frame_ms: one frame's period. */
 #define RBN_TS_EVERY 30
 #define RBN_TS_MAX_MS 4.0
+/* (a peer that stays slower: see rbn_sync_extra_ms) */
+#define RBN_TS_FAR 2
+#define RBN_TS_SLOWER 1.04
+#define RBN_TS_SLOW_MAX_MS 18.0
 double rbn_sync_extra_ms(uint32_t frame, double frame_ms);
+void rbn_sync_peer(int p, uint32_t frame, double now_ms);      /* (each message: the frame player p runs, and this game's clock) */
 double rbn_sync_gap_ms(void);                                   /* (the newest estimate: > 0 this game is ahead) */
 int rbn_players(void);
 int rbn_local_player(void);

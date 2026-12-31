@@ -2588,6 +2588,7 @@ static void net_receive(u32 key) {
         }
         /* (each side's advantage as each measures it, late alike: the difference cancels the trip) */
         net_adv_ours = (int32_t)key - (int32_t)(net_heard[p] + 1); net_adv_peer = (int32_t)m.frame - (int32_t)(m.heard[net_local] + 1);
+        rbn_sync_peer(p, m.frame, now_ms());   /* (the pace its frames come at: a peer that cannot keep 60) */
         rbn_sync_sample(p, net_adv_ours, net_adv_peer);
     }
     /* a wrong guess these pads showed: the frames after it are not what they will be once run again,

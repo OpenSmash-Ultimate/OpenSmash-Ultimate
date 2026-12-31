@@ -27,7 +27,8 @@ static struct Net {
     Remote remote[RBN_PLAYERS];
     int32_t diff[RBN_PLAYERS][SAMPLES];   /* (frame advantage over each player: local - remote, the newest SAMPLES) */
     int ndiff[RBN_PLAYERS], next_diff[RBN_PLAYERS], owed;
-    double ts_extra, ts_gap; int ts_left;   /* (rbn_sync_extra_ms) */
+    double ts_extra, ts_gap, ts_base; int ts_left, ts_far;   /* (rbn_sync_extra_ms) */
+    struct { uint32_t from, to; double t0, t1; } seen[RBN_PLAYERS];   /* (rbn_sync_peer: each player's frames, by this game's clock) */
     int16_t hyst[4];                        /* (rbn_local: the sticks' last values sent) */
 } N;
 void *rbn_state(size_t *size) { *size = sizeof N; return &N; }
@@ -446,7 +447,7 @@ int rbn_gen_draws(const uint32_t from[4], const uint32_t to[4], int most) {
 
 /* ---- frame advantage ---- */
 static void sync_clear(void) { memset(ndiff, 0, sizeof ndiff); memset(next_diff, 0, sizeof next_diff); }
-void rbn_sync_reset(void) { sync_clear(); owed = 0; N.ts_extra = N.ts_gap = 0; N.ts_left = 0; }
+void rbn_sync_reset(void) { sync_clear(); owed = 0; N.ts_extra = N.ts_gap = N.ts_base = 0; N.ts_left = N.ts_far = 0; memset(N.seen, 0, sizeof N.seen); }
 static int cmp_i32(const void *a, const void *b) { int32_t x = *(const int32_t *)a, y = *(const int32_t *)b; return (x > y) - (x < y); }
 /* Ported from SSBU Arena's runtime/rb_timesync.c and rb_net.c rbn_pace_extra (GPL-3.0-or-later; the robust mean, half the
  * lead given back over 30 frames, at most 4 ms a frame) on GGPO's frame advantage (timesync.cpp, MIT: each side's
@@ -454,7 +455,7 @@ static int cmp_i32(const void *a, const void *b) { int32_t x = *(const int32_t *
 double rbn_sync_extra_ms(uint32_t frame, double frame_ms) {
     if (frame % RBN_TS_EVERY == 0) {
         int ready = 1, any = 0;
-        double gap = 0;
+        double gap = 0, pace = 0;   /* (the player this game is furthest ahead of, and its frames' period) */
         for (int p = 0; p < nplayers; p++) {
             if (p == local_player || remote[p].gone) continue;
             if (ndiff[p] < 8) { ready = 0; break; }
@@ -465,18 +466,40 @@ double rbn_sync_extra_ms(uint32_t frame, double frame_ms) {
             double sum = 0;
             for (int i = lo; i < hi; i++) sum += v[i];
             double gp = sum / (hi - lo) / 2 * frame_ms;   /* (the samples are twice the gap: GGPO's split of the difference) */
-            if (!any || gp > gap) gap = gp;
+            if (!any || gp > gap) {
+                gap = gp;
+                uint32_t df = N.seen[p].to - N.seen[p].from;
+                pace = df >= 8 ? (N.seen[p].t1 - N.seen[p].t0) / df : 0;
+            }
             any = 1;
         }
         if (ready && any) {
             N.ts_gap = gap;
-            if (gap > 2.0) { N.ts_extra = gap / 2 / RBN_TS_EVERY; if (N.ts_extra > RBN_TS_MAX_MS) N.ts_extra = RBN_TS_MAX_MS; N.ts_left = RBN_TS_EVERY; }
-            else N.ts_left = 0;
+            /* A peer that cannot keep 60 (a PC at 30 frames a second): 4 ms a frame at most let this game run on to RBN_MAX_BACK
+             * frames ahead and stay there, every wrong guess a rollback of 7 frames and a wait for pads each frame. So once this
+             * game is ahead by more than RBN_TS_FAR frames at two decisions in a row, it takes the pace its peer's frames come at
+             * (rbn_sync_peer), and keeps it while the peer is slower; it drops it at once when it is no longer ahead (the
+             * peer is back at its speed, and neither may then hold the other). One hitch does not start it. */
+            N.ts_far = gap > RBN_TS_FAR * frame_ms ? N.ts_far + 1 : 0;
+            static int slow_on = -1;   /* (SSBU_RB_TS_SLOW=0: 4 ms at most, as before) */
+            if (slow_on < 0) { const char *e = getenv("SSBU_RB_TS_SLOW"); slow_on = !(e && *e == '0'); }
+            if (slow_on && (N.ts_far >= 2 || N.ts_base > 0)) N.ts_base = gap > -frame_ms / 2 && pace > frame_ms * RBN_TS_SLOWER ? pace - frame_ms : 0;
+            if (N.ts_base > RBN_TS_SLOW_MAX_MS) N.ts_base = RBN_TS_SLOW_MAX_MS;
+            double give = gap > 2.0 ? gap / 2 / RBN_TS_EVERY : 0;
+            if (give > RBN_TS_MAX_MS) give = RBN_TS_MAX_MS;
+            N.ts_extra = give + N.ts_base;
+            N.ts_left = N.ts_extra > 0 ? RBN_TS_EVERY : 0;
             sync_clear();   /* (the next decision on samples taken after this one) */
+            for (int p = 0; p < nplayers; p++) { N.seen[p].from = N.seen[p].to; N.seen[p].t0 = N.seen[p].t1; }
         }
     }
     if (N.ts_left > 0) { N.ts_left--; return N.ts_extra; }
     return 0;
+}
+void rbn_sync_peer(int p, uint32_t frame, double now_ms) {
+    if (p < 0 || p >= RBN_PLAYERS || p == local_player) return;
+    if (!N.seen[p].from) { N.seen[p].from = N.seen[p].to = frame; N.seen[p].t0 = N.seen[p].t1 = now_ms; }
+    else if (frame > N.seen[p].to) { N.seen[p].to = frame; N.seen[p].t1 = now_ms; }
 }
 double rbn_sync_gap_ms(void) { return N.ts_gap; }
 void rbn_sync_sample(int p, int32_t local_adv, int32_t remote_adv) {
