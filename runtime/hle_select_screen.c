@@ -34,6 +34,7 @@
 #include <windows.h>
 #endif
 
+#include "frame_hooks.h"
 #include "host.h"
 #include "mod_share_ui.h"
 
@@ -302,6 +303,41 @@ static void share_tiles(Cpu *c, Cpu entry, u64 layout, u64 screen, u64 begin, u6
     else mod_room_grid(grid, placed, grid[1].x - grid[0].x, grid[0].y - grid[cols].y);
     *c = saved;
 }
+#define LAYOUT_ROW   0x7103280ec0ull   /* (ui_layout_db's table, ui_chara, costume): the row, -1 for none */
+#define LAYOUT_FLOAT 0x710326ad60ull   /* (its rows, row, field's hash40, s0 the value without one) */
+static float layout_float(Cpu *c, u64 rows, u32 row, u64 field, float none) {
+    Cpu saved = *c;
+    c->sp = (c->sp - 0x200) & ~0xFull;
+    c->x[0] = rows; c->x[1] = row; c->x[2] = field;
+    memset(&c->v[0], 0, sizeof c->v[0]);
+    memcpy(&c->v[0], &none, 4);
+    rt_call(c, LAYOUT_FLOAT);
+    float out;
+    memcpy(&out, &c->v[0], 4);
+    *c = saved;
+    return out;
+}
+/* Once a frame: the chara_7 framing the sharing thread wants before it sends a fighter's tile, as the grid reads it
+ * (0x71019ee668). The chara_7_1 values, the ones of every select screen of 49 tiles or more. */
+static void share_framing(Cpu *c, const u64 args[8], void *ctx) {
+    (void)args; (void)ctx;
+    u64 ui = mod_room_framing_wanted();
+    if (!ui) return;
+    u64 main_db = ld64(MAIN_DB), tables = main_db ? ld64(main_db + 8) : 0, db = tables ? ld64(tables + 0x2a8) : 0;
+    u64 rows = db ? ld64(db + 8) : 0;
+    if (!rows) return;
+    Cpu saved = *c;
+    c->sp = (c->sp - 0x200) & ~0xFull;
+    c->x[0] = db; c->x[1] = 0xC100000000000000ull | ui; c->x[2] = 0;
+    rt_call(c, LAYOUT_ROW);
+    u32 row = (u32)c->x[0];
+    *c = saved;
+    float x = layout_float(c, rows, row, 0x12e5da6aafull, 0), y = layout_float(c, rows, row, 0x1292dd5a39ull, 0);
+    float scale = layout_float(c, rows, row, 0xfe6bbbfc3ull, 1);
+    if (!(scale > 0.05f && scale < 20)) scale = 1;
+    say("[css] the tile of %llx: moved %.1f %.1f, scale %.2f%s\n", (unsigned long long)ui, x, y, scale, row == ~0u ? " (no row)" : "");
+    mod_room_framing(ui, x, y, scale);
+}
 #define NEW 0x710392e290ull   /* (align, size), the other half of FREE */
 #define UI_RANDOM 0xfd5f7fa78ull   /* ui_chara_random */
 /* In a private room, the other players' fighters that are not here (hle_mod_share.c) after the last one, before Random: the game
@@ -394,6 +430,7 @@ void select_screen_install(void) {
         return;
     }
 #ifdef _WIN32
+    frame_hook_add(FRAME_HOOK_END, FRAME_ORDER_FIGHT_TEST + 100, NULL, share_framing, NULL);
     /* the roster component's guard (N10_GRID_MAX, 91 by default) stands aside: this file guards */
     if (!getenv("N10_GRID_MAX")) { _putenv("N10_GRID_MAX=0"); SetEnvironmentVariableA("N10_GRID_MAX", "0"); }
 #endif

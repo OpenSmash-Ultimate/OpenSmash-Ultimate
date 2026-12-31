@@ -23,6 +23,9 @@ typedef struct ShareView {
 } ShareView;
 int mod_room_enabled(void);
 void mod_room_grid(const ShareTile *tiles, unsigned count, float dx, float dy);
+/* The fighter whose tile framing (its ui_layout_db row's chara_7 values) is wanted, or 0; and the game thread's answer. */
+u64 mod_room_framing_wanted(void);
+void mod_room_framing(u64 ui, float x, float y, float scale);
 unsigned mod_room_extras(u64 *ui, unsigned most);
 void mod_room_hands(const ShareHand hands[8]);
 void mod_room_cards(const u64 ui[8], const int pads[8]);

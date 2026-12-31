@@ -10,6 +10,10 @@
  * Prints "<n> checks, 0 failed" and exits 0 when every check passes (tests/test_frame_hooks.py). */
 #include <stdio.h>
 #include "../../runtime/hle_each_frame.c"
+
+#ifdef _WIN32
+void rt_register_wrap(u64 at, GuestFn **orig) { (void)at; (void)orig; }   /* (host.c: no game here) */
+#endif
 #ifndef _WIN32
 #include <pthread.h>
 #endif

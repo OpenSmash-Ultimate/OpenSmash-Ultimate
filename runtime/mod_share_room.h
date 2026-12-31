@@ -304,6 +304,39 @@ static void index_in(Member *m, u32 rev, const u8 *p, u32 len) {
     for (int i = nextras - 1; m->complete && i >= 0; i--) if (extras[i].pick.req.ip == m->ip && extras[i].revision != rev) extra_drop(i);
 }
 
+/* The game thread looks a fighter's framing up (hle_select_screen.c), one at a time; asked again after a live addition,
+ * which reads the game's table again. */
+static u64 framing_want, framing_have;   /* (lock) */
+static Framing framing_got;
+u64 mod_room_framing_wanted(void) { return __atomic_load_n(&framing_want, __ATOMIC_RELAXED); }
+void mod_room_framing(u64 ui, float x, float y, float scale) {
+    AcquireSRWLockExclusive(&lock);
+    if (ui == framing_want) {
+        framing_got = (Framing){x, y, scale};
+        framing_have = ui;
+        framing_want = 0;
+    }
+    ReleaseSRWLockExclusive(&lock);
+}
+/* 0: not yet. After 3 s without an answer, the framing of a fighter that has no row. */
+static int framing_of(Mod *m, Framing *out) {
+    int there = 1;
+    *out = (Framing){0, 0, 1};
+    AcquireSRWLockExclusive(&lock);
+    if (!m->framing_asked) {
+        m->framing_asked = now();
+        framing_have = 0;
+        framing_want = m->item.ui;
+        there = !m->item.ui;
+    } else if (m->item.ui && framing_have == m->item.ui) *out = framing_got;
+    else if (m->item.ui && now() - m->framing_asked < 3000) {
+        framing_want = m->item.ui;
+        there = 0;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    return there;
+}
+
 /* Asks for the names of the others' fighters that are not here, then for their pictures one after another; answers the same. */
 static int extras_tick(void) {
     u64 t = now();
@@ -367,9 +400,10 @@ static int extras_tick(void) {
             Mod *o = mods + j;
             u8 **image = card ? &o->card : &o->face;
             int *missing = card ? &o->no_card : &o->faceless;
-            if (!*image && !*missing) {
+            Framing framing;
+            if (!*image && !*missing && (card || framing_of(o, &framing))) {
                 u8 *face = malloc(FACE_BYTES);
-                if (face && local_face(o, face, !card)) *image = face;
+                if (face && local_face(o, face, card ? NULL : &framing)) *image = face;
                 else { free(face); *missing = 1; }
             }
             break;

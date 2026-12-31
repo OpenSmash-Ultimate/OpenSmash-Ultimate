@@ -101,6 +101,16 @@ void net_share_send(u32 dst, const void *data, u32 len) {
 }
 void game_scene(char name[32]) { strcpy(name, ""); }
 int main(int argc, char **argv) {
+    if (argc == 7 && !strcmp(argv[1], "frame")) {   /* texture, offset x, y, scale, where the tile's picture goes */
+        static u8 tile[FACE_BYTES], data[8 << 20];
+        FILE *f = fopen(argv[2], "rb");
+        u32 n = f ? (u32)fread(data, 1, sizeof data, f) : 0;
+        if (f) fclose(f);
+        Framing framing = {(float)atof(argv[3]), (float)atof(argv[4]), (float)atof(argv[5])};
+        if (!thumbnail(data, n, tile, &framing) || !(f = fopen(argv[6], "wb"))) return 30;
+        fwrite(tile, 1, sizeof tile, f);
+        return fclose(f) ? 31 : 0;
+    }
     if (argc != 4) return 1;
     me = (u32)atoi(argv[1]);
     responses = argv[2]; python = argv[3];

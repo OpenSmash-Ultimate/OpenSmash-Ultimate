@@ -5,7 +5,14 @@
 enum { FACE_W = SHARE_FACE_W, FACE_H = SHARE_FACE_H, FACE_BYTES = FACE_W * FACE_H * 2, FACE_BLOCKS = FACE_BYTES / BLOCK };
 #define FACE_ALL ((1ull << FACE_BLOCKS) - 1)
 
-static int thumbnail(const u8 *src, u32 n, u8 *out, int icon) {
+/* How the game frames a chara_7 on its tile (main 13.0.5 0x71019ee65c, 0x7103779770): the texture at half its size, by the
+ * scale of the fighter's own ui_layout_db row, its middle moved by that row's offset (up +), cut at the tile. The picture
+ * sent is that cut, so it looks the same where the row is not there. FACE_TILE: the tile of the usual screen, as
+ * select_screen_marks sizes oss_face on it. */
+typedef struct Framing { float x, y, scale; } Framing;
+enum { FACE_TILE_W = 142, FACE_TILE_H = 80 };
+
+static int thumbnail(const u8 *src, u32 n, u8 *out, const Framing *icon) {
     if (n < 128 || memcmp(src, "BNTX", 4)) return 0;
     u32 at = 0;
     while (at <= n - 128 && memcmp(src + at, "BRTI", 4)) at++;
@@ -28,11 +35,22 @@ static int thumbnail(const u8 *src, u32 n, u8 *out, int icon) {
         ok = raw || tex_decode_rgba8(fmt == 0x20 ? 0x4d : fmt == 0x1c ? 0x44 : 0x42, linear, w, h, rgba) == 0;
     }
     if (ok) {
-        if (icon) {   /* chara_7 has its own framing. Keep the entire tile. */
+        if (icon) {
+            float k = 2 / icon->scale;
             for (int y = 0; y < FACE_H; y++) for (int x = 0; x < FACE_W; x++) {
-                unsigned sx = (2*x+1)*w/(2*FACE_W), sy = (2*y+1)*h/(2*FACE_H);
-                const u8 *p = rgba + (sy*w+sx)*4;
-                w16(out + (y*FACE_W+x)*2, (p[0] >> 4) | (p[1] & 240) | ((p[2] & 240) << 4) | ((p[3] & 240) << 8));
+                unsigned sum[4] = {0};
+                for (int j = 0; j < 4; j++) {
+                    float tx = (x + 0.25f + 0.5f * (j & 1)) * FACE_TILE_W / FACE_W - FACE_TILE_W / 2.0f - icon->x;
+                    float ty = (y + 0.25f + 0.5f * (j >> 1)) * FACE_TILE_H / FACE_H - FACE_TILE_H / 2.0f + icon->y;
+                    float fx = tx * k + w / 2.0f, fy = ty * k + h / 2.0f;
+                    if (!(fx >= 0 && fy >= 0 && fx < w && fy < h)) continue;
+                    const u8 *p = rgba + ((u32)fy*w + (u32)fx)*4;
+                    for (int c = 0; c < 3; c++) sum[c] += p[c] * p[3];
+                    sum[3] += p[3];
+                }
+                for (int c = 0; c < 3; c++) sum[c] = sum[3] ? sum[c] / sum[3] : 0;
+                sum[3] /= 4;
+                w16(out + (y*FACE_W+x)*2, (sum[0] >> 4) | (sum[1] & 240) | ((sum[2] & 240) << 4) | ((sum[3] & 240) << 8));
             }
             goto done;
         }
@@ -82,7 +100,7 @@ done:
     return ok;
 }
 
-static int local_face(const Mod *m, u8 *out, int icon) {
+static int local_face(const Mod *m, u8 *out, const Framing *icon) {
     const char *source = icon ? m->icon : m->portrait;
     if (!source[0]) return 0;
     char path[1800];

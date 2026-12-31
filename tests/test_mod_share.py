@@ -602,6 +602,27 @@ class Peers(unittest.TestCase):
             self.assertFalse(list(share.catalog(self.a)))
             (a / path).unlink()
 
+    def test_tile_is_framed_by_its_fighters_layout_row(self):
+        # A whole-red 454x300 texture: at scale 0.5 it covers 113.5x75 of the 142x80 tile, moved right 10 and up 5.
+        w, h = 454, 300
+        head = bytearray(0x200)
+        head[0:4], head[0x80:0x84] = b"BNTX", b"BRTI"
+        struct.pack_into("<I", head, 0x9c, 0x0b01)
+        struct.pack_into("<II", head, 0xa4, w, h)
+        struct.pack_into("<Q", head, 0xf0, 0x180)
+        struct.pack_into("<Q", head, 0x180, 0x200)
+        self.a.mkdir()
+        source, out = self.a / "tile.bntx", self.a / "tile.bin"
+        source.write_bytes(bytes(head) + b"\xff\0\0\xff" * (512 * 304))
+        subprocess.run([self.exe, "frame", source, "10", "5", "0.5", out], check=True)
+        pixels = struct.unpack("<30720H", out.read_bytes())
+        solid = [(i % 240, i // 240) for i, p in enumerate(pixels) if p == 0xf00f]
+        left, right = [min(max((71 + 10 + s * 56.75) * 240 / 142, 0), 240) for s in (-1, 1)]
+        top, bottom = [min(max((40 - 5 + s * 37.5) * 128 / 80, 0), 128) for s in (-1, 1)]
+        for got, want in ((min(x for x, _ in solid), left), (max(x for x, _ in solid) + 1, right),
+                          (min(y for _, y in solid), top), (max(y for _, y in solid) + 1, bottom)):
+            self.assertAlmostEqual(got, want, delta=1)
+
     def test_request_from_guest_tile_without_owner_picking(self):
         a = fixture(self.a, "1.0", b"new")
         write(a / "ui/replace/chara/chara_7/chara_7_custom_00.bntx", b"tile")

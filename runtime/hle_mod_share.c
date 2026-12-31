@@ -70,6 +70,7 @@ typedef struct Mod {
     u8 *face;                    /* its picture, once somebody asked for it */
     int faceless, borrowed, no_card;
     u8 *card;
+    u64 framing_asked;           /* when its tile's framing was asked of the game */
 } Mod;
 const char *fs_run_folder(void);
 static int has_borrowed;
@@ -528,7 +529,7 @@ static void picks_look(void) {
         }
     }
     if (!pressed && t - changed < 180) return;
-    if (m && !face_ready && m->portrait[0] && !told) face_ready = local_face(m, face_out, 0);
+    if (m && !face_ready && m->portrait[0] && !told) face_ready = local_face(m, face_out, NULL);
     if (t - told < 900) return;
     AcquireSRWLockShared(&lock);
     int current = serial == room.serial;
