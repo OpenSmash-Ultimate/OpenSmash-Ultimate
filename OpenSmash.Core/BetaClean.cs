@@ -22,7 +22,7 @@ namespace OpenSmash.Core
         static readonly TimeSpan T = TimeSpan.FromSeconds(2);
 
         /// <summary>the parts of the log whose lines are kept only in a form listed in Forms</summary>
-        public static readonly string[] Closed = { "net", "online", "nex", "discord", "yuzu", "results", "swkbd", "keyboard", "mii", "guest", "friends" };
+        public static readonly string[] Closed = { "net", "online", "nex", "discord", "yuzu", "results", "swkbd", "keyboard", "mii", "guest", "friends", "arena" };
         /// <summary>the game's other parts: kept, with Values' rules</summary>
         public static readonly string[] Open =
         {
