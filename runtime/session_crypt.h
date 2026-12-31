@@ -14,6 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#ifndef _CRT_RAND_S   /* (stdlib.h may have been read before without it) */
+errno_t __cdecl rand_s(unsigned int *value);
+#endif
 
 static void sc_sha256_compress(uint32_t h[8], const uint8_t blk[64]) {
     static const uint32_t K[64] = {
@@ -162,4 +165,17 @@ static int session_crypt_xor(uint8_t *buf, uint64_t size, uint64_t off) {
     }
     return 1;
 }
+#else   /* session-only sharing is Windows only: nothing is ever borrowed elsewhere */
+#include <stddef.h>
+#include <stdint.h>
+static inline const char *session_borrow_dir(char *out, size_t cap, const char *run, const char *name) {
+    (void)run; (void)name;
+    if (cap) *out = 0;
+    return out;
+}
+static inline const char *session_borrow_file(char *out, size_t cap, const char *run, const char *name, const char *rel) {
+    (void)rel;
+    return session_borrow_dir(out, cap, run, name);
+}
+static inline int session_crypt_xor(uint8_t *buf, uint64_t size, uint64_t off) { (void)buf; (void)size; (void)off; return 0; }
 #endif
