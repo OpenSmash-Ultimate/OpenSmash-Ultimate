@@ -294,19 +294,21 @@ class SystemTests(unittest.TestCase):
         here = {'clang', 'lld'}
         self.assertEqual(il.still_missing(['clang', 'lld', 'bison', 'zenity'], lambda p: p in here), ['bison'])
 
-    def packages(self, have=(), os_release='ID=fedora\n', image=False, container=False, here=(), vendors=(), **options):
+    def packages(self, have=(), os_release='ID=fedora\n', image=False, container=False, here=(), vendors=(), refused=False, ro=False, **options):
         """step_packages with what build_tools found and the package names installed: the commands it ran."""
         calls, done = [], set(here)
         a = types.SimpleNamespace(**{'no_packages': False, 'dry_run': False, 'host_packages': False, **options})
 
         def run(cmd, dry):
             calls.append(cmd)
+            if refused:   # (no password given, or the package manager fails)
+                return False
             done.update(cmd)
             return True
         there = {'/run/ostree-booted': image, '/run/.containerenv': container}
         with unittest.mock.patch.multiple(il, read_text=lambda path: os_release, installed=lambda m, p: p in done, sudo_run=run,
                                           vulkan_ready=lambda: True, info=lambda text: None, step=lambda text: None,
-                                          read_only=lambda path='/usr': False, missing_headers=lambda m, exists: [],
+                                          read_only=lambda path='/usr': ro, missing_headers=lambda m, exists: [],
                                           build_tools=lambda: set(have), gpu_vendors=lambda: list(vendors)), \
                 self.no_kit(), \
                 unittest.mock.patch('shutil.which', return_value='/usr/bin/x'), \
@@ -366,6 +368,19 @@ class SystemTests(unittest.TestCase):
             for header, by in il.HEADERS.items():
                 if header.split('/')[0] in ('SDL2', 'opus', 'vpx'):
                     self.assertIn(by['dnf' if manager == 'rpm-ostree' else manager], pkgs, (manager, header))
+
+    def test_what_the_build_does_without_stops_no_update(self):
+        """0.6.6 put FFmpeg on the lists: a PC set up before has all but that, and its update runs with --no-update."""
+        have = set(self.ALL) - {'avcodec'}
+        for system, package in (('ID=debian\n', 'libavcodec-dev'), ('ID=arch\n', 'ffmpeg')):
+            for more in ({}, {'refused': True}, {'ro': True}):
+                self.assertEqual(self.packages(have=have, os_release=system, no_update=True, **more), [], (system, more))   # (no password asked)
+                got = self.packages(have=have, os_release=system, **more)   # (the setup by hand asks, and goes on after a no)
+                self.assertEqual([c for c in got if package in c] != [], 'ro' not in more, (system, more))
+            with self.assertRaises(il.Stop):   # (what the build needs stops it as before)
+                self.packages(have=have - {'flex'}, os_release=system, no_update=True, refused=True)
+            with self.assertRaises(il.Stop):
+                self.packages(have=have - {'flex'}, os_release=system, no_update=True, ro=True)
 
     def test_putting_headers_back(self):
         here = {'sdl2'}

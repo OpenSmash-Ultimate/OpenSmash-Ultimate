@@ -110,6 +110,8 @@ OPTIONAL = {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-dri
             "python3-devel",   # (py7zr's parts are compiled where they have no wheel for this Python yet: 3.15)
             "fontconfig", "fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts",
             "libavcodec-dev", "ffmpeg"}
+# Those an update asks no password for when nothing else is missing (0.6.6 put them on the lists of PCs that were set up already)
+NOT_ASKED_AGAIN = {"libavcodec-dev", "ffmpeg"}
 # In a container (tools/linux/container.sh), also what a desktop has and a container's image has not: the window's and
 # the sound's libraries, which SDL and the launcher load as they start. And, where each card has a package of its own,
 # the graphics card's Vulkan driver (container_packages; NVIDIA's comes from the system: distrobox --nvidia, Toolbx)
@@ -1149,6 +1151,10 @@ def step_packages(a):
         info(f"installed ({manager}): {', '.join(p for p in wanted if p not in other)}")
     elif a.no_packages:
         info(f"not installing (--no-packages); missing: {', '.join(missing)}")
+    elif NOT_ASKED_AGAIN.issuperset(missing) and getattr(a, "no_update", False):   # (the launcher's build after an update)
+        info(f"not installed, and not needed for the build: {', '.join(missing)} (Sephiroth's and Joker's Final Smash movies stay "
+             "black without it: docs/LINUX.md)")
+        missing = []
     elif manager == "rpm-ostree" and not a.host_packages:
         needed = [p for p in missing if p not in OPTIONAL]
         if needed:
@@ -1168,12 +1174,16 @@ def step_packages(a):
             if needed:
                 raise Stop(layer_failed(needed))
             info(f"not added, and not needed for the build: {', '.join(missing)}")
+    elif optional.issuperset(missing) and not a.dry_run and read_only():   # (nothing to stop for)
+        info(f"this system is read-only; not installed, and not needed for the build: {', '.join(missing)}")
     else:
         if not a.dry_run:
             need_writable_system(missing)
         info(f"installing {', '.join(missing)} with {manager}; sudo asks for your password")
         if manager == "apt" and not sudo_run(["apt-get", "update"], a.dry_run):
-            raise Stop("apt-get update failed (see above). Fix that, then run this again.")
+            if not optional.issuperset(missing):
+                raise Stop("apt-get update failed (see above). Fix that, then run this again.")
+            info("apt-get update failed (see above)")
         # (a container's Arch may be months old, and pacman can't install from an old list: brought up to date with it)
         install = ["pacman", "-Syu", "--needed", "--noconfirm"] if manager == "pacman" and in_container() else INSTALL[manager]
         if not sudo_run([*install, *missing], a.dry_run):
