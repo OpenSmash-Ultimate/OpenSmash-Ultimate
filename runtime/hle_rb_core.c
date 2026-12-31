@@ -6255,6 +6255,10 @@ int rb_fight_counts(long long *frame, long long *rollbacks) {
     *rollbacks = rb_net_fight_now() || net_mode == 1 ? net_rollbacks : -1;   /* (1: loop mode, a test's) */
     return S.in_fight;
 }
+/* In the match block's record of each player, + 0xc: the number the game shows it by on this screen, from 0. Set at the match's
+ * set-up, after the records are built (13.0.5: main+0x1789390 a mode's players in turn, main+0x17897f4 an arena's by the ring's sides).
+ * Two games in one Quickplay fight, held still: 0 1 on player 1's, 1 0 on player 2's. The same all through a fight, so a load changes nothing. */
+#define REC_ORDER (MELEE_INFO + ONLINE_HDR + 0xcull)
 /* (gpu_overlay.c, the render thread, twice a second) the ping overlay's numbers: players 0 outside an online rollback fight */
 int rb_net_ping_view(NetPingView *v) {
     memset(v, 0, sizeof *v);
@@ -6272,6 +6276,8 @@ int rb_net_ping_view(NetPingView *v) {
         if (v->ms[p] > longest) longest = v->ms[p];
     }
     v->part[local] = net_ping_own(longest, server);   /* (straight to several players: half the longest way) */
+    unsigned order[2] = {ld32(REC_ORDER), ld32(REC_ORDER + ONLINE_REC)};   /* (main's data, always mapped; only read) */
+    net_ping_places(order, v->place);
     return n;
 }
 /* (the ping overlay) an online rollback match, from its set-up - the loading and the entrance included - to its last fight's end */

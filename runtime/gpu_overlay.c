@@ -412,7 +412,7 @@ static void badge(float w) {
  * allocated per frame. Off (SSBU_NET_PING=0, display.ini net_ping = 0): nothing is asked or drawn. */
 int rb_net_ping_view(NetPingView *v);   /* (hle_rb_core.c) */
 static struct {
-    int n, local, ms[NET_PING_PLAYERS], tlen[NET_PING_PLAYERS], dlen;
+    int n, local, place[2], ms[NET_PING_PLAYERS], tlen[NET_PING_PLAYERS], dlen;
     char t[NET_PING_PLAYERS][8], delay[16];
 } fp;
 static int fight_ping_wanted(void) {
@@ -426,7 +426,7 @@ static int fight_ping_wanted(void) {
         fp.n = rb_net_ping_view(&v);
         next = t + (ping_steady() && fp.n ? 1000 : 500);
         if (fp.n) {
-            fp.local = v.local;
+            fp.local = v.local; fp.place[0] = v.place[0]; fp.place[1] = v.place[1];
             for (int i = 0; i < fp.n; i++) { fp.ms[i] = v.part[i]; net_ping_text(fp.t[i], sizeof fp.t[i], v.part[i]); fp.tlen[i] = (int)strlen(fp.t[i]); }
             net_ping_delay_text(fp.delay, sizeof fp.delay, v.delay, v.delay_how);
             fp.dlen = (int)strlen(fp.delay);
@@ -438,8 +438,8 @@ static int fight_ping_wanted(void) {
                 char parts[96] = "";
                 k = 0;
                 for (int i = 0; i < fp.n && k + 16 < sizeof parts; i++) k += (size_t)snprintf(parts + k, sizeof parts - k, "%sP%d %s", k ? ", " : "", i + 1, fp.t[i]);
-                fprintf(stderr, "[net] ping overlay: in the fight: %d players, this game P%d; round trip %s; each one's own part, as shown: %s; input delay %s\n", fp.n, fp.local + 1,
-                        pings[0] ? pings : "none", parts, fp.delay[0] ? fp.delay : "not chosen yet");
+                fprintf(stderr, "[net] ping overlay: in the fight: %d players, this game P%d; round trip %s; each one's own part, as shown: %s; input delay %s%s\n", fp.n, fp.local + 1,
+                        pings[0] ? pings : "none", parts, fp.delay[0] ? fp.delay : "not chosen yet", fp.n != 2 ? "" : fp.place[0] ? "; on the left: P2" : "; on the left: P1");
                 snprintf(said, sizeof said, "%s", fp.delay);
             }
         }
@@ -485,7 +485,7 @@ static void fight_ping(float w, float h) {
         for (int i = 0; i < 2; i++) {
             float right, bottom;
             int mine = i == fp.local;
-            net_ping_anchor(w, h, i, &right, &bottom);
+            net_ping_anchor(w, h, fp.place[i], &right, &bottom);
             float x = right - net_ping_width(h, ping_steady() ? NET_PING_DIGITS : fp.tlen[i], mine ? 0 : fp.dlen);
             if (!mine) ping_seen(x, bottom);
             ping_item(x, bottom - 7 * dot, h, fp.ms[i], fp.t[i], ping_steady() ? NET_PING_DIGITS : fp.tlen[i], mine ? "" : fp.delay);

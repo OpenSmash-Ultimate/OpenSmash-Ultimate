@@ -79,6 +79,13 @@ int main(void) {
     net_ping_anchor(1920, 1080, 0, &r, &b); CHECK(r > 466 && r < 467 && b > 1056 && b < 1057);
     net_ping_anchor(1920, 1080, 1, &r, &b); CHECK(r > 1205 && r < 1206);
     net_ping_anchor(2560, 1080, 1, &r, &b); CHECK(r > 320 + 1205 && r < 320 + 1206);
+    /* two players' places on this screen by the game's own numbers; anything but a 0 and a 1: player 1 left */
+    int at[2];
+    unsigned one[2] = {0, 1}, two[2] = {1, 0}, unset[2] = {0xffffffffu, 0xffffffffu}, same[2] = {0, 0}, both[2] = {1, 1}, far_[2] = {2, 3}, wrap[2] = {2, 0xffffffffu};
+    net_ping_places(one, at); CHECK(at[0] == 0 && at[1] == 1);
+    net_ping_places(two, at); CHECK(at[0] == 1 && at[1] == 0);
+    const unsigned *odd[5] = {unset, same, both, far_, wrap};
+    for (int i = 0; i < 5; i++) { net_ping_places(odd[i], at); CHECK(at[0] == 0 && at[1] == 1); }
     CHECK(net_ping_dot(1080) == 2 && net_ping_size(1080) == 26);
     CHECK(net_ping_width(1080, 2, 0) == 4 * 2 + 3 * 1 + 4 + 2 * 13);
     CHECK(net_ping_width(1080, 2, 7) == 4 * 2 + 3 * 1 + 4 + 2 * 13 + 6 + 7 * 13);
@@ -156,6 +163,8 @@ class NetPingWiring(unittest.TestCase):
         ovl, core, relay = read('runtime/gpu_overlay.c'), read('runtime/hle_rb_core.c'), read('runtime/net_relay.c')
         self.assertIn('net_ping_text(fp.t[i], sizeof fp.t[i], v.part[i]);', ovl)
         self.assertIn('fp.ms[i] = v.part[i];', ovl)   # (level and bars)
+        self.assertIn('net_ping_places(order, v->place);', core)   # (by the game's own order on this screen: Quickplay has this game's player on the left)
+        self.assertIn('net_ping_anchor(w, h, fp.place[i], &right, &bottom);', ovl)
         self.assertIn('int server = net_rb_straight_now() ? -1 : net_server_ping();', core)
         self.assertIn('v->part[local] = net_ping_own(longest, server);', core)
         self.assertIn('v->part[p] = v->ms[p] == -2 ? -2 : net_ping_theirs(v->ms[p], server);', core)
