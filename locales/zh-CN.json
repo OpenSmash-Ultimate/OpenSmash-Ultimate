@@ -2837,6 +2837,6 @@
     "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "联机凭证被拒绝。请检查这台电脑的日期和时间后重试；如果再次出现，请重新登录。",
     "OpenSmash can't be found": "找不到 OpenSmash",
     "Install again": "重新安装",
-    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash 安装在 {0}，但现在找不到该文件夹。如果它在其他磁盘上，请连接后重新打开 OpenSmash。如果您移动过它，请选择它现在所在的文件夹。您也可以从头重新安装。"
+    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash 安装在 {0}，但现在找不到该文件夹。如果它在其他磁盘上，请连接后重新打开 OpenSmash。如果你移动过它，请选择它现在所在的文件夹。你也可以从头重新安装。"
   }
 }
