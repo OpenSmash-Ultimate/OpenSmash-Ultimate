@@ -1865,7 +1865,7 @@ SAME_PROGRAM = {"tools/build_game.py": "a549de594e69d07738f5616c855d07c6ba39695c
                 "tools/nca.py": "d73d8d2df35eea5ce3efa3f6727ef6ef84b904428633bf009b7bfba56d2dc1fc",   # (a damaged file's tables end in a message: a whole one is read as before)
                 "tools/plugin_eh.py": "50bb4753e62834f9e70ce7a7fd5cd6ab3a929a57eecc7348530c466b6de4f269",   # (a plugin that stopped the build: modcache.py SAME_C)
                 "tools/modcache.py": "0c5655b16c9ce0687161073688a12bd40b4b016c8054c4cb072de8c9eaadf064",
-                "tools/linux/install_linux.py": "d6b7c449d32b222985a465681a8968969711820da9b46664166de306fcdf0d6f"}
+                "tools/linux/install_linux.py": "d660b8b8f839f9c24cc5a5e949ce50b0a67d0af1f99317854bc8710ada6d49fd"}
 
 
 def _same_program(root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):

@@ -885,6 +885,37 @@ class DraggedFolderTests(unittest.TestCase):
             self.assertEqual(self.answer(name), name)
 
 
+class OtherPythonTests(unittest.TestCase):
+    """(0.6.5) The system's Python went from 3.14 to 3.15: the venv's link starts the new one, without the packages and without pip."""
+
+    def test_a_venv_without_pip_and_packages_is_made_anew(self):
+        for there, usable in (((), False), (('pip',), True), (('Cryptodome', 'PIL'), True), (('Cryptodome',), False)):
+            with tempfile.TemporaryDirectory() as folder:
+                for name in there:
+                    (Path(folder) / f'{name}.py').write_text('')
+                code = f'import sys; sys.path[:] = [{folder!r}] + [p for p in sys.path if "site-packages" not in p and "dist-packages" not in p]\n' + il.VENV_USABLE
+                self.assertEqual(subprocess.run([sys.executable, '-S', '-c', code]).returncode == 0, usable, there)
+
+    def steps(self, usable):
+        with tempfile.TemporaryDirectory() as folder:
+            venv, ran = Path(folder) / 'venv', []
+            (venv / 'bin').mkdir(parents=True)
+            (venv / 'bin' / 'python').write_text('')
+            (venv / 'old.txt').write_text('')
+
+            def run(cmd, **kw):
+                ran.append(cmd)
+                return types.SimpleNamespace(returncode=0 if usable or il.VENV_USABLE not in cmd else 1, stdout='3.15.3\n')
+            with unittest.mock.patch.object(il, 'VENV', str(venv)), unittest.mock.patch.object(il.subprocess, 'run', run), \
+                    unittest.mock.patch.object(il, 'step_python_optional', lambda py: None), contextlib.redirect_stdout(io.StringIO()):
+                il.step_python(types.SimpleNamespace(dry_run=False))
+            return [sys.executable, '-m', 'venv', str(venv)] in ran, (venv / 'old.txt').exists()
+
+    def test_the_step(self):
+        self.assertEqual(self.steps(False), (True, False))
+        self.assertEqual(self.steps(True), (False, True))
+
+
 class LostFolderTests(unittest.TestCase):
     def test_the_launcher_is_told_which_folder(self):
         for key, told in (('game', True), ('keys', True), ('firmware', False)):

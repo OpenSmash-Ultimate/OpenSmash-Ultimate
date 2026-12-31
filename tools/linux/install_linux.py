@@ -1211,10 +1211,15 @@ def venv_python():
     return os.path.join(VENV, "bin", "python")
 
 
+# A venv is kept for the Python it was made with (lib/python3.14). Its bin/python is a link to the system's: after an update of the
+# system to another version (0.6.5: 3.14 to 3.15) it starts and finds neither the packages nor pip, so nothing can be added: made anew.
+VENV_USABLE = "import sys, importlib.util as u; sys.exit(0 if u.find_spec('pip') or u.find_spec('Cryptodome') and u.find_spec('PIL') else 1)"
+
+
 def step_python(a):
     step("[4/8] Python")
     py = venv_python()
-    if not os.path.isfile(py) or subprocess.run([py, "-c", "import sys"], capture_output=True).returncode:
+    if not os.path.isfile(py) or subprocess.run([py, "-c", VENV_USABLE], capture_output=True).returncode:
         if a.dry_run:
             would(f"make a Python of OpenSmash's own in {os.path.relpath(VENV, ROOT)}, with requirements.txt and Pillow")
             return
