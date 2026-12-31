@@ -53,7 +53,14 @@ static inline u64 shader_cache_hash(u64 hash, const u8 *program, u32 size, int s
     return hash;
 }
 
+/* The compute program that spreads Inkling's ink over the ground: its key and its name. Its DXBC is made at fxc's
+ * optimisation level 0 (shader_cache_compile); that file alone is named apart, by the salt in the table's field, so
+ * that the one made before is not read and no other DXBC file is made again. */
+#define SHADER_INK_HASH 0xa885d0020d2f6cf3ull
+#define SHADER_INK_NAME "cs_a39053218e84f7f0"
+#define SHADER_INK_SALT 0x696E6B3030303031ull   /* "ink00001" */
 static inline void shader_cache_file(char *out, size_t n, const char *dir, int stage, u64 hash, u32 vs_outputs, u64 table_hash) {
+    if (stage == SHADER_COMPUTE && hash == SHADER_INK_HASH) table_hash ^= SHADER_INK_SALT;
     snprintf(out, n, "%s/v%u_%s_%016llx_%08x_%016llx.dxbc", dir, SHADER_CACHE_DXBC_VERSION,
              stage == SHADER_VERTEX ? "vs" : stage == SHADER_PIXEL ? "ps" : "cs", (unsigned long long)hash, vs_outputs,
              (unsigned long long)table_hash);
@@ -118,12 +125,16 @@ static inline int shader_cache_unplayed(const char *path) {
  * compile much faster, and the driver optimises the bytecode anyway). Not the vertex programs with
  * the clustered point-light loop (light grid cb15, lights cb14): with D3DCOMPILE_SKIP_OPTIMIZATION
  * their light colour comes out wrong (the Battlefield pond turns purple), so those are compiled at
- * optimisation level 0. Any other program, or one that fails at these levels, again without the
+ * optimisation level 0. Nor the program that spreads Inkling's ink over the ground (SHADER_INK_NAME):
+ * without the optimiser NVIDIA's driver runs it without writing anything, so the ground stayed clean
+ * (#823), where the processor (WARP) writes the ink from the same bytecode. Not every compute program:
+ * at level 0 one of them takes fxc 70 s in place of 4. Any other program, or one that fails at these levels, again without the
  * optimiser (it has internal errors on some). */
 static inline HRESULT shader_cache_compile(const char *hlsl, const char *name, int stage, ID3DBlob **code, ID3DBlob **errors) {
     const char *target = stage == SHADER_VERTEX ? "vs_5_0" : stage == SHADER_PIXEL ? "ps_5_0" : "cs_5_0";
     UINT flags = !strstr(hlsl, "npc_") ? D3DCOMPILE_OPTIMIZATION_LEVEL1
                : stage == SHADER_VERTEX && strstr(hlsl, "cb14.Load") && strstr(hlsl, "cb15.Load") ? D3DCOMPILE_OPTIMIZATION_LEVEL0
+               : stage == SHADER_COMPUTE && !strcmp(name, SHADER_INK_NAME) ? D3DCOMPILE_OPTIMIZATION_LEVEL0
                : D3DCOMPILE_SKIP_OPTIMIZATION;
     *code = *errors = NULL;
     HRESULT hr = D3DCompile(hlsl, strlen(hlsl), name, NULL, NULL, "main", target, flags, 0, code, errors);
