@@ -9,6 +9,9 @@ using Avalonia.Threading;
 using OpenSmash;
 using OpenSmash.Core;
 
+// (an error of Windows with a stack of its own: the web view's own comes from inside its package)
+sealed class WebViewSize(string stack,uint code):System.Runtime.InteropServices.COMException("x",unchecked((int)code)){public override string? StackTrace=>stack;}
+
 static class SetupReportChecks
 {
     static void Check(bool ok,string message){if(!ok)throw new Exception(message);Console.WriteLine("PASS "+message);}
@@ -34,6 +37,8 @@ static class SetupReportChecks
         SetupReport.UseLimiter(new SetupReport.Limiter(null,100));   // (more than a run's 3 here; the limits are tests/core's)
         try
         {
+            Check(LauncherCrash.Expected(new WebViewSize("   at Avalonia.Controls.Win.WebView2.WebView2BaseAdapter.SizeChangedCore(PixelSize)",0x8007139F))&&!LauncherCrash.Expected(new WebViewSize("   at OpenSmash.Visuals.ClassicSurface.Render()",0x8007139F))
+                &&!LauncherCrash.Expected(new WebViewSize("   at Avalonia.Controls.Win.WebView2.WebView2BaseAdapter.SizeChangedCore(PixelSize)",0x80004005)),"launcher crash: the web view that ends while the window changes its size is no crash, any other error there is");
             Check(LauncherCrash.Expected(new HttpRequestException("x"))&&LauncherCrash.Expected(new System.Runtime.InteropServices.COMException("x",unchecked((int)0x80004004)))&&!LauncherCrash.Expected(new System.Runtime.InteropServices.COMException("x",unchecked((int)0x80004005)))&&LauncherCrash.Expected(new AggregateException(new OperationCanceledException()))&&!LauncherCrash.Expected(new NullReferenceException()),
                   "launcher crash: a lost connection or a cancel is not reported, the rest is");
             var window=new MainWindow(["--project",repo],repo,enableBackgroundActions:false);

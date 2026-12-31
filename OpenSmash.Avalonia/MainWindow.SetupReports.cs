@@ -143,7 +143,9 @@ static class LauncherCrash
         var b=ex is AggregateException a&&a.InnerExceptions.Count==1?a.InnerExceptions[0]:ex;
         return b is OperationCanceledException or HttpRequestException or SocketException or ObjectDisposedException
             // (E_ABORT: Browse mods' web view was still opening as a game started and closed it, Visuals/BehindGame.cs)
-            or System.Runtime.InteropServices.COMException{HResult:unchecked((int)0x80004004)};
+            or System.Runtime.InteropServices.COMException{HResult:unchecked((int)0x80004004)}
+            // (ERROR_INVALID_STATE: the window changed its size as that web view was ending. Nothing closes; 0.6.5 reported it as a crash, twice each time)
+            ||b is System.Runtime.InteropServices.COMException{HResult:unchecked((int)0x8007139F)}&&b.StackTrace?.Contains("Avalonia.Controls.Win.WebView2")==true;
     }
 
     public static void Install()
