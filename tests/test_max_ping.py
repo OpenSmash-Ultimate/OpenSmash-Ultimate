@@ -127,8 +127,8 @@ class MaxPingWiring(unittest.TestCase):
         self.assertIn('if (wish && wish != wish_was) {', relay)
         self.assertIn('(LONG64)last_pong + MAX_PING_WISH_MS', relay)
         self.assertIn('if (who && !(who & (who - 1)) && !ld64(m + 0x30) && !ld64(m + 0x60) && !ld32(m + 0x70)) {', step)
-        self.assertLess(step.index('st64(m + 0x26a48, 1);'), step.index('    search_step_orig(c);'))
-        self.assertIn('if (done || !net_search_again(0)) return;', step)
+        self.assertLess(step.index('st64(m + 0x26a48, 1);'), step.index('    f_7101686850_orig(c);'))
+        self.assertIn('HLE_WRAP(7101686850) {\n    if (net_search_again(0)) {', step)   # (called directly by the game: a run-time hook sees that on Windows only)
 
     def test_shown(self):
         """The line only while the server holds a limit, in both renderers' entry points."""
