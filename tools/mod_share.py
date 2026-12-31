@@ -63,24 +63,34 @@ def linked(path):
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def metadata(folder):
-    """A folder suffix helps identify a release, but never decides which release wins."""
+def metadata_from_bytes(folder_name, raw):
     try:
-        path = folder / "info.toml"
-        if linked(path) or path.stat().st_size > 256 << 10:
+        if raw is None or len(raw) > 256 << 10:
             raise ValueError
-        info = tomllib.loads(path.read_text(encoding="utf-8-sig"), parse_float=str)
-    except (OSError, ValueError):
+        info = tomllib.loads(raw.decode("utf-8-sig"), parse_float=str)
+    except (UnicodeDecodeError, ValueError):
         info = {}
     name = info.get("display_name")
     if not isinstance(name, str) or not name.strip():
-        name = folder.name
+        name = folder_name
     name = RELEASE.sub("", name).strip(" -_") or name
     key = hashlib.sha256(unicodedata.normalize("NFC", name.casefold()).encode()).hexdigest()
     version = str(info.get("version", "")).strip()
     if len(version) >= 32 or not re.fullmatch(r"[A-Za-z0-9.+_-]+", version):
         version = ""
     return key, version
+
+
+def metadata(folder):
+    """A folder suffix helps identify a release, but never decides which release wins."""
+    try:
+        path = folder / "info.toml"
+        if linked(path) or path.stat().st_size > 256 << 10:
+            raise ValueError
+        raw = path.read_bytes()
+    except (OSError, ValueError):
+        raw = None
+    return metadata_from_bytes(folder.name, raw)
 
 
 def walk(folder):
@@ -112,21 +122,32 @@ def mounted(root):
     return [n for n in dict.fromkeys(lines) if n and not n.startswith(".") and "/" not in n and n not in packs]
 
 
-def fighter_label(folder, fighter):
-    """Use the mod's player-facing name, never a path or an entire message table."""
-    for name in ("msg_name+us_en.xmsbt", "msg_name.xmsbt"):
-        path = folder / "ui/message" / name
+def fighter_label_from_bytes(fighter, xmsbt_bytes):
+    for raw in xmsbt_bytes:
+        if not raw or len(raw) > 512 << 10:
+            continue
         try:
-            if linked(path) or path.stat().st_size > 512 << 10:
-                continue
-            for entry in ET.parse(path).iter("entry"):
+            for entry in ET.fromstring(raw).iter("entry"):
                 if entry.get("label", "").casefold() == f"nam_chr0_00_{fighter}":
                     label = " ".join((entry.findtext("text") or "").split())
                     if label and len(label.encode()) < 64 and label.isprintable():
                         return label
-        except (OSError, ET.ParseError, ValueError):
+        except (ET.ParseError, ValueError):
             pass
     return fighter.replace("_", " ").title()
+
+
+def fighter_label(folder, fighter):
+    """Use the mod's player-facing name, never a path or an entire message table."""
+    blobs = []
+    for name in ("msg_name+us_en.xmsbt", "msg_name.xmsbt"):
+        path = folder / "ui/message" / name
+        try:
+            if not linked(path) and path.stat().st_size <= 512 << 10:
+                blobs.append(path.read_bytes())
+        except OSError:
+            pass
+    return fighter_label_from_bytes(fighter, blobs)
 
 
 PORTRAIT = re.compile(r"ui/replace(?:_patch)?/chara/chara_([137])/chara_\1_([a-z0-9_]{1,60})_(\d{2,3})\.bntx", re.I)
@@ -148,10 +169,30 @@ def portrait_info(folder, portraits, slots):
 
 def catalog(root, temporary=None):
     """Read slot and identity metadata independently of the background file comparison."""
-    for name in (mounted(root) if temporary is None else sorted(os.listdir(temporary))):
+    if temporary is not None:
+        skey = session_key_bytes()
+        for entry in sorted(temporary.iterdir(), key=lambda p: p.name):
+            if not entry.name.startswith("b_") or linked(entry) or not entry.is_dir():
+                continue
+            meta_path = entry / "m.dat"
+            try:
+                if not meta_path.is_file() or linked(meta_path):
+                    continue
+                meta = json.loads(session_xor(skey, 0, meta_path.read_bytes()).decode("utf-8"))
+                name = meta["name"]
+                check_name(name)
+                yield f"M\t{name}\t{meta['key']}\t{meta['ui']}\t{meta['label']}\t{meta['portrait']}\t{meta['icon']}\n"
+                if meta.get("manifest_hash"):
+                    yield f"H\t{meta['manifest_hash']}\n"
+                for chara_hex, kind_hex, slot in meta.get("slots", []):
+                    yield f"S\t{chara_hex}\t{kind_hex}\t{slot}\n"
+            except (OSError, ValueError, KeyError) as e:
+                print(f"[share] skipped borrowed {entry.name}: {e}", file=sys.stderr)
+        return
+    for name in mounted(root):
         if name.lower() in ("hdr", "hdr-assets", "hdr-stages", "hdr-motion") and (root / "dump/hdr/installed.json").exists():
             continue
-        folder = (root / "mods" if temporary is None else temporary) / name
+        folder = root / "mods" / name
         try:
             check_name(name)
             slots = set()
@@ -696,6 +737,78 @@ def session_xor(key, offset, data):
     return bytes(out)
 
 
+def borrow_dir(base, name):
+    """Opaque per-mod directory under borrowed/ so mod names never appear on disk."""
+    return Path(base) / ("b_" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16])
+
+
+def borrow_file(mod_dir, rel):
+    """Opaque per-file encrypted blob path matching runtime/session_crypt.h."""
+    norm = rel.replace("\\", "/").lstrip("/").lower()
+    return Path(mod_dir) / "d" / (hashlib.sha256(norm.encode("utf-8")).hexdigest()[:24] + ".dat")
+
+
+def hide_path(path):
+    if os.name == "nt":
+        import ctypes
+        attrs = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
+        ctypes.windll.kernel32.SetFileAttributesW(str(path), attrs)
+
+
+class _SessionStream:
+    """Read-only wrapper that decrypts an encrypted transfer file on the fly in RAM."""
+
+    def __init__(self, raw_file, key):
+        self.f = raw_file
+        self.key = key
+
+    def seek(self, pos):
+        return self.f.seek(pos)
+
+    def read(self, n=-1):
+        pos = self.f.tell()
+        chunk = self.f.read(n)
+        return session_xor(self.key, pos, chunk) if chunk else chunk
+
+
+class _EncryptHashWriter:
+    """Stream-verifies plaintext SHA-256 while writing only ephemeral ciphertext to disk."""
+
+    def __init__(self, dest, key, capture_limit=0):
+        self.f = dest.open("xb")
+        self.key = key
+        self.offset = 0
+        self.hasher = hashlib.sha256()
+        self.capture_limit = capture_limit
+        self.buf = bytearray() if capture_limit else None
+
+    def write(self, data):
+        if not data:
+            return 0
+        self.hasher.update(data)
+        if self.buf is not None:
+            if len(self.buf) + len(data) <= self.capture_limit:
+                self.buf.extend(data)
+            else:
+                self.buf = None
+        enc = session_xor(self.key, self.offset, data)
+        self.f.write(enc)
+        self.offset += len(data)
+        return len(data)
+
+    def digest(self):
+        return self.hasher.digest()
+
+    def captured(self):
+        return bytes(self.buf) if self.buf is not None else None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.f.close()
+
+
 def session_start(root, session):
     """Prepare a hidden per-process directory backed by ephemeral RAM-key encryption (no Windows EFS popup)."""
     import ctypes
@@ -712,7 +825,6 @@ def session_start(root, session):
             attrs = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
             if not ctypes.windll.kernel32.SetFileAttributesW(str(base), attrs):
                 raise OSError("could not hide session directory")
-            (base / "files").mkdir()
             # The game may be terminated without running any shutdown hooks.
             subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "expire", session, str(root.resolve())],
                              cwd=Path(__file__).resolve().parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -720,11 +832,12 @@ def session_start(root, session):
         except Exception:
             shutil.rmtree(base)
             raise
-    if linked(base) or linked(base / "files"):
+    if linked(base):
         raise OSError("invalid session directory")
-    part = base / "data.part"
+    part = base / f"t_{session}.dat"
     with part.open("xb"):
         pass
+    hide_path(part)
 
 
 def expire(root, session):
@@ -755,23 +868,99 @@ def expire(root, session):
 
 
 def borrow(root, session, name, length, expected, previous, version):
+    """Unpack a temporary moveset directly into opaque, fully encrypted files with zero plaintext on disk."""
     check_name(name)
     key = session_key_bytes()
     base = session_dir(root, session)
-    part = base / "data.part"
+    part = base / f"t_{session}.dat"
     if previous != "new" or os.path.lexists(root / "mods" / name):
         raise ValueError("a session copy cannot replace an installed mod")
-    if any(linked(p) for p in (base, base / "files", part)):
+    if any(linked(p) for p in (base, part)):
         raise ValueError("invalid session storage")
+    target = borrow_dir(base, name)
+    if os.path.lexists(target):
+        if linked(target):
+            raise ValueError("invalid session storage")
+        shutil.rmtree(target)
+    total = part.stat().st_size
+    length = int(length)
+    if not 4 <= length <= MAX_LIST or not length <= total <= MAX_BYTES:
+        raise ValueError("invalid moveset size")
     with tempfile.TemporaryDirectory(dir=base) as temp:
         stage = Path(temp)
-        unpack(part, int(length), expected, stage)
-        if version and metadata(stage)[1] != version:
+        data_dir = stage / "d"
+        data_dir.mkdir()
+        slots = set()
+        portraits = []
+        info_bytes = None
+        xmsbt_map = {}
+        all_rels = []
+        fighter = False
+        with part.open("rb") as raw_f:
+            source = _SessionStream(raw_f, key)
+            data = source.read(length)
+            if hashlib.sha256(data).hexdigest() != expected:
+                raise ValueError("moveset manifest changed")
+            packed_tbl = source.read(8 * struct.unpack_from("<I", data)[0])
+            for rel, at, packed, size, digest in entries(data, packed_tbl, total):
+                low = rel.lower()
+                fighter |= SLOT.match(rel) is not None
+                all_rels.append(rel)
+                parent_rel = rel.rsplit("/", 1)[0] if "/" in rel else ""
+                m = SLOT.search(parent_rel)
+                if m and int(m[2]) < 256:
+                    slots.add((m[1].lower(), int(m[2])))
+                p = PORTRAIT.fullmatch(rel)
+                if p:
+                    portraits.append((p[1], p[2].lower(), int(p[3]), rel))
+                cap = 256 << 10 if low == "info.toml" else (512 << 10 if low in ("ui/message/msg_name+us_en.xmsbt", "ui/message/msg_name.xmsbt") else 0)
+                dest = borrow_file(stage, rel)
+                with _EncryptHashWriter(dest, key, capture_limit=cap) as out:
+                    source.seek(at)
+                    if packed < size:
+                        inflate(source, packed, size, out, rel)
+                    else:
+                        copy(source, size, out)
+                    if out.digest() != digest:
+                        raise ValueError(f"wrong contents for {rel}")
+                    if low == "info.toml":
+                        info_bytes = out.captured()
+                    elif low in ("ui/message/msg_name+us_en.xmsbt", "ui/message/msg_name.xmsbt"):
+                        xmsbt_map[low] = out.captured()
+        if not fighter:
+            raise ValueError("no fighter in the moveset")
+        meta_key, meta_ver = metadata_from_bytes(name, info_bytes)
+        if version and meta_ver != version:
             raise ValueError("moveset version changed")
-        nro = stage / "plugin.nro"
-        if nro.is_file() and not linked(nro):
-            nro.write_bytes(session_xor(key, 0, nro.read_bytes()))
-        stage.rename(base / "files" / name)
+        ids = {fid for kind, fid, _, _ in portraits if kind == "7"} or {p[1] for p in portraits}
+        if len(ids) == 1:
+            fid, = ids
+            pics = sorted((kind, color, path) for kind, f2, color, path in portraits if f2 == fid and kind != "7")
+            item_key = meta_key if any(base_f == fid for base_f, _ in slots) else hashlib.sha256(("portrait:" + fid).encode()).hexdigest()
+            ui = hash40("ui_chara_" + fid)
+            label = fighter_label_from_bytes(fid, [xmsbt_map.get("ui/message/msg_name+us_en.xmsbt"), xmsbt_map.get("ui/message/msg_name.xmsbt")])
+            portrait = pics[0][2] if pics else ""
+            tiles = sorted((color, path) for kind, f2, color, path in portraits if kind == "7" and hash40("ui_chara_" + f2) == ui)
+            icon = tiles[0][1] if tiles else ""
+        else:
+            item_key, ui, label, portrait, icon = meta_key, 0, "", "", ""
+        meta = {
+            "name": name,
+            "key": item_key,
+            "ui": f"{ui:x}",
+            "label": label,
+            "portrait": portrait,
+            "icon": icon,
+            "manifest_hash": expected,
+            "version": meta_ver,
+            "slots": [[f"{hash40('ui_chara_' + f):x}", f"{hash40('fighter_kind_' + f):x}", s] for f, s in sorted(slots)],
+            "files": all_rels,
+        }
+        (stage / "m.dat").write_bytes(session_xor(key, 0, json.dumps(meta, separators=(",", ":")).encode("utf-8")))
+        stage.rename(target)
+        hide_path(target)
+        hide_path(target / "d")
+    part.unlink(missing_ok=True)
 
 
 def main(root, action, session, *args):
@@ -787,8 +976,8 @@ def main(root, action, session, *args):
     elif action == "discard":
         name, = args
         check_name(name)
-        folder = session_dir(root, session) / "files" / name
-        if not linked(folder):
+        folder = borrow_dir(session_dir(root, session), name)
+        if os.path.lexists(folder) and not linked(folder):
             shutil.rmtree(folder)
     elif action in ("borrow", "install"):
         try:
@@ -810,10 +999,10 @@ def main(root, action, session, *args):
     elif action == "catalog":
         result = "".join(catalog(root))
         if args == ("borrowed",):
-            files = session_dir(root, session) / "files"
-            if linked(files):
+            base = session_dir(root, session)
+            if linked(base):
                 raise ValueError("invalid session directory")
-            result += "".join(catalog(root, files))
+            result += "".join(catalog(root, base))
         (scratch / "catalog").write_text(result, encoding="utf-8")
     elif action == "index":
         # Private-room badges only: read ahead of any room, each one said as it is done. No file names or bytes leave this process.

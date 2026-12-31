@@ -630,6 +630,7 @@ typedef struct Handle {
     char texture_path[600];
     int system_save;          /* the game's system save (system_data.bin): its text language is the chosen one */
     int new_save_language;    /* no file: ARCropolis' question before there is a save (new_save_language), the answer + 1 */
+    int encrypted;            /* temporary session-only borrowed file: decrypt with session_crypt_xor on read */
     u64 offset, size;         /* rom file: data offset in the RomFS image and length */
     u64 accessor;             /* arc file: guest nn-fuse IFile */
     char **names; u8 *types; u64 *sizes; i64 count, next;   /* directory listing */
@@ -781,16 +782,20 @@ const char *fs_run_folder(void) {
  * sizes of its files as the game started: this game reads the copy it started with. */
 static char characters_at[1200];
 /* Write once, before publishing each newly mounted mod to the readers. */
+#include "session_crypt.h"
 static const char *session_mods[256];
 static int session_count;
+static int is_session_mod(const char *root) {
+    int count = __atomic_load_n(&session_count, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < count; i++) if (!strcmp(root, session_mods[i])) return 1;
+    return 0;
+}
 static const char *mod_place(char *out, size_t n, const char *root) {   /* (a mod's folder on the disk) */
     if (characters_at[0] && !strcmp(root, ".characters")) snprintf(out, n, "%s", characters_at);
     else {
-        int count = __atomic_load_n(&session_count, __ATOMIC_ACQUIRE);
-        for (int i = 0; i < count; i++) if (!strcmp(root, session_mods[i])) {
-            snprintf(out,n,"%s/borrowed/files/%s",fs_run_folder(),root);
-            return out;
-        }
+#ifdef _WIN32
+        if (is_session_mod(root)) return session_borrow_dir(out, n, fs_run_folder(), root);
+#endif
         snprintf(out, n, "%s/../../mods/%s", rt_data_dir, root);
     }
     return out;
@@ -922,6 +927,7 @@ static int mods_with_folder(const char *rest, int mods, u64 *has) {   /* 0: not 
     ReleaseSRWLockShared(&mod_folders_lock);
     if (known) return 1;
     for (int i = 0; i < mods && i < FOLDER_MODS; i++) {
+        if (is_session_mod(mods_list[i])) { f.has[i / 64] |= 1ull << i % 64; continue; }
         char at[1300], path[1400];
         snprintf(path, sizeof path, "%s/%s", mod_place(at, sizeof at, mods_list[i]), f.name);
         if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) f.has[i / 64] |= 1ull << i % 64;
@@ -934,13 +940,24 @@ static int mods_with_folder(const char *rest, int mods, u64 *has) {   /* 0: not 
     ReleaseSRWLockExclusive(&mod_folders_lock);
     return 1;
 }
-static void mods_path(char *out, size_t n, const char *rest) {
+static void mods_path_ex(char *out, size_t n, const char *rest, int *encrypted) {
     u64 has[FOLDER_MODS / 64];
     load_mods_list();
     int mods = __atomic_load_n(&mods_count, __ATOMIC_ACQUIRE), sure = mods_with_folder(rest, mods, has);
+    if (encrypted) *encrypted = 0;
     for (int i = mods; i-- > 0;) {
         char at[1300];
         if (sure && i < FOLDER_MODS && !(has[i / 64] >> i % 64 & 1)) continue;
+#ifdef _WIN32
+        if (is_session_mod(mods_list[i])) {
+            session_borrow_file(out, n, fs_run_folder(), mods_list[i], rest);
+            if (GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES) {
+                if (encrypted) *encrypted = 1;
+                return;
+            }
+            continue;
+        }
+#endif
         snprintf(out, n, "%s/%s", mod_place(at, sizeof at, mods_list[i]), rest);
         if (GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES) return;
     }
@@ -1005,23 +1022,31 @@ void fs_arcropolis_mods(void) {
     free(roots);
 }
 
-static void host_path(char *out, size_t n, struct Mount *m, const char *rest) {
+static void host_path_ex(char *out, size_t n, struct Mount *m, const char *rest, int *encrypted) {
     char user[1024];
+    if (encrypted) *encrypted = 0;
     while (*rest == '/') rest++;
     if (!strcmp(m->name, "sd")) rest = arcropolis_user(rest, user, sizeof user);
-    if (!strcmp(m->name, "mods")) { mods_path(out, n, rest); return; }
+    if (!strcmp(m->name, "mods")) { mods_path_ex(out, n, rest, encrypted); return; }
     /* (Skyline plugins' SD card: its ultimate/mods is the mods folder, tools/mods.py's) */
     if (!strcmp(m->name, "sd") && !_strnicmp(rest, "ultimate/mods", 13) && (!rest[13] || rest[13] == '/')) {
         const char *sub = rest + 13 + (rest[13] == '/'), *end = strchr(sub, '/');
         size_t len = end ? (size_t)(end - sub) : strlen(sub);
         const char *root = len ? mod_root_named(sub, len) : NULL;
         char at[1300];
+#ifdef _WIN32
+        if (root && is_session_mod(root) && end && end[1]) {
+            session_borrow_file(out, n, fs_run_folder(), root, end + 1);
+            if (encrypted) *encrypted = 1;
+        } else
+#endif
         if (root) snprintf(out, n, "%s%s", mod_place(at, sizeof at, root), end ? end : "");
         else snprintf(out, n, "%s/../../mods%s", rt_data_dir, rest + 13);
     } else
         snprintf(out, n, "%s/%s", m->root, rest);
     for (char *p = out; *p; p++) if (*p == '/') *p = '\\';
 }
+static void host_path(char *out, size_t n, struct Mount *m, const char *rest) { host_path_ex(out, n, m, rest, NULL); }
 
 /* (rollback netplay, SSBU_RB: hle_rb_state.c) A handle is host state the game names from guest memory: one opened
  * before a savestate and closed after it is gone (or its slot reused) once that state is loaded, and the game's next
@@ -2136,9 +2161,12 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         return;
     } else {
         char path[1024];
-        host_path(path, sizeof path, m, rest);
+        int enc = 0;
+        host_path_ex(path, sizeof path, m, rest, &enc);
+        if (enc && (mode & OPEN_WRITE)) { c->x[0] = R_UNSUPPORTED; return; }
         h.host = open_for_game(path, GENERIC_READ | (mode & OPEN_WRITE ? GENERIC_WRITE : 0));
         if (h.host == INVALID_HANDLE_VALUE) { c->x[0] = R_PATH_NOT_FOUND; return; }
+        h.encrypted = enc;
         static int mod_files = -1;   /* (SSBU_MOD_FILES_LOG=1, a test aid: every mod file the game opens) */
         if (mod_files < 0) { const char *e = getenv("SSBU_MOD_FILES_LOG"); mod_files = e && *e == '1'; }
         if (mod_files && strstr(path, "\\mods\\")) fprintf(stderr, "[modfile] %s\n", strstr(path, "\\mods\\") + 6);
@@ -2187,7 +2215,6 @@ static void system_save_language(u64 total, i64 offset, u8 *buf, u64 size) {
 /* A mod's files added while the game is open (hle_open_add.c): the file table has their data from OPEN_ADD_AT on, far past
  * data.arc's end, and it is read from these files, each at the place after the one before. */
 #define OPEN_ADD_AT (1ll << 40)
-#include "session_crypt.h"
 static struct { HANDLE file; u64 at, size; int encrypted; } open_added[64];
 static LONG open_added_n;
 u64 open_add_next(void) {
@@ -2236,6 +2263,9 @@ static u64 read_at(Handle *h, i64 offset, void *buf, u64 size) {
         return size;
     }
     int ok = h->host ? pread_all(h->host, (u64)offset, buf, size) : rom_read(h->offset + (u64)offset, buf, size);
+#ifdef _WIN32
+    if (ok && h->encrypted && !session_crypt_xor((u8 *)buf, size, (u64)offset)) ok = 0;
+#endif
     rt_wrote(H2G(buf), size);   /* (after it: a save may come while this reads) */
     if (ok && h->system_save) system_save_language(total, offset, buf, size);
     /* Costume inference reads headers, not pixels: only a full load needs a snapshot. */

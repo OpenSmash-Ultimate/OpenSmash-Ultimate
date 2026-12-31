@@ -531,6 +531,22 @@ class Peers(unittest.TestCase):
             time.sleep(0.05)
         self.assertFalse(list(self.b.glob("dump/skyline/run/*/borrowed")))
 
+    def test_session_copy_allows_host_repick_while_guest_in_waiting_room(self):
+        fixture(self.a, "1.0", b"new")
+        # P1 sends Fighter temporarily to P2; P2 enters the waiting room (fight=1);
+        # P1 then picks Fighter again and must still receive M_OK and unlock.
+        def action(i):
+            return "pick 0" if i == 0 else "fight 1"
+        installed, _, logs = self.exchange(("2", "1"), later_pick=action, check_both=False)
+        self.assertEqual(installed, [1], logs)
+        self.assertIn("verified encrypted session mod Fighter", logs[1])
+        self.assertGreaterEqual(logs[0].count("all players have Fighter"), 2, logs)
+
+    def test_native_popup_keeps_controller_buttons_when_hovering_missing_fighter(self):
+        fixture(self.a, "1.0", b"new")
+        installed, _, logs = self.exchange(("0", "0"), later_pick=lambda i: "popup_check" if i == 0 else None)
+        self.assertEqual(installed, [], logs)
+
     def test_queued_press_during_failed_download_does_not_prompt_again(self):
         a = fixture(self.a, "1.0", b"new")
         write(a / "ui/replace/chara/chara_1/chara_1_test_00.bntx", b"portrait")

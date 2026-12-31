@@ -129,10 +129,40 @@ static u32 set_native_name_text(Cpu *c, u64 pane, const char *utf8, int upper, i
     }
     return len;
 }
+static u64 find_stock_chara_name(u64 oss_name) {
+    u64 parent = ld64(oss_name + 0x18);
+    if (!parent) return 0;
+    u64 head = parent + 0x20;
+    for (u64 node = ld64(head + 8); node && node != head; node = ld64(node + 8)) {
+        u64 p = node - 8;
+        if (strcmp(P(char, p + 0xb0), "oss_stock4")) continue;
+        u64 chead = p + 0x20;
+        for (u64 cnode = ld64(chead + 8); cnode && cnode != chead; cnode = ld64(cnode + 8)) {
+            u64 child = cnode - 8;
+            if (!strcmp(P(char, child + 0xb0), "set_txt_chara_name")) return child;
+        }
+        break;
+    }
+    return 0;
+}
 static int set_native_name(Cpu *c, u64 pane, const char *utf8) {
     int ch = 0;
     u32 len = set_native_name_text(c, pane, utf8, 0, &ch);
-    float sx = len > 11 ? 11.0f / (float)len : 1.0f;
+    float base_sx = 1.0f;
+    u64 src = find_stock_chara_name(pane);
+    if (src) {
+        /* Mirror the native set_txt_chara_name layout animation (2p/4p/6p/8p panels). */
+        float x = *P(float, src + 0x30), y = *P(float, src + 0x34), z = *P(float, src + 0x38);
+        float sy = *P(float, src + 0x4c), w = *P(float, src + 0x50), h = *P(float, src + 0x54);
+        base_sx = *P(float, src + 0x48);
+        if (*P(float, pane + 0x30) != x) { *PW(float, pane + 0x30) = x; ch = 1; }
+        if (*P(float, pane + 0x34) != y) { *PW(float, pane + 0x34) = y; ch = 1; }
+        if (*P(float, pane + 0x38) != z) { *PW(float, pane + 0x38) = z; ch = 1; }
+        if (*P(float, pane + 0x4c) != sy) { *PW(float, pane + 0x4c) = sy; ch = 1; }
+        if (*P(float, pane + 0x50) != w) { *PW(float, pane + 0x50) = w; ch = 1; }
+        if (*P(float, pane + 0x54) != h) { *PW(float, pane + 0x54) = h; ch = 1; }
+    }
+    float sx = base_sx * (len > 11 ? 11.0f / (float)len : 1.0f);
     if (*P(float, pane + 0x48) != sx) { *PW(float, pane + 0x48) = sx; ch = 1; }
     return ch;
 }

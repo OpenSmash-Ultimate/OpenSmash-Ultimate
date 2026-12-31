@@ -24,6 +24,7 @@ void mod_room_grid(const ShareTile *tiles, unsigned count, float dx, float dy);
 unsigned mod_room_extras(u64 *ui, unsigned most);
 void mod_room_hands(const ShareHand hands[8]);
 void mod_room_cards(const u64 ui[8], const int pads[8]);
+void mod_room_popup(int open);
 void mod_room_pad(u32 id, u64 *buttons);
 int mod_room_visible(void);
 int mod_room_view(ShareView *v);

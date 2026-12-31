@@ -385,36 +385,43 @@ static int add_texts(Cpu *c) {
 
 /* The files the game has that a mod replaces: given to ARCropolis as a plugin gives it files, by callbacks (its own table of
  * which file is whose was made as the game started). Read from the mod as the game asks for them; a later mod's wins. */
-typedef struct Read { u64 hash, size; char *at; } Read;
+typedef struct Read { u64 hash, size; char *at; int encrypted; } Read;
 static Read *file_reads;
 static int file_reads_n;
 static SRWLOCK read_lock = SRWLOCK_INIT;
-static int read_of(u64 hash, char *at, size_t n, u64 *size) {
+static int read_of(u64 hash, char *at, size_t n, u64 *size, int *encrypted) {
     int found = 0;
     hash &= 0xFFFFFFFFFFull;
     AcquireSRWLockShared(&read_lock);
     for (int i = file_reads_n; i-- > 0 && !found;)
-        if (file_reads[i].hash == hash) { snprintf(at, n, "%s", file_reads[i].at); *size = file_reads[i].size; found = 1; }
+        if (file_reads[i].hash == hash) {
+            snprintf(at, n, "%s", file_reads[i].at);
+            *size = file_reads[i].size;
+            if (encrypted) *encrypted = file_reads[i].encrypted;
+            found = 1;
+        }
     ReleaseSRWLockShared(&read_lock);
     return found;
 }
 static void on_file(Cpu *c) {   /* (hash, out, most, *size) -> bool */
     char at[1200];
     u64 size, out = c->x[1], most = c->x[2], told_size = c->x[3];
+    int enc = 0;
     c->x[0] = c->x[0] & 0xFFFFFFFFFFull;
-    int ok = read_of(c->x[0], at, sizeof at, &size);
+    int ok = read_of(c->x[0], at, sizeof at, &size, &enc);
     u8 *b = ok ? read_file(at, &size) : NULL;
+    if (b && enc && !session_crypt_xor(b, size, 0)) { free(b); b = NULL; }
     if (b && size <= most) { memcpy(G2W(out, size), b, size); w64(told_size, size); }
     else { ok = 0; SAY("%s could not be given to the game", ok ? at : "a file"); }
     free(b);
     static volatile LONG said;
-    if (ok && InterlockedIncrement(&said) <= 20) SAY("given to the game: %s", at);
+    if (ok && InterlockedIncrement(&said) <= 20) SAY("given to the game: %s", enc ? "<session>" : at);
     c->x[0] = ok;
 }
 static void on_music(Cpu *c) {   /* (hash, char *path, *size) -> bool */
     char at[1200];
     u64 size, out = c->x[1], told_size = c->x[2];
-    if (!read_of(c->x[0], at, sizeof at, &size)) { c->x[0] = 0; return; }
+    if (!read_of(c->x[0], at, sizeof at, &size, NULL)) { c->x[0] = 0; return; }
     memcpy(G2W(out, strlen(at) + 1), at, strlen(at) + 1);
     SAY("music: %s", at);
     w64(told_size, size);
@@ -438,7 +445,7 @@ static int add_reads(Cpu *c) {
             if (more) file_reads = more;
             else at = 0;
         }
-        if (at) file_reads[file_reads_n++] = (Read){hash, size, _strdup(line + at)};
+        if (at) file_reads[file_reads_n++] = (Read){hash, size, _strdup(line + at), kind == 'e'};
         ReleaseSRWLockExclusive(&read_lock);
         if (!at) { fclose(f); return 0; }
         if (kind == 'm') { rt_callsym(c, "arcrop_register_callback_with_path", 2, (u64)hash, rt_native(on_music, "a new mod's music")); music++; }
@@ -569,7 +576,7 @@ static int make(const char *names) {
     if (!(new_search = read_file(path, &search_size)) || search_size < 0x14) return 0;
     if (!read_waits()) return 0;
     for (int i = 0; i < adds_n; i++) {
-        if (borrowing) snprintf(path,sizeof path,"%s/borrowed/files/%s/plugin.nro",fs_run_folder(),adds[i].name);
+        if (borrowing) session_borrow_file(path, sizeof path, fs_run_folder(), adds[i].name, "plugin.nro");
         else snprintf(path, sizeof path, "%s/mods/%s/plugin.nro", mods_root(), adds[i].name);
         adds[i].code = read_file(path, &adds[i].size);
         if (!adds[i].code && GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return 0;
@@ -585,9 +592,10 @@ int open_add_try(const char *names, void (*progress)(float part, const char *det
     if (!open_add_can() || !run || !ready()) return 0;
     say_part = progress;
     progress(0.02f, "You can keep playing while it goes on.");
-    char session_path[1200];
-    snprintf(session_path,sizeof session_path,"%s/borrowed/files/%s",run,names);
-    DWORD attr = GetFileAttributesA(session_path);
+    char session_dir_path[1200], session_meta[1300];
+    session_borrow_dir(session_dir_path, sizeof session_dir_path, run, names);
+    snprintf(session_meta, sizeof session_meta, "%s/m.dat", session_dir_path);
+    DWORD attr = GetFileAttributesA(session_meta);
     borrowing = attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_REPARSE_POINT);
     if (snprintf(work,sizeof work,"%s/%sadd%d",run,borrowing ? "borrowed/" : "",++tries) >= (int)sizeof work ||
         !CreateDirectoryA(work,NULL)) return 0;
@@ -607,8 +615,9 @@ int open_add_try(const char *names, void (*progress)(float part, const char *det
     free(new_table); free(new_search);
     new_table = new_search = NULL;
     char path[800];
-    static const char *const DONE[] = {"table.bin", "search.bin", "new_table.bin", "new_search.bin", "new_texts.bin"};   /* (some 100 MB) */
-    for (int i = 0; i < 5; i++) { snprintf(path, sizeof path, "%s/%s", work, DONE[i]); DeleteFileA(path); }
+    static const char *const DONE[] = {"table.bin", "search.bin", "new_table.bin", "new_search.bin", "new_texts.bin",
+                                       "mods.txt", "new_reads.txt", "new_wait.txt", "new_files.txt"};   /* (some 100 MB + temp metadata) */
+    for (size_t i = 0; i < sizeof DONE / sizeof *DONE; i++) { snprintf(path, sizeof path, "%s/%s", work, DONE[i]); DeleteFileA(path); }
     if (!ok) { snprintf(path, sizeof path, "%s/new_data.bin", work); DeleteFileA(path); }   /* (stays where the game has it open) */
     InterlockedExchange(&state, 0);
     return ok;

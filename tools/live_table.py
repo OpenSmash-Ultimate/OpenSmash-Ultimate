@@ -250,14 +250,19 @@ def mod_files(folder):
     return out
 
 
-def texts_of(sources, log=print):
+def texts_of(sources, log=print, session_key=None, borrowed_root=None):
     """The texts .xmsbt files set, by label: label, 0, the text's size (u32), the text (UTF-16 and its 0)."""
+    import mod_share
     out = {}
+    broot = os.path.abspath(borrowed_root) + os.sep if borrowed_root else None
     for src in sources:
         try:
             with open(src, "rb") as f:
-                entries = msbt.read_xmsbt(f.read())
-        except (msbt.Error, ValueError, ET.ParseError) as e:
+                raw = f.read()
+            if session_key is not None and broot and os.path.abspath(src).startswith(broot):
+                raw = mod_share.session_xor(session_key, 0, raw)
+            entries = msbt.read_xmsbt(raw)
+        except (msbt.Error, ValueError, ET.ParseError, OSError) as e:
             log(f"{os.path.basename(src)} left out: {e}")
             continue
         for label, text in entries:
@@ -265,16 +270,68 @@ def texts_of(sources, log=print):
     return b"".join(label.encode() + b"\0" + struct.pack("<I", len(t)) + t for label, t in out.items())
 
 
+def borrowed_mod_config(borrowed_base, names, session_key):
+    """Merge ARCropolis config.json files from encrypted temporary session mods in RAM."""
+    import json
+    import mod_share
+    out = {"new-dir-infos": [], "new-dir-infos-base": {}, "share-to-vanilla": {}, "share-to-added": {}, "new-dir-files": {},
+           "unshare-blacklist": [], "new-fighters": {}}
+    for name in names:
+        mod_dir = mod_share.borrow_dir(borrowed_base, name)
+        path = mod_share.borrow_file(mod_dir, "config.json")
+        if not path.is_file():
+            continue
+        try:
+            raw = mod_share.session_xor(session_key, 0, path.read_bytes())
+            cfg = json.loads(raw.decode("utf-8-sig"))
+        except (OSError, ValueError) as e:
+            raise mods.Error(f"{name}: its config.json can't be read ({e})")
+        out["new-dir-infos"] += [d for d in cfg.get("new-dir-infos", []) if d not in out["new-dir-infos"]]
+        out["unshare-blacklist"] += [p for p in cfg.get("unshare-blacklist", []) if p not in out["unshare-blacklist"]]
+        out["new-dir-infos-base"].update(cfg.get("new-dir-infos-base", {}))
+        out["new-fighters"].update(cfg.get("new-fighters", {}))
+        for key in ("share-to-vanilla", "share-to-added", "new-dir-files"):
+            for k, v in (cfg.get(key) or {}).items():
+                have = out[key].setdefault(k, [])
+                have += [x for x in ([v] if isinstance(v, str) else v) if x not in have]
+    return out
+
+
 class Mod:
     """A mod to add: its files by data.arc path, its patches by the file they are for."""
 
-    def __init__(self, top, name):
+    def __init__(self, top, name, session_key=None):
         self.name = name
-        self.folder = os.path.join(top, *name.split("/"))
+        self.encrypted = session_key is not None
         self.files, self.patches, self.texts, self.motions = {}, {}, [], {}
-        if not os.path.isdir(self.folder):
-            raise NewGame(f"{name} is not in the mods folder")
-        for path, src in mod_files(self.folder):
+        self.rel_map = {}
+        if self.encrypted:
+            import json
+            import mod_share
+            mod_dir = mod_share.borrow_dir(top, name)
+            meta_path = mod_dir / "m.dat"
+            if not meta_path.is_file():
+                raise NewGame(f"{name} is not in the session folder")
+            self.folder = str(mod_dir)
+            meta = json.loads(mod_share.session_xor(session_key, 0, meta_path.read_bytes()).decode("utf-8"))
+            self.top_entries = {rel.split("/")[0].lower() for rel in meta.get("files", [])}
+            pairs = []
+            for rel in sorted(meta.get("files", [])):
+                if "/" not in rel or rel.split("/")[0].lower() not in mods.TOP:
+                    continue
+                if any(part.startswith(".") for part in rel.split("/")):
+                    continue
+                arc_p = mods.arc_path(rel).lower()
+                src = str(mod_share.borrow_file(mod_dir, rel))
+                self.rel_map[src] = rel
+                pairs.append((arc_p, src))
+        else:
+            self.folder = os.path.join(top, *name.split("/"))
+            if not os.path.isdir(self.folder):
+                raise NewGame(f"{name} is not in the mods folder")
+            self.top_entries = {n.lower() for n in os.listdir(self.folder)}
+            pairs = mod_files(self.folder)
+        for path, src in pairs:
             base, region = mods.strip_region(path)
             stem, ext = os.path.splitext(base)
             if region and region != mods.GAME_REGION:
@@ -294,7 +351,11 @@ class Mod:
 def moveset(mod, session_key=None):
     """Whether the mod's code brings a fighter of its own. Only a moveset's can start in a game that is open: any other plugin may
     count on the game's start."""
-    nro = os.path.join(mod.folder, "plugin.nro")
+    if getattr(mod, "encrypted", False) and session_key is not None:
+        import mod_share
+        nro = str(mod_share.borrow_file(mod.folder, "plugin.nro"))
+    else:
+        nro = os.path.join(mod.folder, "plugin.nro")
     if not os.path.isfile(nro):
         return False
     with open(nro, "rb") as f:
@@ -333,8 +394,8 @@ def check(tree, new, running, tiles, session_key=None):
     """What says at once that a mod needs a new game. tiles: how many the select screen has."""
     fighters = 0
     for mod in new:
-        for n in os.listdir(mod.folder):
-            if n.lower() in AT_START:
+        for n in getattr(mod, "top_entries", ()):
+            if n in AT_START:
                 raise NewGame(f"{mod.name}: its {n} folder is read as the game starts")
         fighters += moveset(mod, session_key)
         for paths in (mod.files, mod.motions, mod.patches):
@@ -379,9 +440,10 @@ def add(root, work, data_at, file_section, log=print):
         import mod_share
         session_key = mod_share.session_key_bytes()
         run = os.path.dirname(run)
-    borrowed = os.path.join(run, "borrowed", "files")
+    borrowed = os.path.join(run, "borrowed")
+    borrowed_prefix = os.path.abspath(borrowed) + os.sep
     normal = tree.mods
-    new = [Mod(borrowed if temporary else tree.mods, n) for n in names["n"]]
+    new = [Mod(borrowed if temporary else tree.mods, n, session_key=session_key if temporary else None) for n in names["n"]]
     check(tree, new, running, screen_tiles([os.path.join(run, "characters")]   # (runtime/hle_fs.c fs_run_folder)
                                            + [os.path.join(normal, *n.split("/")) for n in reversed(running)]), session_key)
     with open(os.path.join(work, "table.bin"), "rb") as f:
@@ -390,9 +452,7 @@ def add(root, work, data_at, file_section, log=print):
         search = memory_search(f.read())
     before = {n: table.count(n) for n in mods.TABLES}
     mods.ONE_SLOT_PLUGIN = True   # (the plugins run: a costume's own effect file goes in as ARCropolis adds it)
-    if temporary:
-        tree.mods = borrowed
-    config = mods.mod_config(tree, names["n"])
+    config = borrowed_mod_config(borrowed, names["n"], session_key) if temporary else mods.mod_config(tree, names["n"])
     if config["new-fighters"]:
         raise NewGame("a fighter under a name of its own")
     shares = missing_shares(table, config, new)
@@ -403,9 +463,20 @@ def add(root, work, data_at, file_section, log=print):
         """The mods running that have this file or a patch for it, in order: [(kind, file)]."""
         out = []
         stem, ext = os.path.splitext(path)
+        rel_path = path.replace("stream:/", "stream;/")
         for n in running:
-            source = borrowed if os.path.isdir(os.path.join(borrowed, n)) else normal
-            at = os.path.join(source, *n.split("/"), *path.replace("stream:/", "stream;/").split("/"))
+            if session_key is not None:
+                bdir = mod_share.borrow_dir(borrowed, n)
+                if (bdir / "m.dat").is_file():
+                    at = str(mod_share.borrow_file(bdir, rel_path))
+                    if os.path.isfile(at):
+                        out.append(("whole", at))
+                    for e, of in mods.PATCHES.items():
+                        src = str(mod_share.borrow_file(bdir, os.path.splitext(rel_path)[0] + e))
+                        if of == ext and os.path.isfile(src):
+                            out.append(("patch", src))
+                    continue
+            at = os.path.join(normal, *n.split("/"), *rel_path.split("/"))
             if os.path.isfile(at):
                 out.append(("whole", at))
             for e, of in mods.PATCHES.items():
@@ -422,9 +493,13 @@ def add(root, work, data_at, file_section, log=print):
             table.arc.read = lambda off, n: image.read(at + off, n)
         return table.original(*table.file_targets(path)[0])
 
+    def is_encrypted_src(src):
+        return session_key is not None and os.path.abspath(src).startswith(borrowed_prefix)
+
     def read(src):
         with open(src, "rb") as f:
-            return f.read()
+            raw = f.read()
+        return mod_share.session_xor(session_key, 0, raw) if is_encrypted_src(src) else raw
 
     content = {}   # path -> (file, bytes or None: the file's own); a later mod's wins
     for mod in new:
@@ -432,8 +507,7 @@ def add(root, work, data_at, file_section, log=print):
             content[path] = (src, None)
         for path, src in mod.motions.items():   # (ARCropolis makes the .bin of the text, also where both are there)
             try:
-                with open(src, encoding="utf-8") as f:
-                    content[path] = (src, motion_list.make(f.read()))
+                content[path] = (src, motion_list.make(read(src).decode("utf-8")))
             except (motion_list.Error, UnicodeDecodeError) as e:
                 if path not in mod.files:
                     raise NewGame(f"{mod.name}: {path} can't be made of its text ({e})")
@@ -479,9 +553,13 @@ def add(root, work, data_at, file_section, log=print):
             if any(kind == "whole" for kind, _f in others(path)):
                 left.append((path, "another mod has it"))
                 continue
-            rel = os.path.relpath(src, tree.mods).replace(os.sep, "/")
-            owner = next(m.name for m in reversed(new) if m.files.get(path) == src)   # (a pack's part is "Pack - Part" there)
-            reads.append(("m", mods.hash40(path), os.path.getsize(src), "sd:/ultimate/mods/" + owner.replace("/", " - ") + rel[len(owner):]))
+            owner_mod = next(m for m in reversed(new) if m.files.get(path) == src)   # (a pack's part is "Pack - Part" there)
+            if owner_mod.encrypted:
+                sub = "/" + owner_mod.rel_map[src].lstrip("/")
+            else:
+                rel = os.path.relpath(src, tree.mods).replace(os.sep, "/")
+                sub = rel[len(owner_mod.name):]
+            reads.append(("m", mods.hash40(path), os.path.getsize(src), "sd:/ultimate/mods/" + owner_mod.name.replace("/", " - ") + sub))
         elif table.path_index(path) is not None:
             if any(kind == "whole" for kind, _f in others(path)) and path not in patches:
                 left.append((path, "another mod has it"))
@@ -498,10 +576,11 @@ def add(root, work, data_at, file_section, log=print):
             if raw is not None:   # (made here: kept beside the rest, where the game reads it from)
                 src = os.path.join(work, f"made{replaced}.bin")
                 with open(src, "wb") as f:
-                    f.write(raw)
+                    f.write(mod_share.session_xor(session_key, 0, raw) if session_key is not None else raw)
             replaced += 1
+            kind = "e" if (session_key is not None and (raw is not None or is_encrypted_src(src))) else "f"
             for h in sharers or [mods.path_hash(path)]:
-                reads.append(("f", h, len(data), os.path.abspath(src).replace(os.sep, "/")))
+                reads.append((kind, h, len(data), os.path.abspath(src).replace(os.sep, "/")))
         else:
             data = raw if raw is not None else read(src)
             why = table.add_file(path, data)
@@ -523,21 +602,24 @@ def add(root, work, data_at, file_section, log=print):
             raise mods.Error("a folder the game has was to be laid out again")
         table.owned = {}   # (new folders only: the game's own files are not laid out here)
         table.rebuild_folders(alias, place)
-        out.write(b"\0" * (mods.align(out.tell(), 16) - out.tell()))
+        tail_pad = mods.align(out.tell(), 16) - out.tell()
+        if tail_pad:
+            out.write(mod_share.session_xor(session_key, out.tell(), b"\0" * tail_pad) if session_key else b"\0" * tail_pad)
     for path in table.path_names:
         search.add_file(path)
     for like in table.like_paths:
         search.add_like(*like)
     for name, data in (("new_table.bin", table.to_bytes()), ("new_search.bin", search.to_bytes()),
-                       ("new_texts.bin", texts_of([t for mod in new for t in mod.texts], log)),
+                       ("new_texts.bin", texts_of([t for mod in new for t in mod.texts], log, session_key=session_key, borrowed_root=borrowed if temporary else None)),
                        ("new_reads.txt", "".join(f"{k} {h:x} {size} {at}\n" for k, h, size, at in dict.fromkeys(reads)).encode("utf-8", "surrogateescape"))):
         with open(os.path.join(work, name), "wb") as f:
             f.write(data)
     with open(os.path.join(work, "new_wait.txt"), "w") as f:
         f.write("".join(f"{n}\n" for n in table.longer) + "".join(f"f {table.path_index(p)}\n" for p in sorted(IN_A_MODE & content.keys())))
-    with open(os.path.join(work, "new_files.txt"), "w", encoding="utf-8", errors="replace") as f:
-        f.write("".join(f"+ {p}\n" for p in added) + "".join(f"= {at}\n" for _k, _h, _s, at in reads)
-                + "".join(f"- {p}: {why}\n" for p, why in left) + "".join(f"# {n}\n" for n in table.notes))
+    if not temporary:
+        with open(os.path.join(work, "new_files.txt"), "w", encoding="utf-8", errors="replace") as f:
+            f.write("".join(f"+ {p}\n" for p in added) + "".join(f"= {at}\n" for _k, _h, _s, at in reads)
+                    + "".join(f"- {p}: {why}\n" for p, why in left) + "".join(f"# {n}\n" for n in table.notes))
     if image is not None:
         mods.close_image(image)
     log(f"{len(added)} files added, {len(reads)} replaced, {len(left)} left out, {shares} of the game's c00 for ones listed only; "

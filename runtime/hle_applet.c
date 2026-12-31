@@ -170,6 +170,28 @@ static void modes_press(int ask) {
 
 static int css_pad_bit(u32 id) { return id < 8 ? 1 << id : id == 0x20 || id == 8 ? 1 << 8 : 0; }
 
+#ifdef _WIN32
+/* AppPopupManager::is_busy (main 13.0.5 +0x33678d0, singleton +0x532f820):
+ * non-zero whenever a native Smash modal dialog ("A challenger approaches!",
+ * "Leave this room?", etc.) is open over the character select screen. */
+static int native_popup_busy(Cpu *c) {
+    u64 mgr = ld64(0x710532f820ull);
+    u64 impl = mgr >= 0x6000000000ull && mgr < 0x8000000000ull ? ld64(mgr + 8) : 0;
+    if (impl < 0x6000000000ull || impl >= 0x8000000000ull) return 0;
+    if (ld32(impl + 0xf8) || ld8(impl + 0x142)) return 1;
+    u64 holder = ld64(impl + 0x110);
+    u64 sub = holder >= 0x6000000000ull && holder < 0x8000000000ull ? ld64(holder + 0x80) : 0;
+    if (sub < 0x6000000000ull || sub >= 0x8000000000ull) return 0;
+    Cpu saved = *c;
+    c->sp = (c->sp - 0x100) & ~0xFull;
+    c->x[0] = sub;
+    rt_call(c, 0x7101eefe30ull);
+    int idle = (int)(c->x[0] & 1);
+    *c = saved;
+    return !idle;
+}
+#endif
+
 static void css_loop(Cpu *c) {
     u64 css = c->x[0];
     u32 kind = ld32(css + 0x16c);
@@ -223,6 +245,7 @@ static void css_loop(Cpu *c) {
         }
         mod_room_hands(at);
         mod_room_cards(ui, pads);
+        mod_room_popup(native_popup_busy(c));
     }
 #endif
 }
@@ -270,6 +293,12 @@ void web_modes_poll(void) {
  * game until it is let go), and Minus goes down while HDR is to open its page. */
 void web_modes_pad(u32 id, u64 *buttons) {
 #ifdef _WIN32
+    if (mod_room_enabled()) {
+        u64 mgr = ld64(0x710532f820ull);
+        u64 impl = mgr >= 0x6000000000ull && mgr < 0x8000000000ull ? ld64(mgr + 8) : 0;
+        if (impl >= 0x6000000000ull && impl < 0x8000000000ull && (ld32(impl + 0xf8) || ld8(impl + 0x142)))
+            mod_room_popup(1);
+    }
     mod_room_pad(id, buttons);
 #endif
     enum { A = 1 << 0, MINUS = 1 << 11 };

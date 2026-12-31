@@ -13,18 +13,32 @@ const char *fs_run_folder(void) {
     return run;
 }
 int swap_borrow(const char *name) {
-    char path[1400];
-    snprintf(path,sizeof path,"%s/borrowed/files/%s/plugin.nro",fs_run_folder(),name);
-    DWORD a = GetFileAttributesA(path);
+    char plain[1400], dir[1400], meta[1500], nro[1500], skin[1500];
+    snprintf(plain, sizeof plain, "%s/borrowed/files/%s", fs_run_folder(), name);
+    if (GetFileAttributesA(plain) != INVALID_FILE_ATTRIBUTES) return 0; /* must never unpack under plaintext mod name */
+    session_borrow_dir(dir, sizeof dir, fs_run_folder(), name);
+    snprintf(meta, sizeof meta, "%s/m.dat", dir);
+    if (GetFileAttributesA(meta) == INVALID_FILE_ATTRIBUTES) return 0;
+    session_borrow_file(nro, sizeof nro, fs_run_folder(), name, "plugin.nro");
+    DWORD a = GetFileAttributesA(nro);
     if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
-    FILE *pf = fopen(path, "rb");
+    FILE *pf = fopen(nro, "rb");
     if (!pf) return 0;
     u8 raw[16] = {0};
     size_t pn = fread(raw, 1, sizeof raw, pf);
     fclose(pf);
-    if (pn != 3 || !memcmp(raw, "new", 3)) return 0; /* must be encrypted on disk */
+    if (pn != 3 || !memcmp(raw, "new", 3)) return 0; /* plugin.nro must be encrypted on disk */
     session_crypt_xor(raw, pn, 0);
     if (memcmp(raw, "new", 3)) return 0; /* must decrypt to plaintext in RAM */
+    session_borrow_file(skin, sizeof skin, fs_run_folder(), name, "fighter/test/model/body/c80/skin.bin");
+    FILE *sf = fopen(skin, "rb");
+    if (!sf) return 0;
+    u8 sraw[16] = {0};
+    size_t sn = fread(sraw, 1, sizeof sraw, sf);
+    fclose(sf);
+    if (sn < 6 || !memcmp(sraw, "common", 6)) return 0; /* fighter assets must also be encrypted on disk */
+    session_crypt_xor(sraw, sn, 0);
+    if (memcmp(sraw, "common", 6)) return 0;
     fprintf(stderr,"verified encrypted session mod %s\n", name);
     printf("installed %s\n",name);
     return 1;
@@ -32,7 +46,8 @@ int swap_borrow(const char *name) {
 static u32 me;
 static const char *responses;
 static const char *python;
-int game_fight_on(void) { return 0; }
+static int in_fight;
+int game_fight_on(void) { return in_fight; }
 int ldn_role(void) { return (int)me; }
 int ldn_in_network(u32 ip) { return ip == 3 - me; }
 void menu_walk_start(void) {}
@@ -101,6 +116,27 @@ int main(int argc, char **argv) {
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\r\n")] = 0;
         if (!strcmp(line, "quit")) return 0;
+        if (!strcmp(line, "popup_check")) {
+            /* While a native Smash popup is open over CSS, A and PLUS must pass straight
+             * through even when the cursor is over a fighter the other player lacks. */
+            u64 cards[8] = {mods[0].item.ui}, buttons = 1;
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
+            room.css = 1;
+            mod_room_cards(cards, pads);
+            room_change(room.fighter);
+            mod_room_popup(1);
+            mod_room_pad(0, &buttons);
+            if (buttons != 1 || room.pending) return 14;
+            buttons = 1024;
+            mod_room_pad(0, &buttons);
+            if (buttons != 1024 || room.pending) return 15;
+            mod_room_popup(0);
+            puts(".");
+            fflush(stdout);
+            continue;
+        }
+        if (!strcmp(line, "fight 1")) { in_fight = 1; puts("."); fflush(stdout); continue; }
+        if (!strcmp(line, "fight 0")) { in_fight = 0; puts("."); fflush(stdout); continue; }
         if (!strcmp(line, "check")) {
             if (room.fighter != 0 || !room.accepted || availability(0) != SHARE_SAME) return 6;
             u64 buttons = 0;
@@ -163,9 +199,10 @@ int main(int argc, char **argv) {
                 if (GetFileAttributesA("repeat-request") != INVALID_FILE_ATTRIBUTES) room.want = get.pick.req.hash;
             }
             extras_tick();
+            ack_matching_picks(game_fight_on());
             preview_tick();
             if (plugins) plugin_diff_tick();
-            taker_tick();
+            if (!game_fight_on()) taker_tick();
             owner_tick();
             /* Drive the worker to completion before the next virtual network tick. */
             for (int i = 0; i < 4; i++) while (zips[i].state == Z_MAKING) Sleep(5);

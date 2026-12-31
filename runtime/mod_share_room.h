@@ -44,6 +44,8 @@ static struct {
     int listed;                      /* the open screen has tiles of extra fighters */
     ShareHand hands[8];
     u64 moved;                       /* when this game's hand last moved */
+    int popup;                       /* a native Smash modal popup is open over CSS */
+    u64 popup_until;                 /* short grace window after a popup closes so confirming OK never triggers a share */
 } room;
 static volatile LONG indexing;
 static u64 last_index;
@@ -543,6 +545,13 @@ static int near_extra(u64 t) {
         }
     return 0;
 }
+void mod_room_popup(int open) {
+    AcquireSRWLockExclusive(&lock);
+    u64 t = now();
+    if (open) { room.popup = 1; room.popup_until = t + 250; }
+    else if (room.popup) { room.popup = 0; room.popup_until = t + 250; }
+    ReleaseSRWLockExclusive(&lock);
+}
 /* Don't let a missing fighter lock in, including when a player confirms with
  * Plus. A fresh press is a new pick even when the cursor hasn't moved. */
 void mod_room_pad(u32 id, u64 *buttons) {
@@ -551,6 +560,11 @@ void mod_room_pad(u32 id, u64 *buttons) {
     AcquireSRWLockExclusive(&lock);
     u64 t = now();
     if (room_up(t)) {
+        if (room.popup || t < room.popup_until) {
+            room.pressed = (int)*buttons;
+            ReleaseSRWLockExclusive(&lock);
+            return;
+        }
         int down = (int)*buttons;
         int hit = down & ~room.pressed;
         room.pressed = down;
@@ -733,6 +747,7 @@ int mod_room_view(ShareView *v) {
         if (e) snprintf(v->hover, sizeof v->hover, "%s has this fighter and you don't  A: ask for it", e->pick.who);
         if (e) v->msg = v->hover;
     }
+    if (room.popup) v->msg = NULL;
     ReleaseSRWLockShared(&lock);
     return 1;
 }

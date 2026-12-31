@@ -141,6 +141,7 @@ class OpenGameTests(unittest.TestCase):
     MOVESET = b'\0smashline_installer\0add_chara_db_entry_info\0'
 
     def test_borrowed_moveset_checked_in_memory_before_first_install(self):
+        import json
         key = bytes(range(32))
         encrypted = mod_share.session_xor(key, 0, self.MOVESET)
         fighter = self.files('Borrowed', ['fighter/test/model/body/c00/model.numdlb'], encrypted)
@@ -151,6 +152,30 @@ class OpenGameTests(unittest.TestCase):
         other = self.files('Other', [], mod_share.session_xor(key, 0, b'not a moveset'))
         with self.assertRaises(live_table.NewGame):
             live_table.check(self.tree, [other], [], 91, session_key=key)
+
+        # Opaque encrypted borrow store (b_<hash>/m.dat + d/<hash>.dat)
+        broot = Path(self.dir.name) / 'borrowed'
+        bdir = mod_share.borrow_dir(broot, '(Moveset) Shy Guys')
+        (bdir / 'd').mkdir(parents=True)
+        files = {
+            'plugin.nro': self.MOVESET,
+            'config.json': json.dumps({'new-dir-infos': ['fighter/pacman/c40']}).encode(),
+            'fighter/pacman/model/body/c40/model.numdlb': b'secret-model-bytes',
+        }
+        for rel, raw in files.items():
+            mod_share.borrow_file(bdir, rel).write_bytes(mod_share.session_xor(key, 0, raw))
+        meta = {'name': '(Moveset) Shy Guys', 'files': list(files)}
+        (bdir / 'm.dat').write_bytes(mod_share.session_xor(key, 0, json.dumps(meta).encode()))
+        # Confirm neither mod name nor plaintext bytes appear on disk anywhere under borrowed/
+        for p in broot.rglob('*'):
+            self.assertNotIn('shy', p.name.lower())
+            if p.is_file():
+                self.assertNotIn(b'secret-model-bytes', p.read_bytes())
+                self.assertNotIn(b'smashline_installer', p.read_bytes())
+        bmod = live_table.Mod(str(broot), '(Moveset) Shy Guys', session_key=key)
+        live_table.check(self.tree, [bmod], [], 91, session_key=key)
+        cfg = live_table.borrowed_mod_config(str(broot), ['(Moveset) Shy Guys'], key)
+        self.assertEqual(cfg['new-dir-infos'], ['fighter/pacman/c40'])
 
     def test_a_moveset_can(self):
         self.check(self.files('Shy Guys', ['fighter/pacman/model/body/c40/model.numdlb', 'fighter/pacman/param/vl.prcxml', 'ui/message/msg_name.xmsbt',

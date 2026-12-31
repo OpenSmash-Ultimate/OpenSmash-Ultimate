@@ -86,13 +86,14 @@ static int local_face(const Mod *m, u8 *out, int icon) {
     const char *source = icon ? m->icon : m->portrait;
     if (!source[0]) return 0;
     char path[1800];
-    if (m->borrowed) snprintf(path,sizeof path,"%s/borrowed/files/%s/%s",fs_run_folder(),m->item.name,source);
+    if (m->borrowed) session_borrow_file(path, sizeof path, fs_run_folder(), m->item.name, source);
     else snprintf(path, sizeof path, "%s/mods/%s/%s", root, m->item.name, source);
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     long n = !fseek(f, 0, SEEK_END) ? ftell(f) : 0;
     u8 *data = n > 0 && n <= (64 << 20) ? malloc((size_t)n) : NULL;
-    int ok = data && !fseek(f, 0, SEEK_SET) && fread(data, 1, n, f) == (size_t)n && thumbnail(data, n, out, icon);
+    int ok = data && !fseek(f, 0, SEEK_SET) && fread(data, 1, n, f) == (size_t)n &&
+             (!m->borrowed || session_crypt_xor(data, (u64)n, 0)) && thumbnail(data, n, out, icon);
     fclose(f);
     free(data);
     return ok;

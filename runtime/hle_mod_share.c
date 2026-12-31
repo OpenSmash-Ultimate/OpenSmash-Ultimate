@@ -290,9 +290,10 @@ static int read_mods(void) {
             if (icon) *icon++ = 0;
             m = &next[n++];
             if (has_borrowed) {
-                char dir[1400];
-                snprintf(dir,sizeof dir,"%s/borrowed/files/%s",fs_run_folder(),name);
-                m->borrowed = GetFileAttributesA(dir) != INVALID_FILE_ATTRIBUTES;
+                char dir[1400], meta[1500];
+                session_borrow_dir(dir, sizeof dir, fs_run_folder(), name);
+                snprintf(meta, sizeof meta, "%s/m.dat", dir);
+                m->borrowed = GetFileAttributesA(meta) != INVALID_FILE_ATTRIBUTES;
             }
             snprintf(m->item.name, NAME, "%s", name);
             m->item.key = from_hex(key);
@@ -300,6 +301,8 @@ static int read_mods(void) {
             snprintf(m->item.label, LABEL, "%s", *label ? label : name);
             if (icon && *icon && mod_share_path_ok(icon)) snprintf(m->icon, sizeof m->icon, "%s", icon);
             if (*portrait && mod_share_path_ok(portrait)) snprintf(m->portrait, sizeof m->portrait, "%s", portrait);
+        } else if (m && line[0] == 'H' && strlen(line) >= 66) {
+            m->index_hash = from_hex(line + 2);
         } else if (m && line[0] == 'S') {
             Slot s;
             if (sscanf(line + 2, "%llx\t%llx\t%u", &s.chara, &s.kind, &s.slot) != 3) continue;
@@ -734,7 +737,7 @@ static int get_open(void) {
         char args[100];
         snprintf(args,sizeof args,"session %s",session);
         if (!run || get.local || mods_run_script("mod_share.py",args,30000,NULL)) return 0;
-        snprintf(get.part,sizeof get.part,"%s/borrowed/data.part",run);
+        snprintf(get.part,sizeof get.part,"%s/borrowed/t_%s.dat",run,session);
         DWORD attrs = GetFileAttributesA(get.part);
         if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
     } else snprintf(get.part, sizeof get.part, "%s/data.part", scratch);
@@ -763,9 +766,19 @@ static int get_open(void) {
  * opens over the rest. */
 static int plan_files(void) {
     Package p = {0};
-    const u8 *packed = get.data + get.manifest_len;
-    int ok = parse_manifest(&p, get.data, get.manifest_len) && same(p.hash, get.pick.req.hash) && p.total == get.pick.item.size && p.count == get.count;
-    u64 at = aligned(get.manifest_len + 8ull * get.count);
+    u64 hdr_len = (u64)get.manifest_len + 8ull * get.count;
+    u8 *dec = NULL;
+    const u8 *hdr = get.data;
+    if (get.temporary) {
+        dec = malloc((size_t)hdr_len);
+        if (!dec) return 0;
+        memcpy(dec, get.data, (size_t)hdr_len);
+        if (!session_crypt_xor(dec, hdr_len, 0)) { free(dec); return 0; }
+        hdr = dec;
+    }
+    const u8 *packed = hdr + get.manifest_len;
+    int ok = parse_manifest(&p, hdr, get.manifest_len) && same(p.hash, get.pick.req.hash) && p.total == get.pick.item.size && p.count == get.count;
+    u64 at = aligned(hdr_len);
     for (u32 i = 0; ok && i < p.count; i++) {
         u64 n = r64(packed + 8ull * i);
         if (n > p.files[i].size || n > get.total - at) { ok = 0; break; }
@@ -773,7 +786,7 @@ static int plan_files(void) {
         at += aligned(n);
         ok = at <= get.total;
     }
-    if (!ok || at != get.total) { package_close(&p); return 0; }
+    if (!ok || at != get.total) { free(dec); package_close(&p); return 0; }
     Package *old = get.local ? &get.local->pack : NULL;
     u32 reused = 0;
     for (u32 i = 0, j = 0; old && i < p.count; i++) {
@@ -785,6 +798,7 @@ static int plan_files(void) {
         get.reused += blocks;
         reused++;
     }
+    free(dec);
     get.got += get.reused;
     get.said_got = get.got;
     get.heard = get.said_at = now();
@@ -1330,7 +1344,14 @@ static void message(u32 src, const void *data, u32 len) {
         if (len == HEAD + 4 + BLOCK && get.data && get.have && matches(r, get.pick.req)) {
             u32 b = r32(p + HEAD);
             if (b < get.limit && get.have[b] == 1) {
-                memcpy(get.data + (u64)b * BLOCK, p + HEAD + 4, BLOCK);
+                if (get.temporary) {
+                    u8 tmp[BLOCK];
+                    memcpy(tmp, p + HEAD + 4, BLOCK);
+                    if (!session_crypt_xor(tmp, BLOCK, (u64)b * BLOCK)) break;
+                    memcpy(get.data + (u64)b * BLOCK, tmp, BLOCK);
+                } else {
+                    memcpy(get.data + (u64)b * BLOCK, p + HEAD + 4, BLOCK);
+                }
                 get.have[b] = 2;
                 get.got++;
                 get.heard = now();
@@ -1374,7 +1395,8 @@ static void leave_room(void) {
     extras_drop(0);
     room.want = empty_hash;
     room.over = empty_hash;
-    room.listed = room.random = room.css = 0;
+    room.listed = room.random = room.css = room.popup = 0;
+    room.popup_until = 0;
     installed = (Pick){0};
     memset(peers, 0, sizeof peers);
     nwants = 0;
@@ -1383,6 +1405,31 @@ static void leave_room(void) {
     for (LONG i = 0; i < nmods; i++) package_close(&mods[i].pack);
     zips_drop();
     get_close();
+}
+/* Even while in the Local Wireless practice/waiting room (game_fight_on() == 1),
+ * immediately acknowledge a room member's pick when our catalog already has the
+ * exact matching hash so the other player can lock in a shared fighter. For
+ * borrowed mods (which cannot be edited on disk), also match directly without
+ * disk re-hashing. */
+static void ack_matching_picks(int fight_now) {
+    u64 t = now();
+    AcquireSRWLockExclusive(&lock);
+    for (int i = 0; i < PEERS; i++) {
+        Pick *p = peers + i;
+        Member *m = member(p->req.ip);
+        if (!m || !p->req.ip || p->hover || p->offered || !p->req.seq || !p->item.ui) continue;
+        if (t > p->heard && t - p->heard > 5000) continue;
+        if (matches(m->matched, p->req)) continue;
+        Mod *local = counterpart(&p->item);
+        if (local && (fight_now || local->borrowed) &&
+            !same(local->index_hash, empty_hash) && !same(local->index_hash, no_hash) &&
+            same(local->index_hash, p->req.hash)) {
+            settled[i] = m->matched = p->req;
+            member_has(m, (int)(local - mods), p->req.hash);
+            m->face_asked = 0;
+        }
+    }
+    ReleaseSRWLockExclusive(&lock);
 }
 static DWORD WINAPI share_thread(void *unused) {
     (void)unused;
@@ -1422,6 +1469,8 @@ static DWORD WINAPI share_thread(void *unused) {
                 if (room.fighter >= 0) room_change(-1);
                 ReleaseSRWLockExclusive(&lock);
                 picked = NULL;
+                ack_matching_picks(1);
+                preview_tick();
             }
             else if (!swap_on()) {
                 if (pick && *pick && t - in_at > 25000) {
@@ -1433,6 +1482,7 @@ static DWORD WINAPI share_thread(void *unused) {
                     ReleaseSRWLockExclusive(&lock);
                 }
                 picks_look();
+                ack_matching_picks(0);
                 preview_tick();
                 busy |= extras_tick();
                 plugin_diff_tick();
