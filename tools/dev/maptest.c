@@ -30,6 +30,8 @@
 #include <stdarg.h>
 #include "../../runtime/kernel.c"
 void rb_shadow_note(u64 at, u64 size) { (void)at; (void)size; }   /* (hle_rb_state.c: the rollback shadow's shared pages) */
+void rb_thread_record(void *kthread) { (void)kthread; }   /* (hle_rb_state.c: SSBU_THREAD_TEST) */
+void *rb_thread_ended(void) { return 0; }                 /* (hle_rb_state.c: a thread's record) */
 volatile LONG rb_vi_point;                    /* (hle_rb_core.c: the display buffer was handed out; kernel.c asks) */
 void rb_wait_point(Cpu *c) { (void)c; }
 #include "../../runtime/clock.h"
@@ -40,7 +42,7 @@ void rb_wait_point(Cpu *c) { (void)c; }
 
 /* ---- what kernel.c needs from the rest of the runtime ---------------------------------- */
 int rt_trace;
-void skyline_note_sleep(void) {}   /* (hle_skyline.c: no Skyline plugins here) */
+void skyline_note_sleep(unsigned long long ns) { (void)ns; }   /* (hle_skyline.c: no Skyline plugins here) */
 int movie_preroll_skip(u64 ns) { (void)ns; return 0; }   /* (hle_movie.c: no movie here) */
 u64 rt_clock_ns(void) { return clock_now_ns(); }
 void rt_call(Cpu *c, u64 guest_addr) { ((GuestFn *)(uintptr_t)guest_addr)(c); }

@@ -145,7 +145,8 @@ static void nm_log(const char *fmt, ...) {
     fflush(stderr);
 }
 static u64 rd64(u64 a) { return *P(u64, a); }
-static void wr64(u64 a, u64 v) { *P(u64, a) = v; }
+#define NM_PATH_ROOM 512   /* bytes that nm_path writes at most: the text, and the engine's length behind 256 of it */
+static void wr64(u64 a, u64 v) { *PW(u64, a) = v; }
 static u32 rd32(u64 a) { return *P(u32, a); }
 
 /* ---- manifests */
@@ -738,8 +739,8 @@ static void nm_h_fmt(Ctx *c, void *user) {
                 c->sp = sp;
                 return;
             }
-            *P(u8, req + 0x132) = 1;   /* "loaded", as the worker writes it */
-            *P(char, buf) = 0;         /* an empty path: the worker goes back to its queue */
+            *PW(u8, req + 0x132) = 1;   /* "loaded", as the worker writes it */
+            *PW(char, buf) = 0;        /* an empty path: the worker goes back to its queue */
             nm->answered++;
             nm_log("[registry] module request lua2cpp_%s (request object %llx): answered by OUR module (no NRO of that name); donor image %s already loaded", name,
                    (unsigned long long)req, nm->donor_module);
@@ -749,15 +750,15 @@ static void nm_h_fmt(Ctx *c, void *user) {
         return;
     }
     g_nm_o_fmt(c);
-    if (buf > 0x10000) nm_path(P(char, buf), lr);
+    if (buf > 0x10000) nm_path(G2W(buf, NM_PATH_ROOM), lr);
 }
 static ImportFn g_nm_o_path[sizeof g_nm_path_fn / sizeof g_nm_path_fn[0]];
 static void nm_h_pathfmt(Ctx *c, void *user) {
     u64 buf = c->x[0], lr = c->x[30];
     int i = (int)(intptr_t)user;
-    if (i >= NM_PATH_PRE) { if (c->x[1] > 0x10000) nm_path(P(char, c->x[1]), lr); g_nm_o_path[i](c); return; }
+    if (i >= NM_PATH_PRE) { if (c->x[1] > 0x10000) nm_path(G2W(c->x[1], NM_PATH_ROOM), lr); g_nm_o_path[i](c); return; }
     g_nm_o_path[i](c);
-    if (buf > 0x10000) nm_path(P(char, buf), lr);
+    if (buf > 0x10000) nm_path(G2W(buf, NM_PATH_ROOM), lr);
 }
 
 /* N9: the picture files of a new roster row: the donor's picture path answered with the fighter's own
@@ -838,8 +839,8 @@ static void nm_h_nameid(Ctx *c, void *user) {
         if (!nm->display[0]) continue;
         snprintf(t, sizeof t, "ui_chara_%s", nm->f.name);
         if ((id & 0xffffffffffull) != nm_hash40(t) || !nm_mem_ok(out, 0x48)) continue;
-        char *text = P(char, out + 8);
-        i32 *len = P(i32, out + 4);
+        char *text = G2W(out + 8, 0x40);
+        i32 *len = PW(i32, out + 4);
         size_t was = strnlen(text, 0x40);
         if (was >= 0x40 || (i32)was != *len) {
             if (nm->nameid_calls++ < 3) nm_log("[registry] name_id of ui_chara_%s (by %llx): the answer does not have the expected shape: left as it is", nm->f.name, (unsigned long long)lr);
@@ -851,7 +852,7 @@ static void nm_h_nameid(Ctx *c, void *user) {
         *len = (i32)strlen(nm->f.name);
         u32 hs = 0x811c9dc5u;   /* out + 0: the string's own checksum, as the engine's append recomputes it */
         for (const char *q = nm->f.name; *q; q++) hs = (hs * 0x89u) ^ (u8)*q;
-        *P(u32, out) = hs;
+        *PW(u32, out) = hs;
         return;
     }
 }

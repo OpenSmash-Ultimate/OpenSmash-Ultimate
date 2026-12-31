@@ -19,7 +19,11 @@ damaged(output, objs): the objects the linker's words name as unreadable, and, w
 header, a section header, a 4 KB page of code, the string table, a symbol. Only x64 COFF objects are
 judged (not bigobj, import objects or libraries). remove(paths): removed; the build's record then
 finds them missing (objcache.NEW) and compiles them again. SSBU_DAMAGED_OBJECTS=0: nothing removed,
-as before."""
+as before.
+
+forget(output, ...): the modules whose functions the linker missed, made again. Either way recomp.py ends with cc.LINK_AGAIN, and
+build_game.py runs it again by itself, twice at most."""
+import bisect
 import os
 import re
 import struct
@@ -118,6 +122,39 @@ def damaged(output, objs):
     if re.search(r"undefined symbol|should not refer to special section", output or "", re.I):
         found += [o for o in objs if o.lower().endswith(".obj") and o not in found and zeroed(o)]
     return found
+
+
+MISSING = re.compile(r"undefined symbol[^\n]*?\bf_([0-9a-f]{8,})", re.I)   # (a function of the game: f_<its address>)
+AGAIN = "damaged object file"    # (remove's line has it: what is gone can be made again)
+
+
+def owners(output, modules):
+    """The modules (of modules: {name: base}) that the game's functions the linker did not find belong to."""
+    placed = sorted((base, name) for name, base in modules.items())
+    found = {bisect.bisect_right(placed, (int(a, 16), "\uffff")) - 1 for a in MISSING.findall(output or "")}
+    return [placed[i][1] for i in sorted(found) if i >= 0]
+
+
+def forget(output, modules, folders, log=print):
+    """After a link that lacks functions of the game: the modules they belong to are written and compiled again whole by the next
+    run. (An object that is there and current by the record, and lacks them: two builds in one folder left one, 0.6.5. Nothing in it
+    is zeros, so damaged() has nothing to say.) Their names."""
+    import modcache
+    gone = []
+    for name in owners(output, modules) if enabled() else []:
+        folder = folders.get(name)
+        if folder and os.path.isdir(folder):
+            for n in os.listdir(folder):
+                if n.startswith("g") and n.lower().endswith(".obj"):
+                    try:
+                        os.remove(os.path.join(folder, n))
+                    except OSError:
+                        pass
+            modcache.clear_stamp(folder)
+            gone.append(name)
+    if gone:
+        log(f"functions of {', '.join(gone)} are missing from what is compiled: written and compiled again")
+    return gone
 
 
 def remove(paths):

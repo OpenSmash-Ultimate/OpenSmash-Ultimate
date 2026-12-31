@@ -93,6 +93,26 @@ class CompileCrashTests(unittest.TestCase):
         for noise in ('Program arguments', '#0 0x', 'PLEASE submit'):
             self.assertNotIn(noise, text)
 
+    def test_another_compiler_is_not_blamed_on_the_pc(self):
+        """(0.6.5: Swift's clang, first on the PATH, stopped at one function each time; the text spoke of the PC's memory)"""
+        steps = ladder.Ladder(lambda *a: 1.0, 'clang-cl', lambda m: None, others='clang version 21.1.6, clang-cl on the PATH')
+        self.assertFalse(steps.gave_up)
+        with mock.patch.object(ladder, 'run', side_effect=Compiler({'b.c': [(1, CRASH)]})):
+            failures = cc.compile_each([('b.c', 'b.obj', '/O2')], 2, steps=steps)
+        self.assertTrue(steps.gave_up)
+        self.assertIn('clang version 21.1.6, clang-cl on the PATH) crashed on this file 3 times', failures[0][1])
+        self.assertNotIn('memory', failures[0][1].split('\n')[0])
+
+    def test_which_compiler_is_another(self):
+        with mock.patch.dict(os.environ), mock.patch.object(cc, 'clang_version', lambda c: (21, 'clang version 21.1.6')):
+            os.environ.pop('SSBU_CLANG', None)
+            for clang, other in ((os.path.join(cc.DEPS_LLVM, 'bin', 'clang-cl.exe'), False), (sys.executable, True)):
+                with mock.patch.object(cc, 'CLANG', clang), mock.patch.object(cc, 'TOOLCHAIN', 'its words'):
+                    self.assertEqual(cc.others(), 'clang version 21.1.6, its words' if other else None)
+            os.environ['SSBU_CLANG'] = sys.executable   # (the player's own choice: not replaced)
+            with mock.patch.object(cc, 'CLANG', sys.executable):
+                self.assertIsNone(cc.others())
+
     def test_files_built_at_O1_are_tried_at_O1_again(self):
         _failures, calls, _log = run({'b.c': [(1, CRASH)]}, jobs=[('b.c', 'b.obj', '/O1')])
         self.assertEqual([c[1] for c in calls], ['/O1', '/O1', '/O1'])

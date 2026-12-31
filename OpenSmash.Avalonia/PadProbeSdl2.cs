@@ -36,6 +36,7 @@ namespace OpenSmash.Launcher
         readonly IndexPtrFn? open; readonly GuidFn? guid; readonly PtrPtrFn? name; readonly PtrIntFn? type, attached; readonly PtrFn? close;
         readonly VoidFn? update; readonly ButtonFn? button; readonly AxisFn? axis;
         readonly Dictionary<uint, (IntPtr Gp, PadDevice Pad)> opened = new();
+        readonly PadTriggers triggers = new();
         bool started;
         public string Problem { get; } = "";
 
@@ -113,9 +114,16 @@ namespace OpenSmash.Launcher
             update!();
             for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++)
                 if (button!(known.Gp, b) != 0) held.Add(PadProfile.Sources[b]);
-            if (axis!(known.Gp, 4) > 16000) held.Add("lefttrigger");    // (SDL_CONTROLLER_AXIS_TRIGGERLEFT, past half way)
-            if (axis!(known.Gp, 5) > 16000) held.Add("righttrigger");
+            if (triggers.Held(id, 4, axis!(known.Gp, 4))) held.Add("lefttrigger");    // (SDL_CONTROLLER_AXIS_TRIGGERLEFT, past half way)
+            if (triggers.Held(id, 5, axis!(known.Gp, 5))) held.Add("righttrigger");
             return held;
+        }
+
+        public (int X, int Y) Stick(uint id, bool right)
+        {
+            if (!started || !opened.TryGetValue(id, out var known)) return (0, 0);
+            int a = right ? 2 : 0;   // (SDL_CONTROLLER_AXIS_LEFTX, LEFTY / RIGHTX, RIGHTY)
+            return (axis!(known.Gp, a), axis!(known.Gp, a + 1));
         }
 
         public void Dispose()

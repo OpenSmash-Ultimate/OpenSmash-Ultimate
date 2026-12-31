@@ -41,7 +41,7 @@ static U32 nmodules, exe_module;
  * suspended thread may hold. */
 #define STACK_DEPTH 24
 #define MAX_STACKS 65536
-typedef struct Stack { U32 thread, depth, waiting; U64 pc[STACK_DEPTH]; } Stack;   /* waiting: in a system call (only the guest main thread's) */
+typedef struct Stack { U32 thread, depth, waiting, ms; U64 pc[STACK_DEPTH]; } Stack;   /* waiting: in a system call (only the guest main thread's) */
 static Stack *stacks;
 static U32 nstacks;
 
@@ -402,6 +402,21 @@ static void report(U64 total, U64 busy) {
     FILE *f = fopen(path, "w");
     if (!f) { fprintf(stderr, "[profile] cannot write %s (errno %d)\n", path, errno); f = stderr; }
     fprintf(f, "Sampling profile: %.0f s, %llu samples (%llu busy, %llu in system calls - mostly waiting)\n\n", duration, total, busy, total - busy);
+    if (getenv("SSBU_PROFILE_RAW")) {   /* (tests: every stack sampled, raw, for tools that name the game DLL's functions from its map) */
+        char rp[MAX_PATH + 8];
+        snprintf(rp, sizeof rp, "%s.raw", path);
+        FILE *r = fopen(rp, "w");
+        if (r) {
+            for (U32 i = 0; i < nmodules; i++) fprintf(r, "M %llx %llx %s\n", modules[i].base, modules[i].size, modules[i].name);
+            for (U32 i = 0; i < nthreads; i++) fprintf(r, "T %u %lu %ls\n", i, threads[i].tid, threads[i].desc);
+            for (U32 i = 0; i < nstacks; i++) {
+                fprintf(r, "S %u %u %u", stacks[i].thread, stacks[i].waiting, stacks[i].ms);
+                for (U32 d = 0; d < stacks[i].depth; d++) fprintf(r, " %llx", stacks[i].pc[d]);
+                fputc('\n', r);
+            }
+            fclose(r);
+        }
+    }
 
     fprintf(f, "Threads (samples, busy %%):\n");
     for (U32 i = 0; i < nthreads; i++)
@@ -511,6 +526,7 @@ static DWORD WINAPI sampler(void *arg) {
                 k->thread = (U32)(ts - threads);
                 k->waiting = waiting;
                 k->depth = walk(&ctx, k->pc);
+                k->ms = (U32)(t * 1000);   /* (SSBU_PROFILE_RAW: when, from the start) */
             }
             ResumeThread(handles[i]);
             if (!got) continue;
@@ -539,6 +555,8 @@ void profile_start(double seconds) {
     if (InterlockedCompareExchange(&running, 1, 0)) return;   /* one at a time */
     if (!table) table = malloc(sizeof *table * SLOTS);
     if (!stacks) stacks = malloc(sizeof *stacks * MAX_STACKS);
+    {   const char *e = getenv("SSBU_PROFILE_SECONDS");   /* (tests: another length than the caller's, e.g. a boot's few seconds) */
+        if (!gated && e && atof(e) > 0) seconds = atof(e); }
     duration = seconds;
     fprintf(stderr, "[profile] sampling for %.0f s%s\n", seconds, gated ? ", only the frames run again" : "");
     CloseHandle(CreateThread(NULL, 0, sampler, NULL, 0, NULL));

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -26,6 +27,35 @@ def coff(code=b'\x90' * 8192, nsym=2):
     section = struct.pack('<8sIIIIIIHHI', b'.text', 0, 0, len(code), code_ptr, 0, 0, 0, 0, 0x60000020)
     body = header + section
     return body + bytes(code_ptr - len(body)) + code + syms + strtab
+
+
+class MissingTests(unittest.TestCase):
+    MODULES = {'main': 0x7100000000, 'lua2cpp_bayonetta': 0x7200000000, 'lua2cpp_brave': 0x7201000000, 'lua2cpp_kamui': 0x721c000000}
+
+    def test_whose_functions_the_linker_missed(self):
+        said = ('lld-link: error: undefined symbol: f_72001cb4c0\n>>> referenced by build\\nro\\lua2cpp_bayonetta\\g_module.obj\n'
+                'lld-link: error: undefined symbol: f_72001cb490_orig\nlld-link: error: undefined symbol: f_721c020870\n')
+        self.assertEqual(objcheck.owners(said, self.MODULES), ['lua2cpp_bayonetta', 'lua2cpp_kamui'])
+        for other in ('', 'lld-link: error: undefined symbol: rt_trap\n', 'lld-link: error: could not open f_72001cb4c0\n'):
+            self.assertEqual(objcheck.owners(other, self.MODULES), [])
+
+    def test_the_module_is_made_again_whole(self):
+        with tempfile.TemporaryDirectory() as d:
+            folders = {}
+            for name in self.MODULES:
+                folders[name] = os.path.join(d, name)
+                os.makedirs(folders[name])
+                for n in ('g0000.obj', 'g0002_occ.obj', 'g_module.obj', 'g0000.c', 'module.txt', 'manifest.tsv'):
+                    Path(folders[name], n).write_text('x')
+            log = []
+            said = 'lld-link: error: undefined symbol: f_72001cb4c0\n'
+            with mock.patch.dict(os.environ, {'SSBU_DAMAGED_OBJECTS': '0'}):
+                self.assertEqual(objcheck.forget(said, self.MODULES, folders, log.append), [])
+            self.assertEqual(objcheck.forget(said, self.MODULES, folders, log.append), ['lua2cpp_bayonetta'])
+            self.assertEqual(sorted(os.listdir(folders['lua2cpp_bayonetta'])), ['g0000.c', 'manifest.tsv'])
+            self.assertEqual(len(os.listdir(folders['lua2cpp_brave'])), 6)
+            self.assertIn('lua2cpp_bayonetta', log[0])
+            self.assertEqual(objcheck.forget('lld-link: error: undefined symbol: rt_x\n', self.MODULES, folders, log.append), [])
 
 
 class ZeroedTests(unittest.TestCase):

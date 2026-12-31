@@ -35,6 +35,7 @@ HLE(_ZN2nn2oe25TryPopNotificationMessageEPj) { c->x[0] = 0; }       /* no messag
  * auto or missing: the system's), else the system's display language - Windows' user interface
  * language (not its regional format), or LANG / LC_ALL elsewhere. Asked once; logged once. */
 static u64 desired_code;
+static const char *desired_name;      /* desired_code, as the text it is */
 static const char *chosen_language;   /* the pick when SSBU_LANGUAGE or display.ini named a language the game has */
 static BOOL CALLBACK find_language(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
@@ -65,6 +66,7 @@ static BOOL CALLBACK find_language(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     fprintf(stderr, "[env] the game's language: %s (from %s, \"%s\")\n", pick, from, name);
     if (chosen && language_known(name)) chosen_language = pick;   /* (a typo is not a choice: the save keeps its own) */
     desired_code = v;
+    desired_name = pick;
     return TRUE;
 }
 /* (asked by the game's thread and by the save's reader: worked out once, InitOnce) */
@@ -81,10 +83,22 @@ int save_language_wanted(const char **code) {
     if (code) *code = chosen_language;
     return chosen_language ? language_save_value(chosen_language) : -1;
 }
+/* (hle_fs.c) The text language a save the game makes now will hold: that of the language the game is given. */
+int save_language_new(const char **code) {
+    desired_language();
+    *code = desired_name;
+    return language_save_value(desired_name);
+}
 HLE(_ZN2nn2oe18GetDesiredLanguageEv) { c->x[0] = desired_language(); }   /* a LanguageCode, by value */
 HLE(_ZN2nn2oe25GetProgramTotalActiveTimeEv) { c->x[0] = rt_now_ns(); }
-HLE(_ZN2nn2oe24GetExpectedVolumeBalanceEPfS1_) { *P(f32, c->x[0]) = 1.0f; *P(f32, c->x[1]) = 1.0f; }
-HLE(_ZN2nn2oe28RequestToRelaunchApplicationEv) { rt_fatal("the game asked to be relaunched"); }
+HLE(_ZN2nn2oe24GetExpectedVolumeBalanceEPfS1_) { *PW(f32, c->x[0]) = 1.0f; *PW(f32, c->x[1]) = 1.0f; }
+/* Options > Language, once a language is picked: the game saves it and asks the console to start it again (0.6.4-rc.4: a player's
+ * choice there was shown and sent as a crash). As the settings menu's restart: the save is written by now. */
+HLE(_ZN2nn2oe28RequestToRelaunchApplicationEv) {
+    fprintf(stderr, "[env] the game asks to be started again (its Options > Language does)\n");
+    settings_restart();
+    rt_fatal("the game asked to be started again, and that did not work: start it again yourself, nothing is lost");
+}
 /* Requests that only matter to the console's system software. */
 HLE(_ZN2nn2oe15SetCpuBoostModeENS0_12CpuBoostModeE) { (void)c; }
 HLE(_ZN2nn2oe16DisableRecordingEv) { (void)c; }
@@ -110,7 +124,7 @@ static i64 steady_seconds(void) { return 1000000 + (i64)(rt_now_ns() / 100000000
 
 static void steady_point(u64 out) {   /* SteadyClockTimePoint: { s64 seconds; Uuid source } */
     st64(out, (u64)steady_seconds());
-    memcpy(P(void, out + 8), STEADY_SOURCE, 16);
+    memcpy(G2W(out + 8, 16), STEADY_SOURCE, 16);
 }
 
 /* CalendarTime { s16 year; s8 month, day, hour, minute, second; } and
@@ -128,10 +142,10 @@ static void calendar(u64 out, u64 info, i64 posix) {
     if (info) {
         long offset;
         _get_timezone(&offset);
-        memset(P(void, info), 0, 0x18);
+        memset(G2W(info, 0x18), 0, 0x18);
         st32(info, (u32)lt.tm_wday);
         st32(info + 4, (u32)lt.tm_yday);
-        memcpy(P(void, info + 8), "LOCAL", 5);
+        memcpy(G2W(info + 8, 5), "LOCAL", 5);
         st32(info + 16, lt.tm_isdst > 0);
         st32(info + 20, utc ? 0u : (u32)(-offset + (lt.tm_isdst > 0 ? 3600 : 0)));
     }
@@ -181,7 +195,7 @@ HLE(_ZN2nn4time11ToPosixTimeEPiPNS0_9PosixTimeEiRKNS0_12CalendarTimeE) {   /* (c
 HLE(_ZN2nn4time13ClockSnapshot29CreateWithStandardSystemClockEPS1_) {
     u64 s = c->x[0];
     i64 now = rb_net_fixed_clock() ? (i64)NET_FIXED_TIME : (i64)time(NULL), steady = steady_seconds();   /* (FIXCLOCK) */
-    memset(P(void, s), 0, 0xD0);
+    memset(G2W(s, 0xD0), 0, 0xD0);
     for (u64 ctx = s; ctx <= s + 0x20; ctx += 0x20) {
         st64(ctx, (u64)(now - steady));
         steady_point(ctx + 8);
@@ -191,7 +205,7 @@ HLE(_ZN2nn4time13ClockSnapshot29CreateWithStandardSystemClockEPS1_) {
     calendar(s + 0x50, s + 0x60, now);
     calendar(s + 0x58, s + 0x78, now);
     steady_point(s + 0x90);
-    memcpy(P(void, s + 0xA8), "UTC", 3);
+    memcpy(G2W(s + 0xA8, 3), "UTC", 3);
     st8(s + 0xCC, 1);
     c->x[0] = 0;
 }
@@ -267,9 +281,9 @@ HLE(_ZN2nn7account16ShowUserSelectorEPNS0_3UidERKNS0_21UserSelectionSettingsE) {
     c->x[0] = 0;
 }
 HLE(_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE) {   /* Nickname { char[33] } */
-    memset(P(void, c->x[0]), 0, 33);
+    memset(G2W(c->x[0], 33), 0, 33);
     const char *name = net_configured() ? net_player_name() : "Player";
-    memcpy(P(void, c->x[0]), name, strlen(name) < 32 ? strlen(name) : 32);
+    memcpy(G2W(c->x[0], strlen(name) < 32 ? strlen(name) : 32), name, strlen(name) < 32 ? strlen(name) : 32);
     c->x[0] = 0;
 }
 /* The local user is always present and "open" (selected for the game). */
@@ -309,7 +323,7 @@ HLE(_ZN2nn7account26GetNetworkServiceAccountIdEPNS0_23NetworkServiceAccountIdERK
  * letters) picks it; US otherwise. */
 HLE(_ZN2nn7account29LoadCachedNintendoAccountInfoEPNS0_25CachedNintendoAccountInfoERKNS0_10UserHandleEPvm) {
     if (!net_configured()) { c->x[0] = R_UNAVAILABLE; return; }
-    char *info = P(char, c->x[0]);
+    char *info = G2W(c->x[0], 36);
     const char *country = getenv("SSBU_ONLINE_COUNTRY");
     memset(info, 0, 36);
     memcpy(info, "1990-01-01", 10);
@@ -322,7 +336,7 @@ HLE(_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandl
     char token[160];
     int n = snprintf(token, sizeof token, "ssbu-port.1.%016llx.%s", (unsigned long long)nsa_id(), net_player_name());
     if (n < 0 || (u64)n >= sizeof token || (u64)n + 1 > c->x[2]) { c->x[0] = R_UNAVAILABLE; return; }
-    memcpy(P(char, c->x[1]), token, (size_t)n + 1);
+    memcpy(G2W(c->x[1], (size_t)n + 1), token, (size_t)n + 1);
     st64(c->x[0], (u64)n);
     c->x[0] = 0;
 }
@@ -383,7 +397,7 @@ HLE(_ZN2nn3pdm30QueryApplicationPlayStatisticsEPNS0_25ApplicationPlayStatisticsE
 }
 
 /* ---- name service (network status: hle_net.c) ------------------------------------ */
-HLE(_ZN2nn3nsd9ResolveExEPNS0_4FqdnERKS1_) { memcpy(P(void, c->x[0]), P(void, c->x[1]), 256); c->x[0] = 0; }
+HLE(_ZN2nn3nsd9ResolveExEPNS0_4FqdnERKS1_) { memcpy(G2W(c->x[0], 256), P(void, c->x[1]), 256); c->x[0] = 0; }
 
 /* ---- errors ---------------------------------------------------------------------- */
 /* The console's error viewer shows "Error Code: 2MMM-DDDD" in a dialog, and the game waits until the
@@ -393,15 +407,21 @@ HLE(_ZN2nn3nsd9ResolveExEPNS0_4FqdnERKS1_) { memcpy(P(void, c->x[0]), P(void, c-
 void watchdog_pause(int on);   /* debug_watchdog.c */
 void *gfx_window_handle(void);
 void menu_toast(const char *text);   /* gpu_menu.h */
+int menu_lobby_refused(void);
 static void error_dialog(u32 category, u32 number) {
     /* (2306: the game's online service - most often its login at the start, when the lobby's game server does not
      * answer. Players saw "Error Code: 2306-0103" as a box over the game at every start while offline play went on
      * fine (#195, a player's report 2026-11-11): a message at the bottom of the picture instead, the game not held.) */
+    if ((category == 2306 || category == 2124) && menu_lobby_refused()) return;   /* (2124-0300: no network. The lobby did answer: update, or sign in) */
     if (category == 2306) {
         char t[160];
         snprintf(t, sizeof t, "Online: the game server didn't answer (error %04u-%04u). Offline play works; online, check online_server.txt.",
                  category, number);
         menu_toast(t);
+        return;
+    }
+    if (category == 2214 && number == 101) {   /* (hle_offline.c: the video maker) */
+        menu_toast("Replays can't be turned into videos in OpenSmash yet.");
         return;
     }
 #ifdef _WIN32

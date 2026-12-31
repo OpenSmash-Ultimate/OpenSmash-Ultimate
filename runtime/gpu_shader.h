@@ -24,6 +24,9 @@ typedef struct ShaderInfo {
     int stage;
     u32 cbuf_mask;                 /* constant buffer slots read */
     u32 cbuf_extent[18];           /* bytes of each read at most (~0u: indexed, so all of it) */
+#ifdef __APPLE__   /* (Windows and Linux keep this structure on disk: theirs stays as it was) */
+    u32 cbuf_fixed[18];            /* MSL: bytes of each its fixed addresses need, read without a check: the renderer binds as many, zeros past the buffer's own end */
+#endif
     u32 inputs;                    /* generic attributes read (vertex: from streams; pixel: interpolated) */
     u32 outputs;                   /* vertex: generic attributes written */
     u8 interp[32];                 /* pixel: per generic input, 1 flat, 2 perspective, 3 linear */
@@ -87,12 +90,17 @@ char *shader_translate(int lang, const u8 *program, u32 size, int stage, u32 vs_
 /* And a pixel shader with the alpha test, as shader_hlsl_alpha_tested's, in any of them. */
 char *shader_translate_alpha_tested(int lang, const u8 *program, u32 size, u32 vs_outputs, ShaderInfo *info, CbufReader *read, void *user);
 
+/* SSBU_MSL_OLD=1: Metal's texts as version 1003 had them, under that version's names (shader_msl_version), to compare. */
+int shader_msl_old(void);
+
 /* ---- Metal (SHADER_MSL) -------------------------------------------------------------------
  * Entry points vs_main, ps_main, cs_main, each with, in its stage's argument tables:
  *   buffer(0)     DrawParams (set*Bytes)
  *   buffer(1)     ShaderBinds: the stage's raw buffers by GPU address and size (set*Bytes, its first
  *                 shader_binds_size(stage) bytes); each buffer made resident (useResource, a
- *                 residency set or a heap). Words past a size read 0, and are not written.
+ *                 residency set or a heap). Words past a size read 0, and are not written - but a constant
+ *                 buffer's words at fixed addresses are read as they are: at least ShaderInfo.cbuf_fixed
+ *                 bytes must be there, zeros where the buffer is shorter, also for one not bound at all
  *   texture(k)    texture k of ShaderInfo.tex, of the type shader_msl_texture says
  *   sampler(k)    its sampler, for k < shader_msl_samplers(info)
  * A pixel shader's outputs are typed by function constant SHADER_MSL_RT_TYPES (a uint, 2 bits a
@@ -158,6 +166,49 @@ typedef struct DrawParams {
                             * and 2i + 1's render scale, as swz has it in HLSL (the low half texture 2i's) */
 } DrawParams;
 
+/* A vertex attribute's words as glslang's HLSL reads them (VERTEX_FETCH_WORDS), from DrawParams' (raw: as the comment of
+ * attr says) and the draw's base instance, each draw being one instance:
+ *   x  bits: 0 components of 32 bits, 1 of 16 (neither: 8, or 10, 10, 10, 2), 2 signed, 3 made floats (divided by z), 4 not
+ *      under -1, 5 float from all 32 bits unsigned, 6 half floats, 7 to 10 has x, y, z, w (else 0, 0, 0, 1), 11 that 1 is
+ *      1.0f, 12 there is something to read; from 20 the stride
+ *   y  where vertex 0 is in the stream, in bytes
+ *   z  the divisor, a float
+ *   w  how far up x's, y's and z's bits go (5 bits each: w's are at the top of its word), then how far down those three
+ *      and w's (5 each); from 25 w's own divisor, 0: z's.
+ * 0 when there is a component order it can't say (32 or 16 bits with red and blue swapped: none seen in the game). */
+static inline int shader_attr_format(u32 out[4], u32 fmt) {   /* (the format's part: x without the stride, z, w) */
+    u32 size = (fmt >> 21) & 0x3F, type = (fmt >> 27) & 7, swap = fmt >> 31, bits, n;
+    out[0] = out[1] = out[2] = out[3] = 0;
+    switch (size) {
+    case 0x01: n = 4; bits = 32; break; case 0x02: n = 3; bits = 32; break; case 0x04: n = 2; bits = 32; break; case 0x12: n = 1; bits = 32; break;
+    case 0x03: n = 4; bits = 16; break; case 0x05: n = 3; bits = 16; break; case 0x0F: n = 2; bits = 16; break; case 0x1B: n = 1; bits = 16; break;
+    case 0x0A: case 0x33: n = 4; bits = 8; break; case 0x13: n = 3; bits = 8; break; case 0x18: case 0x32: n = 2; bits = 8; break;
+    case 0x1D: case 0x34: n = 1; bits = 8; break; case 0x30: n = 4; bits = 10; break;
+    default: return 1;   /* (0, 0, 0, 1.0f, as when nothing is bound) */
+    }
+    int conv = type == 1 || type == 2 || type == 5 || type == 6, sgn = type == 1 || type == 3 || type == 6;
+    u32 has = (1u << n) - 1, down = 32 - bits, up[3];
+    for (u32 i = 0; i < 3; i++) up[i] = bits == 32 ? 0 : bits == 16 ? (i & 1 ? 0 : 16) : 32 - bits * (i + 1);
+    if (swap) { u32 t = up[0]; up[0] = up[2]; up[2] = t; has = (has & 10) | (has & 1) << 2 | (has >> 2 & 1); }
+    out[0] = (bits == 32) | (bits == 16) << 1 | sgn << 2 | conv << 3 | (type == 1) << 4 | (conv && !sgn && bits == 32) << 5 | (type == 7 && bits == 16) << 6
+           | has << 7 | (conv || type == 7) << 11 | 1u << 12;
+    float full = bits == 32 ? 4294967295.0f : (float)((1u << bits) - 1), by = type == 2 ? full : type == 1 ? full * 0.5f - 0.5f : 1.0f;
+    memcpy(&out[2], &by, 4);
+    out[3] = up[0] | up[1] << 5 | up[2] << 10 | down << 15 | (bits == 10 ? 30 : down) << 20 | (bits == 10 ? (type == 2 ? 3u : 1u) : 0) << 25;
+    return !(swap && bits >= 16);
+}
+typedef struct AttrMemo { u32 known, fmt, words[4]; } AttrMemo;   /* (an attribute's last format: most draws' is the one before's) */
+static inline int shader_attr_words(u32 out[4], const u32 raw[4], u32 base_instance, AttrMemo *m) {
+    u32 fmt = raw[0] & 0xFFE00000u, stride = raw[1] & 0xFFF, at = (raw[0] >> 7) & 0x3FFF;
+    if (raw[0] & 0x40 || !raw[3]) { out[0] = out[1] = out[2] = out[3] = 0; return 1; }
+    if (!m->known || m->fmt != fmt) { m->known = shader_attr_format(m->words, fmt) ? 1 : 2; m->fmt = fmt; }
+    out[0] = m->words[0] | (raw[2] ? 0 : stride << 20);
+    out[1] = raw[2] ? at + base_instance * stride : at;   /* (instance 0 of the draw) */
+    out[2] = m->words[2];
+    out[3] = m->words[3];
+    return m->known == 1;
+}
+
 /* Bytes of a program up to its end (header included), reading at most `max`. */
 u32 shader_size(const u8 *program, u32 max);
 /* Does the program read its pixel's position or step in texels (its translation then takes the
@@ -170,3 +221,8 @@ int shader_uses_stacks(const u8 *program, u32 size);
  * names follow it (gpu_shader_cache.h shader_cache_spv_version). */
 void shader_set_exact_f16(int on);
 int shader_exact_f16(void);
+/* (Linux, Vulkan) glslang's HLSL of vertex programs without the vertex fetch: each attribute is an input the card fetches
+ * itself (VK_EXT_vertex_input_dynamic_state: gpu_vk.c vertex_input). The game sets it for NVIDIA's cards that
+ * have the extensions, SSBU_VK_VERTEX_INPUT=0 / 1 over that; the tools ask that variable alone (shader_aot.py vertices_by_card). As exact_f16: set before the first translation, its SPIR-V under names of its own. */
+void shader_set_vertex_input(int on);
+int shader_vertex_input(void);

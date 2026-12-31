@@ -1,0 +1,564 @@
+diff --git a/source/opt/def_use_manager.cpp b/source/opt/def_use_manager.cpp
+index d54fdb65..20bac8c0 100644
+--- a/source/opt/def_use_manager.cpp
++++ b/source/opt/def_use_manager.cpp
+@@ -14,19 +14,63 @@
+ 
+ #include "source/opt/def_use_manager.h"
+ 
++#include <algorithm>
++#include <cstdio>
++
+ namespace spvtools {
+ namespace opt {
+ namespace analysis {
+ 
++size_t DefUseManager::UpperBound(const UserList& l, uint32_t uid) {
++  size_t lo = 0, hi = l.size();
++  while (lo < hi) {
++    size_t mid = (lo + hi) / 2;
++    if (l[mid]->unique_id() <= uid)
++      lo = mid + 1;
++    else
++      hi = mid;
++  }
++  return lo;
++}
++
++void DefUseManager::AddUser(Instruction* def, Instruction* user) {
++  // (std::set::insert of {def, user}: nothing when an entry of equal unique ids is there)
++  UserList& l = users_.get(def->unique_id());
++  const uint32_t uid = user->unique_id();
++  if (l.empty() || l.back()->unique_id() < uid) {
++    l.push_back(user);
++  } else {
++    size_t i = UpperBound(l, uid);
++    if (i > 0 && l[i - 1]->unique_id() == uid) return;
++    l.insert(i, user);
++  }
++  users_version_++;
++}
++
++void DefUseManager::RemoveUser(Instruction* def, const Instruction* user) {
++  // (std::set::erase({def, user}): the entry of equal unique ids, if any)
++  if (!def) return;
++  UserList* l = users_.find(def->unique_id());
++  if (!l) return;
++  const uint32_t uid = user->unique_id();
++  size_t i = UpperBound(*l, uid);
++  if (i == 0 || (*l)[i - 1]->unique_id() != uid) return;
++  l->erase_at(i - 1);
++  if (l->empty()) users_.erase(def->unique_id());
++  users_version_++;
++}
++
+ void DefUseManager::AnalyzeInstDef(Instruction* inst) {
+   const uint32_t def_id = inst->result_id();
+   if (def_id != 0) {
+-    auto iter = id_to_def_.find(def_id);
+-    if (iter != id_to_def_.end()) {
++    if (def_id < id_to_def_.size() && id_to_def_[def_id]) {
+       // Clear the original instruction that defining the same result id of the
+       // new instruction.
+-      ClearInst(iter->second);
++      ClearInst(id_to_def_[def_id]);
+     }
++    if (def_id >= id_to_def_.size())
++      id_to_def_.resize(std::max<size_t>(def_id + 1, id_to_def_.size() * 2),
++                        nullptr);
+     id_to_def_[def_id] = inst;
+   } else {
+     ClearInst(inst);
+@@ -37,10 +81,10 @@ void DefUseManager::AnalyzeInstUse(Instruction* inst) {
+   // Create entry for the given instruction. Note that the instruction may
+   // not have any in-operands. In such cases, we still need a entry for those
+   // instructions so this manager knows it has seen the instruction later.
+-  auto* used_ids = &inst_to_used_ids_[inst];
++  auto* used_ids = &used_ids_.get(inst);
+   if (used_ids->size()) {
+     EraseUseRecordsOfOperandIds(inst);
+-    used_ids = &inst_to_used_ids_[inst];
++    used_ids = &used_ids_.get(inst);
+   }
+   used_ids->clear();  // It might have existed before.
+ 
+@@ -54,7 +98,7 @@ void DefUseManager::AnalyzeInstUse(Instruction* inst) {
+         uint32_t use_id = inst->GetSingleWordOperand(i);
+         Instruction* def = GetDef(use_id);
+         assert(def && "Definition is not registered.");
+-        id_to_users_.insert(UserEntry{def, inst});
++        if (def) AddUser(def, inst);  // (a {nullptr, inst} entry was never visited)
+         used_ids->push_back(use_id);
+       } break;
+       default:
+@@ -74,8 +118,7 @@ void DefUseManager::AnalyzeInstDefUse(Instruction* inst) {
+ void DefUseManager::UpdateDefUse(Instruction* inst) {
+   const uint32_t def_id = inst->result_id();
+   if (def_id != 0) {
+-    auto iter = id_to_def_.find(def_id);
+-    if (iter == id_to_def_.end()) {
++    if (!GetDef(def_id)) {
+       AnalyzeInstDef(inst);
+     }
+   }
+@@ -83,32 +126,11 @@ void DefUseManager::UpdateDefUse(Instruction* inst) {
+ }
+ 
+ Instruction* DefUseManager::GetDef(uint32_t id) {
+-  auto iter = id_to_def_.find(id);
+-  if (iter == id_to_def_.end()) return nullptr;
+-  return iter->second;
++  return id < id_to_def_.size() ? id_to_def_[id] : nullptr;
+ }
+ 
+ const Instruction* DefUseManager::GetDef(uint32_t id) const {
+-  const auto iter = id_to_def_.find(id);
+-  if (iter == id_to_def_.end()) return nullptr;
+-  return iter->second;
+-}
+-
+-DefUseManager::IdToUsersMap::const_iterator DefUseManager::UsersBegin(
+-    const Instruction* def) const {
+-  return id_to_users_.lower_bound(
+-      UserEntry{const_cast<Instruction*>(def), nullptr});
+-}
+-
+-bool DefUseManager::UsersNotEnd(const IdToUsersMap::const_iterator& iter,
+-                                const IdToUsersMap::const_iterator& cached_end,
+-                                const Instruction* inst) const {
+-  return (iter != cached_end && iter->def == inst);
+-}
+-
+-bool DefUseManager::UsersNotEnd(const IdToUsersMap::const_iterator& iter,
+-                                const Instruction* inst) const {
+-  return UsersNotEnd(iter, id_to_users_.end(), inst);
++  return id < id_to_def_.size() ? id_to_def_[id] : nullptr;
+ }
+ 
+ bool DefUseManager::WhileEachUser(
+@@ -118,9 +140,21 @@ bool DefUseManager::WhileEachUser(
+          "Definition is not registered.");
+   if (!def->HasResultId()) return true;
+ 
+-  auto end = id_to_users_.end();
+-  for (auto iter = UsersBegin(def); UsersNotEnd(iter, end, def); ++iter) {
+-    if (!f(iter->user)) return false;
++  // (as the std::set's iteration: should f change the users, the next one is the first after this user's unique id)
++  const uint32_t duid = def->unique_id();
++  const UserList* l = users_.find(duid);
++  size_t i = 0;
++  while (l && i < l->size()) {
++    Instruction* user = (*l)[i];
++    const uint32_t uid = user->unique_id();
++    const uint64_t version = users_version_;
++    if (!f(user)) return false;
++    if (version == users_version_) {
++      i++;
++    } else {
++      l = users_.find(duid);
++      if (l) i = UpperBound(*l, uid);
++    }
+   }
+   return true;
+ }
+@@ -151,9 +185,13 @@ bool DefUseManager::WhileEachUse(
+          "Definition is not registered.");
+   if (!def->HasResultId()) return true;
+ 
+-  auto end = id_to_users_.end();
+-  for (auto iter = UsersBegin(def); UsersNotEnd(iter, end, def); ++iter) {
+-    Instruction* user = iter->user;
++  const uint32_t duid = def->unique_id();
++  const UserList* l = users_.find(duid);
++  size_t i = 0;
++  while (l && i < l->size()) {
++    Instruction* user = (*l)[i];
++    const uint32_t uid = user->unique_id();
++    const uint64_t version = users_version_;
+     for (uint32_t idx = 0; idx != user->NumOperands(); ++idx) {
+       const Operand& op = user->GetOperand(idx);
+       if (op.type != SPV_OPERAND_TYPE_RESULT_ID && spvIsIdType(op.type)) {
+@@ -162,6 +200,12 @@ bool DefUseManager::WhileEachUse(
+         }
+       }
+     }
++    if (version == users_version_) {
++      i++;
++    } else {
++      l = users_.find(duid);
++      if (l) i = UpperBound(*l, uid);
++    }
+   }
+   return true;
+ }
+@@ -220,6 +264,7 @@ std::vector<Instruction*> DefUseManager::GetAnnotations(uint32_t id) const {
+ 
+ void DefUseManager::AnalyzeDefUse(Module* module) {
+   if (!module) return;
++  id_to_def_.assign(module->IdBound() + 1, nullptr);
+   // Analyze all the defs before any uses to catch forward references.
+   module->ForEachInst(
+       std::bind(&DefUseManager::AnalyzeInstDef, this, std::placeholders::_1),
+@@ -230,18 +275,13 @@ void DefUseManager::AnalyzeDefUse(Module* module) {
+ }
+ 
+ void DefUseManager::ClearInst(Instruction* inst) {
+-  auto iter = inst_to_used_ids_.find(inst);
+-  if (iter != inst_to_used_ids_.end()) {
++  if (used_ids_.find(inst)) {
+     EraseUseRecordsOfOperandIds(inst);
+     if (inst->result_id() != 0) {
+       // Remove all uses of this inst.
+-      auto users_begin = UsersBegin(inst);
+-      auto end = id_to_users_.end();
+-      auto new_end = users_begin;
+-      for (; UsersNotEnd(new_end, end, inst); ++new_end) {
+-      }
+-      id_to_users_.erase(users_begin, new_end);
+-      id_to_def_.erase(inst->result_id());
++      if (users_.erase(inst->unique_id())) users_version_++;
++      if (inst->result_id() < id_to_def_.size())
++        id_to_def_[inst->result_id()] = nullptr;
+     }
+   }
+ }
+@@ -249,62 +289,53 @@ void DefUseManager::ClearInst(Instruction* inst) {
+ void DefUseManager::EraseUseRecordsOfOperandIds(const Instruction* inst) {
+   // Go through all ids used by this instruction, remove this instruction's
+   // uses of them.
+-  auto iter = inst_to_used_ids_.find(inst);
+-  if (iter != inst_to_used_ids_.end()) {
+-    for (auto use_id : iter->second) {
+-      id_to_users_.erase(
+-          UserEntry{GetDef(use_id), const_cast<Instruction*>(inst)});
++  auto* ids = used_ids_.find(inst);
++  if (ids) {
++    for (auto use_id : *ids) {
++      RemoveUser(GetDef(use_id), inst);
+     }
+-    inst_to_used_ids_.erase(iter);
++    used_ids_.erase(inst);
+   }
+ }
+ 
+ bool CompareAndPrintDifferences(const DefUseManager& lhs,
+                                 const DefUseManager& rhs) {
+   bool same = true;
+-
+-  if (lhs.id_to_def_ != rhs.id_to_def_) {
+-    for (auto p : lhs.id_to_def_) {
+-      if (rhs.id_to_def_.find(p.first) == rhs.id_to_def_.end()) {
+-        printf("Diff in id_to_def: missing value in rhs\n");
+-      }
+-    }
+-    for (auto p : rhs.id_to_def_) {
+-      if (lhs.id_to_def_.find(p.first) == lhs.id_to_def_.end()) {
+-        printf("Diff in id_to_def: missing value in lhs\n");
+-      }
++  size_t n = std::max(lhs.id_to_def_.size(), rhs.id_to_def_.size());
++  for (size_t i = 0; i < n; i++) {
++    const Instruction* a = i < lhs.id_to_def_.size() ? lhs.id_to_def_[i] : nullptr;
++    const Instruction* b = i < rhs.id_to_def_.size() ? rhs.id_to_def_[i] : nullptr;
++    if (a != b) {
++      printf("Diff in id_to_def: %s\n", a ? "missing value in rhs" : "missing value in lhs");
++      same = false;
+     }
+-    same = false;
+   }
+-
+-  if (lhs.id_to_users_ != rhs.id_to_users_) {
+-    for (auto p : lhs.id_to_users_) {
+-      if (rhs.id_to_users_.count(p) == 0) {
+-        printf("Diff in id_to_users: missing value in rhs\n");
+-      }
+-    }
+-    for (auto p : rhs.id_to_users_) {
+-      if (lhs.id_to_users_.count(p) == 0) {
+-        printf("Diff in id_to_users: missing value in lhs\n");
+-      }
+-    }
++  auto users_of = [](const DefUseManager& m) {
++    std::vector<std::pair<uint32_t, std::vector<uint32_t>>> v;
++    m.users_.each([&v](uint32_t k, const DefUseManager::UserList& l) {
++      std::vector<uint32_t> u;
++      for (auto* i : l) u.push_back(i->unique_id());
++      v.emplace_back(k, u);
++    });
++    std::sort(v.begin(), v.end());
++    return v;
++  };
++  if (users_of(lhs) != users_of(rhs)) {
++    printf("Diff in id_to_users\n");
+     same = false;
+   }
+-
+-  if (lhs.inst_to_used_ids_ != rhs.inst_to_used_ids_) {
+-    for (auto p : lhs.inst_to_used_ids_) {
+-      if (rhs.inst_to_used_ids_.count(p.first) == 0) {
+-        printf("Diff in inst_to_used_ids: missing value in rhs\n");
+-      }
+-    }
+-    for (auto p : rhs.inst_to_used_ids_) {
+-      if (lhs.inst_to_used_ids_.count(p.first) == 0) {
+-        printf("Diff in inst_to_used_ids: missing value in lhs\n");
+-      }
+-    }
++  auto used_of = [](const DefUseManager& m) {
++    std::vector<std::pair<const Instruction*, std::vector<uint32_t>>> v;
++    m.used_ids_.each([&v](const Instruction* k, const DefUseManager::IdList& l) {
++      v.emplace_back(k, std::vector<uint32_t>(l.begin(), l.end()));
++    });
++    std::sort(v.begin(), v.end());
++    return v;
++  };
++  if (used_of(lhs) != used_of(rhs)) {
++    printf("Diff in inst_to_used_ids\n");
+     same = false;
+   }
+-
+   return same;
+ }
+ 
+diff --git a/source/opt/def_use_manager.h b/source/opt/def_use_manager.h
+index 13cf9bd3..ea18238e 100644
+--- a/source/opt/def_use_manager.h
++++ b/source/opt/def_use_manager.h
+@@ -15,6 +15,7 @@
+ #ifndef SOURCE_OPT_DEF_USE_MANAGER_H_
+ #define SOURCE_OPT_DEF_USE_MANAGER_H_
+ 
++#include <algorithm>
+ #include <set>
+ #include <unordered_map>
+ #include <vector>
+@@ -173,7 +174,12 @@ class DefUseManager {
+   std::vector<Instruction*> GetAnnotations(uint32_t id) const;
+ 
+   // Returns the map from ids to their def instructions.
+-  const IdToDefMap& id_to_defs() const { return id_to_def_; }
++  const IdToDefMap& id_to_defs() const {
++    id_to_def_map_.clear();
++    for (uint32_t i = 0; i < id_to_def_.size(); i++)
++      if (id_to_def_[i]) id_to_def_map_[i] = id_to_def_[i];
++    return id_to_def_map_;
++  }
+ 
+   // Clear the internal def-use record of the given instruction |inst|. This
+   // method will update the use information of the operand ids of |inst|. The
+@@ -193,34 +199,156 @@ class DefUseManager {
+   void UpdateDefUse(Instruction* inst);
+ 
+  private:
+-  using IdToUsersMap = std::set<UserEntry, UserEntryLess>;
+-  using InstToUsedIdsMap =
+-      std::unordered_map<const Instruction*, std::vector<uint32_t>>;
++  // (SSBU: the users of each definition in a flat map keyed by the definition's unique id, each list sorted by
++  // the user's unique id - the order std::set<UserEntry, UserEntryLess> had, so every pass visits users in the same
++  // order and makes the same SPIR-V; the ids' definitions in a vector indexed by id; the ids an instruction uses in
++  // a flat map by pointer. The std::set and the two unordered_maps were most of the optimizer's time.)
++  template <typename K, typename V>
++  class FlatMap {
++   public:
++    V* find(K k) {
++      if (!count_) return nullptr;
++      for (size_t i = slot(k);; i = (i + 1) & mask_) {
++        if (keys_[i] == k) return &vals_[i];
++        if (keys_[i] == K()) return nullptr;
++      }
++    }
++    const V* find(K k) const { return const_cast<FlatMap*>(this)->find(k); }
++    V& get(K k) {  // (inserts V() when absent; the reference lasts until the next insert)
++      if ((count_ + 1) * 4 > keys_.size() * 3) grow();
++      size_t i = slot(k);
++      for (; keys_[i] != K(); i = (i + 1) & mask_)
++        if (keys_[i] == k) return vals_[i];
++      keys_[i] = k;
++      vals_[i] = V();
++      count_++;
++      return vals_[i];
++    }
++    bool erase(K k) {
++      if (!count_) return false;
++      size_t i = slot(k);
++      for (;; i = (i + 1) & mask_) {
++        if (keys_[i] == k) break;
++        if (keys_[i] == K()) return false;
++      }
++      for (size_t j = i;;) {  // (backward shift: no tombstones)
++        j = (j + 1) & mask_;
++        if (keys_[j] == K()) break;
++        size_t home = slot(keys_[j]);
++        if (((j - home) & mask_) >= ((j - i) & mask_)) {
++          keys_[i] = keys_[j];
++          vals_[i] = std::move(vals_[j]);
++          i = j;
++        }
++      }
++      keys_[i] = K();
++      vals_[i] = V();
++      count_--;
++      return true;
++    }
++    template <typename F>
++    void each(F f) const {
++      for (size_t i = 0; i < keys_.size(); i++)
++        if (keys_[i] != K()) f(keys_[i], vals_[i]);
++    }
++    size_t size() const { return count_; }
++
++   private:
++    static uint64_t bits(K k) { return (uint64_t)(uintptr_t)k; }
++    size_t slot(K k) const { return (size_t)((bits(k) * 0x9E3779B97F4A7C15ull) >> 32) & mask_; }
++    void grow() {
++      std::vector<K> ok;
++      std::vector<V> ov;
++      ok.swap(keys_);
++      ov.swap(vals_);
++      size_t n = ok.empty() ? 64 : ok.size() * 2;
++      keys_.assign(n, K());
++      vals_.resize(n);
++      mask_ = n - 1;
++      count_ = 0;
++      for (size_t i = 0; i < ok.size(); i++)
++        if (ok[i] != K()) {
++          size_t j = slot(ok[i]);
++          while (keys_[j] != K()) j = (j + 1) & mask_;
++          keys_[j] = ok[i];
++          vals_[j] = std::move(ov[i]);
++          count_++;
++        }
++    }
++    std::vector<K> keys_;
++    std::vector<V> vals_;
++    size_t count_ = 0, mask_ = 0;
++  };
++  // A vector of a few elements kept inline (no allocation for most instructions).
++  template <typename T, uint32_t N>
++  class InlineVec {
++   public:
++    InlineVec() = default;
++    InlineVec(InlineVec&& o) noexcept { *this = std::move(o); }
++    InlineVec& operator=(InlineVec&& o) noexcept {
++      n_ = o.n_;
++      big_ = std::move(o.big_);
++      for (uint32_t i = 0; i < N; i++) small_[i] = o.small_[i];
++      o.n_ = 0;
++      o.big_.clear();
++      return *this;
++    }
++    size_t size() const { return n_; }
++    bool empty() const { return n_ == 0; }
++    T* begin() { return n_ <= N ? small_ : big_.data(); }
++    T* end() { return begin() + n_; }
++    const T* begin() const { return n_ <= N ? small_ : big_.data(); }
++    const T* end() const { return begin() + n_; }
++    T& operator[](size_t i) { return begin()[i]; }
++    const T& operator[](size_t i) const { return begin()[i]; }
++    T& back() { return begin()[n_ - 1]; }
++    void clear() { n_ = 0; big_.clear(); }
++    void push_back(T v) { insert(n_, v); }
++    void insert(size_t at, T v) {
++      if (n_ < N) {
++        for (size_t i = n_; i > at; i--) small_[i] = small_[i - 1];
++        small_[at] = v;
++      } else {
++        if (n_ == N) big_.assign(small_, small_ + N);
++        big_.insert(big_.begin() + at, v);
++      }
++      n_++;
++    }
++    void erase_at(size_t at) {
++      if (n_ <= N) {
++        for (size_t i = at; i + 1 < n_; i++) small_[i] = small_[i + 1];
++      } else {
++        big_.erase(big_.begin() + at);
++        if (n_ - 1 == N) {
++          for (uint32_t i = 0; i < N; i++) small_[i] = big_[i];
++          big_.clear();
++        }
++      }
++      n_--;
++    }
++    bool operator!=(const InlineVec& o) const {
++      return n_ != o.n_ || !std::equal(begin(), end(), o.begin());
++    }
+ 
+-  // Returns the first location that {|def|, nullptr} could be inserted into the
+-  // users map without violating ordering.
+-  IdToUsersMap::const_iterator UsersBegin(const Instruction* def) const;
++   private:
++    uint32_t n_ = 0;
++    T small_[N];
++    std::vector<T> big_;
++  };
++  using UserList = InlineVec<Instruction*, 4>;  // (sorted by unique id, no two with one unique id)
++  using IdList = InlineVec<uint32_t, 6>;
++
++  static size_t UpperBound(const UserList& l, uint32_t uid);
++  void AddUser(Instruction* def, Instruction* user);
++  void RemoveUser(Instruction* def, const Instruction* user);
+ 
+-  // Returns true if |iter| has not reached the end of |def|'s users.
+-  //
+-  // In the first version |iter| is compared against the end of the map for
+-  // validity before other checks. In the second version, |iter| is compared
+-  // against |cached_end| for validity before other checks. This allows caching
+-  // the map's end which is a performance improvement on some platforms.
+-  bool UsersNotEnd(const IdToUsersMap::const_iterator& iter,
+-                   const Instruction* def) const;
+-  bool UsersNotEnd(const IdToUsersMap::const_iterator& iter,
+-                   const IdToUsersMap::const_iterator& cached_end,
+-                   const Instruction* def) const;
+-
+-  // Analyzes the defs and uses in the given |module| and populates data
+-  // structures in this class. Does nothing if |module| is nullptr.
+   void AnalyzeDefUse(Module* module);
+ 
+-  IdToDefMap id_to_def_;      // Mapping from ids to their definitions
+-  IdToUsersMap id_to_users_;  // Mapping from ids to their users
+-  // Mapping from instructions to the ids used in the instruction.
+-  InstToUsedIdsMap inst_to_used_ids_;
++  std::vector<Instruction*> id_to_def_;               // definition of each id (nullptr: none)
++  FlatMap<uint32_t, UserList> users_;                 // users of each definition, by its unique id
++  FlatMap<const Instruction*, IdList> used_ids_;  // ids each analyzed instruction uses
++  uint64_t users_version_ = 0;                        // (changes with users_: an iteration's callback changed it)
++  mutable IdToDefMap id_to_def_map_;                  // (id_to_defs(): made when asked)
+ };
+ 
+ }  // namespace analysis
+diff --git a/source/opt/eliminate_dead_functions_util.cpp b/source/opt/eliminate_dead_functions_util.cpp
+index e95b7f6a..215e6ef9 100644
+--- a/source/opt/eliminate_dead_functions_util.cpp
++++ b/source/opt/eliminate_dead_functions_util.cpp
+@@ -24,10 +24,19 @@ Module::iterator EliminateFunction(IRContext* context,
+   bool first_func = *func_iter == context->module()->begin();
+   bool seen_func_end = false;
+   std::unordered_set<Instruction*> to_kill;
++  // (SSBU: a module without a NonSemantic.* import has no non-semantic instruction for CollectNonSemanticTree to
++  // find, and looking built the whole module's def-use index, only for the next pass to need it)
++  bool has_non_semantic = false;
++  for (auto& import : context->module()->ext_inst_imports()) {
++    if (import.GetInOperand(0).AsString().find("NonSemantic.") == 0) {
++      has_non_semantic = true;
++      break;
++    }
++  }
+   (*func_iter)
+       ->ForEachInst(
+-          [context, first_func, func_iter, &seen_func_end,
+-           &to_kill](Instruction* inst) {
++          [context, first_func, func_iter, &seen_func_end, &to_kill,
++           has_non_semantic](Instruction* inst) {
+             if (inst->opcode() == spv::Op::OpFunctionEnd) {
+               seen_func_end = true;
+             }
+@@ -50,7 +59,8 @@ Module::iterator EliminateFunction(IRContext* context,
+               }
+               inst->ToNop();
+             } else if (to_kill.find(inst) == to_kill.end()) {
+-              context->CollectNonSemanticTree(inst, &to_kill);
++              if (has_non_semantic)
++                context->CollectNonSemanticTree(inst, &to_kill);
+               context->KillInst(inst);
+             }
+           },

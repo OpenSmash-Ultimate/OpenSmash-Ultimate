@@ -4,21 +4,28 @@ from pathlib import Path
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 PS = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
 SCRIPT = ROOT / 'tools/install_opensmash.ps1'
 
 
+def USER_SID():
+    return subprocess.run(['whoami', '/user', '/fo', 'csv', '/nh'], capture_output=True, text=True, check=True).stdout.strip().rsplit('"', 2)[1]
+
+
 def ps_text(script):
     """What PowerShell prints running `script` with the installer's functions loaded (its host output)."""
     command = f". '{SCRIPT}'; {script}"
     r = subprocess.run([str(PS), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, errors='replace')
     return r.stdout + r.stderr
 
 
@@ -220,6 +227,7 @@ class InstallerDecisionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))
             Path(tmp, 'build', 'ssbu.exe').write_bytes(b'current game')
+            Path(tmp, 'build', 'ssbu_game.dll').write_bytes(b'current game')
             run = (f"$Root = '{tmp}'; $DryRun = $false; $Rebuild = $false; $SkipBuild = $false; "
                    "$global:calls = [Collections.Generic.List[string]]::new(); "
                    "function Invoke-Python { param($Arguments) $a = @($Arguments); $a[0] = Split-Path $a[0] -Leaf; "
@@ -228,7 +236,7 @@ class InstallerDecisionTests(unittest.TestCase):
                           "$r = Step-Build @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' }; "
                           "'RESULT: ' + $r; 'CALLS: ' + ($global:calls -join '|')")
             # (--std-plugins: the standard plugins are listed before the build, SSBU_PLUGINS_FIRST)
-            self.assertIn('build_game.py --game D:\\Game --keys D:\\Keys --no-firmware --std-plugins --prepare-only', out)
+            self.assertIn('build_game.py --game D:\\Game --keys D:\\Keys --no-firmware --std-plugins --game-dll --prepare-only', out)
             self.assertIn('RESULT: True', out)
             self.assertNotIn('run OpenSmash.exe again', out)
 
@@ -249,7 +257,7 @@ class InstallerDecisionTests(unittest.TestCase):
         out = ps_text("$DryRun = $true; $Script:Python = @('python'); "
                       "Step-Build @{ Game = $null; Keys = $null; Firmware = $null } | Out-Null")
         self.assertIn('build_game.py --no-firmware', out)
-        self.assertNotIn('--game', out)
+        self.assertNotRegex(out, r'--game(?!-dll)')   # (test/os-opt: tools/test_build.txt adds --game-dll)
 
     def test_update_game_build_checks_prerequisites_before_build(self):
         out = ps_text("$global:steps = [Collections.Generic.List[string]]::new(); "
@@ -263,7 +271,8 @@ class InstallerDecisionTests(unittest.TestCase):
                       "Invoke-UpdateGameBuild; $global:steps -join ','")
         self.assertIn('pc,python,compiler,sdl,codecs,answers,build:D:\\Game', out)
 
-        out = ps_text("$global:steps = [Collections.Generic.List[string]]::new(); "
+        # (a folder with a compiler set up in deps would try to repair it: not what this checks)
+        out = ps_text("$env:SSBU_UPDATE_COMPILER_REPAIR = '0'; $global:steps = [Collections.Generic.List[string]]::new(); "
                       "function Step-CheckPc { $global:steps.Add('pc') }; "
                       "function Step-Python { $global:steps.Add('python') }; "
                       "function Test-Compiler { $global:steps.Add('compiler'); @{ Ok = $false; Output = 'missing clang' } }; "
@@ -378,6 +387,30 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertIn("$lock = Open-UpdateLock $lockFile", installer)
         self.assertIn("[IO.File]::Open($LockFile, 'OpenOrCreate', 'ReadWrite', 'Read')", installer)
 
+    def test_a_source_file_another_program_has_is_waited_for(self):
+        # (0.6.4: runtime/recomp.h "with a user-mapped section open" stopped an update) held for a moment: waited for; held for good:
+        # the program is named; any other error: at once
+        with tempfile.TemporaryDirectory() as tmp:
+            new, old, mapped = (os.path.join(tmp, n) for n in ('new.h', 'recomp.h', 'mapped.h'))
+            for p, t in ((new, 'new'), (old, 'old'), (mapped, 'old')):
+                Path(p).write_text(t)
+            code = ('import mmap,sys; f = open(sys.argv[1], "rb"); m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ); '
+                    'print(1, flush=True); sys.stdin.read()')
+            other = subprocess.Popen([sys.executable, '-c', code, mapped], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            other.stdout.readline()
+            try:
+                out = ps_text(f"$new = '{new}'; $old = '{old}'; $mapped = '{mapped}'; $ErrorActionPreference = 'Stop'; "
+                              "$global:n = 0; $held = [IO.File]::Open($old, 'Open', 'Read', 'None'); "
+                              "Invoke-WithRetry { if (++$global:n -eq 3) { $held.Dispose() }; Copy-Item -LiteralPath $new -Destination $old -Force } -File $old; "
+                              "'TRIES ' + $global:n + ' ' + [IO.File]::ReadAllText($old); "
+                              "try { Invoke-WithRetry { Copy-Item -LiteralPath $new -Destination $mapped -Force } -File $mapped -Seconds 1 } catch { 'HELD ' + $_.Exception.Message }; "
+                              "$global:n = 0; try { Invoke-WithRetry { $global:n++; throw (New-Object IO.IOException 'full', -2147024784) } -Tries 1 -File $old } catch { 'ONCE ' + $global:n + ' ' + $_.Exception.Message }")
+            finally:
+                other.communicate()
+        self.assertIn('TRIES 3 new', out)
+        self.assertRegex(out, r'HELD .*It is open in: \S')
+        self.assertIn('ONCE 1 full', out)
+
     def test_update_zip_leaves_tests_out(self):
         # (0.5.9: an antivirus quarantining tests\desktop\NativeWindowChecks.cs stopped the update) tests/ is not
         # unpacked, and the old version's tests/ files are not removed either; SSBU_UPDATE_TESTS=1: as before
@@ -457,8 +490,16 @@ class InstallerDecisionTests(unittest.TestCase):
             # held, with the id of a live process (this test's own) in it: stops
             lock.write_text(f'{os.getpid()} 2026-12-15T10:00:00Z\n')
             out = ps_text(f"$h = [IO.File]::Open('{lock}', 'Open', 'ReadWrite', 'Read'); "
-                          f"try {{ $l = Open-UpdateLock '{lock}' 1; 'OPEN' }} catch {{ 'STOPPED ' + $_.Exception.Message }} finally {{ $h.Dispose() }}")
+                          f"try {{ $l = Open-UpdateLock '{lock}' 1 0; 'OPEN' }} catch {{ 'STOPPED ' + $_.Exception.Message }} finally {{ $h.Dispose() }}")
             self.assertIn(f'STOPPED Another OpenSmash update is running in this folder (deps\\update.lock is held by process {os.getpid()})', out)
+            # (0.6.6) and one that ends meanwhile is waited for: its lock is this one's then
+            out = ps_text("function Write-Info { param($m) Write-Host \"INFO $m\" }; "
+                          f"$j = Start-Job {{ $h = [IO.File]::Open('{lock}', 'Open', 'ReadWrite', 'Read'); 'held'; Start-Sleep -Seconds 4; $h.Dispose() }}; "
+                          "while (-not (Receive-Job $j -Keep)) { Start-Sleep -Milliseconds 100 }; "
+                          f"$l = Open-UpdateLock '{lock}' 1 1; if ($l) {{ \"OPEN $Script:UpdateWaited\"; $l.Dispose() }}; Remove-Job $j -Force")
+            self.assertEqual(out.count('INFO another update of this folder is still running: waiting until it has ended.'), 1)
+            self.assertIn('OPEN True', out)
+            lock.write_text(f'{os.getpid()} 2026-12-15T10:00:00Z\n')
             # the id of a process that is gone: not waited for
             lock.write_text('999999 2026-12-15T10:00:00Z\n')
             out = ps_text("function Write-Warn { param($m) Write-Host \"WARN $m\" }; "
@@ -556,10 +597,33 @@ class InstallerDecisionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'build'))
             Path(tmp, 'build', 'ssbu.exe').write_bytes(b'current game')
+            Path(tmp, 'build', 'ssbu_game.dll').write_bytes(b'current game')
             out = ps_text(f"$Root = '{tmp}'; $DryRun = $false; $Rebuild = $false; $SkipBuild = $false; "
                           "function Invoke-Python { return 0 }; "
                           "Step-Build @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' } | Out-Null")
         self.assertIn('nothing that goes into the game changed: no build', out)
+
+    def test_a_plugin_check_that_was_cut_is_made_again(self):
+        # (27/12: an update stopped in the plugins' test start went on at the next start, found the game current and never made it)
+        with tempfile.TemporaryDirectory() as tmp:
+            left = Path(tmp, 'dump', 'skyline', 'check_open.txt')
+            os.makedirs(os.path.join(tmp, 'build'))
+            run = (f"$Root = '{tmp}'; $DryRun = $false; $Rebuild = $false; $SkipBuild = $false; $global:calls = [Collections.Generic.List[string]]::new(); "
+                   "function Invoke-Python { param($Arguments) $a = @($Arguments); $a[0] = Split-Path $a[0] -Leaf; "
+                   "$global:calls.Add((@($a | Select-Object -First 2) -join ' ') + ' ' + (Test-Path (Join-Path $Root 'dump\\skyline\\check_open.txt'))); return 0 }; "
+                   "Step-Build @{ Game = ''; Keys = ''; Firmware = '' } | Out-Null; 'CALLS: ' + ($global:calls -join '|')")
+
+            def calls():
+                return [c for c in ps_text(run).split('CALLS: ')[-1].strip().split('|') if c.startswith(('skyline.py', 'build_game.py', 'std_plugins.py'))]
+            got = calls()   # (no game yet: built, and the file is there from before that until skyline.py's build takes it away)
+            self.assertTrue(got[0].startswith('build_game.py') and got[0].endswith('True'), got)
+            self.assertEqual(got[-1], 'skyline.py build True', got)
+            for name in ('ssbu.exe', 'ssbu_game.dll'):
+                Path(tmp, 'build', name).write_bytes(b'current game')
+            self.assertTrue(left.is_file())   # (as a stop leaves it)
+            self.assertEqual(calls(), ['skyline.py uptodate True', 'skyline.py build True'])
+            left.unlink()
+            self.assertEqual(calls(), ['skyline.py uptodate False'])
 
     def test_a_release_build_without_its_game_library_is_built_again(self):
         # (a release's install builds the game as build\ssbu_game.dll beside the program, --game-dll: a program left
@@ -583,6 +647,25 @@ class InstallerDecisionTests(unittest.TestCase):
             builds = [c for c in out.split('CALLS: ')[-1].strip().split('|') if c.startswith('build_game.py')]
             self.assertTrue(builds and all(c.endswith('--prepare-only') for c in builds), out)   # (the DLC read only)
 
+    def test_every_build_has_the_game_library_and_only_a_release_its_runtime(self):
+        # (without a release's tag - the script run by hand, a ZIP of main, GitHub not answering the launcher - it built one
+        # ssbu.exe of 1.04 GB, which is never stored compressed; and no tag, no release whose runtime could be fetched)
+        for tag, fetched in (('', False), ('main', False), ('v9.9.9', True), ('v9.9.9-rc.1', True)):
+            with self.subTest(tag), tempfile.TemporaryDirectory() as tmp:
+                os.makedirs(os.path.join(tmp, 'build'))
+                out = ps_text(f"$Root = '{tmp}'; $DryRun = $false; $Rebuild = $false; $SkipBuild = $false; "
+                              f"$env:OPENSMASH_RELEASE_TAG = '{tag}'; $global:calls = [Collections.Generic.List[string]]::new(); "
+                              "function Invoke-Python { param($Arguments) $a = @($Arguments); $a[0] = Split-Path $a[0] -Leaf; "
+                              "$global:calls.Add($a -join ' '); if ($a[0] -eq 'build_game.py') "
+                              "{ Set-Content (Join-Path $Root 'build\\ssbu_game.dll') 'the game' }; return 0 }; "
+                              "Step-Build @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = '' } | Out-Null; "
+                              "'CALLS: ' + ($global:calls -join '|')")
+                calls = out.split('CALLS: ')[-1].strip().split('|')
+                builds = [c for c in calls if c.startswith('build_game.py')]
+                self.assertEqual(len(builds), 1, out)
+                self.assertEqual(builds[0].split().count('--game-dll'), 1, out)
+                self.assertEqual([c for c in calls if c.startswith('runtime_fetch.py')], ['runtime_fetch.py ' + tag] if fetched else [], out)
+
     def test_build_forgets_stale_prepared_shaders(self):
         # (built, or nothing to build: tools\shader_aot.py --forget-stale asks for Prepare Shaders again when the
         # prepared SPIR-V's names are not the game's; an update before this one may have changed them)
@@ -596,7 +679,8 @@ class InstallerDecisionTests(unittest.TestCase):
                           "Invoke-UpdateGameBuild; 'CALLS: ' + ($global:calls -join '|')")
             self.assertEqual('shader_aot.py --forget-stale' in out.split('CALLS: ')[-1], forgets, out)
         # (the setup window's build: the same, after Step-Build in Main)
-        self.assertRegex(SCRIPT.read_text(encoding='utf-8'), r'\$built = Step-Build \$answers\s+if \(\$built\) \{ Step-StaleShaders \}')
+        self.assertRegex(SCRIPT.read_text(encoding='utf-8'), r'\$built = Step-Build \$answers\s+if \(\$built -and -not \$DryRun -and -not \$SkipBuild\) \{ Assert-GameStillThere \}\s+'
+                         r'if \(\$built\) \{ Step-StaleShaders \}')
 
     def test_firmware_question_optional(self):
         # -NoWizard: the question says it is optional and what for; Enter on nothing, or none over the one found, is none
@@ -610,6 +694,33 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertIn('RESULT firmware=[] prompt=[Folder with your firmware', out)
             self.assertIn('(optional; none: the open fonts) [none]]' if found == '$null' else '[D:\\FW]]', out)
             self.assertIn('The firmware is optional', out)
+
+    def test_game_files_read_before_the_downloads(self):
+        # (0.6.4: a wrong update of the game is said after Python's step, not after the compiler, SDL3 and the codecs)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        name = os.path.join(folder, 'online_name.txt')
+        with open(name, 'w') as f:
+            f.write('Me')
+        mocks = ("$global:did = [Collections.Generic.List[string]]::new(); $global:reads = 0; "
+                 "function Start-Transcript { }; function Stop-Transcript { }; function Clear-PythonVariables { }; "
+                 "function Step-Update { $false }; function Step-CheckPc { }; function Step-Python { $Script:Python = @('py') }; "
+                 "function Get-DetectedFolders { @{ Game = $null; Keys = $null; Firmware = $null } }; function Get-FullDiskAdvice { }; "
+                 f"function Get-ConfigPath {{ '{name}' }}; "
+                 "function Test-KeysFolder { @{ Ok = $true; Text = 'keys' } }; function Test-FirmwareFolder { @{ Ok = $true; Text = 'none' } }; "
+                 "function Test-GameFolder { $global:reads++; @{ Ok = $global:good; Text = 'this is the update 13.0.4' } }; "
+                 "function Step-Extras { $global:did.Add('extras') }; function Step-Build { $global:did.Add('build'); $false }; "
+                 "function Step-Launcher { }; function Step-Shaders { }; "
+                 + ''.join(f"function Step-{n} {{ $global:did.Add('{n}') }}; " for n in ('Compiler', 'Sdl3', 'Codecs'))
+                 + "$NoWizard = $true; $Game = 'D:\\G'; $Keys = 'D:\\K'; $OnlineName = ''; "
+                 "$ScriptBound = @{ Game = $Game; Keys = $Keys; NoWizard = $true }; ")
+        report = "; 'CODE: ' + $code + ' DID: ' + ($global:did -join ',') + ' READS: ' + $global:reads"
+        bad = ps_text(mocks + "$global:good = $false; $code = Main" + report)
+        self.assertIn('CODE: 1 DID:  READS: 2', bad)   # (nothing downloaded; read again by step 7, which says it)
+        self.assertIn('[7/10] Your game files', bad)
+        self.assertIn('ERROR: this is the update 13.0.4', bad)
+        good = ps_text(mocks + "$global:good = $true; $DryRun = $false; $code = Main" + report)
+        self.assertIn('DID: Compiler,Sdl3,Codecs,extras,build READS: 1', good)   # (read once)
 
     def test_avx2_by_processor_name(self):
         cases = {
@@ -728,6 +839,22 @@ class InstallerDecisionTests(unittest.TestCase):
         for name, want in self.SSE42_BY_NAME.items():
             self.assertEqual(got[name], want, name)
 
+    def test_a_pc_whose_wmi_does_not_answer(self):
+        # (Get-CimInstance failed and setup ended at step 2 with WMI's own error: the registry and .NET know the same)
+        gone = "function Get-CimInstance { [CmdletBinding()] param([string]$ClassName) throw 'Invalid class' }; "
+        facts, real = ps(f'& {{ {gone}Get-PcFacts }}'), ps('Get-PcFacts')
+        self.assertEqual((facts['Build'], facts['Is64'], facts['Cpu']), (real['Build'], True, real['Cpu']))
+        self.assertGreaterEqual(facts['Build'], 10240)
+        self.assertLess(abs(facts['RamBytes'] - real['RamBytes']), 2 ** 30)
+        rest = "function Get-PSDrive { $null }; $Root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()); "
+        said = ps_text(gone + rest + PC_STEP)
+        self.assertNotIn('STOPPED', said)
+        self.assertIn('GB of RAM', said)
+        said = ps_text(gone + rest + "function Add-Type { throw 'no' }; " + PC_STEP)   # (the memory's size not known either)
+        self.assertNotIn('STOPPED', said)
+        self.assertIn("this PC's memory could not be read", said)
+        self.assertNotIn('one file at a time', said)
+
     def test_pc_check_without_csharp_compiler(self):
         # a PC whose .NET C# compiler is broken: Add-Type -MemberDefinition stopped step 2 with
         # "Unable to find messages file 'cscui.dll'"; the AVX2 question must not need the compiler
@@ -838,6 +965,114 @@ class InstallerDecisionTests(unittest.TestCase):
         got = ps(f"@{{ a = (Read-PublishedSha256 '{h.upper()}  OpenSmash.exe'); b = (Read-PublishedSha256 '{h}'); "
                  f"c = (Read-PublishedSha256 'Not Found'); d = (Read-PublishedSha256 '{h}0  x') }}")
         self.assertEqual(got, {'a': h, 'b': h, 'c': None, 'd': None})
+
+    def test_pre_release_launcher_stays(self):
+        # (0.6.4-rc.1: the install ended with v0.6.3's OpenSmash.exe in the place of the pre-release's)
+        cases = [('0.6.4-rc.2', 'v0.6.3', True), ('0.6.4-rc.2', 'v0.6.4', False), ('0.6.4-rc.2', 'v0.6.5', False), ('0.6.10-rc.1', 'v0.6.9', True),
+                 ('0.6.4-rc.2', 'v0.6.4-rc.3', False), ('0.6.3', 'v0.6.2', False), ('0.0.0-dev', 'v0.6.3', False), ('', 'v0.6.3', False),
+                 ('0.6.4-rc.2', 'main', False)]
+        out = ps_text('; '.join(f"'{i}=' + (Test-PreReleaseLauncherStays '{v}' '{t}')" for i, (v, t, _) in enumerate(cases)))
+        for i, (v, t, want) in enumerate(cases):
+            self.assertIn(f'{i}={want}', out, (v, t))
+        # the release the launcher names, only a pre-release's: a final one's as before (GitHub's latest; here: not asked)
+        mock = "function Invoke-Api { param($Url) @{ Ok = $true; Data = @{ tag_name = 'v0.6.3' } } }; "
+        for tag, want in (('v0.6.4-rc.2', 'v0.6.4-rc.2'), ('v0.6.2', 'v0.6.3'), ('', 'v0.6.3'), ('v0.6.4-rc.2; x', 'v0.6.3')):
+            self.assertIn('ref=' + want, ps_text(f"$Root = 'C:\\none'; $env:OPENSMASH_UPDATE_CHANNEL = ''; $env:OPENSMASH_RELEASE_TAG = '{tag}'; " + mock + "'ref=' + (Get-UpdateRef)"), tag)
+
+    def test_never_older_than_the_folder(self):
+        # (0.6.3's launcher beside files of 0.6.4 put 0.6.3's files back by itself: no older launcher here, no older files)
+        new_hash = __import__('hashlib').sha256(b'MZ release').hexdigest()
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, 'tools'))
+            Path(root, 'tools', 'recomp.py').write_text('mine')
+            here = f"$Root = '{root}'; $env:OPENSMASH_LAUNCHER_REBUILDS = ''; "
+            cases = [('', True), ('0.6.3', True), ('v0.6.3-rc.9', True), ('v0.6.4-rc.5', False), ('0.6.4', False), ('v0.6.10', False), ('v1.0.0', False)]
+            ask = '; '.join(f"'{i}=' + (Test-OlderThanSources '{v}')" for i, (v, _) in enumerate(cases))
+            self.assertNotIn('=True', ps_text(here + ask))   # (a folder of before 0.6.4 does not say its version: as before)
+            Path(root, 'tools', 'release_version.txt').write_text('0.6.4\n')
+            out = ps_text(here + ask)
+            for i, (v, want) in enumerate(cases):
+                self.assertIn(f'{i}={want}', out, v)
+            # the launcher: a local build's stays, and none is fetched where there is none; the version's own is
+            fetch = (f"function Get-Command {{ }}; function Get-Text {{ '{new_hash}  OpenSmash.exe' }}; "
+                     "function Invoke-Download { param($Url, $Dest, $What) 'from ' + $Url | Out-Host; [IO.File]::WriteAllText($Dest, 'MZ release') }; ")
+            exe = Path(root, 'OpenSmash.exe')
+            out = ps_text(here + fetch + "$Script:UpdateRef = 'v0.6.3'; Step-Launcher")
+            self.assertIn("the latest release, v0.6.3, is older than this folder's files", out)
+            self.assertFalse(exe.exists(), out)
+            out = ps_text(here + fetch + "$Script:UpdateRef = 'v0.6.4'; Step-Launcher")
+            self.assertIn('/releases/download/v0.6.4/OpenSmash.exe', out)
+            self.assertEqual(exe.read_bytes(), b'MZ release')
+            exe.write_bytes(b'MZ built here')
+            out = ps_text(here + fetch + "$Script:UpdateRef = 'v0.6.3'; 'swapped=' + (Update-LauncherExe)")
+            self.assertIn('swapped=False', out)
+            self.assertEqual(exe.read_bytes(), b'MZ built here')
+            # the files: an update asked for by an older launcher
+            made = os.path.join(root, 'made.zip')
+            for theirs, want in ((None, False), ('0.6.3\n', False), ('0.6.4\n', True)):
+                with zipfile.ZipFile(made, 'w') as z:
+                    z.writestr('OpenSmash-x/tools/recomp.py', 'theirs')
+                    if theirs:
+                        z.writestr('OpenSmash-x/tools/release_version.txt', theirs)
+                Path(root, 'tools', 'source_version.txt').write_text('a' * 40 + '\n')
+                out = ps_text(here + "function Invoke-Api { @{ Ok = $false } }; function Invoke-Http { @{ Code = 0 } }; "
+                              f"function Invoke-Download {{ param($Url, $Dest, $What) Copy-Item -LiteralPath '{made}' -Destination $Dest }}; "
+                              f"'updated=' + (Update-FromZip '{'a' * 40}' '{'b' * 40}' '2026-12-26')")
+                self.assertIn(f'updated={want}', out, theirs)
+                self.assertEqual('older than the version in this folder' in out, not want, out)
+                self.assertEqual(Path(root, 'tools', 'recomp.py').read_text(), 'theirs' if want else 'mine', out)
+                self.assertTrue(Path(root, 'tools', 'source_version.txt').read_text().startswith(('b' if want else 'a') * 40), out)
+
+    def test_a_players_folder_never_builds_the_launcher(self):
+        # Building the launcher takes six minutes of an install, and a PC with the .NET SDK did it. Only a git checkout does
+        # now: a player's folder takes the published one, and when that cannot be had the setup goes on and says how to get it.
+        good = __import__('hashlib').sha256(b'MZ release').hexdigest()
+        stub = ("$r = Split-Path -Parent $PSScriptRoot; 'BUILT HERE'; foreach ($d in 'OpenSmash.Avalonia\\bin', 'OpenSmash.Avalonia\\obj', "
+                "'OpenSmash.Core\\bin', 'OpenSmash.Core\\obj') { [void](New-Item -ItemType Directory -Force (Join-Path $r $d)); "
+                "[IO.File]::WriteAllText((Join-Path $r \"$d\\x\"), 'x') }; if (Test-Path (Join-Path $r 'broken')) { throw 'no luck' }; "
+                "[IO.File]::WriteAllText((Join-Path $r 'OpenSmash.exe'), 'MZ built')")
+        cases = [   # name, the release's tag, its checksum, files put in the folder first, the launcher wanted, was it built
+            ('same version', "'v0.6.4'", good, (), 'MZ release', False),
+            ('an older release', "'v0.6.3'", good, (), None, False),
+            ('a newer release', "'v0.6.5'", good, (), 'MZ release', False),
+            ('following main', "'main'", good, (), 'MZ release', False),
+            ('no answer from GitHub', '$null', good, (), None, False),
+            ('a wrong checksum', "'v0.6.4'", 'a' * 64, (), None, False),
+            ('no checksum', "'v0.6.4'", '', (), None, False),
+            ('the download fails', "'v0.6.4'", good, ('nonet',), None, False),
+            ('a test build', "'v0.6.4'", good, ('tools/test_build.txt',), None, False),
+            ('a git checkout', "'v0.6.4'", good, ('.git',), 'MZ built', True),
+            ('a checkout whose build fails', "'v0.6.5'", good, ('.git', 'broken'), 'MZ release', True),
+        ]
+
+        def one(case):
+            name, ref, digest, files, want, built = case
+            with tempfile.TemporaryDirectory() as root:
+                os.makedirs(os.path.join(root, 'tools'))
+                Path(root, 'tools', 'release_version.txt').write_text('0.6.4\n')
+                Path(root, 'tools', 'build_launcher.ps1').write_text(stub)
+                for f in files:
+                    os.makedirs(os.path.dirname(os.path.join(root, f)), exist_ok=True)
+                    Path(root, f).write_text('mine')
+                out = ps_text(f"$Root = '{root}'; $Script:UpdateRef = {ref}; $env:OPENSMASH_UPDATE_CHANNEL = ''; $env:OPENSMASH_RELEASE_TAG = ''; "
+                              "$env:OPENSMASH_LAUNCHER_REBUILDS = ''; function Get-Command { 'dotnet' }; "
+                              "function Get-LatestReleaseFromPage { @{ Tag = $null; NoRelease = $false } }; "
+                              "function Invoke-Api { @{ Ok = $false; NotFound = $false; Error = 'no network' } }; "
+                              f"function Get-Text {{ '{digest}  OpenSmash.exe' }}; "
+                              "function Invoke-Download { param($Url, $Dest, $What) if (Test-Path (Join-Path $Root 'nonet')) { throw 'no network' }; "
+                              "'from ' + $Url | Out-Host; [IO.File]::WriteAllText($Dest, 'MZ release') }; Step-Launcher; 'WENT ON'")
+                left = [d for d in ('OpenSmash.Avalonia/bin', 'OpenSmash.Avalonia/obj', 'OpenSmash.Core/bin', 'OpenSmash.Core/obj') if os.path.exists(os.path.join(root, d))]
+                keeps = 4 if '.git' in files else 0
+                self.assertEqual('goes on without it. To get it, start this setup again later' in out, want is None, out)
+                self.assertEqual('/releases/download/launcher-main/' in out, ref == "'main'", out)
+                exe = Path(root, 'OpenSmash.exe')
+                return name, (exe.read_text() if exe.exists() else None, 'BUILT HERE' in out, 'WENT ON' in out, len(left),
+                              os.path.exists(str(exe) + '.download')), (want, built, True, keeps, False), out
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(4) as pool:
+            for name, got, want, out in pool.map(one, cases):
+                with self.subTest(name):
+                    self.assertEqual(got, want, out)
 
     def test_launcher_exe_refresh(self):
         # An OpenSmash.exe that is not the latest release's is swapped for it (the old one kept as .old); the release's
@@ -1007,10 +1242,60 @@ class InstallerDecisionTests(unittest.TestCase):
             out = run('$null', b'MZ old launcher')                                 # GitHub not saying: nothing done
             self.assertIn('release=False', out)
             self.assertEqual(Path(root, 'OpenSmash.exe').read_bytes(), b'MZ old launcher')
+            # (test/os-opt) a test build (tools/test_build.txt) keeps its own launcher, release or not
+            os.makedirs(os.path.join(root, 'tools'), exist_ok=True)
+            Path(root, 'tools', 'test_build.txt').write_text('0.0.0-test\n')
+            self.assertIn('release=False', run("'v0.4.1'", b'MZ test launcher'))
+            self.assertEqual(Path(root, 'OpenSmash.exe').read_bytes(), b'MZ test launcher')
         text = SCRIPT.read_text(encoding='utf-8')
         self.assertRegex(text, r"if \(\$LauncherOnly\) \{[^}]*OPENSMASH_LAUNCHER_REBUILDS = ''")
         for helper in ('tools/rebuild_launcher_after_update.ps1', 'tools/rebuild-all.ps1'):
             self.assertIn('-LauncherOnly', (ROOT / helper).read_text(encoding='utf-8'), helper)
+
+    def test_shortcuts_on_the_desktop_and_in_the_start_menu(self):
+        with tempfile.TemporaryDirectory() as root:
+            places = [os.path.join(root, 'desk'), os.path.join(root, 'programs')]
+            for place in places:
+                os.mkdir(place)
+            Path(root, 'OpenSmash.exe').write_bytes(b'MZ')
+            step = (f"$Root = '{root}'; function Get-DesktopFolder {{ '{places[0]}' }}; function Get-ProgramsFolder {{ '{places[1]}' }}; "
+                    "Step-Extras @{ Shortcut = $%s; Firewall = $false }; ")
+            ps_text(step % 'false')
+            self.assertEqual([os.listdir(place) for place in places], [[], []])
+            out = ps_text(step % 'true')
+            names = ['OpenSmash-Launcher.lnk', 'OpenSmash-Ultimate.lnk']
+            self.assertEqual(sorted(os.listdir(places[0])), names, out)
+            self.assertEqual(sorted(os.listdir(os.path.join(places[1], 'OpenSmash'))), names, out)
+            self.assertIn('already there', ps_text(step % 'true'))
+
+    def test_a_shortcut_that_cannot_be_made_stops_nothing(self):
+        """(0.6.4: the setup stopped at step 8 on a desktop it could not write to)"""
+        for name in ('desk', 'Bureau é', 'デスクトップ', 'Рабочий стол'):
+            with self.subTest(name), tempfile.TemporaryDirectory() as root:
+                # (Windows' own maker of shortcuts, WScript.Shell, saves none under a name the PC's code page lacks: said too)
+                saves = name.encode('mbcs', 'replace').decode('mbcs') == name
+                desk, programs = os.path.join(root, name), os.path.join(root, 'Programs ' + name)
+                os.mkdir(desk)
+                os.mkdir(programs)
+                Path(root, 'OpenSmash.exe').write_bytes(b'MZ')
+                step = ("$Root = '%s'; function Get-DesktopFolder { '%s' }; function Get-ProgramsFolder { '%s' }; "
+                        "Step-Extras @{ Shortcut = $true; Firewall = $false }; Write-Host 'WENT ON'")
+                deny = ['icacls', desk, '/deny', f'*{USER_SID()}:(WD,AD)', '/q']
+                subprocess.run(deny, capture_output=True, check=True)
+                try:
+                    out = ps_text(step % (root, desk, programs))
+                finally:
+                    subprocess.run(['icacls', desk, '/remove:d', f'*{USER_SID()}', '/q'], capture_output=True, check=True)
+                self.assertIn('WENT ON', out)
+                self.assertEqual(out.count('could not be made'), 2 if saves else 4, out)
+                self.assertEqual(os.listdir(desk), [])
+                self.assertEqual(len(os.listdir(os.path.join(programs, 'OpenSmash'))), 2 if saves else 0, out)   # (the other place still has them)
+                out = ps_text(step % (root, desk, programs))   # (writable again)
+                self.assertIn('WENT ON', out)
+                self.assertEqual(len(os.listdir(desk)), 2 if saves else 0, out)
+        for desk in ('', 'Q:\\none\\Desktop'):   # (no desktop at all, or on a drive that is not there)
+            out = ps_text(step % (tempfile.gettempdir(), desk, ''))
+            self.assertIn('WENT ON', out)
 
     def test_sha256(self):
         with tempfile.TemporaryDirectory() as root:
@@ -1158,6 +1443,44 @@ class InstallerDecisionTests(unittest.TestCase):
             self.assertIn('VS: True', out)
             self.assertIn('CHECKS: 3', out)
 
+    def test_compiler_downloaded_by_the_build(self):
+        # a first install with the license accepted: left to build_game.py, which downloads it while it prepares the game
+        # files; when that fails (exit status 3) the old way, once, and the build again. A built game, or no acceptance,
+        # or SSBU_COMPILER_LATER=0: before the game files, as before
+        with tempfile.TemporaryDirectory(prefix='installer-test-') as tmp:
+            Path(tmp, 'tools').mkdir()
+            mocks = (f"$Root = '{tmp}'; $AcceptLicense = $true; $env:OPENSMASH_RELEASE_TAG = ''; $global:runs = @(); $global:now = 0; "
+                     "function Test-Compiler { @{ Ok = $false; Output = 'ERROR: no compiler that works' } }; "
+                     "function Step-PortableCompiler { $global:now++; $true }; "
+                     "function Invoke-Python { param([string[]]$Arguments) $global:runs += ($Arguments -join ' '); "
+                     "  if ($Arguments[0] -like '*build_game.py' -and $global:runs.Count -le $global:bad) { 3 } else { 0 } }; ")
+            both = ("Step-Compiler; Step-Build @{ Game = 'D:\\G'; Keys = 'D:\\K'; Firmware = '' } | Out-Null; "
+                    "'NOW: ' + $global:now; 'BUILDS: ' + @($global:runs | Where-Object { $_ -like '*build_game.py*--accept-license' }).Count")
+            out = ps_text(mocks + "$global:bad = 0; " + both)
+            self.assertIn('NOW: 0', out)
+            self.assertIn('BUILDS: 1', out)
+            # an update asks no second time where the compiler was set up before (0.6.5: a no stopped every update)
+            again = mocks + "$global:bad = 0; $AcceptLicense = $false; $BuildAfterUpdate = $true; " + both.replace('Step-Compiler; ', '')
+            self.assertIn('BUILDS: 0', ps_text(again))
+            Path(tmp, 'deps', 'msvc').mkdir(parents=True)
+            self.assertIn('BUILDS: 1', ps_text(again))
+            shutil.rmtree(Path(tmp, 'deps'))
+            # (what the log says: no error where nothing is wrong; another reason is named)
+            self.assertNotIn('ERROR', out)
+            self.assertIn('the one on this PC cannot be used: no compiler that works', out)
+            none = ps_text(mocks + "function Test-Compiler { @{ Ok = $false; Output = \"x`n  ERROR: No compiler (clang-cl.exe) was found. Install one\" } }; Step-Compiler")
+            self.assertIn('none on this PC yet, as expected', none)
+            self.assertNotIn('ERROR', none)
+            self.assertIn('(step 9)', none)
+            out = ps_text(mocks + "$global:bad = 1; " + both)
+            self.assertIn('NOW: 1', out)
+            self.assertIn('BUILDS: 2', out)
+            for before in ("$env:SSBU_COMPILER_LATER = '0'; ", "$AcceptLicense = $false; "):
+                self.assertIn('NOW: 1', ps_text(mocks + before + "Step-Compiler; 'NOW: ' + $global:now"))
+            Path(tmp, 'build').mkdir()
+            Path(tmp, 'build', 'ssbu.exe').write_bytes(b'')
+            self.assertIn('NOW: 1', ps_text(mocks + "Step-Compiler; 'NOW: ' + $global:now"))
+
     def test_zstd_check_before_python_314(self):
         # Python 3.13 and older have no compression package: asking for compression.zstd raised
         # there, so a Python with zstandard installed was taken for one without it
@@ -1210,8 +1533,39 @@ class InstallerDecisionTests(unittest.TestCase):
         self.assertEqual(got['full'], 5)       # (never more than the setup's figure, 60 - 17 - 30 = 13)
         self.assertEqual(got['setup'], 36)     # (not set up yet: as before)
         self.assertEqual(got['fresh'], 35)
+        with tempfile.TemporaryDirectory() as top:   # (the game itself as an .nsz: its plain copy stays)
+            for name, size in (('Game/base.nsz', 2 << 20), ('update.nsz', 1 << 19), ('other.xci', 3 << 20)):
+                (Path(top) / name).parent.mkdir(exist_ok=True)
+                (Path(top) / name).write_bytes(bytes(size))
+            got = ps(f"@{{ some = (Get-NszGameGb '{top}' 1MB); none = (Get-NszGameGb '{top}'); no = (Get-NszGameGb '') }}")
+        self.assertAlmostEqual(got['some'] * 1024, 2.5)
+        self.assertEqual((got['none'], got['no']), (0, 0))
         installer = SCRIPT.read_text(encoding='utf-8')
-        self.assertIn('$need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root)', installer)
+        self.assertIn('$need = Get-UpdateDiskNeedGb $NeedDiskGb $held.dump $held.build (Test-GamePrepared $Root) -LeastGb $least', installer)
+
+    def test_disk_need_in_two_steps(self):
+        # (0.6.4) 8 GB when our own compiler makes the game; what the build asks for later when it cannot (tools/disk_room.py)
+        # is never more than what the next setup's first step asks
+        got = ps("@{ ours = (Get-SetupNeedGb $true $false); slow = (Get-SetupNeedGb $true $true); plain = (Get-SetupNeedGb $false $false); "
+                 "plainslow = (Get-SetupNeedGb $false $true); l = @((Get-LeastDiskGb $false $false $false), (Get-LeastDiskGb $false $false $true), "
+                 "(Get-LeastDiskGb $false $true $true), (Get-LeastDiskGb $true $true $false), (Get-LeastDiskGb $true $true $true)); "
+                 "u = (Get-UpdateDiskNeedGb 8 6 3 $true -LeastGb 3.5); "
+                 "full = (Get-FullDiskAdvice 'C:\\x' 0.2); room = (Get-FullDiskAdvice 'C:\\x' 5); drive = (Test-DriveCompresses '\\\\nowhere\\x') }")
+        self.assertEqual([got[k] for k in ('ours', 'slow', 'plain', 'plainslow')], [8, 11, 11, 18])
+        self.assertEqual(got['l'], [3, 6.5, 0, 3.5, 6.5])
+        self.assertEqual(got['u'], 3.5)
+        self.assertIn('The disk is full: only', got['full'])
+        self.assertEqual((got['room'], got['drive']), ('', False))
+        sys.path.insert(0, str(ROOT / "tools"))
+        import disk_room
+        self.assertGreaterEqual(got['l'][1], disk_room.need_gb(1, True, True))
+        self.assertGreaterEqual(got['l'][0], disk_room.need_gb(1, False, True))
+        with tempfile.TemporaryDirectory() as top:
+            before = ps(f"@((Test-SlowCompiler '{top}' $null), (Test-SlowCompiler '{top}' 1), (Test-SlowCompiler '{top}' 2))")
+            (Path(top) / 'build' / 'occ').mkdir(parents=True)
+            (Path(top) / 'build' / 'occ' / 'blocked.txt').write_text('x')
+            after = ps(f"@{{ a = (Test-SlowCompiler '{top}' 0) }}")
+        self.assertEqual((before, after), ([False, True, False], {'a': True}))
 
     def test_venv_base(self):
         # deps\venv is made from 3.10 up to $PythonMinor (the tested one), never the Microsoft Store's Python
@@ -1221,6 +1575,107 @@ class InstallerDecisionTests(unittest.TestCase):
                  f"store = (Test-VenvBase '3.13.3' '{store}'); none = (Test-VenvBase '3.13.3' ''); minor = $PythonMinor }}")
         self.assertEqual(got['minor'], '3.14')
         self.assertEqual([got[k] for k in ('ok', 'top', 'new', 'old', 'store', 'none')], [True, True, False, False, False, False])
+
+    def test_a_damaged_python_is_told_from_a_whole_one(self):
+        # (0.6.4-rc.2) it answers with its version, but its zipfile has no ZipFile: deps\\venv was made from it, at every try.
+        # Damaged here through PYTHONPATH, which Clear-PythonVariables then takes away.
+        with tempfile.TemporaryDirectory() as top:
+            (Path(top) / 'zipfile.py').write_text('')
+            got = ps(f"$(& {{ $py = @('{sys.executable}'); [Environment]::SetEnvironmentVariable('PYTHONPATH', '{top}'); "
+                     "$env:PYTHONIOENCODING = 'utf-8'; $bad = Get-PythonFault $py; $runs = [bool](Test-PythonCommand $py); "
+                     "Clear-PythonVariables; @{ bad = $bad; runs = $runs; ok = (Get-PythonFault $py); "
+                     "more = (Get-PythonFault $py 'import no_such_module'); kept = $env:PYTHONIOENCODING; path = $env:PYTHONPATH } })")
+        self.assertIn("cannot import name 'ZipFile'", got['bad'])
+        self.assertIn('no_such_module', got['more'])
+        self.assertEqual((got['runs'], got['ok'], got['kept'], got['path']), (True, None, 'utf-8', None))
+
+    def test_a_32_bit_python_is_passed_over(self):
+        # (0.6.5: deps\\venv was made from one, and the compiler's download could not be unpacked in it)
+        check = re.search(r"^\$PythonCheck = '(.*)'$", (ROOT / 'tools' / 'install_opensmash.ps1').read_text(encoding='utf-8-sig'), re.M)[1].replace("''", "'")
+        for start, fault in (('', None), ('import sys; sys.maxsize = 2**31 - 1; ', 'a 32-bit Python: the build needs a 64-bit one')):
+            r = subprocess.run([sys.executable, '-c', start + check], capture_output=True, text=True)
+            self.assertEqual((r.returncode == 0, r.stderr.strip() or None), (fault is None, fault))
+
+    PYTHON_MOCKS = ("$DryRun = $false; $global:said = @(); function Write-Step { }; function Write-Info { }; "
+                    "function Write-Warn { param($t) $global:said += $t }; "
+                    "function Get-PythonOutput { @{ Code = 0; Output = '' } }; ")
+
+    def python_step(self, top, fault, packages):
+        """Step-Python with a Python on the PC: `fault`, what its venv lacks; `packages`, whether they go into the venv."""
+        return ps_text(self.PYTHON_MOCKS + f"$Root = '{top}'; "
+                       "function New-FakeVenv { New-Item -ItemType Directory -Force -Path (Join-Path $args[2] 'Scripts') | Out-Null; "
+                       "[IO.File]::WriteAllText((Join-Path $args[2] 'Scripts\\python.exe'), ''); $global:LASTEXITCODE = 0 }; "
+                       "function Find-VenvBase { @{ Command = @('py'); Version = '3.14.6'; Exe = 'New-FakeVenv' } }; "
+                       f"function Test-PythonCommand {{ '3.14.6' }}; function Get-PythonFault {{ {fault} }}; "
+                       "function Install-OwnPython { @{ Command = @('own'); Version = '3.14.8' } }; "
+                       f"function Add-PythonPackages {{ if ($Script:Python[0] -ne 'own' -and -not {packages}) {{ throw 'pip failed.' }} }}; "
+                       "Step-Python; 'uses=' + $Script:Python[0] + ' said=' + $global:said.Count")
+
+    def test_python_step_leaves_a_python_that_does_not_work(self):
+        for fault, packages, own in (('$null', '$true', False), ("'ImportError: x'", '$true', True), ('$null', '$false', True)):
+            with self.subTest(fault=fault, packages=packages), tempfile.TemporaryDirectory() as top:
+                out = self.python_step(top, fault, packages)
+                venv = Path(top) / 'deps' / 'venv'
+                self.assertEqual('uses=own said=1' in out, own, out)
+                self.assertEqual((venv / '.opensmash-ready').exists(), not own, out)
+                self.assertEqual(venv.exists(), not own, out)            # (a retry must not find the broken one)
+
+    def test_own_python_whose_packages_do_not_load_is_set_up_again_once(self):
+        """deps\\python there, pip content, a package that cannot be loaded: every Resume stopped after 2 seconds (0.6.4 rc.4)."""
+        # there: a deps\python of an earlier run; loads: after how many set-ups its packages load; pip: what pip's install returns
+        for there, loads, pip, sac, setups, told in ((True, 1, 0, 0, 1, 'uses=own'), (True, 9, 0, 0, 1, 'An antivirus may'), (True, 9, 0, 1, 1, 'Smart App Control is on'),
+                                                     (False, 9, 0, 0, 1, 'An antivirus may'), (True, 9, 1, 0, 0, 'pip could not install')):
+            with self.subTest(there=there, loads=loads, pip=pip, sac=sac), tempfile.TemporaryDirectory() as top:
+                own = Path(top) / 'deps' / 'python' / 'python.exe'
+                if there:
+                    own.parent.mkdir(parents=True)
+                    own.write_text('')
+                out = ps_text(self.PYTHON_MOCKS + f"$Root = '{top}'; $global:setups = 0; function Find-VenvBase {{ $null }}; "
+                              "function Test-PythonCommand { '3.14.8' }; function Get-PythonFault { $null }; "
+                              f"function Get-SmartAppControlState {{ {sac} }}; function Invoke-Python {{ {pip} }}; "
+                              f"function Get-PythonOutput {{ param($a) if ($a[1] -like 'import Crypto*' -and $global:setups -lt {loads}) "
+                              "{ @{ Code = 1; Output = ('Traceback' + [char]10 + 'ImportError: blocked') } } else { @{ Code = 0; Output = '' } } }; "
+                              f"function Install-OwnPython {{ $global:setups++; @{{ Command = @('{own}'); Version = '3.14.8' }} }}; "
+                              "try { Step-Python; 'uses=own' } catch { $_.Exception.Message }; 'setups=' + $global:setups; $global:said")
+                self.assertIn(told, out)
+                self.assertIn(f'setups={setups}', out)
+                self.assertEqual('ImportError: blocked' in out, pip == 0, out)     # (the log says which package, and why)
+
+    def test_own_python_with_files_gone_is_set_up_again_once(self):
+        """deps\\python there, but pip does not even start ("No module named 'select'"): get-pip.py failed at every try (0.6.6)."""
+        for whole, told, setups in ((1, 'uses=own', 1), (9, 'get-pip.py failed', 1)):   # (after how many set-ups pip works)
+            with self.subTest(whole=whole), tempfile.TemporaryDirectory() as top:
+                own = Path(top) / 'deps' / 'python' / 'python.exe'
+                own.parent.mkdir(parents=True)
+                own.write_text('')
+                out = ps_text(self.PYTHON_MOCKS + f"$Root = '{top}'; $global:setups = 0; function Find-VenvBase {{ $null }}; "
+                              "function Test-PythonCommand { '3.14.8' }; function Get-PythonFault { $null }; "
+                              "function Invoke-Download { param($u, $to) [IO.File]::WriteAllText($to, '') }; "
+                              f"function Invoke-Python {{ if ($global:setups -lt {whole}) {{ 1 }} else {{ 0 }} }}; "
+                              f"function Get-PythonOutput {{ param($a) @{{ Code = [int]($a[1] -eq 'pip' -and $global:setups -lt {whole}); Output = '' }} }}; "
+                              f"function Install-OwnPython {{ $global:setups++; @{{ Command = @('{own}'); Version = '3.14.8' }} }}; "
+                              "try { Step-Python; 'uses=own' } catch { $_.Exception.Message }; 'setups=' + $global:setups; $global:said")
+                self.assertIn(told, out)
+                self.assertIn(f'setups={setups}', out)
+
+    def test_own_python_is_unpacked_again_when_damaged(self):
+        for bad, told in ((1, 'uses=3.14.8'), (2, 'does not work after two downloads')):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as top:
+                source = Path(top) / 'source.zip'
+                with zipfile.ZipFile(source, 'w') as z:
+                    z.writestr('python.exe', '')
+                    z.writestr('python314._pth', 'python314.zip\n#import site\n')
+                (Path(top) / 'deps' / 'python').mkdir(parents=True)
+                (Path(top) / 'deps' / 'python' / 'old.txt').write_text('')
+                out = ps_text(self.PYTHON_MOCKS + f"$Root = '{top}'; $global:got = 0; function Get-Text {{ '' }}; "
+                              f"function Invoke-Download {{ param($u, $to) $global:got++; Copy-Item '{source}' $to }}; "
+                              "function Test-PythonCommand { '3.14.8' }; "
+                              f"function Get-PythonFault {{ if ($global:got -le {bad}) {{ 'ImportError: x' }} }}; "
+                              "try { 'uses=' + (Install-OwnPython).Version } catch { $_.Exception.Message }; 'downloads=' + $global:got")
+                self.assertIn(told, out)
+                self.assertIn('downloads=2', out)
+                self.assertFalse((Path(top) / 'deps' / 'python' / 'old.txt').exists())
+                self.assertIn('\nimport site', (Path(top) / 'deps' / 'python' / 'python314._pth').read_text())
 
     def test_toml_check_before_python_311(self):
         check = re.search(r"^\$TomlCheck = '(.*)'\r?$", SCRIPT.read_text(encoding='utf-8'), re.M).group(1).replace("''", "'")
@@ -1263,6 +1718,79 @@ class InstallerPatternTests(unittest.TestCase):
 
 
 @unittest.skipUnless(PS.exists(), 'Windows PowerShell only')
+class SecondTryTests(unittest.TestCase):
+    """A tester's setup of 0.6.4-rc.4: the compiler could not be set up during the build, the second try installed Visual
+    Studio's through winget and built the game, and then the setup stopped before the shaders: winget's text was in
+    Step-Build's answer ("Cannot convert System.Object[] to System.Boolean")."""
+
+    def setup(self, tmp, portable):
+        """Main with the build's first run failing at the compiler (3) and its second one good; only what is no part of
+        that path is made up."""
+        Path(tmp, 'winget.cmd').write_text('@echo Found Visual Studio Build Tools\n@echo installed> "%~dp0vs.txt"\n@echo Successfully installed\n')
+        nothing = ('Step-CheckPc', 'Step-Python', 'Test-GameFilesFirst', 'Step-Sdl3', 'Step-Codecs', 'Step-Extras', 'Step-StaleShaders',
+                   'Step-Launcher', 'Wait-Compact', 'Clear-PythonVariables', 'Remove-PortableCompiler')
+        return ps_text(
+            f"$Root = '{tmp}'; $AcceptLicense = $true; $VsInstallerDir = '{tmp}'; $env:OPENSMASH_RELEASE_TAG = ''; $env:OPENSMASH_SHADERS_AUTO = '1'; "
+            "$Script:Python = @('python'); $global:builds = 0; $global:calls = @(); "
+            + ' '.join(f"function {n} {{ }};" for n in nothing) +
+            "function Step-Update { $false }; function Step-GameFiles { @{ Game = 'D:\\Game'; Keys = 'D:\\Keys'; Firmware = ''; Shortcut = $false } }; "
+            "function Start-Compact { $null }; function Get-VsInstances { @() }; "
+            f"function Get-Command {{ param($Name) [pscustomobject]@{{ Source = '{tmp}\\winget.cmd' }} }}; "
+            f"function Install-PortableCompiler {{ '{'done' if portable else 'failed'}' }}; "
+            f"function Test-Compiler {{ @{{ Ok = (${str(portable).lower()} -and $global:builds) -or (Test-Path '{tmp}\\vs.txt'); Output = 'clang-cl: here' }} }}; "
+            "function Invoke-Python { param($Arguments) $n = Split-Path $Arguments[0] -Leaf; $global:calls += $n; "
+            "  if ($n -eq 'build_game.py') { $global:builds++; if ($global:builds -eq 1) { return 3 }; [void](New-Item (Join-Path $Root 'build\\ssbu.exe') -Force) }; return 0 }; "
+            "$r = @(Main); 'RESULT: ' + ($r -join '|') + ' BUILDS: ' + $global:builds + ' CALLS: ' + ($global:calls -join '|')")
+
+    def test_the_shaders_follow_a_build_that_worked_at_the_second_try(self):
+        for portable in (False, True):
+            with self.subTest(portable), tempfile.TemporaryDirectory() as tmp:
+                out = self.setup(tmp, portable)
+                self.assertIn('could not be set up in the background', out)
+                self.assertNotIn('ERROR', out)
+                self.assertIn('RESULT: 0 BUILDS: 2', out)
+                self.assertTrue(out.rstrip().endswith('shader_aot.py'), out)
+                self.assertEqual('Successfully installed' in out, not portable, out)   # (winget's text, in the window)
+
+    def test_no_programs_text_goes_into_a_functions_result(self):
+        # every "& program" as a statement of its own hands what the program prints to the function's caller
+        out = ps_text(
+            f"$t = $e = $null; $ast = [Management.Automation.Language.Parser]::ParseFile('{SCRIPT}', [ref]$t, [ref]$e); "
+            "$ast.FindAll({ param($n) $n -is [Management.Automation.Language.PipelineAst] -and $n.PipelineElements.Count -eq 1 -and "
+            "$n.PipelineElements[0] -is [Management.Automation.Language.CommandAst] -and $n.PipelineElements[0].InvocationOperator -eq 'Ampersand' -and "
+            "$n.Parent -is [Management.Automation.Language.StatementBlockAst] }, $true) | "
+            "ForEach-Object { 'LINE ' + $_.Extent.StartLineNumber + ' ' + $_.Extent.Text }; 'END'")
+        self.assertIn('END', out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith('LINE') and not re.search(r'& \$(refresh|Action)\b', l)], [])
+
+    def test_a_failure_ends_with_1_whatever_was_printed_before(self):
+        last = re.search(r'exit [^#\n]*Main[^#\n]*', SCRIPT.read_text(encoding='utf-8')).group(0)
+        for main, code in (("'text'; return 1", 1), ('return 1', 1), ("'text'; return 0", 0)):
+            r = subprocess.run([str(PS), '-NoProfile', '-Command', f'function Main {{ {main} }}; {last}'], capture_output=True)
+            self.assertEqual(r.returncode, code, main)
+
+
+@unittest.skipUnless(PS.exists(), 'Windows PowerShell only')
+class HeldDownloadTests(unittest.TestCase):
+    """A finished download that another program, an antivirus most often, still reads: Windows refuses to rename it."""
+
+    def test_a_download_held_by_another_program_is_put_in_place_once_let_go(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            new, exe = Path(tmp, 'x.exe.partial'), Path(tmp, 'x.exe')
+            new.write_bytes(b'new')
+            with open(new, 'rb') as f:
+                out = ps_text(f"$HeldSeconds = 2; try {{ Move-Patiently '{new}' '{exe}' 'the launcher' }} catch {{ 'SAID: ' + $_.Exception.Message }}")
+                self.assertRegex(' '.join(out.split()), 'SAID: the launcher is there, but Windows refused to put it in its place for 2 s: .*antivirus')
+                self.assertEqual((new.exists(), exe.exists()), (True, False))
+                timer = threading.Timer(3, f.close)
+                timer.start()
+                out = ps_text(f"Move-Patiently '{new}' '{exe}' 'the launcher'; 'MOVED'")
+                timer.join()
+            self.assertIn('MOVED', out)
+            self.assertEqual(exe.read_bytes(), b'new')
+
+
+@unittest.skipUnless(PS.exists(), 'Windows PowerShell only')
 class InstallerFolderArgumentTests(unittest.TestCase):
     """A folder with a space and a backslash at its end ("D:\\my games\\"): Windows PowerShell's quoting made it swallow
     the arguments after it, and the installer said gamefiles.py missed --keys."""
@@ -1282,6 +1810,35 @@ class InstallerFolderArgumentTests(unittest.TestCase):
             r = ps(f"$(& {{ $Script:Python = @('{python}'); Test-GameFolder '{game}\\' '{keys}\\' }})")
             self.assertFalse(r['Ok'])
             self.assertIn('there are no game files here', r['Text'])
+
+    def test_a_folder_given_as_a_device_path_is_read(self):
+        # (0.6.4-rc.5, one PC: "the value of argument "drive" is null": Join-Path on a device path, right after the Python step)
+        with tempfile.TemporaryDirectory() as tmp:
+            python = sys.executable.replace("'", "''")
+            for name in ('games', 'my games.'):   # (the second opens in this form only)
+                game = '\\\\?\\' + os.path.join(tmp, name)
+                os.mkdir(game)
+                for file in ('prod.keys', 'title.keys', 'romfs.bin'):
+                    open(game + '\\' + file, 'w').close()
+                r = ps(f"$(& {{ $Script:Python = @('{python}'); @((Test-KeysFolder '{game}'), (Test-GameFolder '{game}' '{game}'), "
+                       f"@{{ Text = (Get-PlainFolder '{game}') }}) }})")
+                self.assertEqual(r[0]['Text'], 'prod.keys and title.keys found.')
+                self.assertIn('romfs.bin found', r[1]['Text'])
+                self.assertEqual(r[2]['Text'], game[4:] if name == 'games' else game)
+                for file in ('prod.keys', 'title.keys', 'romfs.bin'):
+                    os.remove(game + '\\' + file)
+                os.rmdir(game)
+
+    def test_only_a_device_path_is_shortened(self):
+        for folder in ('', 'D:\\games', '\\\\server\\share', '\\\\?\\Volume{0}\\games', '\\\\?\\Q:\\not there', '\\\\?\\UNC\\127.0.0.1\\not there\\x'):
+            self.assertEqual(ps(f"@{{ r = (Get-PlainFolder '{folder}') }}")['r'], folder)
+
+    def test_the_setup_begins_with_the_plain_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = ps_text("function Start-Transcript { }; function Stop-Transcript { }; function Clear-PythonVariables { }; "
+                          "function Step-Python { Write-Host \"<$Game|$Keys|$Firmware>\" }; $PythonOnly = $true; "
+                          f"$Game = '\\\\?\\{tmp}'; $Keys = '{tmp}'; $Firmware = ''; [void](Main)")
+            self.assertIn(f'<{tmp}|{tmp}|>', out)
 
 
 if __name__ == '__main__':

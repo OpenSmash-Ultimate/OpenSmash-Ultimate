@@ -57,7 +57,7 @@ static class NativeWindowChecks
         try
         {
             Marshal.ThrowExceptionForHR(SetCurrentProcessExplicitAppUserModelID("OpenSmash.RestoreRegressionTest"));
-            AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().SetupWithoutStarting();
+            AppBuilder.Configure<App>().UsePlatformDetect().With(OpenSmash.Program.OwnFont).SetupWithoutStarting();
             window = new MainWindow([],root,enableBackgroundActions:false);
             window.Title = "OpenSmash restore regression";
             window.CanResize = false;

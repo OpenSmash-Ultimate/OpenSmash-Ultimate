@@ -146,6 +146,8 @@ namespace OpenSmash.Launcher
             _afterGame = Task.Run(async () =>
             {
                 int? exit = await GameFolder.Ended(proc);   // (a crash without a report: one made from it, OpenSmash.Core ExitCodeReport.cs)
+                int? pid = null;
+                try { pid = GameFolder.Last(proc).Id; } catch (InvalidOperationException) { }   // (Windows' own word on its end is looked up by it: FaultEvent.cs)
                 pass?.Dispose();
                 // (0.6.2, U1: exit code 0xC0E90002 - Smart App Control stopped the game, after its reputation check, with
                 // nothing in play.log: the player is told how to turn it off. The report from the exit code still goes.)
@@ -163,9 +165,17 @@ namespace OpenSmash.Launcher
                     Updater.Log(_repo, "crash: " + hint.Text);
                     try { BeginInvoke(new Action(() => CrashModHint(hint.Mod, hint.Text))); } catch (InvalidOperationException) { }
                 }
+                // (a pre-release: its session, fights and cleaned logs by themselves, signed in or not, in the test data's own place -
+                // OpenSmash.Core BetaReport.cs - and not in the two below, whose room is all players')
+                if (BetaReport.Active)
+                {
+                    await BetaReport.AfterGameAsync(_repo, started, exit, BuildCommit.Reported(_repo), new[] { _account?.Me?.Username }, s => Updater.Log(_repo, s), pid: pid);
+                    if (_account != null) try { BeginInvoke(new Action(() => _ = AccountLoadGsp())); } catch (InvalidOperationException) { }
+                    return;
+                }
                 if (_account == null) return;
                 bool on = !FileSaysOff(Path.Combine(_repo, "config", "crash_reports.txt"));
-                var crash = CrashReport.SendIfAnyAsync(_account, _repo, started, on, BuildCommit.Reported(_repo), s => Updater.Log(_repo, s), exit);
+                var crash = CrashReport.SendIfAnyAsync(_account, _repo, started, on, BuildCommit.Reported(_repo), s => Updater.Log(_repo, s), exit, pid: pid);
                 // (the session's performance summary: aggregates only, signed in only; config\telemetry.txt "off" stops it)
                 var perf = PerfReport.SendIfAnyAsync(_account, _repo, started, Updater.InstalledCommit(_repo), s => Updater.Log(_repo, s));
                 try { BeginInvoke(new Action(() => _ = AccountLoadGsp())); } catch (InvalidOperationException) { }   // (the GSP the game just earned)
@@ -195,7 +205,7 @@ namespace OpenSmash.Launcher
             {
                 case "discord:signin": AccountSignIn(); return true;
                 case "discord:cancel": _accountCancel?.Cancel(); return true;
-                case "discord:card": _discordOpen = !_discordOpen; return true;
+                case "discord:card": GoView("competitive"); return true;   // (the PROFILE page has the account: LauncherForm.Competitive.cs)
                 case "discord:signout": AccountSignOut(); return true;
                 case "discord:close": _discordOpen = false; return true;
                 case "discord:panel": return true;
@@ -233,51 +243,7 @@ namespace OpenSmash.Launcher
             AddHit("discord:card", ax, ay, a + 10 * s + nw, a);
         }
 
-        // The account card under the header
-        void PaintAccountCard(Graphics g, int W, int H)
-        {
-            var me = _account != null && _account.SignedIn ? _account.Me : null;   // (signed in = the profile is read)
-            if (!_discordOpen || me == null) return;
-            float s = _s, x = 40 * s, y = HeaderH * s + 8 * s, w = 400 * s, h = 244 * s;
-            bool mastery = Mastery.UiOn;
-            var mrows = mastery && _mastery != null ? _mastery.Fighters.Take(8).ToList() : new List<MasteryFighter>();
-            float mRowH = 22 * s, mH = mastery ? 26 * s + 18 * s + Math.Max(1, mrows.Count) * mRowH + 22 * s + 8 * s : 0;
-            h += mH;
-            // the note under the name (or a show/hide no lobby took) wraps inside the card; the card grows for a second line
-            string note = _accountError != "" ? _accountError : "Online play uses this name. One account for OpenSmash and SSBU Arena.";
-            var noteFont = FB(12 * s);
-            float noteW = w - 48 * s;
-            float noteH = (float)Math.Ceiling(g.MeasureString(UiLocale.Text(note), noteFont, (int)Math.Max(1, noteW)).Height);
-            float noteExtra = Math.Max(0, noteH - 20 * s);
-            h += noteExtra;
-            using (var p = Theme.Para(x, y, w, h, 10 * s))
-            {
-                using (var b = new SolidBrush(A(Color.FromArgb(240, Theme.Bg)))) g.FillPath(b, p);
-                using (var pen = new Pen(A(Theme.Line), Math.Max(1, s))) g.DrawPath(pen, p);
-            }
-            AddHit("discord:panel", x, y, w, h);
-            float ix = x + 24 * s, iy = y + 20 * s;
-            Theme.Label(g, me.Display, FB(20 * s, true), A(Theme.Text), ix, iy, 24 * s);
-            Theme.Label(g, me.DiscordId != null ? "Signed in with Discord" : "Signed in", FB(13 * s), A(Theme.Muted), ix, iy + 30 * s, 18 * s);
-            Theme.DrawWrapped(g, note, noteFont, A(_accountError != "" ? Theme.Bad : Theme.Dim), ix, iy + 54 * s, noteW, noteH + 2 * s);
-            if (mastery) PaintAccountMastery(g, ix, iy + 84 * s + noteExtra, w - 48 * s, mrows, mRowH);
-            float bw = 130 * s, bh = 34 * s, bx = x + w - 24 * s - bw, by = y + h - 18 * s - bh;
-            // (v0.5.0) the leaderboard choice: the official lobbies list a signed-in account by its name unless it hides
-            string shownLabel = _accountShown ? "HIDE MY NAME ON THE LEADERBOARD" : "SHOW MY NAME ON THE LEADERBOARD";
-            float sw = w - 48 * s, sy = by - bh - 10 * s;
-            Theme.ButtonAnimated(g, shownLabel, ix, sy, sw, bh, s, primary: !_accountShown, Hov("account:shown", _hover == "account:shown"), true, 12 * s, _alpha, press: Press("account:shown"));
-            AddHit("account:shown", ix, sy, sw, bh);
-            Theme.ButtonAnimated(g, "SIGN OUT", bx, by, bw, bh, s, primary: false, Hov("discord:signout", _hover == "discord:signout"), true, 12 * s, _alpha, press: Press("discord:signout"));
-            AddHit("discord:signout", bx, by, bw, bh);
-            if (_account?.Service.AccountPage != null)
-            {
-                float aw = 150 * s;
-                Theme.ButtonAnimated(g, "ACCOUNT PAGE", ix, by, aw, bh, s, primary: false, Hov("account:page", _hover == "account:page"), true, 12 * s, _alpha, press: Press("account:page"));
-                AddHit("account:page", ix, by, aw, bh);
-            }
-        }
-
-        /// <summary>(mastery) the card's MASTERY section: the account's total, then per fighter the points (summed over the
+        /// <summary>(mastery) the PROFILE page's MASTERY section (LauncherForm.Competitive.cs): the account's total, then per fighter the points (summed over the
         /// regions, with the largest veteran bonus), games and wins. Points only: no levels, no tiers.</summary>
         void PaintAccountMastery(Graphics g, float ix, float y, float iw, List<MasteryFighter> rows, float rowH)
         {
@@ -315,7 +281,6 @@ namespace OpenSmash.Launcher
                 Theme.Label(g, Mastery.N(r.Wins), FM(13 * s), A(Theme.Muted), ix, y, rowH, 0, StringAlignment.Far, cWins);
                 y += rowH;
             }
-            Theme.Label(g, "Points for playing, they only go up. Ranked lives in SSBU Arena.", FB(11 * s), A(Theme.Dim), ix, y + 4 * s, 16 * s);
         }
     }
 }

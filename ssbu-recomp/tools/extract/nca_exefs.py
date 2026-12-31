@@ -42,8 +42,15 @@ for i in range(4):
     n,st=struct.unpack('<II',hd[4:12])
     tbl=read(16,24*n+st); strs=tbl[24*n:]
     os.makedirs('exefs',exist_ok=True)
+    out_real=os.path.realpath('exefs')
     for j in range(n):
         o,sz,so,_=struct.unpack('<QQII',tbl[j*24:j*24+24])
         name=strs[so:strs.index(b'\0',so)].decode()
+        if not name or name in ('.','..') or '/' in name or '\\' in name or os.path.isabs(name):
+            raise ValueError('unsafe ExeFS entry name: %r'%(name,))
+        dest=os.path.realpath(os.path.join(out_real,name))
+        if os.path.commonpath([out_real,dest])!=out_real or dest==out_real:
+            raise ValueError('unsafe ExeFS entry path: %r'%(name,))
         print('  %10d %s'%(sz,name))
-        open('exefs/'+name,'wb').write(read(16+24*n+st+o,sz))
+        with open(dest,'wb') as out_f:
+            out_f.write(read(16+24*n+st+o,sz))

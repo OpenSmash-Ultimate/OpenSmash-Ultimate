@@ -1,5 +1,5 @@
 # CONTRIBUTING.md, rule 1: nothing derived from the game goes into the repository. Fails on Switch game files
-# (.nca .nsp .nsz .xci .nso .nro .arc), key files and any file over 10 MB, anywhere in the history being merged
+# (.nca .nsp .nsz .xci .nso .nro .arc), key files and any file over 10 MB (one named list may be bigger), anywhere in the history being merged
 # (.github/scripts/check_no_game_data.py says exactly what it looks for).
 name: No game data
 

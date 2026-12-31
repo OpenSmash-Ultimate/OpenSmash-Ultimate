@@ -23,8 +23,8 @@ _Static_assert(RBN_HELLO_BYTES == 40, "RBN_HELLO_BYTES");
 _Static_assert(RBN_CHOICE_BYTES == 144, "RBN_CHOICE_BYTES: 48 + the 0x60 tag");
 _Static_assert(RBN_TAG_BYTES == 0x60, "RBN_TAG_BYTES");
 _Static_assert(RBN_RULES_HEAD == 16 && RBN_RULES_CHUNK == 0x300 && RBN_RULES_MAX == 0x1000, "RULES sizes");
-_Static_assert(RBN_READY_BYTES == 4 && RBN_MENU_BYTES == 4 && RBN_LEFT_BYTES == 8 && RBN_PRE_BYTES == 8, "the small messages");
-_Static_assert(RBN_VERSION == 14, "RBN_VERSION: a peer on another version is refused (hle_rb_core.c net_hello_heard)");
+_Static_assert(RBN_READY_BYTES == 4 && RBN_MENU_BYTES == 4 && RBN_LEFT_BYTES == 8 && RBN_PRE_BYTES == 8 && RBN_GEN_HEAD == 8 && RBN_GEN_MAX == 32, "the small messages");
+_Static_assert(RBN_VERSION == 18, "RBN_VERSION: a peer on another version is refused (hle_rb_core.c net_hello_heard)");
 /* (the staging struct's layout: the wire is written field by field, so the struct's 4 bytes of tail
  * padding (8 + 6 x 2, then to an 8-byte size) never reach the wire - but a field moving would,
  * silently on some ABI, so every offset is pinned too) */
@@ -102,7 +102,7 @@ static void test_hello(void) {
     RbnHello h, back;
     memset(buf, 0, sizeof buf);
     h.player = 2; h.version = RBN_VERSION; h.agreed = 1; h.input_delay = 4; h.players = 3; h.assign = 4; h.delay_how = 2;
-    h.seed = 0x123456789abcdefull; h.t = 1000000000000ull; h.echo = 999000000000ull; h.hold = 4000; h.cost = 0;
+    h.seed = 0x123456789abcdefull; h.t = 1000000000000ull; h.echo = 999000000000ull; h.hold = 4000; h.cost = 0; h.runs = 0;
     size_t k = rbn_hello_build(buf, sizeof buf, &h);
     CHECK(k == RBN_HELLO_BYTES, "HELLO: %zu bytes, expected %d", k, RBN_HELLO_BYTES);
     CHECK(buf[0] == RBN_MSG_HELLO && buf[1] == 2 && buf[2] == RBN_VERSION, "HELLO type/player/version at 0-2");
@@ -118,6 +118,11 @@ static void test_hello(void) {
     CHECK(rbn_hello_parse(buf, k, &back) && back.cost == 3 && back.input_delay == 4, "HELLO Auto v5 cost back");
     buf[36] = 9; CHECK(rbn_hello_parse(buf, k, &back) && back.cost == 0, "HELLO a cost byte out of 1..3 reads as not said");
     h.cost = 0;
+    CHECK(back.runs == 0, "HELLO what the game runs on: not said by an older game");
+    h.runs = 0xd4e5; k = rbn_hello_build(buf, sizeof buf, &h);   /* (0.6.4: bytes 38-39, for the log alone; nothing else moves) */
+    CHECK(k == RBN_HELLO_BYTES && buf[36] == 0 && buf[37] == 0 && buf[38] == 0xe5 && buf[39] == 0xd4 && buf[4] == 4 && buf[35] == 0, "HELLO what the game runs on at bytes 38-39");
+    CHECK(rbn_hello_parse(buf, k, &back) && back.runs == 0xd4e5 && back.cost == 0 && back.input_delay == 4, "HELLO what the game runs on back");
+    h.runs = 0;
 
     /* (a joiner with no number: player -1 goes out as 0xFF) */
     h.player = -1; h.seed = 7; h.t = h.echo = h.hold = 0; h.agreed = 0;
@@ -195,17 +200,48 @@ static void test_rest(void) {
     k = rbn_pre_build(buf, sizeof buf, &pr);
     CHECK(k == RBN_PRE_BYTES && buf[0] == RBN_MSG_PRE && buf[1] == 5 && buf[2] == 0 && buf[3] == 0 && buf[4] == 0xef && buf[7] == 0x89, "PRE's eight bytes");
     CHECK(rbn_pre_parse(buf, k, &pb) && pb.player == 5 && pb.frames == 0x89abcdefu, "PRE back");
+
+    /* GEN (0.6.4): the global generator's states, for the log alone. An older game knows no type 10 and drops it (test_unknown) */
+    RbnGen gn = {6, 3, 0x01020304, {0x11223344, 0, 0xffeeddcc}}, gb;
+    k = rbn_gen_build(buf, sizeof buf, &gn);
+    CHECK(k == RBN_GEN_HEAD + 12 && buf[0] == RBN_MSG_GEN && RBN_MSG_GEN == 10 && buf[1] == 6 && buf[2] == 3 && buf[3] == 0 && buf[4] == 4 && buf[7] == 1 &&
+          buf[8] == 0x44 && buf[11] == 0x11 && buf[12] == 0 && buf[16] == 0xcc && buf[19] == 0xff, "GEN's bytes");
+    CHECK(rbn_gen_parse(buf, k, &gb) && gb.player == 6 && gb.count == 3 && gb.first == 0x01020304 && gb.h[0] == 0x11223344 && !gb.h[1] && gb.h[2] == 0xffeeddcc, "GEN back");
+    CHECK(!rbn_gen_parse(buf, k - 1, &gb) && !rbn_gen_parse(buf, k + 1, &gb), "a GEN of another length is dropped");
+    gn.which = 1;
+    CHECK(rbn_gen_build(buf, sizeof buf, &gn) == k && buf[3] == 1 && rbn_gen_parse(buf, k, &gb) && gb.which == 1 && gb.h[2] == 0xffeeddcc, "GEN of script generator 1 and back");
+    buf[3] = RBN_GENS;
+    CHECK(!rbn_gen_parse(buf, k, &gb), "a GEN of no known generator is dropped");
+    gn.which = RBN_GENS;
+    CHECK(!rbn_gen_build(buf, sizeof buf, &gn), "no GEN of no known generator is built");
+    gn.which = 0; rbn_gen_build(buf, sizeof buf, &gn);
+    CHECK(rbn_gen_parse(buf, k, &gb) && gb.which == 0, "GEN of the global generator again");
+    buf[2] = RBN_GEN_MAX + 1;
+    CHECK(!rbn_gen_parse(buf, RBN_GEN_HEAD + 4 * (RBN_GEN_MAX + 1), &gb), "a GEN with too many frames is dropped");
+    buf[2] = 3; buf[1] = RBN_PLAYERS;
+    CHECK(!rbn_gen_parse(buf, k, &gb), "a GEN of no player is dropped");
+    gn.count = RBN_GEN_MAX + 1;
+    CHECK(!rbn_gen_build(buf, sizeof buf, &gn), "no GEN with too many frames is built");
+    /* (the generator's step: the game's xorshift128, its first draws from 1, 2, 3, 4) */
+    uint32_t g0[4] = {1, 2, 3, 4}, g1[4] = {2, 3, 4, 0x80d}, g2[4] = {3, 4, 0x80d, 0x181f};
+    CHECK(rbn_gen_draws(g0, g0, 9) == 0 && rbn_gen_draws(g0, g1, 9) == 1 && rbn_gen_draws(g0, g2, 9) == 2 && rbn_gen_draws(g0, g2, 1) == -1 && rbn_gen_draws(g1, g0, 9) == -1,
+          "the draws between two states are counted");
 }
 
 /* ---- what an unknown or malformed message does: dropped, not misread -------------------------- */
 static void test_unknown(void) {
     uint8_t buf[RBN_HEAD + RBN_RUN_BYTES];
-    RbnMsg m; RbnHello h; RbnChoice c; RbnRules r; RbnReady rd; RbnMenu mn; RbnLeft lf; RbnPre pr;
+    RbnMsg m; RbnHello h; RbnChoice c; RbnRules r; RbnReady rd; RbnMenu mn; RbnLeft lf; RbnPre pr; RbnGen gn;
     memset(buf, 0, sizeof buf);
     buf[0] = 9; buf[1] = 1;   /* (the relay's HERE: not a rollback message) */
     CHECK(!rbn_parse(buf, 6, &m) && !rbn_hello_parse(buf, 6, &h) && !rbn_choice_parse(buf, 6, &c) && !rbn_rules_parse(buf, 6, &r) &&
-          !rbn_ready_parse(buf, 6, &rd) && !rbn_menu_parse(buf, 6, &mn) && !rbn_left_parse(buf, 6, &lf) && !rbn_pre_parse(buf, 6, &pr),
+          !rbn_ready_parse(buf, 6, &rd) && !rbn_menu_parse(buf, 6, &mn) && !rbn_left_parse(buf, 6, &lf) && !rbn_pre_parse(buf, 6, &pr) && !rbn_gen_parse(buf, 6, &gn),
           "an unknown type is dropped by every parser");
+    buf[0] = RBN_MSG_GEN;   /* (what an older game does with it: none of the parsers it has takes it, at any length) */
+    int took = 0;
+    for (size_t n = 1; n <= sizeof buf; n++) took |= rbn_parse(buf, n, &m) || rbn_hello_parse(buf, n, &h) || rbn_choice_parse(buf, n, &c) || rbn_rules_parse(buf, n, &r) ||
+        rbn_ready_parse(buf, n, &rd) || rbn_menu_parse(buf, n, &mn) || rbn_left_parse(buf, n, &lf) || rbn_pre_parse(buf, n, &pr);
+    CHECK(!took, "an older game drops GEN");
     buf[0] = 0;
     CHECK(!rbn_parse(buf, sizeof buf, &m), "type 0 is dropped");
     /* (a valid HELLO with the version of an older build: parsed, and refused further on by the

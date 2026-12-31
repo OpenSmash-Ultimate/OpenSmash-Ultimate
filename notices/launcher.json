@@ -3,12 +3,18 @@
   "about": "The launcher's news (OpenSmash.Core/Notices.cs): listed on the launcher's NEWS page (a dot until read), newest first; the game shows each new one once in its start popup. Each: id (a new one for each new message: a-z 0-9 . _ -), title (80 characters at most), text (600 at most, \\n for a new line), and optionally subtitle (80 at most), image (a PNG under notices/images/, 1920 x 1080 (sharp on large screens in the game), 512 KB at most), button and url (https, our own sites only) or page (\"ranked\": the launcher's RANKED card), from and until (UTC, ISO 8601). The launcher reads this file from the main branch.",
   "notices": [
     {
-      "id": "opensmash-0.6.0",
-      "title": "OpenSmash 0.6.0 is out",
-      "subtitle": "New PLAY page, HDR Quickplay, complete save",
-      "text": "A new PLAY page with presets.\nHDR from the launcher, with HDR Quickplay: an automatic hdr1/hdr2/hdr3 queue.\nA complete save, and Auto is now the only input delay.\nOnline needs 0.6.0: update before you play.",
+      "id": "direct-rooms",
+      "title": "Rooms and arenas now connect players directly",
+      "subtitle": "Less delay with your friends",
+      "text": "In Local Wireless rooms and Battle Arenas your game can now connect straight to the other players: less delay. The people you play with there can then see your internet (IP) address.\nThe launcher asks you once, before your first online game. To keep your address hidden, choose \"Always use the relay\"; you can change it in Settings, Online.\nQuickplay and Ranked always use our servers: nothing changes there."
+    },
+    {
+      "id": "opensmash-0.6.4",
+      "title": "OpenSmash 0.6.4 is out",
+      "subtitle": "Windows, Linux and macOS, setup in minutes",
+      "text": "Setup takes minutes instead of about an hour, and the game needs far less disk space.\nA new launcher on all three systems.\nRollback online works on Linux and macOS too.\nOnline needs 0.6.4: update before you play.",
       "button": "Release notes",
-      "url": "https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/tag/v0.6.0"
+      "url": "https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/tag/v0.6.4"
     },
     {
       "id": "ranked-on-arena",

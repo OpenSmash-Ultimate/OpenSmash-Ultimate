@@ -94,8 +94,8 @@ void bench_fighter_setup(u64 rec) {
     }
     LOG("set-up of entry %d: kind %d c%02u -> %s (%d) c%02d", entry, *P(i8, rec + 8), *P(u8, rec + 0x19), want[entry].name, want[entry].kind,
         want[entry].costume);
-    *P(i8, rec + 8) = (i8)want[entry].kind;
-    *P(u8, rec + 0x19) = (u8)want[entry].costume;
+    *PW(i8, rec + 8) = (i8)want[entry].kind;
+    *PW(u8, rec + 0x19) = (u8)want[entry].costume;
     if (setup_at < 0) setup_at = now_s();
 }
 

@@ -16,7 +16,7 @@ public partial class LauncherForm
     // (StartPlayCore leaves HDR's workspace for every start that isn't HDR's).
     async Task StartHostJoinCore(bool hdr, bool withMods = true, Func<Task<bool>>? prepare = null)
     {
-        if (Busy) return;
+        if (Busy || !ShadersOpen) return;
         if (YuzuGameRunning() || (_gameProcess != null && !_gameProcess.HasExited))
         {
             UiLocale.Message("Close the game first.", "OpenSmash");

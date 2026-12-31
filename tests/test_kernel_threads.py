@@ -25,6 +25,8 @@ if os.name == 'nt':
     HAVE_CLANG = os.path.exists(cc.CLANG) or shutil.which(cc.CLANG) is not None
 else:
     HAVE_CLANG = shutil.which('clang') is not None and platform.machine() in (('arm64',) if sys.platform == 'darwin' else ('x86_64', 'AMD64'))
+# (its emmintrin.h and the like are Arm's: on Linux the folder comes after the compiler's own headers)
+MAC_TYPES = ['-I' if sys.platform == 'darwin' else '-idirafter', 'runtime/macos/include']
 
 
 def build(folder):
@@ -42,7 +44,7 @@ def build(folder):
             layer += ['runtime/macos/memory.c', 'runtime/macos/platform.c']
         else:
             layer += ['-lpthread']
-        cmd = ['clang', '-O1', '-w', '-I', 'runtime/macos/include', '-I', 'runtime/linux/include', '-I', 'runtime', src, *layer, '-o', exe]
+        cmd = ['clang', '-O1', '-w', *MAC_TYPES, '-I', 'runtime/linux/include', '-I', 'runtime', src, *layer, '-o', exe]
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
         raise AssertionError('kerneltest.c did not build:\n' + r.stdout + r.stderr)
@@ -74,8 +76,22 @@ class KernelThreadTests(unittest.TestCase):
         self.assertIn('8000 threads made', out)
         self.assertEqual(out.count('[kernel] half the handle table in use'), 1, out)   # (said once, with 2100 events open)
 
+    def test_late_ends(self):
+        """(rollback) A thread that ends in a networked fight: ended for the game at once, its host thread parked while a state has it alive."""
+        self.kerneltest('ends')
+
     def test_old_behaviour(self):
         self.assertNotIn('[kernel] half the handle table', self.kerneltest('old'))
+
+    def test_hours_of_play(self):
+        self.kerneltest('full')
+
+    def test_no_room_left(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('SSBU_THREAD_')}
+        r = subprocess.run([self.exe, 'limit'], capture_output=True, text=True, env=env, timeout=300)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn('this session has made 4000', r.stdout)
+        self.assertIn('[kernel] 3000 guest threads made in this session', r.stderr)
 
     def test_other_values_keep_the_old_behaviour(self):
         self.kerneltest('old', '0')

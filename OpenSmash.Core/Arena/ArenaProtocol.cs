@@ -110,7 +110,7 @@ namespace OpenSmash.Core.Arena
         /// <summary>error: what fixes it (repair-files, repair-code, install-codecs, settings, setup, ticket) or null</summary>
         public string Action;
         /// <summary>play / page: state (game_started, game_exited; v1 also launcher, sign_in, launching, gave_up, forwarded; page: open)</summary>
-        public string State, Hint, Page, Handoff, Kind, Product, Stamp, CrashFile, LogFile, Exception, Stack, Gpu, Windows, SettingsRev, Why, Rev;
+        public string State, Hint, Page, Handoff, Kind, Product, Stamp, CrashFile, LogFile, Exception, Stack, Gpu, Windows, SettingsRev, ShadersState, Why, Rev;
         public int? MinProtocol, ExitCode;
         public long? Expires;
         public bool? Online, Adopted, Renewed, Expiring, AccountChanged, Send, GameRunning, LauncherOpen, SetupRunning, PlayRunning;
@@ -144,7 +144,7 @@ namespace OpenSmash.Core.Arena
                 l.Action = Str(r, "action"); l.State = Str(r, "state"); l.Hint = Str(r, "hint"); l.Page = Str(r, "page"); l.Handoff = Str(r, "handoff");
                 l.Kind = Str(r, "kind"); l.Product = Str(r, "product"); l.Stamp = Str(r, "stamp"); l.CrashFile = Str(r, "crash_file"); l.LogFile = Str(r, "log_file");
                 l.Exception = Str(r, "exception"); l.Stack = Str(r, "stack"); l.Gpu = Str(r, "gpu"); l.Windows = Str(r, "windows");
-                l.SettingsRev = Str(r, "settings_rev"); l.Why = Str(r, "why"); l.Rev = Str(r, "rev");
+                l.SettingsRev = Str(r, "settings_rev"); l.ShadersState = Str(r, "shaders_state"); l.Why = Str(r, "why"); l.Rev = Str(r, "rev");
                 l.MinProtocol = (int?)Num(r, "min_protocol"); l.ExitCode = (int?)Num(r, "exit_code"); l.Expires = (long?)Num(r, "expires");
                 l.Online = Bool(r, "online"); l.Adopted = Bool(r, "adopted"); l.Renewed = Bool(r, "renewed"); l.Expiring = Bool(r, "expiring");
                 l.AccountChanged = Bool(r, "account_changed"); l.Send = Bool(r, "send"); l.GameRunning = Bool(r, "game_running");

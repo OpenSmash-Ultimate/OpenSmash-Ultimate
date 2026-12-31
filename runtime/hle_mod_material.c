@@ -270,7 +270,7 @@ static int changed_vectors_same(const Entry *old, const Entry *next, const Entry
 static int readable(u64 address, u32 bytes) {
     if (material_deadline && GetTickCount64() > material_deadline) return 0;
     if (address < 0x10000 || address >= 0x8000000000ull || bytes > 0x8000000000ull - address) return 0;
-    u8 *p = G2H(address), *end = p + bytes;
+    const u8 *p = G2H(address), *end = p + bytes;
     while (p < end) {
         MEMORY_BASIC_INFORMATION m;
         if (!VirtualQuery(p, &m, sizeof m) || m.State != MEM_COMMIT ||
@@ -418,7 +418,7 @@ static void apply_override(Cpu *c) {
         /* The original setter reads these live arguments too; never query mappings per frame. */
         u32 id = mm_u32((u8 *)G2H(c->x[1]) + 8);
         if (overrides[i].id != id) continue;
-        u8 *variant = G2H(c->x[2]), *value = variant + 8;
+        u8 *variant = G2W(c->x[2], 40), *value = variant + 8;
         if (overrides[i].source) {
             if (mm_u32(variant) == 11 && !memcmp(variant + 8, overrides[i].texture_old + 8, 32))
                 memcpy(variant, overrides[i].texture_value, 40);
@@ -596,7 +596,7 @@ static void material_render(Cpu *c) {
         }
         u8 variant[40] = {5}; memcpy(variant + 8, p->value, 16);
         if (p->source) memcpy(variant, p->texture_value, 40);
-        memcpy(G2H(scratch), variant, sizeof variant);
+        memcpy(G2W(scratch, sizeof variant), variant, sizeof variant);
         *c = saved; c->sp = scratch;
         c->x[0] = object; c->x[1] = node + 0x10; c->x[2] = scratch; c->x[3] = 1;
         Pending applying = *p;
@@ -630,7 +630,7 @@ static void material_render(Cpu *c) {
         fprintf(stderr, "[mods] applied queued material parameter %u at render update\n", p->id);
         i = 0;
     }
-    if (have_scratch) memcpy(G2H(scratch), scratch_was, sizeof scratch_was);
+    if (have_scratch) memcpy(G2W(scratch, sizeof scratch_was), scratch_was, sizeof scratch_was);
     *c = saved;
     ReleaseSRWLockExclusive(&material_lock);
     GpuTrace trace = {.object = object, .ids = trace_ids, .count = trace_count}, *previous = gpu_trace;

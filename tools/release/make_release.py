@@ -17,7 +17,8 @@ the game, and the audit checks that every file of a release holds none of it eit
                                                                     launchers OpenSmash-<os>-<arch>.tar.gz,
                                                                     opensmash-runtime-*.zip, RecompLauncher's
                                                                     OpenSmash-vV-Windows-x64.zip: in SHA256SUMS only;
-                                                                    opensmash-fighter-icons.zip: the manifest's "icons")
+                                                                    opensmash-fighter-icons.zip: the manifest's "icons";
+                                                                    opensmash-source.zip: its "source", needed)
 
 The manifest is what the launcher reads (OpenSmash.Core/Releases.cs): the release's version and commit, every file
 with its SHA-256, the official lobby and the lowest online level it lets in (runtime/net.h NET_CLIENT_LEVEL).
@@ -48,6 +49,19 @@ RECOMPLAUNCHER = re.compile(r"^OpenSmash-v(.+)-Windows-x64\.zip$")
 # (v0.5.5) The fighter icons (tools/release/fighter_icons.py): in the manifest as "icons" (OpenSmash.Core/Releases.cs), the
 # launchers without it shipped beside them download it from there; older launchers ignore the key.
 ICONS = "opensmash-fighter-icons.zip"
+# (v0.6.4) The project's files at the release's commit (git archive), what a launcher's first install downloads: in the manifest
+# as "source" with its SHA-256, without which the launcher installs nothing (OpenSmash.Avalonia/Core/BootstrapSource.cs).
+SOURCE = "opensmash-source.zip"
+
+
+def source_commit(path):
+    """the commit a source archive says it is of: its tools/source_version.txt, filled in by git archive (.gitattributes)"""
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = [n for n in z.namelist() if n == "tools/source_version.txt" or re.fullmatch(r"[^/]+/tools/source_version\.txt", n)]
+            return z.read(names[0]).decode("ascii", "replace").split()[0] if len(names) == 1 else ""
+    except (OSError, zipfile.BadZipFile, IndexError):
+        return ""
 
 
 def _audit_rules():
@@ -64,6 +78,20 @@ def version(tag):
     if not m:
         raise SystemExit(f"{tag!r} is not a release version (vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-pre)")
     return tag.strip().lstrip("v")
+
+
+def sources(tag, root=ROOT):
+    """(0.6.4) tools/release_version.txt must name the tag's X.Y.Z (0.6.4 for v0.6.4-rc.5 too). Higher: the setup would refuse
+    this release's own launcher as an older one; lower: a folder not released yet may get an older launcher again."""
+    want = version(tag).split("-")[0]
+    try:
+        with open(os.path.join(root, "tools", "release_version.txt"), encoding="utf-8") as f:
+            said = f.read().strip()
+    except OSError:
+        said = "nothing (no such file)"
+    if said != want:
+        raise SystemExit(f"tools/release_version.txt says {said}, the tag {tag.strip()} needs {want}: change the file, then tag again")
+    return want
 
 
 def audit(files):
@@ -163,13 +191,19 @@ def manifest(dist, ver, commit, channel="stable", lobby=None, min_level=0, game_
             m["runtime"][f"{os_}-{isa}"] = {"file": name, "sha256": digest}
         elif name == ICONS:
             m["icons"] = {"file": name, "sha256": digest}
+        elif name == SOURCE:
+            if source_commit(path) != commit:
+                raise SystemExit(f"{name}: not the archive of {commit} (its tools/source_version.txt)")
+            m["source"] = {"file": name, "sha256": digest}
         elif RECOMPLAUNCHER.match(name):
             if RECOMPLAUNCHER.match(name).group(1) != ver:
                 raise SystemExit(f"{name}: RecompLauncher's zip of another version (this release is {ver})")
         else:
-            raise SystemExit(f"{name}: not a file a release holds (the launchers, the runtime's zips, RecompLauncher's zip, the fighter icons)")
+            raise SystemExit(f"{name}: not a file a release holds (the launchers, the runtime's zips, RecompLauncher's zip, the fighter icons, the source archive)")
     if "windows-x64" not in m["launcher"]:
         raise SystemExit(f"{dist}: no launcher (OpenSmash.exe)")
+    if "source" not in m:
+        raise SystemExit(f"{dist}: no {SOURCE}: a new player's launcher could install nothing")
     problems = audit([os.path.join(dist, n) for n in sorted(os.listdir(dist)) if os.path.isfile(os.path.join(dist, n))])
     if problems:
         raise SystemExit("game data in the release, not made:\n  " + "\n  ".join(problems))
@@ -214,6 +248,8 @@ def main(argv=None):
     sub = a.add_subparsers(dest="cmd", required=True)
     v = sub.add_parser("version")
     v.add_argument("tag")
+    so = sub.add_parser("sources")
+    so.add_argument("tag")
     s = sub.add_parser("service")
     s.add_argument("out")
     au = sub.add_parser("audit")
@@ -229,6 +265,8 @@ def main(argv=None):
     o = a.parse_args(argv)
     if o.cmd == "version":
         print(version(o.tag))
+    elif o.cmd == "sources":
+        print("the sources are for " + sources(o.tag))
     elif o.cmd == "service":
         s = service(o.out)
         print("accounts service: set")

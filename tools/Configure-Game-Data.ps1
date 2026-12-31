@@ -34,10 +34,6 @@ try {
     if ($FontsDirectory -and -not (Test-Path -LiteralPath $FontsDirectory -PathType Container)) { throw 'Font directory not found.' }
     $RomfsPath = (Resolve-Path -LiteralPath $RomfsPath).Path
     if ($FontsDirectory) { $FontsDirectory = (Resolve-Path -LiteralPath $FontsDirectory).Path }
-    $pathEncoding = [Text.Encoding]::Default
-    if ($pathEncoding.GetString($pathEncoding.GetBytes($RomfsPath)) -cne $RomfsPath) {
-        throw 'The runtime cannot represent this RomFS path. Use a path supported by the Windows system code page.'
-    }
     $stream = [IO.File]::OpenRead($RomfsPath)
     try {
         if ($Offset -lt 0 -or $Offset -gt ($stream.Length - 80)) { throw 'RomFS byte offset is outside the file.' }
@@ -111,7 +107,7 @@ try {
     }
     $cfg = Join-Path $moduleDir 'romfs.cfg'
     $temporary = $cfg + '.' + $stamp + '.tmp'
-    [IO.File]::WriteAllText($temporary, ($RomfsPath + "`r`n" + $Offset + "`r`n"), $pathEncoding)
+    [IO.File]::WriteAllText($temporary, ($RomfsPath + "`r`n" + $Offset + "`r`n"), (New-Object Text.UTF8Encoding($false)))   # (the game and the tools read it as UTF-8)
     if (Test-Path -LiteralPath $cfg) {
         [IO.File]::Replace($temporary, $cfg, ($cfg + '.before-setup-' + $stamp))
     } else {

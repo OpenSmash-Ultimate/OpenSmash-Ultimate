@@ -31,6 +31,19 @@
  *                  frames until the keyboard is open: "ok"
  *   oskstate       a frame, then "oskstate EDITING ROW COL|TEXT" (EDITING: 1 the game's text box is open)
  *   oskresult SECS wait for the game's answer: "oskresult OK|TEXT" (OK 1 typed, 0 cancelled; "oskresult pending")
+ *   wait STATE TRIES DONE TOTAL LEFT CODE [WHY]   the wait for the shaders before the first picture (menu_shader_wait; STATE:
+ *                  gpu_backend.h's number; "wait off": over), then a frame: "wait CHOSEN BLOCKS" (what the player had chosen
+ *                  before it; whether the game's input is held back)
+ *   shapes FILE    the menu drawn at 1920 x 1080 into FILE: "R x y w h colour" and "T x y size colour text" lines: "ok"
+ *   picks MAX N CYCLE  the game asks for its page of switches (menu_picks_run, on a thread of its own, as hle_applet.c's
+ *                  web pages): N made-up switches "Mode 1".. (ids m1..), at most MAX on, and with CYCLE 1 an "Overhaul"
+ *                  row cycling none / Big / Small; frames until the page is open: "ok"
+ *   picksresult SECS wait for the answer: "picksresult OK CYCLE ONS" (OK 1 Play, 0 backed out; ONS a 0 or 1 a
+ *                  switch; "picksresult pending")
+ *   corner [MODES] the character select's button (menu_corner; "corner -": no modes on, none without MODES): "ok"
+ *   cornerhit X Y  whether a hand there is on it, as drawn last: "cornerhit 0|1"
+ *   livepicks      the same page over a running game (menu_picks_open, live), two modes: "ok"; livedone: "livedone
+ *                  OK ONS" once it is answered, "livedone -1" before
  *   quit           ends (net_relay.c's exit handler sends LEAVE)
  * Anything else: "error". */
 #ifdef __APPLE__   /* (macos/platform.c has a menu_blocks_input of its own: the Mac program has no menu yet) */
@@ -55,8 +68,8 @@ const char *rt_data_dir = ".";
 const RtModule rt_module_main = {.build_id = build_text};
 #include "../../runtime/net_backend.h"
 static const char *const FILES[CONFIG_FILES] = {"display.ini", "controllers.ini", "launcher.ini", "online_server.txt",
-                                                "online_name.txt", "online_direct.txt", "online_protocol.txt",
-                                                "online_rollback.txt", "online_delay.txt"};
+                                                "online_name.txt", "online_direct.txt", "online_rooms_relay.txt", "online_protocol.txt",
+                                                "online_rollback.txt", "online_delay.txt", "online_max_ping.txt"};
 const char *config_path(enum ConfigFile file) { return (unsigned)file < CONFIG_FILES ? FILES[file] : NULL; }   /* (this folder's) */
 #ifdef _WIN32
 u64 rt_now_ns(void) {
@@ -133,11 +146,26 @@ int mods_switch_set(const char *name, int on) { (void)name; (void)on; return 0; 
 int mods_switch_state(char *msg, size_t n) { if (msg && n) msg[0] = 0; return MODS_SWITCH_IDLE; }
 int mods_running_count(void) { return 0; }
 int rt_code_patches_on(void) { return 0; }
+static int cal_phase, cal_turned[2];   /* (cal <left> <right>: the directions, in hex, as rolled by now) */
+void pad_cal_start(u32 slot) { (void)slot; cal_phase = PAD_CAL_CENTRE; }
+void pad_cal_stop(u32 slot) { (void)slot; cal_phase = PAD_CAL_OFF; }
 /* (no controllers; with LOBBYMENUTEST_PCPAD=1 (scaled) or 2 (a zone of its own), one GameCube adapter in PC mode as player 1) */
+static int fake_home;   /* (home: 1 let go, 2 held) */
 int pad_info(u32 slot, PadInfo *out) {
     memset(out, 0, sizeof *out);
+    if (!slot && fake_home) { out->connected = 1; out->usb_port = -1; out->raw = fake_home > 1 ? 1u << PAD_RAW_GUIDE_BIT : 0; return 1; }
     const char *e = getenv("LOBBYMENUTEST_PCPAD");
     if (slot || !e || !*e) return 0;
+    if (*e == '3') {   /* an Xbox pad with sticks to calibrate */
+        out->connected = 1; out->usb_port = -1; out->cal_phase = cal_phase;
+        out->cal_turn[0] = cal_phase == PAD_CAL_REACH ? (u32)cal_turned[0] : 0; out->cal_turn[1] = cal_phase == PAD_CAL_REACH ? (u32)cal_turned[1] : 0;
+        static const i32 CAL[2][PAD_CAL_N] = {{100, -200, 30000, 31000, 29000, 32000}, {1, 2, 20000, 21000, 22000, 23000}};
+        memcpy(out->cal, CAL, sizeof CAL);
+        snprintf(out->name, sizeof out->name, "Xbox pad");
+        snprintf(out->guid, sizeof out->guid, "0300");
+        snprintf(out->cal_section, sizeof out->cal_section, "0300");
+        return 1;
+    }
     out->connected = 1; out->slot = 0; out->usb_port = -1; out->gc = 1; out->pc_mode = 1;
     out->dz_default = *e == '1'; out->pc_scaled = *e == '1';
     out->deadzone = *e == '1' ? 10 : 25;
@@ -164,6 +192,23 @@ const char *pad_key_label(int i) { (void)i; return "A"; }
 void pad_key_names(int i, char *out, int size) { (void)i; snprintf(out, (size_t)size, "Z"); }
 void pad_key_name(int vk, char *out, int size) { (void)vk; snprintf(out, (size_t)size, "Z"); }
 int pad_rumble_on(void) { return 1; }
+/* (the row's own setting, read back from the file the menu writes) */
+int pad_keyboard_movement(void) {
+    char line[128];
+    int m = PAD_MOVE_LEVERLESS;
+    FILE *f = fopen(pad_ini_path(), "r");
+    while (f && fgets(line, sizeof line, f))
+        for (int i = 0; i < PAD_MOVES; i++) {
+            char want[40];
+            snprintf(want, sizeof want, "movement = %s\n", pad_movement_name(i));
+            if (!strncmp(line, want, strlen(want))) m = i;
+        }
+    if (f) fclose(f);
+    return m;
+}
+const char *pad_movement_name(int m) { static const char *const N[] = {"full", "ssf2", "leverless"}; return N[m]; }
+const char *pad_key_section(void) { int m = pad_keyboard_movement(); return m >= PAD_MOVE_LEVERLESS ? pad_movement_name(m) : "keyboard"; }
+int pad_key_count(void) { return pad_keyboard_movement() >= PAD_MOVE_LEVERLESS ? PAD_KEYS : PAD_KEYS - 1; }
 int pad_gc_switch(void) { return 1; }
 int pad_keyboard_slot(void) { return 0; }
 int pad_background(void) { return 0; }
@@ -179,9 +224,18 @@ void ldn_list_end(u32 seq) { (void)seq; }
 /* The overlay: the text the menu draws, kept while "draw" asks for it. */
 static char drawn[64][700];
 static int ndrawn, drawing;
-void ovl_rect(float x, float y, float w, float h, unsigned color) { (void)x; (void)y; (void)w; (void)h; (void)color; }
+static FILE *shapes;
+void ovl_rect(float x, float y, float w, float h, unsigned color) { if (shapes) fprintf(shapes, "R %.1f %.1f %.1f %.1f %08x\n", x, y, w, h, color); }
 float ovl_text(float x, float y, float size, unsigned color, const char *s) {
-    (void)x; (void)color;
+    if (shapes) {   /* (its lines one by one; the return is the y below the last, as gpu_overlay.c's) */
+        for (;; s++) {
+            size_t n = strcspn(s, "\n");
+            fprintf(shapes, "T %.1f %.1f %.1f %08x %.*s\n", x, y, size, color, (int)n, s);
+            y += size;
+            if (!s[n]) return y;
+            s += n;
+        }
+    }
     if (drawing && ndrawn < (int)(sizeof drawn / sizeof *drawn)) snprintf(drawn[ndrawn++], sizeof drawn[0], "%s", s);
     return y + size;
 }
@@ -235,8 +289,8 @@ static void one_line(const char *s, char *out, size_t n) {   /* (newlines as " /
     out[k] = 0;
 }
 
-static int overlay_switch;
-static void frame(void) { menu_frame(&overlay_switch, 0); }
+static int overlay_switch, details_switch;
+static void frame(void) { menu_overlay_details(&details_switch); menu_frame(&overlay_switch, 0); }
 
 static void frames(double secs) {
     u64 end = GetTickCount64() + (u64)(secs * 1000);
@@ -285,6 +339,7 @@ static void cmd_toast(void) {
     snprintf(t, sizeof t, "%s", toast);
     toast[0] = 0;
     ReleaseSRWLockExclusive(&toast_lock);
+    for (char *c = t; *c; c++) if (*c == '\n') *c = '/';
     say("toast %s", t);
 }
 
@@ -317,6 +372,39 @@ static void cmd_osk(const char *line) {
     say(editing == R_OSK ? "ok" : "error");
 }
 
+/* The game's thread asking for its page of switches (hle_applet.c), as menu_picks_run is called there. */
+static struct { MenuPick toggles[MENU_PICKS], cycle[3]; int n, ncycle, most, on[MENU_PICKS], cycle_at, ok; volatile LONG done; } picks_ask;
+static DWORD WINAPI picks_thread(LPVOID p) {
+    (void)p;
+    picks_ask.ok = menu_picks_run("Made-up Modes", picks_ask.toggles, picks_ask.n, picks_ask.most, picks_ask.cycle, picks_ask.ncycle,
+                                  picks_ask.on, &picks_ask.cycle_at);
+    InterlockedExchange(&picks_ask.done, 1);
+    return 0;
+}
+
+static void cmd_picks(const char *line) {
+    int most = 0, n = 0, cycle = 0;
+    if (sscanf(line, "picks %d %d %d", &most, &n, &cycle) < 3 || n < 1 || n > MENU_PICKS) { say("error"); return; }
+    memset((void *)&picks_ask, 0, sizeof picks_ask);
+    for (int k = 0; k < n; k++) {
+        snprintf(picks_ask.toggles[k].id, sizeof picks_ask.toggles[k].id, "m%d", k + 1);
+        snprintf(picks_ask.toggles[k].label, sizeof picks_ask.toggles[k].label, "Mode %d", k + 1);
+        snprintf(picks_ask.toggles[k].help, sizeof picks_ask.toggles[k].help, "What mode %d does.", k + 1);
+    }
+    static const char *const CYCLE[3] = {"Overhaul", "Big", "Small"};
+    for (int k = 0; cycle && k < 3; k++) {
+        snprintf(picks_ask.cycle[k].label, sizeof picks_ask.cycle[k].label, "%s", CYCLE[k]);
+        snprintf(picks_ask.cycle[k].help, sizeof picks_ask.cycle[k].help, "%s help.", CYCLE[k]);
+    }
+    picks_ask.n = n;
+    picks_ask.ncycle = cycle ? 3 : 0;
+    picks_ask.most = most;
+    osk_frames = 1;
+    CloseHandle(CreateThread(NULL, 0, picks_thread, NULL, 0, NULL));
+    for (int i = 0; i < 300 && !(page == P_PICKS && picks_state == 2); i++) { frame(); Sleep(5); }
+    say(page == P_PICKS ? "ok" : "error");
+}
+
 static void cmd_pad(const char *names, int n) {
     static const struct { const char *name; u64 bit; } B[] = {{"A", 1ull << 0}, {"B", 1ull << 1}, {"X", 1ull << 2}, {"Y", 1ull << 3},
         {"L", 1ull << 6}, {"R", 1ull << 7}, {"PLUS", 1ull << 10}, {"MINUS", 1ull << 11}, {"LEFT", 1ull << 12}, {"UP", 1ull << 13},
@@ -339,6 +427,10 @@ static void cmd_pad(const char *names, int n) {
     }
     say("ok");
 }
+
+static int fight;
+int game_fight_on(void) { return fight; }      /* (hle_fight_test.c's, not linked here) */
+int game_fight_stale(void) { return 0; }
 
 int main(int argc, char **argv) {
     settings_args(argc, argv);   /* (--online: the lobby from online_server.txt, as Play SSBU.bat starts the game) */
@@ -369,6 +461,31 @@ int main(int argc, char **argv) {
         else if (!strcmp(what, "rows")) cmd_rows();
         else if (!strcmp(what, "draw")) cmd_draw();
         else if (!strcmp(what, "toast")) cmd_toast();
+        else if (!strcmp(line, "wait off")) { int c = menu_shader_wait(NULL); frame(); say("wait %d %d", c, menu_blocks_input()); }
+        else if (sscanf(line, "home %d", &n) == 1) {   /* pad 1's Home button held (1) or let go (0) */
+            fake_pad.connected = 1;
+            fake_home = n ? 2 : 1;
+            frame();
+            say("ok");
+        }
+        else if (!strcmp(what, "wait")) {
+            ShaderPrep p;
+            memset(&p, 0, sizeof p);
+            if (sscanf(line, "wait %d %d %d %d %d %15s %159[^\n]", &p.state, &p.tries, &p.done, &p.total, &p.left_s, p.code, p.why) < 6) { say("error"); continue; }
+            int c = menu_shader_wait(&p);
+            frame();
+            say("wait %d %d", c, menu_blocks_input());
+        }
+        else if (!strcmp(what, "shapes") && sscanf(line, "shapes %399s", arg) == 1) {
+            shapes = fopen(arg, "wb");
+            if (shapes) { menu_draw(1920, 1080); fclose(shapes); }
+            shapes = NULL;
+            say("ok");
+        }
+        else if (!strcmp(what, "fight")) { fight = atoi(line + 5); say("ok"); }
+        else if (!strcmp(what, "refused")) say("refused %d", menu_lobby_refused());
+        else if (!strcmp(what, "old")) say("old %d", menu_too_old());
+        else if (!strcmp(what, "present")) { menu_visible(); say("ok"); }   /* (as every present asks: private_play_notices) */
         else if (!strcmp(what, "mouse")) {
             int x = 0, y = 0, w = 1920, h = 1080;
             if (sscanf(line, "mouse %d %d %d %d", &x, &y, &w, &h) < 2) { say("error"); continue; }
@@ -392,6 +509,8 @@ int main(int argc, char **argv) {
             u64 end = GetTickCount64() + (u64)(secs * 1000);
             if (net_configured()) while (!net_local_ip() && GetTickCount64() < end) Sleep(20);
             say("net %d %d %d", net_protocol_wanted(), net_protocol_spoken(), net_lobby());
+        } else if (!strcmp(what, "cal") && sscanf(line, "cal %x %x", (unsigned *)&cal_turned[0], (unsigned *)&cal_turned[1]) == 2) {
+            cal_phase = PAD_CAL_REACH; frame(); say("ok");
         } else if (!strcmp(what, "pad") && sscanf(line, "pad %399s %d", arg, &n) >= 1) cmd_pad(arg, n);
         else if (!strcmp(what, "osk")) cmd_osk(line);
         else if (!strcmp(what, "oskstate")) {
@@ -402,6 +521,34 @@ int main(int argc, char **argv) {
             while (!osk_ask.done && GetTickCount64() < end) { frame(); Sleep(5); }
             if (osk_ask.done) say("oskresult %d|%s", osk_ask.ok, osk_ask.ok == 1 ? osk_ask.out : "");
             else say("oskresult pending");
+        } else if (!strcmp(what, "corner")) {
+            const char *modes = line[6] ? line + 7 : NULL;
+            menu_corner(modes && !strcmp(modes, "-") ? "" : modes, 0);
+            say("ok");
+        } else if (!strcmp(what, "cornerhit")) {
+            float x = 0, y = 0;
+            if (sscanf(line, "cornerhit %f %f", &x, &y) < 2) { say("error"); continue; }
+            say("cornerhit %d", menu_corner_hit(x, y));
+        } else if (!strcmp(what, "livepicks")) {
+            static const MenuPick two[2] = {{"m1", "Mode 1", "One."}, {"m2", "Mode 2", "Two."}};
+            int opened = menu_picks_open("Made-up Modes", two, 2, 0, NULL, 0, NULL, 0, 1);
+            frame();
+            say(opened ? "ok" : "error");
+        } else if (!strcmp(what, "livedone")) {
+            int on[MENU_PICKS] = {0};
+            frame();
+            int ok = menu_picks_done(on, NULL);
+            say("livedone %d %d%d", ok, on[0], on[1]);
+        }
+        else if (!strcmp(what, "picks")) cmd_picks(line);
+        else if (!strcmp(what, "picksresult") && sscanf(line, "picksresult %lf", &secs) == 1) {
+            u64 end = GetTickCount64() + (u64)(secs * 1000);
+            while (!picks_ask.done && GetTickCount64() < end) { frame(); Sleep(5); }
+            if (!picks_ask.done) { say("picksresult pending"); continue; }
+            char ons[MENU_PICKS + 1];
+            for (int k = 0; k < picks_ask.n; k++) ons[k] = picks_ask.on[k] ? '1' : '0';
+            ons[picks_ask.n] = 0;
+            say("picksresult %d %d %s", picks_ask.ok, picks_ask.cycle_at, ons);
         } else if (!strcmp(what, "quit")) break;
         else say("error");
     }

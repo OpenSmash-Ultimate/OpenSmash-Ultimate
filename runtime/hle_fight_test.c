@@ -25,6 +25,7 @@
 #include "host.h"
 #include "input_seq.h"
 #include "pad.h"
+#include "perf_fight.h"
 
 #define FD(s) "_ZN3app8lua_bind" s "EPNS_26BattleObjectModuleAccessorE"
 #define FIGHTER_MANAGER "_ZN3lib9SingletonIN3app14FighterManagerEE9instance_E"
@@ -83,6 +84,7 @@ static int entry_work_id(Cpu *c, u64 *id) {
 
 /* The game's FighterManager says a fight is on: its ready-go flag (impl + 0xd2). Any thread. */
 static int ready_go(void);
+int net_match_now(void);   /* (host.c) */
 /* (gpu_overlay.c's ping badge: hidden while a fight is on) Read on the game's thread at each frame end and kept
  * here: the overlay runs on the presenting thread, which must not take the kernel's lock (kernel_read64) - the
  * game's thread holds it while it waits for the renderer, and the first try froze the game that way. */
@@ -91,9 +93,81 @@ static volatile LONG fight_flag;
 static volatile LONG fight_ended;
 int game_fight_on(void) { return (int)fight_flag; }
 int rb_ra_predicting(void);   /* (hle_rb_core.c: a run-ahead frame, thrown away at the load) */
+/* The flag as a pre-release's test data takes it (debug_perf_session.c), and only that. The controls screen's test area
+ * (stage 309, "settingstage" in the game's stage table) sets the ready-go flag too, and leaving the screen does not clear
+ * it: the data had a fight of minutes, to the next match or the game's end. So there the scene is remembered, and once
+ * it is another one the data's fight is over, until the game has cleared its flag. The scene record: gpu_news.c scene_now. */
+#define CONTROLS_STAGE 309
+#define SCENE_ROOT 0x710523cd78ull   /* (13.0.5) */
+static int scene_name(u64 name[2]) {
+    u64 q, x, p;
+    return kernel_read64(SCENE_ROOT, &q) && q && kernel_read64(q + 0x20, &x) && x && kernel_read64(x + 0x60, &p) && p &&
+           kernel_read64(p + 0x10, &name[0]) && kernel_read64(p + 0x18, &name[1]) && name[0];
+}
+/* A match left from its pause menu, or by a lost connection, leaves the flag set as well: it is still set on the character select
+ * screen, until the next match (24/12). So for a fight of any kind the scene is looked at twice a second, and once it has been
+ * another one for two seconds the flag is stale: the renderer's shader threads and cache saves go on (gpu_vk.c fight_now), and
+ * so do the select screens' choices (below). The fight's scene seen again takes that back at once: a scene that only changes for a
+ * while must not leave a real fight without its quiet - but not once the next match has been set up (game_fight_next). A scene that cannot be read says nothing. */
+#define STALE_EVERY 30
+#define STALE_TIMES 4
+static volatile LONG flag_stale;
+static volatile LONG stale_kept;   /* (a match has been set up since: the flag is the left one's until the game clears it) */
+int game_fight_stale(void) { return (int)flag_stale; }   /* (any thread, any renderer, all systems: the flag is set, but its fight's scene has been left) */
+/* (shaders_end below and hle_rb_core.c, the game's thread, any renderer) The next match reaches the scene the left one had while it loads, before the game clears the
+ * flag: that is no fight coming back. */
+void game_fight_next(void) { if (flag_stale) InterlockedExchange(&stale_kept, 1); }
+/* SSBU_FIGHT_SCENE=0: the scene is not looked at, as before. */
+static int stale_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_FIGHT_SCENE"); on = !(e && *e == '0'); }
+    return on;
+}
+static void stale_look(int on) {
+    static u32 frame, other;
+    static u64 scene[2];
+    u64 now[2];
+    if (!stale_on()) return;
+    if (!on) { frame = other = 0; scene[0] = 0; flag_stale = stale_kept = 0; return; }
+    if (++frame % STALE_EVERY || !scene_name(now)) return;
+    if (!scene[0]) { scene[0] = now[0]; scene[1] = now[1]; return; }
+    if (now[0] == scene[0] && now[1] == scene[1]) {   /* (back in it: a fight after all) */
+        other = 0;
+        if (stale_kept) return;
+        if (flag_stale) fprintf(stderr, "[fight] the match's scene is back: its fight counts again\n");
+        flag_stale = 0;
+        return;
+    }
+    if (flag_stale || ++other < STALE_TIMES) return;
+    flag_stale = 1;
+    fprintf(stderr, "[fight] the match was left with the game's ready-go still set (scene %.16s, now %.16s)\n", (const char *)scene, (const char *)now);
+}
+static void data_flag(int on) {
+    static int was, test_area, left;
+    static u64 scene[2];
+    if (!on) left = test_area = 0;
+    else if (!was && !left) {
+        u32 stage = ld32(GAME_ADDR(MATCH_BLOCK) + 0x420);
+        test_area = stage == CONTROLS_STAGE;
+        scene[0] = scene[1] = 0;
+        was = 1;
+        perf_fight_flag(1, net_match_now(), stage);
+    }
+    if (test_area) {
+        u64 now[2];
+        if (scene_name(now)) {
+            if (!scene[0]) { scene[0] = now[0]; scene[1] = now[1]; }
+            else if (now[0] != scene[0] || now[1] != scene[1]) { left = 1; test_area = 0; }
+        }
+    }
+    if (was && (!on || left)) { was = 0; perf_fight_flag(0, 0, ~0u); }
+}
 static void fight_flag_hook(Cpu *c, const u64 args[8], void *unused) {
     (void)c; (void)args; (void)unused;
     LONG on = ready_go(), was = InterlockedExchange(&fight_flag, on);
+    stale_look((int)on);
+    { void online_search_frame(void); online_search_frame(); }   /* (hle_online_delay.c: is a Quickplay search on) */
+    data_flag(on && !flag_stale);   /* (a pre-release's fight by fight, over too once its scene has been left; fight_flag, which the rest of the runtime reads, is the game's own) */
     /* (only a ready-go that stays cleared ends the fight: one cleared on a predicted frame, or by a "GAME!" a rollback
      * undoes, is set again at the next frame end and takes the end back) */
     if (rb_ra_predicting()) return;
@@ -134,6 +208,14 @@ static void global_rng_fixed(const char *when) {
     static const u32 fixed[4] = {0x5eed0001u, 0x9e3779b9u, 0x7f4a7c15u, 0x94d049bbu};
     for (int k = 0; k < 4; k++) st32(0x71052391c0ull + 4ull * k, fixed[k]);
     fprintf(stderr, "[fight] SSBU_DETERMINISTIC: the game's global generator set to a fixed state (%s)\n", when);
+}
+/* What a networked match's host sends for the stage besides the rules (hle_rb_core.c, STAGE_SEED and STAGE_HIST): the
+ * stage's own seed and the history its variations are picked from. Both came from the menus: two runs of one fight on a
+ * stage that changes (Kalos Pokemon League) went apart at its first change, some 16 s in. */
+static void stage_seed_fixed(void) {
+    fprintf(stderr, "[fight] SSBU_DETERMINISTIC: the stage's seed (%08x from the menus) and history set to a fixed state\n", ld32(0x710530e380ull));
+    st32(0x710530e380ull, 0x5eed0001u);
+    for (u32 k = 0; k < 0x60; k++) st8(0x71050c6ad0ull + k, 0);
 }
 
 /* (each fight of the process: SSBU_SEQ's "fight" mark, raised at the first, stays raised; "fight:<n>" is the n-th's) */
@@ -279,7 +361,7 @@ static void frame_line_hook(Cpu *c, const u64 args[8], void *unused) {
 static void frame_end_hook(Cpu *c, const u64 args[8], void *unused) {
     (void)c; (void)unused;
     u64 result = args[0], count = args[2];
-    fight_frame_end(&drops, count ? P(u8, count) : NULL, result ? P(u8, result) : NULL, det_off & DET_OFF_DROPS);
+    fight_frame_end(&drops, count ? G2W(count, 8) : NULL, result ? G2W(result, 4) : NULL, det_off & DET_OFF_DROPS);
 }
 
 /* SSBU_SEQ's ticks at each of player 1's polls: the fight frames of the first fighter since the
@@ -319,7 +401,7 @@ int test_fixed_clock(u64 lr) {
 int test_fixed_random(u64 buffer, u64 size, const char *who, u64 caller) {
     if (!fixed_on) return 0;
     AcquireSRWLockExclusive(&fixed_lock);
-    fixed_fill(&fixed_state, P(u8, buffer), size);
+    fixed_fill(&fixed_state, G2W(buffer, size), size);
     long n = ++fixed_calls;
     ReleaseSRWLockExclusive(&fixed_lock);
     if (n <= 16) fprintf(stderr, "[fight] fixed seed: %s call %ld, %llu bytes, caller %llx\n", who, n, (unsigned long long)size,
@@ -372,7 +454,7 @@ static void record_before(Cpu *c, const u64 args[8], void *ctx) {
         match_fight++;
         fprintf(stderr, "[fight] SSBU_DEBUG_MATCH_LIST: match %d\n", match_fight);
     }
-    if (idx == 0 && det && !(det_off & DET_OFF_RNG)) global_rng_fixed("the match set-up");
+    if (idx == 0 && det && !(det_off & DET_OFF_RNG)) { global_rng_fixed("the match set-up"); if (!net_match_on()) stage_seed_fixed(); }
     u32 tag_was = ld32(st + 0x214);
     DebugMatch m = match;
     /* (a networked match: every game plays each player with the tag agreed in the handshake, hle_rb_core.c's record hook
@@ -381,7 +463,7 @@ static void record_before(Cpu *c, const u64 args[8], void *ctx) {
         fprintf(stderr, "[fight] debug match: tag%d ignored in a networked match (its tags come from the handshake)\n", idx + 1);
         m.tag[idx] = -1;
     }
-    type_was = dm_player(&m, idx, P(u8, st), type_was, match_p2_ok ? match_p2 : NULL);
+    type_was = dm_player(&m, idx, G2W(st, DM_STATE), type_was, match_p2_ok ? match_p2 : NULL);
     if (idx >= 0 && idx < 4 && m.tag[idx] >= 0)   /* (#152: the name tag the screens left, and the one played: + 0x214 its slot + 1) */
         fprintf(stderr, "[fight] debug match: player %d: name tag %u from the screens, %u played (human panel %u)\n", idx, tag_was,
                 ld32(st + 0x214), (unsigned)ld8(st + 0x450));
@@ -389,7 +471,7 @@ static void record_before(Cpu *c, const u64 args[8], void *ctx) {
         u64 sel = stage_choice(), block = GAME_ADDR(MATCH_BLOCK);
         fprintf(stderr, "[fight] debug match: the screens' stage choice: ui_stage %llx form %u, hazards %u; rule: stock %u, item appear %u\n",
                 (unsigned long long)ld64(sel), ld32(sel + 8), ld8(GAME_ADDR(STAGE_HAZARDS)), ld8(block + 0x4c), ld32(block + 0x54));
-        dm_stage(&match, P(u8, sel), P(u8, GAME_ADDR(STAGE_HAZARDS)), P(u8, block + 0x54));
+        dm_stage(&match, G2W(sel, 12), PW(u8, GAME_ADDR(STAGE_HAZARDS)), G2W(block + 0x54, 4));
         if (match.time > 0) st32(block + 0x48, (u32)match.time * 3600);   /* (the time limit, in frames: 25200 is 7 minutes) */
     }
     /* A human player 2 plays on controller slot 2 when something drives it: SSBU_SEQ2's sequence, else a pad
@@ -476,6 +558,34 @@ void gfx_match_wait(void);
 void gfx_warm_hint(unsigned long long key, int pick);
 static volatile LONG shaders_pending;
 static u64 shaders_stage_seen;
+/* (hle_skyline.c ui_path: the game asks for a fighter's picture) A fighter under a select screen's cursor has its pictures
+ * asked in a burst of its own, within a frame; the screen's grid asks for every fighter's at once. So the few fighters of
+ * one frame are the ones being looked at: their pipelines are made next, seconds before the match is set up
+ * (shaders_end). SSBU_CSS_LOG=1 lists what is asked. Any thread; nothing in a fight. */
+#define PICTURE_GRID 6   /* (more fighters than this in a frame: the grid) */
+static u64 pictures[PICTURE_GRID];
+static volatile LONG pictures_n;
+void shaders_picture(unsigned long long chara, unsigned colour, unsigned kind) {
+    static int say = -1;
+    if (fight_flag && !flag_stale) return;
+    if (say < 0) { const char *e = getenv("SSBU_CSS_LOG"); say = e && *e && *e != '0'; }
+    if (say) fprintf(stderr, "[css] picture asked: fighter %010llx colour %u kind %u\n", chara, colour, kind);
+    if (kind != 1 || !chara) return;
+    LONG n = pictures_n;
+    for (LONG i = 0; i < n && i < PICTURE_GRID; i++)
+        if (pictures[i] == chara) return;
+    n = InterlockedIncrement(&pictures_n) - 1;
+    if (n < PICTURE_GRID) pictures[n] = chara;
+}
+static void pictures_hint(void) {   /* (the frame end) */
+    LONG n = InterlockedExchange(&pictures_n, 0);
+    static int on = -1;
+    if (on < 0) {   /* (either 0: not told, as before) */
+        const char *e = getenv("SSBU_CSS_HINT"), *b = getenv("SSBU_SHADER_BACKGROUND");
+        on = !(e && *e == '0') && !(b && *b == '0');
+    }
+    for (LONG i = n; on && n <= PICTURE_GRID && i-- > 0;) gfx_warm_hint(pictures[i], 0);   /* (the one asked first last: the newest choice goes first, the one left behind after it) */
+}
 static void shaders_record(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)ctx;
     int idx = (int)args[1];
@@ -490,12 +600,14 @@ static void shaders_record(Cpu *c, const u64 args[8], void *ctx) {
         gfx_match_want(ld64(rec) & 0xFFFFFFFFFFull, 0);
         if (ld8(rec + 0xa) == 0) gfx_warm_hint(ld64(rec) & 0xFFFFFFFFFFull, 1);
     }
+    perf_fight_setup(idx, rec && (i8)ld8(rec + 8) >= 0 ? ld64(rec) & 0xFFFFFFFFFFull : 0, ld64(stage_choice()) & 0xFFFFFFFFFFull);
     InterlockedExchange(&shaders_pending, 1);
 }
 static void shaders_end(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)args; (void)ctx;
-    if (shaders_pending && InterlockedExchange(&shaders_pending, 0)) gfx_match_wait();
-    else if (!fight_flag) {
+    if (shaders_pending && InterlockedExchange(&shaders_pending, 0)) { game_fight_next(); gfx_match_wait(); }
+    else if (!fight_flag || flag_stale) {
+        if (pictures_n) pictures_hint();
         u64 choice = ld64(stage_choice());
         if (choice >> 56 == 0x69 && (choice & 0xFFFFFFFFFFull) != shaders_stage_seen) {
             shaders_stage_seen = choice & 0xFFFFFFFFFFull;
@@ -534,6 +646,7 @@ void test_fight_start(void) {
     }
     if (det) frame_hook_add(FRAME_HOOK_END, FRAME_ORDER_FIGHT_TEST, NULL, frame_end_hook, NULL);
     frame_hook_add(FRAME_HOOK_END, FRAME_ORDER_FIGHT_TEST, NULL, fight_flag_hook, NULL);   /* (game_fight_on, always) */
+    { int results_fighter_key(uint64_t ui_chara, char *out, size_t cap); perf_fight_keys((int (*)(unsigned long long, char *, size_t))results_fighter_key); }   /* (net_results.c) */
     frame_hook_add(FRAME_HOOK_RECORD, FRAME_ORDER_FIGHT_TEST + 50, NULL, shaders_record, NULL);   /* (the match's pipelines, always) */
     frame_hook_add(FRAME_HOOK_END, FRAME_ORDER_FIGHT_TEST + 50, NULL, shaders_end, NULL);
     if (det && !(det_off & DET_OFF_STEPS)) input_seq_set_steps(seq_steps);

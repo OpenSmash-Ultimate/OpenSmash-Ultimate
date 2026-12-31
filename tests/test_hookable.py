@@ -403,7 +403,7 @@ def native_compile(src, obj):
         import cc
         if not (os.path.exists(cc.CLANG) or shutil.which(cc.CLANG)):
             return None
-        cmd = [cc.CLANG, '/c', '/O2', *cc.CFLAGS, str(src), '/Fo' + str(obj)]
+        cmd = [cc.CLANG, '/c', '/O2', *cc.CFLAGS, *cc.STORE_MARKS, str(src), '/Fo' + str(obj)]
     elif CLANG is None:
         return None
     elif sys.platform == 'darwin':

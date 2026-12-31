@@ -21,9 +21,11 @@ enum ConfigFile {
     CONFIG_ONLINE_SERVER,   /* online_server.txt: config/'s once there is one, else the port's own */
     CONFIG_ONLINE_NAME,     /* online_name.txt */
     CONFIG_ONLINE_DIRECT,   /* online_direct.txt */
+    CONFIG_ONLINE_ROOMS_RELAY, /* online_rooms_relay.txt (net_relay.c: anything but "off" keeps Local Wireless rooms and Battle Arenas on the official lobby's relay) */
     CONFIG_ONLINE_PROTOCOL, /* online_protocol.txt (net_relay.c: the netplay version) */
     CONFIG_ONLINE_ROLLBACK, /* online_rollback.txt (net_relay.c: "on" turns rollback netplay on) */
     CONFIG_ONLINE_DELAY,    /* online_delay.txt (hle_online_delay.c: the game's own netcode's input delay, "auto" or 0-25) */
+    CONFIG_ONLINE_MAX_PING, /* online_max_ping.txt (net_maxping.h: the ping accepted in the Quickplay search, "off" or 25-200) */
     CONFIG_FILES
 };
 

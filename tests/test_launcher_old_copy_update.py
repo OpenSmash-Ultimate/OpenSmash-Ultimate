@@ -22,7 +22,7 @@ class OldCopyUpdate(unittest.TestCase):
     def test_an_installer_without_the_switch_is_replaced_before_it_runs(self):
         text = LAUNCHER.read_text(encoding='utf-8-sig')
         apply = text[text.index('async Task ApplyUpdateAsync()'):]
-        apply = apply[:apply.index('RunPowerShellUpdate(script)')]
+        apply = apply[:apply.index('RunPowerShellUpdate(script')]
         self.assertIn('RefreshOldInstallerAsync(script)', apply)
         self.assertIn(r'\[switch\]\s*\$UpdateOnly\b', text)
 
@@ -33,7 +33,7 @@ class OldCopyUpdate(unittest.TestCase):
         text = LAUNCHER.read_text(encoding='utf-8-sig')
         self.assertIn(r'function\s+Expand-ZipShort\b', text)
         apply = text[text.index('async Task ApplyUpdateAsync()'):]
-        apply = apply[:apply.index('RunPowerShellUpdate(script)')]
+        apply = apply[:apply.index('RunPowerShellUpdate(script')]
         self.assertIn('else await RefreshInstallerWithoutShortUnpackAsync(script, installer);', apply)
         fetch = text[text.index('async Task<bool> RefreshInstallerWithoutShortUnpackAsync('):]
         fetch = fetch[:fetch.index('static bool IsGitCheckout(')]

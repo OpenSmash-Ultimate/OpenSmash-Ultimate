@@ -47,6 +47,24 @@ public sealed partial class MainWindow
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool ShowWindow(IntPtr hwnd, int command);
 
+    /// <summary>work that took a while has ended and the window is not in front: its button in the taskbar lights up (Windows)</summary>
+    void AskForAttention()
+    {
+        if (!OperatingSystem.IsWindows() || IsActive || TryGetPlatformHandle() is not { HandleDescriptor: "HWND" } handle) return;
+        var flash = new FlashInfo { Size = (uint)Marshal.SizeOf<FlashInfo>(), Window = handle.Handle, Flags = 2 | 12, Count = 3 };   // (FLASHW_TRAY | FLASHW_TIMERNOFG: until it is in front)
+        FlashWindowEx(ref flash);
+    }
+    /// <summary>held by work that a player starts and leaves alone for a while (an update with its build, HDR's download, the game's files
+    /// moved): the PC does not go to sleep under it, and its end is told as a build's is, unless it was over in a moment</summary>
+    LongWork WorksAlone() => new(this);
+    sealed class LongWork(MainWindow window) : IDisposable
+    {
+        readonly OpenSmash.Core.KeepAwake _awake = new(); readonly long _since = Environment.TickCount64;
+        public void Dispose() { _awake.Dispose(); if (!window._closed && Environment.TickCount64 - _since > 30_000) window.AskForAttention(); }
+    }
+    [StructLayout(LayoutKind.Sequential)] struct FlashInfo { public uint Size; public IntPtr Window; public uint Flags, Count, Timeout; }
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool FlashWindowEx(ref FlashInfo info);
+
     void MinimizeWindow()
     {
         if (OperatingSystem.IsWindows() && TryGetPlatformHandle() is { HandleDescriptor: "HWND" } handle

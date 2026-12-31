@@ -47,6 +47,29 @@ static class Program
         return (l, "http://127.0.0.1:" + ((IPEndPoint)l.LocalEndpoint).Port);
     }
 
+    // an expired session asked for by several at once (Play's ticket, the Profile page's boards): each refresh token is used once
+    static async Task OneRenewal()
+    {
+        string root = Directory.CreateTempSubdirectory("opensmash-renewal-").FullName;
+        int renewals = 0;
+        var (listener, at) = Serve(path =>
+        {
+            if (!path.StartsWith("/auth/v1/token")) return (200, null, "[{\"username\":\"Tester\",\"tag\":1}]");
+            int n = Interlocked.Increment(ref renewals); Thread.Sleep(150);
+            // (the first answer, the start's, is already over: expires_in less the minute kept back)
+            return (200, null, "{\"access_token\":\"a" + n + "\",\"refresh_token\":\"r" + n + "\",\"expires_in\":" + (n == 1 ? 0 : 3600) + ",\"user\":{\"id\":\"u\"}}");
+        });
+        try
+        {
+            var account = new Account(root, new AccountService { Url = at, Key = "k" });
+            typeof(Account).GetMethod("SaveRefresh", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(account, new object[] { "r0" });
+            Check(await account.ResumeAsync(), "a kept session is taken up again");
+            string[] got = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(account.AccessTokenAsync)));
+            Check(renewals == 2 && got.All(a => a == "a2"), "an expired session is renewed once for all who ask at the same time (" + (renewals - 1) + ")");
+        }
+        finally { listener.Stop(); Directory.Delete(root, true); }
+    }
+
     static async Task GitHubFallbackChecks(byte[] exe)
     {
         string commit = new string('c', 40), repo = Releases.Repo;
@@ -84,9 +107,16 @@ static class Program
             Check(await Releases.LatestAsync("stable") == null, "the page says no release: none");
             noRelease = false;
             web.Stop();
-            string why = "";
-            try { await Releases.LatestAsync("stable"); } catch (HttpRequestException e) { why = e.Message; }
+            string why = ""; HttpStatusCode? code = null;
+            try { await Releases.LatestAsync("stable"); } catch (HttpRequestException e) { why = e.Message; code = e.StatusCode; }
             Check(why.Contains("HTTP 403 (the request limit)") && Releases.LastCheckError != null, "neither answers: it throws, and says why (" + why + ")");
+            Check(code == HttpStatusCode.Forbidden, "neither answers: the API's refusal goes with it (" + code + ")");
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", apiBase); Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", webBase);
+            code = null; try { await Releases.LatestAsync("stable"); } catch (HttpRequestException e) { code = e.StatusCode; }
+            Check(code == HttpStatusCode.Forbidden, "the API out of reach, the page refuses: the page's refusal goes with it (" + code + ")");
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", webBase);
+            why = ""; try { await Releases.LatestAsync("stable"); } catch (HttpRequestException e) { why = e.Message; code = e.StatusCode; }
+            Check(why != "" && code == null, "no connection to either: no answer goes with it (" + why + "; " + code + ")");
         }
         finally
         {
@@ -98,9 +128,146 @@ static class Program
         }
     }
 
+    // ---- (0.6.4) pre-releases: a made-up GitHub with everything the real one lists
+    static async Task PreReleaseChecks()
+    {
+        string repo = Releases.Repo, old = new string('3', 40), rc1 = new string('4', 40), rc2 = new string('5', 40);
+        string Man(string v, string c) => "{\"schema\":1,\"version\":\"" + v + "\",\"commit\":\"" + c + "\",\"channel\":\"" + (v.Contains('-') ? "testing" : "stable") +
+            "\",\"launcher\":{\"" + Releases.Platform + "\":{\"file\":\"OpenSmash.exe\",\"sha256\":\"" + new string('0', 64) + "\"}}}";
+        // (what is out: tag -> version, commit; the newest published first, as GitHub lists them)
+        var osopt = new[] { ("test-os-opt.2", "0.6.4-osopt.2", new string('8', 40)), ("test-os-opt.1", "0.6.4-osopt.1", new string('9', 40)) };
+        var now = new List<(string Tag, string V, string C)>(); string draft = null; bool apiDown = false, webDown = false; string webBase = "", latest = "v0.6.3";
+        void Out(params (string, string, string)[] r) { now = r.ToList(); }
+        var (web, wb) = Serve(path =>
+        {
+            if (webDown) return (503, null, "");
+            if (path == "/" + repo + "/releases/latest") return (302, "/" + repo + "/releases/tag/" + latest, "");
+            foreach (var r in now)
+                if (r.V != "" && path == "/" + repo + "/releases/download/" + r.Tag + "/" + Releases.ManifestName) return (200, null, Man(r.V, r.C));
+            return (404, null, "");
+        });
+        webBase = wb;
+        string Rel(string tag, string v, bool isDraft = false) => "{\"tag_name\":\"" + tag + "\",\"draft\":" + (isDraft ? "true" : "false") + ",\"prerelease\":" + (v.Contains('-') || v == "" ? "true" : "false") + ",\"html_url\":\"x\",\"assets\":[" +
+            (v == "" ? "{\"name\":\"ssbu_glslang.dll\",\"browser_download_url\":\"" + webBase + "/x\"}" : "{\"name\":\"" + Releases.ManifestName + "\",\"browser_download_url\":\"" + webBase + "/" + repo + "/releases/download/" + tag + "/" + Releases.ManifestName + "\"}") + "]}";
+        var (api, ab) = Serve(path =>
+        {
+            if (apiDown) return (403, null, "{\"message\":\"API rate limit exceeded\"}");
+            if (path == "/repos/" + repo + "/releases/latest") { var r = now.First(x => x.Tag == latest); return (200, null, Rel(r.Tag, r.V)); }
+            if (path.StartsWith("/repos/" + repo + "/releases?")) return (200, null, "[" + string.Join(",", (draft != null ? new[] { Rel(draft, "0.6.4-rc.9", true) } : Array.Empty<string>()).Concat(now.Select(r => Rel(r.Tag, r.V)))) + "]");
+            return (404, null, "{}");
+        });
+        string root = Path.Combine(Path.GetTempPath(), "os-core-pre-" + Guid.NewGuid().ToString("N"));
+        int oldRetry = Releases.PageRetryMs; Releases.PageRetryMs = 10;
+        void Files(string commit, string channel)
+        {
+            Directory.CreateDirectory(Path.Combine(root, "tools"));
+            File.WriteAllText(Path.Combine(root, "tools", "source_version.txt"), commit + " 2026-12-23\n");
+            if (Directory.Exists(Path.Combine(root, "config"))) Directory.Delete(Path.Combine(root, "config"), true);
+            if (channel != null) Updater.SetChannel(root, channel);
+        }
+        // (what the launcher of version v does in the folder: the release it finds, and whether launcher and game are updated)
+        async Task<string> Does(string v)
+        {
+            Updater.TestCurrent = SemVer.Parse(v);
+            var r = await Releases.LatestAsync(Updater.Channel(root));
+            return (r?.Version?.ToString() ?? "none") + (Updater.LauncherOutdated(r) ? " launcher" : "") + (Updater.GameOutdated(r, root) ? " game" : "");
+        }
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", ab);
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", wb);
+            var beta = new[] { ("v0.6.4-rc.2", "0.6.4-rc.2", rc2), osopt[0], osopt[1], ("v0.6.3", "0.6.3", old), ("launcher-main", "", ""), ("glslang-16.6.0-e620c0da86a8", "", ""), ("linux-kit-test1", "", "") };
+            Out(beta); draft = "v0.6.4-rc.1";
+            string got;
+            foreach (string channel in new[] { null, "stable", "testing" })
+            {
+                Files(old, channel);
+                Check((got = await Does("0.6.4-rc.2")) == "0.6.4-rc.2 game", "rc.2's launcher in a v0.6.3 folder (file: " + (channel ?? "none") + "): the game goes to rc.2 (" + got + ")");
+                Files(rc2, channel);
+                Check((got = await Does("0.6.4-rc.2")) == "0.6.4-rc.2", "rc.2 complete (file: " + (channel ?? "none") + "): nothing to do (" + got + ")");
+            }
+            Files(old, null);
+            Check((got = await Does("0.6.3")) == "0.6.3", "0.6.3 on stable: offered nothing (" + got + ")");
+            Files(old, "testing");
+            Check((got = await Does("0.6.3")) == "0.6.4-rc.2 launcher game", "0.6.3 that chose testing: rc.2, not a test build, not the draft (" + got + ")");
+            // GitHub's API at its limit: github.com's pages; nothing older
+            apiDown = true;
+            foreach (string channel in new[] { null, "testing" })
+            {
+                Files(rc2, channel);
+                Check((got = await Does("0.6.4-rc.2")) == "0.6.4-rc.2", "API at its limit, rc.2 complete: nothing to do (" + got + ")");
+                Files(old, channel);
+                Check((got = await Does("0.6.4-rc.2")) == "0.6.4-rc.2 game", "API at its limit, rc.2's launcher in a v0.6.3 folder: still rc.2 (" + got + ")");
+            }
+            Files(old, null);
+            Check((got = await Does("0.6.3")) == "0.6.3", "API at its limit, 0.6.3 on stable: offered nothing (" + got + ")");
+            // rc.2 taken back: never back to v0.6.3
+            foreach (bool down in new[] { false, true })
+                foreach (string channel in new[] { null, "testing" })
+                {
+                    apiDown = down; Out(osopt[0], osopt[1], ("v0.6.3", "0.6.3", old)); Files(rc2, channel);
+                    got = await Does("0.6.4-rc.2");
+                    Check(!got.Contains("game") && !got.Contains("launcher"), "rc.2 taken back (API " + (down ? "down" : "up") + ", file " + (channel ?? "none") + "): the copy stays as it is (" + got + ")");
+                }
+            apiDown = webDown = true;
+            string why = ""; try { await Releases.LatestAsync("prerelease"); } catch (HttpRequestException e) { why = e.Message; }
+            Check(why.Contains("GitHub did not answer"), "nothing answers: it throws, no older version (" + why + ")");
+            apiDown = webDown = false;
+            // rc.3, then the final version, then the next version's pre-release
+            Out(new[] { ("v0.6.4-rc.3", "0.6.4-rc.3", rc1) }.Concat(beta).ToArray()); Files(rc2, null);
+            Check((got = await Does("0.6.4-rc.2")) == "0.6.4-rc.3 launcher game", "rc.3 out: offered to rc.2 (" + got + ")");
+            string fin = new string('6', 40), next = new string('7', 40);
+            Out(new[] { ("v0.6.4", "0.6.4", fin) }.Concat(beta).ToArray()); latest = "v0.6.4"; Files(rc2, null);
+            Check((got = await Does("0.6.4-rc.2")) == "0.6.4 launcher game", "0.6.4 out: offered to rc.2 (" + got + ")");
+            Out(new[] { ("v0.6.5-rc.1", "0.6.5-rc.1", next), ("v0.6.4", "0.6.4", fin) }.Concat(beta).ToArray());
+            Check((got = await Does("0.6.4-rc.2")) == "0.6.4 launcher game", "0.6.5-rc.1 out too: rc.2 goes to 0.6.4 (" + got + ")");
+            Files(fin, null);
+            Check((got = await Does("0.6.4")) == "0.6.4" && Updater.Channel(root) == "stable", "the tester's 0.6.4 is on stable: 0.6.5-rc.1 is not offered (" + got + ")");
+            Files(fin, "testing");
+            Check((got = await Does("0.6.4")) == "0.6.5-rc.1 launcher game", "who chose testing gets 0.6.5-rc.1 (" + got + ")");
+            // versions
+            Check(!Updater.IsPreRelease(SemVer.Parse("0.0.0-dev")) && Updater.Channel(null, SemVer.Parse("0.0.0-dev")) == "stable", "a local build is no pre-release");
+            foreach (var (v, label) in new[] { ("0.6.4-rc.5", "TEST VERSION 0.6.4-rc.5"), ("0.6.4", null), ("0.0.0-dev", null) })
+            {
+                Updater.TestCurrent = SemVer.Parse(v);
+                Check(Updater.TestLabel == label && Updater.WindowTitle("OpenSmash") == (label == null ? "OpenSmash" : "OpenSmash - " + label), v + ": " + (label ?? "no test label"));
+            }
+            var v063 = SemVer.Parse("0.6.3"); var vrc2 = SemVer.Parse("0.6.4-rc.2");
+            Check(StaleGame.Check(vrc2, null, null, old, null, rc2)?.Reason == "sources_other", "rc.2's launcher, v0.6.3's files, GitHub not known: said");
+            Check(StaleGame.Check(vrc2, vrc2, rc2, old, null, rc2)?.Reason == "sources_behind", "... with the release known: said as before");
+            Check(StaleGame.Check(vrc2, v063, old, old, null, rc2) != null, "... with only v0.6.3 known: said");
+            Check(StaleGame.Check(vrc2, null, null, rc2, null, rc2) == null, "rc.2's launcher and files: nothing said");
+            Check(StaleGame.Check(v063, null, null, rc2, null, old) == null, "a final version's launcher: as before");
+        }
+        finally
+        {
+            Updater.TestCurrent = null; Releases.PageRetryMs = oldRetry;
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", null);
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", null);
+            web.Stop(); api.Stop();
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
     static void Check(bool ok, string what)
     {
         if (ok) passed++; else { failed++; Console.WriteLine("FAIL " + what); }
+    }
+
+    // ---- why the game is built again, read back from tools/skyline.py's words (BuildReason.cs)
+    static void BuildReasonChecks()
+    {
+        string commit = "build/ssbu.exe is commit aaaaaaaaaa, the sources are at bbbbbbbbbb";
+        Check(BuildReason.ChangedFile("runtime/host.c changed since the game was built") == "runtime/host.c", "build reason: a changed file");
+        Check(BuildReason.ChangedFile("runtime/host.c is newer than it") == "runtime/host.c", "build reason: by date");
+        Check(BuildReason.ChangedFile("tools/recomp.py is newer than the game") == "tools/recomp.py", "build reason: by date, the link");
+        Check(BuildReason.ChangedFile(commit + " (tools/cc.py changed)") == "tools/cc.py", "build reason: by commit");
+        Check(BuildReason.ChangedFile(commit) == "" && BuildReason.ChangedFile(null) == "", "build reason: no file named");
+        Check(BuildReason.ChangedFile("dump/skyline/patches.txt is newer than the game") == "", "build reason: a mod's patch is not the game's code");
+        Check(BuildReason.OfUpdate("a\r\nthe game needs a build: runtime/host.c changed since the game was built\r\nb") == "runtime/host.c changed since the game was built",
+              "build reason: what an update built for");
+        Check(BuildReason.OfUpdate("    nothing that goes into the game changed: no build") == "", "build reason: an update that built nothing");
+        Check(BuildReason.OfUpdate("something else") == null && BuildReason.OfUpdate(null) == null, "build reason: not said");
     }
 
     // ---- the commit the build says it was built from (BuildCommit.cs, tools/build_commit.py), on a made-up build
@@ -160,6 +327,12 @@ static class Program
         Check(SmartAppControl.Blocked(new InvalidOperationException("x", new IOException("An Application Control policy has blocked this file."))), "sac: the message, inside");
         Check(SmartAppControl.Mentions("PermissionError: [WinError 4551] An Application Control policy has blocked this file: 'clang-cl.exe'") && !SmartAppControl.Mentions("error 455") && !SmartAppControl.Mentions(null), "sac: in a log");
         Check(SmartAppControl.On(1) && !SmartAppControl.On(0) && !SmartAppControl.On(2) && !SmartAppControl.On(null), "sac: on is 1 only");
+        // (0.6.5) an antivirus: Windows' 225 and 226, the file it was about
+        Check(Antivirus.Blocked(new System.ComponentModel.Win32Exception(225)) && Antivirus.Blocked(new InvalidOperationException("x", new IOException("y", unchecked((int)0x800700E1)))) && !Antivirus.Blocked(new System.ComponentModel.Win32Exception(5)), "antivirus: 225 and 0x800700E1");
+        string[] av = { "the prebuilt runtime of v0.6.4 could not be put in place ([WinError 225] De bewerking is niet voltooid): the runtime is compiled here", "OSError: [WinError 225] De bewerking" };
+        Check(av.All(Antivirus.Mentions) && !Antivirus.Mentions("[WinError 2250] x") && !Antivirus.Mentions("perhaps an antivirus. Try again.") && !Antivirus.Mentions(null), "antivirus: in a log");
+        Check(Antivirus.File(av) == @"build\ssbu.exe" && Antivirus.File(av[1..]) == Antivirus.SomeFile, "antivirus: the release's program, or a file");
+        Check(Antivirus.File(new[] { av[0], @"ERROR: An antivirus blocked deps\llvm\bin\clang-cl.exe (Windows error 225: a virus or unwanted software). Look", "ERROR: An antivirus blocked a file of OpenSmash (the message above names it)." }) == @"deps\llvm\bin\clang-cl.exe", "antivirus: the file named");
         int? state = SmartAppControl.State();
         Check(!OperatingSystem.IsWindows() || state == null || state is 0 or 1 or 2, "sac: the registry read (" + state + ")");
 
@@ -189,11 +362,74 @@ static class Program
                 how = InstallFiles.Move(Path.Combine(root, "late.txt"), Path.Combine(root, "late2.txt"));
                 free.Wait();
                 Check(how.StartsWith("moved after") && File.Exists(Path.Combine(root, "late2.txt")), "move: tried again (" + how + ")");
+                // over a file that is there (a plugin, SSBU Arena's program), only when asked
+                File.WriteAllText(Path.Combine(root, "newer.txt"), "newer");
+                using (new FileStream(Path.Combine(root, "newer.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    InstallFiles.Attempts = 2; InstallFiles.FirstWaitMs = 10;
+                    bool kept = false; try { InstallFiles.Move(Path.Combine(root, "newer.txt"), Path.Combine(root, "late2.txt")); } catch (IOException) { kept = true; }
+                    Check(kept && File.ReadAllText(Path.Combine(root, "late2.txt")) == "late", "move: a file there stays");
+                    how = InstallFiles.Move(Path.Combine(root, "newer.txt"), Path.Combine(root, "late2.txt"), overwrite: true);
+                }
+                Check(how == "copied" && File.ReadAllText(Path.Combine(root, "late2.txt")) == "newer", "move: over it when asked (" + how + ")");
+            }
+            // (0.6.4) the launcher's own swap (Updater.SwapAsync): the new one in, the old one beside it
+            string me = Path.Combine(root, "OpenSmash.exe");
+            void Ready() { foreach (var end in new[] { ".old", ".next" }) File.Delete(me + end); File.WriteAllText(me, "old launcher"); File.WriteAllText(me + ".new", "new launcher"); }
+            string There() => File.Exists(me) ? File.ReadAllText(me) : "none";
+            InstallFiles.Attempts = 10; InstallFiles.FirstWaitMs = 250;
+            Ready(); Updater.SwapAsync(me).GetAwaiter().GetResult();
+            Check(There() == "new launcher" && File.ReadAllText(me + ".old") == "old launcher" && !File.Exists(me + ".new") && !File.Exists(me + ".next"), "launcher swap: nobody has it open");
+            // another error is said at once: nothing to put in its place
+            Ready(); File.Delete(me + ".new"); InstallFiles.FirstWaitMs = 60000; Exception stopped = null;
+            var at = Updater.SwapAsync(me); bool soon = Task.WaitAny(new[] { at }, 20000) == 0;
+            Check(soon && at.Exception?.InnerException is FileNotFoundException && There() == "old launcher", $"launcher swap: another error is not tried again ({at.Exception?.InnerException?.GetType().Name}), the old one is there");
+            var watch = new System.Diagnostics.Stopwatch();
+            if (OperatingSystem.IsWindows())
+                foreach (string which in new[] { "", ".new", ".old" })   // (which one another program reads, letting nobody rename it)
+                {
+                    FileStream Hold() { if (which == ".old") File.WriteAllText(me + which, "older launcher"); return new FileStream(me + which, FileMode.Open, FileAccess.Read, FileShare.Read); }
+                    // for a second: it waits, the old one is there all the while, and then the new one is
+                    Ready(); var held = Hold(); InstallFiles.Attempts = 10; InstallFiles.FirstWaitMs = 250;
+                    var swap = Updater.SwapAsync(me); bool always = true;
+                    for (watch.Restart(); watch.ElapsedMilliseconds < 1000; Thread.Sleep(5)) always &= File.Exists(me) && !swap.IsCompleted;
+                    held.Dispose(); swap.GetAwaiter().GetResult();
+                    Check(always && There() == "new launcher" && File.ReadAllText(me + ".old") == "old launcher", $"launcher swap: OpenSmash.exe{which} held for a second, the old one there meanwhile, then the new one");
+                    // all the time: the old one stays, and the error is said
+                    Ready(); InstallFiles.Attempts = 4; InstallFiles.FirstWaitMs = 20; stopped = null;
+                    using (Hold())
+                        try { Updater.SwapAsync(me).GetAwaiter().GetResult(); } catch (Exception e) { stopped = e; }
+                    Check(stopped is IOException { HResult: unchecked((int)0x80070020) } && There() == "old launcher", $"launcher swap: OpenSmash.exe{which} held all the time, the old one stays ({stopped?.Message})");
+                }
+            if (OperatingSystem.IsWindows())
+            {   // the launcher closed while it waits: the old one whole, and nothing done afterwards
+                Ready(); InstallFiles.Attempts = 10; InstallFiles.FirstWaitMs = 100;
+                using var closed = new CancellationTokenSource();
+                Task swap;
+                using (new FileStream(me, FileMode.Open, FileAccess.Read, FileShare.Read)) { swap = Updater.SwapAsync(me, closed.Token); closed.Cancel(); }
+                bool ended = false; try { swap.GetAwaiter().GetResult(); } catch (OperationCanceledException) { ended = true; }
+                Check(ended && There() == "old launcher" && !File.Exists(me + ".old"), "launcher swap: stopped while it waits, the old one is whole");
             }
             Check(InstallFiles.CannotWrite(Path.Combine(root, "new", "deeper")) == null && !Directory.Exists(Path.Combine(root, "new")), "writable: a new folder, nothing left behind");
             Check(Directory.GetFiles(root).All(f => !Path.GetFileName(f).StartsWith(".opensmash-write-test")), "writable: the test file removed");
             if (OperatingSystem.IsWindows())
             {
+                // C:\ as Windows has it: folders can be made in it, files cannot
+                string Dir(string name, string denied)
+                {
+                    string at = Path.Combine(root, name); Directory.CreateDirectory(at);
+                    using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("icacls", "\"" + at + "\" /deny *S-1-1-0:(" + denied + ")") { UseShellExecute = false, RedirectStandardOutput = true });
+                    p.StandardOutput.ReadToEnd(); p.WaitForExit(); return at;
+                }
+                string drive = Dir("drive", "WD"), closed = Path.GetDirectoryName(Dir(Path.Combine("closed", "OpenSmash"), "WD")), open = Path.Combine(root, "open"), full = Path.Combine(root, "full");
+                bool files = true; try { File.WriteAllText(Path.Combine(drive, "x"), "x"); } catch (UnauthorizedAccessException) { files = false; }
+                Check(!files && InstallFiles.CannotWrite(Path.Combine(drive, "OpenSmash")) == null && !Directory.EnumerateFileSystemEntries(drive).Any(), "writable: a new folder where only folders can be made, nothing left behind");
+                Check(InstallFiles.CannotWrite(drive) != null && InstallFiles.CannotWrite(Path.Combine(closed, "OpenSmash")) != null, "writable: refused where files cannot be made");
+                long? Free(string at) => at == full ? 1 : 100_000_000_000;
+                Check(InstallFiles.OtherPlace(closed, 12, Free, new[] { closed, "", full, open }) == open, "another place: the first that can be written to and has room");
+                Check(InstallFiles.OtherPlace(closed, 12, Free, new[] { closed, full }) == full && InstallFiles.OtherPlace(closed, 12, Free, new[] { closed }) == null, "another place: without room better than none, and none");
+                Directory.CreateDirectory(Path.Combine(open, "OpenSmash")); File.WriteAllText(Path.Combine(open, "OpenSmash", "mine.txt"), "x");
+                Check(InstallFiles.OtherPlace(closed, 12, Free, new[] { open }) == null, "another place: not one with other files in it");
                 string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
                 Check(InstallFiles.Protected(Path.Combine(pf, "OpenSmash")) && !InstallFiles.Protected(root), "writable: Program Files is protected");
                 string said = InstallFiles.CannotWrite(Path.Combine(pf, "OpenSmash-test-" + Guid.NewGuid().ToString("N")));
@@ -279,7 +515,7 @@ static class Program
             Put("dump/modules/arcropolis.reloc.bin");
             Put("dump/modules/romfs.cfg", "layered\n" + Path.Combine(root, "dump", "modules", "romfs.layers") + "\n" + xci + "\n" + Path.Combine(root, "dump", "modules", "romfs_patch.bin") + "\n");
             Put("dump/skyline/plugins.txt", "arcropolis\n");
-            Put("dump/shadercache/complete.txt", "version 10\nspirv g1\n");
+            Put("dump/shadercache/prepared.json", "{\"state\": \"ready\"}\n");
             Put("build/ssbu.exe", "MZ");
             Put("build/ssbu_glslang.dll", "MZ");
             var bad = FileCheck.Check(root);
@@ -327,13 +563,25 @@ static class Program
             File.Move(xci + ".moved", xci);
             var fake = new[] { new FileProblem { Area = "x", What = "y", Path = Path.GetRelativePath(root, xci), Repair = FileRepair.Build, Remove = true } };
             Check(FileCheck.RemoveBroken(root, fake) == 0 && File.Exists(xci), "file check: a file outside dump is never removed");
+            // blocks an update left unconfirmed: no problem of the check's, told once for each list
+            string open = "dump/modules/romfs.unverified.txt";
+            Check(UnconfirmedFiles.Count(root) == 0 && !UnconfirmedFiles.SayNow(root) && UnconfirmedFiles.Count(null) == 0 && !UnconfirmedFiles.SayNow(null), "unconfirmed files: none without a list");
+            Put(open, "# 16 KB blocks ...\n# 0 blocks, 0 inside files the game loads\n");
+            Check(UnconfirmedFiles.Count(root) == 0 && !UnconfirmedFiles.SayNow(root), "unconfirmed files: a list of none");
+            Put(open, "# 16 KB blocks ...\n# 2 blocks, 1 inside files the game loads\n613780 0x257650000\n  loaded file data.arc+0x100\n9 0x24000\n  listed no file: padding between files\n");
+            Check(UnconfirmedFiles.Count(root) == 2 && FileCheck.Check(root).Count == 0, "unconfirmed files: counted by their lines, and the install is whole");
+            Check(UnconfirmedFiles.SayNow(root) && !UnconfirmedFiles.SayNow(root) && UnconfirmedFiles.Count(root) == 2, "unconfirmed files: told once");
+            Put(open, "613780 0x257650000\n");
+            Check(UnconfirmedFiles.SayNow(root) && !UnconfirmedFiles.SayNow(root), "unconfirmed files: another list is told again");
+            File.Delete(Path.Combine(root, open));
+            Check(!UnconfirmedFiles.SayNow(root), "unconfirmed files: gone once the data is confirmed");
             // the build, a plugin, the shaders
             File.Delete(Path.Combine(root, "build", "ssbu.exe"));
             bad = FileCheck.Check(root);
             Check(bad.Count == 1 && bad[0].Area == "Build" && bad[0].Repair == FileRepair.Build, "file check: no game program built: " + FileCheck.Report(bad));
             Put("build/ssbu.exe", "MZ");
             File.Delete(Path.Combine(root, "dump", "modules", "arcropolis.reloc.bin"));
-            File.Delete(Path.Combine(root, "dump", "shadercache", "complete.txt"));
+            File.Delete(Path.Combine(root, "dump", "shadercache", "prepared.json"));
             bad = FileCheck.Check(root);
             Check(bad.Any(p => p.Repair == FileRepair.Plugins) && bad.Any(p => p.Repair == FileRepair.Shaders), "file check: a plugin not built in, shaders not prepared: " + FileCheck.Report(bad));
             Check(FileCheck.Repairs(bad).SequenceEqual(new[] { FileRepair.Build, FileRepair.Plugins, FileRepair.Shaders }), "file check: the repairs in their order");
@@ -458,8 +706,16 @@ static class Program
     static async Task<int> Main(string[] args)
     {
         if (ArenaChecks.Fake(args) is int fakeArena) return fakeArena;   // (this program standing in for SSBU-Arena.exe: ArenaChecks.cs)
+        if (GameLogChecks.Fake(args) is int fakeGame) return fakeGame;   // (this program standing in for the game: GameLogChecks.cs)
+        GameLogChecks.Run(Check);   // (0.6.4: play.log on a slow disk, GameLogChecks.cs)
+        if (args.Length == 2 && args[0] == "--replay") { ReplayChecks.Small(args[1]); return 0; }   // (writes the match arena/replay5.ssbv is made from)
         await SetupReportChecks.Run(Check);   // (v0.5.5: SetupReportChecks.cs)
+        await BetaChecks.Run(Check);   // (0.6.4: a pre-release's own data, BetaChecks.cs)
         await ArenaChecks.Run(Check);   // (SSBU Arena for the Ranked card: ArenaChecks.cs)
+        ReplayChecks.Run(Check);   // (the matches SSBU Arena recorded: ReplayChecks.cs)
+        ModelChecks.Run(Check);   // (their models: ModelChecks.cs)
+        LaunchPresetChecks.Run(Check);   // (the player's own mods around a preset: LaunchPresetChecks.cs)
+        StoppedModJobChecks.Run(Check);   // ("Close anyway" while a mod installs: StoppedModJobChecks.cs)
         // ---- versions
         Check(SemVer.Parse("0.5.0") > SemVer.Parse("0.5.0-rc.2"), "release newer than its rc");
         Check(SemVer.Parse("0.5.0-rc.10") > SemVer.Parse("0.5.0-rc.2"), "numeric pre-release parts");
@@ -471,7 +727,7 @@ static class Program
         {   // the versions the launchers and the game's Esc menu show (VersionInfo)
             string vr = Path.Combine(Path.GetTempPath(), "os-core-version-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(vr, "tools"));
-            Check(VersionInfo.Line(vr) == "LAUNCHER 0.5.0-test   ·   RECOMP ?   ·   GAME ?", "versions unknown: " + VersionInfo.Line(vr));
+            Check(VersionInfo.Line(vr) == "LAUNCHER 0.5.0-test", "versions unknown: left out: " + VersionInfo.Line(vr));
             File.WriteAllText(Path.Combine(vr, "tools", "source_version.txt"), "$Format:%H %cs$\n");
             Directory.CreateDirectory(Path.Combine(vr, ".git", "refs", "heads"));
             File.WriteAllText(Path.Combine(vr, ".git", "HEAD"), "ref: refs/heads/main\n");
@@ -510,6 +766,7 @@ static class Program
 
             // ---- (0.6.0) game_build, and github.com's releases/latest page when the API does not answer
             await GitHubFallbackChecks(exe);
+            await PreReleaseChecks();
 
             // ---- installed commit, channel, game outdated
             string root = Path.Combine(dir, "install");
@@ -531,7 +788,7 @@ static class Program
             Updater.SetChannel(root, "stable");
             Directory.CreateDirectory(Path.Combine(root, ".git"));
             Check(!Updater.GameOutdated(r, root), "a git checkout is never changed");
-            Check(Updater.Channel(root) == "stable", "stable by default");
+            Check(Updater.Channel(root, SemVer.Parse("0.6.3")) == "stable", "stable by default");
             Updater.SetChannel(root, "testing");
             Check(Updater.Channel(root) == "testing", "testing kept");
             Updater.WriteLobby(r, root);
@@ -579,6 +836,7 @@ static class Program
         Check(Account.Callback.Parse("GET /callback?state=abc&code=xyz HTTP/1.1", "abc").Code == null, "a code needs the path state");
         Check(Account.Callback.Parse("GET /favicon.ico HTTP/1.1", "abc").Code == null, "stray request ignored");
         Check(Account.Callback.Parse("GET /callback/abc?error=access_denied&error_description=The+user+said+no HTTP/1.1", "abc").Error == "The user said no", "error shown");
+        await OneRenewal();
         var svc = AccountService.Load(null);
         Check(svc.Configured, "the repository's build has the accounts service (every launcher built from source can sign in)");
         // the sign-in page: OpenSmash's accounts site by default, whose /launcher page answers /callback?state=..&refresh_token=..
@@ -742,7 +1000,7 @@ static class Program
             Check(sr != null && sr.Pos == 12 && sr.TotalCount == 340 && Mastery.Place(sr) == "#12" && Mastery.ParseServiceRank("[]") == null &&
                   Mastery.ParseServiceRank("[{\"pos\":null}]") == null && Mastery.Place(null) == "", "mastery service: the place (none without points)");
             var sb = Mastery.ParseServiceBoard("[{\"pos\":1,\"id\":\"a\",\"name\":\"Ann\",\"tag\":7,\"total\":5200,\"main_fighter\":\"fox\"},{\"pos\":2,\"id\":\"b\",\"name\":null,\"total\":3100},{\"id\":\"\",\"total\":9}]");
-            Check(sb != null && sb.Count == 2 && sb[0].Total == 5200 && sb[0].Tag == 7 && sb[0].MainFighter == "fox" && sb[1].Name == "Anonymous" && Mastery.Who(sb[1]) == "Anonymous",
+            Check(sb != null && sb.Count == 2 && sb[0].Total == 5200 && sb[0].Tag == "0007" && sb[0].MainFighter == "fox" && sb[1].Name == "Anonymous" && Mastery.Who(sb[1]) == "Anonymous",
                   "mastery service: the board read (a hidden name is Anonymous)");
 
             string repoDir = AppContext.BaseDirectory;
@@ -833,6 +1091,26 @@ static class Program
                   "ranked board: rows read (no name skipped, 3 fighters at most, colours checked, numeric ratings)");
             Check(RankedBoard.Parse("{\"message\":\"x\"}") == null && RankedBoard.Parse("[]")?.Count == 0, "ranked board: an error is no answer, an empty board is one");
             Check(await RankedBoard.TopAsync(null, null) == null, "ranked board: no accounts service, no answer");
+            // (behind the name: a number today, letters later, in "tag" or in a "code" of its own)
+            string Code(string fields) => RankedBoard.Parse("[{\"username\":\"Ann\",\"placed\":true" + fields + "}]")[0].Shown;
+            var codes = new[] { (",\"tag\":7", "Ann#0007"), (",\"tag\":1234", "Ann#1234"), (",\"tag\":123456", "Ann#123456"), (",\"tag\":\"7\"", "Ann#0007"), (",\"tag\":\"48K1\"", "Ann#48K1"), (",\"tag\":\"48k1\"", "Ann#48K1"),
+                (",\"tag\":7,\"code\":\"48K1\"", "Ann#48K1"), (",\"tag\":7,\"code\":null", "Ann#0007"), (",\"tag\":7,\"code\":\"4 K!\"", "Ann#0007"), (",\"tag\":\"ABCDEFGHI\"", "Ann#0000"), (",\"tag\":\"\u00c95\"", "Ann#0000"),
+                (",\"tag\":-5", "Ann#0000"), (",\"tag\":1.5", "Ann#0000"), (",\"tag\":{}", "Ann#0000"), (",\"tag\":\"\\ud83d\"", "Ann#0000"), (",\"tag\":null", "Ann#0000"), ("", "Ann#0000") };
+            var wrong = codes.Where(c => Code(c.Item1) != c.Item2).Select(c => c.Item1 + " gives " + Code(c.Item1)).ToArray();
+            Check(wrong.Length == 0, "the code behind a name: a number as ever, letters in capitals, \"code\" before \"tag\", nonsense and nothing are 0000 " + string.Join("; ", wrong));
+            var lettered = RankedBoard.Parse("[{\"username\":\"Ann\",\"tag\":\"48K1\",\"placed\":true},{\"username\":\"Ann\",\"tag\":7,\"placed\":true}]");
+            Check(RankedBoard.Player(lettered, "ann", "48k1") == lettered[0] && RankedBoard.Player(lettered, "Ann", "0007") == lettered[1] && RankedBoard.Player(lettered, "Ann", "48K2") == null && RankedBoard.Player(lettered, "Ann", null) == null
+                  && Mastery.ParseServiceBoard("[{\"id\":\"a\",\"name\":\"Ann\",\"tag\":\"48K1\"}]")[0].Tag == "48K1", "the code behind a name: found on the board by it, letters too");
+            var last = RankedBoard.ParseMatches("{\"username\":\"Vex\",\"recent\":[{\"match\":\"a\",\"at\":\"2026-12-28T20:15:00+01:00\",\"fighter\":\"Joker\",\"opponent\":\"Ann\",\"opponent_fighter\":\"Fox\"," +
+                                                "\"won\":true,\"rating_before\":\"1100.0\",\"rating_after\":1112.34,\"rating_delta\":12.34,\"counted\":true},{\"fighter\":\"Ike\",\"before\":1112,\"after\":1100,\"won\":false}," +
+                                                "{\"fighter\":\"Ike\",\"rating_before\":1100,\"rating_after\":1100,\"counted\":false},7]}");
+            Check(last != null && last.Count == 3 && last[0].Won && last[0].Opponent == "Ann" && last[0].OpponentFighter == "Fox" && last[0].At == new DateTime(2026, 12, 28, 19, 15, 0, DateTimeKind.Utc) && last[0].Rating == 1112.34
+                  && string.Join(" ", last.Select(RankedBoard.DeltaShown)) == "+12.3 \u221212.0 \u2013" && !last[1].Won && last[1].At == null && last[1].Rating == 1100, "ranked matches: rows read, both spellings of the ratings, one that did not count");
+            Check(RankedBoard.ParseMatches("{\"recent\":[" + string.Join(",", Enumerable.Repeat("{\"won\":true}", 14)) + "]}")?.Count == 10 && RankedBoard.ParseMatches("null")?.Count == 0 && RankedBoard.ParseMatches("{\"recent\":null}")?.Count == 0
+                  && RankedBoard.ParseMatches("{\"message\":\"x\"}") == null && RankedBoard.ParseMatches("[]") == null && RankedBoard.ParseMatches("<html>") == null && await RankedBoard.MatchesAsync(null) == null,
+                  "ranked matches: at most 10, none is an answer, an error is not");
+            Check(RankedBoard.Player(rb, "vex", "7") == rb[0] && RankedBoard.Player(rb, "Vex", "0008") == null && RankedBoard.Player(rb, "Ann", "0000") == null && RankedBoard.Player(null, "Vex", "0007") == null
+                  && await RankedBoard.PlayerAsync(null, "Vex", "0007") == null, "ranked board: a player's own row by name and number, once placed");
         }
         // ---- the fighter icons kept on disk (Fighters.Icon): a made-up PNG from a fake address, the requests counted
         {
@@ -918,7 +1196,8 @@ static class Program
             Check(v["code"] == "", "online: hosting does not take the private code as its room name");
             Check(OnlineSettings.Shown("region", "auto") && OnlineSettings.Shown("region", "private") && !OnlineSettings.Shown("region", "auto", true) && !OnlineSettings.Shown("region", "custom")
                   && !OnlineSettings.Shown("code", "auto") && OnlineSettings.Shown("code", "private") && !OnlineSettings.Shown("direct", "auto") && !OnlineSettings.Shown("direct", "private")
-                  && OnlineSettings.Shown("direct", "lan") && OnlineSettings.Shown("server", "custom") && !OnlineSettings.Shown("name", "offline"), "online: the rows each choice shows");
+                  && OnlineSettings.Shown("direct", "lan") && OnlineSettings.Shown("server", "custom") && !OnlineSettings.Shown("name", "offline")
+                  && !OnlineSettings.Shown("net_ping", "offline") && !OnlineSettings.Shown("online_delay", "offline") && OnlineSettings.Shown("online_delay", "lan"), "online: the rows each choice shows");
             Check(OnlineSettings.Missing("private", "", "") == "code" && OnlineSettings.Missing("custom", "", "") == "server" && OnlineSettings.Missing("custom", "", "host") == "server"
                   && OnlineSettings.Missing("custom", "", "my.host:39420") == null && OnlineSettings.Missing("auto", "", "") == null, "online: what a choice still needs");
             string reg = Path.Combine(Path.GetTempPath(), "os-core-online-" + Guid.NewGuid().ToString("N"));
@@ -967,6 +1246,8 @@ static class Program
         string clean = CrashReport.Clean(dirty, "C:\\Games\\OpenSmash");
         Check(!clean.Contains(home) && !clean.Contains("93.184.216.34") && clean.Contains("10.13.0.5") && !clean.Contains("example.com") &&
               clean.Contains("<pass>") && clean.Contains("<install>\\build"), "report cleaned: " + clean);
+        Check(CrashReport.CleanOn("192", "window 1920x1080, 192 fps") == "window 1920x1080, 192 fps", "report cleaned: a PC's name of digits only is no name to hide");
+        Check(CrashReport.CleanOn("ALICE-PC2", "on alice-pc2, window 1920x1080") == "on <pc>, window 1920x1080", "report cleaned: any other PC's name is hidden");
 
         // ---- a report longer than what is sent: its start (with "Why:") and its end, a line saying what was left out
         string rroot = Path.Combine(Path.GetTempPath(), "os-core-report-" + Guid.NewGuid().ToString("N"));
@@ -1000,6 +1281,39 @@ static class Program
             File.WriteAllText(oneLine, new string('x', CrashReport.MaxReport * 2));
             sent = CrashReport.HeadAndTail(oneLine, CrashReport.MaxReport, CrashReport.ReportHead);
             Check(Encoding.UTF8.GetByteCount(sent) <= CrashReport.MaxReport && sent.StartsWith(new string('x', 1000)) && sent.Contains(" bytes omitted ..."), "report: no line ends at all, still within the limit");
+
+            // the rollback fights' own lines are kept out of the part left out (a pre-release's log: 23/12, two of three fights were in it)
+            foreach (string eol in new[] { "\n", "\r\n" })
+                foreach (int fights in new[] { 0, 3, 400 })
+                {
+                    string cutLog = Path.Combine(rroot, "play_fights.log");
+                    var c = new StringBuilder("[boot] first line" + eol);
+                    var wanted = new List<string>();
+                    for (int i = 0; i < 60000; i++)
+                    {
+                        c.Append("[skyline] made-up line é ").Append(i).Append(eol);
+                        if (fights == 0 || i % (60000 / fights) != 0) continue;
+                        foreach (string l in new[] { $"[rb] fight start: fight {i}, 0 frames", $"[rb] long wait 1: 751 ms at logic frame {i} for player 2: 46 messages came meanwhile", $"[rb] net pace, fight frame {i} (logic 5): 60.0 frames/s",
+                                         $"[rb] net info (information only): the game's global generator is apart from player 2's at logic frame {i}", $"[rb]   global generator (information only): {i} frames compared",
+                                         $"[rb]   script generator 1 (information only): {i} frames compared" })
+                        { c.Append(l).Append(eol); wanted.Add(l); }
+                        c.Append("[rb] net compare, fight frame ").Append(i).Append(eol);
+                    }
+                    c.Append("the last line" + eol);
+                    File.WriteAllText(cutLog, c.ToString());
+                    string whole = c.ToString(), got = CrashReport.HeadAndTail(cutLog, CrashReport.MaxReport, 1000, CrashReport.FightLines);
+                    int size = Encoding.UTF8.GetByteCount(got);
+                    var lines = got.Replace("\r", "").Split('\n');
+                    string name = $"cut log, {fights} fights, {(eol.Length == 1 ? "LF" : "CRLF")}: ";
+                    Check(size <= CrashReport.MaxReport && size > CrashReport.MaxReport - 400 && got.StartsWith("[boot] first line") && got.EndsWith("the last line" + eol), name + "within the limit and full (" + size + ")");
+                    Check(wanted.All(w => lines.Count(l => l == w) <= 1) && (fights > 3 || wanted.All(w => lines.Contains(w))), name + "each fight's lines once");
+                    var have = wanted.Skip(6).Select(w => lines.Contains(w)).ToList();   // (the first fight is in the log's start, sent anyway)
+                    Check(have.SkipWhile(h => !h).All(h => h), name + "when there are too many, the newest stay, without a gap");
+                    Check(fights > 0 || got == CrashReport.HeadAndTail(cutLog, CrashReport.MaxReport, 1000), name + "none: as before");
+                    var om = System.Text.RegularExpressions.Regex.Match(got, @"\n\.\.\. (\d+) bytes omitted \.\.\.\n\n");
+                    int marks = om.Length + (fights > 0 ? "\n... of the part left out, the lines above were kept ...\n\n".Length : 0);
+                    Check(om.Success && long.Parse(om.Groups[1].Value) + size - marks == new FileInfo(cutLog).Length, name + "what was left out, in bytes");
+                }
         }
         finally { try { Directory.Delete(rroot, true); } catch { } }
 
@@ -1027,6 +1341,15 @@ static class Program
             h = CrashBlame.HintFor(broot, std);
             Check(h.Mod == null && h.Text != null && !h.Text.Contains("turn that mod off"), "crash blame: a standard plugin - no mod to turn off");
             Check(CrashBlame.HintFor(broot, none) == (null, null), "crash blame: nothing named, nothing said");
+            // (a mod further down a crash's backtrace: named as a maybe, and only within the innermost six lines)
+            string frames = "memory at the address:\n" + new string('0', 5000) + "\nguest backtrace (innermost first):\n  main+0x10\n  smashline+0x147a8\n  ", quiet = "\n*** host exception 0xc0000005 during nnMain: reading address 0x20\n" + frames;
+            h = CrashBlame.HintFor(broot, quiet + "sdk+0x5\n  made_up_menu_+0x5b8\n  made_up_moveset+0x1c4\n");
+            Check(h.Mod == "Made-up Menu" && h.Text == "The game crashed. The mod \"Made-up Menu\" may be the cause. If it happens again, turn that mod off in Mods.", "crash blame: the first mod of the backtrace is named with care: " + h.Text);
+            Check(CrashBlame.HintFor(broot, std + frames + "made_up_moveset+0x1c4\n").Mod == "Made-up Moveset (1.0)", "crash blame: also when the first line names a standard plugin");
+            Check(CrashBlame.HintFor(broot, quiet + "sdk+0x5\n") == (null, null) && CrashBlame.HintFor(broot, std + frames + "sdk+0x5\n") == CrashBlame.HintFor(broot, std), "crash blame: standard plugins alone are not named");
+            Check(CrashBlame.HintFor(broot, quiet.Replace("  smashline+0x147a8\n", "") + "sdk+0x5\n") == (null, null), "crash blame: a backtrace without plugins says nothing, as before");
+            Check(CrashBlame.HintFor(broot, quiet + "a+0x1\n  b+0x1\n  c+0x1\n  d+0x1\n  made_up_menu+0x1\n") == (null, null) && CrashBlame.HintFor(broot, quiet + "a+0x1\nregisters:\n  made_up_menu+0x1\n") == (null, null), "crash blame: not a seventh line, nor what follows the backtrace");
+            Check(CrashBlame.HintFor(broot, own + frames + "made_up_menu+0x1\n") == CrashBlame.HintFor(broot, own), "crash blame: the first line's mod comes first");
             string old1304 = own.Replace("(made_up_moveset+0x12e04)", "(made_up_moveset+0x12e04), built for game 13.0.4");
             Check(CrashBlame.Plugin(old1304) is { Module: "made_up_moveset", Own: true } && CrashBlame.OldGame(old1304) && !CrashBlame.OldGame(own), "crash blame: a plugin built for 13.0.4 (SSBU_PLUGIN_VERSION_WARN)");
             h = CrashBlame.HintFor(broot, old1304);
@@ -1061,20 +1384,55 @@ static class Program
             Directory.CreateDirectory(Path.Combine(broot, "reports"));
             File.WriteAllText(Path.Combine(broot, "reports", "crash_20990101_000000.txt"), own);
             Check(CrashBlame.Hint(broot, DateTime.UtcNow.AddMinutes(-1)).Mod == "Made-up Moveset (1.0)", "crash blame: the newest crash report after a game");
+            File.WriteAllText(Path.Combine(broot, "reports", "crash_20990101_000000.txt"), quiet + "made_up_menu+0x1\n" + new string('1', 9000));
+            Check(CrashBlame.Hint(broot, DateTime.UtcNow.AddMinutes(-1)).Mod == "Made-up Menu", "crash blame: a backtrace after the first 4096 bytes is read");
             Check(CrashBlame.Hint(broot, DateTime.UtcNow.AddMinutes(1)).Text == null, "crash blame: a report from before the game is not taken");
+            // (a game that stopped itself: the plugin that ended it, or that called what nothing has; rc.4 and rc.5's reports, 26/12)
+            File.WriteAllText(Path.Combine(broot, "dump", "skyline", "plugins.json"),
+                "{\"A1\": {\"module\": \"arcropolis\", \"mod\": \"(standard) libarcropolis.nro\", \"file\": \"x\"},\n" +
+                " \"B2\": {\"module\": \"made_up_moveset\", \"mod\": \"Made-up Moveset (1.0)\", \"file\": \"y\"},\n" +
+                " \"C3\": {\"module\": \"hdr\", \"mod\": \"hdr\", \"file\": \"z\"}}");
+            string calls = "\nguest backtrace (innermost first):\n  ", missing = "\n*** stopped during nnMain: call to replace_acmd_script, which no module defines and has no native implementation" + calls;
+            h = CrashBlame.HintFor(broot, missing + "made_up_moveset+0x234\n  made_up_moveset+0x1c4\n  main+0x374f910\n");
+            Check(h.Mod == "Made-up Moveset (1.0)" && h.Text.Contains("turn that mod off"), "crash blame: a mod that calls what nothing here has: " + h.Text);
+            h = CrashBlame.HintFor(broot, "\n*** stopped during nnMain: guest trap at made_up_moveset+0x51e90: exception-generating instruction" + calls + "arcropolis+0x1\n");
+            Check(h.Mod == "Made-up Moveset (1.0)", "crash blame: a mod's plugin that ended itself");
+            h = CrashBlame.HintFor(broot, "\n*** stopped during nnMain: guest trap at hdr+0x351e90: exception-generating instruction" + calls + "hdr+0x351ac4\n");
+            Check(h.Mod == null && h.Text == "The game crashed in the plugin hdr.", "crash blame: HDR's own plugin: said, no mod to turn off");
+            Check(CrashBlame.HintFor(broot, own.Replace("made_up_moveset", "hdr")) is { Mod: null, Text: not null } hdrs && !hdrs.Text.Contains("turn that mod off"), "crash blame: a crash in HDR's plugin offers no switch either");
+            Check(CrashBlame.HintFor(broot, missing + "main+0x374f910\n  made_up_moveset+0x1c4\n") == (null, null)
+                && CrashBlame.HintFor(broot, "\n*** stopped during nnMain: guest trap at main+0x10: exception-generating instruction" + calls + "made_up_moveset+0x1\n") == (null, null)
+                && CrashBlame.HintFor(broot, "\n*** stopped during nnMain: out of memory" + calls + "made_up_moveset+0x1\n") == (null, null), "crash blame: the game's own stops name no plugin");
+            File.WriteAllText(Path.Combine(broot, "reports", "stopped_20990101_000001.txt"), missing + "made_up_moveset+0x234\n");
+            File.SetLastWriteTimeUtc(Path.Combine(broot, "reports", "stopped_20990101_000001.txt"), DateTime.UtcNow.AddSeconds(5));
+            File.Delete(Path.Combine(broot, "reports", "crash_20990101_000000.txt"));
+            Check(CrashBlame.Hint(broot, DateTime.UtcNow.AddMinutes(-1)).Mod == "Made-up Moveset (1.0)", "crash blame: the report of a stop is read after a game too");
         }
         finally { try { Directory.Delete(broot, true); } catch { } }
 
         // ---- the session's performance summary
         string perf = "{\"schema\":1,\"clean_exit\":true,\"session_s\":300,\"frames\":18000,\"ft_p50\":16.62,\"ft_p99\":21.5,\"stutters\":3," +
                       "\"hist\":{\"<8\":0,\"<12\":1,\">=100\":2},\"rb_rollbacks\":120,\"path\":\"C:/Users/someone\",\"name\":\"someone\"}";
-        var pp = PerfReport.Payload(perf, new Dictionary<string, object> { ["cpu"] = "Test CPU", ["ram_gb"] = 16.0 }, "[vulkan] device: Test GPU (driver 1)\nrenderer: vulkan\n", "0.5.0", "abc");
-        Check(pp != null && (double)pp["frames"] == 18000 && (string)pp["cpu"] == "Test CPU" && (string)pp["gpu"] == "Test GPU" && (string)pp["renderer"] == "vulkan" &&
+        var pp = PerfReport.Payload(perf, new Dictionary<string, object> { ["cpu"] = "Test CPU", ["ram_gb"] = 16.0 }, "[vulkan] drawing with Test GPU(TM) 5 (Vulkan 1.4.357, driver 621.47, 0x9b4bc000), float controls: 3 frames in flight\nrenderer: vulkan\n", "0.5.0", "abc");
+        Check(pp != null && (double)pp["frames"] == 18000 && (string)pp["cpu"] == "Test CPU" && (string)pp["gpu"] == "Test GPU(TM) 5" && (string)pp["gpu_driver"] == "621.47" && !pp.ContainsKey("gpu_from") && (string)pp["renderer"] == "vulkan" &&
               (bool)pp["crashed"] == false && !pp.ContainsKey("path") && !pp.ContainsKey("name") && ((Dictionary<string, long>)pp["hist"])[">=100"] == 2, "performance summary payload");
         Check(!System.Text.Json.JsonSerializer.Serialize(pp).Contains("someone"), "performance summary: unknown fields dropped");
         Check(PerfReport.Payload(perf.Replace("\"session_s\":300", "\"session_s\":20"), null, null, "0.5.0", "abc") == null, "performance summary: short sessions are not sent");
+        Check(!pp.ContainsKey("settings"), "performance summary: no online match, no word of mods");
+        var pm = PerfReport.Payload(perf.Insert(1, "\"mods_online\":{\"same\":3,\"different\":1,\"near\":0,\"someone\":7},\"desync_mods\":3,"), null, null, "0.6.6", "abc");
+        Check(System.Text.Json.JsonSerializer.Serialize(pm["settings"]) == "{\"mods_online\":{\"same\":3,\"different\":1},\"desync_mods\":\"different\"}", "performance summary: the matches by the two games' mods, counts and its own words alone");
+        Check(!PerfReport.Payload(perf.Insert(1, "\"mods_online\":\"x\",\"desync_mods\":9,"), null, null, "0.6.6", "abc").ContainsKey("settings"), "performance summary: nonsense about mods dropped");
         Check(PerfReport.Payload("not json", null, null, "0.5.0", "abc") == null, "performance summary: not a summary");
+        // the card is the one the game drew with, not the first of the PC's list (a processor's own graphics beside a card: a tester's rows, 23/12)
+        var two = new Dictionary<string, object> { ["gpus"] = "AMD Radeon(TM) Graphics; NVIDIA GeForce RTX 3060 Ti", ["gpu_from"] = "list" };
+        Check(!PerfReport.Payload(perf, two, "no such line", "0.5.0", "abc").ContainsKey("gpu"), "performance summary: two cards and no word of which: none named");
+        const string d3d = "[gfx] drawing with AMD Radeon RX 6800 XT (vendor 0x1002, driver 32.0.21042.62, feature level 11.1, concurrent creates yes, command lists yes)";
+        Check(PerfReport.Drawn(new StringReader("[vulkan] drawing with NVIDIA GeForce RTX 3060 Ti (Vulkan 1.4.357, driver 621.47, 0x9b4bc000)\n[boot] x\n")) == ("NVIDIA GeForce RTX 3060 Ti", "621.47") &&
+              PerfReport.Drawn(new StringReader("[vulkan] drawing with A (B) C (Vulkan 1.1.0, driver 2.0.353, 0x1)\n" + d3d + "\n")) == ("AMD Radeon RX 6800 XT", "32.0.21042.62") && PerfReport.Drawn(new StringReader("[status] vulkan (X): 5 frames")) == null,
+              "the card the game drew with: its log's last such line");
         var pc = PerfReport.Pc();
+        if (OperatingSystem.IsWindows()) Console.WriteLine("this PC's cards: " + pc.GetValueOrDefault("gpus") + ", driver " + pc.GetValueOrDefault("gpu_driver"));
+        Check(!pc.ContainsKey("gpus") || (string)pc["gpu_from"] == "list" && pc.ContainsKey("gpu") == !((string)pc["gpus"]).Contains("; "), "this PC's cards: one is named only where there is one");
         Check(pc.ContainsKey("cpu_threads") && !System.Text.Json.JsonSerializer.Serialize(pc).Contains(Environment.UserName, StringComparison.OrdinalIgnoreCase), "this PC's kind has no user name");
         string troot = Path.Combine(Path.GetTempPath(), "os-core-perf-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(troot);
@@ -1083,18 +1441,355 @@ static class Program
         Check(!PerfReport.Enabled(troot), "performance summaries: off in the settings");
         Directory.Delete(troot, true);
 
-        // "Save disk space" (DiskSpace.cs): config\save_disk.txt, off by default; tools/build_game.py reads the same file
+        // "Save disk space" (DiskSpace.cs): config\save_disk.txt, on by default since 0.6.4 (tools/save_disk.py's rule);
+        // tools/build_game.py reads the same file
         string droot = Path.Combine(Path.GetTempPath(), "os-core-disk-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(droot);
-        Check(!DiskSpace.Saving(droot), "save disk space: off by default (no file)");
+        Check(DiskSpace.Saving(droot) && !File.Exists(Path.Combine(droot, "config", "save_disk.txt")), "save disk space: on by default in a new install (no file, nothing written)");
+        Directory.CreateDirectory(Path.Combine(droot, "dump", "modules"));
+        File.WriteAllText(Path.Combine(droot, "dump", "modules", "romfs.cfg"), "layered\n");
+        Check(DiskSpace.Saving(droot) && !File.Exists(Path.Combine(droot, "config", "save_disk.txt")),
+              "save disk space: on in an older install with a data copy (romfs.cfg, no romfs.crypt) too, nothing written");
+        {   // the row's text: only a copy a set-up made in dump\modules is called one
+            string mods = Path.Combine(droot, "dump", "modules"), cfg = Path.Combine(mods, "romfs.cfg"), crypt = Path.Combine(mods, "romfs.crypt");
+            string own = Path.Combine(droot, "my games", "game.nca"), copy = Path.Combine(mods, "program-01006a800016e000.nca");
+            bool Copy() => DiskSpace.About(droot).Contains("its own copy of 14 GB");
+            File.WriteAllText(copy, "x");
+            File.WriteAllText(cfg, "layered\n" + Path.Combine(mods, "romfs.layers") + "\n" + copy + "\n" + Path.Combine(mods, "romfs_patch.bin") + "\n");
+            Check(Copy(), "save disk space: the row says so when the data is read from the copy in dump");
+            File.WriteAllText(crypt, own + "\t0\t16\t0\t" + new string('0', 32) + "\t" + new string('0', 16) + "\n");
+            Check(Copy(), "save disk space: and with a romfs.crypt left from an earlier set-up, whose file is not read");
+            File.WriteAllText(cfg, own + "\n0\n");
+            Check(!Copy(), "save disk space: not when the game's own file is read in place");
+            File.Delete(crypt);
+            Check(!Copy(), "save disk space: nor when that file is not encrypted (no romfs.crypt)");
+            File.WriteAllText(cfg, Path.Combine(droot, "my games", "romfs.bin") + "\n0\n");
+            Check(!Copy(), "save disk space: nor for a romfs.bin of the player's");
+            File.Delete(cfg); File.Delete(copy);
+            Check(!Copy(), "save disk space: nor before a set-up");
+            File.WriteAllText(cfg, "layered\n");
+        }
+        File.WriteAllText(Path.Combine(droot, "dump", "modules", "romfs.crypt"), "x\n");
+        Check(DiskSpace.Saving(droot), "save disk space: data read in place already: on");
+        Directory.Delete(Path.Combine(droot, "dump"), true);
         DiskSpace.SetSaving(droot, true);
         Check(DiskSpace.Saving(droot) && File.ReadAllText(Path.Combine(droot, "config", "save_disk.txt")) == "on\n", "save disk space: on is written to config\\save_disk.txt");
         DiskSpace.SetSaving(droot, false);
         Check(!DiskSpace.Saving(droot) && File.ReadAllText(Path.Combine(droot, "config", "save_disk.txt")) == "off\n", "save disk space: off again");
         File.WriteAllText(Path.Combine(droot, "config", "save_disk.txt"), "ON \r\n");
         Check(DiskSpace.Saving(droot), "save disk space: read whatever the case and line ending");
-        Check(DiskSpace.DataInPlace == "SSBU_DATA_IN_PLACE" && DiskSpace.Trim == "SSBU_TRIM" && DiskSpace.TrimWhat == "c,nsp,map", "save disk space: the build's own switches");
+        Check(DiskSpace.DataInPlace == "SSBU_DATA_IN_PLACE" && DiskSpace.Trim == "SSBU_TRIM" && DiskSpace.TrimWhat == "c,nsp,map,img", "save disk space: the build's own switches");
+        // (the installer's own figures, tests/test_installer.py Get-SetupNeedGb: the window and the setup ask for the same)
+        Check(DiskSpace.SetupNeedGb(true, false) == 8 && DiskSpace.SetupNeedGb(true, true) == 11 && DiskSpace.SetupNeedGb(false, false) == 11
+              && DiskSpace.SetupNeedGb(false, true) == 18 && DiskSpace.CopyNeedGb == 45, "save disk space: the free space a setup asks for");
+        Check(DiskSpace.SlowFormat("exFAT") == "exFAT" && DiskSpace.SlowFormat("FAT32") == "FAT32" && DiskSpace.SlowFormat("NTFS") == "" && DiskSpace.SlowFormat("ReFS") == "" && DiskSpace.SlowForMany(@"\\nowhere\x") == "",
+              "a drive that is slow with the shaders' many files: exFAT and FAT32");
+        Check(!DiskSpace.Compresses(@"\\nowhere\x"), "save disk space: a drive that cannot be asked counts as one that does not compress");
+        Directory.CreateDirectory(Path.Combine(droot, "build", "occ"));
+        File.WriteAllText(Path.Combine(droot, "build", "occ", "blocked.txt"), "x");
+        Check(DiskSpace.SlowCompiler(droot), "save disk space: our compiler blocked at the last build: the space for the slower one");
+        OwnCopyChecks.Run(droot, Check);   // (OwnCopyChecks.cs)
+        CopyCleanupChecks.Run(droot, Check);   // (CopyCleanupChecks.cs)
+        DownloadChecks.Run("a release file", async (url, c) =>
+        {
+            byte[] b = null;
+            await Downloads.Tried(async () => b = await Releases.GetAsync(url, c), c);
+            return b;
+        }, Check).GetAwaiter().GetResult();   // (DownloadChecks.cs)
         Directory.Delete(droot, true);
+
+        // the game file the data is read from in place, moved (GameSource.cs): found missing, a wrong file refused, the
+        // right one relinked (the cfgs, romfs.crypt and build_folders.txt pointed at it), Verify's Relink repair
+        {
+            string groot = Path.Combine(Path.GetTempPath(), "os-core-src-" + Guid.NewGuid().ToString("N"));
+            string inst = Path.Combine(groot, "inst"), games = Path.Combine(groot, "games"), moved = Path.Combine(groot, "moved");
+            string mods = Path.Combine(inst, "dump", "modules");
+            Directory.CreateDirectory(mods); Directory.CreateDirectory(games); Directory.CreateDirectory(moved);
+            string xci = Path.Combine(games, "Game.xci");
+            var srcRnd = new Random(7);
+            var key = new byte[16]; var ctr = new byte[8]; srcRnd.NextBytes(key); srcRnd.NextBytes(ctr);
+            var data = new byte[8192]; srcRnd.NextBytes(data);
+            long nca = 1024, image = 4096;
+            // (the RomFS header's first 8 bytes, 0x50, encrypted as runtime/hle_fs.c reads them: AES-128-CTR)
+            var iv = new byte[16]; Array.Copy(ctr, iv, 8);
+            ulong block = (ulong)(image - nca) >> 4;
+            for (int i = 0; i < 8; i++) iv[8 + i] = (byte)(block >> (56 - 8 * i));
+            using (var aes = System.Security.Cryptography.Aes.Create())
+            {
+                aes.Key = key;
+                var ks = aes.EncryptEcb(iv, System.Security.Cryptography.PaddingMode.None);
+                var plain = new byte[16]; BitConverter.GetBytes(0x50UL).CopyTo(plain, 0);
+                for (int i = 0; i < 16; i++) data[image + i] = (byte)(plain[i] ^ ks[i]);
+            }
+            File.WriteAllBytes(xci, data);
+            File.WriteAllText(Path.Combine(mods, "romfs.cfg"), "layered\n" + Path.Combine(mods, "romfs.layers") + "\n" + xci + "\n" + Path.Combine(mods, "romfs_patch.bin") + "\n");
+            File.WriteAllText(Path.Combine(mods, "romfs_base.cfg"), xci + "\n" + image + "\n");
+            File.WriteAllText(Path.Combine(mods, "romfs.crypt"), xci + "\t" + nca + "\t8192\t" + nca + "\t" + Convert.ToHexString(key).ToLowerInvariant() + "\t" + Convert.ToHexString(ctr).ToLowerInvariant() + "\n");
+            File.WriteAllText(Path.Combine(mods, "romfs.layers"), "x");
+            File.WriteAllText(Path.Combine(mods, "romfs_patch.bin"), "x");
+            File.WriteAllText(Path.Combine(inst, "dump", "build_folders.txt"), "game=" + games + "\nkeys=k\n");
+            Check(GameSource.Sources(inst).Count == 1 && GameSource.Missing(inst).Count == 0, "game source: the game file read in place, there");
+            Check(!FileCheck.Check(inst).Any(p => p.Repair == FileRepair.Relink), "game source: no relink while it is there");
+            string to = Path.Combine(moved, "Renamed.xci");
+            File.Move(xci, to);
+            Check(GameSource.Missing(inst).SequenceEqual(new[] { xci }), "game source: moved, found missing");
+            var gone = FileCheck.Check(inst).Where(p => p.Repair == FileRepair.Relink).ToList();
+            Check(gone.Count == 1 && gone[0].Path == xci && FileCheck.Repairs(FileCheck.Check(inst)).First() == FileRepair.Relink, "file check: the moved game file is a Relink repair, first: " + FileCheck.Report(FileCheck.Check(inst)));
+            string otherXci = Path.Combine(moved, "Other.xci"), small = Path.Combine(moved, "Small.xci");
+            var junk = new byte[8192]; srcRnd.NextBytes(junk); File.WriteAllBytes(otherXci, junk);
+            File.WriteAllBytes(small, new byte[100]);
+            Check(GameSource.Fits(inst, xci, otherXci).Contains("same game data"), "game source: another file of the same size is refused: " + GameSource.Fits(inst, xci, otherXci));
+            Check(GameSource.Fits(inst, xci, small).Contains("smaller"), "game source: a file cut short is refused");
+            Check(GameSource.Fits(inst, xci, Path.Combine(mods, "romfs.layers")) != "", "game source: one of the install's own files is refused");
+            Check(GameSource.Fits(inst, xci, to) == "", "game source: the moved file fits: " + GameSource.Fits(inst, xci, to));
+            // (what the game would take for its data: each cfg's image, by the lines romfs.crypt has of the file the cfg names (one place by the game's
+            // rule: either slash, either case), one decryption for each line; a file that is not there is refused)
+            string Place(string p) => p.Replace('/', '\\').ToLowerInvariant();
+            bool Reads(string cfg)
+            {
+                if (!File.Exists(Path.Combine(mods, cfg))) return true;
+                var l = File.ReadAllLines(Path.Combine(mods, cfg));
+                string named = l[0] == "layered" ? l[2] : l[0];
+                if (!File.Exists(named)) return true;
+                var head = File.ReadAllBytes(named).AsSpan((int)image, 16).ToArray();
+                foreach (var c in File.ReadAllLines(Path.Combine(mods, "romfs.crypt")).Select(x => x.Split('\t')).Where(x => Place(x[0]) == Place(named)))
+                {
+                    using var aes = System.Security.Cryptography.Aes.Create();
+                    aes.Key = Convert.FromHexString(c[4]);
+                    var at = new byte[16]; Convert.FromHexString(c[5]).CopyTo(at, 0);
+                    ulong b = (ulong)(image - long.Parse(c[3])) >> 4;
+                    for (int i = 0; i < 8; i++) at[8 + i] = (byte)(b >> (56 - 8 * i));
+                    var ks = aes.EncryptEcb(at, System.Security.Cryptography.PaddingMode.None);
+                    for (int i = 0; i < 16; i++) head[i] ^= ks[i];   // (twice, were there two lines: wrong again)
+                }
+                return BitConverter.ToUInt64(head, 0) == 0x50;
+            }
+            bool AllRead() => new[] { "romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg" }.All(Reads);
+            // (cut short at each of its writes: the file is asked for again, and the next time, from yet another place, ends the work)
+            var untouched = Directory.GetFiles(mods).ToDictionary(f => f, File.ReadAllBytes);
+            string vanilla = Path.Combine(mods, "romfs_vanilla.cfg"), to2 = Path.Combine(moved, "Again.xci"), builds = Path.Combine(inst, "dump", "build_folders.txt"), buildsWas = File.ReadAllText(builds);
+            var cfgs = new[] { "romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg" };
+            foreach (string cut in new[] { "romfs.crypt", "romfs_base.cfg", "romfs_vanilla.cfg", "romfs.cfg" })
+            {
+                bool CutShort()
+                {
+                    foreach (var f in untouched) File.WriteAllBytes(f.Key, f.Value);
+                    File.WriteAllText(vanilla, xci + "\n" + image + "\n");
+                    File.WriteAllText(builds, buildsWas);
+                    Directory.CreateDirectory(Path.Combine(mods, cut + ".tmp"));   // (its write fails)
+                    try { GameSource.Relink(inst, xci, to); return false; }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+                    finally { Directory.Delete(Path.Combine(mods, cut + ".tmp")); }
+                }
+                Check(CutShort() && File.ReadAllLines(Path.Combine(mods, "romfs.cfg"))[2] == xci && GameSource.Missing(inst).SequenceEqual(new[] { xci }), "game source: cut short at " + cut + ": asked for again");
+                Check(AllRead(), "game source: cut short at " + cut + ": no encrypted byte taken for the game's data");
+                if (cut == "romfs_vanilla.cfg")
+                {   // (the first place still there, the next pick another copy: both names are read right, none decrypted twice or not at all)
+                    File.Copy(to, to2);
+                    GameSource.Relink(inst, xci, to2);
+                    Check(AllRead() && GameSource.Missing(inst).Count == 0 && File.ReadAllLines(Path.Combine(mods, "romfs_base.cfg"))[0] == to
+                          && File.ReadAllLines(Path.Combine(mods, "romfs.crypt")).Length == 2, "game source: two copies of the game file, each with its lines");
+                    File.Delete(to2);
+                    foreach (var f in untouched) File.WriteAllBytes(f.Key, f.Value);
+                    File.WriteAllText(vanilla, xci + "\n" + image + "\n");
+                    File.WriteAllText(builds, buildsWas);
+                    Check(!File.Exists(xci) && GameSource.Missing(inst).SequenceEqual(new[] { xci }), "game source: back to the start of the case");
+                    GameSource.Relink(inst, xci, to);   // (whole, then the old lines put back: the last write, which takes them out, had failed)
+                    File.AppendAllText(Path.Combine(mods, "romfs.crypt"), File.ReadAllText(Path.Combine(mods, "romfs.crypt")).Replace(to + "\t", xci + "\t"));
+                    Check(AllRead() && GameSource.Missing(inst).Count == 0 && GameSource.Sources(inst).SequenceEqual(new[] { to }), "game source: the old lines left behind harm nothing");
+                    foreach (var f in untouched) File.WriteAllBytes(f.Key, f.Value);
+                    File.WriteAllText(vanilla, xci + "\n" + image + "\n");
+                    File.WriteAllText(builds, buildsWas);
+                }
+                // (the same place picked again, and once more: every line there once)
+                CutShort();
+                foreach (string again in new[] { "again", "once more" })
+                {
+                    GameSource.Relink(inst, xci, to);
+                    Check(AllRead() && GameSource.Missing(inst).Count == 0 && File.ReadAllLines(Path.Combine(mods, "romfs.crypt")).Length == 1
+                          && !cfgs.Any(n => File.ReadAllText(Path.Combine(mods, n)).Contains(xci)), "game source: cut short at " + cut + ": the same place " + again);
+                }
+                CutShort();
+                File.Move(to, to2);
+                Check(GameSource.Fits(inst, xci, to2) == "" && GameSource.Fits(inst, xci, otherXci).Contains("same game data"), "game source: cut short at " + cut + ": the file still told from another");
+                GameSource.Relink(inst, xci, to2);
+                Check(GameSource.Missing(inst).Count == 0 && GameSource.Sources(inst).SequenceEqual(new[] { to2 })
+                      && new[] { "romfs.cfg", "romfs_base.cfg", "romfs_vanilla.cfg", "romfs.crypt" }.All(n => { string s = File.ReadAllText(Path.Combine(mods, n)); return s.Contains(to2) && !s.Contains(xci) && !s.Contains(to + "\n") && !s.Contains(to + "\t"); })
+                      && File.ReadAllLines(Path.Combine(mods, "romfs.crypt")).Length == 1 && AllRead(), "game source: cut short at " + cut + ": ended by the next");
+                File.Move(to2, to);
+                foreach (string f in Directory.GetFiles(mods)) File.Delete(f);
+                foreach (var f in untouched) File.WriteAllBytes(f.Key, f.Value);
+                File.WriteAllText(builds, buildsWas);
+            }
+            bool refused = false;
+            try { GameSource.Relink(inst, otherXci, to); } catch (IOException) { refused = true; }
+            Check(refused && untouched.All(f => File.ReadAllBytes(f.Key).SequenceEqual(f.Value)), "game source: a file the install does not read is not moved, and nothing is written");
+            // (one place written another way, with other slashes and other case, is one place to the game: never two lines for it)
+            foreach (string spelt in new[] { to.Replace('\\', '/'), to.ToUpperInvariant(), to.ToLowerInvariant().Replace('\\', '/') })
+            {
+                string crypt = Path.Combine(mods, "romfs.crypt"), first = File.ReadAllText(crypt);
+                File.AppendAllText(crypt, first.Replace(xci + "\t", spelt + "\t"));   // (left there by a move that was cut short)
+                GameSource.Relink(inst, xci, to);
+                Check(AllRead() && File.ReadAllLines(crypt).Length == 1 && File.ReadAllText(crypt).StartsWith(to + "\t"), "game source: the new place there already, written " + spelt);
+                File.WriteAllText(crypt, first.Replace(xci + "\t", spelt + "\t"));
+                Check(GameSource.Sources(inst).SequenceEqual(File.ReadAllLines(Path.Combine(mods, "romfs.cfg")).Skip(2).Take(1)), "game source: named as romfs.cfg has it, the name the game opens");
+                GameSource.Relink(inst, to, spelt);
+                Check(AllRead() && File.ReadAllLines(crypt).Length == 1 && GameSource.Sources(inst).SequenceEqual(new[] { Path.GetFullPath(spelt) }), "game source: moved to the same place, written " + spelt);
+                foreach (var f in untouched) File.WriteAllBytes(f.Key, f.Value);
+                File.WriteAllText(builds, buildsWas);
+            }
+            GameSource.Relink(inst, xci, to);
+            Check(GameSource.Missing(inst).Count == 0 && File.ReadAllText(Path.Combine(mods, "romfs.crypt")).StartsWith(to + "\t" + nca + "\t")
+                  && File.ReadAllLines(Path.Combine(mods, "romfs_base.cfg")).SequenceEqual(new[] { to, image.ToString() })
+                  && File.ReadAllLines(Path.Combine(mods, "romfs.cfg"))[2] == to
+                  && File.ReadAllText(Path.Combine(inst, "dump", "build_folders.txt")).StartsWith("game=" + moved + "\n")
+                  && File.Exists(Path.Combine(mods, "romfs.crypt.before-relink")), "game source: relinked, every line pointed at the new place");
+            Check(!FileCheck.Check(inst).Any(p => p.Area == "Game data"), "file check: the game data whole again after the relink");
+            // (an update read in place: its samples in romfs.crypt, one over the edge of the encrypted bytes, one of an unencrypted file)
+            {
+                string crypt = Path.Combine(mods, "romfs.crypt"), before = File.ReadAllText(crypt), cfgFile = Path.Combine(mods, "romfs.cfg"), cfgBefore = File.ReadAllText(cfgFile);
+                byte[] Plain(int at, int n)
+                {
+                    var piece = data[at..(at + n)];
+                    using var aes = System.Security.Cryptography.Aes.Create();
+                    aes.Key = key;
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (at + i < nca) continue;
+                        var one = new byte[16]; Array.Copy(ctr, one, 8);
+                        ulong nr = (ulong)(at + i - nca) >> 4;
+                        for (int j = 0; j < 8; j++) one[8 + j] = (byte)(nr >> (56 - 8 * j));
+                        piece[i] ^= aes.EncryptEcb(one, System.Security.Cryptography.PaddingMode.None)[(at + i - nca) & 15];
+                    }
+                    return piece;
+                }
+                uint Crc(byte[] b) { uint c = 0xFFFFFFFF; foreach (byte x in b) { c ^= x; for (int i = 0; i < 8; i++) c = (c & 1) != 0 ? c >> 1 ^ 0xEDB88320 : c >> 1; } return ~c; }
+                Check(Crc(System.Text.Encoding.ASCII.GetBytes("123456789")) == 0xCBF43926, "game source: the test's CRC-32 is zlib's");
+                string Line(string file, int at, byte[] b) => file + "\t=\t" + at + "\t" + b.Length + "\t" + Crc(b).ToString("x8") + "\n";
+                File.WriteAllText(crypt, before + Line(to, 1000, Plain(1000, 300)) + Line(to, 5003, Plain(5003, 1001)));
+                string again = Path.Combine(moved, "Again.xci"), changed = Path.Combine(moved, "Changed.xci");
+                File.Copy(to, again);
+                var odd = (byte[])data.Clone(); odd[5500] ^= 1; File.WriteAllBytes(changed, odd);
+                Check(GameSource.Fits(inst, to, again) == "", "game source: the same file fits by its samples: " + GameSource.Fits(inst, to, again));
+                Check(GameSource.Fits(inst, to, changed).Contains("same game data"), "game source: one byte of a sample changed is another file");
+                string bare = Path.Combine(moved, "Update.nsp");
+                File.WriteAllBytes(bare, data);
+                File.WriteAllText(crypt, before + Line(bare, 100, data[100..400]));
+                File.WriteAllText(cfgFile, cfgBefore.Replace(Path.Combine(mods, "romfs_patch.bin"), bare));
+                Check(GameSource.Sources(inst).SequenceEqual(new[] { to, bare }), "game source: an unencrypted file read in place is known by its samples");
+                string bareTo = Path.Combine(moved, "Update moved.nsp");
+                File.Move(bare, bareTo);
+                Check(GameSource.Missing(inst).SequenceEqual(new[] { bare }) && GameSource.Fits(inst, bare, bareTo) == "" && GameSource.Fits(inst, bare, otherXci) != "", "game source: and found missing, its own file taken, another refused");
+                GameSource.Relink(inst, bare, bareTo);
+                Check(GameSource.Missing(inst).Count == 0 && GameSource.Sources(inst).SequenceEqual(new[] { to, bareTo }), "game source: and relinked");
+                // (romfs.crypt with its first line, how many lines there are and their sum without the names: written anew at each step, the samples moved too)
+                string Whole(params string[] ls) => "#romfs.crypt\t" + ls.Length + "\t" + Crc(System.Text.Encoding.UTF8.GetBytes(string.Concat(ls.Select(l => l.Substring(l.IndexOf('\t') + 1) + "\n")))).ToString("x8") + "\n" + string.Concat(ls.Select(l => l + "\n"));
+                bool Sound() { var ls = File.ReadAllLines(crypt); return File.ReadAllText(crypt) == Whole(ls.Skip(1).ToArray()); }
+                string[] Own(string file) => new[] { before.TrimEnd('\n').Replace(to + "\t", file + "\t"), Line(file, 1000, Plain(1000, 300)).TrimEnd('\n'), Line(file, 5003, Plain(5003, 1001)).TrimEnd('\n') };
+                string gonePath = Path.Combine(moved, "Gone.xci"), baseCfg = Path.Combine(mods, "romfs_base.cfg"), baseBefore = File.ReadAllText(baseCfg);
+                Check(Whole("a\tb") == "#romfs.crypt\t1\t" + Crc(new[] { (byte)'b', (byte)'\n' }).ToString("x8") + "\na\tb\n", "game source: the first line as tools/nca.py writes it");
+                foreach (string cut in new[] { "romfs.crypt", "romfs_base.cfg", "romfs.cfg", "" })
+                {
+                    File.WriteAllText(crypt, Whole(Own(gonePath)));
+                    File.WriteAllText(cfgFile, cfgBefore.Replace(to, gonePath)); File.WriteAllText(baseCfg, baseBefore.Replace(to, gonePath));
+                    Check(GameSource.Fits(inst, gonePath, to) == "" && GameSource.Fits(inst, gonePath, changed) != "", "game source: with a first line, told from another");
+                    if (cut != "") Directory.CreateDirectory(Path.Combine(mods, cut + ".tmp"));
+                    try { GameSource.Relink(inst, gonePath, to); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    if (cut != "") Directory.Delete(Path.Combine(mods, cut + ".tmp"));
+                    var now = File.ReadAllLines(crypt).Skip(1).ToArray();
+                    Check(Sound() && now.SequenceEqual(cut == "romfs.crypt" ? Own(gonePath) : cut == "" ? Own(to) : Own(gonePath).Concat(Own(to))), "game source: with a first line, cut short at '" + cut + "': right, with the samples");
+                    if (cut != "") Check(GameSource.Missing(inst).SequenceEqual(new[] { gonePath }) && GameSource.Fits(inst, gonePath, changed).Contains("same game data"), "game source: with a first line, cut short at " + cut + ": asked for again, another file refused");
+                    GameSource.Relink(inst, gonePath, to); GameSource.Relink(inst, gonePath, to);
+                    Check(Sound() && File.ReadAllLines(crypt).Skip(1).SequenceEqual(Own(to)) && GameSource.Missing(inst).Count == 0, "game source: with a first line, cut short at '" + cut + "': ended by the next, and once more");
+                }
+                // (the new place has lines of a file that had that name: they go; when a cfg reads it now, only those about the same bytes)
+                string stale = to + "\t=\t10\t20\t00000000", near = to + "\t0\t512\t0\t" + new string('0', 32) + "\t" + new string('0', 16);
+                File.WriteAllText(crypt, Whole(Own(gonePath).Append(stale).Append(near).ToArray()));
+                File.WriteAllText(cfgFile, cfgBefore.Replace(to, gonePath)); File.WriteAllText(baseCfg, baseBefore.Replace(to, gonePath));
+                GameSource.Relink(inst, gonePath, to);
+                Check(Sound() && File.ReadAllLines(crypt).Skip(1).SequenceEqual(Own(to)), "game source: lines of a file that had the name before go");
+                string part = to + "\t4096\t4112\t1024\t" + new string('1', 32) + "\t" + new string('0', 16);
+                File.WriteAllText(crypt, Whole(Own(gonePath).Append(near).Append(part).ToArray()));
+                File.WriteAllText(cfgFile, cfgBefore.Replace(to, gonePath)); File.WriteAllText(baseCfg, "x\n0\n" + to + "\n");
+                GameSource.Relink(inst, gonePath, to);
+                Check(Sound() && File.ReadAllLines(crypt).Skip(1).SequenceEqual(new[] { near }.Concat(Own(to))), "game source: the other data of one package keeps its lines");
+                // (a damaged one is not made to look whole)
+                string torn = Whole(Own(gonePath)); torn = torn.Substring(0, torn.Length - 30);
+                File.WriteAllText(crypt, torn); File.WriteAllText(cfgFile, cfgBefore.Replace(to, gonePath));
+                bool threw2 = false;
+                try { GameSource.Relink(inst, gonePath, to); } catch (IOException) { threw2 = true; }
+                Check(threw2 && File.ReadAllText(crypt) == torn && File.ReadAllText(cfgFile).Contains(gonePath), "game source: a damaged romfs.crypt is refused, nothing written");
+                File.WriteAllText(baseCfg, baseBefore);
+                File.WriteAllText(crypt, before); File.WriteAllText(cfgFile, cfgBefore);
+            }
+            // (the install's folder moved, its game read from the plain copy of an .nsz in dump/nsz: found there without asking; a player's never)
+            {
+                string crypt = Path.Combine(mods, "romfs.crypt"), nszDir = Path.Combine(inst, "dump", "nsz"), away = Path.Combine(groot, "before the move", "dump", "nsz", "Game.nsp"), here = Path.Combine(nszDir, "Game.nsp");
+                var files = new[] { crypt, Path.Combine(mods, "romfs_base.cfg"), Path.Combine(mods, "romfs.cfg"), Path.Combine(inst, "dump", "build_folders.txt") }.ToDictionary(f => f, File.ReadAllText);
+                void Name(string file) { foreach (var f in files) File.WriteAllText(f.Key, f.Value.Replace(to, file)); }
+                Directory.CreateDirectory(nszDir);
+                Name(away);
+                Check(GameSource.FollowFolder(inst).Count == 0 && GameSource.Missing(inst).SequenceEqual(new[] { away }), "game source: the plain copy did not come along: asked for");
+                File.WriteAllBytes(here, junk);
+                Check(GameSource.FollowFolder(inst).Count == 0 && GameSource.Missing(inst).Count == 1, "game source: a plain copy with other data is not taken");
+                File.WriteAllBytes(here, data);
+                Check(GameSource.FollowFolder(inst).SequenceEqual(new[] { here }) && GameSource.Missing(inst).Count == 0 && File.ReadAllLines(Path.Combine(mods, "romfs.cfg"))[2] == here
+                      && File.ReadAllLines(Path.Combine(mods, "romfs_base.cfg"))[0] == here && File.ReadAllText(crypt).Contains(here + "\t") && !File.ReadAllText(crypt).Contains(away),
+                      "game source: the folder moved: the plain copy of an .nsz is found in it, every line pointed at it");
+                Check(GameSource.FollowFolder(inst).Count == 0 && GameSource.Fits(inst, here, here).Contains("one of the install's own"), "game source: once; and the player still cannot pick a file of ours");
+                Check(DiskSpace.Facts(inst).Contains("game file nsz,"), "storage facts: our plain copy is an .nsz's: " + DiskSpace.Facts(inst));
+                string players = Path.Combine(groot, "nsz", "Game.nsp");
+                Name(players);
+                Check(GameSource.FollowFolder(inst).Count == 0 && GameSource.Missing(inst).SequenceEqual(new[] { players }), "game source: a player's own file is asked for, whatever its folder is called");
+                foreach (var f in files) File.WriteAllText(f.Key, f.Value);
+                Directory.Delete(nszDir, true);
+                DiskSpace.SetSaving(inst, false);
+                Check(DiskSpace.Facts(inst) == "save_disk off, game file " + Path.GetExtension(to)[1..].ToLowerInvariant() + ", 14 GB copy no", "storage facts: " + DiskSpace.Facts(inst));
+                // (read from our decrypted copy: the biggest game file of the player's folder)
+                string copyFile = Path.Combine(mods, "base-01006a800016e000.nca");
+                File.WriteAllText(copyFile, "x");
+                foreach (string cfg in new[] { "romfs_base.cfg", "romfs.cfg" }) { string f = Path.Combine(mods, cfg); File.WriteAllText(f, File.ReadAllText(f).Replace(to, copyFile)); }
+                string kinds = Path.Combine(groot, "kinds"); Directory.CreateDirectory(kinds);
+                File.WriteAllText(Path.Combine(kinds, "u.nsp"), "x"); File.WriteAllText(Path.Combine(kinds, "Secret Name.NSZ"), "xxx"); File.WriteAllText(Path.Combine(kinds, "movie.mkv"), "xxxxxx");
+                File.WriteAllText(Path.Combine(inst, "dump", "build_folders.txt"), "game=" + kinds + "\n");
+                DiskSpace.SetSaving(inst, true);
+                Check(DiskSpace.Facts(inst) == "save_disk on, game file nsz, 14 GB copy yes", "storage facts: with the copy: " + DiskSpace.Facts(inst));
+                Directory.Delete(kinds, true);
+                Check(DiskSpace.Facts(inst) == "save_disk on, game file not known, 14 GB copy yes" && DiskSpace.Facts(Path.Combine(groot, "none")).EndsWith("game file not known, 14 GB copy no"), "storage facts: nothing to look at");
+                File.Delete(copyFile); File.Delete(Path.Combine(inst, "config", DiskSpace.SettingFile));
+                foreach (var f in files) File.WriteAllText(f.Key, f.Value);
+            }
+            // (the set-up run again from another file: the file of before keeps its line in romfs.crypt, nothing reads it)
+            File.AppendAllText(Path.Combine(mods, "romfs.crypt"), xci + "\t" + nca + "\t8192\t" + nca + "\t" + new string('0', 32) + "\t" + new string('0', 16) + "\n");
+            Check(GameSource.Sources(inst).SequenceEqual(new[] { to }) && GameSource.Missing(inst).Count == 0, "game source: a file only an earlier set-up read is not asked for");
+            Directory.Delete(groot, true);
+        }
+
+        // Prepare Shaders' Direct3D 11 part, only once the game drew with it here (ShaderParts.cs, tools/shader_aot.py dxbc_skip)
+        {
+            string sroot = Path.Combine(Path.GetTempPath(), "os-core-sp-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(sroot, "build")); Directory.CreateDirectory(Path.Combine(sroot, "dump", "shadercache"));
+            Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: nothing drawn yet: Vulkan's alone");
+            File.WriteAllText(Path.Combine(sroot, "build", "play.log"), "[gfx] Vulkan ready\n");
+            File.WriteAllText(Path.Combine(sroot, "build", "play.prev.log"), "[gfx] Direct3D 11 ready\n");
+            Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: the newest log drew with Vulkan");
+            File.WriteAllText(Path.Combine(sroot, "build", "play.log"), "x\n[gfx] Direct3D 11 ready\n");
+            Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: the last game fell back to Direct3D 11");
+            File.Delete(Path.Combine(sroot, "build", "play.log")); File.Delete(Path.Combine(sroot, "build", "play.prev.log"));
+            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial2.txt"), "strikes 1\n");
+            Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: one strike: still Vulkan");
+            File.WriteAllText(Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial2.txt"), "strikes 2\n");
+            Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: auto gave Vulkan up");
+            string oldCount = Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial.txt"), newCount = Path.Combine(sroot, "dump", "shadercache", "vulkan_auto_trial2.txt"), log = Path.Combine(sroot, "build", "play.log");
+            const string byCount = "[gfx] renderer = auto: the Vulkan renderer stopped before showing its first 600 frames the last 2 times (x): Direct3D 11. Direct3D 11 draws\n[gfx] Direct3D 11 ready\n";
+            File.WriteAllText(log, byCount); File.WriteAllText(oldCount, "strikes 2\n");
+            Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: Vulkan given up by the count of today");
+            File.Delete(newCount);
+            Check(!ShaderParts.Direct3D11Drawn(sroot), "shader parts: given up by an earlier version's count: the next game tries Vulkan");
+            File.WriteAllText(log, "[gfx] Direct3D 11 ready\n");
+            Check(ShaderParts.Direct3D11Drawn(sroot), "shader parts: Direct3D 11 for another reason: as before");
+            Directory.Delete(sroot, true);
+        }
 
         // the players online of a region (OnlineCount.cs): the accounts service's lobby_status row, fresh rows only
         var at = new DateTimeOffset(2026, 11, 17, 12, 0, 0, TimeSpan.Zero);
@@ -1193,6 +1888,25 @@ static class Program
             string smallLog = Path.Combine(logDir, "small.log");
             File.WriteAllText(smallLog, "[gpu] x\nshort\n");
             Check(CrashReport.LogPart(smallLog, 256 * 1024) == "[gpu] x\nshort\n", "crash log: a short one sent whole");
+            // a desync's own record, in the middle of a long log: sent first, within the same limit, in every kind of log sent
+            foreach (string eol in new[] { "\n", "\r\n" })
+            {
+                string[] record = { "[desync] fight 2: the first difference at fight frame 811 (made up)", "20:01:02.345 [desync] mods: DIFFERENT; made up é" };
+                string filler = string.Concat(Enumerable.Range(0, 30000).Select(i => "[frame] line " + i + " of a long session, no [desync] here" + eol));
+                string log = Path.Combine(logDir, "desync.log");
+                File.WriteAllText(log, "[boot] first" + eol + filler + string.Concat(record.Select(l => l + eol)) + filler + "[end] last" + eol);
+                string want = "=== the first fights out of sync (from the whole log) ===\n" + string.Join("\n", record) + "\n=== the log ===\n";
+                Check(CrashReport.DesyncPart(log) == want, "desync record: its lines alone, with or without a time before them");
+                foreach (int limit in new[] { 64 * 1024, 256 * 1024, 0 })
+                {
+                    string got = CrashReport.LogPart(log, limit);
+                    int most = limit > 0 ? limit : CrashReport.MaxLog;
+                    Check(got.StartsWith(want) && got.EndsWith("[end] last" + eol) && Encoding.UTF8.GetByteCount(got) <= most && Encoding.UTF8.GetByteCount(got) > most - 200, "desync record: first in a cut log, the limit kept (" + limit + ")");
+                }
+                File.WriteAllText(log, string.Concat(Enumerable.Range(0, 500).Select(i => "[desync] made-up line " + i.ToString("0000") + eol)));
+                string many = CrashReport.DesyncPart(log);
+                Check(many.Contains("line 0000\n") && !many.Contains("line 0499") && Encoding.UTF8.GetByteCount(many) <= CrashReport.MaxDesync + 100, "desync record: too many lines, the first ones");
+            }
         }
         finally { try { Directory.Delete(logDir, true); } catch { } }
 
@@ -1200,8 +1914,13 @@ static class Program
         InstallGuardChecks();
         FileChecks();
         BuildCommitChecks();
+        BuildReasonChecks();
         CompleteSaveChecks.Run(Check);   // (0.6.0: the complete save, CompleteSaveChecks.cs)
+        ShaderGateChecks.Run(Check);   // (0.6.4: Play is shut until the shaders are prepared, ShaderGateChecks.cs)
+        ShaderContractChecks.Run(Check);
         HdrQueueChecks.Run(Check);   // (0.6.0: the HDR card's Quickplay line, HdrQueueChecks.cs)
+        WindowsPathChecks.Run(Check);   // (a PATH without Windows' own folders, WindowsPathChecks.cs)
+        IniFileChecks.Run(Check);   // (the settings files' writer both launchers share, IniFileChecks.cs)
 
         // (OPENSMASH_RESUME_AFTER_SWAP) a launcher started by the one it replaced in the middle of an Update goes on with it,
         // the boot prompt on or off (stale_game 75F96337: "Don't show this again" left the sources at the old release)
@@ -1217,6 +1936,11 @@ static class Program
         // ---- Host / Join: a code copied out of a chat (made-up letters, no one's address)
         Check(PrivatePlay.CleanCode(" abcde-\r\n\x00A0fgh\x200Bjk") == "ABCDE-FGHJK", "room code: spaces, line breaks and invisible characters dropped");
         Check(PrivatePlay.CleanCode(null) == "", "room code: nothing pasted");
+        Check(PrivatePlay.FindCode("join me: 3z000-03f43, hurry") == "3Z000-03F43" && PrivatePlay.FindCode("3Z000\u201303F43") == "3Z000-03F43", "room code: found in a chat message, a long dash too");
+        Check(PrivatePlay.FindCode(" 3z00003f43\n") == "3Z000-03F43" && PrivatePlay.FindCode("3Z000 03F\u200B43") == "3Z000-03F43", "room code: without its dash, or with a space for it");
+        Check(PrivatePlay.FindCode("offer 12345 it") == null && PrivatePlay.FindCode("ZZZZZ-ZZZZZ") == null && PrivatePlay.FindCode(null) == null, "room code: two words, a code of no address and nothing are none");
+        Check(ModListCode.Find("my mods: OSMODS1:eJyr_-x\u200BYZ\nthanks") == "OSMODS1:eJyr_-xYZ", "mod list code: found in a chat line, invisible characters dropped, ends at the line end");
+        Check(ModListCode.Find("hello") == null && ModListCode.Find(null) == null && ModListCode.Find("OSMODS1: x") == null, "mod list code: none in the text");
 
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;

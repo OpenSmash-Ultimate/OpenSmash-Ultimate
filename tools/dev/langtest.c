@@ -40,6 +40,16 @@ int main(void) {
         if (language_save_value(saved[i].code) != saved[i].value)
             { failed++; printf("FAIL save value of %s: %d (wanted %d)\n", saved[i].code, language_save_value(saved[i].code), saved[i].value); }
     }
+    /* who is told a new save's language: ARCropolis, asking for the system save, and nobody else */
+    static const struct { const char *from, *rest; int yes; } asks[] = {
+        {"arcropolis+0x16eeb8", "/save_data/system_data.bin", 1}, {"arcropolis_+0x16eeb8", "/save_data/system_data.bin", 1},
+        {"arcropolis+0x16eeb8", "/save_data/game_data.bin", 0}, {"arcropolis+0x16eeb8", "/save_data", 0},
+        {"main+0x16eeb8", "/save_data/system_data.bin", 0}, {"arcropolis2+0x10", "/save_data/system_data.bin", 0},
+        {"arcropolis", "/save_data/system_data.bin", 0}, {"0x7262000000", "/save_data/system_data.bin", 0}, {"", "", 0}};
+    for (size_t i = 0; i < sizeof asks / sizeof *asks; i++) {
+        checks++;
+        if (language_asked_by_arcropolis(asks[i].from, asks[i].rest) != asks[i].yes) { failed++; printf("FAIL asked by \"%s\"\n", asks[i].from); }
+    }
     printf("%d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

@@ -12,6 +12,7 @@
 
 #include "debug_profile.h"
 #include "display.h"
+#include "find_files.h"
 #include "gpu_aspect.h"
 #include "gpu_d3d11.h"
 #include "gpu_menu.h"
@@ -23,6 +24,7 @@
 #include "gpu_shader.h"
 #include "gpu_shader_cache.h"
 #include "gpu_texture.h"
+#include "gpu_texture_keep.h"
 #include "gpu_watch.h"
 #include "gpu_window.h"
 #include "kernel_watch.h"   /* (kernel_write_watch) */
@@ -98,6 +100,7 @@ typedef struct Surface {
 static Surface surfaces[2048];
 static u32 nsurfaces;
 static void bury(void *object);   /* (released after the frame is presented) */
+static u64 card_bytes;   /* (the card's own memory: the device's start) */
 static u64 tick;
 
 /* Maxwell render target formats (color) to DXGI. */
@@ -707,6 +710,8 @@ unsigned d3d11_card_vendor(char *name, size_t size) {
 /* SSBU_D3D_DEBUG=1: Direct3D's debug layer (Windows' optional "Graphics Tools" feature) checks
  * every call; its complaints go to the log at each present - each kind the first 3 times, then
  * every 1000th - as uses of the API one driver forgives and another does not. */
+static unsigned long long card_now(void);   /* (below) */
+extern unsigned long long (*gfx_card_ask)(void);
 #ifdef _WIN32
 static ID3D11InfoQueue *debug_queue;
 
@@ -798,6 +803,7 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
     DXGI_ADAPTER_DESC ad;
     memset(&ad, 0, sizeof ad);
     int nvidia = SUCCEEDED(IDXGIAdapter_GetDesc(adapter, &ad)) && ad.VendorId == 0x10DE;
+    card_bytes = ad.DedicatedVideoMemory;
     char name[128];
     {
         size_t i = 0;
@@ -942,6 +948,7 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
 #ifdef __linux__
     on_exit(exit_now, NULL);
 #endif
+    gfx_card_ask = card_now;
     ready = 1;
     fprintf(stderr, "[gfx] Direct3D 11 ready%s\n", compile_dev ? " (shaders compile on a device of their own first)" : "");
     if (nvidia) nv_cache_check(0);   /* (the driver's cache size against its setting, in the log: gpu_nvcache.c) */
@@ -1721,7 +1728,7 @@ static u32 cache_files(const char *dir, Found **out, int all) {
     char pattern[1100];
     snprintf(pattern, sizeof pattern, "%s/v%u_*.dxbc", dir, SHADER_CACHE_DXBC_VERSION);
     WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
+    HANDLE h = find_first_file(pattern, &fd);
     for (BOOL more = h != INVALID_HANDLE_VALUE; more; more = FindNextFileA(h, &fd)) {
         if (!all && ((u64)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime) < SHADER_CACHE_PLAYED) continue;
         if (n == cap) found = realloc(found, sizeof *found * (cap = cap * 2 + 1024));
@@ -3326,6 +3333,8 @@ static void video_memory(u64 *local, u64 *shared) {
     if (a) IDXGIAdapter_Release(a);
     if (dd) IDXGIDevice_Release(dd);
 }
+/* (debug_perf_session.c: a fight's line, once after the fight on the thread that writes it) */
+static unsigned long long card_now(void) { u64 local, shared; video_memory(&local, &shared); return local; }
 #ifdef __linux__
 /* The processor time DXVK's own threads took since the last [status] line: its compilers (dxvk-shader) and the one
  * that records the commands (dxvk-cs), which also waits for a pipeline that is not made yet. The first-draws line
@@ -4189,7 +4198,7 @@ static int read_guarded(void *dst, u64 g, u32 n) {
 }
 #else   /* (Linux: process_vm_readv fails with EFAULT where a read would fault) */
 static int read_guarded(void *dst, u64 g, u32 n) {
-    struct iovec to = {dst, n}, from = {P(void, g), n};
+    struct iovec to = {dst, n}, from = {G2V(g), n};   /* (iov_base has no const) */
     ssize_t got = process_vm_readv(getpid(), &to, 1, &from, 1, 0);
     if (got == (ssize_t)n) return 1;
     if (got >= 0 || errno == EFAULT) return 0;
@@ -4578,6 +4587,7 @@ typedef struct Texture {
     ID3D11Texture2D *tex;
     struct AsyncDecode *dec;   /* its sRGB BC decode queued (see AsyncDecode) */
     u64 used, asked;       /* (asked: the frame the write watch was last asked about it, gfx_stat_presented) */
+    u64 bytes;             /* on the card, about (a decoded one is bigger than the game's) */
 } Texture;
 static Texture textures[4096];
 static u32 ntextures;
@@ -4683,6 +4693,28 @@ static void texture_index_add(Texture *t) {
             if (textures[i].srv && &textures[i] != t) { texture_index_put(&textures[i]); texture_index_adds++; }
     }
     texture_index_put(t);
+}
+
+/* Old textures given back, a few a frame shown (gpu_texture_keep.h says which and when). Just after forget_draw_state:
+ * nothing of the draws' bindings names one any more, and Direct3D keeps what the GPU still reads. */
+static TexKeep tex_keep;
+static void textures_give_back(void) {
+    if (!tex_keep.on) tex_keep_start(&tex_keep, card_bytes);
+    if (!tex_keep_frame(&tex_keep, tick)) return;
+    for (int looks = 0, drops = 0; looks < TEX_KEEP_LOOKS && drops < TEX_KEEP_DROPS; looks++) {
+        int i = tex_keep_next(&tex_keep, ntextures);
+        if (i < 0) break;
+        Texture *t = &textures[i];
+        if (!t->srv) continue;
+        if (!tex_keep_old(&tex_keep, t->used)) { tex_keep.pass_bytes += t->bytes; continue; }
+        tex_keep_dropped(&tex_keep, t->guest, t->tic, t->bytes);
+        decode_cancel(&t->dec);
+        bury(t->srv);
+        bury(t->tex);
+        t->srv = NULL;
+        t->tex = NULL;
+        drops++;
+    }
 }
 
 static int depth_sampling = -1;   /* depth buffers as textures (shadow maps, ...); SSBU_NO_DEPTH_SAMPLING or F5: off */
@@ -4854,6 +4886,7 @@ static void apply_ready_decode(Texture *t) {
             bury(t->tex);
             t->srv = srv;
             t->tex = tex;
+            t->bytes = (u64)dec->d.width * dec->d.height * 4 * dec->layers * (dec->levels > 1 ? 4 : 3) / 3;
         }
     }
     decode_free(dec);
@@ -4973,9 +5006,10 @@ static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, fl
             ID3D11Texture3D_Release(tex3); t->srv = NULL; return NULL;
         }
         t->tex = (ID3D11Texture2D *)tex3;   /* only ever released, and skipped by captures */
-        t->guest = g; t->size = size; t->watched = watch; t->stale = 0; t->asked = gfx_stat_presented;
+        t->guest = g; t->size = t->bytes = size; t->watched = watch; t->stale = 0; t->asked = gfx_stat_presented;
         memcpy(t->tic, tic, 32); t->sample_hash = sh; t->used = ++tick;
         gfx_stat_textures++;
+        tex_keep_made(g, tic);
         return t->srv;
     }
     u32 levels = d.levels, max_levels = 1;
@@ -5128,8 +5162,10 @@ static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, fl
         ID3D11Texture2D_Release(t->tex); t->tex = NULL; t->srv = NULL; return NULL;
     }
     t->guest = g; t->size = size; t->watched = watch; t->stale = 0; t->asked = gfx_stat_presented;
+    t->bytes = cpu_bc ? (u64)d.width * d.height * 4 * layers * (levels > 1 ? 4 : 3) / 3 : size;
     memcpy(t->tic, tic, 32); t->sample_hash = sh; t->used = ++tick;
     gfx_stat_textures++;
+    tex_keep_made(g, tic);
     return t->srv;
 }
 
@@ -5860,7 +5896,7 @@ static void gpu_times_frame(void) {
  * and format: its part there is copied in before the draw and back after it (the part outside it
  * the hardware would not draw either). What a stand-in cannot mend is left as it was, and said
  * once: a depth target bigger than the smallest colour one (Direct3D copies depth only whole), and
- * targets of different render scales (SSBU_ASPECT widens 16:9 targets only). */
+ * targets of different render scales (SSBU_ASPECT widens 16:9 targets only, aspect_widening). */
 typedef struct Standin { DXGI_FORMAT storage, view; u32 w, h; ID3D11Texture2D *tex; ID3D11RenderTargetView *rtv; u64 used, taken; } Standin;
 static Standin standins[8];   /* (a draw takes at most 7: one target is the smallest) */
 
@@ -5911,7 +5947,8 @@ static void mixed_targets(Surface *const rts[8], const Surface *zsf, ID3D11Rende
     for (u32 i = 0; i < 8; i++) {
         if (!rts[i]) continue;
         if (w && (rts[i]->hw != w || rts[i]->hh != h)) mixed = 1;
-        if (sx && (rts[i]->sx != sx || rts[i]->sy != sy)) scales = 1;
+        /* (scales of whole pixel sizes: 480 and 512 at 1.333 are 640 and 683, the same scale but for the rounding) */
+        if (sx && (fabsf(rts[i]->sx - sx) * (float)rts[i]->width > 1 || fabsf(rts[i]->sy - sy) * (float)rts[i]->height > 1)) scales = 1;
         if (!w || rts[i]->hw < w) w = rts[i]->hw;
         if (!h || rts[i]->hh < h) h = rts[i]->hh;
         sx = rts[i]->sx; sy = rts[i]->sy;
@@ -7317,6 +7354,7 @@ void d3d11_present(u64 guest, u32 width, u32 height) {
     if (draw_logging) save_sampled();
     forget_draw_state();
     gfx_stat_presented++;
+    textures_give_back();
     release_graves();
     /* A new picture shape: the 16:9-shaped targets made again at its width. A new render scale (menu, window
      * size, shape; never inside an online fight, where a hitch is both players'): every target made again. */
@@ -7466,9 +7504,13 @@ void d3d11_present(u64 guest, u32 width, u32 height) {
     if (f4_at == -1) f4_at = getenv("SSBU_F4_AT") ? atof(getenv("SSBU_F4_AT")) : -2;
     if (f4_at >= 0 && rt_now_ns() > (u64)(f4_at * 1e9)) { f4_at = -2; keys |= 8; }
     static int overlay = -1, details;
-    if (overlay < 0) overlay = getenv("SSBU_OVERLAY") ? atoi(getenv("SSBU_OVERLAY")) != 0 : display_overlay();
+    if (overlay < 0) {
+        overlay = getenv("SSBU_OVERLAY") ? atoi(getenv("SSBU_OVERLAY")) != 0 : display_overlay();
+        details = overlay == 2;
+    }
     if (keys & 1) overlay = !overlay;
     if (keys & 2) { details = !details; overlay = 1; }
+    menu_overlay_details(&details);
     int menu_shot = menu_frame(&overlay, (keys & 4) != 0) & MENU_SHOT;   /* the settings menu (gpu_menu.c) */
     if (menu_shot) keys &= ~4;
     int latency = display_take_latency();   /* (changed in the menu) */

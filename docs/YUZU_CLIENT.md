@@ -6,9 +6,9 @@ The wire baseline is room protocol 1, as preserved in yuzu-era network/LDN sourc
 
 ## Launcher page (Windows)
 
-Open **Settings → Advanced → YUZU ROOM**. This optional connection page uses the launcher’s existing theme and returns to Settings with Back or Escape. Enter also opens it from the Advanced tab.
+In **Settings → Online**, set **Online mode** to **Yuzu room**. The room's rows appear under it: **Room address**, **Room nickname**, **Room password** and **Room format**. The launcher remembers the choice in `launcher.ini` (`online_mode = yuzu`); `online_server.txt`, which the game reads, keeps its own line. Press **Play** to connect: the room page opens with the rows' values and shows the preparation, the connection and its logs. It returns to Settings with Back or Escape.
 
-- Enter the existing room's server and nickname. Enter a password only when the room requires one; it is masked and is never saved or put in command arguments.
+- Enter the existing room's address and your nickname. Enter a password only when the room requires one; it is masked, kept only until the launcher closes, and never saved or put in command arguments.
 - Select **Eden / compatible** (default) or **Historical yuzu** for an older peer.
 - **Save** stores only the server, nickname and compatibility choice in the same config/yuzu_client.json used by the script. **Check setup** prepares and validates the local setup without connecting or saving these edits.
 - **Connect & play** prepares dependencies/plugins and starts the current game build with its enabled mods. The page shows preparation, game startup, admission, rejection and retry state. Only a runtime admission message is displayed as connected.
@@ -21,7 +21,7 @@ Both the updated launcher and tools/yuzu_client.ps1 are required. The runtime's 
 
 1. Build this checkout normally so that build/ssbu.exe includes the new runtime. Updating only the launch script is insufficient. The launcher rejects older executables.
 2. Run: `python tools/yuzu_client_deps.py`. This downloads checksum-pinned ENet 1.3.18 and Zstd 1.5.7 sources and builds the optional client DLLs into build/yuzu/. The ordinary OpenSmash mode does not load them.
-3. Open the launcher's **Settings > Yuzu room** page (or run `tools/yuzu_client.ps1` as shown below). Enter an existing room server's address and optional UDP port (default 24872), and the room password if needed. Game UDP defaults to the Eden 0.2.0 wire format.
+3. In the launcher, set **Settings > Online > Online mode** to **Yuzu room**, enter an existing room server's address and optional UDP port (default 24872) in **Room address**, and the room password if needed, then press **Play** (or run `tools/yuzu_client.ps1` as shown below). Game UDP defaults to the Eden 0.2.0 wire format.
 4. In the game, use **Local Wireless**. To join an existing game, open **Rooms List**. To let another client join your game, choose **Create a Room**. Creating this game session does not run a yuzu room server on your PC.
 
 The server address and nickname are kept in config/yuzu_client.json. The password is not saved or written to logs. The initial nickname has a random suffix to reduce name collisions. Change it by running the PowerShell launcher with -Nickname.

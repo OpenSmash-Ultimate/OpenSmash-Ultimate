@@ -33,6 +33,7 @@ namespace OpenSmash.Launcher
         public static async Task<string> ProjectZipUrlAsync(CancellationToken ct = default)
         {
             if (string.Equals(Environment.GetEnvironmentVariable("OPENSMASH_UPDATE_CHANNEL"), "main", StringComparison.OrdinalIgnoreCase)) return MainZipUrl;
+            if (OpenSmash.Core.Updater.IsPreRelease(OpenSmash.Core.Updater.Current)) return await PreReleaseZipUrlAsync(ct);
             // (v0.5.0) the stable channel's release first: its manifest names the commit whose archive this is
             // (tools/source_version.txt in it), the one Update compares with (OpenSmash.Core.Releases)
             try
@@ -46,6 +47,30 @@ namespace OpenSmash.Launcher
             catch { }
             string? tag = (await LatestReleaseAsync(null, ct)).Tag;   // (none, or GitHub not reachable: main, whose download then says what is wrong)
             return tag == null ? MainZipUrl : ReleaseZipUrl(tag);
+        }
+
+        /// <summary>(0.6.4) a pre-release's launcher fetches its own release's files, so launcher and files are one version (a newer
+        /// one is then an update like any other). Taken back since: the newest it may have, never an older one. 0.6.4-rc.1 asked
+        /// the stable channel here and put v0.6.3's files beside itself. GitHub not answering: an error the player reads.</summary>
+        static async Task<string> PreReleaseZipUrlAsync(CancellationToken ct)
+        {
+            var me = OpenSmash.Core.Updater.Current;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(60));
+            OpenSmash.Core.Release? r = null;
+            try
+            {
+                r = await OpenSmash.Core.Releases.OwnAsync(limit.Token)
+                    ?? await OpenSmash.Core.Releases.LatestAsync(OpenSmash.Core.Updater.Channel(null), limit.Token);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
+            {
+                throw new InvalidOperationException("GitHub did not answer, so OpenSmash " + me + " could not be downloaded. Check the internet connection and try again later. No older version was installed.", e);
+            }
+            if (r == null || me > r.Version)
+                throw new InvalidOperationException("OpenSmash " + me + " is no longer published. Download the current OpenSmash.exe from GitHub.");
+            return r.SourceZipUrl;
         }
 
         // The latest release's tag, or null when there is none. The API first; when it does not answer (no network
@@ -122,9 +147,13 @@ namespace OpenSmash.Launcher
         };
 
         // GET url into destination; onProgress(bytes so far, total or -1 when the server does not say).
-        public static async Task DownloadAsync(string url, string destination, Func<long, long, Task> onProgress, CancellationToken ct = default)
+        // (0.6.4) One that stands still for a minute, or is cut, is tried again from its start (Core Downloads).
+        public static Task DownloadAsync(string url, string destination, Func<long, long, Task> onProgress, CancellationToken ct = default) =>
+            OpenSmash.Core.Downloads.Tried(() => DownloadOnceAsync(url, destination, onProgress, ct), ct);
+
+        static async Task DownloadOnceAsync(string url, string destination, Func<long, long, Task> onProgress, CancellationToken ct)
         {
-            using var response = await DownloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await OpenSmash.Core.Downloads.Within(c => DownloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, c), ct);
             response.EnsureSuccessStatusCode();
 
             long total = response.Content.Headers.ContentLength ?? -1;
@@ -135,7 +164,7 @@ namespace OpenSmash.Launcher
             long received = 0;
             int read;
 
-            while ((read = await source.ReadAsync(buffer, ct)) > 0)
+            while ((read = await OpenSmash.Core.Downloads.Within(c => source.ReadAsync(buffer, c).AsTask(), ct)) > 0)
             {
                 await target.WriteAsync(buffer.AsMemory(0, read), ct);
                 received += read;
@@ -175,31 +204,9 @@ namespace OpenSmash.Launcher
             return IsProject(remembered) ? remembered : null;
         }
 
-        // %LOCALAPPDATA%\OpenSmash\project_folder.txt; OPENSMASH_SETTINGS_DIR moves it (tests).
-        static string RememberFile()
-        {
-            string? dir = Environment.GetEnvironmentVariable("OPENSMASH_SETTINGS_DIR");
-            if (string.IsNullOrEmpty(dir)) dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenSmash");
-            return Path.Combine(dir, "project_folder.txt");
-        }
-
-        public static string Remembered()
-        {
-            try
-            {
-                string file = RememberFile();
-                if (!File.Exists(file)) return "";
-                return File.ReadLines(file, Encoding.UTF8).FirstOrDefault()?.Trim().Trim('"') ?? "";
-            }
-            catch { return ""; }
-        }
-
-        public static void Remember(string dir)
-        {
-            string file = RememberFile();
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, Path.GetFullPath(dir) + Environment.NewLine, new UTF8Encoding(false));
-        }
+        // (%LOCALAPPDATA%\OpenSmash\project_folder.txt: OpenSmash.Core/InstallFolder.cs, shared with OpenSmash.Avalonia)
+        public static string Remembered() => OpenSmash.Core.InstallFolder.Remembered();
+        public static void Remember(string dir) => OpenSmash.Core.InstallFolder.Remember(dir);
 
         // ---------------------------------------------------------------------------
         // The folder a new copy goes into
@@ -263,7 +270,7 @@ namespace OpenSmash.Launcher
                     zip = Path.Combine(work, "OpenSmash-Ultimate.zip");
                     string partial = zip + ".partial";
                     await DownloadAsync(source, partial, (got, total) => { onProgress("download", got, total); return Task.CompletedTask; }, ct);
-                    File.Move(partial, zip);
+                    await Task.Run(() => OpenSmash.Core.InstallFiles.Move(partial, zip, null, ct), ct);   // (an antivirus reading it: tried again)
                 }
 
                 string extract = Path.Combine(work, "extract");
@@ -319,6 +326,11 @@ namespace OpenSmash.Launcher
             }
             catch { }
         }
+
+        // (0.6.4: a test version that takes over an older install; both launchers', OpenSmash.Core Updater.cs)
+        internal static bool TakesOver(OpenSmash.Core.SemVer me, string? there) => OpenSmash.Core.Updater.TakesOver(me, there);
+        internal static string? LauncherVersion(string folder) => OpenSmash.Core.Updater.LauncherVersion(folder);
+        internal static void PutLauncher(string folder, string self) => OpenSmash.Core.Updater.PutLauncher(folder, self);
 
         static void Extract(string zip, string destination, Action<string, long, long> onProgress, CancellationToken ct)
         {

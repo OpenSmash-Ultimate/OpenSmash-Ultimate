@@ -34,7 +34,7 @@ HLE(_ZN2nn8settingseqERKNS0_8LanguageERKNS0_12LanguageCodeE) { c->x[0] = ld64(c-
 int test_fixed_random(u64 buffer, u64 size, const char *who, u64 caller);   /* (hle_fight_test.c) SSBU_FIXED_SEED */
 HLE(_ZN2nn6crypto36GenerateCryptographicallyRandomBytesEPvm) {
     if (test_fixed_random(c->x[0], c->x[1], "nn::crypto::GenerateCryptographicallyRandomBytes", c->x[30] - 4)) return;
-    u8 *p = P(u8, c->x[0]);
+    u8 *p = G2W(c->x[0], c->x[1]);
     for (u64 i = 0; i < c->x[1]; i++) {
         unsigned int r;
         rand_s(&r);
@@ -45,8 +45,31 @@ HLE(_ZN2nn6crypto36GenerateCryptographicallyRandomBytesEPvm) {
 /* ---- nn::album: no videos (the screenshots are hle_album.c's) ---------------------- */
 HLE(_ZN2nn5album21GetExtraMovieFileListEPiPNS0_14AlbumFileEntryEi) { st32(c->x[0], 0); c->x[0] = 0; }
 HLE(_ZN2nn5album20DeleteExtraMovieFileERKNS0_14AlbumFileEntryE) OK
-HLE(_ZN2nn5album20InitializeMovieMakerEPvm) FAIL
-HLE(_ZN2nn5album25PrecheckToStartMovieMakerEm) FAIL
+/* The replays' video maker is not here (it needs an encoder fed by the graphics). The game asks for it in two steps as a replay
+ * is turned into a video (main+0x1ac1590, the replay list): InitializeMovieMaker, whose failure it shows and then goes on all
+ * the same to a window for the video, which the SDK stops the game for ("aborted on result 0x3ead4"); then
+ * PrecheckToStartMovieMaker, whose failure it shows and goes back to the list, as on a console with no room left. So the first
+ * step is left out, as if it was done (its flag at +0x345, put back after: nothing is there to close), and the second
+ * says no. Its result is the SDK's own for "cannot start" (0xcad6): hle_env.c error_dialog shows it as a message.
+ * The function is reached through a pointer only, so the hook is met on every system. */
+#define R_NO_MOVIE RESULT(214, 101)
+#define REPLAY_TO_VIDEO 0x7101ac1590ull
+#define MOVIE_MAKER_READY 0x345
+static u64 replay_to_video_original;
+static void replay_to_video(Cpu *c) {
+    u64 screen = c->x[0];
+    st8(screen + MOVIE_MAKER_READY, 1);
+    rt_call(c, replay_to_video_original);
+    st8(screen + MOVIE_MAKER_READY, 0);
+}
+void replay_video_install(void) {   /* (hle_fs.c, when the game mounts its data) */
+    static int done;
+    if (done++) return;
+    replay_to_video_original = rt_hook_function(REPLAY_TO_VIDEO, rt_native(replay_to_video, "replay to video"));
+    if (!replay_to_video_original) fprintf(stderr, "[game] replay to video: the hook missed\n");
+}
+HLE(_ZN2nn5album20InitializeMovieMakerEPvm) { c->x[0] = R_NO_MOVIE; }
+HLE(_ZN2nn5album25PrecheckToStartMovieMakerEm) { c->x[0] = R_NO_MOVIE; }
 HLE(_ZN2nn5album20OpenAlbumMovieStreamEPNS0_17MovieStreamHandleERKNS0_14AlbumFileEntryE) FAIL
 HLE(_ZN2nn5album20ReadAlbumMovieStreamEPmPvmNS0_17MovieStreamHandleEl) FAIL
 HLE(_ZN2nn5album23GetAlbumMovieStreamSizeEPmNS0_17MovieStreamHandleE) FAIL
@@ -93,7 +116,7 @@ HLE(_ZN2nn7friends14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistra
  * nowhere here). Pia needs one for every local player before it sets up a room; its contents
  * are the console's own business, so this one just names the user. */
 HLE(_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb) {
-    u8 *key = P(u8, c->x[0]);
+    u8 *key = G2W(c->x[0], 0x40);
     memset(key, 0, 0x40);
     key[0] = 1;                          /* type */
     key[3] = (u8)(c->x[2] & 1);          /* local play */

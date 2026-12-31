@@ -42,5 +42,26 @@ void rbl_relay_report(void);   /* (the fight's report) which way the messages we
 #define RBL_HERE_BYTES 6   /* (type | "HERE" | rollback's message version, RBN_VERSION) */
 void rbl_relay_here(unsigned ip, int version);
 double rbl_relay_heard_ago(unsigned ip);
+/* the message version that address last named (its HERE, its HELLO) when it is another than this game's, 0 else: no
+ * rollback with it, and the player is told which side has the older OpenSmash */
+int rbl_relay_other_version(unsigned ip);
+/* (RBL_ONLINE) What this game says of the match it sets up, to each address the other player may have (hle_rb_match.h): it
+ * waits for rollback, or it leaves the match to the game's own netcode and why, so that the other game does not wait for
+ * nothing. Not queued by the receiver, and older builds drop it as an unknown message. rbl_relay_match_said: ms since that
+ * address last said one (1e12: never), and what. */
+#define RBL_MATCH_MSG 11
+#define RBL_MATCH_BYTES 16   /* (type | "MTCH" | rollback's message version | state | reason | players | slot | key u32 | 0 0) */
+enum { RBL_MATCH_WAITS, RBL_MATCH_LEFT };
+typedef struct RblMatch { int state, reason, players, slot; unsigned key; } RblMatch;   /* (slot: the sender's, 0 player 1; key: rbm_key, 0 not known) */
+void rbl_relay_match(unsigned ip, int version, const RblMatch *m);
+double rbl_relay_match_said(unsigned ip, RblMatch *m);
+/* (RBL_ONLINE, 0.6.6) This game's mods that change the game (mod_play.h), said with each HERE and as a match is set up. Not queued
+ * by the receiver, and older builds drop it as an unknown message. rbl_relay_mods_said: 1 and what that address said in the
+ * last RBL_MODS_MS, 0 when it did not (an older OpenSmash, or its mods are not read yet). */
+#define RBL_MODS_MSG 12
+#define RBL_MODS_MS 30000.0
+struct ModPlay;
+void rbl_relay_mods(unsigned ip, const struct ModPlay *m);
+int rbl_relay_mods_said(unsigned ip, struct ModPlay *m);
 
 #endif

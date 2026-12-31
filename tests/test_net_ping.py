@@ -57,11 +57,17 @@ int main(void) {
     net_ping_sample(&h, 5, 0); net_ping_sample(&h, 5, -3); net_ping_sample(&h, 5, 6000);
     CHECK(h.n == 0 && net_ping_shown(&h, 5) == -1);
     /* SSBU Arena's colours and bars */
-    CHECK(net_ping_level(0) == 0 && net_ping_level(60) == 0 && net_ping_level(61) == 1 && net_ping_level(120) == 1);
-    CHECK(net_ping_level(121) == 2 && net_ping_level(-1) == 2);
-    CHECK(net_ping_bars(40) == 4 && net_ping_bars(41) == 3 && net_ping_bars(80) == 3 && net_ping_bars(130) == 2);
-    CHECK(net_ping_bars(131) == 1 && net_ping_bars(-1) == 0);
+    CHECK(net_ping_level(0) == 0 && net_ping_level(30) == 0 && net_ping_level(31) == 1 && net_ping_level(60) == 1);
+    CHECK(net_ping_level(61) == 2 && net_ping_level(-1) == 2);
+    CHECK(net_ping_bars(20) == 4 && net_ping_bars(21) == 3 && net_ping_bars(40) == 3 && net_ping_bars(65) == 2);
+    CHECK(net_ping_bars(66) == 1 && net_ping_bars(-1) == 0);
     net_ping_text(t, sizeof t, 48); CHECK(!strcmp(t, "48"));
+    /* the numbers shown are each one's own part: through the server the ping to it and what is left of the way, else half each */
+    CHECK(net_ping_own(80, 30) == 30 && net_ping_own(80, 0) == 0 && net_ping_own(80, -1) == 40 && net_ping_own(81, -1) == 41);
+    CHECK(net_ping_own(-1, 30) == 30 && net_ping_own(-1, -1) == -1 && net_ping_own(0, -1) == 0);
+    CHECK(net_ping_theirs(80, 30) == 50 && net_ping_theirs(80, -1) == 40 && net_ping_theirs(81, -1) == 40 && net_ping_theirs(-1, 30) == -1);
+    CHECK(net_ping_theirs(20, 25) == 0 && net_ping_theirs(-1, -1) == -1);
+    for (int trip = 0; trip < 300; trip++) CHECK(net_ping_own(trip, -1) + net_ping_theirs(trip, -1) == trip);
     net_ping_text(t, sizeof t, 5000); CHECK(!strcmp(t, "999"));
     net_ping_text(t, sizeof t, -1); CHECK(!strcmp(t, "--"));
     net_ping_delay_text(t, sizeof t, 2, NET_DELAY_AUTO); CHECK(!strcmp(t, "2f auto"));
@@ -73,6 +79,13 @@ int main(void) {
     net_ping_anchor(1920, 1080, 0, &r, &b); CHECK(r > 466 && r < 467 && b > 1056 && b < 1057);
     net_ping_anchor(1920, 1080, 1, &r, &b); CHECK(r > 1205 && r < 1206);
     net_ping_anchor(2560, 1080, 1, &r, &b); CHECK(r > 320 + 1205 && r < 320 + 1206);
+    /* two players' places on this screen by the game's own numbers; anything but a 0 and a 1: player 1 left */
+    int at[2];
+    unsigned one[2] = {0, 1}, two[2] = {1, 0}, unset[2] = {0xffffffffu, 0xffffffffu}, same[2] = {0, 0}, both[2] = {1, 1}, far_[2] = {2, 3}, wrap[2] = {2, 0xffffffffu};
+    net_ping_places(one, at); CHECK(at[0] == 0 && at[1] == 1);
+    net_ping_places(two, at); CHECK(at[0] == 1 && at[1] == 0);
+    const unsigned *odd[5] = {unset, same, both, far_, wrap};
+    for (int i = 0; i < 5; i++) { net_ping_places(odd[i], at); CHECK(at[0] == 0 && at[1] == 1); }
     CHECK(net_ping_dot(1080) == 2 && net_ping_size(1080) == 26);
     CHECK(net_ping_width(1080, 2, 0) == 4 * 2 + 3 * 1 + 4 + 2 * 13);
     CHECK(net_ping_width(1080, 2, 7) == 4 * 2 + 3 * 1 + 4 + 2 * 13 + 6 + 7 * 13);
@@ -126,6 +139,15 @@ class NetPingWiring(unittest.TestCase):
         self.assertEqual(ovl.count('if (fping) fight_ping((float)w, (float)h);'), 2)
         self.assertEqual(ovl.count('fping = !menu && fight_ping_wanted()'), 2)
 
+    def test_one_place_in_a_match(self):
+        """From a rollback match's set-up to some seconds after its end the room's list stays away; the icon has room for 3 digits."""
+        ovl, core = read('runtime/gpu_overlay.c'), read('runtime/hle_rb_core.c')
+        self.assertLess(ovl.index('if (ping_match(t) && ping_steady()) return 0;'), ovl.index('return badge_n > 0 && !game_fight_on();'))
+        self.assertIn('#define NET_PING_DIGITS 3 ', read('runtime/net_ping.h'))
+        self.assertIn('net_ping_width(h, ping_steady() ? NET_PING_DIGITS : fp.tlen[i], mine ? 0 : fp.dlen)', ovl)
+        self.assertIn('int rb_net_match_on(void) { return 0; }', core)   # (no rollback: none)
+        self.assertRegex(core, r'net_armed = c->x\[30\] == MATCH_SETUP_CALLER; net_armed_at = S\.fights;')
+
     def test_measured_and_shown_only(self):
         """The rollback side feeds the overlay and its view, and the HELLO says how the delay was chosen."""
         core = read('runtime/hle_rb_core.c')
@@ -136,20 +158,35 @@ class NetPingWiring(unittest.TestCase):
         net = read('runtime/hle_rb_net.c')
         self.assertIn('b[7] = (uint8_t)(h->delay_how == 1 || h->delay_how == 2 ? h->delay_how : 0);', net)
 
+    def test_own_part_shown(self):
+        """Each player's place has that player's own part of the way, and its colours go by it; the delay and the log keep the whole round trip."""
+        ovl, core, relay = read('runtime/gpu_overlay.c'), read('runtime/hle_rb_core.c'), read('runtime/net_relay.c')
+        self.assertIn('net_ping_text(fp.t[i], sizeof fp.t[i], v.part[i]);', ovl)
+        self.assertIn('fp.ms[i] = v.part[i];', ovl)   # (level and bars)
+        self.assertIn('net_ping_places(order, v->place);', core)   # (by the game's own order on this screen: Quickplay has this game's player on the left)
+        self.assertIn('net_ping_anchor(w, h, fp.place[i], &right, &bottom);', ovl)
+        self.assertIn('int server = net_rb_straight_now() ? -1 : net_server_ping();', core)
+        self.assertIn('v->part[local] = net_ping_own(longest, server);', core)
+        self.assertIn('v->part[p] = v->ms[p] == -2 ? -2 : net_ping_theirs(v->ms[p], server);', core)
+        self.assertNotIn('part[', read('runtime/hle_rb_net.c'))
+        self.assertIn('o->rtt_ms = direct ? net_ping_theirs((int)q->rtt, -1) : -1;', relay)
+        self.assertIn('badge_own = badge_n ? net_server_ping() : -1;', ovl)
+        self.assertIn('peers[i].name, peer_state(&peers[i], t, st, 1));', relay)
+
     def test_launchers(self):
         """The Online page of both launchers has the row; it writes display.ini's net_ping, default 1 as the game's."""
         self.assertIn('("display.ini", "", "net_ping", "1")', read('OpenSmash.Launcher/SettingDefaults.cs'))
+        catalog = read('OpenSmash.Launcher/SettingCatalog.cs')   # (both launchers' rows: tests/test_setting_catalog.py)
+        self.assertRegex(catalog, r'new\(\) \{ Key = "net_ping", Tab = "Online",')
+        self.assertNotRegex(catalog, r'Key = "net_ping",[^\n]*In = ')   # (in both launchers)
         for rel in ('OpenSmash.Launcher/LauncherForm.cs', 'OpenSmash.Avalonia/Visuals/SettingsDefinitions.cs'):
             text = read(rel)
-            online = re.search(r'Name = "Online", SettingKeys = new\[\] \{([^}]*)\}', text).group(1)
-            self.assertIn('"net_ping"', online, rel)
-            self.assertIn('new Setting { Key = "net_ping"', text, rel)
+            self.assertIn('Rows("Online")', text, rel)
             lists = re.findall(r'foreach \(string key in new\[\] \{([^}]*)\}\)', text)
             display_lists = [l for l in lists if '"overlay"' in l]
             self.assertEqual(len(display_lists), 2, rel)   # (read and written with display.ini's other keys)
             for l in display_lists:
                 self.assertIn('"net_ping"', l, rel)
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,11 +1,14 @@
 """tools/nca.py's packages: the NCAs inside an .nsp (PFS0) and an .xci (HFS0), with made-up files,
 and an NCA under a title key: read with its NSP's ticket, then decrypted and read without it."""
 from pathlib import Path
+import contextlib
+import io
 import os
 import struct
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 
 from Cryptodome.Cipher import AES
@@ -219,6 +222,73 @@ class ContainerTests(unittest.TestCase):
         with self.assertRaises(SystemExit):   # (a path that is not there: an error, not "no DLC")
             nca.aoc_cfg([str(self.dir / 'gone.nsp')], str(self.dir), str(out), 0x01006A800016E000, merge=True)
 
+    def test_aoc_cfg_names_a_file_it_cannot_read_and_goes_on(self):
+        # (0.6.4-rc.4: a package cut short - its ticket past the end - stopped a whole install with a struct.error)
+        folder = self.dir / 'dlc'
+        folder.mkdir()
+        whole = partition([('dd.tik', b't' * 0x300)], False)
+        (folder / 'cut.nsp').write_bytes(whole[:-0x300])
+        (folder / 'empty.nsp').write_bytes(b'')
+        (folder / 'hero.nsp').write_bytes(b'x')
+        real = nca.nsp_ncas
+        self.aoc_meta(('hero.nsp', [(8, 0)]))
+        stub = nca.nsp_ncas
+        nca.nsp_ncas = lambda p, *a: (stub if p.endswith('hero.nsp') else real)(p, *a)
+        out, said = self.dir / 'aoc.cfg', io.StringIO()
+        with contextlib.redirect_stdout(said):
+            nca.aoc_cfg(str(folder), str(self.dir), str(out), 0x01006A800016E000)
+        self.assertEqual([l.split()[0] for l in out.read_text().splitlines()[1:]], ['8'])
+        self.assertRegex(said.getvalue(), r'WARNING: left out .*cut\.nsp: it is incomplete or damaged')
+        self.assertRegex(said.getvalue(), r'WARNING: left out .*empty\.nsp: it is empty')
+        self.assertNotIn('hero.nsp', said.getvalue())
+        before = out.read_bytes()   # (picked in the launcher, and it is the only one: an error with its name)
+        with contextlib.redirect_stdout(said), self.assertRaisesRegex(SystemExit, r'cut\.nsp: it is incomplete or damaged'):
+            nca.aoc_cfg([str(folder / 'cut.nsp')], str(self.dir), str(out), 0x01006A800016E000, merge=True)
+        self.assertEqual(out.read_bytes(), before)
+
+    def test_aoc_cfg_names_a_package_cut_before_its_description(self):
+        # (its table is whole, the .cnmt.nca at its end is gone: that is an NCA with no magic, which was passed over in silence)
+        whole = partition([('data.nca', b'd' * 0x1000), ('meta.cnmt.nca', b'm' * 0x1000)], False)
+        cut, full = self.dir / 'cut.nsp', self.dir / 'full.nsp'
+        cut.write_bytes(whole[:-0x1000])
+        full.write_bytes(whole)
+        self.assertEqual((nca.container_cut(str(cut)), nca.container_cut(str(full))), (True, False))
+        out, said = self.dir / 'aoc.cfg', io.StringIO()
+        with contextlib.redirect_stdout(said), self.assertRaisesRegex(SystemExit, r'cut\.nsp: it is incomplete'):
+            nca.aoc_cfg([str(cut)], str(self.dir), str(out), 0x01006A800016E000, merge=True)
+        self.assertRegex(said.getvalue(), r'WARNING: .*cut\.nsp is incomplete')
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):   # (whole, but no NCA of ours: as before, nothing said of it)
+            nca.aoc_cfg([str(full)], str(self.dir), str(out), 0x01006A800016E000, merge=True)
+        self.assertNotIn('WARNING', said.getvalue())
+
+    def test_aoc_cfg_reads_a_package_whose_path_is_over_260_characters(self):
+        # (Windows opens such a path only in its \\\\?\\ form: the package was left out, "No such file or directory")
+        self.aoc_meta(('hero.nsp', [(8, 0)]))
+        top = self.dir / 'dlc'
+        deep = os.path.join(nca.long_path(str(top)), *['a folder with a long name ' + 'x' * 60 + str(n) for n in range(4)])
+        os.makedirs(deep)
+        with open(os.path.join(deep, 'hero.nsp'), 'wb') as f:
+            f.write(b'x')
+        picked = nca.plain_path(os.path.join(deep, 'hero.nsp'))
+        self.assertGreater(len(picked), 300)
+        for given in (str(top), [picked]):   # (the folder looked through, and the file picked in the launcher)
+            out, said = self.dir / 'aoc.cfg', io.StringIO()
+            with contextlib.redirect_stdout(said):
+                nca.aoc_cfg(given, str(self.dir), str(out), 0x01006A800016E000)
+            self.assertEqual([l.split()[0] for l in out.read_text().splitlines()[1:]], ['8'], said.getvalue())
+            self.assertNotIn('WARNING', said.getvalue())
+
+    def test_long_paths_there_and_back(self):
+        if os.name == 'nt':
+            self.assertEqual(nca.long_path('C:/a/../b'), '\\\\?\\C:\\b')
+            self.assertEqual(nca.long_path('\\\\pc\\share\\x'), '\\\\?\\UNC\\pc\\share\\x')
+        else:
+            self.assertEqual(nca.long_path('/a/b'), '/a/b')
+        for path in ('C:\\b\\c', '\\\\pc\\share\\x') if os.name == 'nt' else ('/a/b',):
+            self.assertEqual(nca.plain_path(nca.long_path(path)), path)
+            self.assertEqual(nca.long_path(nca.long_path(path)), nca.long_path(path))
+
     def test_aoc_cfg_without_merge_writes_anew(self):
         # the build's first step 7: only what the folder holds
         self.aoc_meta(('hero.nsp', [(8, 0)]))
@@ -253,6 +323,87 @@ class ContainerTests(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(cfg.read_text().split('\n')[:2], [os.path.abspath(copy), str(0xC00)])
+
+
+class RomfsEntriesTests(unittest.TestCase):
+    @staticmethod
+    def _sec(data):
+        return types.SimpleNamespace(index=0, read=lambda off, size: data[off:off + size])
+
+    def test_valid_romfs_tree_with_first_file_at_zero(self):
+        none = 0xFFFFFFFF
+        # root at 0 -> child sub at 0x18, ffile = 0; sub at 0x18 -> ffile = 0x28
+        dirs = (struct.pack('<6I', 0, none, 0x18, 0, none, 0)
+                + struct.pack('<6I', 0, none, none, 0x28, none, 3) + b'sub\x00')
+        files = (struct.pack('<IIQQII', 0, none, 0, 12, none, 5) + b'a.bin\x00\x00\x00'
+                 + struct.pack('<IIQQII', 0x18, none, 16, 4, none, 5) + b'b.bin\x00\x00\x00')
+        hdr = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(dirs), 0x50 + len(dirs), 0,
+                          0x50 + len(dirs), len(files), 0x200)
+        got = list(nca.romfs_entries(self._sec(hdr + dirs + files)))
+        self.assertEqual(got, [('a.bin', 0x200, 12), ('sub/b.bin', 0x210, 4)])
+
+    def test_zeroed_romfs_tables_raise_instead_of_looping(self):
+        # issue #897: header with hsz=0x50 pointing to zero-filled dirs/files tables looped forever
+        hdr = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, 0x18, 0x68, 0, 0x68, 0x20, 0x100)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr + bytes(0x18 + 0x20))))
+
+    def test_file_sibling_cycle_raises(self):
+        none = 0xFFFFFFFF
+        dirs = struct.pack('<6I', 0, none, none, 0, none, 0)
+        files = (struct.pack('<IIQQII', 0, 0x28, 0, 1, none, 5) + b'a.bin\x00\x00\x00'
+                 + struct.pack('<IIQQII', 0, 0, 1, 1, none, 5) + b'b.bin\x00\x00\x00')
+        hdr = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(dirs), 0x50 + len(dirs), 0,
+                          0x50 + len(dirs), len(files), 0x200)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr + dirs + files)))
+
+    def test_directory_cycles_raise(self):
+        none = 0xFFFFFFFF
+        # child cycle back to root (0)
+        dirs_child = struct.pack('<6I', 0, none, 0, none, none, 0)
+        hdr = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(dirs_child), 0x50 + len(dirs_child), 0,
+                          0x50 + len(dirs_child), 0, 0x200)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr + dirs_child)))
+
+        # sibling cycle between child directories
+        dirs_sib = (struct.pack('<6I', 0, none, 0x18, none, none, 0)
+                    + struct.pack('<6I', 0, 0x34, none, none, none, 1) + b'a\x00\x00\x00'
+                    + struct.pack('<6I', 0, 0x18, none, none, none, 1) + b'b\x00\x00\x00')
+        hdr_sib = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(dirs_sib), 0x50 + len(dirs_sib), 0,
+                              0x50 + len(dirs_sib), 0, 0x200)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr_sib + dirs_sib)))
+
+    def test_truncated_header_and_tables_raise(self):
+        with self.assertRaises(SystemExit) as e:
+            list(nca.romfs_entries(self._sec(b'\x50' + bytes(10))))
+        self.assertIn('incomplete', str(e.exception))
+
+        hdr = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, 0x40, 0x90, 0, 0x90, 0x20, 0x100)
+        with self.assertRaises(SystemExit) as e:
+            list(nca.romfs_entries(self._sec(hdr + bytes(0x18))))
+        self.assertIn('incomplete', str(e.exception))
+
+        # out-of-bounds directory name length
+        bad_name = struct.pack('<6I', 0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 999)
+        hdr2 = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(bad_name), 0x50 + len(bad_name), 0,
+                           0x50 + len(bad_name), 0, 0x100)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr2 + bad_name)))
+
+        # directory table smaller than one entry
+        hdr3 = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, 8, 0x58, 0, 0x58, 0, 0x100)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr3 + bytes(8))))
+
+        # out-of-bounds file offset
+        dirs_bad_file = struct.pack('<6I', 0, 0xFFFFFFFF, 0xFFFFFFFF, 0x100, 0xFFFFFFFF, 0)
+        hdr4 = struct.pack('<10Q', 0x50, 0x50, 0, 0x50, len(dirs_bad_file), 0x50 + len(dirs_bad_file), 0,
+                           0x50 + len(dirs_bad_file), 0x20, 0x200)
+        with self.assertRaises(ValueError):
+            list(nca.romfs_entries(self._sec(hdr4 + dirs_bad_file + bytes(0x20))))
 
 
 if __name__ == '__main__':

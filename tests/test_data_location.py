@@ -14,7 +14,7 @@ class MoveTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.tmp.name, 'repo')
         self.other = os.path.join(self.tmp.name, 'other drive')
-        for name, text in (('dump', 'game'), ('build', 'exe')):
+        for name, text in (('dump', 'game'), ('build', 'exe'), ('build-linux', 'linux')):
             os.makedirs(os.path.join(self.root, name, 'sub'))
             with open(os.path.join(self.root, name, 'sub', 'f.txt'), 'w') as f:
                 f.write(text)
@@ -49,6 +49,25 @@ class MoveTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(third, 'dump', 'sub', 'f.txt')))
         self.assertFalse(os.path.exists(os.path.join(self.other, 'dump')))
         self.assertEqual(self.read('dump'), 'game')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), "Linux's compiled game")
+    def test_the_compiled_game_moves_too(self):
+        """On Linux it is in build-linux: it stayed behind, and Settings > Storage named build."""
+        dl.move(self.root, self.other, log=lambda _l: None)
+        self.assertTrue(dl.is_link(os.path.join(self.root, 'build-linux')))
+        self.assertEqual(self.read('build-linux'), 'linux')
+        # (dump and build moved by an earlier version: only the one left behind goes)
+        dl.move(self.root, self.root, log=lambda _l: None)
+        for name in ('dump', 'build'):
+            os.rename(os.path.join(self.root, name), os.path.join(self.other, name))
+            dl.make_link(os.path.join(self.root, name), os.path.join(self.other, name))
+        said = []
+        self.assertEqual([d[0] for d in dl.move(self.root, self.other, log=said.append)], ['build-linux'])
+        self.assertEqual(self.read('build-linux'), 'linux')
+
+    @unittest.skipIf(sys.platform.startswith('linux'), 'Windows and macOS')
+    def test_as_before_elsewhere(self):
+        self.assertEqual(dl.FOLDERS, ('dump', 'build'))
 
     def test_refuses_a_folder_in_the_way(self):
         os.makedirs(os.path.join(self.other, 'dump'))

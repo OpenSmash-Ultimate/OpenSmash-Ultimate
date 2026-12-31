@@ -28,7 +28,8 @@ def fetch(name, version, url, expected):
     archive = DEPS / (name + '-' + version + '.tar.gz')
     if not archive.exists():
         print('Downloading', name, version, flush=True)
-        with urllib.request.urlopen(url, timeout=60) as response:
+        import https
+        with https.open_url(url, 60) as response:
             data = response.read()
         if hashlib.sha256(data).hexdigest() != expected:
             raise RuntimeError('Download checksum mismatch: ' + name)

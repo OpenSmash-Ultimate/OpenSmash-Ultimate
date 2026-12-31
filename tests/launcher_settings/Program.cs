@@ -20,6 +20,8 @@ static partial class Tests
         public bool Disposed;
         public IReadOnlyList<PadDevice> Pads() => List.ToList();
         public ISet<string> Pressed(uint id) => new HashSet<string>(Held);
+        public (int X, int Y) L, R;
+        public (int X, int Y) Stick(uint id, bool right) => right ? R : L;
         public void Dispose() => Disposed = true;
     }
 
@@ -48,25 +50,40 @@ static partial class Tests
         {
             Lobby();
             SetupReportChecks(Path.Combine(root, "setup reports"));   // (v0.5.5: SetupReportTests.cs)
+            SetupStopChecks();   // (SetupReportTests.cs)
+            UnconfirmedFilesChecks(Path.Combine(root, "unconfirmed"));   // (UnconfirmedFilesTests.cs)
+            OwnCopyInstallerChecks(Path.Combine(root, "own copy"));   // (OwnCopyTests.cs)
+            string fetched = Path.Combine(root, "fetched.zip");
+            Task.Run(() => DownloadChecks.Run("the first start's download", async (url, c) =>
+            {
+                await ProjectSetup.DownloadAsync(url, fetched, (_, _) => Task.CompletedTask, c);
+                return File.ReadAllBytes(fetched);
+            }, Check)).GetAwaiter().GetResult();   // (../core/DownloadChecks.cs)
             SaveTabChecks(Path.Combine(root, "save tab"));   // (0.6.0: SaveTabTests.cs)
+            SaveErrorChecks(Path.Combine(root, "save error"));   // (SaveErrorTests.cs)
             OnlineRules(Path.Combine(root, "online"));
             FreshFolder(Path.Combine(root, "fresh"));
             GameChangesKept(Path.Combine(root, "game"));
             SameFilesAsTheGame(Path.Combine(root, "sync"));
             Profiles();
             Remap(Path.Combine(root, "remap"));
+            Sticks(Path.Combine(root, "sticks"));
             Feed().GetAwaiter().GetResult();
             NoticeChecks(Path.Combine(root, "notices"));   // (NoticeTests.cs: notices from the team)
             NewsExportChecks(Path.Combine(root, "news-export"));   // (NoticeTests.cs: the posts written for the game)
             Presence(Path.Combine(root, "presence"));
             ShaderRebuild(Path.Combine(root, "shaders"));
             UpdateChannel().GetAwaiter().GetResult();
+            Task.Run(PreReleaseInstall).GetAwaiter().GetResult();   // (off the window thread, which waits here)
             GameRestart(Path.Combine(root, "restart"));
             GameClose();
             PresetStoreChecks(Path.Combine(root, "presets"));   // (PresetTests.cs: 0.6.0's launch presets, the file)
+            TestLabel(Path.Combine(root, "test-label"));
             ArenaUi(Path.Combine(root, "arena"));   // (ArenaUiTests.cs: the RANKED panel and Settings > SSBU Arena; PresetTests.cs: the PLAY page's list)
             GameFolderChecks(Path.Combine(root, "game folder"));   // (GameFolderTests.cs: the setup window's game folder)
+            PlayLeavesHdrChecks(Path.Combine(root, "play leaves hdr"));   // (PlayLeavesHdrTests.cs: the desktop shortcut after PLAY HDR)
             DlcChecks(Path.Combine(root, "dlc"));   // (DlcTests.cs: Settings > DLC)
+            ShaderGateChecks(Path.Combine(root, "shader gate"));   // (ShaderGateTests.cs: asked again after a change of the mods)
             UpdateBuildLabelChecks();   // (UpdateBuildLabelTests.cs: the build after an update)
             ForcedUpdateChecks();   // (ForcedUpdateTests.cs: 0.6.0's start screen)
             // (a real SDL3.dll, when one is given: it loads and lists the pads, none needed)
@@ -103,7 +120,7 @@ static partial class Tests
         File.WriteAllText(Path.Combine(dir, "nvidia", "GLCache", "38af177a636d64eb6428bd306291f7a8", "x.bin"), "x");
         string[] gone =
         {
-            "complete.txt", "prepare_tries.txt", "warm.done", "prewarm-all.done", "warm.log", "warm.lock",
+            "prepared.json", "complete.txt", "prepare_tries.txt", "warm.done", "prewarm-all.done", "warm.log", "warm.lock",
             "v10_vs_0123456789abcdef_000003ff_0000000000000000.dxbc",
             "v9_PS_0123456789abcdef_0000003f_0000000000000000.dxbc",
             "g1002.01100600_ps_4e9c6d74942d892b_00000007_0000000000000000.spv",
@@ -124,7 +141,7 @@ static partial class Tests
         var targets = ShaderCache.RebuildTargets(repo);
         string full = Path.GetFullPath(dir) + Path.DirectorySeparatorChar;
         Check(targets.All(t => Path.GetFullPath(t).StartsWith(full, StringComparison.OrdinalIgnoreCase)), "rebuild: only inside dump/shadercache");
-        Check(targets.Count > 0 && Path.GetFileName(targets[0]) == "complete.txt", "rebuild: complete.txt goes first");
+        Check(targets.Count > 0 && Path.GetFileName(targets[0]) == "prepared.json", "rebuild: prepared.json goes first");
         var names = targets.Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var f in gone) Check(names.Contains(f), "rebuild deletes " + f);
         Check(names.Contains("nvidia"), "rebuild deletes the game's nvidia folder");
@@ -217,9 +234,12 @@ static partial class Tests
             call("ReadSettings");
             Check(values["lobby"] == "auto" && values["code"] == "" && values["server"] == "" && values["direct"] == "off",
                   "official lobby: an old launcher.ini's code and server and an online_direct.txt 'on' are not shown");
-            Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name"), "official lobby: only the name and the server region are shown");
+            Check(!On("code") && !On("server") && !On("direct") && On("region") && On("name") && On("rooms_relay") && values["rooms_relay"] == "on", "official lobby: the name, the server region and Always use the relay (on, not asked yet) are shown");
             Check(File.ReadAllText(server) == "auto\n" && File.ReadAllText(direct) == "on\n", "reading writes nothing");
+            Write("rooms_relay", "on");
+            Check(File.ReadAllText(Path.Combine(config, "online_rooms_relay.txt")).Trim() == "on", "Always use the relay written for the game");
             Write("lobby", "custom");
+            Check(!On("rooms_relay"), "your own server: Direct connections in place of Always use the relay");
             Check(values["code"] == "" && values["server"] == "" && values["direct"] == "on" && On("code") && On("server") && On("direct") && !On("region"),
                   "your own server: code, server and direct connections shown again, empty, direct on");
             Check(File.ReadAllText(server) == "auto\n", "your own server without its address: online_server.txt keeps the last complete choice (no made-up 127.0.0.1)");
@@ -242,6 +262,7 @@ static partial class Tests
             void Write(string key, string value) => typeof(LauncherForm).GetMethod("WriteSetting", flags)!.Invoke(form2, new object[] { key, value });
             call2("ReadSettings");
             Check(values2["lobby"] == "auto" && values2["region"] == "na-east" && values2["code"] == "" && values2["server"] == "", "after a restart: the official lobby, North America East, nothing stale");
+            Check(values2["rooms_relay"] == "on", "Always use the relay stays the player's choice through the other lobbies and a restart");
             Write("region", "eu");
             Check(File.ReadAllText(Path.Combine(config, "server_region.txt")).Trim() == "eu" && OpenSmash.Core.OfficialLobby.Current(repo) == OpenSmash.Core.ServerRegion.ById("eu").Lobby, "Europe picked: saved and played on");
             Write("lobby", "private");
@@ -471,6 +492,60 @@ static partial class Tests
         Check(none.StatusText == "no SDL3.dll" && none.Selected == null, "without SDL3.dll the page says why");
     }
 
+    // Settings > Controls > Sticks > Calibrate (StickPage.cs, StickCalibration.cs): let go, roll round, and each stick's
+    // dead zone and outer zone are saved; the sliders save as they move; Reset takes them out again. A made-up pad and clock.
+    static void Sticks(string repo)
+    {
+        string config = Path.Combine(repo, "config"), file = Path.Combine(config, "controllers.ini");
+        Directory.CreateDirectory(config);
+        File.WriteAllText(Path.Combine(config, "version.ini"), "version = 1\n");
+        File.WriteAllText(file, "; the game's file\n[general]\nkeyboard_player = 1\n");
+        var pads = new FakePads();
+        pads.List.Add(new PadDevice(7, "XInput Controller #1", "xboxone", "0300fa67c82d00000631000014017801"));
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        using var page = new StickPage(repo, () => pads, () => now);
+        page.Start();
+        Check(page.Selected?.Id == 7 && page.Controls.Find("pads", true).Length == 1 && page.Controls.Find("save", true).Length == 0, "sticks: the first pad is chosen in the dropdown; no SAVE button");
+        ((Button)page.Controls.Find("calibrate-left", true)[0]).PerformClick();
+        Check(page.Step == StickCalibration.Step.LetGo, "sticks: CALIBRATE: let go first");
+        static (int, int) At(double deg, double len) => ((int)Math.Round(Math.Cos(deg * Math.PI / 180) * len * 32767), (int)Math.Round(-Math.Sin(deg * Math.PI / 180) * len * 32767));
+        for (int i = 0; i < 20; i++) { now = now.AddSeconds(0.1); pads.L = At(i * 40, 0.05); pads.R = (0, 0); page.Poll(); }
+        Check(page.Step == StickCalibration.Step.Roll, "sticks: then roll");
+        for (int a = 0; a <= 720; a += 5) { now = now.AddSeconds(0.016); pads.L = At(a, 0.92); pads.R = At(a, 1); page.Poll(); }
+        string text = File.ReadAllText(file);
+        Check(page.Step == StickCalibration.Step.Idle && text.StartsWith("; the game's file\n[general]\nkeyboard_player = 1\n") &&
+              text.Contains("[device 0300fa67c82d00000631000014017801]\n; XInput Controller #1 (xboxone)\ndeadzone = 8\nouter_zone = 90\ndeadzone_right = 0\nouter_zone_right = 100\n"), "sticks: the left stick rolled round: saved straight away in the pad's GUID section, the right one's kept");
+        Check(page.StatusText == "Saved." && page.DeadzoneSlider(0).Value == 8 && page.RangeSlider(0).Value == 90 && page.DeadzoneSlider(1).Value == 0 && page.RangeSlider(1).Value == 100, "sticks: the page says what it saved, each stick's sliders on it");
+        page.DeadzoneSlider(0).Value = 14;
+        page.RangeSlider(0).Value = 85;
+        Check(File.ReadAllText(file).Contains("deadzone = 14\nouter_zone = 85\n"), "sticks: the left stick's sliders save as they move");
+        page.DeadzoneSlider(1).Value = 14;
+        page.RangeSlider(1).Value = 85;
+        text = File.ReadAllText(file);
+        Check(!text.Contains("deadzone_right") && !text.Contains("outer_zone_right"), "sticks: a right stick set as the left needs no keys of its own");
+        page.RangeSlider(1).Value = 80;
+        Check(File.ReadAllText(file).Contains("outer_zone_right = 80\n"), "sticks: the right stick's Range saves on its own");
+        ((Button)page.Controls.Find("reset", true)[0]).PerformClick();
+        text = File.ReadAllText(file);
+        Check(!text.Contains("deadzone") && !text.Contains("outer_zone") && page.DeadzoneSlider(0).Value == 0 && page.RangeSlider(1).Value == 100, "sticks: reset takes them out again, the sliders back on the defaults");
+        // The right stick's CALIBRATE measures it alone: the left one keeps its values, however it moves.
+        page.DeadzoneSlider(0).Value = 12;
+        ((Button)page.Controls.Find("calibrate-right", true)[0]).PerformClick();
+        Check(page.Step == StickCalibration.Step.LetGo && ((Button)page.Controls.Find("calibrate-right", true)[0]).Text == "START OVER", "sticks: the right stick's CALIBRATE");
+        for (int i = 0; i < 20; i++) { now = now.AddSeconds(0.1); pads.L = At(i * 40, 0.4); pads.R = At(i * 40, 0.05); page.Poll(); }
+        for (int a = 0; a <= 720; a += 5) { now = now.AddSeconds(0.016); pads.L = At(a, 0.6); pads.R = At(a, 0.92); page.Poll(); }
+        Check(page.Step == StickCalibration.Step.Idle && page.DeadzoneSlider(0).Value == 12 && page.RangeSlider(0).Value == 100 && page.DeadzoneSlider(1).Value == 8 && page.RangeSlider(1).Value == 90, "sticks: the right stick measured alone, the left one's kept");
+        ((Button)page.Controls.Find("reset", true)[0]).PerformClick();
+        page.OpenList();
+        Check(page.ListOpen, "sticks: the dropdown opens its list");
+        page.ChoosePad(0);
+        Check(page.Selected?.Id == 7, "sticks: and picks a pad");
+        ((Button)page.Controls.Find("calibrate-left", true)[0]).PerformClick();
+        Check(page.CancelCalibration() && page.Step == StickCalibration.Step.Idle, "sticks: Esc stops a measurement");
+        page.Stop();
+        Check(pads.Disposed, "sticks: SDL closed when the page goes");
+    }
+
     // GitHub's latest release, made up: the API's answer (a status, or no network) and github.com's releases/latest page,
     // whose redirect lands on the release's tag (or the release list when there is none).
     sealed class Releases : HttpMessageHandler
@@ -533,7 +608,20 @@ static partial class Tests
         string text = File.ReadAllText(log);
         Check(text.Contains("starting the game again") && text.Contains("started again") && text.Contains("*** host exception (made up)"),
             "restart: the restarted game's lines are in the log at its end: " + text);
-        Check(ended.Result == 0, "restart: the exit code known is the first process's, 0: " + ended.Result);
+        Check(ended.Result == 0, "restart: a game that does not say the new process (before 0.6.4): the first one's exit code, 0: " + ended.Result);
+        // (0.6.4) the game says the new process's number: its exit code is the one known at the end, not the first one's 0
+        var later = new System.Diagnostics.ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true };
+        foreach (string a in new[] { "/d", "/c", "ping -n 4 127.0.0.1 >nul & exit -1073740791" }) later.ArgumentList.Add(a);
+        using var again = System.Diagnostics.Process.Start(later)!;
+        var says = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        foreach (string a in new[] { "/d", "/c", "echo [settings] started again as process " + again.Id + "& exit 0" }) says.ArgumentList.Add(a);
+        using var one = GameFolder.StartLogged(says, Path.Combine(dir, "again.log"))!;
+        var endOfBoth = GameFolder.Ended(one);
+        Check(endOfBoth.Wait(30000) && endOfBoth.Result == unchecked((int)0xC0000409) && GameFolder.Last(one).Id == again.Id && one.ExitCode == 0,
+            "restart: the restarted game's own exit code and process are known at the end: " + (endOfBoth.IsCompleted ? endOfBoth.Result : null));
         // (v0.5.5) the exit code of a game that ended abnormally, for a report made from it (OpenSmash.Core ExitCodeReport)
         var crashed = new System.Diagnostics.ProcessStartInfo("cmd.exe")
         {
@@ -544,6 +632,102 @@ static partial class Tests
         var code = GameFolder.Ended(gone!);
         Check(code.Wait(15000) && code.Result == unchecked((int)0xC0000409) && OpenSmash.Core.ExitCodeReport.Abnormal(code.Result!.Value, true),
             "exit code: a fast fail's 0xC0000409 reaches the crash report: " + (code.IsCompleted ? code.Result : null));
+    }
+
+    // (0.6.4) a pre-release's first install: its own release's files, never an older version's (0.6.4-rc.1 fetched v0.6.3's)
+    static async Task PreReleaseInstall()
+    {
+        string old = new string('3', 40), rc = new string('5', 40), rc3 = new string('6', 40), man = OpenSmash.Core.Releases.ManifestName, repo = OpenSmash.Core.Releases.Repo;
+        var out1 = new Dictionary<string, string> { ["0.6.3"] = old, ["0.6.4-rc.2"] = rc };
+        bool api = true, web = true;
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); listener.Start();
+        string at = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
+        string Dl(string v) => "/" + repo + "/releases/download/v" + v + "/" + man;
+        string Rel(string v) => "{\"tag_name\":\"v" + v + "\",\"prerelease\":" + (v.Contains('-') ? "true" : "false") + ",\"assets\":[{\"name\":\"" + man + "\",\"browser_download_url\":\"" + at + Dl(v) + "\"}]}";
+        (int, string, string) Answer(string path)
+        {
+            if (path.StartsWith("/repos/")) return !api ? (403, "", "{}") : path.EndsWith("/releases/latest") ? (200, "", Rel("0.6.3")) : (200, "", "[" + string.Join(",", out1.Keys.Reverse().Select(Rel)) + "]");
+            if (!web) return (503, "", "");
+            if (path == "/" + repo + "/releases/latest") return (302, "/" + repo + "/releases/tag/v0.6.3", "");
+            foreach (var (v, c) in out1) if (path == Dl(v)) return (200, "", "{\"schema\":1,\"version\":\"" + v + "\",\"commit\":\"" + c + "\"}");
+            return (404, "", "");
+        }
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                System.Net.Sockets.TcpClient c; try { c = await listener.AcceptTcpClientAsync(); } catch { return; }
+                _ = Task.Run(() =>
+                {
+                    using (c)
+                    {
+                        var s = c.GetStream(); var rd = new StreamReader(s); string first = rd.ReadLine() ?? ""; while (!string.IsNullOrEmpty(rd.ReadLine())) { }
+                        var (code, to, body) = Answer(first.Split(' ').ElementAtOrDefault(1) ?? "/");
+                        s.Write(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 " + code + " X\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n" + (to != "" ? "Location: " + to + "\r\n" : "") + "\r\n" + body)); s.Flush();
+                    }
+                });
+            }
+        });
+        string dir = Path.Combine(Path.GetTempPath(), "os-pre-install-" + Guid.NewGuid().ToString("N")[..8]); Directory.CreateDirectory(Path.Combine(dir, "tools"));
+        async Task<string> Fetch(string v)
+        {
+            OpenSmash.Core.Updater.TestCurrent = OpenSmash.Core.SemVer.Parse(v);
+            try { return (await ProjectSetup.ProjectZipUrlAsync()).Split('/')[^1]; } catch (InvalidOperationException e) { return e.Message; }
+        }
+        (string Tag, string Commit) Named(string v, string files)
+        {
+            OpenSmash.Core.Updater.TestCurrent = OpenSmash.Core.SemVer.Parse(v);
+            File.WriteAllText(Path.Combine(dir, "tools", "source_version.txt"), files + " 2026-12-23\n");
+            Environment.SetEnvironmentVariable("OPENSMASH_RELEASE_TAG", null); Environment.SetEnvironmentVariable("OPENSMASH_UPDATE_COMMIT", null);
+            LauncherForm.NameReleaseForInstaller(dir);
+            return (Environment.GetEnvironmentVariable("OPENSMASH_RELEASE_TAG") ?? "", Environment.GetEnvironmentVariable("OPENSMASH_UPDATE_COMMIT") ?? "");
+        }
+        int retry = OpenSmash.Core.Releases.PageRetryMs; OpenSmash.Core.Releases.PageRetryMs = 10;
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_API", at); Environment.SetEnvironmentVariable("OPENSMASH_GITHUB_WEB", at);
+            string got;
+            Check(await Fetch("0.6.3") == old, "first install, 0.6.3: the stable release's files");
+            var me = OpenSmash.Core.SemVer.Parse("0.6.4-rc.2");
+            Check(ProjectSetup.TakesOver(me, "0.6.3") && ProjectSetup.TakesOver(me, "0.6.4-rc.1") && ProjectSetup.TakesOver(me, "") && ProjectSetup.TakesOver(me, null),
+                  "a test version started elsewhere, the folder's launcher older or unknown: asked");
+            Check(!ProjectSetup.TakesOver(me, "0.6.4-rc.2") && !ProjectSetup.TakesOver(me, "0.6.4") && !ProjectSetup.TakesOver(OpenSmash.Core.SemVer.Parse("0.6.4"), "0.6.3")
+                  && !ProjectSetup.TakesOver(OpenSmash.Core.SemVer.Parse("0.0.0-dev"), "0.6.3"), "the same one, a newer one, a final version or a local build: as before");
+            string self = Path.Combine(dir, "download.exe"), there = Path.Combine(dir, "OpenSmash.exe");
+            File.WriteAllText(self, "new"); File.WriteAllText(there, "old");
+            ProjectSetup.PutLauncher(dir, self);
+            Check(File.ReadAllText(there) == "new" && File.ReadAllText(there + ".old") == "old" && !File.Exists(there + ".new") && File.Exists(self), "the folder's launcher replaced, the old one kept beside it");
+            using (new FileStream(there, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                bool refused = false; File.WriteAllText(self, "newer"); try { ProjectSetup.PutLauncher(dir, self); } catch (IOException) { refused = true; }
+                Check(refused && File.Exists(there), "in use: said, and the folder's launcher is still there");
+            }
+            Check(File.ReadAllText(there) == "new", "... the one of before");
+            Check((got = await Fetch("0.6.4-rc.2")) == rc, "first install, 0.6.4-rc.2: its own files (" + got + ")");
+            Check(Named("0.6.4-rc.2", rc) == ("v0.6.4-rc.2", ""), "... and its own ready-made runtime");
+            Check(Named("0.6.4-rc.2", old) == ("v0.6.4-rc.2", rc), "rc.2's launcher in a v0.6.3 folder never built: the installer brings the files to rc.2 first");
+            Check(Named("0.6.3", old) == ("v0.6.3", ""), "0.6.3's own folder: as before");
+            Check(Named("0.6.3", new string('7', 40)) == ("", ""), "0.6.3 in a folder of other files: as before, no release named");
+            api = false;
+            Check((got = await Fetch("0.6.4-rc.2")) == rc, "the API at its limit: rc.2's own files (" + got + ")");
+            Check(Named("0.6.4-rc.2", rc) == ("v0.6.4-rc.2", ""), "... and its runtime");
+            web = false;
+            got = await Fetch("0.6.4-rc.2");
+            Check(got.Contains("GitHub did not answer") && got.Contains("No older version"), "GitHub not answering: a message, nothing older (" + got + ")");
+            api = web = true;
+            out1["0.6.4-rc.3"] = rc3;
+            Check(await Fetch("0.6.4-rc.2") == rc && Named("0.6.4-rc.2", rc) == ("v0.6.4-rc.2", ""), "rc.3 out too: rc.2's launcher installs rc.2 (files, runtime and launcher of one version)");
+            out1.Remove("0.6.4-rc.2");
+            Check(await Fetch("0.6.4-rc.2") == rc3, "rc.2 taken back, rc.3 out: rc.3's files");
+            out1.Remove("0.6.4-rc.3");
+            Check((got = await Fetch("0.6.4-rc.2")).Contains("no longer published"), "rc.2 taken back, nothing newer: a message, not v0.6.3 (" + got + ")");
+        }
+        finally
+        {
+            OpenSmash.Core.Updater.TestCurrent = null; OpenSmash.Core.Releases.PageRetryMs = retry; listener.Stop();
+            foreach (string v in new[] { "OPENSMASH_GITHUB_API", "OPENSMASH_GITHUB_WEB", "OPENSMASH_RELEASE_TAG", "OPENSMASH_UPDATE_COMMIT" }) Environment.SetEnvironmentVariable(v, null);
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 
     // The update check's release channel and the verdict after an update (Discord "Can't update", 2026-11-18): GitHub not
@@ -635,6 +819,63 @@ static partial class Tests
         Check(OpenSmash.Core.CommunityPoll.Parse(null) == TimeSpan.FromMinutes(5), "the accounts service asked again every 5 minutes");
     }
 
+    // A pre-release says TEST VERSION and its version under the name in the top bar and in the window's title, on every
+    // page and at the smallest window; a version without suffix draws not one pixel more.
+    // (LAUNCHER_TEST_LABEL=<folder> keeps the pictures)
+    static void TestLabel(string repo)
+    {
+        string? keep = Environment.GetEnvironmentVariable("LAUNCHER_TEST_LABEL");
+        if (!string.IsNullOrEmpty(keep)) Directory.CreateDirectory(keep);
+        Directory.CreateDirectory(repo);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(LauncherForm);
+        try
+        {
+            foreach (var (w, h) in new[] { (1280, 720), (854, 480) })
+                foreach (string page in new[] { "home", "settings" })
+                {
+                    var shots = new List<System.Drawing.Bitmap>(); var places = new List<string>();
+                    foreach (string v in new[] { "0.6.4", "0.0.0-dev", "0.6.4-rc.12" })
+                    {
+                        OpenSmash.Core.Updater.TestCurrent = OpenSmash.Core.SemVer.Parse(v);
+                        using var form = new LauncherForm(repo, repo, Path.Combine(repo, "build"), preview: true);
+                        Check(form.Text == "OpenSmash-Ultimate" + (v.Contains("rc") ? " - TEST VERSION " + v : ""), v + ": the window's title is " + form.Text);
+                        form.StartPosition = FormStartPosition.Manual; form.Location = new System.Drawing.Point(-20000, -20000);
+                        form.MinimumSize = System.Drawing.Size.Empty; form.ClientSize = new System.Drawing.Size(w, h);
+                        form.Show(); Application.DoEvents();
+                        type.GetField("_view", flags)!.SetValue(form, page); type.GetField("_paintedView", flags)!.SetValue(form, page);
+                        foreach (var (f, at) in new[] { ("_viewAt", -10d), ("_heroAt", -10d), ("_shownAt", 0d) }) type.GetField(f, flags)!.SetValue(form, at);
+                        using (var warm = new System.Drawing.Bitmap(w, h)) form.DrawToBitmap(warm, new System.Drawing.Rectangle(0, 0, w, h));
+                        Thread.Sleep(900); Application.DoEvents();
+                        var bmp = new System.Drawing.Bitmap(w, h); form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, w, h)); shots.Add(bmp);
+                        places.Add(string.Join("|", ((System.Collections.IList)type.GetField("_hits", flags)!.GetValue(form)!).Cast<object>()));
+                        if (!string.IsNullOrEmpty(keep)) bmp.Save(Path.Combine(keep, $"windows-{page}-{w}-{v}.png"));
+                        form.Close();
+                    }
+                    // (the lines behind the page move: looked at is the label's own colour, and that every link and button stays)
+                    float s = h / 720f;
+                    System.Drawing.Rectangle Label(System.Drawing.Bitmap a)
+                    {
+                        var red = Theme.Accent; int x0 = w, y0 = h, x1 = -1, y1 = -1;
+                        for (int y = (int)(42 * s); y < (int)(63 * s); y++)
+                        {
+                            int from = -1, to = -1, n = 0;
+                            for (int x = (int)(80 * s); x < (int)(420 * s); x++) { var c = a.GetPixel(x, y); if (Math.Abs(c.R - red.R) + Math.Abs(c.G - red.G) + Math.Abs(c.B - red.B) < 24) { if (from < 0) from = x; to = x; n++; } }
+                            if (n < 60 * s) continue;
+                            x0 = Math.Min(x0, from); x1 = Math.Max(x1, to); y0 = Math.Min(y0, y); y1 = y;
+                        }
+                        return x1 < 0 ? System.Drawing.Rectangle.Empty : System.Drawing.Rectangle.FromLTRB(x0, y0, x1 + 1, y1 + 1);
+                    }
+                    Check(Label(shots[0]).IsEmpty && Label(shots[1]).IsEmpty, $"{page} {w}x{h}: no label for a version without suffix, nor for a local build");
+                    var box = Label(shots[2]);
+                    Check(box.Width > 100 * s && box.Right <= 330 * s && box.Top >= 43 * s && box.Bottom <= 61 * s, $"{page} {w}x{h}: the label is under the name ({box})");
+                    Check(places.Distinct().Count() == 1, $"{page} {w}x{h}: every link and button where it is without the label");
+                    foreach (var b in shots) b.Dispose();
+                }
+        }
+        finally { OpenSmash.Core.Updater.TestCurrent = null; }
+    }
+
     // (by hand: LAUNCHER_TEST_RENDER=<folder> draws the PROFILE page's column - the home page's before 0.6.0 - and the remap page off screen into PNGs)
     static void Render(string repo, string outDir)
     {
@@ -690,6 +931,7 @@ static partial class Tests
         for (int i = 0; i < hits.Count; i++)
             for (int j = i + 1; j < hits.Count; j++)
                 Check(!hits[i].R.IntersectsWith(hits[j].R), $"Storage: {hits[i].Id} and {hits[j].Id} do not overlap");
+        OwnCopyRowChecks(form, repo, Shot);   // (OwnCopyTests.cs)
         // (Settings > DLC, LauncherForm.Dlc.cs: none yet, then a made-up list of 99 and the answer of an add)
         Set("_settingsTab", Array.FindIndex((Array.ConvertAll((object[])type.GetField("_settingsTabs", flags)!.GetValue(form)!, t => (string)t.GetType().GetField("Name")!.GetValue(t)!)), n => n == "DLC"));
         Shot("settings-dlc-none.png", "settings");

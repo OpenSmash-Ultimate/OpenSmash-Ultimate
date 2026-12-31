@@ -7,9 +7,9 @@
  * and no surprise where it isn't. */
 #include "host.h"
 
-HLE(memcpy) { memmove(P(void, c->x[0]), P(const void, c->x[1]), (size_t)c->x[2]); }
-HLE(memmove) { memmove(P(void, c->x[0]), P(const void, c->x[1]), (size_t)c->x[2]); }
-HLE(memset) { memset(P(void, c->x[0]), (int)(u8)c->x[1], (size_t)c->x[2]); }
+HLE(memcpy) { memmove(G2W(c->x[0], (size_t)c->x[2]), P(const void, c->x[1]), (size_t)c->x[2]); }
+HLE(memmove) { memmove(G2W(c->x[0], (size_t)c->x[2]), P(const void, c->x[1]), (size_t)c->x[2]); }
+HLE(memset) { memset(G2W(c->x[0], (size_t)c->x[2]), (int)(u8)c->x[1], (size_t)c->x[2]); }
 HLE(memcmp) { c->x[0] = (u64)(i64)memcmp(P(const void, c->x[0]), P(const void, c->x[1]), (size_t)c->x[2]); }
 HLE(memchr) {
     const void *p = memchr(P(const void, c->x[0]), (int)(u8)c->x[1], (size_t)c->x[2]);
@@ -22,4 +22,4 @@ HLE(strchr) {
     const char *p = strchr(P(const char, c->x[0]), (int)(u8)c->x[1]);
     c->x[0] = p ? H2G(p) : 0;
 }
-HLE(strcpy) { strcpy(P(char, c->x[0]), P(const char, c->x[1])); }
+HLE(strcpy) { strcpy(G2W(c->x[0], strlen(P(char, c->x[1])) + 1), P(char, c->x[1])); }

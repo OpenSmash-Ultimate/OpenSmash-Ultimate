@@ -7,14 +7,14 @@ on your Mac from your own copy of the game. It is **experimental**, and newer th
 Linux versions.
 
 - The game draws with **Metal**, through a renderer of its own that is new: the game's shaders are
-  translated to Metal's shading language and compiled the first time each one is used.
+  translated to Metal's shading language by the build, and compiled before the match that needs them.
 - The window, controllers and sound use **SDL3**.
 - `Install OpenSmash.command` sets it all up and builds the game, as `OpenSmash.exe` does
   on Windows.
 
 As on Windows, the game must be version 13.0.5, its last update
-([which copies count](UPDATES.md#what-counts-as-1305)). On a Mac, it has been checked through its
-opening and menus, at 60 fps; full matches haven't been yet.
+([which copies count](UPDATES.md#what-counts-as-1305)). Full matches with four fighters run at 60 fps on
+the Mac it is tested on, an M4 MacBook Air with 16 GB; other Macs have been tried little or not at all.
 
 > [!IMPORTANT]
 > OpenSmash doesn't include the game. You need your own copy of Super Smash Bros. Ultimate, dumped
@@ -42,18 +42,25 @@ opening and menus, at 60 fps; full matches haven't been yet.
 | **Mac** | One with Apple silicon: M1 or newer. Intel Macs can't run it. |
 | **macOS** | macOS 14 Sonoma or newer; on macOS 14, version 14.5 or newer, for the Command Line Tools the build needs. |
 | **Memory** | 8 GB at least; 16 GB or more builds much faster. |
-| **Free space** | About 40 GB on the disk OpenSmash goes on, plus room for your game files (about 17 GB). |
+| **Free space** | About 8 GB on the disk OpenSmash goes on, plus your game files (about 17 GB), which have to stay there: the game reads its data from them. About 18 GB more if your game is an `.nsz`, and 40 GB in all with *Save disk space* turned off. |
 | **Your game files** | The game (its `.nca` files, or an `.nsp` or `.xci`), with its **13.0.5 update** (unless your dump has 13.0.5 merged in) and your DLC if you have it; your keys (`prod.keys` and `title.keys`); and your firmware's `.nca` files. Ryujinx's and yuzu's forks' own folders work as they are, with the game updated to 13.0.5 there. |
 | **Apple's Command Line Tools** | Apple's free compiler, version 16 or newer (with the macOS 15 SDK or newer: an older SDK lacks parts of Metal the game uses). The installer has macOS install them when they are missing; Xcode isn't needed. |
-| **Time** | About 15 minutes of your own time, plus one to a few hours while the Mac builds the game. |
+| **Time** | About 15 minutes of your own time, plus the time the Mac takes to build the game and prepare its shaders (8 minutes measured on an M4 MacBook Air with 16 GB, with the game as an `.xci` and the update as an `.nsz`; an older or smaller Mac takes longer). |
 
 ## Install and build
 
-1. **Download OpenSmash.** On the [GitHub page](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate), click
-   **Code**, then **Download ZIP**. Double-click the ZIP in your Downloads folder to unpack it, then move
+1. **Download OpenSmash.** There are two versions; take one:
+
+   - **The normal version**, to play: on the [GitHub page](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate), click
+     **Code**, then **Download ZIP**.
+   - **A test version**, only for testers (its name ends in `-rc.` and a number): **not** *Code > Download ZIP*, which gives
+     you the normal version. Open the test version's own page under
+     [Releases](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases) and download **Source code (zip)** there.
+
+   Double-click the ZIP in your Downloads folder to unpack it, then move
    the folder to your home folder (the one with your name, in Finder's **Go** menu) and call it
-   `OpenSmash`. Keep it out of Desktop, Documents and Downloads: iCloud Drive may try to upload the
-   build (around 30 GB), and macOS asks for permission for those folders.
+   `OpenSmash` (a test version: `OpenSmash-test`). Keep it out of Desktop, Documents and Downloads: iCloud Drive may try to upload the
+   build (some GB), and macOS asks for permission for those folders.
 2. **Double-click `Install OpenSmash.command`** in that folder. The first time, macOS refuses to open
    it, because it was downloaded and isn't signed by a developer Apple knows: it says
    *"Install OpenSmash.command" Not Opened*. Click **Done**, then:
@@ -74,10 +81,10 @@ opening and menus, at 60 fps; full matches haven't been yet.
    **Change…** to pick another folder, your online name, or the options; then **Set up and build**.
    The folder window shows hidden folders too, so Ryujinx's (`~/Library/Application Support/Ryujinx`)
    can be picked.
-5. **Wait for the build.** The first one translates and compiles the whole game: one to a few hours,
-   depending on the Mac. The Mac stays awake meanwhile, and you can keep using it. If the build stops,
+5. **Wait for the build.** The first one translates and compiles the whole game and prepares its shaders:
+   about 8 minutes on an M4 MacBook Air, longer on an older Mac. The Mac stays awake meanwhile, and you can keep using it. If the build stops,
    double-click `Install OpenSmash.command` again: it carries on where it stopped. It's finished
-   when the window says **Done**.
+   when the window says **Everything is ready**.
 6. **Play:** open **Play SSBU** from the Desktop or Spotlight, or from the Applications folder in your
    home folder (`~/Applications`, not the one in Finder's sidebar: in Finder, **Go → Home**, then
    **Applications**), or double-click `Play SSBU.command` in the OpenSmash folder.
@@ -107,14 +114,16 @@ The installer's options, for a Terminal window in the OpenSmash folder
 | `--game`, `--keys`, `--firmware` | Name a folder instead of choosing it. |
 | `--online-name <name>` | The name other players see (up to 32 characters). |
 | `--no-wizard` | Ask in the Terminal window instead of in dialogs. |
+| `--no-launcher` | Don't put Play SSBU in `~/Applications` and on the Desktop. |
+| `--keep-launcher` | Play SSBU only where it is already: one you didn't want, or threw away, doesn't come back. The launcher's update uses it. |
 | `--yes` | Take the folders found or named, without asking. |
-| `--jobs <n>` | How many files to compile at a time. The default goes by the memory: 4 under 16 GB, 8 with 16 GB, 16 with 32 GB or more. |
+| `--jobs <n>` | How many files to compile at a time. The default goes by the Mac's processor and its memory (3 GB of it are left for everything else). |
 | `--skip-build` | Everything but compiling the game. |
 | `--no-update` | Don't look for a newer OpenSmash. |
 | `--dry-run` | Say what each step would do, and do nothing. |
 
 **To update OpenSmash**, double-click `Install OpenSmash.command` again. It downloads the newest
-OpenSmash if there is one, and builds again what the update changed: minutes, not hours. Your game
+OpenSmash if there is one, and builds again what the update changed. Your game
 files, settings, save and online name stay as they are. A folder an older OpenSmash built from
 another game version is set up again as 13.0.5 once your game folder has the 13.0.5 update
 ([a folder built from another version](UPDATES.md#a-folder-built-from-another-version)).
@@ -154,8 +163,13 @@ Terminal window that shows the game's log as it goes; closing that window leaves
 
 - The first time you play online, it asks for the name other players see and keeps it in
   `online_name.txt`.
-- There is no **Prepare Shaders** on a Mac yet: each shader is compiled when it is first needed, so a
-  new effect can show a moment late, or stutter, the first time.
+- There is no **Prepare Shaders** on a Mac, and none to press: the build writes the shaders' Metal texts
+  from your game (some 15 seconds, 160 MB, and 1.5 GB more for that moment), and the game has Metal compile
+  what a match needs before it starts, the chosen fighters and stage first. The first match after a build
+  waits for that some 15 seconds, later ones a second or less, most of them not at all. When that step was
+  cut short, the next run of the installer makes them. An effect that no list knows can still show a moment
+  late the first time; your Mac remembers it. `SSBU_SHADER_PREWARM=0`
+  turns it off, `SSBU_SHADER_MATCH_WAIT=<s>` is the longest wait (30).
 - `controllers.ini` and `display.ini` in the OpenSmash folder's `config` folder work as on Windows
   ([Playing](PLAYING.md#controllers)). In `display.ini`, the window's width and height are points,
   as macOS sizes windows: on a Retina display each point is 2×2 pixels. `borderless` and
@@ -180,6 +194,10 @@ your browser and comes back to the launcher. At Play it gives the game a lobby t
 (`build/cache/online_pass.txt`, readable by you alone) and renews it while the game runs; Play SSBU started
 on its own uses the ticket the launcher wrote last while it is still good. The web launcher below stays as the
 fallback (`OpenSmash Launcher.command --web`, or when the app is not there); it cannot sign in.
+
+Its setup page has two options fewer than on Windows, which a Mac has no use for: the shaders are prepared by
+the build itself, and macOS asks about its firewall when you first host a room ([below](#what-macos-asks)).
+Without **Make a desktop shortcut** neither the Desktop nor `~/Applications` gets Play SSBU.
 
 `OpenSmash Launcher.command` gives a Mac the Windows launcher's features in one window. Double-click
 it in Finder; it runs `tools/weblauncher/launcher.py`, a small server on this Mac only. Its page opens
@@ -219,6 +237,9 @@ GameCube controllers, with the game's own GameCube controls. `SSBU_GC_USB=0` lea
 | + / − | <kbd>Return</kbd> / <kbd>Delete</kbd> |
 | Right stick | <kbd>I</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> |
 
+**Controllers → Keyboard controls** in the game's settings switches to the
+[leverless layout](PLAYING.md#leverless-keyboard-controls) (W A S D) instead.
+
 On a Mac keyboard the top row controls the brightness, volume and so on, and the F keys need
 <kbd>fn</kbd>. The <kbd>⌘ Command</kbd> + number keys do the same without it:
 
@@ -255,10 +276,10 @@ All of these are in the OpenSmash folder, unless the table says otherwise:
 | Your save | `save/`. Back it up now and then, with the game closed. |
 | Screenshots | `screenshots/` |
 | Crash and freeze reports | `reports/`, and macOS's own in `~/Library/Logs/DiagnosticReports` (`ssbu-*.ips`). |
-| Settings | `controllers.ini`, `display.ini`, `online_server.txt`, `online_name.txt`, `online_direct.txt`, `online_protocol.txt`. |
+| Settings | `config/`: `controllers.ini`, `display.ini`, `online_name.txt` and the others (an older OpenSmash had them in the OpenSmash folder itself: they are copied from there). `online_server.txt` stays in the OpenSmash folder. |
 | The installer's log | `install.log` |
 | OpenSmash's own tools | `deps/`: `venv` (its Python), `python` (when the Mac had none), `SDL3`. |
-| The generated C and objects | `build/`, `build-mac/obj/` (around 30 GB). |
+| The generated C and objects | `build/`, `build-mac/obj/` (under 1 GB, stored compressed). |
 | Play SSBU | `~/Applications/Play SSBU.app`, and a link on the Desktop. It starts the game from this folder; if you move the folder, double-click `Install OpenSmash.command` in its new place to make Play SSBU again. |
 
 > [!TIP]
@@ -279,6 +300,9 @@ everything it showed.
 | The Command Line Tools' window doesn't appear, or their install fails | Install them from System Settings → General → Software Update, or download *Command Line Tools for Xcode* from [Apple's developer site](https://developer.apple.com/download/all/), then run the installer again. The window may open behind Terminal; if you close it, the installer says so and stops. |
 | *the game needs the macOS 15 SDK or newer* / *cannot compile the game's runtime* | The Command Line Tools are too old. Update them in System Settings → General → Software Update (on macOS 14, update macOS to 14.5 or newer first), or download *Command Line Tools for Xcode* 16 or newer from [Apple's developer site](https://developer.apple.com/download/all/). |
 | *Xcode's licence has not been accepted yet* | With Xcode installed and chosen as the developer tools, its licence must be accepted once: open Xcode, or run `sudo xcodebuild -license` in Terminal. |
+| *Not enough free space* / *The disk is full* | Free as much as it says, then run the installer again: it carries on from the last file it finished. Turn *Save disk space* back on if you turned it off. |
+| *OpenSmash's own fast compiler could not run on this Mac* | The build goes on with Apple's compiler: it takes much longer, and needs 9 GB free when it begins. |
+| Play SSBU says that the last build was stopped | Run `Install OpenSmash.command` again: it finishes the build. |
 | The build stops after a long time, the Mac very slow | It may have run out of memory: run the installer again with fewer jobs, in Terminal: `./"Install OpenSmash.command" --jobs 4`. |
 | *The game data is not where it was when the game was built* | The game reads its data in place. Connect the disk it is on again, or run the installer to set it up from where it is now. |
 | *OpenSmash needs version 13.0.5* | Your game files are another version of the game. Put the game's 13.0.5 update `.nsp` in your game folder, next to the game (with Ryujinx or a yuzu fork, install the update there), then run the installer again ([which copies count](UPDATES.md#what-counts-as-1305)). |
@@ -318,15 +342,17 @@ the OpenSmash folder:
    ```
 
 `tools/build_game.py` prepares the game tree as on Windows ([setup guide](BUILDING.md)), then generates
-the game's C (`tools/recomp.py all --generate-only`) and compiles and links it with Apple's clang
-(`tools/mac/build_mac.py`) into `build-mac/OpenSmash.app`, signed for this Mac. The installer itself is
-`tools/mac/install_mac.py`; the launchers share `tools/mac/launch.sh`.
+the game's C (`tools/mac/gen_mac.py all`: `tools/recomp.py`, and on Apple silicon our own compiler,
+`tools/mac/occ_arm.c`, for nearly all functions, straight to objects; `SSBU_OCC=split` leaves the hot ones
+to clang, as on Windows, and `SSBU_OCC=0` all of them) and compiles and links it with Apple's clang (`tools/mac/build_mac.py`) into
+`build-mac/OpenSmash.app`, signed for this Mac. The installer itself is `tools/mac/install_mac.py`; the
+launchers share `tools/mac/launch.sh`.
 
 ## For developers
 
 - **The build:** `tools/mac/build_mac.py [--port <tree>] [--out <dir>] [--jobs N] [--runtime-only]
-  [--link-only] [--replace]` compiles the C that `tools/recomp.py all --generate-only` wrote into
-  `<tree>/build/` (on a Mac, `recomp.py all` only generates it), with the runtime, and links
+  [--link-only] [--replace]` compiles the C that `tools/mac/gen_mac.py all` wrote into
+  `<tree>/build/`, with the runtime, and links them and our own compiler's objects (beside the C) into
   `<tree>/build-mac/OpenSmash.app` (the program is `Contents/MacOS/ssbu`). It compiles again a
   file whose source changed, a game object whose C is not the file it was compiled from
   (`obj/game_sources.tsv`), and everything
@@ -361,8 +387,8 @@ the game's C (`tools/recomp.py all --generate-only`) and compiles and links it w
 | Area | Where it stands |
 | :--- | :--- |
 | **Overall** | Experimental, and the newest of the three versions. Expect problems that Windows doesn't have. |
-| **Game version** | **13.0.5**, the only one OpenSmash builds, runs its opening movie, the new-save screens, Challenges, stage select and fighter select at 60 fps (on an M5 Pro). Full matches haven't been checked yet. |
-| **Graphics** | A new Metal renderer. Shaders are compiled the first time each is used; there is no ahead-of-time preparation yet. |
+| **Game version** | **13.0.5**, the only one OpenSmash builds, runs its opening movie, the menus and full matches with four fighters at 60 fps (on an M4 MacBook Air with 16 GB). |
+| **Graphics** | A new Metal renderer. The shaders the game is known to use are compiled before a match needs them. |
 | **Controllers, sound** | Through SDL3, as on Windows. Testing with real pads has been limited. |
-| **Multiplayer** | The same online lobby and private rooms as on Windows and Linux. Playing between a Mac and the other two hasn't been tested yet. |
-| **Macs** | Apple silicon with macOS 14.5 or newer. Intel Macs aren't supported. |
+| **Multiplayer** | The same online lobby and private rooms as on Windows and Linux. Rollback is on by default as on Windows (the game's settings, **Online > Rollback netcode**, turn it off); a match uses it when the other player has it on too. Matches between a Mac and a Linux PC on a home network have stayed in step in tests; over the internet, and with many other computers, it has been tried little. |
+| **Macs** | Apple silicon with macOS 14.5 or newer. Not tried yet: M1 to M3, a Mac with 8 GB, and OpenSmash on an external disk. Intel Macs aren't supported. |

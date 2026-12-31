@@ -1,6 +1,6 @@
 // Settings > DLC (LauncherForm.Dlc.cs): the list the game reads (dump\modules\aoc.cfg) as the tab shows it, the keys folder
 // the install used, what tools/nca.py aoc-cfg --merge answers. Made-up files only: no DLC, no keys.
-using OpenSmash.Launcher;
+using OpenSmash.Core;
 
 static partial class Tests
 {

@@ -24,6 +24,7 @@ class Release(unittest.TestCase):
         with open(os.path.join(self.dist, "OpenSmash.exe"), "wb") as f:
             f.write(b"MZ not a real launcher")
         self.zip("opensmash-runtime-windows-avx2.zip", {"ssbu.exe": b"MZ", "isa.txt": b"avx2"})
+        self.zip(M.SOURCE, {"OpenSmash/tools/source_version.txt": COMMIT.encode() + b" 2026-12-26\n"})
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -40,6 +41,23 @@ class Release(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 M.version(bad)
 
+    def test_sources_are_for_the_tag(self):
+        os.makedirs(os.path.join(self.dist, "tools"))
+        with self.assertRaisesRegex(SystemExit, "no such file"):
+            M.sources("v0.6.4", self.dist)
+        with open(os.path.join(self.dist, "tools", "release_version.txt"), "w") as f:
+            f.write("0.6.4\n")
+        for tag in ("v0.6.4", "v0.6.4-rc.5"):
+            self.assertEqual(M.sources(tag, self.dist), "0.6.4")
+        for tag in ("v0.6.3", "v0.6.5", "v0.6.5-rc.1", "v0.6.40", "main"):
+            with self.assertRaises(SystemExit, msg=tag):
+                M.sources(tag, self.dist)
+        with open(os.path.join(M.ROOT, "tools", "release_version.txt")) as f:   # (this folder's own file is one the check can take)
+            own = f.read().strip()
+        self.assertEqual(M.sources("v" + own), own)
+        with open(os.path.join(M.ROOT, ".github", "workflows", "release.yml"), encoding="utf-8") as f:
+            self.assertIn('make_release.py sources "$tag"', f.read().split("  runtime:")[0])   # (in the first job: all others need it)
+
     def test_manifest(self):
         m = M.manifest(self.dist, "v0.5.0", COMMIT, lobby="lobby.example.org:39010", min_level=1)
         with open(os.path.join(self.dist, M.MANIFEST)) as f:
@@ -52,7 +70,21 @@ class Release(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 M.manifest(self.dist, "v0.5.0", COMMIT, lobby=numbers)
         with open(os.path.join(self.dist, "SHA256SUMS")) as f:
-            self.assertEqual(len(f.read().splitlines()), 2)
+            self.assertEqual(len(f.read().splitlines()), 3)
+
+    def test_source(self):   # (0.6.4) the project's files for a first install: listed with their SHA-256, of this commit, never left out
+        path = os.path.join(self.dist, M.SOURCE)
+        self.assertEqual(M.manifest(self.dist, "v0.6.4", COMMIT)["source"], {"file": M.SOURCE, "sha256": M.sha256(path)})
+        self.zip(M.SOURCE, {"OpenSmash/tools/source_version.txt": b"0" * 40 + b" 2026-12-26\n"})
+        with self.assertRaisesRegex(SystemExit, "not the archive of"):
+            M.manifest(self.dist, "v0.6.4", COMMIT)
+        os.remove(path)
+        with self.assertRaisesRegex(SystemExit, "could install nothing"):
+            M.manifest(self.dist, "v0.6.4", COMMIT)
+        root = os.path.join(HERE, "..")
+        with open(os.path.join(root, ".github", "workflows", "release.yml"), encoding="utf-8") as f:   # (the workflow makes it, before the manifest)
+            draft = f.read().split("  draft:")[1]
+        self.assertLess(draft.index("git archive --format=zip --prefix=OpenSmash/ -o dist/" + M.SOURCE), draft.index("make_release.py manifest"))
 
     def test_game_build(self):   # (0.6.0) optional: what the game's update does, said at once by the launcher
         self.assertNotIn("game_build", M.manifest(self.dist, "v0.6.0", COMMIT))
@@ -225,6 +257,8 @@ class FighterIcons(unittest.TestCase):
                 f.write(b"MZ not a real launcher")
             with open(os.path.join(dist, FI.NAME), "wb") as f:
                 f.write(FI.pack(FI.icons_of(arena_pack())))
+            with zipfile.ZipFile(os.path.join(dist, M.SOURCE), "w") as z:
+                z.writestr("OpenSmash/tools/source_version.txt", COMMIT)
             m = M.manifest(dist, "v0.5.5", COMMIT)
             self.assertEqual(m["icons"], {"file": FI.NAME, "sha256": M.sha256(os.path.join(dist, FI.NAME))})
             with open(os.path.join(dist, "SHA256SUMS")) as f:

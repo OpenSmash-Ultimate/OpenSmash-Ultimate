@@ -16,6 +16,7 @@
 #include "host.h"
 #include "config_folder.h"
 #include "settings.h"
+#include "net.h"
 #include "net_backend.h"
 #include "net_results.h"   /* (the lobby's count of matches played) */
 
@@ -121,6 +122,49 @@ static int sd_ended;   /* (this hold's end done: no second one) */
 static int late_moved;
 static long late_held;
 static u64 late_self;
+/* The end of a Battle Arena match that rollback played, asked as the game asks it. Without rollback the Online melee scene
+ * ends its step itself, main+0x16ce7c0 (step, 1): kind 2, code 1 (#686, gn_match_end below); the other game is sent
+ * message 7 and its session ends the same way, and both go back to the arena's room. After a rollback fight OpenSmash
+ * wrote "over" (kind 1) instead, before the scene could ask: message 6, and a session's end (main+0x16cced0) that always
+ * takes bit 22 out of the session's flags (+0x26a90), where kind 2 leaves it while the stations are still the match's.
+ * After the results the game then left the arena, every time. So in a Battle Arena (melee mode 20), when the fight decided
+ * the match (rb_online_arena_decided: nobody left or was lost), the scene's own end is asked here, at the moment "over" was
+ * and over it. Quickplay keeps "over": the scene's end there brings an error (-989) at the next search. A Local Wireless
+ * room's match and one that somebody left keep theirs too. SSBU_RB_ARENA_END=0: "over" in an arena too, as up to
+ * 0.6.4-rc.5. */
+#define SCENE_END 0x71016ce7c0ull   /* (step, code): nothing when an end is asked already (+0x63) */
+static void arena_scene_end(Cpu *c, u64 self) {
+    int rb_online_arena_decided(void);
+    int rb_online_match_reported(void);
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SSBU_RB_ARENA_END"); on = !(e && *e == '0'); }
+    if (ld8(0x71052C51B0ull) != 20) return;
+    if (!on || !rb_online_arena_decided()) {
+        fprintf(stderr, "[net] online step: a Battle Arena's match: its end stays \"over\" (%s)\n", on ? "the fight did not decide it" : "SSBU_RB_ARENA_END=0");
+        return;
+    }
+    u8 state = ld8(self + 0x62);
+    st8(self + 0x63, 0); st16(self + 0x64, 0); st16(self + 0x66, 0);   /* ("over" taken back: the call does nothing over an end asked) */
+    static Cpu keep_c;
+    keep_c = *c;
+    /* (a watcher whose match was cut off - player 1's game gone: code 2, as the step's own network checks ask it when a player is lost.
+     * Code 1 only says that the fight is done: with the arena still there the fight went on, with nobody in it, to its time limit) */
+    int rb_online_watch_cut(void);
+    u16 code = rb_online_watch_cut() ? 2 : 1;
+    c->x[0] = self; c->x[1] = 1;
+    if (code != 1) c->x[1] = code;
+    rt_call(c, SCENE_END);
+    *c = keep_c;
+    if (ld8(self + 0x63) != 2 || ld16(self + 0x64) != code) {
+        fprintf(stderr, "[net] online step: a Battle Arena's match: the scene's end was not taken (end %u/%u, state %u): \"over\" as before\n",
+                ld8(self + 0x63), ld16(self + 0x64), ld8(self + 0x62));
+        st16(self + 0x64, 0); st16(self + 0x66, 0x1E); st8(self + 0x63, 1);
+        return;
+    }
+    rb_online_match_reported();   /* (reported at the fight's end; "over" took this, online_match_over) */
+    fprintf(stderr, "[net] online step: a Battle Arena's match: ended as the game's scene ends it (kind 2, code %u; state %u, logic frame %u)\n",
+            code, state, ld32(0x71052c5184ull));
+}
 static int rb_sd_end_let(u64 self) {
     int rb_sd_hold_now(void);
     if (!rb_sd_hold_now()) { sd_ended = 0; return 0; }
@@ -134,6 +178,7 @@ static int rb_sd_end_let(u64 self) {
  * seed (hle_rb_core.c online_report_match), and is not reported again here. */
 int net_recent_peers(u32 *out, int max, u32 within_ms);   /* (net.h) */
 u32 net_local_ip(void);
+int net_path_since(void);
 static void online_match_over(void) {
     int rb_online_match_reported(void);
     if (rb_online_match_reported()) return;
@@ -146,6 +191,7 @@ static void online_match_over(void) {
     m.id = results_match_id_addresses(ips, n + 1, m.mode);
     m.players = n + 1;
     m.seconds = (int)(ld32(0x71052c5184ull) / 60);   /* (the logic frame) */
+    m.path = net_path_since();
     {   /* (OpenSmash mastery points: what this game saw of it - hle_rb_core.c's reading of the fight, this game's player
          * the human panel the game built as its own; nothing when that is not known) */
         int rb_mastery_take(MatchMastery *out, int me);
@@ -281,6 +327,46 @@ static int penalty_clear(u64 p, const char *where) {
 static int penalty_session_state(void) {   /* (the online session's state; 2 while the game is in its gathering) */
     u64 g = ld64(PENALTY_MGR), x = g ? ld64(g + 8) : 0, ss = x ? ld64(x + 0x88) : 0;
     return ss ? (int)ld32(ss + 0x74) : -2;
+}
+/* (net_maxping.h) is the player searching: in a gathering (the session's state 2) while no Online step runs, the step being
+ * the match's, from its set-up to its results. A Battle Arena is a gathering too: said as a search as well, and the server,
+ * which knows them apart, limits no arena. Called at each frame's end (hle_fight_test.c). */
+static u64 step_seen_ms;
+/* (net_maxping.h, "wish") The online session's step (x0 = the session), once a frame online. The game itself lets a player who
+ * waits alone search again: +0x26a50 after how many seconds (0: no more), +0x26a48 since when; it looks at them only while
+ * nothing is under way (+0x30, +0x60, +0x70) and does it when nobody else is in the room (+0xa000, a bit for each player).
+ * That happens once a search. When the lobby asks, the time is set as if it were over, and the step does the rest as ever.
+ * A wrap, not a run-time hook: the game calls it directly, which a run-time hook sees on Windows only (hle_detour.c). */
+/* The lobby asks too, once, when the opponent goes away after a match ("Rematch?"): who stayed waited alone in the room, with nothing
+ * said. search_met: a match was played in the gathering the player is still in. */
+static int search_met;
+void menu_toast_for(const char *text, unsigned ms);   /* (gpu_menu.c) */
+const char *menu_text(const char *source);
+/* signature: 16 words, sha256 72076ebe7519a0f8 */
+HLE_WRAP(7101686850) {
+    if (net_search_again(0)) {
+        u64 m = c->x[0];
+        u32 who = ld32(m + 0xa000);
+        if (who && !(who & (who - 1)) && !ld64(m + 0x30) && !ld64(m + 0x60) && !ld32(m + 0x70)) {
+            net_search_again(1);
+            fprintf(stderr, "[net] search: alone in the waiting room (state %u, the game's own time %u s%s): searching again\n", ld32(m + 0x269c0), ld32(m + 0x26a50), search_met ? "; the opponent left after the match" : "");
+            if (search_met) menu_toast_for(menu_text("Your opponent left. Searching for a new one..."), 10000);
+            search_met = 0;
+            st32(m + 0x26a50, 1);
+            st64(m + 0x26a48, 1);
+        }
+    }
+    f_7101686850_orig(c);
+}
+void online_search_frame(void) {
+    static u32 n;
+    if (n++ % 15) return;
+    if (n > 600) { void rbw_off_tick(void); rbw_off_tick(); }   /* (hle_rb_watch.c) */
+    u64 t = GetTickCount64();
+    int in = penalty_session_state() == 2, match = step_seen_ms && t - step_seen_ms < 2000;
+    if (!in) search_met = 0;
+    else if (match) search_met = 1;
+    net_search_now(in, match);
 }
 static u64 penalty_match_k6;   /* (the time of the kind 6 record this online session added: penalty_settle replaces only it) */
 void online_penalty_watch(const char *where) {
@@ -485,11 +571,14 @@ HLE_WRAP(71016d7730) {
         if (state >= 5) penalty_eval_log(state == 5 ? "state 5" : "state 6");
     }
     online_pads_local(self, 0);
+    step_seen_ms = GetTickCount64();   /* (online_search_frame) */
     online_penalty_watch("online step");
     {   /* (#686: which netcode plays this match - gn_match_end, below) */
         int rb_online_match_now(void);
         if (state < 4) gn_rb_played = 0;
+        int was = gn_match;
         gn_match = state == 4 && !gn_rb_played && rb_online_match_now() <= 0;
+        if (gn_match && !was) net_path_since();   /* (counted from the match's start) */
     }
     {   /* (rollback's Online match: the step's own ends of the match. Its end asked is +0x63 - 1 over, main+0x16d5e50 when
          * main+0x16acd30 says so; 2 cut short, main+0x16ce7c0 - counted down at +0x66 to state 6, the step moving on to
@@ -613,10 +702,12 @@ HLE_WRAP(71016d7730) {
                 st8(self + 0x5F, ld8(self + 0x5F) & ~1); st16(self + 0x64, 0); st16(self + 0x66, 0x1E); st8(self + 0x63, 1);
                 asked = 1;
                 penalty_settle(c);
+                arena_scene_end(c, self);
             } else if (self == played_self && ld8(self + 0x62) == 4) {
                 if (asked != 1) { st8(self + 0x5F, ld8(self + 0x5F) & ~1); st16(self + 0x64, 0); st16(self + 0x66, 0x1E); st8(self + 0x63, 1); }
                 fprintf(stderr, "[net] online step: rollback's fight is over: the game's own \"over\" asked (was %u; logic frame %u)\n", asked, ld32(0x71052c5184ull));
                 penalty_settle(c);
+                arena_scene_end(c, self);
             }
             played = 0; late_moved = 0;
         }
