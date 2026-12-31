@@ -40,6 +40,10 @@ info.toml
 config.json
 victory.toml
 preview.webp"""
+WAS_GAME = """fighter/kamui/motion/body/c00/swingblend.prc
+fighter/kamui/motion/body/c08/swingblend.prc
+param/in_game/camera_melee_photo_parameter.prc
+param/in_game/camera_melee_replay_parameter.prc"""
 MAYBE = """fighter/mario/motion/body/c00/a00wait1.nuanmb
 fighter/mario/motion/body/c00/motion_list.bin
 fighter/mario/model/body/c00/model.nusktb
@@ -51,6 +55,8 @@ fighter/common/param/battle_object.prcxml
 fighter/mario/param/vl.prc
 fighter/mario/param/vl.prcx
 item/common/param/item.prc
+fighter/mario/motion/body/c08/ik.prc
+param/in_game/camera_melee_parameter.prc
 stage/battlefield/normal/param/battlefield_00.lvd
 stage/battlefield/normal/param/battlefield.stprm
 stage/battlefield/normal/param/battlefield.stdatxml
@@ -65,9 +71,9 @@ static int kinds(const char *const *l, int want) {
     for (; *l; l++) if (mod_play_kind(*l) != want) { printf("failed: %s is kind %d, not %d\n", *l, mod_play_kind(*l), want); return 0; }
     return 1;
 }
-static const char *const looks[] = {LOOKS 0}, *const maybe[] = {MAYBE 0}, *const game[] = {GAME 0};
+static const char *const looks[] = {LOOKS 0}, *const maybe[] = {MAYBE 0}, *const game[] = {GAME 0}, *const was[] = {WAS 0};
 int main(void) {
-    CHECK(kinds(looks, MOD_PLAY_LOOKS)); CHECK(kinds(maybe, MOD_PLAY_MAYBE)); CHECK(kinds(game, MOD_PLAY_GAME));
+    CHECK(kinds(looks, MOD_PLAY_LOOKS)); CHECK(kinds(maybe, MOD_PLAY_MAYBE)); CHECK(kinds(game, MOD_PLAY_GAME)); CHECK(kinds(was, MOD_PLAY_WAS_GAME));
     CHECK(mod_play_plugin_kind((const unsigned char *)"xx smashline_install yy", 23) == MOD_PLAY_GAME);
     CHECK(mod_play_plugin_kind((const unsigned char *)"only a voice, no script", 23) == MOD_PLAY_MAYBE);
     CHECK(mod_play_plugin_kind((const unsigned char *)"acmd", 4) == MOD_PLAY_MAYBE && mod_play_plugin_kind((const unsigned char *)"", 0) == MOD_PLAY_MAYBE);
@@ -94,7 +100,14 @@ int main(void) {
     CHECK(mod_play_verdict(&a, 0) == MOD_PLAY_GO && mod_play_verdict(0, &a) == MOD_PLAY_GO);
 
     unsigned char m[MOD_PLAY_BYTES + 4] = {0};
-    ModPlay r;
+    ModPlay r, skin = {0}, old = {0};
+    /* a skin's cloth: nothing with this version's game; a 0.6.6 stops such a match, so this one does too */
+    mod_play_add(&skin, MOD_PLAY_WAS_GAME, "fighter/kamui/motion/body/c08/swingblend.prc", 0, 7);
+    CHECK(!skin.ngame && !skin.game && skin.nwas == 1 && mod_play_verdict(&skin, &none) == MOD_PLAY_GO);
+    mod_play_put(m, 12, &skin); CHECK(mod_play_get(m, MOD_PLAY_BYTES, 12, &r) && !r.old && mod_play_verdict(&none, &r) == MOD_PLAY_GO && r.was == skin.was);
+    m[5] = 1; CHECK(mod_play_get(m, 30, 12, &old) && old.old && old.game == skin.was && old.ngame == 1);   /* (as 0.6.6 says it) */
+    CHECK(mod_play_verdict(&none, &old) == MOD_PLAY_STOP && mod_play_verdict(&skin, &old) == MOD_PLAY_GO);
+    mod_play_put(m, 12, &none); m[5] = 1; CHECK(mod_play_get(m, 30, 12, &old) && mod_play_verdict(&skin, &old) == MOD_PLAY_STOP);
     a.maybe = 0x0123456789abcdefull; a.nmaybe = 70000;
     a.build = 0xc0ffee12u;
     mod_play_put(m, 12, &a);
@@ -119,7 +132,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 1000 && !mod_play_own(); i++) Sleep(10);
     const ModPlay *m = mod_play_own();
     if (!m) return 1;
-    printf("%llx %u %llx %u\n", (unsigned long long)m->game, m->ngame, (unsigned long long)m->maybe, m->nmaybe);
+    printf("%llx %u %llx %u %u|%s|%s\n", (unsigned long long)m->game, m->ngame, (unsigned long long)m->maybe, m->nmaybe, m->nwas, mod_play_names(0), mod_play_names(1));
     return 0;
 }
 '''
@@ -164,7 +177,7 @@ class ModPlay(unittest.TestCase):
     def test_the_rules(self):
         """The kinds of file, the comparison and the message, on the header alone."""
         source = SOURCE
-        for key, paths in (('LOOKS', LOOKS), ('MAYBE', MAYBE), ('GAME', GAME)):
+        for key, paths in (('LOOKS', LOOKS), ('MAYBE', MAYBE), ('GAME', GAME), ('WAS', WAS_GAME)):
             source = source.replace('{' + key + ' 0}', '{' + ''.join(f'"{p}", ' for p in paths.split('\n')) + '0}')
         with tempfile.TemporaryDirectory(prefix='modplay ') as folder:
             ran = build_and_run(folder, source, [])
@@ -191,7 +204,9 @@ class ModPlay(unittest.TestCase):
                 (skyline / 'plugins_all.txt').write_text('arcropolis\t(standard) libarcropolis.nro\nstage_alts\t(standard) libstage_alts.nro\n', encoding='utf-8')
                 ran = build_and_run(folder, READER, [str(root / 'dump' / 'modules')], ROOT / 'runtime' / 'hle_mod_play.c')
                 self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-                return ran.stdout.split()
+                numbers, *self.names = ran.stdout.rstrip('\n').split('|')
+                *numbers, self.was = numbers.split()
+                return numbers
 
             nothing = read()
             self.assertEqual(nothing, ['0', '0', '0', '0'])
@@ -201,17 +216,27 @@ class ModPlay(unittest.TestCase):
             put('Skin/config.json', b'{}')
             put('Skin/Source/fighter/common/param/old.prc', b'not a folder of the game')
             self.assertEqual(read('Skin'), nothing)
+            # a costume slot of its own: its cloth, and the fighter's small parameters as the game's slots have them
+            put('Slot 2B/config.json', b'{}')
+            put('Slot 2B/fighter/kamui/model/body/c08/model.numdlb', b'model')
+            put('Slot 2B/fighter/kamui/motion/body/c08/swingblend.prc', b'cloth 2')
+            put('Slot 2B/fighter/kamui/motion/body/c08/ik.prc', b'legs')
+            put('Slot 2B/effect/fighter/kamui/ef_kamui_c08.eff', b'glow')
+            put('Slot 2B/ui/replace/chara/chara_0/chara_0_kamui_08.bntx', b'face')
+            self.assertEqual((read('Slot 2B')[1], self.was, self.names), ('1', '2', ['Slot 2B', 'Slot 2B']))
+            (skyline / 'same_as_game.txt').write_text(play_files.key('fighter/kamui/motion/body/c08/ik.prc', b'legs') + ' slot\n', encoding='utf-8')
+            self.assertEqual((read('Skin', 'Slot 2B'), self.was, self.names), (nothing, '2', ['', 'Slot 2B']))
             put('Moves/fighter/common/param/fighter_param.prc', b'1111')
             put('Moves/plugin.nro', b'NRO0 smashline_install')
             put('Moves/romfs/skyline/plugins/libnro_hook.nro', b'a copy of a standard one')
             first = read('Moves')
             self.assertEqual((first[1], first[3]), ('2', '0'))
-            self.assertEqual(read('Moves', 'Skin'), first)
+            self.assertEqual((read('Moves', 'Skin'), self.names[0]), (first, 'Moves'))
             put('Moves/fighter/common/param/fighter_param.prc', b'1112')          # (another number, the same size)
             second = read('Moves')
             self.assertNotEqual(second[0], first[0])
             put('Other/Fighter/Common/param/fighter_param.prc', b'1111')          # (the later mod's file wins, letters' case aside)
-            self.assertEqual(read('Moves', 'Other'), first)
+            self.assertEqual((read('Moves', 'Other'), self.names[0]), (first, 'Other, Moves'))   # (the file is Other's now, the plugin Moves')
             self.assertEqual(read('Other', 'Moves'), second)
             put('Pack/One/fighter/mario/motion/body/c00/a.nuanmb', b'move')
             put('Pack/Two/stage/x/normal/param/x.lvd', b'floor')
@@ -224,6 +249,22 @@ class ModPlay(unittest.TestCase):
             (root / 'skyline' / 'plugins' / 'libstage_alts.nro').write_bytes(b'NRO0 lua2cpp')
             self.assertEqual(read()[1], '0')                                      # (there, but not turned on)
             self.assertEqual(read(plugins='stage_alts\n')[1], '1')
+
+    def test_a_slot_of_its_own(self):
+        """A file in an added costume slot is the fighter's own when one of the game's slots has the same bytes; one in the game's
+        slots, or anywhere else, only when the game's file of that very path has them."""
+        class Table:
+            files = {'fighter/kamui/motion/body/c00/ik.prc': b'legs', 'fighter/kamui/motion/body/c03/ik.prc': b'legs 3', 'fighter/kamui/param/vl.prc': b'moves'}
+
+            def file_targets(self, path):
+                return [(path, 0)] if path in self.files else None
+
+            def original(self, path, _data):
+                return self.files[path]
+        for path, data, want in (('fighter/kamui/motion/body/c00/ik.prc', b'legs', True), ('fighter/kamui/motion/body/c08/ik.prc', b'legs', 'slot'),
+                                 ('fighter/kamui/motion/body/c120/ik.prc', b'legs 3', 'slot'), ('fighter/kamui/motion/body/c08/ik.prc', b'longer', False),
+                                 ('fighter/kamui/motion/body/c00/ik.prc', b'legs 3', False), ('fighter/kamui/param/vl.prc', b'other', False)):
+            self.assertEqual(play_files.as_game(Table(), path, data), want, path)
 
     def test_the_folders_are_the_mod_tool_s(self):
         """data.arc's top folders, as the reader has them, are the ones a mod is recognised by."""
@@ -243,7 +284,8 @@ class ModPlay(unittest.TestCase):
         self.assertLess(core.index('if (online_mods_differ(seen[at]'), core.index('[rb] online: agreed after'))
         stop = core[core.index('static int online_mods_differ'):core.index('static int online_setup_try(u64 st) {')]
         self.assertIn('v == MOD_PLAY_STOP && !arena', stop)
-        self.assertIn('menu_toast_for(menu_text(MOD_PLAY_STOP_TEXT)', stop)
+        self.assertIn('menu_text(MOD_PLAY_STOP_TEXT), mod_play_names(was)', stop)
+        self.assertIn('menu_toast_for(menu_text(MOD_PLAY_STOP_THEIRS_TEXT)', stop)
 
 
 if __name__ == '__main__':

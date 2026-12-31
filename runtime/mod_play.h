@@ -10,13 +10,23 @@
  *                   Different: a warning, and the match is played.
  *   MOD_PLAY_LOOKS  looks and sounds: not compared.
  *
+ * 0.6.6 and 0.6.7 took two kinds of looks for the game's (MOD_PLAY_WAS_GAME) and stopped matches for a skin: cloth and hair
+ * (swingblend.prc) with the photo's and the replay's cameras; and a skin in a costume slot of its own (c08 and up) that brings
+ * the fighter's own small parameters along, unchanged. Two games must stop alike, so each says its number by that rule too, and
+ * a match with such an older game goes by it (ModPlay.was, .old).
+ *
  * Plain C with no file or socket, for tests/test_mod_play.py. */
 #pragma once
 #include <stdint.h>
 #include <string.h>
 
-enum { MOD_PLAY_LOOKS, MOD_PLAY_MAYBE, MOD_PLAY_GAME };
-typedef struct ModPlay { uint64_t game, maybe; unsigned ngame, nmaybe; uint32_t build; } ModPlay;   /* (sums over the files, and how many; build: the start of that game's commit, 0 not known: for the log, never compared) */
+enum { MOD_PLAY_LOOKS, MOD_PLAY_MAYBE, MOD_PLAY_GAME, MOD_PLAY_WAS_GAME };
+typedef struct ModPlay {
+    uint64_t game, maybe, was;   /* sums over the files; was: those 0.6.6 and 0.6.7 count as changing the game */
+    unsigned ngame, nmaybe, nwas;   /* (how many) */
+    uint32_t build;   /* (the start of that game's commit, 0 not known: for the log, never compared) */
+    int old;   /* (heard from a 0.6.6 or 0.6.7: it has only `was`) */
+} ModPlay;
 
 #define MOD_PLAY_FNV0 0xcbf29ce484222325ull
 static inline uint64_t mod_play_fnv(uint64_t h, const void *p, size_t n) {
@@ -50,6 +60,8 @@ static inline int mod_play_kind(const char *path) {
         /* (parameters of the picture only: cloth and hair, helper bones, lights, a model's own) */
         if (!strncmp(name, "swing.", 6) || !strncmp(name, "update.", 7) || strstr(path, "/model/") || strstr(path, "/render/") ||
             !strncmp(name, "render_param", 12) || !strncmp(name, "area_light", 10) || !strncmp(name, "chara_light", 11)) return MOD_PLAY_LOOKS;
+        if (!strncmp(name, "swingblend.", 11) || !strncmp(path, "param/in_game/camera_melee_photo_", 33) ||
+            !strncmp(path, "param/in_game/camera_melee_replay_", 34)) return MOD_PLAY_WAS_GAME;
         return MOD_PLAY_GAME;
     }
     if (mod_play_in(ext, game_ext)) return MOD_PLAY_GAME;
@@ -88,14 +100,16 @@ static inline void mod_play_add(ModPlay *m, int kind, const char *path, unsigned
     b[0] = (unsigned char)nth;
     for (int i = 0; i < 8; i++) b[1 + i] = (unsigned char)(content >> (8 * i));
     uint64_t h = mod_play_fnv(mod_play_fnv(MOD_PLAY_FNV0, path, strlen(path) + 1), b, sizeof b);
-    if (kind == MOD_PLAY_GAME) { m->game += h; m->ngame++; } else { m->maybe += h; m->nmaybe++; }
+    if (kind == MOD_PLAY_MAYBE) { m->maybe += h; m->nmaybe++; return; }
+    m->was += h; m->nwas++;
+    if (kind == MOD_PLAY_GAME) { m->game += h; m->ngame++; }
 }
 
 /* What to do with a match against a game that said `theirs` (0: it said nothing, an older OpenSmash: nothing is known). */
 enum { MOD_PLAY_GO, MOD_PLAY_WARN, MOD_PLAY_STOP };
 static inline int mod_play_verdict(const ModPlay *mine, const ModPlay *theirs) {
     if (!mine || !theirs) return MOD_PLAY_GO;
-    if (mine->game != theirs->game || mine->ngame != theirs->ngame) return MOD_PLAY_STOP;
+    if (mine->old || theirs->old ? mine->was != theirs->was || mine->nwas != theirs->nwas : mine->game != theirs->game || mine->ngame != theirs->ngame) return MOD_PLAY_STOP;
     return mine->maybe != theirs->maybe || mine->nmaybe != theirs->nmaybe ? MOD_PLAY_WARN : MOD_PLAY_GO;
 }
 
@@ -107,24 +121,34 @@ static inline int mod_play_word(const ModPlay *mine, const ModPlay *theirs) {
     return v == MOD_PLAY_STOP ? MOD_PLAY_OTHER : v == MOD_PLAY_WARN ? MOD_PLAY_NEAR : MOD_PLAY_SAME;
 }
 
-/* The message: type | "MODS" | its version, 1 | game u64 | maybe u64 | how many of each, u16 | build u32 (little endian; a longer one
- * of a later version is read too, and one that ends before the build) */
-#define MOD_PLAY_BYTES 30
+/* The message: type | "MODS" | its version, 2 | was u64 | maybe u64 | how many of each, u16 | build u32 | game u64 | how many, u16
+ * (little endian; a longer one of a later version is read too, one that ends before the build, and version 1's, which ends after it) */
+#define MOD_PLAY_BYTES 40
 #define MOD_PLAY_LEAST 26
 static inline void mod_play_put(unsigned char b[MOD_PLAY_BYTES], int type, const ModPlay *m) {
-    unsigned g = m->ngame > 0xffff ? 0xffff : m->ngame, d = m->nmaybe > 0xffff ? 0xffff : m->nmaybe;
-    b[0] = (unsigned char)type; memcpy(b + 1, "MODS", 4); b[5] = 1;
-    for (int i = 0; i < 8; i++) { b[6 + i] = (unsigned char)(m->game >> (8 * i)); b[14 + i] = (unsigned char)(m->maybe >> (8 * i)); }
-    b[22] = (unsigned char)g; b[23] = (unsigned char)(g >> 8); b[24] = (unsigned char)d; b[25] = (unsigned char)(d >> 8);
+    unsigned g = m->ngame > 0xffff ? 0xffff : m->ngame, w = m->nwas > 0xffff ? 0xffff : m->nwas, d = m->nmaybe > 0xffff ? 0xffff : m->nmaybe;
+    b[0] = (unsigned char)type; memcpy(b + 1, "MODS", 4); b[5] = 2;
+    for (int i = 0; i < 8; i++) { b[6 + i] = (unsigned char)(m->was >> (8 * i)); b[14 + i] = (unsigned char)(m->maybe >> (8 * i)); b[30 + i] = (unsigned char)(m->game >> (8 * i)); }
+    b[38] = (unsigned char)g; b[39] = (unsigned char)(g >> 8);
+    b[22] = (unsigned char)w; b[23] = (unsigned char)(w >> 8); b[24] = (unsigned char)d; b[25] = (unsigned char)(d >> 8);
     for (int i = 0; i < 4; i++) b[26 + i] = (unsigned char)(m->build >> (8 * i));
 }
 static inline int mod_play_get(const unsigned char *b, size_t n, int type, ModPlay *m) {
     if (n < MOD_PLAY_LEAST || b[0] != type || memcmp(b + 1, "MODS", 4) || b[5] < 1) return 0;
-    m->game = m->maybe = 0;
-    for (int i = 7; i >= 0; i--) { m->game = m->game << 8 | b[6 + i]; m->maybe = m->maybe << 8 | b[14 + i]; }
-    m->ngame = b[22] | (unsigned)b[23] << 8; m->nmaybe = b[24] | (unsigned)b[25] << 8;
-    m->build = n < MOD_PLAY_BYTES ? 0 : b[26] | (uint32_t)b[27] << 8 | (uint32_t)b[28] << 16 | (uint32_t)b[29] << 24;
+    m->was = m->maybe = 0;
+    for (int i = 7; i >= 0; i--) { m->was = m->was << 8 | b[6 + i]; m->maybe = m->maybe << 8 | b[14 + i]; }
+    m->nwas = b[22] | (unsigned)b[23] << 8; m->nmaybe = b[24] | (unsigned)b[25] << 8;
+    m->build = n < 30 ? 0 : b[26] | (uint32_t)b[27] << 8 | (uint32_t)b[28] << 16 | (uint32_t)b[29] << 24;
+    m->old = b[5] < 2 || n < MOD_PLAY_BYTES;
+    m->game = m->was; m->ngame = m->nwas;
+    if (!m->old) {
+        m->game = 0;
+        for (int i = 7; i >= 0; i--) m->game = m->game << 8 | b[30 + i];
+        m->ngame = b[38] | (unsigned)b[39] << 8;
+    }
     return 1;
 }
-#define MOD_PLAY_STOP_TEXT "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ."
+/* (the first: this game's mods that change the game follow, by name; the second: this game has none) */
+#define MOD_PLAY_STOP_TEXT "This match can't be played: your mods and the other player's change the game in different ways. Yours that do (a skin can, too):"
+#define MOD_PLAY_STOP_THEIRS_TEXT "This match can't be played: the other player has mods that change the game, and you don't. Nothing is wrong with your game."
 #define MOD_PLAY_WARN_TEXT "Your mods and the other player's are different: the match may go out of sync."
