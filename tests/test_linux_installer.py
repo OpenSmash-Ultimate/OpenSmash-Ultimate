@@ -921,8 +921,8 @@ class OtherPythonTests(unittest.TestCase):
             def run(cmd, **kw):
                 ran.append(cmd)
                 return types.SimpleNamespace(returncode=0 if usable or il.VENV_USABLE not in cmd else 1, stdout='3.15.3\n')
-            with unittest.mock.patch.object(il, 'VENV', str(venv)), unittest.mock.patch.object(il.subprocess, 'run', run), \
-                    unittest.mock.patch.object(il, 'step_python_optional', lambda py: None), contextlib.redirect_stdout(io.StringIO()):
+            with unittest.mock.patch.object(il, 'VENV', str(venv)), unittest.mock.patch.object(il, 'ROOT', folder), \
+                    unittest.mock.patch.object(il.subprocess, 'run', run), unittest.mock.patch.object(il, 'step_python_optional', lambda py: None), contextlib.redirect_stdout(io.StringIO()):
                 il.step_python(types.SimpleNamespace(dry_run=False))
             return [sys.executable, '-m', 'venv', str(venv)] in ran, (venv / 'old.txt').exists()
 

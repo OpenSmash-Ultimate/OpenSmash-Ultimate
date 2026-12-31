@@ -18,7 +18,7 @@ int rb_net_match_on(void) { return ping_fight; }
 int rb_net_ping_view(NetPingView *v) {
     memset(v, 0, sizeof *v);
     if (!ping_fight) return 0;
-    v->players = 2; v->local = 0; v->ms[0] = -2; v->ms[1] = 48; v->part[0] = 20; v->part[1] = 28; v->delay = 2; v->delay_how = NET_DELAY_AUTO;
+    v->players = 2; v->local = 0; v->ms[0] = -2; v->ms[1] = 48; v->part[0] = 20; v->part[1] = 28; v->place[1] = 1; v->delay = 2; v->delay_how = NET_DELAY_AUTO;
     return 2;
 }
 

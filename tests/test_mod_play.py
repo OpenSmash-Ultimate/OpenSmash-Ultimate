@@ -144,9 +144,11 @@ def build_and_run(folder, source, args, *more):
             cmd = [cc.CLANG, '/nologo', *cc.LINK_FLAGS, '/I', str(folder), '/I', str(ROOT / 'runtime'), *map(str, files), '/Fe' + str(exe),
                    '/Fo' + str(folder) + os.sep, '/link', *cc.LINK_OPTIONS]
         else:
-            shim = ROOT / 'runtime' / 'linux'
-            cmd = ['clang', '-O1', '-w', '-D_GNU_SOURCE', '-I', str(folder), '-I', str(ROOT / 'runtime'), '-I', str(shim / 'include'), *map(str, files),
-                   *([str(shim / 'win32.c'), '-lpthread', '-lm'] if more else []), '-o', str(exe)]
+            shim, mac = ROOT / 'runtime' / 'linux', ROOT / 'runtime' / 'macos'   # (macos/include: <windows_base.h>, looked in last on Linux; as rb_code.py)
+            layer = [shim / 'win32.c', *((mac / 'memory.c', mac / 'platform.c') if sys.platform == 'darwin' else ())]
+            cmd = ['clang', '-O1', '-w', '-D_GNU_SOURCE', '-I' if sys.platform == 'darwin' else '-idirafter', str(mac / 'include'),
+                   '-I', str(folder), '-I', str(ROOT / 'runtime'), '-I', str(shim / 'include'), *map(str, files),
+                   *([*map(str, layer), '-lpthread', '-lm'] if more else []), '-o', str(exe)]
         built = subprocess.run(cmd, capture_output=True, text=True)
         if built.returncode:
             raise AssertionError(built.stdout + built.stderr)
