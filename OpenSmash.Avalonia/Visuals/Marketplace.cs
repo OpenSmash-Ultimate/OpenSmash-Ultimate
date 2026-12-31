@@ -276,7 +276,15 @@ public sealed partial class ClassicSurface
     {
         MarketplaceTold?.Invoke(script);
         if (!Dispatcher.UIThread.CheckAccess()) { await Dispatcher.UIThread.InvokeAsync(() => MarketplaceScript(script)); return; }
-        if (_marketplace != null) try { await _marketplace.InvokeScript(script); } catch (Exception error) { System.Diagnostics.Trace.WriteLine(error); }
+        if (_marketplace != null) try { await NotForEver(_marketplace.InvokeScript(script), ScriptPatience); } catch (Exception error) { System.Diagnostics.Trace.WriteLine(error); }
+    }
+    // (0.6.7) A web view that is unseen, or was closed meanwhile, may never answer. The look at the mods waited for it, for ever: Browse
+    // mods and Plugins did nothing any more, and every mod that was to be installed was refused.
+    static readonly TimeSpan ScriptPatience = TimeSpan.FromSeconds(3);
+    internal static async Task NotForEver(Task told, TimeSpan patience)
+    {
+        if (await Task.WhenAny(told, Task.Delay(patience)) == told) await told;
+        else _ = told.ContinueWith(t => System.Diagnostics.Trace.WriteLine(t.Exception), TaskContinuationOptions.OnlyOnFaulted);
     }
 
     void UpdateMarketplace()

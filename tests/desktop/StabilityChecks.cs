@@ -103,8 +103,15 @@ static class StabilityChecks
             {
                 var check = (Task)typeof(MainWindow).GetMethod("CheckExternalChanges", Any)!.Invoke(window, [false, true])!;
                 foreach (var (press, page) in new[] { ("act:browse", "mods_browser"), ("act:setup", "setup_modding") }) { s.Navigate("mods_home"); typeof(MainWindow).GetMethod("Action", Any)!.Invoke(window, [press]); Check(!check.IsCompleted && s.CurrentView == page, $"{press} opens its page while the mods are looked at ({s.CurrentView})"); }
+                var told = new List<string>(); s.MarketplaceTold = told.Add; s.Navigate("mods_browser");
+                void Ask(string type) => typeof(MainWindow).GetMethod("MarketplaceMessage", Any)!.Invoke(window, [System.Text.Json.JsonSerializer.Serialize(new { type, modId = "77", fileId = "770", name = "Red Suit" }), false, false]);
+                Ask("install"); Check(!check.IsCompleted && s.ModQueue.Count == 1 && told.Any(l => l.Contains("waiting")) && !told.Any(l => l.Contains("error")), "a mod asked for while the mods are looked at waits for its turn, and is not refused");
+                s.ModQueue.Clear(); told.Clear(); Ask("remove"); Check(!s.HasPrompt && told.Any(l => l.Contains("waiting")) && !told.Any(l => l.Contains("error")), "one to be removed waits as well");
                 for (var waited = Stopwatch.StartNew(); !check.IsCompleted && waited.Elapsed.TotalSeconds < 10;) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(10); }
                 Check(check.IsCompleted && s.HasPrompt && !(bool)typeof(MainWindow).GetField("_checkingChanges", Any)!.GetValue(window)!, "a mods tool that hangs is ended, and said");
+                var never = OpenSmash.Visuals.ClassicSurface.NotForEver(new TaskCompletionSource<string>().Task, TimeSpan.FromMilliseconds(100));
+                for (var waited = Stopwatch.StartNew(); !never.IsCompleted && waited.Elapsed.TotalSeconds < 5;) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(10); }
+                Check(never.IsCompletedSuccessfully, "a web view that never answers does not hold the look at the mods");
             }
             finally { MainWindow.ModStatusPatience = patience; File.WriteAllText(tool, ""); s.Activate("modal:yes"); }
 
