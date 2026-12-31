@@ -854,7 +854,6 @@
     "SSBU Arena's menu is missing from its game files. Repair them, or play with the original menu.": "SSBU Arena のメニューがゲームファイルにありません。修復するか、元のメニューでプレイしてください。",
     "SSBU Arena's game code has to be built again (a few minutes).": "SSBU Arena のゲームコードを再ビルドする必要があります（数分）。",
     "OpenSmash's game files moved or changed: SSBU Arena has to link them again.": "OpenSmash のゲームファイルが移動または変更されました。SSBU Arena で再リンクが必要です。",
-    "The online pass was refused. Retry; if it happens again, sign in again.": "オンラインパスが拒否されました。再試行してください。再び起きる場合はログインし直してください。",
     "Something went wrong in SSBU Arena. Retry, or send the logs.": "SSBU Arena で問題が発生しました。再試行するか、ログを送信してください。",
     "SSBU Arena is installed.": "SSBU Arena をインストールしました。",
     "SSBU Arena is up to date.": "SSBU Arena は最新です。",
@@ -2178,6 +2177,11 @@
     "Your account's name is used while you are signed in.": "ログイン中はアカウントの名前が使われます。",
     "Making your save file": "セーブデータを作成しています",
     "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "この試合はプレイできません。あなたと相手のMODは、ゲームの内容をそれぞれ違う形で変えています。スキンは違っていてもかまいません。",
-    "Your mods and the other player's are different: the match may go out of sync.": "あなたと相手のMODが違います。試合の同期がずれることがあります。"
+    "Your mods and the other player's are different: the match may go out of sync.": "あなたと相手のMODが違います。試合の同期がずれることがあります。",
+    "Windows does not let OpenSmash write to this folder. It can go here instead: {0}": "Windows により、このフォルダーには書き込めません。代わりにここを使えます: {0}",
+    "Use that folder": "そのフォルダーを使う",
+    "OpenSmash goes into {0}.": "OpenSmash は {0} に入ります。",
+    "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "オンラインパスが拒否されました。この PC の日付と時刻が正しくありません。直してから再試行してください。",
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "オンラインパスが拒否されました。この PC の日付と時刻を確認してから再試行してください。再び起きる場合は、サインインし直してください。"
   }
 }

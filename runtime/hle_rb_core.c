@@ -72,6 +72,11 @@ int rb_fight_counts(long long *frame, long long *rollbacks) { *frame = 0; *rollb
 #ifdef __APPLE__
 #include <sys/sysctl.h>   /* (cpu_brand) */
 #endif
+#ifdef __linux__
+#include <errno.h>
+#include <sys/uio.h>   /* process_vm_readv (peek) */
+#include <unistd.h>
+#endif
 #include <xmmintrin.h>
 #include <time.h>
 #include <stdarg.h>
@@ -739,6 +744,26 @@ static int readable(u64 a, u64 n) {
         p = (uintptr_t)mi.BaseAddress + mi.RegionSize;
     } while (p < end);
     return 1;
+}
+/* n bytes of the game's memory, for what is asked again and again: 0 where they cannot be read. readable() asks Windows how far the
+ * area at an address reaches, which for the game's write-watched heap (2 GB in one) took 33-42 ms: asked twice a second by the
+ * arena's note, in every menu and every offline fight, it held up a frame each time (0.6.6: 3.5 % of the frames late, 0.03 % without). */
+static int peek(u64 a, void *out, size_t n) {
+#ifdef _WIN32
+    SIZE_T got = 0;
+    return a && ReadProcessMemory(GetCurrentProcess(), P(void, a), out, n, &got) && got == n;
+#else
+#ifdef __linux__
+    /* (its map is a text of thousands of lines, read whole at each question on a kernel before 6.11: 1 to 20 ms) */
+    struct iovec to = {out, n}, from = {G2V(a), n};   /* (iov_base has no const) */
+    if (!a) return 0;
+    ssize_t got = process_vm_readv(getpid(), &to, 1, &from, 1, 0);
+    if (got >= 0 || errno == EFAULT) return got == (ssize_t)n;   /* (else a system that does not allow it: the question) */
+#endif
+    if (!readable(a, n)) return 0;
+    memcpy(out, P(void, a), n);
+    return 1;
+#endif
 }
 /* (M6: the chain is found once a fight, then only followed: each VirtualQuery costs PC 2 some 5 ms over this
  * build's write-watched areas, and a fight hash asked 8 of them, 40 ms a hash there against 4 here (twopc19).
@@ -5496,9 +5521,10 @@ u64 net_panel0;   /* (the first panel state at the last set-up: the record build
 #define CD_S3 0x7101d66aa0ull
 #define CD_S4 0x7101d66bc0ull
 #define CD_S5 0x7101d66d40ull
-static int cd_part_is(u64 o) {
-    return readable(o, 0xf8) && ld64(o + 0x40) == CD_S1 && ld64(o + 0x50) == CD_S2 && ld64(o + 0x60) == CD_S3 && ld64(o + 0x70) == CD_S4 &&
-           ld64(o + 0x80) == CD_S5 && ld32(o + 0xdc) <= 0x12;
+static int cd_part_is(u64 o) {   /* (each frame of the results, once every A is in: peek) */
+    u64 w[0xf8 / 8];
+    return peek(o, w, sizeof w) && w[0x40 / 8] == CD_S1 && w[0x50 / 8] == CD_S2 && w[0x60 / 8] == CD_S3 && w[0x70 / 8] == CD_S4 &&
+           w[0x80 / 8] == CD_S5 && (u32)(w[0xd8 / 8] >> 32) <= 0x12;   /* (+0xdc) */
 }
 static u64 results_countdown_find(void) {
     static const u64 rg[][2] = {{ALIAS_BASE, ALIAS_SIZE}, {HEAP_BASE, HEAP_LIMIT}};
@@ -5581,7 +5607,7 @@ static void net_results_frame(Cpu *c) {
     u64 cnt = impl ? fm_ask(c, mgr, "_ZN3app8lua_bind32FighterManager__entry_count_implEPNS_14FighterManagerE") & 0xffffffff : 0, num = impl ? fm_ask(c, mgr, "_ZN3app8lua_bind38FighterManager__total_fighter_num_implEPNS_14FighterManagerE") & 0xffffffff : 0;
     u64 rg = impl ? fm_ask(c, mgr, "_ZN3app8lua_bind32FighterManager__is_ready_go_implEPNS_14FighterManagerE") & 0xff : 0;
     static u64 ph;
-    if (frames % 30 == 1) ph = net_panel0 && readable(net_panel0, 0x460) ? hfnv(0xcbf29ce484222325ull, G2H(net_panel0), 0x460) : 0;
+    if (frames % 30 == 1) { u8 panel[0x460]; ph = net_panel0 && peek(net_panel0, panel, sizeof panel) ? hfnv(0xcbf29ce484222325ull, panel, sizeof panel) : 0; }
     u64 v[6] = {(u64)rm, cnt, num, rg, ld32(0x710530a968ull), ph};
     if (memcmp(v, seen, sizeof v) && frames < 20000)
         fprintf(stderr, "[rb] results: frame %lld after the fight: result mode %llu, entry count %llu, fighters %llu, ready-go %llu, stage choice %llu, panel 1 %016llx\n",
@@ -7110,14 +7136,14 @@ static void online_here_busy(void) {
 #define ARENA_LIST_PTR 0x71052ab958ull
 static int arena_names(char (*out)[33], int max) {
     int n = 0;
-    if (!readable(ARENA_LIST_PTR, 8)) return 0;
-    u64 p = ld64(ARENA_LIST_PTR);
-    if (!p || (p & 7) || !readable(p + 0x40018, 8 * 120)) return 0;
-    p += 0x40018;
-    for (int i = 0; i < 8 && n < max; i++, p += 120) {
-        u64 id = ld64(p); u32 len = ld32(p + 44);
-        if (!id || id != ld64(p + 8) || !len || len > 16) break;
-        const u16 *w = G2H(p + 48);
+    struct { u64 id, again; u8 session[28]; u32 len; u16 name[36]; } list[8];
+    _Static_assert(sizeof list == 8 * 120, "the arena's list, 120 bytes a member");
+    u64 p = 0;
+    if (!peek(ARENA_LIST_PTR, &p, 8) || !p || (p & 7) || !peek(p + 0x40018, list, sizeof list)) return 0;
+    for (int i = 0; i < 8 && n < max; i++) {
+        u32 len = list[i].len;
+        if (!list[i].id || list[i].id != list[i].again || !len || len > 16) break;
+        const u16 *w = list[i].name;
         int k = 0;
         u32 j = 0;
         for (; j < len && w[j]; j++) {   /* (UTF-8, as net_player_name's; what the note's font lacks it shows as it does elsewhere) */
@@ -7135,9 +7161,9 @@ const char *net_player_name(void);   /* (net_relay.c) */
 /* An older version doesn't say its player's name: the arena's names less this player's and those that were said are theirs. */
 static void arena_name_rest(RbmHere *h, int n) {
     char all[8][33];
-    int left = 0, k = arena_names(all, 8);
+    int left = 0, k;
     for (int i = 0; i < n; i++) left += !h[i].name[0];
-    if (!left || !k) return;
+    if (!left || !(k = arena_names(all, 8))) return;   /* (every name said, or nobody here: nothing asked) */
     for (int i = -1; i < n; i++) {
         const char *said = i < 0 ? net_player_name() : h[i].name;
         if (!said || !*said) continue;
@@ -7155,7 +7181,7 @@ static void arena_name_rest(RbmHere *h, int n) {
 void menu_arena_note(const char *text, int kind);   /* (gpu_menu.c) */
 /* (a match's fighters are there, from its loading to the end of its results: FighterManager's entry count, impl + 0xa0. The note is the
  * arena's alone: without this it lay over the results screen) */
-static int note_fighters(void) { u64 impl = fm_impl(); return impl && readable(impl + 0xa0, 4) && ld32(impl + 0xa0) > 0; }
+static int note_fighters(void) { u64 impl = fm_impl(); u32 n = 0; return impl && peek(impl + 0xa0, &n, 4) && n > 0; }
 /* This game's own rollback is off (rbw_say_off's thread, twice a second): its player is told too, in an arena with others, outside fights. */
 void rb_off_note(void) {
     static int on = -1, was;
@@ -7201,7 +7227,7 @@ static void online_arena_note(void) {
     char text[400];
     arena_name_rest(h, n);
     int kind = rbm_arena_note(h, n, text, sizeof text);
-    if (note_fighters()) kind = -1;
+    if (kind >= 0 && note_fighters()) kind = -1;   /* (nobody else here: nothing to show, nothing asked) */
     menu_arena_note(kind < 0 ? NULL : text, kind);
     if (kind != said || strcmp(text, was)) {
         int by[RBH_FULL + 1] = {0};

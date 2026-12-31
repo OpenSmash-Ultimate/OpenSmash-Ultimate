@@ -160,7 +160,8 @@ namespace OpenSmash.Core.Arena
             "arena_menu" => "SSBU Arena's menu is missing from its game files. Repair them, or play with the original menu.",
             "game_code" => "SSBU Arena's game code has to be built again (a few minutes).",
             "shared_data" => "OpenSmash's game files moved or changed: SSBU Arena has to link them again.",
-            "no_pass" => "The online pass was refused. Retry; if it happens again, sign in again.",
+            "no_pass" => PcDate.FarOff ? "The online pass was refused: this PC's date and time are wrong. Set them, then retry."
+                                       : "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.",
             _ => "Something went wrong in SSBU Arena. Retry, or send the logs.",
         };
 

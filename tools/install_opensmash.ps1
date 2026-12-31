@@ -1818,6 +1818,7 @@ function Get-PackagesAdvice {
 }
 
 $PackagesMissing = 'The packages are still missing after pip install.'
+$PipFailed = 'get-pip.py failed (see above).'
 
 $Py7zr = 'py7zr==1.1.4'   # (pinned: update after checking a newer one)
 
@@ -1866,7 +1867,7 @@ function Add-PythonPackages {
         if ($DryRun) { Write-Would 'add pip with get-pip.py' } else {
             $getpip = Join-Path $Root 'deps\get-pip.py'
             Invoke-Download $GetPipUrl $getpip 'get-pip.py (adds pip)'
-            if ((Invoke-Python @($getpip, '--no-warn-script-location')) -ne 0) { throw 'get-pip.py failed (see above).' }
+            if ((Invoke-Python @($getpip, '--no-warn-script-location')) -ne 0) { throw $PipFailed }
             Remove-Item -LiteralPath $getpip -Force
         }
     }
@@ -1925,9 +1926,10 @@ function Step-Python {
         # (a venv of the PC's Python: our own instead of it. Our own from an earlier run whose packages are there for pip but do not
         # load - files an antivirus took -: every Resume stopped here again, so it is set up again, once. Else trying again changes
         # nothing. No network fails the same way here, and Install-OwnPython then says so, before it removes anything)
+        # (0.6.7: or files of it are gone, so that even pip does not start: No module named 'select'.)
         $missing = $_.Exception.Message -eq $PackagesMissing
         $fromVenv = $Script:Python[0] -eq (Join-Path $venv 'Scripts\python.exe')
-        $stuck = $missing -and -not $new -and $Script:Python[0] -eq (Join-Path $Root 'deps\python\python.exe')
+        $stuck = ($missing -or $_.Exception.Message -eq $PipFailed) -and -not $new -and $Script:Python[0] -eq (Join-Path $Root 'deps\python\python.exe')
         if ($DryRun) { throw }
         if (-not $fromVenv -and -not $stuck) { if ($missing) { throw (Get-PackagesAdvice) }; throw }
         if ($stuck) { Write-Warn "$($_.Exception.Message) Setting up deps\python again, once." }

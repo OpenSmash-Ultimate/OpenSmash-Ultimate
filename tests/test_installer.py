@@ -1641,6 +1641,23 @@ class InstallerDecisionTests(unittest.TestCase):
                 self.assertIn(f'setups={setups}', out)
                 self.assertEqual('ImportError: blocked' in out, pip == 0, out)     # (the log says which package, and why)
 
+    def test_own_python_with_files_gone_is_set_up_again_once(self):
+        """deps\\python there, but pip does not even start ("No module named 'select'"): get-pip.py failed at every try (0.6.6)."""
+        for whole, told, setups in ((1, 'uses=own', 1), (9, 'get-pip.py failed', 1)):   # (after how many set-ups pip works)
+            with self.subTest(whole=whole), tempfile.TemporaryDirectory() as top:
+                own = Path(top) / 'deps' / 'python' / 'python.exe'
+                own.parent.mkdir(parents=True)
+                own.write_text('')
+                out = ps_text(self.PYTHON_MOCKS + f"$Root = '{top}'; $global:setups = 0; function Find-VenvBase {{ $null }}; "
+                              "function Test-PythonCommand { '3.14.8' }; function Get-PythonFault { $null }; "
+                              "function Invoke-Download { param($u, $to) [IO.File]::WriteAllText($to, '') }; "
+                              f"function Invoke-Python {{ if ($global:setups -lt {whole}) {{ 1 }} else {{ 0 }} }}; "
+                              f"function Get-PythonOutput {{ param($a) @{{ Code = [int]($a[1] -eq 'pip' -and $global:setups -lt {whole}); Output = '' }} }}; "
+                              f"function Install-OwnPython {{ $global:setups++; @{{ Command = @('{own}'); Version = '3.14.8' }} }}; "
+                              "try { Step-Python; 'uses=own' } catch { $_.Exception.Message }; 'setups=' + $global:setups; $global:said")
+                self.assertIn(told, out)
+                self.assertIn(f'setups={setups}', out)
+
     def test_own_python_is_unpacked_again_when_damaged(self):
         for bad, told in ((1, 'uses=3.14.8'), (2, 'does not work after two downloads')):
             with self.subTest(bad=bad), tempfile.TemporaryDirectory() as top:

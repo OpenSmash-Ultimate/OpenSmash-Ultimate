@@ -414,6 +414,22 @@ static class Program
             Check(Directory.GetFiles(root).All(f => !Path.GetFileName(f).StartsWith(".opensmash-write-test")), "writable: the test file removed");
             if (OperatingSystem.IsWindows())
             {
+                // C:\ as Windows has it: folders can be made in it, files cannot
+                string Dir(string name, string denied)
+                {
+                    string at = Path.Combine(root, name); Directory.CreateDirectory(at);
+                    using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("icacls", "\"" + at + "\" /deny *S-1-1-0:(" + denied + ")") { UseShellExecute = false, RedirectStandardOutput = true });
+                    p.StandardOutput.ReadToEnd(); p.WaitForExit(); return at;
+                }
+                string drive = Dir("drive", "WD"), closed = Path.GetDirectoryName(Dir(Path.Combine("closed", "OpenSmash"), "WD")), open = Path.Combine(root, "open"), full = Path.Combine(root, "full");
+                bool files = true; try { File.WriteAllText(Path.Combine(drive, "x"), "x"); } catch (UnauthorizedAccessException) { files = false; }
+                Check(!files && InstallFiles.CannotWrite(Path.Combine(drive, "OpenSmash")) == null && !Directory.EnumerateFileSystemEntries(drive).Any(), "writable: a new folder where only folders can be made, nothing left behind");
+                Check(InstallFiles.CannotWrite(drive) != null && InstallFiles.CannotWrite(Path.Combine(closed, "OpenSmash")) != null, "writable: refused where files cannot be made");
+                long? Free(string at) => at == full ? 1 : 100_000_000_000;
+                Check(InstallFiles.OtherPlace(closed, 12, Free, new[] { closed, "", full, open }) == open, "another place: the first that can be written to and has room");
+                Check(InstallFiles.OtherPlace(closed, 12, Free, new[] { closed, full }) == full && InstallFiles.OtherPlace(closed, 12, Free, new[] { closed }) == null, "another place: without room better than none, and none");
+                Directory.CreateDirectory(Path.Combine(open, "OpenSmash")); File.WriteAllText(Path.Combine(open, "OpenSmash", "mine.txt"), "x");
+                Check(InstallFiles.OtherPlace(closed, 12, Free, new[] { open }) == null, "another place: not one with other files in it");
                 string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
                 Check(InstallFiles.Protected(Path.Combine(pf, "OpenSmash")) && !InstallFiles.Protected(root), "writable: Program Files is protected");
                 string said = InstallFiles.CannotWrite(Path.Combine(pf, "OpenSmash-test-" + Guid.NewGuid().ToString("N")));

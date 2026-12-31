@@ -547,6 +547,12 @@ static class OddAnswerChecks
         foreach (var (said, wrong) in new[] { ($"<urlopen error {python}>", true), ($"Python could not check the certificate of github.com ({python}): downloading through curl.exe (Windows' own HTTPS) instead\nclang-cl failed", false),
             ("curl could not download https://x/: curl: (60) schannel: SEC_E_CERT_EXPIRED (0x80090328)", true), ("HDR didn't download (github.com: Check your PC's date and time.): try again", true) })
             Check(PcDate.Wrong(said) == wrong, $"date: \"{said}\" is {(wrong ? "" : "not ")}the PC's date");
+        // the clock itself, by the date of the accounts server's answers: what a refused online pass says
+        var here = DateTimeOffset.UtcNow; string Refused() => OpenSmash.Core.Arena.ArenaText.Error("no_pass");
+        PcDate.Answered(here.AddMinutes(-30), here); Check(PcDate.FarOff && PcDate.Ahead.TotalMinutes == 30 && Refused().Contains("date and time are wrong"), "date: a clock half an hour ahead");
+        PcDate.Answered(null, here); Check(PcDate.FarOff, "date: an answer without a date says nothing");
+        PcDate.Answered(here.AddMinutes(3), here); Check(!PcDate.FarOff && Refused().Contains("Check this PC's date"), "date: three minutes are near enough");
+        PcDate.Answered(here, here);
         if (!OperatingSystem.IsLinux()) { Console.WriteLine("note: real certificates with other dates are checked on Linux, where a program can be told which root to trust"); return; }
         Directory.CreateDirectory(root); string trusted = Path.Combine(root, "root.pem"); File.WriteAllText(trusted, "");
         var info = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardError = true };

@@ -96,16 +96,31 @@ static class StabilityChecks
             Check(s.GetSetting("volume") == "40", "settings that can't be read again keep their values");
             Check(true, $"{files.Length} files held by another program, or a folder in their place: the launcher opens and so do its pages");
 
-            // a mods tool that never ends: what is clicked meanwhile is passed over, so the launcher must come back by itself
+            // a mods tool that never ends: most of what is clicked meanwhile is passed over, so the launcher must come back by itself
             string tool = Path.Combine(root, "tools", "os_mods.py"); File.WriteAllText(tool, "import time\nprint('{', flush=True)\ntime.sleep(20)\n");
             var patience = MainWindow.ModStatusPatience; MainWindow.ModStatusPatience = TimeSpan.FromSeconds(1); s.Navigate("mods");
             try
             {
                 var check = (Task)typeof(MainWindow).GetMethod("CheckExternalChanges", Any)!.Invoke(window, [false, true])!;
+                foreach (var (press, page) in new[] { ("act:browse", "mods_browser"), ("act:setup", "setup_modding") }) { s.Navigate("mods_home"); typeof(MainWindow).GetMethod("Action", Any)!.Invoke(window, [press]); Check(!check.IsCompleted && s.CurrentView == page, $"{press} opens its page while the mods are looked at ({s.CurrentView})"); }
+                var told = new List<string>(); s.MarketplaceTold = told.Add; s.Navigate("mods_browser");
+                void Ask(string type) => typeof(MainWindow).GetMethod("MarketplaceMessage", Any)!.Invoke(window, [System.Text.Json.JsonSerializer.Serialize(new { type, modId = "77", fileId = "770", name = "Red Suit" }), false, false]);
+                Ask("install"); Check(!check.IsCompleted && s.ModQueue.Count == 1 && told.Any(l => l.Contains("waiting")) && !told.Any(l => l.Contains("error")), "a mod asked for while the mods are looked at waits for its turn, and is not refused");
+                s.ModQueue.Clear(); told.Clear(); Ask("remove"); Check(!s.HasPrompt && told.Any(l => l.Contains("waiting")) && !told.Any(l => l.Contains("error")), "one to be removed waits as well");
                 for (var waited = Stopwatch.StartNew(); !check.IsCompleted && waited.Elapsed.TotalSeconds < 10;) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(10); }
                 Check(check.IsCompleted && s.HasPrompt && !(bool)typeof(MainWindow).GetField("_checkingChanges", Any)!.GetValue(window)!, "a mods tool that hangs is ended, and said");
+                var never = OpenSmash.Visuals.ClassicSurface.NotForEver(new TaskCompletionSource<string>().Task, TimeSpan.FromMilliseconds(100));
+                for (var waited = Stopwatch.StartNew(); !never.IsCompleted && waited.Elapsed.TotalSeconds < 5;) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(10); }
+                Check(never.IsCompletedSuccessfully, "a web view that never answers does not hold the look at the mods");
             }
             finally { MainWindow.ModStatusPatience = patience; File.WriteAllText(tool, ""); s.Activate("modal:yes"); }
+            {   // the look ends well: the question comes, and the mod no longer waits on the page, whatever is answered
+                var told = new List<string>(); s.MarketplaceTold = told.Add; var looking = typeof(MainWindow).GetField("_checkingChanges", Any)!; looking.SetValue(window, true);
+                typeof(MainWindow).GetMethod("MarketplaceMessage", Any)!.Invoke(window, [System.Text.Json.JsonSerializer.Serialize(new { type = "remove", modId = "77", fileId = "770", name = "Red Suit" }), false, false]);
+                bool asked = s.HasPrompt; looking.SetValue(window, false);
+                for (var waited = Stopwatch.StartNew(); !s.HasPrompt && waited.Elapsed.TotalSeconds < 5;) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(10); }
+                Check(!asked && s.HasPrompt && told.Count > 1 && told[0].Contains("waiting") && told[^1].Contains("gone"), "a mod to be removed is asked about after the look, and Cancel leaves nothing waiting"); s.Activate("modal:no"); s.MarketplaceTold = null;
+            }
 
             // a folder that the system opens with nothing (no xdg-open, or it is gone)
             if (!OperatingSystem.IsMacOS()) { string gone = Path.Combine(root, "no such folder"), was = Environment.GetEnvironmentVariable("PATH")!; try { if (OperatingSystem.IsLinux()) Environment.SetEnvironmentVariable("PATH", ""); s.OpenOrSay(gone); } finally { Environment.SetEnvironmentVariable("PATH", was); } Check(s.HasPrompt, "a folder that can't be opened is named"); s.Activate("modal:yes"); }

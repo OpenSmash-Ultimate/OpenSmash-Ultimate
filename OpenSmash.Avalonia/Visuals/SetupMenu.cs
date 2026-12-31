@@ -103,7 +103,7 @@ public sealed partial class ClassicSurface
         "build" => _running ? "act:stop" : _succeeded ? SetupDone : StoppedAtFiles ? "act:back" : "act:resume",
         "log" => "log",
         "download" => "bootstrap:cancel",
-        _ => "bootstrap:download",
+        _ => _bootstrapPlace == FolderState.Refused && BootstrapOther != "" ? "bootstrap:other" : "bootstrap:download",
     };
     string SetupDone => _jobKind == "install" && !_jobDry ? "act:continue" : "act:back";
 
@@ -226,7 +226,8 @@ public sealed partial class ClassicSurface
         if (id == "act:check" && CheckingFiles) { Refuse(Key.Right); return true; }
         if (id == "act:home") { if (Installed && !_running) LeaveSetup(); return true; }
         if (id == "opt:save_disk") { ToggleSaveDisk(); return true; }
-        if (id == "bootstrap:download" && _bootstrapPlace == FolderState.Taken) { _setupSel = "bootstrap:browse"; Refuse(Key.Down); return true; }
+        if (id == "bootstrap:other") { if (BootstrapOther != "") { SetBootstrapParent(BootstrapOther); _setupSel = "bootstrap:download"; } return true; }
+        if (id == "bootstrap:download" && _bootstrapPlace is FolderState.Taken or FolderState.Refused) { _setupSel = "bootstrap:browse"; Refuse(Key.Down); return true; }
         if (id == "act:check") _verdict = null;   // (asked for: looked at anew)
         if (id is "act:install" or "act:check" && _view == "setup" && SetupNeeds(id == "act:install")) return true;
         if (id == "setup:terms") { OpenOrSay("https://go.microsoft.com/fwlink/?LinkId=2327714"); return true; }

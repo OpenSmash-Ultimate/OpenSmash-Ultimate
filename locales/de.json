@@ -854,7 +854,6 @@
     "SSBU Arena's menu is missing from its game files. Repair them, or play with the original menu.": "Das Menü von SSBU Arena fehlt in seinen Spieldateien. Repariere sie oder spiele mit dem Originalmenü.",
     "SSBU Arena's game code has to be built again (a few minutes).": "Der Spielcode von SSBU Arena muss neu erstellt werden (ein paar Minuten).",
     "OpenSmash's game files moved or changed: SSBU Arena has to link them again.": "Die Spieldateien von OpenSmash wurden verschoben oder geändert: SSBU Arena muss sie neu verknüpfen.",
-    "The online pass was refused. Retry; if it happens again, sign in again.": "Der Online-Pass wurde abgelehnt. Versuche es erneut; passiert es wieder, melde dich erneut an.",
     "Something went wrong in SSBU Arena. Retry, or send the logs.": "In SSBU Arena ist etwas schiefgelaufen. Versuche es erneut oder sende die Protokolle.",
     "SSBU Arena is installed.": "SSBU Arena ist installiert.",
     "SSBU Arena is up to date.": "SSBU Arena ist auf dem neuesten Stand.",
@@ -2179,6 +2178,11 @@
     "Your account's name is used while you are signed in.": "Solange du angemeldet bist, wird der Name deines Kontos verwendet.",
     "Making your save file": "Dein Spielstand wird angelegt",
     "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "Dieses Match kann nicht gespielt werden: Deine Mods und die des anderen Spielers ändern das Spiel auf unterschiedliche Weise. Skins dürfen verschieden sein.",
-    "Your mods and the other player's are different: the match may go out of sync.": "Deine Mods und die des anderen Spielers sind verschieden: Das Match kann asynchron werden."
+    "Your mods and the other player's are different: the match may go out of sync.": "Deine Mods und die des anderen Spielers sind verschieden: Das Match kann asynchron werden.",
+    "Windows does not let OpenSmash write to this folder. It can go here instead: {0}": "Windows lässt OpenSmash in diesen Ordner nicht schreiben. Stattdessen geht es hier: {0}",
+    "Use that folder": "Diesen Ordner nehmen",
+    "OpenSmash goes into {0}.": "OpenSmash kommt nach {0}.",
+    "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "Der Online-Pass wurde abgelehnt: Datum und Uhrzeit dieses PCs stimmen nicht. Stelle sie ein und versuche es erneut.",
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "Der Online-Pass wurde abgelehnt. Prüfe Datum und Uhrzeit dieses PCs und versuche es erneut; passiert es wieder, melde dich erneut an."
   }
 }

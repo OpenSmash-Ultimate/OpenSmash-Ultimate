@@ -87,14 +87,26 @@ public sealed partial class ClassicSurface
     public string[] InstalledModFolders => _mods.Select(m => m.Name).ToArray();
 
     // The shipped HTML/CSS is the original page. Only its transport changes on WebKit.
-    public static string MarketplaceHtml()
+    public static string MarketplaceHtml() => MarketplaceHtml(MarketplaceFonts.Value);
+    static string MarketplaceHtml(string fonts)
     {
         using var stream = typeof(ClassicSurface).Assembly.GetManifestResourceStream("MarketplaceHtml.html")!;
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd().Replace("const wv = window.chrome && window.chrome.webview;",
             "const wv = { postMessage: value => invokeCSharpAction(JSON.stringify(value)) };")
-            .Replace("/*@osm-fonts*/", MarketplaceFonts.Value)
+            .Replace("/*@osm-fonts*/", fonts)
             .Replace("<head>", "<head><script>" + Launcher.UiLocale.WebScript + LocaleScript.Value + "</script>");
+    }
+    // (0.6.7) WebView2 takes a page of at most 1.5 million letters and refuses a longer one (E_INVALIDARG). The fonts and the Japanese
+    // texts are more than that together: Browse mods did not open in Japanese on Windows. Such a page goes without its fonts, which
+    // follow as a script once it stands. (measured, tests/desktop-native: 1,342,807 taken, 1,573,886 refused)
+    internal const int PageLetters = 1_400_000;
+    internal static (string Page, string Later) MarketplacePage(string colors, bool windows)
+    {
+        string With(string fonts) => MarketplaceHtml(fonts).Replace("</head>", "<script>document.addEventListener('DOMContentLoaded',()=>{" + colors + "});</script></head>");
+        string page = With(MarketplaceFonts.Value);
+        return !windows || page.Length <= PageLetters ? (page, "")
+            : (With(""), "document.head.appendChild(Object.assign(document.createElement('style'),{textContent:" + System.Text.Json.JsonSerializer.Serialize(MarketplaceFonts.Value) + "}));0");
     }
     static readonly Lazy<string> LocaleScript = new(() =>
     {
@@ -187,12 +199,14 @@ public sealed partial class ClassicSurface
             view.WebMessageReceived += (_, e) => { if(_marketplace == view && e.Body is {} body) MarketplaceMessage?.Invoke(body); };
             // (after the web view's own steps for it)
             view.AdapterCreated += (_, _) => Dispatcher.UIThread.Post(() => { if (_marketplaceLeft == view) DropMarketplace(view); });
-            view.NavigationCompleted += (_, e) =>
+            var (page, later) = MarketplacePage(ColorScript(), OperatingSystem.IsWindows());
+            view.NavigationCompleted += async (_, e) =>
             {
+                if (e.IsSuccess && later != "") { string fonts = later; later = ""; try { await view.InvokeScript(fonts); } catch (Exception error) { System.Diagnostics.Trace.WriteLine(error); } return; }
                 if (!e.IsSuccess && _marketplace == view) MarketplaceFailed("The system web view could not load the mod browser.");
             };
             // (macOS calls a page without an address http://localhost:12345/, and NavigationStarted turned the launcher's own page away as a link)
-            view.NavigateToString(MarketplaceHtml().Replace("</head>", "<script>document.addEventListener('DOMContentLoaded',()=>{" + ColorScript() + "});</script></head>"), OperatingSystem.IsMacOS() ? new Uri("about:blank") : null);
+            view.NavigateToString(page, OperatingSystem.IsMacOS() ? new Uri("about:blank") : null);
             _marketplace = view; WebViewUsed = true; _marketplaceAhead = ahead;
             LogicalChildren.Add(view);
             VisualChildren.Add(view);
@@ -225,7 +239,7 @@ public sealed partial class ClassicSurface
 
     /// <summary>an error of the system's web view while it starts, which it throws at the window's thread and not at who opened it.
     /// The launcher closing in that moment brings it as well: its window goes, and nothing can wait for the web view.</summary>
-    internal static bool IsWebViewStart(Exception error) => error is System.Runtime.InteropServices.COMException && error.StackTrace?.Contains("Avalonia.Controls.NativeWebView") == true;
+    internal static bool IsWebViewStart(Exception error) => error is System.Runtime.InteropServices.COMException or ArgumentException && error.StackTrace?.Contains("Avalonia.Controls.NativeWebView") == true;
     bool _marketplaceWatched;
     void WatchMarketplaceStart()
     {
@@ -262,7 +276,15 @@ public sealed partial class ClassicSurface
     {
         MarketplaceTold?.Invoke(script);
         if (!Dispatcher.UIThread.CheckAccess()) { await Dispatcher.UIThread.InvokeAsync(() => MarketplaceScript(script)); return; }
-        if (_marketplace != null) try { await _marketplace.InvokeScript(script); } catch (Exception error) { System.Diagnostics.Trace.WriteLine(error); }
+        if (_marketplace != null) try { await NotForEver(_marketplace.InvokeScript(script), ScriptPatience); } catch (Exception error) { System.Diagnostics.Trace.WriteLine(error); }
+    }
+    // (0.6.7) A web view that is unseen, or was closed meanwhile, may never answer. The look at the mods waited for it, for ever: Browse
+    // mods and Plugins did nothing any more, and every mod that was to be installed was refused.
+    static readonly TimeSpan ScriptPatience = TimeSpan.FromSeconds(3);
+    internal static async Task NotForEver(Task told, TimeSpan patience)
+    {
+        if (await Task.WhenAny(told, Task.Delay(patience)) == told) await told;
+        else _ = told.ContinueWith(t => System.Diagnostics.Trace.WriteLine(t.Exception), TaskContinuationOptions.OnlyOnFaulted);
     }
 
     void UpdateMarketplace()
