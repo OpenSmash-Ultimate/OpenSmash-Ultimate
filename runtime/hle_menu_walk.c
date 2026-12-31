@@ -304,7 +304,13 @@ static void walk_frame_end(Cpu *c, const u64 args[8], void *unused) {
     (void)args; (void)unused;
     if (!menu_walk_on()) return;
     static u64 main_since, sent_local_at;
+    static int local_tries;
     u64 t = GetTickCount64();
+
+    if (menu_lobby_refused()) {
+        end("lobby refused connection");
+        return;
+    }
 
     u64 q = r64(LAYERS);
     if (!q || q == LAYERS) return;
@@ -321,10 +327,15 @@ static void walk_frame_end(Cpu *c, const u64 args[8], void *unused) {
         if (to_menu || swap_waiting()) return;
         int idle = !r32(layer + 0x30) && !*P(u8, layer + 0x8c) && !r64(queue + 0x10);
         if (idle && t - main_since >= 250 && (!sent_local_at || t - sent_local_at >= 1000)) {
+            if (local_tries >= 2) {
+                end("Local Wireless bounced back to MainMenuScene");
+                return;
+            }
             hook_local_inner_once();
             if (enter_local_wireless(c)) {
+                local_tries++;
                 sent_local_at = t;
-                fprintf(stderr, "[walk] native transition: MainMenuScene -> LocalTopScene\n");
+                fprintf(stderr, "[walk] native transition: MainMenuScene -> LocalTopScene (try %d)\n", local_tries);
                 fflush(stderr);
             }
         }
