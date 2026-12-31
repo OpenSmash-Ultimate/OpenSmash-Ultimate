@@ -59,7 +59,9 @@ public sealed partial class MainWindow
         string plain=PlainLine(said);
         return plain!=said?plain:lines[0]+"\n"+said;
     }
-    internal static string LastError(string[] lines)=>lines.Skip(1).LastOrDefault(l=>Regex.IsMatch(l,@"\b(\w*error|failed|fatal|cannot|could not|denied|in use)\b",RegexOptions.IgnoreCase))??"";
+    // (not what Linux' loader says of Steam's overlay, "ERROR: ld.so: object ... from LD_PRELOAD cannot be preloaded ...: ignored.", once
+    // for every program an update starts: it changes nothing, and hid what had stopped the update)
+    internal static string LastError(string[] lines)=>lines.Skip(1).LastOrDefault(l=>!l.Contains("ld.so: object")&&Regex.IsMatch(l,@"\b(\w*error|failed|fatal|cannot|could not|denied|in use)\b",RegexOptions.IgnoreCase))??"";
     /// <summary>what the player reads of a check that failed; the log has the rest</summary>
     internal static string UpdateSays(Exception error)=>(error is InvalidOperationException?error.InnerException:error) switch
     {
