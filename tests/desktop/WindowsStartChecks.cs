@@ -66,6 +66,26 @@ static class WindowsStartChecks
             check(WindowsStart.FindInstall(own) == Path.GetFullPath(own), "the folder the launcher is in comes before the remembered one");
             InstallFolder.Remember(Path.Combine(root, "gone"));
             check(WindowsStart.FindInstall(downloads) == null, "a remembered folder that is gone is not opened");
+            string gone = Path.Combine(root, "gone");
+            check(WindowsStart.GoneInstall() == gone, "and it is known which one it was");
+            string Asked(params string[] args)
+            {
+                var page = new SetupChecks.Page(args, downloads);
+                try
+                {
+                    var asked = typeof(OpenSmash.Visuals.ClassicSurface).GetField("_modal", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(page.S);
+                    string Of(string field) => asked == null ? "" : (string)asked.GetType().GetField(field)!.GetValue(asked)!;
+                    string said = Of("Title") + "|" + Of("Yes") + "|" + Of("No") + "|" + Of("Body").Contains(gone);
+                    if (asked != null) page.S.Activate("modal:no");
+                    check(page.S.IsFirstRun && !page.S.HasPrompt, "the first page is there behind it, to install again");
+                    return said;
+                }
+                finally { page.Window.Close(); }
+            }
+            check(Asked() is "OpenSmash can't be found|Choose folder|Install again|True", "an install that is gone is said before a new one is made: " + Asked());
+            check(Asked("--first-run") == "|||False", "a first start that was asked for asks nothing");
+            InstallFolder.Remember(install);
+            check(WindowsStart.GoneInstall() == null, "one that is there is not gone");
         }
         finally { Environment.SetEnvironmentVariable("OPENSMASH_SETTINGS_DIR", before); }
 

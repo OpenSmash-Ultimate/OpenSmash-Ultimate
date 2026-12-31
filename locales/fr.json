@@ -2186,6 +2186,9 @@
     "Use that folder": "Utiliser ce dossier",
     "OpenSmash goes into {0}.": "OpenSmash ira dans {0}.",
     "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "Le pass en ligne a été refusé : la date et l'heure de ce PC sont fausses. Réglez-les, puis réessayez.",
-    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "Le pass en ligne a été refusé. Vérifiez la date et l'heure de ce PC, puis réessayez ; si cela se reproduit, reconnectez-vous."
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "Le pass en ligne a été refusé. Vérifiez la date et l'heure de ce PC, puis réessayez ; si cela se reproduit, reconnectez-vous.",
+    "OpenSmash can't be found": "OpenSmash est introuvable",
+    "Install again": "Réinstaller",
+    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash est installé dans {0}, mais ce dossier est introuvable pour le moment. S'il est sur un autre disque, branchez-le et rouvrez OpenSmash. Si vous l'avez déplacé, choisissez le dossier où il se trouve maintenant. Vous pouvez aussi tout réinstaller."
   }
 }

@@ -2185,6 +2185,9 @@
     "Use that folder": "そのフォルダーを使う",
     "OpenSmash goes into {0}.": "OpenSmash は {0} に入ります。",
     "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "オンラインパスが拒否されました。この PC の日付と時刻が正しくありません。直してから再試行してください。",
-    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "オンラインパスが拒否されました。この PC の日付と時刻を確認してから再試行してください。再び起きる場合は、サインインし直してください。"
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "オンラインパスが拒否されました。この PC の日付と時刻を確認してから再試行してください。再び起きる場合は、サインインし直してください。",
+    "OpenSmash can't be found": "OpenSmash が見つかりません",
+    "Install again": "もう一度インストール",
+    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash は {0} にインストールされていますが、このフォルダーが見つかりません。別のドライブにある場合は、接続してから OpenSmash を開き直してください。移動した場合は、今あるフォルダーを選んでください。最初からインストールし直すこともできます。"
   }
 }

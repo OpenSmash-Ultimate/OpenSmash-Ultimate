@@ -85,6 +85,9 @@ static class WindowsStart
         return remembered.Length > 0 && Project.IsProject(remembered) ? remembered : null;
     }
 
+    /// <summary>(every system) the remembered folder when there is no OpenSmash in it now: moved by hand, or its drive is away. null: none is remembered, or it is there</summary>
+    internal static string? GoneInstall() => InstallFolder.Remembered() is { Length: > 0 } remembered && !Project.IsProject(remembered) ? remembered : null;
+
     static bool TakeInstance(bool wait)
     {
         try

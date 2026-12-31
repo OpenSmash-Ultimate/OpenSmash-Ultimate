@@ -2185,6 +2185,9 @@
     "Use that folder": "그 폴더 사용",
     "OpenSmash goes into {0}.": "OpenSmash는 {0}에 들어갑니다.",
     "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "온라인 패스가 거부되었습니다. 이 PC의 날짜와 시간이 잘못되었습니다. 맞춘 다음 다시 시도하세요.",
-    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "온라인 패스가 거부되었습니다. 이 PC의 날짜와 시간을 확인한 뒤 다시 시도하고, 또 발생하면 다시 로그인하세요."
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "온라인 패스가 거부되었습니다. 이 PC의 날짜와 시간을 확인한 뒤 다시 시도하고, 또 발생하면 다시 로그인하세요.",
+    "OpenSmash can't be found": "OpenSmash를 찾을 수 없습니다",
+    "Install again": "다시 설치",
+    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash는 {0}에 설치되어 있지만 지금 그 폴더를 찾을 수 없습니다. 다른 드라이브에 있다면 연결한 다음 OpenSmash를 다시 여세요. 옮겼다면 지금 있는 폴더를 선택하세요. 처음부터 다시 설치할 수도 있습니다."
   }
 }
