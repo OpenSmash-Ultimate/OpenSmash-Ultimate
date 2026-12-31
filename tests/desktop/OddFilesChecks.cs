@@ -94,6 +94,12 @@ static class OddFilesChecks
         {
             p.S.SetBootstrapParent(own); p.Step(); Check(p.S.BootstrapHere && p.S.BootstrapTarget == own, "the first page offers to open it"); Snap(p, "own-folder");
             p.S.SetBootstrapParent(Path.GetDirectoryName(taken)!); p.Step(); p.Asked.Clear(); p.S.Activate("bootstrap:download"); Check(p.Asked.Count == 0 && File.Exists(keep), "a folder with other things in it is left alone");
+            // a folder Windows refuses: said before the download, with one that works a press away
+            string shut = Dir(at, "shut"), room = Dir(at, "room"); p.S.RefusedForTest = f => f.StartsWith(shut) ? "no" : null; p.S.OtherPlacesForTest = [room];
+            p.S.SetBootstrapParent(shut); p.Step(); p.Step(); p.Asked.Clear(); Check(p.S.BootstrapOther == room && p.Chosen == "bootstrap:other", $"a refused folder: another is offered ({p.S.BootstrapOther}, {p.Chosen})"); Snap(p, "refused-folder");
+            p.S.Activate("bootstrap:download"); Check(p.Asked.Count == 0, "nothing is downloaded for a refused folder");
+            p.S.Activate("bootstrap:other"); p.Step(); Check(p.S.BootstrapParent == room && p.Chosen == "bootstrap:download" && p.Asked.Count == 0, "the offered folder is taken"); p.S.Activate("bootstrap:download"); Check(p.Asked.Contains("bootstrap:download"), "and the download can start");
+            p.S.OtherPlacesForTest = []; p.S.SetBootstrapParent(shut); p.Step(); p.Asked.Clear(); p.S.Activate("bootstrap:download"); Check(p.S.BootstrapOther == "" && p.Asked.Count == 0, "no other place: the player chooses one");
             Check(MainWindow.DownloadTrouble(new DirectoryNotFoundException("Could not find a part of the path")) == "This folder is gone. Choose another one.", "a drive that is gone is said in words");
         }
         finally { p.Window.Close(); }

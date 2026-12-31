@@ -854,7 +854,6 @@
     "SSBU Arena's menu is missing from its game files. Repair them, or play with the original menu.": "Le menu de SSBU Arena est absent de ses fichiers du jeu. Réparez-les ou jouez avec le menu original.",
     "SSBU Arena's game code has to be built again (a few minutes).": "Le code du jeu de SSBU Arena doit être recompilé (quelques minutes).",
     "OpenSmash's game files moved or changed: SSBU Arena has to link them again.": "Les fichiers du jeu d’OpenSmash ont été déplacés ou modifiés : SSBU Arena doit les relier à nouveau.",
-    "The online pass was refused. Retry; if it happens again, sign in again.": "Le pass en ligne a été refusé. Réessayez ; si cela se reproduit, reconnectez-vous.",
     "Something went wrong in SSBU Arena. Retry, or send the logs.": "Un problème est survenu dans SSBU Arena. Réessayez ou envoyez les journaux.",
     "SSBU Arena is installed.": "SSBU Arena est installé.",
     "SSBU Arena is up to date.": "SSBU Arena est à jour.",
@@ -2179,6 +2178,11 @@
     "Your account's name is used while you are signed in.": "Tant que vous êtes connecté, le nom de votre compte est utilisé.",
     "Making your save file": "Création de votre sauvegarde",
     "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "Ce match ne peut pas être joué : vos mods et ceux de l'autre joueur modifient le jeu différemment. Les skins peuvent être différents.",
-    "Your mods and the other player's are different: the match may go out of sync.": "Vos mods et ceux de l'autre joueur sont différents : le match peut se désynchroniser."
+    "Your mods and the other player's are different: the match may go out of sync.": "Vos mods et ceux de l'autre joueur sont différents : le match peut se désynchroniser.",
+    "Windows does not let OpenSmash write to this folder. It can go here instead: {0}": "Windows ne laisse pas OpenSmash écrire dans ce dossier. Il peut aller ici à la place : {0}",
+    "Use that folder": "Utiliser ce dossier",
+    "OpenSmash goes into {0}.": "OpenSmash ira dans {0}.",
+    "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "Le pass en ligne a été refusé : la date et l'heure de ce PC sont fausses. Réglez-les, puis réessayez.",
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "Le pass en ligne a été refusé. Vérifiez la date et l'heure de ce PC, puis réessayez ; si cela se reproduit, reconnectez-vous."
   }
 }

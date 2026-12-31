@@ -1796,7 +1796,6 @@
     "SSBU Arena's menu is missing from its game files. Repair them, or play with the original menu.": "SSBU Arena 的游戏文件中缺少其菜单。请修复，或使用原版菜单游戏。",
     "SSBU Arena's game code has to be built again (a few minutes).": "SSBU Arena 的游戏代码需要重新构建（几分钟）。",
     "OpenSmash's game files moved or changed: SSBU Arena has to link them again.": "OpenSmash 的游戏文件已移动或更改：SSBU Arena 需要重新链接。",
-    "The online pass was refused. Retry; if it happens again, sign in again.": "联机凭证被拒绝。请重试；如果再次出现，请重新登录。",
     "Something went wrong in SSBU Arena. Retry, or send the logs.": "SSBU Arena 出现问题。请重试，或发送日志。",
     "SSBU Arena is installed.": "SSBU Arena 已安装。",
     "SSBU Arena is up to date.": "SSBU Arena 已是最新版本。",
@@ -2827,6 +2826,11 @@
     "Your account's name is used while you are signed in.": "登录期间使用你的账号名称。",
     "Making your save file": "正在创建存档",
     "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "无法进行这场比赛：你和对方的模组以不同方式改变了游戏内容。皮肤可以不同。",
-    "Your mods and the other player's are different: the match may go out of sync.": "你和对方的模组不同：比赛可能会不同步。"
+    "Your mods and the other player's are different: the match may go out of sync.": "你和对方的模组不同：比赛可能会不同步。",
+    "Windows does not let OpenSmash write to this folder. It can go here instead: {0}": "Windows 不允许 OpenSmash 写入此文件夹。可以改放在这里：{0}",
+    "Use that folder": "使用该文件夹",
+    "OpenSmash goes into {0}.": "OpenSmash 将放在 {0}。",
+    "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "联机凭证被拒绝：这台电脑的日期和时间不正确。请先校准，然后重试。",
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "联机凭证被拒绝。请检查这台电脑的日期和时间后重试；如果再次出现，请重新登录。"
   }
 }

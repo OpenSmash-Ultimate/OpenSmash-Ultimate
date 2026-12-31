@@ -10,8 +10,10 @@
 //  - A folder just unpacked that cannot be moved at once ("Access to the path ... is denied": an antivirus scanning the
 //    new files), and an install folder Windows does not let the launcher write to (Program Files).
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Threading;
 
 namespace OpenSmash.Core
@@ -192,16 +194,20 @@ namespace OpenSmash.Core
             string probeDir = full;
             while (!string.IsNullOrEmpty(probeDir) && !Directory.Exists(probeDir)) probeDir = Path.GetDirectoryName(probeDir);
             if (string.IsNullOrEmpty(probeDir)) return "The drive of " + full + " cannot be found.";
-            string probe = Path.Combine(probeDir, ".opensmash-write-test-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            // (0.6.7) A folder that is not there yet is tried by making a folder, as the setup does: Windows lets a player make
+            // folders in C:\ but no files, so C:\OpenSmash was refused although it would have worked.
+            string name = ".opensmash-write-test-" + Guid.NewGuid().ToString("N").Substring(0, 8), madeDir = null, probe = Path.Combine(probeDir, name);
             try
             {
+                if (!Directory.Exists(full)) { Directory.CreateDirectory(probe); madeDir = probe; probe = Path.Combine(probe, "file"); }
                 File.WriteAllText(probe, "x");
                 File.Delete(probe);
+                if (madeDir != null) Directory.Delete(madeDir);
                 return null;
             }
             catch (Exception e) when (e is UnauthorizedAccessException || e is IOException)
             {
-                try { if (File.Exists(probe)) File.Delete(probe); } catch { }
+                try { if (File.Exists(probe)) File.Delete(probe); if (madeDir != null && Directory.Exists(madeDir)) Directory.Delete(madeDir); } catch { }
                 return "Windows does not let OpenSmash write to " + full + " (" + e.Message + ")" +
                        (Protected(full) ? ": folders like Program Files are only for installed programs." : ".") +
                        " Choose a folder of your own instead, for example " + Suggested() + ".";
@@ -222,11 +228,38 @@ namespace OpenSmash.Core
             return false;
         }
 
+        /// <summary>(not Documents: OneDrive keeps that folder on many PCs, and would upload the game)</summary>
         public static string Suggested()
         {
-            string docs = "";
-            try { docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments); } catch { }
-            return string.IsNullOrEmpty(docs) ? @"C:\Games\OpenSmash" : Path.Combine(docs, "OpenSmash");
+            string home = "";
+            try { home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); } catch { }
+            return string.IsNullOrEmpty(home) ? @"C:\Games\OpenSmash" : Path.Combine(home, "Games", "OpenSmash");
+        }
+
+        /// <summary>where the OpenSmash folder can go when Windows refuses the chosen place: the first of these that takes files
+        /// and has needGb free (else the first that takes files): the same drive, the player's Games folder, C:\, the folder for a
+        /// player's own programs. null: none of them. free: a drive's room in bytes, null when it cannot be told.</summary>
+        public static string OtherPlace(string refused, double needGb, Func<string, long?> free, IEnumerable<string> places = null)
+        {
+            string first = null;
+            if (places == null)
+            {
+                string Of(Environment.SpecialFolder f) { try { return Environment.GetFolderPath(f); } catch { return ""; } }
+                string home = Of(Environment.SpecialFolder.UserProfile), local = Of(Environment.SpecialFolder.LocalApplicationData), root = "";
+                try { root = Path.GetPathRoot(Path.GetFullPath(refused)); } catch { }
+                places = new[] { root, home.Length > 0 ? Path.Combine(home, "Games") : "", @"C:\", local.Length > 0 ? Path.Combine(local, "Programs") : "" };
+            }
+            foreach (string at in places)
+            {
+                if (string.IsNullOrEmpty(at)) continue;
+                string to = Path.Combine(at, "OpenSmash");
+                try { if (File.Exists(to) || Directory.Exists(to) && Directory.EnumerateFileSystemEntries(to).Any()) continue; }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { continue; }
+                if (CannotWrite(to) != null) continue;
+                if (first == null) first = at;
+                if (free(at) is long room && room / 1e9 >= needGb) return at;
+            }
+            return first;
         }
     }
 }

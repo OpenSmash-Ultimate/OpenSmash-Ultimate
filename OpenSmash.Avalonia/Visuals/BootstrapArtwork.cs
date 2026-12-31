@@ -24,19 +24,30 @@ public sealed partial class ClassicSurface
         InvalidateVisual();
     }
     // What is in the folder already, looked up beside the window as the room on its drive is.
-    enum FolderState { Free, Here, Taken }   // (nothing in the way, an OpenSmash to go on with, or other files)
+    enum FolderState { Free, Here, Taken, Refused }   // (nothing in the way, an OpenSmash to go on with, other files, or Windows lets nobody write there)
     FolderState _bootstrapPlace; string _bootstrapNote = "";
     /// <summary>OpenSmash is in the chosen folder already: it is opened, nothing is downloaded</summary>
     public bool BootstrapHere => _bootstrapPlace == FolderState.Here;
+    /// <summary>Windows refuses the chosen folder (Program Files): the one OpenSmash offers in its place, "" when there is none</summary>
+    public string BootstrapOther { get; private set; } = "";
+    internal string[]? OtherPlacesForTest;
+    internal Func<string, string?>? RefusedForTest;   // (a folder -> why it cannot be written to)
     public void LookAtPlace()
     {
-        string at = BootstrapTarget; _bootstrapPlace = FolderState.Free;
+        string at = BootstrapTarget, parent = _bootstrapParent, other = ""; _bootstrapPlace = FolderState.Free; double need = BuildSpace(null, true, parent);
         FolderState Look()
         {
-            try { return OpenSmash.Core.Project.IsProject(at) ? FolderState.Here : File.Exists(at) || Directory.Exists(at) && Directory.EnumerateFileSystemEntries(at).Any() ? FolderState.Taken : FolderState.Free; }
+            try { return OpenSmash.Core.Project.IsProject(at) ? FolderState.Here : File.Exists(at) || Directory.Exists(at) && Directory.EnumerateFileSystemEntries(at).Any() ? FolderState.Taken : Refused() ? FolderState.Refused : FolderState.Free; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return FolderState.Free; }   // (the download says what is wrong with it)
         }
-        void Seen(FolderState state) { if (at == BootstrapTarget && _bootstrapPlace != state) { _bootstrapPlace = state; InvalidateVisual(); } }
+        // (said here, before anything is downloaded, with a folder that works)
+        bool Refused()
+        {
+            if (RefusedForTest is { } test ? test(at) == null : !OperatingSystem.IsWindows() || OpenSmash.Core.InstallFiles.CannotWrite(at) == null) return false;
+            long? Free(string place) { try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(place))!).AvailableFreeSpace; } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; } }
+            other = OpenSmash.Core.InstallFiles.OtherPlace(parent, need, Free, OtherPlacesForTest) ?? ""; return true;
+        }
+        void Seen(FolderState state) { if (at == BootstrapTarget && _bootstrapPlace != state) { _bootstrapPlace = state; BootstrapOther = other; InvalidateVisual(); } }
         if (FrozenTime != null) Seen(Look()); else Task.Run(() => { var state = Look(); Avalonia.Threading.Dispatcher.UIThread.Post(() => Seen(state)); });
     }
 
@@ -125,6 +136,9 @@ public sealed partial class ClassicSurface
         InvalidateVisual();
     }
 
+    string RefusedText => BootstrapOther == "" ? OpenSmash.Launcher.UiLocale.Text("OpenSmash can't write to this folder. Choose another one.")
+        : OpenSmash.Launcher.UiLocale.Format("Windows does not let OpenSmash write to this folder. It can go here instead: {0}", Path.Combine(BootstrapOther, "OpenSmash"));
+
     void PaintBootstrap(Graphics g, int W, int H)
     {
         float s = _s; var (down, foot) = SetupSpan(H); var (x, w) = SetupColumn(W);
@@ -140,17 +154,23 @@ public sealed partial class ClassicSurface
         }
         else
         {
-            double? free = FreeSpace(_bootstrapParent); bool here = BootstrapHere, taken = _bootstrapPlace == FolderState.Taken, tight = !here && !taken && free < BuildSpace(null, true, _bootstrapParent);
+            double? free = FreeSpace(_bootstrapParent); bool here = BootstrapHere, taken = _bootstrapPlace == FolderState.Taken, refused = _bootstrapPlace == FolderState.Refused, tight = !here && !taken && !refused && free < BuildSpace(null, true, _bootstrapParent);
             float end = PaintInstallCard(g, x, y, w, "folder", "Install location", free is { } gb ? [("Folder", BootstrapTarget), ("Free space", OpenSmash.Launcher.UiLocale.Format("{0} GB", OpenSmash.Launcher.UiLocale.Number(Math.Floor(gb))))] : [("Folder", BootstrapTarget)],
-                here ? "OpenSmash is in this folder already. Open it and go on from there." : taken ? "There is a folder called OpenSmash with other files in it here. Choose another place." : tight ? OpenSmash.Launcher.UiLocale.Format("The game needs about {0} GB while it is built. Choose a folder on a drive with more room.", BuildSpace(null, true, _bootstrapParent)) : SlowDrive(_bootstrapParent) is { Length: > 0 } slow ? SlowDriveNote(slow) : "OpenSmash and the game you build are kept here. Next, you choose your own game files.", bad: tight ? "Free space" : taken ? "Folder" : "");
+                here ? "OpenSmash is in this folder already. Open it and go on from there." : taken ? "There is a folder called OpenSmash with other files in it here. Choose another place." : refused ? RefusedText : tight ? OpenSmash.Launcher.UiLocale.Format("The game needs about {0} GB while it is built. Choose a folder on a drive with more room.", BuildSpace(null, true, _bootstrapParent)) : SlowDrive(_bootstrapParent) is { Length: > 0 } slow ? SlowDriveNote(slow) : "OpenSmash and the game you build are kept here. Next, you choose your own game files.", bad: tight ? "Free space" : taken || refused ? "Folder" : "");
             PopFade(g, st); st = PushIn(g, 1); PaintNeeds(g, x, end, w, by - end);
         }
         PopFade(g, st); st = PushIn(g, 2);
         float bx = x + 4 * s; if (!failed) bx = SetupButton(g, "bootstrap:browse", "Change folder", "folder", bx, by, "OpenSmash makes its own folder in the one you choose.");
         SetupButton(g, "project:choose", "Use existing copy", "check", bx, by, "Choose the folder of an OpenSmash you already have.");
         PopFade(g, st);
+        if (_bootstrapPlace == FolderState.Refused && BootstrapOther != "")
+        {
+            _corner = ("bootstrap:other", "Use that folder", "folder", true);
+            if (Sel("bootstrap:other")) _help = OpenSmash.Launcher.UiLocale.Format("OpenSmash goes into {0}.", Path.Combine(BootstrapOther, "OpenSmash"));
+            return;
+        }
         _corner = ("bootstrap:download", BootstrapHere ? "Open" : failed ? "Retry" : "Download", BootstrapHere ? "folder" : failed ? "retry" : "get", true);
-        if (Sel("bootstrap:download")) _help = OpenSmash.Launcher.UiLocale.Text(_bootstrapNote != "" ? _bootstrapNote : _bootstrapPlace == FolderState.Taken ? "Choose another folder first." : BootstrapHere ? "Opens the OpenSmash in this folder." : "Downloads OpenSmash from GitHub into this folder.");
+        if (Sel("bootstrap:download")) _help = OpenSmash.Launcher.UiLocale.Text(_bootstrapNote != "" ? _bootstrapNote : _bootstrapPlace is FolderState.Taken or FolderState.Refused ? "Choose another folder first." : BootstrapHere ? "Opens the OpenSmash in this folder." : "Downloads OpenSmash from GitHub into this folder.");
     }
 
     static readonly (string Mark, string Name, string Text)[] HaveReady =

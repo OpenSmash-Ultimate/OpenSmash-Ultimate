@@ -854,7 +854,6 @@
     "SSBU Arena's menu is missing from its game files. Repair them, or play with the original menu.": "SSBU Arena 메뉴가 게임 파일에 없습니다. 복구하거나 원래 메뉴로 플레이하세요.",
     "SSBU Arena's game code has to be built again (a few minutes).": "SSBU Arena 게임 코드를 다시 빌드해야 합니다 (몇 분).",
     "OpenSmash's game files moved or changed: SSBU Arena has to link them again.": "OpenSmash 게임 파일이 이동되었거나 변경되었습니다. SSBU Arena가 다시 연결해야 합니다.",
-    "The online pass was refused. Retry; if it happens again, sign in again.": "온라인 패스가 거부되었습니다. 다시 시도하고, 또 발생하면 다시 로그인하세요.",
     "Something went wrong in SSBU Arena. Retry, or send the logs.": "SSBU Arena에서 문제가 발생했습니다. 다시 시도하거나 로그를 보내세요.",
     "SSBU Arena is installed.": "SSBU Arena가 설치되었습니다.",
     "SSBU Arena is up to date.": "SSBU Arena가 최신 상태입니다.",
@@ -2178,6 +2177,11 @@
     "Your account's name is used while you are signed in.": "로그인 중에는 계정의 이름이 사용됩니다.",
     "Making your save file": "저장 데이터를 만드는 중",
     "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "이 경기는 플레이할 수 없습니다. 내 모드와 상대방의 모드가 게임을 서로 다르게 바꿉니다. 스킨은 달라도 됩니다.",
-    "Your mods and the other player's are different: the match may go out of sync.": "내 모드와 상대방의 모드가 다릅니다. 경기 동기화가 어긋날 수 있습니다."
+    "Your mods and the other player's are different: the match may go out of sync.": "내 모드와 상대방의 모드가 다릅니다. 경기 동기화가 어긋날 수 있습니다.",
+    "Windows does not let OpenSmash write to this folder. It can go here instead: {0}": "Windows에서 이 폴더에 쓰는 것을 허용하지 않습니다. 대신 여기에 넣을 수 있습니다: {0}",
+    "Use that folder": "그 폴더 사용",
+    "OpenSmash goes into {0}.": "OpenSmash는 {0}에 들어갑니다.",
+    "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "온라인 패스가 거부되었습니다. 이 PC의 날짜와 시간이 잘못되었습니다. 맞춘 다음 다시 시도하세요.",
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "온라인 패스가 거부되었습니다. 이 PC의 날짜와 시간을 확인한 뒤 다시 시도하고, 또 발생하면 다시 로그인하세요."
   }
 }
