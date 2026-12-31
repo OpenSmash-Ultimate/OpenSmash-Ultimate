@@ -15,7 +15,7 @@ namespace OpenSmash.Core.Arena
         Incomplete,        // installed but not built (a setup stopped or was cancelled): Install resumes it
         Installing,        // a setup runs (Operation install / update): Progress, Cancel
         Error,             // the last setup ended with an error line: Message, Offer, Retry = the same Install / Update again
-        UpdateAvailable,   // Installed < Latest (UpdateRequired: Play stays off): Update
+        UpdateAvailable,   // Installed < Latest (UpdateRequired: Play stays off), or its game was left behind (GameBehind): Update
         Ready,             // Play
         Starting,          // PlayAsync: before the game (Progress: check, relink, shaders, ticket, launch; Indeterminate when no percent)
         Playing,           // PlayAsync: the game runs (Play: Online, GamePid; Play.Exited once it ended, until the run's last line)
@@ -112,6 +112,18 @@ namespace OpenSmash.Core.Arena
         public string[] Commands { get; internal set; } = Array.Empty<string>();
         /// <summary>the install has this protocol-2 command (play, settings-get, settings-set, action, page, uninstall)</summary>
         public bool Has(string command) => Protocol >= 2 && Commands.Contains(command);
+        /// <summary>the game that is installed can be started with no server (0.2.80, protocol 1, has no offline play)</summary>
+        public bool PlaysOffline => Installed && Ready && Protocol >= 2;
+        /// <summary>(--os-status shaders_state) "ready", "needed", "failed" (twice, on this graphics card and driver: it may be played all the
+        /// same), "not_supported" (the game makes them while it is played); null: an SSBU Arena that does not say</summary>
+        public string Shaders { get; internal set; }
+        /// <summary>the shaders are prepared before Play is offered (RunActionAsync(ArenaCard.PrepareShaders)): a first start, an update, a new
+        /// graphics driver, a deleted cache</summary>
+        public bool NeedsShaders => Installed && Ready && Shaders == "needed";
+        /// <summary>(macOS, Linux) the SHA-256 of the archive this install was made from; null: not known</summary>
+        internal string Archive { get; set; }
+        /// <summary>an update to begin by itself when the launcher opens: there is one, and nothing of SSBU Arena runs</summary>
+        public bool UpdateToBegin => Kind == ArenaStateKind.UpdateAvailable && Installed && !GameRunning && !LauncherOpen && !SetupRunning && !PlayRunning;
         // ---- protocol 2's --os-status (as it was at the last look)
         /// <summary>SSBU Arena's game of this install runs (PlayAsync online follows it: "adopted")</summary>
         public bool GameRunning { get; internal set; }
@@ -130,6 +142,12 @@ namespace OpenSmash.Core.Arena
         public SemVer LatestVersion => Latest?.Version;
         /// <summary>the update is needed to play: the install is older than the hand-off (0.2.80), or the release says so</summary>
         public bool UpdateRequired { get; internal set; }
+        /// <summary>(--os-status update_pending) an update of SSBU Arena's game began and has not ended well</summary>
+        public bool UpdatePending { get; internal set; }
+        /// <summary>SSBU Arena's launcher is the latest, its game is not: an update replaces the launcher first, and one that stopped after
+        /// that (cancelled, no space, the game data refused) left the old game under the new version's number. The lobby refuses that game
+        /// (error 2618-0201). Update brings it along, and so does the launcher's next opening (UpdateToBegin)</summary>
+        public bool GameBehind { get; internal set; }
         /// <summary>GitHub did not answer the last look (the card still works with what is installed)</summary>
         public string ReleaseError { get; internal set; }
 
@@ -192,10 +210,10 @@ namespace OpenSmash.Core.Arena
 
         /// <summary>the state from what --os-status said (null: no install found), the exe's own version (an install older than
         /// the hand-off is not asked: it would open its window) and the latest release (null: not known)</summary>
-        public static ArenaState FromInstall(ArenaLine status, SemVer exeVersion, string exe, ArenaRelease latest, bool windows = true)
+        public static ArenaState FromInstall(ArenaLine status, SemVer exeVersion, string exe, ArenaRelease latest, bool windows = true, string archive = null)
         {
-            var s = new ArenaState { Latest = latest };
-            if (!windows) { s.Kind = ArenaStateKind.NotSupported; return s; }
+            var s = new ArenaState { Latest = latest, Archive = archive };
+            if (!windows || latest?.NotHere == true && status?.Installed != true && exe == null) { s.Kind = ArenaStateKind.NotSupported; return s; }
             if (exe != null && exeVersion != null && exeVersion < MinHandoff)
             {
                 s.Installed = true; s.Exe = exe; s.Version = exeVersion; s.InstallDir = System.IO.Path.GetDirectoryName(exe);
@@ -208,11 +226,12 @@ namespace OpenSmash.Core.Arena
             s.InstallDir = status.InstallDir;
             s.Exe = status.Exe ?? exe;
             s.Version = SemVer.TryParse(status.Version, out var v) ? v : exeVersion;
-            s.Commit = status.Commit; s.GameVersion = status.GameVersion; s.SharedFrom = status.SharedFrom;
+            s.Commit = status.Commit; s.UpdatePending = status.UpdatePending == true; s.GameVersion = status.GameVersion; s.SharedFrom = status.SharedFrom;
             s.Protocol = status.Protocol ?? 1;
             s.Commands = status.Commands ?? Array.Empty<string>();
             s.GameRunning = status.GameRunning == true; s.LauncherOpen = status.LauncherOpen == true;
             s.SetupRunning = status.SetupRunning == true; s.PlayRunning = status.PlayRunning == true; s.SettingsRev = status.SettingsRev;
+            s.Shaders = status.ShadersState;
             Settle(s);
             return s;
         }
@@ -220,10 +239,24 @@ namespace OpenSmash.Core.Arena
         /// <summary>Ready, Incomplete or UpdateAvailable for an install that is there</summary>
         static void Settle(ArenaState s)
         {
-            bool newer = s.Latest != null && s.Version != null && s.Latest.Version > s.Version;
+            bool newer = s.Latest is { NotHere: false } && s.Version != null && s.Latest.Version > s.Version;
             s.UpdateRequired = newer && (s.Latest.Required || s.Latest.MinProtocol > s.Protocol);
-            s.Kind = !s.Ready ? ArenaStateKind.Incomplete : newer ? ArenaStateKind.UpdateAvailable : ArenaStateKind.Ready;
+            s.GameBehind = s.Ready && Behind(s);
+            s.Kind = !s.Ready ? ArenaStateKind.Incomplete : newer || s.GameBehind ? ArenaStateKind.UpdateAvailable : ArenaStateKind.Ready;
         }
+
+        /// <summary>the same version as the latest release, but an update that did not end, or files of another commit or another archive. SSBU Arena's own rule
+        /// for its game (Updater.GameOutdated), so that its update has something to do. Not known (no release, no commit), or a version newer
+        /// than the published one: no</summary>
+        static bool Behind(ArenaState s)
+        {
+            if (s.Latest?.Version == null || s.Latest.NotHere || s.Version == null || s.Latest.Version > s.Version || s.Version > s.Latest.Version) return false;
+            if (s.Archive != null && s.Latest.ExpectedSha256 != null && s.Archive != s.Latest.ExpectedSha256) return true;
+            return s.Latest.Commit != null && (s.UpdatePending || IsCommit(s.Commit) && IsCommit(s.Latest.Commit)
+                                                                 && !string.Equals(s.Commit, s.Latest.Commit, StringComparison.OrdinalIgnoreCase));
+        }
+
+        static bool IsCommit(string c) => c != null && c.Length == 40 && c.All(Uri.IsHexDigit);
 
         /// <summary>a setup begins: Installing, nothing of the last one's end kept</summary>
         public static ArenaState Begin(ArenaState s, string operation, ArenaProgress first = null)
@@ -233,6 +266,17 @@ namespace OpenSmash.Core.Arena
             n.Result = null; n.Cancelled = false; ClearError(n);
             n.Removed = null; n.Kept = null; n.Left = null;
             return n;
+        }
+
+        public const string PrepareShaders = "prepare-shaders";
+
+        /// <summary>while the shaders are prepared neither the percent goes back nor the time left rises, whatever the run says</summary>
+        static ArenaProgress Onward(ArenaProgress before, ArenaProgress p)
+        {
+            if (before?.Phase != "shaders" || p.Phase != "shaders") return p;
+            p.Percent = Math.Max(p.Percent, before.Percent);
+            p.EtaSeconds = p.EtaSeconds is double now && before.EtaSeconds is double then ? Math.Min(now, then) : p.EtaSeconds ?? before.EtaSeconds;
+            return p;
         }
 
         static void ClearError(ArenaState n)
@@ -263,11 +307,11 @@ namespace OpenSmash.Core.Arena
                     if (s.Kind == ArenaStateKind.Playing) return s;
                     n = s.Copy();
                     n.Kind = ArenaStateKind.Starting;
-                    n.Progress = new ArenaProgress
+                    n.Progress = Onward(s.Progress, new ArenaProgress
                     {
                         Phase = l.Phase, Step = l.Step, Title = l.Title ?? n.Progress?.Title, Percent = Math.Max(0, Math.Min(100, l.Percent ?? 0)),
                         EtaSeconds = l.EtaSeconds, Detail = l.Detail, Indeterminate = l.Percent == null,
-                    };
+                    });
                     return n;
                 case "play":
                     n = s.Copy();
@@ -339,11 +383,11 @@ namespace OpenSmash.Core.Arena
                 case "progress":
                 {
                     var n = s.Kind == ArenaStateKind.Installing ? s.Copy() : Begin(s, s.Operation ?? "install");
-                    n.Progress = new ArenaProgress
+                    n.Progress = Onward(s.Progress, new ArenaProgress
                     {
                         Phase = l.Phase, Step = l.Step, Title = l.Title ?? n.Progress?.Title, Percent = Math.Max(0, Math.Min(100, l.Percent ?? n.Progress?.Percent ?? 0)),
                         EtaSeconds = l.EtaSeconds, Detail = l.Detail,
-                    };
+                    });
                     return n;
                 }
                 case "info":
@@ -360,6 +404,8 @@ namespace OpenSmash.Core.Arena
                     n.Installed = true; n.Ready = l.Result != "dry_run" || n.Ready;
                     n.InstallDir = l.InstallDir ?? n.InstallDir; n.Exe = l.Exe ?? n.Exe;
                     if (SemVer.TryParse(l.Version, out var v)) n.Version = v;
+                    n.Shaders = l.ShadersState ?? n.Shaders; n.Archive = null;
+                    n.Commit = l.Commit; n.UpdatePending = false;   // (not the ones from before the setup)
                     n.GameVersion = l.GameVersion ?? n.GameVersion; n.SharedFrom = l.SharedFrom ?? n.SharedFrom;
                     n.Result = l.Result;
                     n.Removed = l.Removed ?? l.Remove; n.Kept = l.Kept; n.Left = l.Left;
@@ -379,7 +425,7 @@ namespace OpenSmash.Core.Arena
                 }
                 case "status":
                 {
-                    var n = FromInstall(l, null, l.Exe, s.Latest);
+                    var n = FromInstall(l, null, l.Exe, s.Latest, true, s.Archive);
                     n.ReleaseError = s.ReleaseError; n.HintDir = s.HintDir; n.HintDrive = s.HintDrive; n.HintFreeGb = s.HintFreeGb;
                     return n;
                 }
@@ -405,12 +451,20 @@ namespace OpenSmash.Core.Arena
             {
                 string parent = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(openSmashRoot).TrimEnd('\\', '/'));
                 if (parent == null) return (null, null, null);
-                string dir = System.IO.Path.Combine(parent, "SSBU Arena"), drive = System.IO.Path.GetPathRoot(dir);
+                string dir = System.IO.Path.Combine(parent, "SSBU Arena"), drive = DriveOf(parent);
                 double? free = null;
                 try { free = Math.Round(new System.IO.DriveInfo(drive).AvailableFreeSpace / 1073741824.0, 1); } catch { }
                 return (dir, drive, free);
             }
             catch { return (null, null, null); }
+        }
+
+        /// <summary>the drive a folder is on: C:\, or where its file system is mounted (macOS, Linux)</summary>
+        static string DriveOf(string dir)
+        {
+            if (OperatingSystem.IsWindows()) return System.IO.Path.GetPathRoot(dir);
+            bool On(string m) => m == "/" || dir == m || dir.StartsWith(m + "/", StringComparison.Ordinal);
+            return System.IO.DriveInfo.GetDrives().Select(d => d.Name).Where(On).OrderByDescending(m => m.Length).FirstOrDefault() ?? "/";
         }
     }
 }

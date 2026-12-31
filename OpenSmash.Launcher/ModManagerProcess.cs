@@ -57,6 +57,26 @@ namespace OpenSmash.Launcher
             return null;
         }
 
+        // The start without a window (--play, Program.cs): out of HDR's workspace first, as HdrLeaveAsync (LauncherForm.Hdr.cs).
+        // Nothing runs when HDR wasn't played last. Throws when it could not be left: the game must not start then.
+        public static void LeaveHdr(string repo)
+        {
+            if (!new OpenSmash.Core.HdrInstall(repo).MustLeave) return;
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = FindPython(repo, GameFolder.BuildDir(repo)), WorkingDirectory = repo, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
+            };
+            psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            foreach (string arg in new[] { Path.Combine(repo, "tools", "os_mods.py"), "hdr-only", "off" }) psi.ArgumentList.Add(arg);
+            using var tool = System.Diagnostics.Process.Start(psi) ?? throw new InvalidOperationException("python did not start");
+            var errors = tool.StandardError.ReadToEndAsync();
+            string output = tool.StandardOutput.ReadToEnd();
+            tool.WaitForExit();
+            ValidateResult(tool.ExitCode, errors.GetAwaiter().GetResult() + Environment.NewLine + output);
+        }
+
         public static void ValidateResult(int code, string output)
         {
             string[] lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);

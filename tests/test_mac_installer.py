@@ -37,7 +37,7 @@ SCRIPTS = [ROOT / n for n in im.LAUNCHERS]
 def write(path, text, mode=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, newline='\n')
+    path.write_bytes(text.encode())
     if mode:
         path.chmod(mode)
     return path
@@ -53,6 +53,85 @@ def shell_function(path, name):
                 if lines[j] == indent + '}':
                     return '\n'.join(lines[i:j + 1]) + '\n'
     raise AssertionError(f'no function {name} in {path}')
+
+
+class RoomTests(unittest.TestCase):
+    """The free space asked for (as install_opensmash.ps1's Get-SetupNeedGb and Get-NszGameGb)."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for p in (mock.patch.object(im, 'ROOT', str(self.root)), mock.patch.dict(os.environ), mock.patch.object(im, 'info', lambda text: None)):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop('SSBU_OCC', None)
+        os.environ.pop('OPENSMASH_SAVE_DISK_DEFAULT', None)
+        sys.path.insert(0, str(ROOT / 'tools'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'tools'))
+
+    def game(self, name, gb):
+        path = write(self.root / 'game' / name, '')
+        os.truncate(path, int(gb * 2**30))   # (a file with a hole: it takes no room)
+
+    def test_need(self):
+        self.assertEqual(im.setup_need_gb(), 8)
+        os.environ['SSBU_OCC'] = '0'
+        self.assertEqual(im.setup_need_gb(), 14)
+        write(self.root / 'config' / 'save_disk.txt', 'off\n')
+        self.assertEqual(im.setup_need_gb(), 40)
+
+    def test_a_compressed_game(self):
+        self.game('update.nsz', 3.5)
+        self.game('a/b/c/deeper.nsz', 12)
+        self.assertEqual(im.setup_need_gb(str(self.root / 'game')), 8)
+        self.game('a/b/base.nsz', 12)
+        self.assertEqual(im.setup_need_gb(str(self.root / 'game')), 23)
+
+    def test_check(self):
+        def free(gb):
+            return mock.patch.object(im.shutil, 'disk_usage', lambda path: mock.Mock(free=gb * 2**30))
+        with free(8.1):
+            im.check_room()
+            self.game('base.nsz', 12)
+            with self.assertRaisesRegex(im.Stop, '23.0 GB there: free at least 14.9 GB more'):
+                im.check_room(str(self.root / 'game'))
+        with free(7), self.assertRaisesRegex(im.Stop, 'Only 7.0 GB are free'):
+            im.check_room()
+
+    def test_check_an_update(self):
+        """The game's data set up already: what an update writes is asked for, not a first setup's 40 GB (a plain copy, 0.6.3
+        and older) nor the plain copy of a compressed game, and never nothing."""
+        write(self.root / 'dump' / 'modules' / 'romfs.cfg', '')
+        self.assertEqual(im.setup_need_gb(), 8)   # ("Save disk space" is on after an update from an older version too)
+        write(self.root / 'config' / 'save_disk.txt', 'off\n')
+        self.assertEqual(im.setup_need_gb(), 40)
+        self.game('base.nsz', 14)
+        def check(gb, ready, already=0, ram=16, **kw):
+            with mock.patch.object(im, 'memory_gb', lambda: ram), mock.patch.object(im.shutil, 'disk_usage', lambda path: mock.Mock(free=gb * 2**30)), \
+                    mock.patch.object(im, 'files_ready', lambda: ready), mock.patch.object(im.il, 'folder_gb', lambda path: already):
+                im.check_room(**kw)
+        check(3.5, True)
+        check(3.5, True, game=str(self.root / 'game'))
+        with self.assertRaisesRegex(im.Stop, 'still needs 5.0 GB'):
+            check(4.5, True, ram=8)   # (its swap file grows on the same disk)
+        for already in (0, 60):
+            with self.assertRaisesRegex(im.Stop, 'Only 2.5 GB are free .* still needs 3.0 GB'):
+                check(2.5, True, already)
+        for kw in ({'ready': False}, {'ready': True, 'dry_run': True}):
+            with self.assertRaisesRegex(im.Stop, 'still needs 40.0 GB'):
+                check(5, **kw)
+        os.environ['SSBU_OCC'] = '0'
+        with self.assertRaisesRegex(im.Stop, 'still needs 12.0 GB'):
+            check(5, True)
+
+    def test_files_ready(self):
+        """build_game.py --check-ready of this folder, with OpenSmash's Python or, before there is one, this one."""
+        script = write(self.root / 'tools' / 'build_game.py', "import sys\nsys.exit(0 if sys.argv[1:] == ['--check-ready'] else 3)\n")
+        with mock.patch.object(im, 'venv_python', lambda: str(self.root / 'none')):
+            self.assertTrue(im.files_ready())
+            write(script, 'raise SystemExit(1)\n')
+            self.assertFalse(im.files_ready())
 
 
 class CheckTests(unittest.TestCase):
@@ -286,7 +365,7 @@ class CertificateTests(unittest.TestCase):
         import ssl
         nowhere = ssl.DefaultVerifyPaths('/no/cert.pem', '/no/certs', 'SSL_CERT_FILE', '/no/cert.pem', 'SSL_CERT_DIR', '/no/certs')
         env = {k: v for k, v in os.environ.items() if k != 'SSL_CERT_FILE'}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(im.ssl, 'get_default_verify_paths', lambda: nowhere):
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(ssl, 'get_default_verify_paths', lambda: nowhere):
             im.ssl_certificates(dry=True)
             pem = os.environ.get('SSL_CERT_FILE')
         self.assertEqual(pem, os.path.join(tempfile.gettempdir(), 'macos-root-certificates.pem'))   # (a dry run: not deps/)
@@ -300,7 +379,7 @@ class CertificateTests(unittest.TestCase):
 
 def arguments(**kw):
     base = dict(game=None, keys=None, firmware=None, online_name=None, jobs=None, skip_build=False, no_update=False,
-                no_wizard=False, yes=False, dry_run=False)
+                no_wizard=False, no_launcher=False, keep_launcher=False, yes=False, dry_run=False)
     base.update(kw)
     return types.SimpleNamespace(**base)
 
@@ -677,6 +756,14 @@ class TerminalTests(unittest.TestCase):
             self.assertIn(im.FIRMWARE_OPTIONAL, out.getvalue())
             self.assertIn('  firmware: (none) - optional: the open fonts\n', out.getvalue())
 
+    def test_yes_without_the_launcher(self):
+        for no in (False, True):
+            a = arguments(yes=True, no_launcher=no, game=self.dirs['My Game'], keys=self.dirs['My Keys'], firmware='')
+            with mock.patch.object(im, 'ROOT', self.top), mock.patch.object(im, 'Checks', OptionalFirmwareChecks), \
+                    mock.patch.object(im, 'detected_folders', lambda: {'game': None, 'keys': None, 'firmware': None}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(im.step_files(a, 'off')['launcher'], not no)
+
     def test_yes_without_firmware(self):
         # none found, or --no-firmware over the one found: no firmware, and the build is told so
         for given, found in ((None, None), ('', self.dirs['My Firmware'])):
@@ -697,10 +784,12 @@ class TerminalTests(unittest.TestCase):
         self.assertNotIn('--no-firmware', cmd)
         with mock.patch.object(im, 'ROOT', self.top), mock.patch.object(im, 'Checks', OptionalFirmwareChecks), \
                 mock.patch.object(im, 'detected_folders', lambda: {'game': None, 'keys': None, 'firmware': None}), \
-                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(im.Stop) as stop:
-            im.step_files(arguments(yes=True, game=self.dirs['My Game'], keys=self.dirs['My Keys'],
-                                    firmware=os.path.join(self.top, 'missing')), 'off')
-        self.assertIn('Name it with --firmware (or --no-firmware: the open fonts)', str(stop.exception))
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            # (optional: a wrong folder is none, it does not stop the setup)
+            files = im.step_files(arguments(yes=True, game=self.dirs['My Game'], keys=self.dirs['My Keys'],
+                                            firmware=os.path.join(self.top, 'missing')), 'off')
+        self.assertIsNone(files['firmware'])
+        self.assertIn('going on without it, with the open fonts', out.getvalue())
 
     def test_yes(self):
         a = arguments(yes=True, game=self.dirs['My Game'], keys=self.dirs['My Keys'], firmware=self.dirs['My Firmware'])
@@ -720,6 +809,28 @@ class TerminalTests(unittest.TestCase):
             im.step_files(a, 'off')
         self.assertIn('Name it with --game', str(stop.exception))
 
+
+    def test_yes_game_files_gone(self):
+        """The launcher's build after an update, the game or keys folder no longer there: not needed once all is read."""
+        gone = {'game': os.path.join(self.top, 'gone'), 'keys': self.dirs['My Keys'], 'firmware': None}
+        def files(ready, found=gone, **kw):
+            with mock.patch.object(im, 'ROOT', self.top), mock.patch.object(im, 'Checks', OptionalFirmwareChecks), \
+                    mock.patch.object(im, 'detected_folders', lambda: dict(found)), mock.patch.object(im, 'files_ready', lambda: ready), \
+                    mock.patch('builtins.input', side_effect=AssertionError('asked')), contextlib.redirect_stdout(io.StringIO()):
+                return im.step_files(arguments(yes=True, **kw), 'on')
+        got = files(True, online_name='Me')
+        self.assertEqual(got, {'game': None, 'keys': None, 'firmware': None, 'name': 'Me', 'launcher': True, 'firewall': False})
+        self.assertEqual(im.build_command(arguments(), got)[-1], os.path.join(im.ROOT, 'tools', 'build_game.py'))   # (no folder named)
+        with self.assertRaises(im.Stop):   # (still needed)
+            files(False)
+        with self.assertRaises(im.Stop):   # (named by hand: looked at)
+            files(True, game=gone['game'])
+        with self.assertRaises(im.Stop):   # (its fonts would not be taken)
+            files(True, firmware=self.dirs['My Firmware'])
+        self.assertEqual(files(True, firmware='')['game'], None)
+        got = files(True, found={**gone, 'game': self.dirs['My Game'], 'keys': os.path.join(self.top, 'gone')})   # (the keys alone)
+        self.assertEqual((got['game'], got['keys']), (None, None))
+        self.assertEqual(files(True, found={**gone, 'game': self.dirs['My Game']})['game'], self.dirs['My Game'])   # (there: used, as before)
 
     def test_online_name_in_config_folder(self):
         """online_name.txt where the game reads it (runtime/config_folder.h): config/ once the game has made it
@@ -830,13 +941,6 @@ class LauncherAppTests(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertEqual(r.stdout, 'LAUNCH --gui play\n')
 
-    def test_ico_png(self):
-        png = im.ico_png((ROOT / 'docs' / 'assets' / 'opensmash.ico').read_bytes())
-        self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
-        self.assertEqual(int.from_bytes(png[16:20], 'big'), 256)   # (the IHDR's width)
-        self.assertIsNone(im.ico_png(b''))
-        self.assertIsNone(im.ico_png(b'\0\0\1\0\0\0'))
-
     @unittest.skipUnless(DARWIN and shutil.which('iconutil'), 'needs macOS')
     def test_make_app(self):
         with tempfile.TemporaryDirectory(prefix='launcher app ') as tmp:
@@ -852,7 +956,7 @@ class LauncherAppTests(unittest.TestCase):
             with open(plist, 'rb') as f:
                 self.assertEqual(plistlib.load(f)['CFBundleIdentifier'], 'io.github.sno2207.windowsmash.test-launcher')
             icns = Path(app, 'Contents', 'Resources', 'opensmash.icns').read_bytes()
-            self.assertEqual(icns[:4], b'icns')   # (the game's, or made from docs/assets/opensmash.ico)
+            self.assertEqual(icns[:4], b'icns')   # (the game's, or made by tools/mac/icon.py)
             self.assertEqual(Path(app, 'Contents', 'PkgInfo').read_text(), 'APPL????')
             r = subprocess.run(['codesign', '--verify', app], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -861,6 +965,36 @@ class LauncherAppTests(unittest.TestCase):
                 self.assertFalse(im.make_launcher_app(app, '/Users/me/Win Smash', 'io.github.sno2207.windowsmash.test-launcher'))
                 self.assertTrue(im.make_launcher_app(app, '/Users/me/Elsewhere', 'io.github.sno2207.windowsmash.test-launcher'))
             self.assertIn("root=/Users/me/Elsewhere", Path(exe).read_text())
+
+    @unittest.skipUnless(DARWIN and shutil.which('iconutil'), 'needs macOS')
+    def test_update_brings_no_launcher_back(self):
+        # --keep-launcher (the launcher's update): only what is there is made anew; without it, both are made
+        with tempfile.TemporaryDirectory(prefix='launcher app ') as home:
+            os.makedirs(os.path.join(home, 'Desktop'))
+            app, link = (os.path.join(home, d, 'Play SSBU.app') for d in ('Applications', 'Desktop'))
+            make = im.make_launcher_app
+
+            def step(keep, root=im.ROOT):
+                with mock.patch.dict(os.environ, {'HOME': home}), mock.patch.object(im, 'make_executable'), \
+                        mock.patch.object(im, 'step_opensmash_launcher'), contextlib.redirect_stdout(io.StringIO()), \
+                        mock.patch.object(im, 'make_launcher_app',
+                                          lambda path: make(path, root, 'io.github.sno2207.windowsmash.test-launcher')):
+                    made = im.step_launchers(arguments(keep_launcher=keep), {'launcher': True})
+                return made, os.path.isdir(app), os.path.islink(link)
+
+            self.assertEqual(step(True), (None, False, False))    # (not wanted at the setup, or thrown away)
+            self.assertEqual(step(False), (app, True, True))      # (a setup that wants it)
+            self.assertEqual(step(True), (app, True, True))
+            play = Path(app, 'Contents', 'MacOS', 'play')
+            play.write_text(play.read_text() + '# an older version\n')
+            self.assertEqual(step(True), (app, True, True))       # (there: made anew)
+            self.assertNotIn('an older version', play.read_text())
+            os.remove(link)
+            self.assertEqual(step(True), (app, True, False))      # (only the one on the Desktop was thrown away)
+            step(False, '/Users/me/Elsewhere')
+            before = play.read_text()
+            self.assertEqual(step(True), (None, True, True))      # (another OpenSmash folder's: left as it is)
+            self.assertEqual(play.read_text(), before)
 
 
 @unittest.skipUnless(BASH, 'needs bash')
@@ -929,6 +1063,39 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn('OpenSmash setup: ', log)
         self.assertIn('RAN ', log)
         self.assertNotIn('Press Return', r.stdout)   # (no one to press it)
+
+    def test_says_its_python(self):
+        """OPENSMASH_FIND_PYTHON=1 (the launcher's check of the game files): the Python it would use, and no set-up."""
+        old, new = self.bin / 'old', self.bin / 'new'
+        self.fake_python(old / 'python3', usable=False)        # (Apple's 3.9 in this one's place)
+        py = self.fake_python(new / 'python3')
+        write(self.bin / 'uname', '#!/bin/bash\necho arm64\n', 0o755)
+        for n, script in enumerate((INSTALL, ROOT / 'OpenSmash.Avalonia/Layout/mac/install.sh')):
+            root = self.top / f'Open Smash {n}'
+            own = root / ('tools/mac/install.sh' if n else INSTALL.name)
+            own.parent.mkdir(parents=True)
+            shutil.copy2(script, own)
+            for ready in (True, False):
+                if not ready:   # (none that fits: it gets its own, which cannot be downloaded here)
+                    write(self.bin / 'curl', '#!/bin/bash\nexit 6\n', 0o755)
+                line = 'export PATH="$1"; exec bash "$2"'
+                path = ':'.join([self.shell_path(self.bin), self.shell_path(old)] + [self.shell_path(new)] * ready + ['/usr/bin', '/bin'])
+                r = subprocess.run([BASH, '-c', line, 'x', path, own.as_posix()], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                   env={**os.environ, 'OPENSMASH_FIND_PYTHON': '1'})
+                if ready:
+                    self.assertEqual((r.returncode, r.stdout.strip()), (0, f'PYTHON {self.shell_path(py)}'), r.stderr)
+                elif not any(os.path.exists(d + '/' + p) for d in ('/opt/homebrew/bin', '/usr/local/bin', '/Library/Frameworks/Python.framework/Versions/Current/bin')
+                             for p in ('python3', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14', 'python3.15')):
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertIn('Could not download Python', r.stdout)
+                    self.assertNotIn('PYTHON ', r.stdout)
+                self.assertFalse((root / 'install.log').exists())   # (nothing was set up)
+
+    @staticmethod
+    def shell_path(path):
+        """As bash writes it (Git's, on Windows: /c/...)."""
+        s = Path(path).as_posix()
+        return f'/{s[0].lower()}{s[2:]}' if s[1:2] == ':' else s
 
     def python_download(self, sha_matches):
         root = self.top / 'root'
@@ -1068,6 +1235,30 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(self.online('off\n', None, 'off')[0], 'R=|C=|N=|D=0')   # (as Play SSBU.bat: read either way)
         self.assertFalse((self.top / 'online_name.txt').exists())                # (offline: no name asked)
 
+    def test_how_the_game_ended(self):
+        """Only an error's own line in the log is told as one: a game closed by its player, or started again after a language
+        change, is not (tools/mac/launch.sh follow; open -W tells no exit code)."""
+        def follow(*lines):
+            log = self.top / 'game.log'
+            log.write_text('\n'.join(('[boot] ready', *lines)) + '\n')
+            r = self.sh('pause() { :; }; log="$PWD/game.log"; opened="$PWD/open.txt"; : > "$opened"; true & opener=$!; follow', gui=False)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout
+        self.assertNotIn('stopped with an error', follow('[kernel] ExitProcess: the player closed the game'))
+        self.assertNotIn('stopped with an error', follow('[settings] the game starts again: another language', '[boot] ready'))
+        said = follow('*** stopped during boot: cannot open x', 'more')
+        self.assertIn('The game stopped with an error: stopped during boot: cannot open x.', said)
+        self.assertIn('The game stopped with an error: host exception', follow('*** host exception C0000005 at 0x10'))
+
+    def test_only_online_play_names_the_files(self):
+        """--online for Play alone: what the settings menu wrote to the files counts when the game starts again from there."""
+        body = ('open() { echo "OPEN $*" > "$root/opened"; }; pick_game() { tree=$root app=X; }; go_online() { :; }; online_ticket() { :; }; '
+                'follow() { wait; }; clear_net() { :; }; root=$PWD; ')
+        for mode, end in (('mode_play', '/dump/modules --status 30 --online'), ('mode_offline', '/dump/modules --status 30')):
+            r = self.sh(body + mode)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue((self.top / 'opened').read_text().strip().endswith(end), mode)
+
     def test_name_asked_the_first_time(self):
         self.assertEqual(self.online('a.example:1\n', None, None, 'Samus Aran\n')[0], 'R=a.example:1|C=|N=Samus Aran|D=')
         self.assertEqual((self.top / 'online_name.txt').read_text(), 'Samus Aran\n')
@@ -1152,19 +1343,16 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(r.stdout.strip(), 'F=')
         self.assertFalse((self.top / 'helper.txt').exists())
 
-    def test_name_dialog(self):
+    def test_name_without_a_dialog(self):
+        """The app never asks for a name (signed in, the account's is used): one is made up, kept, and shown to nobody here."""
         fake = FakeOsascript(self, ['=Zelda'])
         (self.top / 'online_server.txt').write_text('a.example:1\n')
         r = self.sh('go_online; echo "N=$SSBU_NET_NAME"', env=fake.env, gui=True)
-        self.assertEqual(r.stdout.strip(), 'N=Zelda')   # (and nothing else said: no window to say it in)
-        argv = fake.calls[0][0]
-        self.assertEqual(argv[0], 'Your online name')
-        self.assertRegex(argv[1], r'^Player\d{4}$')
-        fake = FakeOsascript(self, [''])                # cancelled: nothing starts
-        (self.top / 'online_name.txt').unlink()
-        r = self.sh('go_online; echo "not here"', env=fake.env, gui=True)
-        self.assertEqual((r.returncode, r.stdout), (0, ''))
-        self.assertFalse((self.top / 'online_name.txt').exists())
+        self.assertRegex(r.stdout, r'^N=Player\d{4}\n$')   # (and nothing else said: no window to say it in)
+        self.assertEqual(fake.calls, [])
+        self.assertEqual('N=' + (self.top / 'online_name.txt').read_text(), r.stdout)
+        again = self.sh('go_online; echo "N=$SSBU_NET_NAME"', env=fake.env, gui=True)
+        self.assertEqual((again.stdout, fake.calls), (r.stdout, []))   # (the same one the next time)
 
     def test_game_checks(self):
         r = self.sh('pick_game; echo "not here"')
@@ -1174,6 +1362,12 @@ class LaunchScriptTests(unittest.TestCase):
         make_tree(self.top, '.', '13.0.5')
         r = self.sh('pick_game >/dev/null; echo "tree=$tree"')
         self.assertEqual(r.stdout.strip(), f'tree={self.top}')
+        mark = write(self.top / 'build-mac' / 'ssbu.unfinished', '')   # (a build killed before the app was signed)
+        r = self.sh('pick_game; echo "not here"')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('stopped before its end: double-click Install OpenSmash.command', r.stdout)
+        self.assertNotIn('not here', r.stdout)
+        mark.unlink()
         other = make_tree(self.top, 'made-up game', '1.0.0')   # (SSBU_TREE: another folder, as tools/mac/boottest's)
         r = self.sh('pick_game >/dev/null; echo "tree=$tree"', env={'SSBU_TREE': 'made-up game'})
         self.assertEqual(r.stdout.strip(), f'tree={other}')
@@ -1275,7 +1469,7 @@ class OpenTests(unittest.TestCase):
                               SSBU_NET_BIND='127.0.0.1', SSBU_NET_ROOM='mine', SSBU_LOG='/tmp/not-this', SSBU_CWD='/tmp')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         cwd, args, env = self.record()
-        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30'])
+        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30', '--online'])   # (the lobby's files are the game's to read too: a change in the menu counts at its next start)
         self.assertEqual(cwd, 'cwd=/')   # (open starts apps in /: the runtime goes to SSBU_CWD)
         # (what Play SSBU.bat clears is gone, SSBU_LOG and SSBU_CWD are the launcher's, the rest passes on)
         self.assertEqual(env, {'SSBU_CWD': str(self.top), 'SSBU_LOG': f'{tree}/build/play.log', 'SSBU_HITCH': '40',
@@ -1368,10 +1562,57 @@ class OpenTests(unittest.TestCase):
                 break
             time.sleep(0.1)
         cwd, args, env = self.record()
-        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30'])
+        self.assertEqual(args, [f'{tree}/dump/modules', '--status', '30', '--online'])
         self.assertEqual(env['SSBU_CWD'], str(self.top))
         self.assertEqual(env['SSBU_LOG'], f'{tree}/build/play.log')
         self.assertNotIn('SSBU_NET_RELAY', env)
+
+
+class AheadTests(unittest.TestCase):
+    """What the installer fetches beside another step changes nothing but the time."""
+    ASSET = {'version': '3.4.18', 'name': 'SDL3-3.4.18.dmg', 'url': 'https://example.invalid/x.dmg', 'sha256': 'a' * 64}
+
+    def test_sdl3(self):
+        got = []
+        with mock.patch.object(im.il, 'api', lambda url: ([], None)), mock.patch.object(im, 'select_sdl3_asset', lambda r: self.ASSET), \
+                mock.patch.object(im.il, 'download', lambda *a: got.append(a)):
+            self.assertEqual(im.Sdl3Ahead().found(), self.ASSET)
+        self.assertEqual(got, [(self.ASSET['url'], os.path.join(im.DOWNLOADS, self.ASSET['name']), 'SDL3 3.4.18', 'a' * 64)])
+
+        def fails(*a):
+            raise im.Stop('no network')
+        with mock.patch.object(im.il, 'api', fails):
+            self.assertIsNone(im.Sdl3Ahead().found())   # (step 5 asks again, and says why)
+        # (a release that lists no SHA-256 is step 5's own to take)
+        with mock.patch.object(im.il, 'api', lambda url: ([], None)), \
+                mock.patch.object(im, 'select_sdl3_asset', lambda r: {**self.ASSET, 'sha256': None}), mock.patch.object(im.il, 'download', fails):
+            self.assertIsNone(im.Sdl3Ahead().found())
+
+    def test_launcher(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'tools'))
+        import launcher_fetch
+        said, args = [], types.SimpleNamespace(dry_run=False)
+        with mock.patch.object(im, 'info', said.append), mock.patch.object(launcher_fetch, 'can_build', lambda root: False), \
+                mock.patch.object(launcher_fetch, 'ensure', lambda root, how, log: log(f'{how}: there')):
+            im.step_opensmash_launcher(args, im.launcher_ahead())
+        self.assertEqual(said, ['release: there'])
+
+        def breaks(*a, **k):
+            raise ValueError('made up')
+        with mock.patch.object(im, 'info', said.append), mock.patch.object(launcher_fetch, 'can_build', lambda root: False), \
+                mock.patch.object(launcher_fetch, 'ensure', breaks):
+            im.step_opensmash_launcher(args, im.launcher_ahead())
+        self.assertIn('made up', said[-1])
+        # (with .NET a git checkout builds it at its step; a player's folder, a zip of the sources too, takes the published one)
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(im, 'ROOT', root), mock.patch.object(im, 'info', said.append), \
+                mock.patch.object(launcher_fetch, 'can_build', lambda root: True), \
+                mock.patch.object(launcher_fetch, 'ensure', lambda root, how, log: log(f'{how}: there')):
+            ahead = im.launcher_ahead()
+            im.step_opensmash_launcher(args, ahead)
+            self.assertEqual(said[-1], 'release: there')
+            os.mkdir(os.path.join(root, '.git'))
+            self.assertIsNone(im.launcher_ahead())
 
 
 @unittest.skipUnless(BASH, 'needs bash')
@@ -1400,6 +1641,26 @@ class ScriptSyntaxTests(unittest.TestCase):
         lines = [line for line in INSTALL.read_text().splitlines() if line and not line.startswith('#')]
         self.assertEqual((lines[0], lines[-1]), ('{', '}'))
         self.assertIn('    exit "$status"', lines[-2])
+
+
+class TheLastLine(unittest.TestCase):
+    """The set-up says "ready" only when every shader is there."""
+
+    def said(self, out="", error=None):
+        with mock.patch.object(im.subprocess, "run", side_effect=error, return_value=subprocess.CompletedProcess([], 0, out, "")):
+            return im.shaders_made()
+
+    def test_ready_only_when_the_shaders_tool_says_so(self):
+        self.assertTrue(self.said('a line before\n{"state": "ready"}\n'))
+        self.assertTrue(self.said('{"state": "none"}'))   # (nothing can be made on this system)
+        for state in ("needed", "running", "failed"):
+            self.assertFalse(self.said('{"state": "%s"}' % state), state)
+
+    def test_not_told_is_not_ready(self):
+        for out in ("", "no such option", "[]", "{}"):
+            self.assertFalse(self.said(out), out)
+        self.assertFalse(self.said(error=OSError("gone")))
+        self.assertFalse(self.said(error=subprocess.TimeoutExpired("x", 1)))
 
 
 if __name__ == '__main__':

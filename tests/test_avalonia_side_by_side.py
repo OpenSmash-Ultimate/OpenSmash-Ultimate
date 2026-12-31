@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SideBySideTests(unittest.TestCase):
-    def test_builder_preserves_production_launcher(self):
+    def test_builder_puts_the_launcher_in_opensmash_exe(self):
         spec = importlib.util.spec_from_file_location("build_avalonia", ROOT / "tools/build_avalonia.py")
         builder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(builder)
@@ -16,14 +16,14 @@ class SideBySideTests(unittest.TestCase):
             root = Path(temporary)
             builder.ROOT = root
             production = root / "OpenSmash.exe"
-            production.write_bytes(b"production")
+            production.write_bytes(b"the old launcher")
             package = root / "package"
             package.mkdir()
-            (package / "OpenSmash.Avalonia.exe").write_bytes(b"experimental")
+            (package / "OpenSmash.Avalonia.exe").write_bytes(b"the new launcher")
             installed = builder.install(package, "win-x64")
-            self.assertEqual(installed.name, "OpenSmash.Avalonia.exe")
-            self.assertEqual(installed.read_bytes(), b"experimental")
-            self.assertEqual(production.read_bytes(), b"production")
+            self.assertEqual(installed, production)
+            self.assertEqual(production.read_bytes(), b"the new launcher")
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ["OpenSmash.exe", "package"])
 
     def test_existing_frontends_and_tests_are_retained(self):
         for name in [

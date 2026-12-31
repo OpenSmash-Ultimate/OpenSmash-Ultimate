@@ -2,6 +2,7 @@
 import os
 import importlib.util
 import runpy
+import struct
 from pathlib import Path
 import sys
 import types
@@ -11,6 +12,30 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import shader_aot  # noqa: E402
+
+
+class ContainersTests(unittest.TestCase):
+    """The files of data.arc that hold programs, from a made-up file table."""
+    def arc(self, files, regions=14):
+        """files: [(extension, flags, [each data entry's offset, None for the empty one])]."""
+        paths, infos, datas = b'', [], []
+        for i, (ext, flags, offsets) in enumerate(files):
+            paths += struct.pack('<4Q', i << 40 | 0x1234, shader_aot.A.hash40(ext), 0, 0)
+            infos.append((0, 0, len(datas), flags))
+            datas += [(o or 0, 100 if o else 0, 200 if o else 0, 3) for o in offsets]
+        tables = {'info_indices': [(0, i) for i in range(len(files))], 'infos': infos}
+        return types.SimpleNamespace(t=paths, tab={'paths': (0, 32, len(files))}, regions=regions, _entry=lambda table, i, _f: tables[table][i],
+                                     _data=lambda i: datas[i] if i < len(datas) else None)
+
+    def test_a_file_stored_once_per_region_or_language(self):
+        """Its first entry is empty and the others follow (Shulk's effects: each region's programs were left out)."""
+        found = shader_aot.containers(self.arc([('eff', 0x1000, [10]), ('eff', 0x9000, [None, *range(20, 34)]), ('arc', 0x11000, [None, 40, 41, 42, 43, 44]),
+                                                ('nushdb', 0x10, [50]), ('bin', 0, [60]), ('eff', 0x1000, [10])]))
+        self.assertEqual([(e, w[0]) for e, w in found], [('eff', 10), *(('eff', o) for o in range(20, 34)), *(('arc', o) for o in range(40, 45)), ('nushdb', 50)])
+
+    def test_regions_that_share_their_data_and_an_entry_past_the_table(self):
+        found = shader_aot.containers(self.arc([('eff', 0x9000, [None, 20, 20, 21])]))
+        self.assertEqual([w[0] for _e, w in found], [20, 21])
 
 
 @unittest.skipUnless(importlib.util.find_spec('zstandard'), 'needs the zstandard fallback package')
@@ -101,11 +126,13 @@ PS_WORD = 2 | 3 << 5 | 5 << 10 | 3 << 17   # a pixel program's
 MRT, KILLS = 1 << 14, 1 << 15              # (flags most pixel programs have in that word)
 
 
-def blob_with(size, programs):
-    """size zero bytes with each (offset, first word) put in."""
+def blob_with(size, programs, code=b'\x01'):
+    """size zero bytes with each (offset, first word) put in, and something where its code begins."""
     data = bytearray(size)
     for at, word in programs:
         data[at:at + 4] = word.to_bytes(4, 'little')
+        if at + 0x50 < size:
+            data[at + 0x50:at + 0x50 + len(code)] = code
     return bytes(data)
 
 
@@ -123,6 +150,10 @@ class ScanTests(unittest.TestCase):
     def test_databases_on_8_byte_boundaries(self):
         data = blob_with(0x400, [(0x10, VS_WORD), (0x108, PS_WORD | MRT), (0x204, VS_WORD)])
         self.assertEqual(self.scan('nushdb', data), [(0, 0xF8), (1, 0x2F8)])   # (not the one 4 bytes off)
+
+    def test_a_picture_that_begins_like_a_program(self):
+        data = blob_with(0x800, [(0x130, VS_WORD)]) + blob_with(0x800, [(0x130, PS_WORD)], code=b'')
+        self.assertEqual(self.scan('arc', data), [(0, len(data) - 0x130)])
 
     def test_effects_on_256_byte_boundaries_and_0x30(self):
         data = blob_with(0x400, [(0x30, VS_WORD), (0x130, PS_WORD | KILLS), (0x140, PS_WORD)])
@@ -217,8 +248,8 @@ class WarmShadersTests(unittest.TestCase):
     def test_warm_only_compiles_nothing(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d, mock.patch.object(shader_aot, 'ROOT', d), \
-             mock.patch.object(shader_aot, 'LINUX', True), mock.patch.object(shader_aot, 'MACOS', False), \
-             mock.patch.object(shader_aot, 'share_on', return_value=False), \
+             mock.patch.object(shader_aot, 'dxvk_draws', return_value=True), mock.patch.object(shader_aot, 'LINUX', False), \
+             mock.patch.object(shader_aot, 'MACOS', False), mock.patch.object(shader_aot, 'share_on', return_value=False), \
              mock.patch.object(shader_aot, 'apply_priority', return_value={}), \
              mock.patch.object(shader_aot, 'prepare', side_effect=AssertionError('compiled')), \
              mock.patch.object(shader_aot, 'warm_pass', return_value=True) as warm, \
@@ -254,7 +285,7 @@ class DriverWarmTests(unittest.TestCase):
     shader's first draw): with the cache, "auto" for the card, at idle priority, in the repository."""
 
     def test_starts_the_game_exe_with_auto(self):
-        with mock.patch.object(shader_aot, 'LINUX', False), mock.patch.object(shader_aot.os.path, 'exists', lambda p: True), \
+        with mock.patch.object(shader_aot, 'HOST_LINUX', False), mock.patch.object(shader_aot.os.path, 'exists', lambda p: True), \
                 mock.patch.dict(shader_aot.os.environ, {}, clear=False), mock.patch.object(shader_aot.subprocess, 'Popen') as popen:
             shader_aot.os.environ.pop('SSBU_SHADER_WARM', None)
             p = shader_aot.start_driver_warm('C:/tree/dump/shadercache', game='C:/repo/build/ssbu.exe')
@@ -265,11 +296,11 @@ class DriverWarmTests(unittest.TestCase):
 
     def test_nothing_without_the_exe_on_linux_or_when_turned_off(self):
         with mock.patch.object(shader_aot.subprocess, 'Popen') as popen:
-            with mock.patch.object(shader_aot, 'LINUX', True):
+            with mock.patch.object(shader_aot, 'HOST_LINUX', True):
                 self.assertIsNone(shader_aot.start_driver_warm('c'))
-            with mock.patch.object(shader_aot, 'LINUX', False), mock.patch.object(shader_aot.os.path, 'exists', lambda p: False):
+            with mock.patch.object(shader_aot, 'HOST_LINUX', False), mock.patch.object(shader_aot.os.path, 'exists', lambda p: False):
                 self.assertIsNone(shader_aot.start_driver_warm('c'))
-            with mock.patch.object(shader_aot, 'LINUX', False), mock.patch.dict(shader_aot.os.environ, {'SSBU_SHADER_WARM': '0'}):
+            with mock.patch.object(shader_aot, 'HOST_LINUX', False), mock.patch.dict(shader_aot.os.environ, {'SSBU_SHADER_WARM': '0'}):
                 self.assertIsNone(shader_aot.start_driver_warm('c', game='x'))
         popen.assert_not_called()
 

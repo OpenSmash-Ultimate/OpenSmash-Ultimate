@@ -21,7 +21,7 @@ BASE = lift.BASE
 RET = 0xD65F03C0
 # the flags the macOS build gives every object
 MAC_CFLAGS = ['-arch', 'arm64', '-mmacosx-version-min=14.0', '-mcpu=apple-m1', '-fno-strict-aliasing', '-ffp-contract=off',
-              '-fno-stack-protector', '-fvisibility=hidden', '-w']
+              '-fno-stack-protector', '-fvisibility=hidden', '-w', '-DSSBU_STORE_MARKS']
 CLANG = shutil.which('clang')
 ON_ARM64_MAC = sys.platform == 'darwin' and platform.machine() == 'arm64' and CLANG is not None
 
@@ -220,10 +220,14 @@ int main(void) {
     if (kr != KERN_SUCCESS) { fprintf(stderr, "cannot map guest memory at %#llx: %d\n", (unsigned long long)(RT_MEMBASE + G), kr); return 2; }
     u8 *h = (u8 *)(uintptr_t)(RT_MEMBASE + G);   /* guest address G, as the host sees it */
     CHECK(RT_MEMBASE == 0x10000000000ull && RT_HOST(G) == (void *)h);
+    at = (mach_vm_address_t)(uintptr_t)RT_MARK_OF(G) & ~0x3FFFull;   /* the page of the marks of the stores there (recomp.h rt_mark) */
+    kr = mach_vm_allocate(mach_task_self(), &at, 0x4000, VM_FLAGS_FIXED);
+    if (kr != KERN_SUCCESS) { fprintf(stderr, "cannot map the marks at %#llx: %d\n", (unsigned long long)at, kr); return 2; }
 
     /* every helper reaches guest + RT_MEMBASE */
     st64(G, 0x1122334455667788ull);
     CHECK(host64(h) == 0x1122334455667788ull);
+    CHECK(*RT_MARK_OF(G) == 1 && *RT_MARK_OF(G + 0x100) == 0);
     CHECK(ld8(G) == 0x88 && ld16(G) == 0x7788 && ld32(G) == 0x55667788u && ld64(G) == 0x1122334455667788ull);
     CHECK(lda8(G) == 0x88 && lda16(G) == 0x7788 && lda32(G) == 0x55667788u && lda64(G) == 0x1122334455667788ull);
     st8(G + 1, 0xAA); st16(G + 2, 0xBBCC); st32(G + 4, 0xDDEEFF00u);

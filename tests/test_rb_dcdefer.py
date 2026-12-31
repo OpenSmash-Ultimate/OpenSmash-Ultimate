@@ -74,6 +74,27 @@ int main(void) {
     CHECK(f == 11 && count(released, 200, 205) == 5 && count(released, 206, 210) == 4 && count(released, 300, 302) == 2);
     CHECK(!released[205] && runs == 3 && d.now == 0 && !dcd_bit(kept, 205) && !dcd_bit(zero, 300));
 
+    /* given back in the fight, mapped anew (cleared, not KEPT any more), then a load goes back to before that map: at the
+       fight's end the pages are given back still, so they are released, beside one the game has now (710). Left as they
+       were, with neither bit, the game got their old bytes when it mapped them after the fight */
+    fresh(&d);
+    dcd_mark(&d, 700, 712);
+    dcd_take(&d, 700, 711, 1, is_mapped, clear, NULL);
+    for (int i = 700; i < 711; i++) mapped[i] = 1;
+    CHECK(d.now == 1 && !dcd_bit(kept, 705) && dcd_bit(zero, 705));
+    for (int i = 700; i < 710; i++) mapped[i] = 0;   /* (the load) */
+    CHECK(dcd_end(&d, 1, is_mapped, release, NULL) == 11 && count(released, 700, 710) == 10 && released[711] == 1);
+    CHECK(!released[710] && count(released, 0, PAGES) == 11 && d.now == 0 && d.lo == ~0ull);
+    for (int i = 700; i < 712; i++) CHECK(!dcd_bit(kept, i) && !dcd_bit(zero, i));
+    /* the same with =2: they stay, and are cleared when the game maps them after the fight */
+    fresh(&d);
+    dcd_mark(&d, 700, 710);
+    dcd_take(&d, 700, 710, 1, is_mapped, clear, NULL);   /* (mapped anew; the load: not mapped again) */
+    CHECK(dcd_end(&d, 2, is_mapped, release, NULL) == 0 && count(released, 0, PAGES) == 0 && d.now == 10);
+    memset(cleared, 0, sizeof cleared);
+    dcd_take(&d, 700, 710, 0, is_mapped, clear, NULL);
+    CHECK(count(cleared, 700, 710) == 10 && d.now == 0 && !dcd_bit(zero, 705) && !dcd_bit(kept, 705));
+
     /* =2: nothing released at the end; the next map outside a fight clears them and drops both bits */
     fresh(&d);
     dcd_mark(&d, 64, 192);   /* (whole words) */

@@ -296,7 +296,7 @@ def emulator_databases():
     found = []
     for top in tops:
         # Ryujinx keeps a save's committed copy and its working copy (0 and 1): the newer one
-        copies = glob.glob(os.path.join(top, "Ryujinx", "bis", "system", "save", "8000000000000030", "*", "MiiDatabase.dat"))
+        copies = glob.glob(os.path.join(glob.escape(top), "Ryujinx", "bis", "system", "save", "8000000000000030", "*", "MiiDatabase.dat"))
         if copies:
             found.append(("Ryujinx", max(copies, key=os.path.getmtime)))
         for name in YUZU_FAMILY:
@@ -313,7 +313,7 @@ def emulator_databases():
 def installed():
     """{file name: Mii or the reason it can't be read} in miis/."""
     out = {}
-    for path in sorted(glob.glob(os.path.join(MIIS, "*" + EXT))):
+    for path in sorted(glob.glob(os.path.join(glob.escape(MIIS), "*" + EXT))):
         try:
             with open(path, "rb") as f:
                 out[os.path.basename(path)] = Mii.from_charinfo(f.read())

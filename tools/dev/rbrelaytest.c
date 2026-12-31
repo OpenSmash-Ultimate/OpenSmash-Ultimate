@@ -19,6 +19,11 @@
  *   online P PEER          SSBU_RB_NET=online: the link opened with no number, then an Online match's set-up gives it
  *                          (rbl_relay_online: this game player P, the other at address PEER): "online OK NUMBER"
  *   offline                the Online match over (rbl_relay_online_end): "offline NUMBER" (-1)
+ *   here IP VERSION        rbl_relay_here, this game's message version VERSION from now on: "ok"
+ *   match IP VERSION STATE REASON PLAYERS SLOT KEY   rbl_relay_match: "ok"
+ *   said IP                rbl_relay_match_said: "said 0", or "said 1 STATE REASON PLAYERS SLOT KEY"
+ *   greet IP VERSION       one HELLO of message version VERSION, to that address: "ok"
+ *   heard IP               "heard H OTHER": H 1 when that game's rollback was heard, OTHER rbl_relay_other_version
  *   note IP / recent MS    net_note_peer (as hle_net.c for each datagram sent) / net_recent_peers: "recent N IP..."
  *   hello SECS             the handshake: "hello OK PLAYER" or "hello FAIL ..."
  *   pads N SECS            PADS for frames 1..N both ways (two players): "pads OK GOT BAD" or "pads FAIL ..."
@@ -49,6 +54,7 @@ const char *config_path(enum ConfigFile file) { (void)file; return "none.txt"; }
 void vsock_deliver(u32 src_ip, u16 src_port, u32 dst_ip, u16 dst_port, const void *data, u32 len) {
     (void)src_ip; (void)src_port; (void)dst_ip; (void)dst_port; (void)data; (void)len;   /* (the game's sockets: none here) */
 }
+int rbw_sink(unsigned src, const void *data, unsigned len) { (void)src; (void)data; (void)len; return 0; }   /* (hle_rb_watch.c: none of its messages here) */
 int ldn_in_network(u32 ip) { (void)ip; return 1; }
 void ldn_listing(u32 seq, u32 owner, const u8 *info) { (void)seq; (void)owner; (void)info; }
 void ldn_list_end(u32 seq) { (void)seq; }
@@ -245,7 +251,25 @@ int main(void) {
         } else if (!strcmp(what, "offline")) {
             rbl_relay_online_end();
             say("offline %d", rbl_relay_number());
-        } else if (!strcmp(what, "note") && sscanf(line, "note %u", &u1) == 1) { net_note_peer(u1); say("ok"); }
+        } else if (!strcmp(what, "here") && sscanf(line, "here %u %d", &u1, &a) == 2) { rbl_relay_here(u1, a); say("ok"); }
+        else if (!strcmp(what, "match")) {
+            RblMatch m = {0};
+            int n = sscanf(line, "match %u %d %d %d %d %d %u", &u1, &a, &m.state, &m.reason, &m.players, &m.slot, &m.key);
+            if (n == 7) rbl_relay_match(u1, a, &m);
+            say(n == 7 ? "ok" : "error");
+        } else if (!strcmp(what, "said") && sscanf(line, "said %u", &u1) == 1) {
+            RblMatch m = {0};
+            if (rbl_relay_match_said(u1, &m) > 1e11) say("said 0");
+            else say("said 1 %d %d %d %d %u", m.state, m.reason, m.players, m.slot, m.key);
+        }
+        else if (!strcmp(what, "greet") && sscanf(line, "greet %u %d", &u1, &a) == 2) {
+            RbnHello h = {me, a};
+            u8 out[RBN_HELLO_BYTES];
+            size_t k = rbn_hello_build(out, sizeof out, &h);
+            if (k) net_rb_send(u1, out, (u32)k);
+            say(k ? "ok" : "error");
+        } else if (!strcmp(what, "heard") && sscanf(line, "heard %u", &u1) == 1) say("heard %d %d", rbl_relay_heard_ago(u1) < 1e11, rbl_relay_other_version(u1));
+        else if (!strcmp(what, "note") && sscanf(line, "note %u", &u1) == 1) { net_note_peer(u1); say("ok"); }
         else if (!strcmp(what, "recent") && sscanf(line, "recent %u", &u1) == 1) {
             u32 r[8];
             int n = net_recent_peers(r, 8, u1);

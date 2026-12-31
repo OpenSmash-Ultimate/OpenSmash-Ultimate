@@ -520,11 +520,8 @@ static double cpu_seconds(RtTid tid) {
     return info.user_time.seconds + info.system_time.seconds + (info.user_time.microseconds + info.system_time.microseconds) / 1e6;
 }
 
-/* (Windows only so far: rollback's failed-hold report names the threads but shows no stacks here) */
-int profile_dump_some(const unsigned long *tids, unsigned n, void (*line)(const char *text)) { (void)tids; (void)n; (void)line; return 0; }
-
-/* Every thread's stack but the caller's, a line at a time to line. */
-int profile_dump_threads(void (*line)(const char *text)) {
+/* Every thread's stack but the caller's, a line at a time to line (only: those of these threads). */
+static int dump_threads(const unsigned long *only, unsigned n, void (*line)(const char *text)) {
     if (InterlockedCompareExchange(&running, 1, 0)) { line("  (the profiler is running: no stacks)\n"); return 0; }
     list_modules();
     load_symbols();
@@ -532,6 +529,9 @@ int profile_dump_threads(void (*line)(const char *text)) {
     U32 nt = list_threads(tids, 512);
     char text[400], where[160];
     for (U32 i = 0; i < nt; i++) {
+        unsigned k = 0;
+        while (k < n && only[k] != (unsigned long)tids[i]) k++;
+        if (only && k == n) continue;
         Shot s;
         U64 pc[STACK_DEPTH + 8];
         int depth = shoot(tids[i], 1, &s) ? shot_stack(&s, pc, STACK_DEPTH + 8) : 0;
@@ -549,6 +549,10 @@ int profile_dump_threads(void (*line)(const char *text)) {
     InterlockedExchange(&running, 0);
     return 1;
 }
+
+int profile_dump_threads(void (*line)(const char *text)) { return dump_threads(NULL, 0, line); }
+int profile_dump_some(const unsigned long *tids, unsigned n, void (*line)(const char *text)) { return n ? dump_threads(tids, n, line) : 1; }
+void profile_start_gated(double seconds) { profile_start(seconds); }   /* (rollback netplay's re-run frames alone: Windows only, every frame here) */
 
 /* ---- the hitch log (SSBU_HITCH=<ms>), as debug_profile.c's ----------------------------------
  * A sampler wakes about every millisecond and notes where three threads are: the guest's main

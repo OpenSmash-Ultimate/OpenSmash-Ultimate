@@ -32,6 +32,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 
 #include "../display.h"
@@ -139,6 +140,17 @@ static SDL_Scancode scancode_of(int vk) {
     case VK_MENU: return SDL_SCANCODE_LALT;        /* (Option) */
     case VK_LWIN: return SDL_SCANCODE_LGUI;        /* (Command) */
     case VK_RWIN: return SDL_SCANCODE_RGUI;
+    case 0xBA: return SDL_SCANCODE_SEMICOLON;   /* (VK_OEM_*: controllers.ini's Semicolon, Equals, Comma ...) */
+    case 0xBB: return SDL_SCANCODE_EQUALS;
+    case 0xBC: return SDL_SCANCODE_COMMA;
+    case 0xBD: return SDL_SCANCODE_MINUS;
+    case 0xBE: return SDL_SCANCODE_PERIOD;
+    case 0xBF: return SDL_SCANCODE_SLASH;
+    case 0xC0: return SDL_SCANCODE_GRAVE;
+    case 0xDB: return SDL_SCANCODE_LEFTBRACKET;
+    case 0xDC: return SDL_SCANCODE_BACKSLASH;
+    case 0xDD: return SDL_SCANCODE_RIGHTBRACKET;
+    case 0xDE: return SDL_SCANCODE_APOSTROPHE;
     }
     return SDL_SCANCODE_UNKNOWN;
 }
@@ -225,7 +237,7 @@ int rt_window_init(void) {
             height = (int)(height * fit);
         }
     }
-    window = SDL_CreateWindow("Super Smash Bros. Ultimate (native)", width, height,
+    window = SDL_CreateWindow("Super Smash Bros. Ultimate", width, height,
                               SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!window) {
         fprintf(stderr, "[gfx] cannot create the window: %s\n", SDL_GetError());
@@ -249,9 +261,11 @@ int rt_window_init(void) {
     SDL_SetWindowMinimumSize(window, 640, 360);
     SDL_SetWindowAspectRatio(window, 16.0f / 9, 16.0f / 9);   /* (a window keeps the picture's shape while resized) */
     SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
-    if (display_window_mode() != DISPLAY_WINDOWED) set_full(1);
-    SDL_ShowWindow(window);
-    [NSApp activate];   /* (started from a terminal, the game comes to the front all the same) */
+    if (!getenv("SSBU_MAKES_SAVE")) {   /* (the launcher's first save, FirstSave.cs: never seen) */
+        if (display_window_mode() != DISPLAY_WINDOWED) set_full(1);
+        SDL_ShowWindow(window);
+        [NSApp activate];   /* (started from a terminal, the game comes to the front all the same) */
+    }
     mouse_moved_at = SDL_GetTicks();
     note_size();
     note_refresh();
@@ -288,6 +302,7 @@ _Noreturn void rt_window_loop(int every, void (*status)(void)) {
             switch (e.type) {
             case SDL_EVENT_QUIT:   /* (the close button, Cmd+Q) */
                 fprintf(stderr, "[gfx] window closed\n");
+                { void perf_session_clean_exit(void), gfx_closing(void); perf_session_clean_exit(); gfx_closing(); }   /* (as gpu_menu.c's Quit: a clean end, and what Metal has compiled is noted) */
                 upnp_remove_bounded();   /* (ExitProcess runs no atexit handlers: as svcExitProcess does) */
                 ExitProcess(0);
             case SDL_EVENT_WINDOW_FOCUS_GAINED: focused = 1; break;
@@ -432,4 +447,16 @@ int rt_window_ask_text(const char *prompt, const char *initial, char *text, size
     }
     if (ok) snprintf(text, cap, "%s", answer.UTF8String ? answer.UTF8String : "");
     return ok;
+}
+
+/* (gpu_window.h; hle_rb_core.c's net waits) The window's title: the wait after the program's name, "" the name alone. Set on
+ * the main thread, which the caller does not wait for. */
+static void set_title(void *text) {
+    if (window) SDL_SetWindowTitle(window, text);
+    free(text);
+}
+void gfx_set_status(const char *text) {
+    char *title = NULL;
+    if (!window || asprintf(&title, "Super Smash Bros. Ultimate%s%s", text && *text ? "  -  " : "", text ? text : "") < 0) return;
+    if (!SDL_RunOnMainThread(set_title, title, false)) free(title);
 }

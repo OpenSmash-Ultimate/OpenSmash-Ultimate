@@ -15,9 +15,9 @@ static partial class Tests
             call("ReadSettings");
             Check(values["complete_save"] == "on" && values["unlock_fighters"] == "on", "save tab: complete save and unlock all fighters on by default");
             var tabs = (System.Collections.IEnumerable)typeof(LauncherForm).GetField("_settingsTabs", flags)!.GetValue(form)!;
-            var save = tabs.Cast<object>().First(t => (string)t.GetType().GetField("Name")!.GetValue(t)! == "Save");
+            var save = tabs.Cast<object>().First(t => (string)t.GetType().GetField("Name")!.GetValue(t)! == "Game");   // (the Save tab's rows, on Game since the five tabs)
             var keys = (string[])save.GetType().GetField("SettingKeys")!.GetValue(save)!;
-            Check(keys.SequenceEqual(new[] { "complete_save", "unlock_fighters" }), "save tab: Complete save, then Unlock all fighters");
+            Check(keys.Contains("complete_save") && Array.IndexOf(keys, "unlock_fighters") == Array.IndexOf(keys, "complete_save") + 1, "save rows: on the Game tab, Complete save, then Unlock all fighters");
             values["complete_save"] = "off";
             var changed = (HashSet<string>)typeof(LauncherForm).GetField("_changed", flags)!.GetValue(form)!;
             changed.Add("complete_save");

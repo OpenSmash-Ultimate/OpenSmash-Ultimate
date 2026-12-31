@@ -26,8 +26,15 @@ import bisect
 import os
 import struct
 import sys
+import time
+import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (nsz.py, under any Python: the installer's own keeps this folder out)
 
 from Cryptodome.Cipher import AES
+
+import aes_ctr  # noqa: E402
+import patient  # noqa: E402
 
 MEDIA_UNIT = 0x200
 CONTENT_TYPES = {0: "Program", 1: "Meta", 2: "Control", 3: "Manual", 4: "Data", 5: "PublicData"}
@@ -90,6 +97,8 @@ class Section:
     def read_raw(self, off, size, ctr_hi=None):
         """Read decrypted bytes at an offset relative to the section start. `ctr_hi` replaces
         the section's upper counter (an update's RomFS changes it per region: see update.py)."""
+        if self.nca.split and self.start + off + size <= self.nca.split.end:   # (decrypted already, in a file of its own)
+            return self.nca.split.read(self.start + off, size)
         if self.enc_type == 1 or self.nca.plaintext:
             self.nca.f.seek(self.nca.base + self.start + off)
             return self.nca.f.read(size)
@@ -101,8 +110,7 @@ class Section:
         length = (pad + size + 0xF) & ~0xF
         self.nca.f.seek(self.nca.base + aligned)
         iv = (ctr_hi or self.ctr_hi) + (aligned >> 4).to_bytes(8, "big")
-        cipher = AES.new(self.nca.body_key, AES.MODE_CTR, nonce=b"", initial_value=int.from_bytes(iv, "big"))
-        return cipher.decrypt(self.nca.f.read(length))[pad:pad + size]
+        return bytes(memoryview(aes_ctr.crypt(self.nca.body_key, iv, self.nca.f.read(length)))[pad:pad + size])
 
     def read(self, off, size):
         """Read from the section's payload (the PFS0 / RomFS image)."""
@@ -115,6 +123,10 @@ class Nca:
         rights id -> encrypted title key pairs (the container's tickets) to title.keys."""
         self.path = path
         self.base = offset
+        self.split = None
+        if os.path.exists(path + ".split"):   # (an .nsz's plain copy, split: tools/nsz.py)
+            import nsz
+            self.split = nsz.Split.of(path, offset)
         self.f = open(path, "rb")
         self.f.seek(offset)
         prod = load_keys(os.path.join(keydir, "prod.keys"))
@@ -271,6 +283,15 @@ def nsp_title_keys(path):
     return keys
 
 
+def container_cut(path):
+    """Whether an NSP or XCI ends before the last of the NCAs its table lists: a copy or a download cut short. (Not asked
+    of an .nsz's plain copy, whose bytes lie in several files: tools/nsz.py.)"""
+    if os.path.exists(path + ".split"):
+        return False
+    size = os.path.getsize(path)
+    return any(off + n > size for _name, off, n in container_files(path))
+
+
 def container_ncas(path, keydir, suffix=".nca"):
     """The NCAs in an NSP or XCI (or the bare .nca itself) whose names end in `suffix`, opened in
     place with the container's own tickets. Ones under a key we lack are skipped."""
@@ -323,7 +344,39 @@ def read_layers(path):
 # (offset - <nca>) / 16 (the lower half; <nca>: where the NCA starts in the file). The runtime (hle_fs.c) and
 # RomfsImage decrypt what they read of those bytes. The key is the game's own content key, as the decrypted copy
 # was the game's own data: it stays in the player's folder, and is never printed.
+# Its first line: "#romfs.crypt\t<lines>\t<crc32>", the CRC-32 (8 hex digits) of the lines without their file
+# names, which the launcher changes when a file is moved. A line that is lost or damaged would leave encrypted bytes taken
+# for the game's: the readers stop instead. A file without that line (an older install's) is read as it always was.
+# A line "<file>\t=\t<at>\t<size>\t<crc32>" is a sample of that file as it is read (decrypted): the game looks at them at each start and
+# the launcher at a file it is given, so that another file under the same name is not read as the game's (tools/update.py).
 CRYPT_FILE = "romfs.crypt"
+CRYPT_HEAD = "#romfs.crypt"
+
+
+class CryptDamaged(SystemExit):
+    """romfs.crypt is cut short or changed: nothing may be read with it."""
+
+
+def crypt_sum(lines):
+    return f"{zlib.crc32(''.join(l.split(chr(9), 1)[-1] + chr(10) for l in lines).encode('utf-8')):08x}"
+
+
+class Regions:
+    """A file's encrypted regions (from, to, nca, key, counter) in order, found by their place: an update read in place has
+    thousands."""
+
+    def __init__(self, regions):
+        self.all = sorted(set(regions))   # (a line that is there twice would have its bytes decrypted twice: encrypted again)
+        self.ends = [r[1] for r in self.all]
+        self.apart = all(a[1] <= b[0] for a, b in zip(self.all, self.all[1:]))   # (not so: an old install's leftover lines)
+
+    def over(self, lo, hi):
+        """those with a byte of [lo, hi)"""
+        k = bisect.bisect_right(self.ends, lo) if self.apart else 0
+        while k < len(self.all) and not (self.apart and self.all[k][0] >= hi):
+            if self.all[k][0] < hi and self.all[k][1] > lo:
+                yield self.all[k]
+            k += 1
 
 
 def _same(path):
@@ -338,34 +391,160 @@ def read_crypt(cfg):
     """{file (normalised): [(from, to, nca, key, counter)]} of the romfs.crypt beside a romfs.cfg; {} without one."""
     out = {}
     try:
-        with open(crypt_file(cfg), encoding="utf-8") as f:
-            for line in f.read().splitlines():
-                p = line.split("\t")
-                if len(p) == 6:
-                    out.setdefault(_same(p[0]), []).append((int(p[1]), int(p[2]), int(p[3]), bytes.fromhex(p[4]), bytes.fromhex(p[5])))
+        for line in crypt_lines(crypt_file(cfg)):
+            p = line.split("\t")
+            if len(p) == 6:
+                out.setdefault(_same(p[0]), []).append((int(p[1]), int(p[2]), int(p[3]), bytes.fromhex(p[4]), bytes.fromhex(p[5])))
     except (OSError, ValueError):
         pass
     return out
 
 
-def add_crypt(cfg, path, start, end, nca, key, counter):
-    """romfs.crypt beside `cfg` with this region of `path` (its earlier lines for the same file replaced)."""
+def crypt_lines(name):
+    """The lines of a romfs.crypt, without its first; CryptDamaged when that one does not fit them."""
+    with open(name, "rb") as f:
+        lines = [l.rstrip("\r") for l in f.read().decode("utf-8", "replace").split("\n") if l.strip()]
+    if not lines or not lines[0].startswith(CRYPT_HEAD):
+        return lines
+    head, lines = lines[0].split("\t"), lines[1:]
+    if head[1:] != [str(len(lines)), crypt_sum(lines)]:
+        raise CryptDamaged(f"{name} is damaged (cut short or changed): the game's data can't be read with it. "
+                           "Set the game's data up again from your game files.")
+    return lines
+
+
+def put_in_place(new, name):
+    """`new` renamed to `name`, tried again for a second where a scanner has one of them open for a moment (Windows: access denied)."""
+    for i in range(20):
+        try:
+            return os.replace(new, name)
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(new, name)
+
+
+def drop_damaged(cfg):
+    """A damaged romfs.crypt goes when the game's data is set up again from the start (`romfs-cfg`): nothing can be read with it, and
+    where the base is a plain file nothing would write it anew: each Repair would end at it. The cfgs go first: one that names an
+    encrypted file, without its lines, would have the game read encrypted bytes as its data, were the set-up stopped here."""
     name = crypt_file(cfg)
-    keep = []
     try:
-        with open(name, encoding="utf-8") as f:
-            keep = [l for l in f.read().splitlines() if l.strip() and _same(l.split("\t")[0]) != _same(path)]
+        crypt_lines(name)
     except OSError:
         pass
+    except CryptDamaged:
+        print(f"  {name} is damaged: the game's data is set up from the start")
+        for gone in ("romfs.cfg", "romfs_vanilla.cfg", "romfs_base.cfg", CRYPT_FILE):
+            path = os.path.join(os.path.dirname(name), gone)
+            if os.path.exists(path):
+                os.remove(path)
+
+
+def named_by(cfg):
+    """The files a cfg names, as _same has them; none without one."""
+    try:
+        with open(cfg, encoding="utf-8-sig", errors="replace") as f:
+            return {_same(l.strip()) for l in f if l.strip()}
+    except OSError:
+        return set()
+
+
+def replaced(cfg):
+    """The files `cfg` reads that are not the ones it was made with any more: a sample of theirs in romfs.crypt is not in them. (One
+    that is not there is not named; OSError when one can't be read.)"""
+    try:
+        lines, named = crypt_lines(crypt_file(cfg)), named_by(cfg)
+    except FileNotFoundError:
+        return []
+    samples = {}
+    for line in lines:
+        p = line.split("\t")
+        if len(p) == 5 and p[1] == "=" and _same(p[0]) in named and os.path.isfile(p[0]):
+            samples.setdefault(p[0], []).append((int(p[2]), int(p[3]), int(p[4], 16)))
+    crypt, wrong = read_crypt(cfg), []
+    for path, those in samples.items():
+        f = open_source(path, crypt)
+        try:
+            for at, size, crc in those:
+                f.seek(at)
+                if zlib.crc32(f.read(size)) != crc:
+                    wrong.append(path)
+                    break
+        finally:
+            f.close()
+    return wrong
+
+
+def drop_cfgs(cfg, path):
+    """romfs.cfg, and the one kept beside a mod's (romfs_vanilla.cfg), go when they name `path`, whose bytes or romfs.crypt lines are about
+    to be others: with the map of before they would be the wrong data. Stopped there, the game's data is not set up, which the
+    launcher sees and goes on with."""
+    for name in ("romfs.cfg", "romfs_vanilla.cfg"):
+        one = os.path.join(os.path.dirname(crypt_file(cfg)), name)
+        if _same(path) in named_by(one):
+            os.remove(one)
+
+
+def drop_replaced(cfg):
+    """(`romfs-cfg`, the set-up's first step) A file read in place that is another one now, under the same name: the game refuses it by its
+    samples. This step writes romfs.crypt anew without them, so the cfgs that name the file go before that."""
+    try:
+        for name in ("romfs.cfg", "romfs_vanilla.cfg"):
+            for path in replaced(os.path.join(os.path.dirname(crypt_file(cfg)), name)):
+                print(f"  {path} is not the file the game's data was set up with any more: it is set up from the start")
+                drop_cfgs(cfg, path)
+    except OSError as e:   # (it can't be read now: the cfgs stay, and the steps that need the file say why)
+        print(f"  {e}")
+
+
+def write_crypt(name, lines):
+    """Whole or not at all, also when the PC stops in the middle."""
     os.makedirs(os.path.dirname(name), exist_ok=True)
-    with open(name, "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(l + "\n" for l in keep + [f"{os.path.abspath(path)}\t{start}\t{end}\t{nca}\t{key.hex()}\t{counter.hex()}"])
+    with open(name + ".partial", "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(l + "\n" for l in [f"{CRYPT_HEAD}\t{len(lines)}\t{crypt_sum(lines)}", *lines])
+        f.flush()
+        os.fsync(f.fileno())
+    put_in_place(name + ".partial", name)
+
+
+def add_crypt(cfg, path, start, end, nca, key, counter):
+    """romfs.crypt beside `cfg` with this region of `path`."""
+    add_crypts(cfg, path, start, end, [(start, end, nca, key, counter)])
+
+
+def sample(at, data):
+    return at, len(data), zlib.crc32(data)
+
+
+def add_crypts(cfg, path, start, end, regions, samples=(), damaged_ok=True):
+    """romfs.crypt beside `cfg` with these regions and samples of `path`, all of them in its bytes [start, end). The same file's
+    earlier lines go where they overlap those (the file was replaced, or set up again); others stay: one package can hold the
+    game and its update. Samples are only ever the last set-up's: one of an earlier package under the same name, at another place in
+    it, would refuse this one at every start. damaged_ok False: a damaged romfs.crypt is not begun anew, as the lines this set-up
+    still needs (the base's) would be lost with it, unseen."""
+    name, full = crypt_file(cfg), os.path.abspath(path)
+
+    def stays(line):
+        p = line.split("\t")
+        if len(p) != 6:   # (a sample, or no line of ours)
+            return False
+        if _same(p[0]) != _same(path):
+            return True
+        return p[1].isdigit() and p[2].isdigit() and (int(p[2]) <= start or int(p[1]) >= end)
+    try:
+        keep = [l for l in crypt_lines(name) if stays(l)]
+    except (OSError, CryptDamaged) as e:
+        if not damaged_ok and not isinstance(e, FileNotFoundError):
+            raise
+        keep = []   # (written anew: what was in it can't be trusted)
+    write_crypt(name, keep + [f"{full}\t{a}\t{b}\t{nca}\t{key.hex()}\t{counter.hex()}" for a, b, nca, key, counter in regions]
+                + [f"{full}\t=\t{at}\t{size}\t{crc:08x}" for at, size, crc in samples])
 
 
 class CryptFile:
     """A file read with its encrypted regions (read_crypt's) decrypted: seek, tell, read, close, name."""
     def __init__(self, path, regions):
-        self.f, self.name, self.regions = open(path, "rb"), path, sorted(regions)
+        self.f, self.name, self.regions = open(path, "rb"), path, Regions(regions)
 
     def seek(self, off, whence=0):
         return self.f.seek(off, whence)
@@ -380,7 +559,7 @@ class CryptFile:
         at = self.f.tell()
         data = self.f.read(size)
         out = None
-        for start, end, nca, key, counter in self.regions:
+        for start, end, nca, key, counter in self.regions.over(at, at + len(data)):
             lo, hi = max(at, start), min(at + len(data), end)
             if lo >= hi:
                 continue
@@ -389,8 +568,7 @@ class CryptFile:
             rel = lo - nca
             pad = rel & 0xF
             iv = counter + ((rel - pad) >> 4).to_bytes(8, "big")
-            cipher = AES.new(key, AES.MODE_CTR, nonce=b"", initial_value=int.from_bytes(iv, "big"))
-            out[lo - at:hi - at] = cipher.decrypt(bytes(pad) + bytes(out[lo - at:hi - at]))[pad:]
+            out[lo - at:hi - at] = memoryview(aes_ctr.crypt(key, iv, bytes(pad) + bytes(out[lo - at:hi - at])))[pad:]
         return data if out is None else bytes(out)
 
 
@@ -455,11 +633,16 @@ class RomfsImage:
         return bytes(out)
 
 
+def _incomplete(sec, what):
+    """Raise a clear error when a container section ends before its header or tables."""
+    raise SystemExit(f"section {getattr(sec, 'index', 0)}: {what} - the .nsp/.xci/.nca is incomplete (a download or "
+                     "an unpacking cut short, or one part of a split archive). Get the whole file again.")
+
+
 def pfs0_entries(sec):
     head = sec.read(0, 0x10)
     if len(head) < 0x10:   # (0.6.3) the file ends before the section: a download or an unpacking cut short, not a key
-        raise SystemExit(f"section {sec.index}: the file ends before it - the .nsp/.xci/.nca is incomplete (a download or "
-                         "an unpacking cut short, or one part of a split archive). Get the whole file again.")
+        _incomplete(sec, "the file ends before it")
     if head[:4] != b"PFS0":
         raise SystemExit(f"section {sec.index}: not a PFS0 ({head[:4]!r}) - wrong key?")
     count, strsz = struct.unpack_from("<II", head, 4)
@@ -472,27 +655,57 @@ def pfs0_entries(sec):
         yield name, base + off, size
 
 
-def romfs_entries(sec):
+def _romfs_tables(sec):
+    """Read and validate the RomFS header and metadata tables before walking entries."""
     hdr = sec.read(0, 0x50)
+    if len(hdr) < 0x50:
+        _incomplete(sec, "the file ends before its RomFS header")
     (hsz, _dho, _dhs, dmo, dms, _fho, _fhs, fmo, fms, fdo) = struct.unpack("<10Q", hdr)
     if hsz != 0x50:
         raise SystemExit("section is not a RomFS image")
-    dirs = sec.read(dmo, dms)
-    files = sec.read(fmo, fms)
+    if dms < 0x18:
+        raise ValueError(f"RomFS directory table too small ({dms} bytes)")
+    dirs, files = sec.read(dmo, dms), sec.read(fmo, fms)
+    if len(dirs) < dms or len(files) < fms:
+        _incomplete(sec, "the file ends inside its RomFS tables")
+    return dirs, files, fdo
+
+
+def romfs_entries(sec):
+    dirs, files, fdo = _romfs_tables(sec)
     none = 0xFFFFFFFF
+    seen_dirs, seen_files = set(), set()
 
     def walk(doff, prefix):
+        if doff in seen_dirs:
+            raise ValueError(f"RomFS directory table loops at offset {doff}")
+        if doff + 0x18 > len(dirs):
+            raise ValueError(f"RomFS directory entry out of bounds at offset {doff}")
+        seen_dirs.add(doff)
         _parent, _sib, child, ffile, _h, nlen = struct.unpack_from("<6I", dirs, doff)
+        if doff + 0x18 + nlen > len(dirs):
+            raise ValueError(f"RomFS directory name out of bounds at offset {doff}")
         name = dirs[doff + 0x18:doff + 0x18 + nlen].decode("utf-8", "replace")
         path = prefix + name + ("/" if name else "")
         fo = ffile
         while fo != none:
+            if fo in seen_files:
+                raise ValueError(f"RomFS file table loops at offset {fo}")
+            if fo + 0x20 > len(files):
+                raise ValueError(f"RomFS file entry out of bounds at offset {fo}")
+            seen_files.add(fo)
             _fp, fsib, doff2, dsize, _fh, fnlen = struct.unpack_from("<IIQQII", files, fo)
+            if fsib == fo:
+                raise ValueError(f"RomFS file table loops at offset {fo}")
+            if fo + 0x20 + fnlen > len(files):
+                raise ValueError(f"RomFS file name out of bounds at offset {fo}")
             fname = files[fo + 0x20:fo + 0x20 + fnlen].decode("utf-8", "replace")
             yield path + fname, fdo + doff2, dsize
             fo = fsib
         co = child
         while co != none:
+            if co in seen_dirs:
+                raise ValueError(f"RomFS directory table loops at offset {co}")
             yield from walk(co, path)
             co = struct.unpack_from("<I", dirs, co + 4)[0]
 
@@ -544,14 +757,32 @@ def aoc_version(line):
         return -1
 
 
+def long_path(path):
+    """A path Windows opens beyond 260 characters too (its \\\\?\\ form); as it is on the other systems."""
+    if os.name != "nt" or path.startswith("\\\\?\\"):
+        return path
+    path = os.path.abspath(path)   # (that form takes no "..", no "/" and no relative path)
+    return "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
+
+
+def plain_path(path):
+    """long_path's way back, for messages."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    return path[4:] if path.startswith("\\\\?\\") else path
+
+
 def aoc_cfg(root, keydir, out, app, merge=False):
     """Write "<index> <title id> ..." for each AddOnContent package of one application, from
     installed content (.nca files) and packages (.nsp and .xci files) anywhere under `root`.
     `root` may be a list of folders and package files (the launcher's Settings > DLC hands the
     files the player picked). With `merge`, the add-on contents `out` already lists stay (the
     newest version of each wins), and when the files hold none of this application's, `out` is
-    left as it was ("no add-on content", said on stdout)."""
+    left as it was ("no add-on content", said on stdout). A file that cannot be read - empty,
+    cut short, on a drive that answers with an error - is named and left out: the others count."""
     found = {}   # application id -> {index: line}
+    bad = []     # (path, why)
+    cut = set()  # (packages cut short of which something was read all the same)
 
     def meta(nca):
         if nca.content_type != 1:
@@ -573,25 +804,48 @@ def aoc_cfg(root, keydir, out, app, merge=False):
 
     def look(path):
         f = os.path.basename(path)
+        shown = plain_path(path)
+        if len(shown) < 240:   # (a usual path: opened as it is written)
+            path = shown
         try:
+            if f.lower().endswith((".nca",) + AOC_PACKAGES) and not os.path.getsize(path):
+                raise EOFError
             if f.endswith(".nca"):
                 meta(Nca(path, keydir))
             elif f.lower().endswith(AOC_PACKAGES):   # (a game card dump can hold the DLC too)
+                if container_cut(path):   # (what says which DLC it is often lies at the end: gone, and nothing told of it)
+                    cut.add(path)
                 for _name, nca in nsp_ncas(path, keydir, ".cnmt.nca"):
                     meta(nca)
         except SystemExit:   # content under a title key we lack: not metadata
             pass
+        except (struct.error, ValueError, IndexError, KeyError, OverflowError, EOFError, OSError) as e:
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = -1
+            why = "it is empty" if size == 0 else f"{e.strerror or e}" if isinstance(e, OSError) else "it is incomplete or damaged"
+            bad.append((shown, why))
+            print(f"WARNING: left out {shown}: {why}. If it is DLC, copy or download that file again, then add it in the launcher: "
+                  "Settings > DLC.", flush=True)
+            return
+        if path in cut:
+            bad.append((shown, "it is incomplete (cut short)"))
+            print(f"WARNING: {shown} is incomplete (cut short): DLC in it can be missing. Copy or download that file again, then add it in "
+                  "the launcher: Settings > DLC.", flush=True)
 
     roots = [root] if isinstance(root, str) else list(root)
-    for r in roots:
+    for r in map(long_path, roots):   # (a package deep in folders with long names: "it is ... No such file", and its DLC left out)
         if os.path.isfile(r):   # (a package picked on its own)
             look(r)
             continue
         if not os.path.isdir(r):
-            raise SystemExit(f"{r}: no such file or folder")
+            raise SystemExit(f"{plain_path(r)}: no such file or folder")
         for dp, _dirs, files in os.walk(r):
             for f in files:
                 look(os.path.join(dp, f))
+    if bad and not found and all(os.path.isfile(long_path(r)) for r in roots):   # (files the player picked, and none of them could be read)
+        raise SystemExit("\n".join(f"{p}: {why}. Copy or download that file again." for p, why in bad))
     if app is None:
         if len(found) > 1:
             raise SystemExit("add-on content of several applications: pick one with --app " +
@@ -608,7 +862,7 @@ def aoc_cfg(root, keydir, out, app, merge=False):
             lines[index] = line
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     tmp = out + ".tmp"   # (written whole, then put in place: the game never reads half a list)
-    with open(tmp, "w", newline="\n") as f:
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(f"# add-on content of {app or 0:016X}: <index> <title id> <version> (tools/nca.py aoc-cfg)\n")
         f.writelines(line for _, line in sorted(lines.items()))
     os.replace(tmp, out)
@@ -663,7 +917,7 @@ def decrypt_nca(nca, out, chunk=64 << 20):
                     shown = pct
             pos += length
     print(file=sys.stderr)
-    os.replace(partial, out)
+    patient.replace(partial, out)
 
 
 def main():
@@ -731,9 +985,11 @@ def main():
                              + (" or, with --in-place, when it is AES-CTR" if a.in_place else ""))
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         at = getattr(nca, "base", 0) + sec.start + sec.data_off   # (base: where the NCA starts in its package)
+        drop_damaged(a.out)
+        drop_replaced(a.out)
         if encrypted:   # (read in place, decrypted as it is read: romfs.crypt)
             add_crypt(a.out, a.nca, nca.base + sec.start, nca.base + sec.end, nca.base, nca.body_key, sec.ctr_hi)
-        with open(a.out, "w") as f:
+        with open(a.out, "w", encoding="utf-8") as f:   # (as it is read: without it Windows' own code page, and a name with "™" stopped the set-up)
             f.write(f"{os.path.abspath(a.nca)}\n{at}\n")
         print(f"wrote {a.out}: RomFS at byte {at:#x} of {a.nca}")
     elif a.cmd == "romfs-get":

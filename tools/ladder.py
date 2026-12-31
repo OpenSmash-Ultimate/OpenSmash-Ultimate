@@ -52,6 +52,7 @@ the file at the level it would have without them (eager): the way ssbu-recomp's 
 compiles. The default build compiles a file with a function over 20,000 instructions at /O1, whole.
 SSBU_LONGEST_FIRST=1 starts the files the longest first by what they took last time
 (longest_first)."""
+import errno
 import glob
 import hashlib
 import json
@@ -64,6 +65,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
+
+import bigdir
 
 LIMIT_ENV, OPTNONE_ENV, ORDER_ENV = "SSBU_COMPILE_LIMIT", "SSBU_OPTNONE_ABOVE", "SSBU_LONGEST_FIRST"
 # The memory budget (Memory): SSBU_COMPILE_MEMORY_MB=<MB> for the compilers running at once; 0: none, the files
@@ -94,6 +97,9 @@ REPORT, TIMES_FILE = "ladder_report.txt", "compile_times.json"
 RETRY = {"/O2": ("/O2", "/O1"), "/O1": ("/O1", "/O1"), "/Od": ("/Od", "/Od"),
          "-O2": ("-O2", "-O1"), "-O1": ("-O1", "-O1"), "-O0": ("-O0", "-O0")}
 CRASH_SIGNS = ("PLEASE submit a bug report", "Stack dump:", "frontend command failed", "LLVM ERROR:")
+# (0.6.5: what clang had just written was gone when it was to get its name, taken by an antivirus most likely. Compiled again, as after a crash)
+TAKEN = "unable to rename temporary"
+STARTS, NO_MEMORY = 8, (8, 14, 1455)   # (_start; Windows' errors for no memory left, or none in the page file)
 OUT_OF_MEMORY = ("LLVM ERROR: out of memory", "std::bad_alloc", "Cannot allocate memory")
 # a function the lifter wrote (tools/lift.py): its definition, a line for each instruction (and the
 # registers it keeps in locals) indented, its labels not, then the brace that ends it
@@ -160,13 +166,15 @@ def duration(seconds):
 # ---- crashes ----------------------------------------------------------------------------------------------
 def crashed(code, out):
     """Whether a failed compile (exit code, output) was the compiler crashing."""
-    return code < 0 or code >= 0xC0000000 or any(sign in out for sign in CRASH_SIGNS)
+    return code < 0 or code >= 0xC0000000 or any(sign in out for sign in (*CRASH_SIGNS, TAKEN))
 
 
 def crash_cause(code, out):
     """A crash's cause in a few words, for the build's log."""
     if any(sign in out for sign in OUT_OF_MEMORY):
         return "out of memory"
+    if TAKEN in out:
+        return "another program took away the file it had written"
     found = re.search(r"Exception Code: (0x[0-9A-Fa-f]+)", out)
     if found:
         return f"exception {found.group(1)}"
@@ -296,6 +304,22 @@ def _killed(proc):
     return proc.returncode != 0 if os.name == "nt" else proc.returncode == -signal.SIGKILL
 
 
+def _start(argv, stop, popen):
+    """The compiler, started. A PC short of memory refuses that at times (0.6.5: "[WinError 8] Not enough memory resources", which ended
+    the build): the compilers under way give theirs back as they end, so it is asked again, up to a minute in all."""
+    for n in range(STARTS):
+        try:
+            return subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", **popen)
+        except OSError as e:
+            if n == STARTS - 1 or not (getattr(e, "winerror", None) in NO_MEMORY or e.errno in (errno.ENOMEM, errno.EAGAIN)):
+                raise
+        wait = min(2 ** n, 15)
+        if stop is None:
+            time.sleep(wait)
+        elif stop.wait(wait):
+            raise Stopped
+
+
 def run(argv, limit=None, stop=None, **popen):
     """Runs a compiler: Run(exit code, what it printed, seconds, whether its time limit stopped it). limit:
     None, seconds, or a function giving them (or None), asked again every POLL seconds; stop: an Event
@@ -328,7 +352,8 @@ def run(argv, limit=None, stop=None, **popen):
             paused += late
         last = now
         return now - t0 - paused
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", **popen)
+    proc = _start(argv, stop, popen)
+    t0 = last = clock()   # (its time begins now)
     with _running_lock:
         _running.add(proc)
     try:
@@ -462,6 +487,17 @@ def remove_partial(obj):
                 break
             except OSError:
                 time.sleep(0.1 * (attempt + 1))
+
+
+def remove_abandoned(folder, ext=".obj"):
+    """The compiler's temporary files (remove_partial) of a build that was killed whole: nobody was left to remove them, and
+    no later build did. Called once every file of the folder has compiled. One still held is left for the next time."""
+    for name in bigdir.listdir(folder):
+        if name.endswith(ext + ".tmp"):
+            try:
+                os.remove(os.path.join(folder, name))
+            except OSError:
+                pass
 
 
 # ---- the optnone header -----------------------------------------------------------------------------------
@@ -831,8 +867,9 @@ class Ladder:
     for a file at a level; compiler: its name for the log; popen: how its compilers are started (their
     priority); memory: the memory budget in MB (_budgeted), None for none (the files start strictly in order)."""
 
-    def __init__(self, cost, compiler, log=print, popen=None, env=None, memory=None):
+    def __init__(self, cost, compiler, log=print, popen=None, env=None, memory=None, others=None):
         env = os.environ if env is None else env
+        self.others, self.gave_up = others, False   # (cc.others: a compiler that is not OpenSmash's own, in words; a file it crashed on each time)
         self.cost, self.compiler, self.log, self.popen = cost, compiler, log, dict(popen or {})
         self.setting, self.above, self.longest = limit_setting(env), optnone_setting(env), longest_first_setting(env)
         self.memory = memory   # (MB for the compilers running at once, memory_setting's: the Windows build's; None: none)
@@ -1101,6 +1138,10 @@ class Ladder:
         hooks.finished(job, spent)
         n = 1 + len(retries)
         self.report.add(label, f"the compiler crashed {n} times ({cause})", None, spent)
+        self.gave_up = True
+        if self.others:   # (not the PC's memory, most likely: the build goes on with OpenSmash's own, build_game.py build_with_newer)
+            return "fail", (src, f"the compiler on this PC ({self.others}) crashed on this file {n} times. It is not the one OpenSmash "
+                                 "comes with.\n" + crash_report(out))
         return "fail", (src, f"the compiler ({self.compiler}) crashed on this file {n} times. The same file compiles on other "
                              "PCs with the same compiler, so this PC most likely ran out of memory or is not quite stable "
                              "(overclocked, or overheating). Close other programs and run the build again: it carries on where "

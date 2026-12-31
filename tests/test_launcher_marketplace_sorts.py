@@ -1,4 +1,4 @@
-"""The sort names the launcher's Browse Mods page (OpenSmash.Launcher/MarketplaceHtml.html) can send to GameBanana as
+"""The sort names the launchers' Browse Mods pages (OpenSmash.Launcher and OpenSmash.Avalonia) can send to GameBanana as
 _sSort: the options of its Sort list and the sort it starts with. GameBanana answers a name it does not know with
 HTTP 400 (UNKNOWN_SORT, "Sort alias not recognized"), and the page then shows "Couldn't load mods" for that sort.
 KNOWN are the names seen answered with HTTP 200 by gamebanana.com/apiv12/Mod/Index for game 6498 on 2026-11-17
@@ -7,7 +7,9 @@ from pathlib import Path
 import re
 import unittest
 
-PAGE = Path(__file__).resolve().parent.parent / 'OpenSmash.Launcher' / 'MarketplaceHtml.html'
+ROOT = Path(__file__).resolve().parent.parent
+PAGE = ROOT / 'OpenSmash.Launcher' / 'MarketplaceHtml.html'
+AVALONIA_PAGE = ROOT / 'OpenSmash.Avalonia' / 'Assets' / 'MarketplaceHtml.html'
 KNOWN = {'Generic_Newest', 'Generic_MostLiked', 'Generic_MostDownloaded', 'Generic_MostViewed',
          'Generic_LatestUpdated'}
 
@@ -25,6 +27,14 @@ class Sorts(unittest.TestCase):
         self.assertTrue(options, 'the Sort list has no options: the page changed, read it again')
         self.assertEqual([s for s in options if s not in KNOWN], [])
         self.assertIn(start, options)
+
+
+    def test_every_sort_of_the_avalonia_page_is_one_gamebanana_knows(self):
+        text = AVALONIA_PAGE.read_text(encoding='utf-8-sig')
+        options = re.findall(r'\["([^"]*)", "[^"]*"\]', re.search(r'const SORTS = \[(.*?)\];', text, re.S).group(1))
+        self.assertTrue(options, 'the Sort list has no options: the page changed, read it again')
+        self.assertEqual([s for s in options if s not in KNOWN], [])
+        self.assertIn(re.search(r'const state = \{.*?\bsort: "([^"]*)"', text, re.S).group(1), options)
 
 
 if __name__ == '__main__':

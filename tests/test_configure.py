@@ -53,6 +53,16 @@ class ConfigureTests(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_bytes(), config.read_bytes())
 
+    def test_letters_of_any_language(self):
+        # (the game and the tools read the file as UTF-8, without a mark before the first word)
+        folder = self.folder / 'Vid\u00e9o \u2122 \u672c'
+        folder.mkdir()
+        self.romfs = self.romfs.rename(folder / 'romfs.bin')
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        raw = (self.install / 'dump/modules/romfs.cfg').read_bytes()
+        self.assertEqual(raw.decode('utf-8').splitlines(), [str(self.romfs), '0'])
+
     def test_dry_run_writes_nothing(self):
         result = self.invoke('-DryRun')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

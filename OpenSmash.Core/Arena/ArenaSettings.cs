@@ -5,7 +5,7 @@
 //   var s = await arena.GetSettingsAsync();                    // --settings-get: s.Groups[i].Items[j] (Type, Value, Choices...)
 //   var r = await arena.SetSettingsAsync(new Dictionary<string, object> { ["ping"] = false });   // --settings-set
 //   r.Applied, r.Changed, r.Rejected (id + why), r.Applies (next_start / live), r.FollowUp (make-stages), r.Rev
-// The rows the two games share (ArenaShared: ONLY region, ping and crash reports, the user's decision of 03/12/2026) are one
+// The rows the two games share (ArenaShared: ONLY region, ping, crash reports and, since 29/12/2026, Always use the relay: the user's decisions) are one
 // row in OpenSmash's Online tab: OpenSmash writes its own setting with its own code, then SetSharedAsync writes SSBU Arena's.
 // Every other row of SSBU Arena is its own (window, size and volume too: each game's F1 menu rewrites its own file).
 // But its input delay (ArenaShared.Fixed, 0.6.0): Auto only, not shown; a fixed value saved before is written back to auto.
@@ -47,8 +47,10 @@ namespace OpenSmash.Core.Arena
         public string Unit;
         /// <summary>next_start (read when the game starts), live (the running game reads it within a second), null</summary>
         public string Applies;
-        /// <summary>region, ping or crash_reports: the same setting in OpenSmash (ArenaShared), else null</summary>
+        /// <summary>region, ping, crash_reports or rooms_relay: the same setting in OpenSmash (ArenaShared), else null</summary>
         public string SharedWithOpenSmash;
+        /// <summary>(rooms_relay) false: the player was not told yet that direct rooms show the address, and all is relayed until an answer is sent; null: not said</summary>
+        public bool? Asked;
         /// <summary>(region) why it is fixed: show the value, do not offer to change it</summary>
         public string Locked;
         /// <summary>Action: the --action name; Page: the --page name</summary>
@@ -130,6 +132,7 @@ namespace OpenSmash.Core.Arena
                     "path" => ArenaSettingType.Path, "action" => ArenaSettingType.Action, "page" => ArenaSettingType.Page, _ => ArenaSettingType.Unknown,
                 },
             };
+            if (it.TryGetProperty("asked", out var asked) && asked.ValueKind is JsonValueKind.True or JsonValueKind.False) s.Asked = asked.GetBoolean();
             if (it.TryGetProperty("choices", out var ch) && ch.ValueKind == JsonValueKind.Array)
                 foreach (var c in ch.EnumerateArray())
                 {
@@ -215,6 +218,7 @@ namespace OpenSmash.Core.Arena
         public static readonly (string ArenaId, string Shared, string OpenSmashKey)[] Rows =
         {
             ("region", "region", "region"), ("ping", "ping", "net_ping"), ("crash_reports", "crash_reports", "reports"),
+            ("rooms_relay", "rooms_relay", "rooms_relay"),
         };
 
         public static string ArenaIdOf(string openSmashKey) => Rows.FirstOrDefault(r => r.OpenSmashKey == openSmashKey).ArenaId;
@@ -228,6 +232,7 @@ namespace OpenSmash.Core.Arena
             {
                 case "region": return v == "" ? "auto" : v is "auto" or "eu" or "na-east" or "sa" ? v : null;
                 case "net_ping": return v is "1" or "on" or "true" ? true : v is "0" or "off" or "false" ? false : null;
+                case "rooms_relay": return v == "on" ? true : v == "off" ? false : null;   // ("": not asked yet, nothing is sent)
                 case "reports": return v is "off" or "0" or "false" ? false : v is "" or "on" or "1" or "true" ? true : null;
                 default: return null;
             }
@@ -241,7 +246,7 @@ namespace OpenSmash.Core.Arena
             {
                 case "region": return value?.ToString() is string r && r != "" ? r : "auto";
                 case "net_ping": return on ? "1" : "0";
-                case "reports": return on ? "on" : "off";
+                case "reports" or "rooms_relay": return on ? "on" : "off";
                 default: return null;
             }
         }
@@ -258,6 +263,8 @@ namespace OpenSmash.Core.Arena
                 if (row == null || row.Locked != null || !openSmash.TryGetValue(osKey, out string osValue)) continue;
                 object v = ToArena(osKey, osValue);
                 if (v == null) continue;
+                if (arenaId == "rooms_relay" && row.Asked == false) { want[row.Id] = v; continue; }   // (the first answer, also when it changes nothing)
+                if (arenaId == "rooms_relay" && v is false && row.BoolValue) continue;   // (the relay chosen in SSBU Arena's own menu is never taken away before a start; the row in Settings does it, SetSharedAsync)
                 if (!string.Equals(row.ValueText, v is bool b ? (b ? "true" : "false") : v.ToString(), StringComparison.Ordinal)) want[row.Id] = v;
             }
             foreach (var (arenaId, value) in Fixed)

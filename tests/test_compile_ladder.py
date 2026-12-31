@@ -13,6 +13,7 @@ there is one (optnone through -include and /FI, a chain of musttail calls at -O0
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import contextlib
+import errno
 import importlib.util
 import io
 import json
@@ -215,6 +216,8 @@ class CrashSignTests(unittest.TestCase):
                                  (0xC00000FD, '', 'exception 0xC00000FD'),        # clang-cl crashing outright
                                  (254, driver, 'Segmentation fault: 11'),           # clang's driver, its cc1 crashed
                                  (1, 'LLVM ERROR: out of memory\nAllocation failed\n', 'out of memory'),
+                                 (1, "error: unable to rename temporary 'g.obj.tmp' to output file 'g.obj': 'no such file or directory'\n1 error generated.\n",
+                                  'another program took away the file it had written'),
                                  (70, 'fatal error: error in backend: x\nclang: error: clang frontend command failed with '
                                       'exit code 70\n', 'a crash')] + signals:
             with self.subTest(cause=cause):
@@ -249,6 +252,23 @@ class RunTests(unittest.TestCase):
             r = ladder.run([sys.executable, '-c', 'import time; time.sleep(2)'], 600.0, threading.Event())
         self.assertEqual((r.code, r.timed_out), (0, False))
         self.assertLess(r.seconds, 60)
+
+    def test_a_compiler_that_had_no_memory_to_start_is_asked_again(self):
+        """0.6.5: "[WinError 8] Not enough memory resources" at one compiler's start ended the build. Any other refusal is raised at once."""
+        real, times, waits = subprocess.Popen, [], []
+        short = OSError(errno.ENOMEM, 'Not enough memory resources')
+        def popen(*a, **k):
+            times.append(1)
+            if len(times) < 4:
+                raise short
+            return real(*a, **k)
+        with mock.patch.object(ladder.subprocess, 'Popen', popen), mock.patch.object(ladder.time, 'sleep', waits.append):
+            self.assertEqual(ladder.run([sys.executable, '-c', 'pass']).code, 0)
+        self.assertEqual((len(times), waits), (4, [1, 2, 4]))
+        for error, asked in ((short, ladder.STARTS), (FileNotFoundError(errno.ENOENT, 'gone'), 1)):
+            with mock.patch.object(ladder.subprocess, 'Popen', side_effect=error) as start, mock.patch.object(ladder.time, 'sleep'):
+                self.assertRaises(OSError, ladder.run, ['cl'])
+            self.assertEqual(start.call_count, asked)
 
     def test_over_the_limit_in_the_time_it_ran(self):
         t0 = time.monotonic()
@@ -740,16 +760,25 @@ class WindowsLadderTests(made_up.Folder):
             if not any(a.startswith('/FI') for a in argv):
                 return real(argv, limit, stop, **kw)
             t0 = time.monotonic()
+            headers.append(len(procs))
 
             def ctrl_c():   # (the pressed key, a second into the try with the header)
                 if time.monotonic() - t0 > 1:
                     raise KeyboardInterrupt
             return real(argv, ctrl_c, stop, **kw)
-        t0 = time.time()
-        with mock.patch.object(ladder, 'run', interrupted), self.assertRaises(KeyboardInterrupt), \
-                mock.patch.dict(os.environ, LIMIT), contextlib.redirect_stdout(io.StringIO()):
+        procs, headers, popen = [], [], subprocess.Popen
+
+        def kept(*a, **kw):
+            procs.append(popen(*a, **kw))
+            return procs[-1]
+        with mock.patch.object(ladder, 'run', interrupted), mock.patch.object(subprocess, 'Popen', kept), \
+                self.assertRaises(KeyboardInterrupt), mock.patch.dict(os.environ, LIMIT), contextlib.redirect_stdout(io.StringIO()):
             recomp.compile_dir(str(self.module), 2)
-        self.assertLess(time.time() - t0, 30)
+        # (stopped at once: the compile with the header was ended before it was over, which takes it a minute; no clock,
+        # which a busy PC's own slowness breaks)
+        slow = [p for p in procs[headers[0]:] if any(str(a).startswith('/FI') for a in p.args)]
+        self.assertEqual(len(slow), 1)
+        self.assertNotIn(slow[0].poll(), (None, 0))
         self.assertEqual([bool([a for a in args if a.startswith('/FI')]) for args in self.cc.commands()
                           if any(a.endswith('g0001.c') for a in args)], [False, True])
         self.assertEqual(self.left_behind(), [])
@@ -972,10 +1001,10 @@ class LinuxLadderTests(made_up.Folder):
         model would start g0001's first)."""
         made_up.write(self.main / 'g0000.c', generated(('f_7100000000', 30), note='x' * 4000))
         o, m = self.out / 'main', self.main
-        want = sorted([[self.tc.CLANG, '-c', '-O2', *self.tc.CFLAGS, str(m / 'g0000.c'), '-o', str(o / 'g0000.o')],
+        want = sorted([[self.tc.CLANG, '-c', '-O2', *self.tc.CFLAGS, '-DSSBU_STORE_MARKS', str(m / 'g0000.c'), '-o', str(o / 'g0000.o')],
                        [self.tc.CLANG, '-c', '-O1', *self.tc.CFLAGS, '-x', 'c++', '-std=gnu++20', '-fexceptions',
-                        str(o / 'g0001_cxx.cpp'), '-o', str(o / 'g0001.o')],
-                       [self.tc.CLANG, '-c', '-O1', *self.tc.CFLAGS, str(m / 'g_module.c'), '-o', str(o / 'g_module.o')]])
+                        '-DSSBU_STORE_MARKS', str(o / 'g0001_cxx.cpp'), '-o', str(o / 'g0001.o')],
+                       [self.tc.CLANG, '-c', '-O1', *self.tc.CFLAGS, '-DSSBU_STORE_MARKS', str(m / 'g_module.c'), '-o', str(o / 'g_module.o')]])
         for host_linux in (False, True):
             with self.subTest(host_linux=host_linux):
                 shutil.rmtree(self.out, ignore_errors=True)
@@ -1111,7 +1140,7 @@ class MacLadderTests(made_up.Folder):
         self.assertEqual(Pool.handed, ['g0000.c', 'g0001.c', 'g_module.c'])
         self.assertGreater(P.clang_cost(30000, 25000, '-O1'), P.clang_cost(40000, 5000, '-O2'))
         o = self.obj / 'main'
-        want = sorted(['nice', '-n', '10', 'fakeclang', '-c', level, *self.tc.CFLAGS, '-I', str(self.runtime),
+        want = sorted(['nice', '-n', '10', 'fakeclang', '-c', level, *self.tc.CFLAGS, '-I', str(self.runtime), '-DSSBU_STORE_MARKS',
                        str(self.main / (n + '.c')), '-o', str(o / (n + '.o'))]
                       for n, level in (('g0000', '-O2'), ('g0001', '-O1'), ('g_module', '-O1')))
         self.assertEqual(sorted(args for args, _kw in starts), want)

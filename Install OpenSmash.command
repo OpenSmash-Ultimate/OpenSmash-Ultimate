@@ -85,7 +85,7 @@
         mkdir -p deps/downloads || return 1
         if [ ! -f "$tgz" ] || [ "$(shasum -a 256 "$tgz" | cut -d ' ' -f 1)" != "$PY_SHA256" ]; then
             echo "  downloading $PY_URL"
-            if ! curl -fsSL --retry 3 -o "$tgz.partial" "$PY_URL"; then
+            if ! curl -fsSL --retry 3 --connect-timeout 60 --speed-limit 1 --speed-time 60 -o "$tgz.partial" "$PY_URL"; then
                 rm -f "$tgz.partial"
                 echo "Could not download Python. Check the internet connection, then run this again."
                 return 1
@@ -109,6 +109,18 @@
         rm -rf deps/python && mv deps/python.partial/python deps/python && rm -rf deps/python.partial && rm -f "$tgz"
         usable_python "$PWD/deps/python/bin/python3"
     }
+
+    # (the launcher's check of the game files, which comes before the set-up: only the Python that this will use, had first
+    # when there is none. OpenSmash.Avalonia/Core/GameFileCheck.cs)
+    if [ -n "$OPENSMASH_FIND_PYTHON" ]; then
+        py=$(find_python)
+        if [ -z "$py" ]; then
+            get_python || exit 1
+            py="$PWD/deps/python/bin/python3"
+        fi
+        echo "PYTHON $py"
+        exit 0
+    fi
 
     setup() {
         local py f

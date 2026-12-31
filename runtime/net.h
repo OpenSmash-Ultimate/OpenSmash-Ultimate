@@ -18,6 +18,8 @@
  *   SSBU_NET_NAME           player name
  *   SSBU_NET_DIRECT=0       no direct connections: all of a room's traffic through the lobby, and the
  *                           lobby gives this player's internet address to nobody
+ *   SSBU_NET_ROOMS_RELAY=1  with the official lobby: Local Wireless rooms and Battle Arenas through its relay alone, nobody
+ *                           is given this player's internet address (so does online_rooms_relay.txt, unless it says "off"; 0: straight)
  *   SSBU_NET_LOG=1          log every socket/network call (debugging)
  *   SSBU_NET_PROTOCOL=3     (being tried out) join the lobby in protocol version 3, which has a room browser
  *                           and matchmaking; a lobby or a private room's relay of version 2 says no, and the
@@ -39,8 +41,10 @@
 #define NET_PROTOCOL_DEFAULT NET_PROTOCOL   /* what a game asks for without SSBU_NET_PROTOCOL (3 once played with) */
 /* (v0.5.0) the game's online level, "CV" after its JOIN's mod set: the official lobby tells games below its
  * minimum (tools/ssbu_relay.py --min-client-level) to update. Raise it when online play changes for every game.
- * 2 = 0.6.0 (the forced update): the official lobby turns away the builds before it with "update OpenSmash". */
-#define NET_CLIENT_LEVEL 2
+ * 2 = 0.6.0 (the forced update): the official lobby turns away the builds before it with "update OpenSmash".
+ * 3 = 0.6.4 (SIM_VERSION 2): the same again, once the lobbies run with --min-client-level 3; until then a player of 0.6.3
+ * only meets others of 0.6.3 there, and nothing says why. */
+#define NET_CLIENT_LEVEL 3
 #define NET_LDN_PORT    65511         /* local wireless's own messages (hle_net.c): always through the relay */
 
 int net_configured(void);            /* netplay asked for (host or join) */
@@ -113,6 +117,8 @@ int net_private_play(void);          /* 0 none, 1 Host, 2 Join (SSBU_PRIVATE_PLA
 int net_share_code(char out[12]);    /* a hosted room's code: 0 none yet, 1 for the internet, 2 for this network only */
 enum { NET_JOIN_TRYING, NET_JOIN_JOINED, NET_JOIN_UNREACHABLE, NET_JOIN_REFUSED };
 int net_join_state(char *why, size_t n);
+int net_too_old(char *why, size_t n);   /* not in, for this game is older than the lobby or the host takes: their words in why */
+int net_sign_in_first(char *why, size_t n);   /* the lobby refused this game: its player is not signed in */
 /* Rollback netplay on by default (kernel.c's kernel_rb_switch when SSBU_RB is not set): started with
  * --online, with a lobby or a private room to play in (SSBU_NET_HOST, SSBU_NET_RELAY, else
  * online_server.txt not "off"), and online_rollback.txt (the settings menu's Online > Rollback
@@ -122,6 +128,14 @@ int net_rollback_default(void);
  * config/online_delay.txt) and the game's own choice at the last match set-up (-1 none yet). */
 int online_delay_setting(void);
 int online_delay_last_auto(void);
+/* "Max ping" (net_maxping.h): the setting (config/online_max_ping.txt; 0 off, else 25-200 ms), what the game's state says of
+ * the search (hle_online_delay.c, the guest's thread), and the limit the lobby's server holds now: 1 while there is one, with
+ * the seconds until the search is open to everyone. net_search_again: 1 while the lobby wants this game, alone in its waiting
+ * room, to search again; done: it does. */
+int net_max_ping_setting(void);
+void net_search_now(int on, int match);
+int net_max_ping_now(int *limit, int *left_s);
+int net_search_again(int done);
 
 /* LAN discovery: a game hosting a private room announces it on the local network (multicast
  * 239.255.13.13 and broadcast, UDP NET_LAN_PORT, every second; not while direct connections are off
@@ -151,6 +165,7 @@ double net_link_heard_ms(void);
 /* (hle_net.c) Whether this player is in a local wireless network now, the player at ip one of its
  * nodes: only then do that player's direct packets reach the game. */
 int ldn_in_network(u32 ip);
+int ldn_active(void);   /* (hle_net.c) this game is in Local Wireless: its room list, or a room */
 
 /* ---- rollback netplay's messages (SSBU_RB_NET=relay, runtime/hle_rb_relay.c) -----------------
  * The rollback link's messages travel as datagrams between the virtual port NET_RB_PORT of two
@@ -173,12 +188,19 @@ void net_note_peer(u32 ip);
 int net_recent_peers(u32 *out, int max, u32 within_ms);
 typedef struct NetRbCounts { long long out_data, out_lobby, in_direct, in_relayed, in_lobby; } NetRbCounts;
 void net_rb_counts(NetRbCounts *out);
+/* (0.6.4, rooms and Battle Arenas on the official lobby) how the game's datagrams to other players went since the last call:
+ * 0 not known (hardly any), 1 straight, 2 through the relay, 3 some each way. */
+int net_path_since(void);
+/* How many times a direct path in use was lost: from then on rollback's messages take the relay's longer way. */
+long net_rb_path_losses(void);
+int net_rb_straight_now(void);   /* 1: some player's rollback messages go straight now */
+int net_server_ping(void);       /* this game's own ping to the lobby's server, ms (the last 5 answers' median); -1: no lobby, or not known */
 
 /* One line about the connection for the overlay (empty when netplay is off). */
 void net_status(char *out, size_t n);
 
 /* The other players of this player's room, for the ping badge (gpu_overlay.c, after saad-script's
- * ssbu-online-deluxe idea): name, round trip in ms (-1 not known: relayed), relayed, and the quality
+ * ssbu-online-deluxe idea): name, that player's own part of the way in ms (net_ping.h; -1 not known: relayed), relayed, and the quality
  * 0 good (green), 1 so-so (yellow), 2 poor (red). Returns how many (0 when not in a room). */
 typedef struct NetPeerQ { char name[40]; int rtt_ms, relayed, quality; } NetPeerQ;
 int net_peer_quality(NetPeerQ *out, int max);

@@ -46,9 +46,9 @@ try {
     if ($Server.Length -ge 256) { throw 'Server address is too long.' }
     if ($Nickname -notmatch '^[ a-zA-Z0-9._-]{4,20}$') { throw 'Nickname must be 4-20 ASCII letters, digits, spaces, dots, underscores or hyphens.' }
     # Prefer the repository's Python, including the installer's embedded runtime.
-    $pythonExe = @('.venv\Scripts\python.exe','deps\python\python.exe') |
-        ForEach-Object { Join-Path $repoRoot $_ } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-    if (!$pythonExe) { $pythonExe = (Get-Command python -ErrorAction Stop).Source }
+    . (Join-Path $PSScriptRoot 'find_python.ps1')
+    $pythonExe = Find-BuildPython $repoRoot
+    if (!$pythonExe) { throw 'Python 3.10 or newer was not found. Run the setup first.' }
     foreach ($library in @('enet.dll','libzstd.dll')) {
         if (!(Test-Path -LiteralPath (Join-Path $repoRoot ('build\yuzu\' + $library)))) {
             & $pythonExe (Join-Path $repoRoot 'tools\yuzu_client_deps.py')
@@ -57,7 +57,7 @@ try {
         }
     }
     # CheckOnly validates the complete pre-launch path, including plugin preparation.
-    Push-Location $repoRoot
+    Push-Location -LiteralPath $repoRoot
     try {
         & $pythonExe (Join-Path $repoRoot 'tools\skyline.py') build --tree $repoRoot
         if ($LASTEXITCODE -ne 0) { throw 'Plugin preparation failed.' }
@@ -85,7 +85,7 @@ try {
     $env:SSBU_NET_RELAY=''
     $env:SSBU_DATA_ROOT=''
     $env:SSBU_INPUT=''
-    Push-Location $repoRoot
+    Push-Location -LiteralPath $repoRoot
     try {
         $started = Start-Process -FilePath $gameExe -ArgumentList @('dump\modules','--status','30','--online') -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $repoRoot 'build\yuzu-client.stdout.log') -RedirectStandardError (Join-Path $repoRoot 'build\yuzu-client.log')
         Write-Output ('Started yuzu room client. Process: ' + $started.Id + '. Log: build\yuzu-client.log')

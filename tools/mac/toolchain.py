@@ -133,7 +133,8 @@ def run(cmd):
 def compile_command(src, obj, opt, flags=(), extra=(), header=None):
     """The command compile_each compiles src into obj with; flags: the job's own ("c++" compiles it as
     C++); header: the compile ladder's optnone header, given before the file (-include), when it has one."""
-    return [CLANG, "-c", opt, *CFLAGS, *language(src, flags), *extra, *[f for f in flags if f != "c++"],
+    base = [f for f in CFLAGS if f != "-w"] if "-Werror=incompatible-pointer-types-discards-qualifiers" in flags else CFLAGS
+    return [CLANG, "-c", opt, *base, *language(src, flags), *extra, *[f for f in flags if f != "c++"],
             *(["-include", header] if header else []), src, "-o", obj]
 
 

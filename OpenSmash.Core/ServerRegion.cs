@@ -163,6 +163,7 @@ namespace OpenSmash.Core
                 System.Text.Encoding.ASCII.GetBytes("ping").CopyTo(join, 12 + 32);
                 for (int i = 0; i < samples; i++)
                 {
+                    nonce[7] = join[11] = (byte)i;   // (each question its own: the answer to one given up on, of a lobby far away, was taken for a quick one to the next)
                     var clock = Stopwatch.StartNew();
                     udp.Send(join, join.Length, at);
                     bool answered = false;

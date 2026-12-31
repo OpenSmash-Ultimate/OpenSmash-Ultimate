@@ -156,6 +156,11 @@ def main():
         raise SystemExit(f"{BUILD} is the game of {built}, not {PORT}: build that tree first (build_linux.py --port)")
     dump = os.path.join(PORT, "dump")
     modules = os.path.join(dump, "modules")
+    if os.path.exists(os.path.join(modules, "romfs.crypt")):
+        # (the package's launchers write romfs.cfg again with the Linux side's paths and know nothing of romfs.crypt: the game would
+        # read the player's encrypted file as it is)
+        raise SystemExit(f"{PORT} reads the game's data from your own encrypted file in place (Save disk space): turn that off and "
+                         "build the game again, then package it")
     kind, layer_map, nca_offset, romfs = romfs_files(os.path.join(modules, "romfs.cfg"))
     open_fonts_used, no_font = fonts_left_out(os.path.join(dump, "fonts"), OPEN_FONTS)
     if no_font:

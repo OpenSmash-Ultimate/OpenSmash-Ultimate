@@ -33,7 +33,7 @@ class StateMap(unittest.TestCase):
         self.assertIn('AddVectoredExceptionHandler(1, sm_fault)', state, 'first in the chain, before the crash reporter')
         self.assertIn('r->ExceptionInformation[0] != 1', state, 'writes only')
         self.assertIn('PAGE_READONLY, &old)', state, 'cold pages read-only')
-        self.assertIn('sm_protect((void *)(uintptr_t)(ALIAS_BASE + (i << 12)), (j - i) << 12, PAGE_READWRITE);', state,
+        self.assertIn('sm_protect(G2V(ALIAS_BASE + (i << 12)), (j - i) << 12, PAGE_READWRITE);', state,
                       'a fault opens the group')
         # a run crossing the alias area's reservations: one VirtualProtect fails whole, so it goes one at a time then
         # (a page left read-only crashed the Online mode's results after a rollback fight)
@@ -50,7 +50,7 @@ class StateMap(unittest.TestCase):
     def test_system_writers(self):
         fs, net, reg, core = src('hle_fs.c'), src('hle_net.c'), src('hle_fighter_registry.c'), src('hle_rb_core.c')
         self.assertIn('rb_guest_writing(buf, size);', fs, 'file reads open their pages')
-        self.assertIn('rb_guest_writing(P(void, buf), len);', net, 'socket receives too')
+        self.assertIn('rb_guest_writing(G2V(buf), len);', net, 'socket receives too')
         self.assertIn('if (rb_page_cold(p)) return 1;', reg, 'a cold page is writable for the fighter registry')
         self.assertIn('void rb_guest_writing(void *p, u64 n) { (void)p; (void)n; }', core, 'stand-ins where rollback is not built')
         self.assertIn('int rb_page_cold(const void *p) { (void)p; return 0; }', core)

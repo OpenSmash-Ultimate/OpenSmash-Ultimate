@@ -40,7 +40,8 @@ class TearfreeFifoTests(unittest.TestCase):
         self.assertIn('display_frame_rate()', fn)
         # the rate is looked at on the vsync thread, not on every present
         tick = block(source, 'void display_wait_tick(void) {', '\n}')
-        self.assertIn('InterlockedExchange(&tf_hz, monitor_hz())', tick)
+        self.assertIn('int hz = rate_hz();', tick)   # (monitor_rate.h: Windows is asked on a thread of its own)
+        self.assertIn('InterlockedExchange(&tf_hz, hz > 0 ? hz : 0)', tick)
         header = (ROOT / 'runtime/display.h').read_text(encoding='utf-8')
         self.assertIn('int display_fifo_tearfree(void);', header)
 

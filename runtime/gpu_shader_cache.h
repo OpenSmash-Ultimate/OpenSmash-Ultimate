@@ -24,8 +24,10 @@
  * 1001: VERTEX_FETCH_COMPACT (gpu_shader.c). 1002: clustered-light vertex programs at fxc's optimisation level 0 (shader_cache_compile). */
 #define SHADER_CACHE_DXBC_VERSION (SHADER_CACHE_VERSION * 100 + 2)
 /* MSL files' version: the translator's, and the MSL dialect's own revision (bump the last
- * digits for a change to MSL alone). */
-#define SHADER_CACHE_MSL_VERSION (SHADER_CACHE_VERSION * 100 + 3)
+ * digits for a change to MSL alone).
+ * 1004: constants at fixed addresses read without a check, branches as ifs. */
+#define SHADER_CACHE_MSL_VERSION (SHADER_CACHE_VERSION * 100 + 4)
+static inline u32 shader_msl_version(void) { return shader_msl_old() ? SHADER_CACHE_VERSION * 100 + 3 : SHADER_CACHE_MSL_VERSION; }
 #define SHADER_CACHE_UNPLAYED 0x01C07385C89DC000ull   /* FILETIME 2001-01-01 */
 #define SHADER_CACHE_PLAYED   0x01C1925741648000ull   /* written after 2002-01-01: the game used it */
 #define SHADER_CACHE_UNPLAYED_UNIX 978307200ll        /* the same two, as Unix times */
@@ -63,12 +65,18 @@ static inline void shader_cache_file(char *out, size_t n, const char *dir, int s
  * alone). `library` is what made the SPIR-V (gpu_spirv.h's spirv_glslang_version: the shim's
  * revision and glslang's version, in hex), so that another ssbu_glslang.dll - a newer glslang, a
  * changed shim - never reads this one's files: it makes its own. */
-#define SHADER_CACHE_SPV_VERSION (SHADER_CACHE_VERSION * 100 + 2)
+#define SHADER_CACHE_SPV_VERSION (SHADER_CACHE_VERSION * 100 + 3)
 /* The SPIR-V of the exact-f32tof16 translation (gpu_shader.h shader_exact_f16: AMD cards, #353) is another, under
  * names of its own: version SHADER_CACHE_SPV_VERSION + this. Every other card's names stay as they are. */
 #define SHADER_CACHE_SPV_EXACT_F16 50
+/* A program with a jump table (table_hash is not 0: gpu_vk.c table_hash) ends at a jump backwards since (gpu_shader.c,
+ * OP_BRX): only its files are named apart, by this. Its keys in the lists of pipelines stay as they were. */
+#define SHADER_TABLE_SALT 0x7461626C30303031ull   /* "tabl0001" */
+/* (Linux) And of the translation whose vertices the card fetches (gpu_shader.h shader_vertex_input): + this. */
+#define SHADER_CACHE_SPV_VERTEX_INPUT 20
 static inline void shader_cache_file_spv_v(char *out, size_t n, const char *dir, unsigned version, int stage, u64 hash, u32 vs_outputs,
                                            u64 table_hash, unsigned library) {
+    if (table_hash) table_hash ^= SHADER_TABLE_SALT;
     snprintf(out, n, "%s/g%u.%08x_%s_%016llx_%08x_%016llx.spv", dir, version, library,
              stage == SHADER_VERTEX ? "vs" : stage == SHADER_PIXEL ? "ps" : "cs", (unsigned long long)hash, vs_outputs,
              (unsigned long long)table_hash);
@@ -79,7 +87,7 @@ static inline void shader_cache_file_spv(char *out, size_t n, const char *dir, i
 }
 
 static inline void shader_cache_file_msl(char *out, size_t n, const char *dir, int stage, u64 hash, u32 vs_outputs, u64 table_hash) {
-    snprintf(out, n, "%s/m%u_%s_%016llx_%08x_%016llx.metal", dir, SHADER_CACHE_MSL_VERSION,
+    snprintf(out, n, "%s/m%u_%s_%016llx_%08x_%016llx.metal", dir, shader_msl_version(),
              stage == SHADER_VERTEX ? "vs" : stage == SHADER_PIXEL ? "ps" : "cs", (unsigned long long)hash, vs_outputs,
              (unsigned long long)table_hash);
 }

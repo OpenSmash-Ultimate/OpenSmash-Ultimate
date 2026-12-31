@@ -220,7 +220,7 @@ def read_xml(text):
                 if kind == BOOL:
                     return kind, text.lower() == "true"
                 if kind in (I8, U8, I16, U16, I32, U32):
-                    return kind, int(text, 0)
+                    return kind, whole(text)
                 if kind == FLOAT:
                     return kind, float(text)
                 if kind == HASH:
@@ -233,6 +233,14 @@ def read_xml(text):
     text = re.sub(r"""^\s*<\?xml[^>]*\?>""", "", text)
     root = ET.fromstring(text)
     return param(root)
+
+
+def whole(text):
+    """A whole number of a .prcxml: decimal, or hex with its 0x. Mods write "08" for eight, which int(text, 0) refuses."""
+    try:
+        return int(text, 0)
+    except ValueError:
+        return int(text, 10)
 
 
 def patch_bytes(base, patch, xml=False):

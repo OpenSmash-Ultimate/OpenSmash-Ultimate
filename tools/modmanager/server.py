@@ -234,13 +234,16 @@ def download(url, progress, log):
     req = urllib.request.Request(url, headers={"User-Agent": "OpenSmash mod manager"})
     tmp = tempfile.mkdtemp(prefix="opensmash-dl-")
     try:
+        import certs
+        import https
+        certs.use_system()
         ctx = ssl.create_default_context()
         try:
             import certifi   # (python.org's Python has no certificates of its own until it is told)
             ctx = ssl.create_default_context(cafile=certifi.where())
         except ImportError:
             pass
-        with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        with https.open_url(req, 60, ctx) as r:
             name = None
             cd = r.headers.get("Content-Disposition") or ""
             m = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", cd)

@@ -2,7 +2,8 @@
 // The status strip's "Verify game files" (OpenSmash.Core.FileCheck; SSBU Arena's "Check and repair"): the install is
 // checked - nothing is changed - and the result is said. With problems, a repair is offered: only what is broken is made
 // again, by the step that makes it (the installer's build step, the plugins' build, Prepare Shaders); the set-up is
-// named when the game files themselves are not where they were. OPENSMASH_FILE_CHECK=0: no button.
+// named when the game files themselves are not where they were; the game file the data is read from in place, moved, is
+// asked for (LauncherForm.GameSource.cs). OPENSMASH_FILE_CHECK=0: no button.
 using OpenSmash.Core;
 
 namespace OpenSmash.Launcher;
@@ -17,6 +18,10 @@ public partial class LauncherForm
         _ = VerifyGameFilesAsync();
         return true;
     }
+
+    /// <summary>a check's result, with the word about game files an update left unconfirmed under it</summary>
+    void VerifyResult(string text) =>
+        UiLocale.Message(UiLocale.Text(text) + (UnconfirmedFiles.Count(_repo) > 0 ? "\n\n" + UiLocale.Text(UnconfirmedFiles.Text) : ""), "Verify game files");
 
     async Task VerifyGameFilesAsync()
     {
@@ -43,10 +48,23 @@ public partial class LauncherForm
             var repairs = FileCheck.Repairs(bad);
             if (bad.Count == 0)
             {
-                UiLocale.Message(FileCheck.Report(bad) + (listed ? "" : "\n\nA list of the installer's files was made: the next check compares against it."), "Verify game files");
+                VerifyResult(FileCheck.Report(bad) + (listed ? "" : "\n\nA list of the installer's files was made: the next check compares against it."));
                 return;
             }
             string report = FileCheck.Report(bad);
+            if (repairs.Contains(FileRepair.Relink))
+            {
+                // (Save disk space: the game file the data is read from moved - picked again, nothing made again)
+                bool found = GameSourceReady();
+                bad = await Task.Run(() => FileCheck.Check(_repo));
+                repairs = FileCheck.Repairs(bad);
+                if (bad.Count == 0 || !found)
+                {
+                    VerifyResult(bad.Count == 0 ? "Repaired. " + FileCheck.Report(bad) : "Still to look at:\n" + FileCheck.Report(bad));
+                    return;
+                }
+                report = FileCheck.Report(bad);
+            }
             if (repairs.Contains(FileRepair.Setup))
             {
                 UiLocale.Message(report + "\n\nThe game files are needed again: run the set-up (Settings > Set up and build) and pick your game folder. Nothing was changed.", "Verify game files");
@@ -77,12 +95,11 @@ public partial class LauncherForm
             });
             if (left.Any(p => p.Repair == FileRepair.Shaders) && !left.Any(p => p.Repair != FileRepair.Shaders))
             {
-                _shaderPrompt = true;   // (the launcher's own Prepare Shaders prompt: the priority is the player's to pick)
-                PlayPopup();
-                Invalidate();
+                Gate.Built();
+                AskShadersIfNeeded();   // (LauncherForm.ShaderGate.cs: prepared now, Play shut until they are)
                 return;
             }
-            UiLocale.Message(left.Count == 0 ? "Repaired. " + FileCheck.Report(left) : "Still to look at:\n" + FileCheck.Report(left), "Verify game files");
+            VerifyResult(left.Count == 0 ? "Repaired. " + FileCheck.Report(left) : "Still to look at:\n" + FileCheck.Report(left));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { UiLocale.Message("The check stopped: " + e.Message, "Verify game files"); }
         finally { _fileCheckBusy = false; Invalidate(); }

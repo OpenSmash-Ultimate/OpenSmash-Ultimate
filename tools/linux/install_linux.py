@@ -28,16 +28,20 @@ A step whose result is there already is skipped, so running it again carries on 
 --yes takes the folders found (or given) without asking; --dry-run says what each step would do.
 """
 import argparse
+import errno
 import glob
 import hashlib
+import http.client as http_client   # (http is a function here)
 import json
 import os
 import platform
 import posixpath
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tarfile
 import tempfile
 import time
@@ -49,6 +53,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools"))   # (isa.py: what the game is compiled for)
 import isa  # noqa: E402
+sys.path.insert(1, HERE)
+import kit  # noqa: E402
 REPO_OWNER, REPO_NAME, BRANCH = "OpenSmash-Ultimate", "OpenSmash-Ultimate", "main"
 REPO_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}"
 SOURCE_VERSION = os.path.join("tools", "source_version.txt")   # "<commit> <date>": GitHub's ZIP fills it in
@@ -57,6 +63,11 @@ DEPS = os.path.join(ROOT, "deps")
 VENV = os.path.join(DEPS, "venv")
 TOOLCHAIN = os.path.join(DEPS, "linux-toolchain")
 NEED_DISK_GB = 30   # (the C, the objects and the program: 7 GB; the update's data: 4; a game to decrypt first: 17)
+# (with "Save disk space", the default: the game's data is read from its own file, nothing is decrypted)
+NEED_DISK_IN_PLACE_GB, NEED_DISK_IN_PLACE_SLOW_GB = 14, 20   # (SLOW: clang makes everything, from 6 GB of C)
+# An update, the game's data there already: the program again beside the old one, and with clang the C and its objects at most.
+# (30 less what is there asked a 7 GB install for 23 GB free at every update: the smaller the install, the more.)
+NEED_DISK_READY_GB, NEED_DISK_READY_SLOW_GB = 4, 14
 MIN_RAM_GB = 7   # (8 GB machines report a little less)
 PY7ZR = "py7zr==1.1.4"   # (the Windows installer's pin)
 PYTHON_EXTRA = ["pillow"]   # (the overlay font: tools/linux/make_overlay_font.py)
@@ -85,17 +96,22 @@ PARTS = [
 # What the build and the game need from the distribution, by package manager
 PACKAGES = {
     "apt": ["clang", "lld", "llvm", "g++", "bison", "flex", "libsdl2-dev", "libopus-dev", "libvpx-dev", "libvulkan1",
-            "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3-venv", "fontconfig", "fonts-dejavu-core"],
+            "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3-venv", "fontconfig", "fonts-dejavu-core", "libavcodec-dev"],
     "dnf": ["clang", "lld", "llvm", "gcc-c++", "bison", "flex", "SDL2-devel", "opus-devel", "libvpx-devel", "vulkan-loader",
-            "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3", "fontconfig", "dejavu-sans-mono-fonts"],
+            "mesa-vulkan-drivers", "vulkan-tools", "zenity", "python3", "python3-devel", "fontconfig", "dejavu-sans-mono-fonts"],
     "pacman": ["clang", "lld", "llvm", "gcc", "bison", "flex", "sdl2", "opus", "libvpx", "vulkan-icd-loader",
-               "vulkan-tools", "zenity", "python", "fontconfig", "ttf-dejavu"],
+               "vulkan-tools", "zenity", "python", "fontconfig", "ttf-dejavu", "ffmpeg"],
     "zypper": ["clang", "lld", "llvm", "gcc-c++", "bison", "flex", "SDL2-devel", "libopus-devel", "libvpx-devel",
                "libvulkan1", "vulkan-tools", "zenity", "python3", "fontconfig", "dejavu-fonts"],
 }
-# Those the build does without (the game needs a Vulkan driver, but which one is the graphics card's)
+# Those the build does without (the game needs a Vulkan driver, but which one is the graphics card's; without FFmpeg's
+# libavcodec the few H.264 movies stay black: runtime/gpu_h264.c. Not in dnf's and zypper's lists: untested there)
 OPTIONAL = {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-drivers", "vulkan-tools", "zenity",
-            "fontconfig", "fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts"}
+            "python3-devel",   # (py7zr's parts are compiled where they have no wheel for this Python yet: 3.15)
+            "fontconfig", "fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts",
+            "libavcodec-dev", "ffmpeg"}
+# Those an update asks no password for when nothing else is missing (0.6.6 put them on the lists of PCs that were set up already)
+NOT_ASKED_AGAIN = {"libavcodec-dev", "ffmpeg"}
 # In a container (tools/linux/container.sh), also what a desktop has and a container's image has not: the window's and
 # the sound's libraries, which SDL and the launcher load as they start. And, where each card has a package of its own,
 # the graphics card's Vulkan driver (container_packages; NVIDIA's comes from the system: distrobox --nvidia, Toolbx)
@@ -263,6 +279,23 @@ def disk_need_gb(need, already):
     return max(0.0, need - already)
 
 
+def build_need_gb(held, ready, tree=None):
+    """The free space asked for, of what the folders dump (without its shaders, which no setup's figure counts), build and
+    build-linux hold (GB by name). ready: the game's files are set up, only the build is to be done; never more then than a first
+    setup would ask."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import occ_build
+    import save_disk
+    ours = bool(occ_build.mode())
+    in_place = NEED_DISK_IN_PLACE_GB if ours else NEED_DISK_IN_PLACE_SLOW_GB
+    whole = disk_need_gb(in_place if save_disk.saving(tree or ROOT, write=False) else NEED_DISK_GB, sum(held.values()))
+    if not ready:
+        return max(NEED_DISK_READY_GB, whole)
+    build = held.get("build", 0) + held.get("build-linux", 0)
+    again = NEED_DISK_READY_GB if ours else disk_need_gb(NEED_DISK_READY_SLOW_GB, build)
+    return max(NEED_DISK_READY_GB, min(again, whole))
+
+
 def folder_candidates(home, data_home, config_home, flatpak_dirs=()):
     """Where the emulators keep keys, firmware and installed games on Linux, most likely first:
     yuzu and the forks with its layout (in ~/.local/share, or a Flatpak's data folder), Ryujinx
@@ -299,7 +332,7 @@ def desktop_entry(root):
     exec_line = " ".join(desktop_quote(a) for a in ("bash", posixpath.join(root, "play-ssbu.sh")))
     return ("[Desktop Entry]\nType=Application\nName=OpenSmash\nGenericName=Super Smash Bros. Ultimate\n"
             "Comment=Super Smash Bros. Ultimate, recompiled from your own copy\n"
-            f"Exec={exec_line}\nPath={root}\nIcon={posixpath.join(root, 'docs', 'assets', 'opensmash.ico')}\n"
+            f"Exec={exec_line}\nPath={root}\nIcon={posixpath.join(root, 'media', 'opensmash.ico')}\n"
             "Terminal=true\nCategories=Game;\n")
 
 
@@ -309,7 +342,7 @@ def launcher_desktop_entry(root):
     exec_line = " ".join(desktop_quote(a) for a in ("bash", posixpath.join(root, "opensmash-launcher.sh")))
     return ("[Desktop Entry]\nType=Application\nName=OpenSmash Launcher\nGenericName=Super Smash Bros. Ultimate\n"
             "Comment=Set up, update, play and mod OpenSmash (Super Smash Bros. Ultimate, recompiled from your own copy)\n"
-            f"Exec={exec_line}\nPath={root}\nIcon={posixpath.join(root, 'docs', 'assets', 'opensmash.ico')}\n"
+            f"Exec={exec_line}\nPath={root}\nIcon={posixpath.join(root, 'media', 'opensmash.ico')}\n"
             "Terminal=false\nCategories=Game;\n")
 
 
@@ -381,16 +414,27 @@ def check_firmware(folder):
 
 
 # ---- step 1: the newest OpenSmash ---------------------------------------------------------------
+ASK_LIMIT = 90   # (seconds for one whole answer; urlopen's time-out is for each wait for data)
+
+
 def http(url, accept="*/*"):
     """(status, body bytes or None, error text or None): a 404 is an answer here, not an error."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
     try:
+        end, body = time.monotonic() + ASK_LIMIT, bytearray()
         with urllib.request.urlopen(req, timeout=60) as r:
-            return r.status, r.read(), None
+            while chunk := r.read1(1 << 16):
+                body += chunk
+                if time.monotonic() > end:
+                    return 0, None, f"no whole answer in {ASK_LIMIT} s"
+            want = r.headers.get("Content-Length") or ""   # (read1 ends without an error when the line is cut)
+            if want.isdigit() and len(body) != int(want):
+                return 0, None, f"the answer was cut short ({len(body)} of {want} bytes)"
+            return r.status, bytes(body), None
     except urllib.error.HTTPError as e:
         return e.code, None, f"HTTP {e.code}"
-    except (urllib.error.URLError, OSError) as e:
-        return 0, None, str(getattr(e, "reason", e))
+    except (urllib.error.URLError, OSError, http_client.HTTPException) as e:
+        return 0, None, str(getattr(e, "reason", None) or e or type(e).__name__)
 
 
 def api(url):
@@ -404,29 +448,43 @@ def api(url):
     return None, (code == 404, err or f"HTTP {code}")
 
 
+STALL, TRIES, PAUSE = 60, 3, 3   # (a download: given up for a new connection after so many seconds without a byte; how often)
+
+
 def download(url, dest, what, sha256=None):
-    """A file, shown as it comes; with sha256, checked (a mismatch is deleted and stops)."""
+    """A file, shown as it comes; a connection that stands still or ends early is given up for a new one, and that is
+    said; with sha256, checked (a mismatch is deleted and stops)."""
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     partial = dest + ".partial"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    t0, shown, h = time.time(), 0, hashlib.sha256()
-    try:
-        with urllib.request.urlopen(req, timeout=120) as r, open(partial, "wb") as f:
-            total = int(r.headers.get("Content-Length") or 0)
-            done = 0
-            while True:
-                chunk = r.read(1 << 20)
-                if not chunk:
-                    break
-                f.write(chunk)
-                h.update(chunk)
-                done += len(chunk)
-                if time.time() - shown > 2:
-                    shown = time.time()
-                    info(f"{what}: {done / 2**20:.0f}" + (f" of {total / 2**20:.0f}" if total else "") + " MB")
-    except (urllib.error.URLError, OSError) as e:
-        raise Stop(f"Could not download {what} from {url} ({getattr(e, 'reason', e)}). Check the internet "
-                   "connection, then run this again.")
+    for attempt in range(1, TRIES + 1):
+        t0, shown, h = time.time(), 0, hashlib.sha256()
+        try:
+            with urllib.request.urlopen(req, timeout=STALL) as r, open(partial, "wb") as f:
+                total = int(r.headers.get("Content-Length") or 0)
+                done = 0
+                while chunk := r.read1(1 << 18):   # (what is there: a slow line is shown too)
+                    f.write(chunk)
+                    h.update(chunk)
+                    done += len(chunk)
+                    if time.time() - shown > 2:
+                        shown = time.time()
+                        info(f"{what}: {done / 2**20:.0f}" + (f" of {total / 2**20:.0f}" if total else "") + " MB")
+            if total and done != total:   # (read1 ends without an error when the line is cut)
+                raise OSError(f"the connection ended early, at {done / 2**20:.0f} of {total / 2**20:.0f} MB")
+            break
+        except (OSError, http_client.HTTPException) as e:   # (URLError and a time-out are OSErrors)
+            why = getattr(e, "reason", None) or e
+            if isinstance(why, TimeoutError):
+                why = f"nothing came for {STALL} s"
+            if isinstance(e, urllib.error.HTTPError):
+                why = f"HTTP {e.code}"
+            final = isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code not in (408, 429)
+            if final or attempt == TRIES:
+                raise Stop(f"Could not download {what} from {url} ({why}). Check the internet "
+                           "connection, then run this again.")
+            info(f"{what}: {why}; trying again over a new connection ({attempt + 1} of {TRIES})")
+            time.sleep(PAUSE)
     if sha256 and h.hexdigest() != sha256:
         os.remove(partial)
         raise Stop(f"The downloaded {what} does not match its SHA-256 ({h.hexdigest()}, expected {sha256}). Run this "
@@ -489,6 +547,21 @@ def write_atomic(path, data):
     os.replace(tmp, path)
 
 
+def safe_zip_rel(rel):
+    """True when `rel` from an update ZIP stays strictly inside ROOT (no traversal, absolute or Windows paths)."""
+    if not rel or "\\" in rel or rel.startswith("/") or "\x00" in rel:
+        return False
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return False
+    root = os.path.realpath(ROOT)
+    target = os.path.realpath(os.path.join(root, rel))
+    try:
+        return os.path.commonpath([root, target]) == root and target != root
+    except ValueError:
+        return False
+
+
 def update_from_zip(old, new, new_date):
     """This folder's OpenSmash files replaced by those of commit `new` (GitHub's ZIP of it): only
     files whose content changed are written; the old commit's files the new one dropped are removed.
@@ -503,7 +576,23 @@ def update_from_zip(old, new, new_date):
         if len(tops) != 1 or f"{next(iter(tops))}/tools/recomp.py" not in names:
             raise Stop("The downloaded OpenSmash does not look complete; nothing was changed. Run this again.")
         top = next(iter(tops)) + "/"
-        files = {n[len(top):]: n for n in names if n.startswith(top) and n != top}
+        files = {}
+        for n in names:
+            rel = n[len(top):]
+            if not n.startswith(top) or not safe_zip_rel(rel):
+                raise Stop(f"The downloaded OpenSmash has a file with an unsafe path ({n!r}); nothing was changed.")
+            if (z.getinfo(n).external_attr >> 16) & 0o170000 == 0o120000:
+                raise Stop(f"The downloaded OpenSmash has a link in place of a file ({n!r}); nothing was changed.")
+            files[rel] = n
+        import launcher_fetch
+        said = files.get("tools/release_version.txt")
+        if launcher_fetch.older_than_sources(ROOT, z.read(said).decode("utf-8", "replace") if said else None):
+            # (0.6.4: an older launcher in this folder asks for its own release's files)
+            info(f"OpenSmash {new[:7]} is older than the version in this folder: nothing was changed.")
+            info(f"If a launcher asked for this update, it is an older version's: get this version's from "
+                 f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases")
+            shutil.rmtree(work, ignore_errors=True)
+            return False
         tree, _err = api(f"{REPO_API}/git/trees/{old}?recursive=1")
         removed = []
         if tree and not tree.get("truncated"):
@@ -511,6 +600,8 @@ def update_from_zip(old, new, new_date):
         else:
             info("the old version's file list could not be read: files the new version dropped stay")
         _code, old_lobby, _e = http(f"https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/{old}/online_server.txt")
+        import build_lock   # (its programs would go on with half of the new sources)
+        build_lock.wait(ROOT, info)
         changed = 0
         for rel, member in files.items():
             to = os.path.join(ROOT, rel)
@@ -571,6 +662,12 @@ def update_ref(env=None, root=None):
             channel = ""
     if channel.lower() == "main":
         return BRANCH, None
+    import launcher_fetch
+    if launcher_fetch.follows_testing(root):   # (0.6.4: the testing channel, as the Windows launcher's)
+        try:
+            return launcher_fetch.test_release(root)[0], None
+        except launcher_fetch.Error as e:
+            return None, str(e)
     rel, err = api(f"{REPO_API}/releases/latest")
     tag = (rel or {}).get("tag_name") or ""
     if tag.strip():
@@ -578,6 +675,13 @@ def update_ref(env=None, root=None):
     if not rel and err and err[0]:   # (404: no release yet)
         return BRANCH, None
     return None, (err[1] if err else "its answer names no release")
+
+
+def update_straight(a, local, sha, date):
+    if a.dry_run:
+        would("download it and replace this folder's OpenSmash files (your game files, settings, save and builds stay)")
+        return False
+    return update_from_zip(local, sha, date)
 
 
 def step_update(a):
@@ -597,7 +701,15 @@ def step_update(a):
         info(f"could not ask GitHub which release is the latest ({problem}); going on with this one")
         return False
     release = ref != BRANCH
+    named = re.fullmatch(r"[0-9a-f]{40}", ref)   # (the launcher's: it knows the release's commit already)
+    if named and ref == local:
+        info(f"up to date ({local[:7]}, the release's)")
+        return False
     head, err = api(f"{REPO_API}/commits/{ref}")
+    if not head and named and not err[0]:
+        # (0.6.5: GitHub's API is at its hourly limit for this address; the download comes from another one, which has none)
+        info(f"GitHub's API did not answer ({err[1]}): the release's files ({ref[:7]}) all the same")
+        return update_straight(a, local, ref, time.strftime("%Y-%m-%d"))
     if not head:
         info(f"could not ask GitHub for a newer version ({err[1]}); going on with this one")
         return False
@@ -606,11 +718,29 @@ def step_update(a):
         info(f"up to date ({local[:7]}, {date}{', release ' + ref if release else ''})")
         return False
     cmp, err = api(f"{REPO_API}/compare/{local}...{sha}")
+    if not cmp and named and not err[0]:
+        info(f"GitHub's API did not answer ({err[1]}): the release's files ({ref[:7]}) all the same")
+        return update_straight(a, local, sha, date)
     if not cmp:
         info(f"this copy ({local[:7]}) is not on GitHub: not updating" if err[0] else
              f"could not ask GitHub for a newer version ({err[1]}); going on with this one")
         return False
     decision = update_decision(cmp.get("status"))
+    if release and decision in ("newer", "diverged") and not re.fullmatch(r"[0-9a-f]{40}", ref):
+        # (0.6.4) a pre-release's folder is newer than the latest release too: it goes to its own line's newest, never back
+        import launcher_fetch
+        try:
+            test = launcher_fetch.test_release(ROOT, local)
+        except launcher_fetch.Error as e:
+            info(f"this copy ({local[:7]}) is newer than {ref}, and GitHub did not say whether it is a test version ({e}); going on with this one")
+            return False
+        if test:
+            ref, sha = test
+            if sha == local:
+                info(f"up to date ({local[:7]}, test version {ref})")
+                return False
+            head, _ = api(f"{REPO_API}/commits/{sha}")
+            date = head["commit"]["committer"]["date"][:10] if head else time.strftime("%Y-%m-%d")
     if release and decision in ("newer", "diverged"):
         # (a copy that followed main - every Linux and macOS copy before this - is brought to the release, as the
         # Windows installer brings it to OPENSMASH_UPDATE_COMMIT: the launcher compares the game with the release)
@@ -696,13 +826,16 @@ def step_check_pc():
         raise Stop(f"This PC has {ram:.1f} GB of RAM; OpenSmash needs at least 8 GB (16 GB is comfortable).")
     if ram is not None:
         info(f"{ram:.0f} GB of RAM" + (": enough, but the build will be slow (16 GB is comfortable)" if ram < 15 else ""))
-    already = sum(folder_gb(os.path.join(ROOT, d)) for d in ("dump", "build", "build-linux") if os.path.isdir(os.path.join(ROOT, d)))
+    held = {d: folder_gb(os.path.join(ROOT, d)) for d in ("dump", "build", "build-linux") if os.path.isdir(os.path.join(ROOT, d))}
+    if held.get("dump"):
+        held["dump"] = max(0, held["dump"] - sum(folder_gb(os.path.join(ROOT, "dump", d)) for d in ("shadercache", "aot")))
     free = shutil.disk_usage(ROOT).free / 2**30
-    need = disk_need_gb(NEED_DISK_GB, already)
-    info(f"{free:,.1f} GB free here, {need:,.1f} GB still needed for the build")
+    need = build_need_gb(held, os.path.isfile(venv_python()) and files_ready())
+    gb = 2**30 / 1e9   # (shown as the guide and the release page count: 1 GB is 1,000,000,000 bytes)
+    info(f"{free * gb:,.1f} GB free here, {need * gb:,.1f} GB still needed for the build")
     if free < need:
-        raise Stop(f"Only {free:,.1f} GB are free in {ROOT}, and the build still needs {need:,.1f} GB there: free at least "
-                   f"{max(0.1, need - free):,.1f} GB more, or move OpenSmash to a disk with room.")
+        raise Stop(f"Only {free * gb:,.1f} GB are free in {ROOT}, and the build still needs {need * gb:,.1f} GB there: free at least "
+                   f"{max(0.1, (need - free) * gb):,.1f} GB more, or move OpenSmash to a disk with room.")
     libc = platform.libc_ver()
     if libc[0]:
         info(f"{libc[0]} {libc[1]}")
@@ -755,6 +888,10 @@ def build_tools():
             have.add("font")
     if subprocess.run([sys.executable, "-c", "import venv, ensurepip"], capture_output=True).returncode == 0:
         have.add("python")
+    if os.path.isfile(os.path.join(sysconfig.get_path("include"), "Python.h")):
+        have.add("python.h")
+    if kit.here():
+        return have | {"llvm", "c++", "bison", "flex", "sdl2", "opus", "vpx"}
     here = os.path.dirname(os.path.abspath(__file__))
     # (the folder toolchain.py picks, or its SystemExit when clang, ld.lld, llvm-ar and llvm-nm are not all there)
     found = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import toolchain; print(toolchain.CLANG)",
@@ -774,7 +911,8 @@ def build_tools():
     for name, code, libraries in (("c++", "#include <stdio.h>\n#include <string>\n#include <mutex>", []),
                                   ("sdl2", "#include <SDL2/SDL_version.h>", ["-l:libSDL2-2.0.so.0"]),
                                   ("opus", "#include <opus/opus.h>", ["-lopus"]),
-                                  ("vpx", "#include <vpx/vpx_decoder.h>", ["-lvpx"])):
+                                  ("vpx", "#include <vpx/vpx_decoder.h>", ["-lvpx"]),
+                                  ("avcodec", "#include <libavcodec/avcodec.h>", ["-lavcodec"])):
         if links(code, *libraries):
             have.add(name)
     return have
@@ -784,9 +922,10 @@ def build_tools():
 SERVES = {
     "llvm": {"clang", "lld", "llvm"}, "c++": {"g++", "gcc-c++", "gcc"}, "bison": {"bison"}, "flex": {"flex"},
     "sdl2": {"libsdl2-dev", "SDL2-devel", "sdl2"}, "opus": {"libopus-dev", "opus-devel", "opus", "libopus-devel"},
-    "vpx": {"libvpx-dev", "libvpx-devel", "libvpx"},
+    "vpx": {"libvpx-dev", "libvpx-devel", "libvpx"}, "avcodec": {"libavcodec-dev", "ffmpeg"},
     "vulkan": {"libvulkan1", "vulkan-loader", "vulkan-icd-loader", "mesa-vulkan-drivers", "vulkan-radeon", "vulkan-intel"},
     "vulkaninfo": {"vulkan-tools"}, "zenity": {"zenity"}, "python": {"python3-venv", "python3", "python"},
+    "python.h": {"python3-devel"},
     "fontconfig": {"fontconfig"}, "font": {"fonts-dejavu-core", "dejavu-sans-mono-fonts", "ttf-dejavu", "dejavu-fonts"},
 }
 
@@ -870,18 +1009,27 @@ def header_fix(manager, pkgs, is_installed):
 
 
 def read_only(path="/usr"):
-    """Whether the system's folders are mounted read-only (SteamOS's are, for one)."""
+    """Whether the system's folders are read-only (SteamOS's are, for one). A btrfs volume with its ro property set is not
+    mounted read-only: only a write says so, before it says that the folder is not the player's. The file it would make has
+    no name and is gone at once."""
     try:
-        return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
-    except (AttributeError, OSError):
-        return False
+        if os.statvfs(path).f_flag & os.ST_RDONLY:
+            return True
+        os.close(os.open(path, os.O_TMPFILE | os.O_RDWR))
+    except OSError as e:
+        return e.errno == errno.EROFS
+    except AttributeError:   # (not Linux: the tests)
+        pass
+    return False
 
 
-def need_writable_system():
+def need_writable_system(names):
+    """Before sudo asks for a password that would not help."""
     if read_only():
-        raise Stop("The system's folders are read-only, so packages can't be added or put back. Run bash "
-                   "install-opensmash.sh in a terminal without --host-packages: it sets OpenSmash up in a container, which "
-                   "a system update leaves alone. To add them to the system all the same (SteamOS: sudo steamos-readonly "
+        kit_off = "" if kit.offered() else "OpenSmash's build kit brings them instead, but it is switched off: leave out SSBU_KIT=0. "
+        raise Stop(f"This system is read-only, so packages can't be added or put back, and a password would not help. Missing: {', '.join(names)}. "
+                   f"{kit_off}Or run bash install-opensmash.sh in a terminal without --host-packages: it sets OpenSmash up in a "
+                   "container, which a system update leaves alone. To add them to the system all the same (SteamOS: sudo steamos-readonly "
                    "disable; its next update removes them), make it writable and run this again with --host-packages.")
 
 
@@ -920,7 +1068,7 @@ def step_headers(manager, a):
     if manager in REINSTALL and not a.no_packages:
         info(f"missing from {INCLUDE}, although the build needs them: {names}. Putting back {', '.join(pkgs)}")
         if not a.dry_run:
-            need_writable_system()
+            need_writable_system(pkgs)
         for cmd in header_fix(manager, pkgs, lambda p: installed(manager, p)):
             sudo_run(cmd, a.dry_run)
         if a.dry_run:
@@ -944,12 +1092,40 @@ def step_headers(manager, a):
                "this again with --no-packages.")
 
 
+def step_kit(a):
+    """The build kit into deps/linux-kit (kit.py), on a system that comes as an image: nothing is added to the system, and
+    no container is needed."""
+    info("this system comes as an image, so nothing is added to it: the build uses a kit of its own (clang, headers and libraries)")
+    if a.dry_run:
+        would(f"put it into {os.path.relpath(kit.FOLDER, ROOT)}")
+        return
+    path = kit.archive()
+    if not os.path.isfile(path) or kit.digest(path) != kit.SHA256:
+        if not kit.URL:
+            raise Stop(f"{path} is not the build kit this OpenSmash uses ({kit.NAME}, SHA-256 {kit.SHA256[:12]}...).")
+        path = os.path.join(TOOLCHAIN, "downloads", kit.NAME)
+        download(kit.URL, path, "the build kit", kit.SHA256)
+    extract_part(path, kit.FOLDER, "linux-kit/")
+    if not kit.here():
+        raise Stop(f"the build kit did not unpack into {kit.FOLDER}. Run this again.")
+    info(f"the build kit: unpacked into {os.path.relpath(kit.FOLDER, ROOT)}")
+
+
 def step_packages(a):
     step("[3/8] Packages from your distribution")
     fields = os_release(read_text("/etc/os-release"))
     manager = package_manager(fields, lambda tool: shutil.which(INSTALL[tool][0]) is not None,
                               image_based=os.path.exists("/run/ostree-booted"))
     have = build_tools()
+    if not build_ready(have) and image_system() and not (a.host_packages or a.no_packages) and kit.offered():
+        step_kit(a)
+        if a.dry_run:
+            return
+        have = build_tools()
+    if kit.here() and build_ready(have):
+        info(f"what the build needs: OpenSmash's build kit ({os.path.relpath(kit.FOLDER, ROOT)}; what is in it: KIT.txt there)")
+        say_vulkan(a)
+        return
     here = served(have)
     if not manager and build_ready(have):
         info(f"{fields.get('PRETTY_NAME', 'this distribution')}: what the build needs is there")
@@ -975,13 +1151,20 @@ def step_packages(a):
         info(f"installed ({manager}): {', '.join(p for p in wanted if p not in other)}")
     elif a.no_packages:
         info(f"not installing (--no-packages); missing: {', '.join(missing)}")
+    elif NOT_ASKED_AGAIN.issuperset(missing) and getattr(a, "no_update", False):   # (the launcher's build after an update)
+        info(f"not installed, and not needed for the build: {', '.join(missing)} (Sephiroth's and Joker's Final Smash movies stay "
+             "black without it: docs/LINUX.md)")
+        missing = []
     elif manager == "rpm-ostree" and not a.host_packages:
         needed = [p for p in missing if p not in OPTIONAL]
         if needed:
-            raise Stop(f"missing: {', '.join(needed)}. This system comes as an image, and adding packages to it (rpm-ostree's "
-                       "layering) can hold back or break its updates, so it is not done by itself. Run bash install-opensmash.sh "
-                       "in a terminal: it sets OpenSmash up in a container, after asking. To layer them all the same, add "
-                       "--host-packages. docs/LINUX.md, \"Image-based systems\".")
+            script = next((p for p in (os.path.join(ROOT, "install-opensmash.sh"), os.path.join(ROOT, "tools", "linux", "install.sh"))
+                           if os.path.isfile(p)), "install-opensmash.sh")
+            # (the command first: the launcher cuts a long line)
+            raise Stop(f"one step needs you: open a terminal, run  bash \"{script}\"  and answer y. Then start the launcher again. "
+                       "(It sets OpenSmash up in a container: this system comes as an image, and adding packages to it, rpm-ostree's "
+                       f"layering, can hold back or break its updates. Missing: {', '.join(needed)}. To layer them all the same, add "
+                       "--host-packages. docs/LINUX.md, \"Image-based systems\".)")
         info(f"not added to the system (an image-based one), and not needed for the build: {', '.join(missing)}")
     elif manager == "rpm-ostree":
         info(f"--host-packages: adding {', '.join(missing)} to the system with rpm-ostree (an image-based system); sudo asks for your "
@@ -991,12 +1174,16 @@ def step_packages(a):
             if needed:
                 raise Stop(layer_failed(needed))
             info(f"not added, and not needed for the build: {', '.join(missing)}")
+    elif optional.issuperset(missing) and not a.dry_run and read_only():   # (nothing to stop for)
+        info(f"this system is read-only; not installed, and not needed for the build: {', '.join(missing)}")
     else:
-        info(f"installing {', '.join(missing)} with {manager}; sudo asks for your password")
         if not a.dry_run:
-            need_writable_system()
+            need_writable_system(missing)
+        info(f"installing {', '.join(missing)} with {manager}; sudo asks for your password")
         if manager == "apt" and not sudo_run(["apt-get", "update"], a.dry_run):
-            raise Stop("apt-get update failed (see above). Fix that, then run this again.")
+            if not optional.issuperset(missing):
+                raise Stop("apt-get update failed (see above). Fix that, then run this again.")
+            info("apt-get update failed (see above)")
         # (a container's Arch may be months old, and pacman can't install from an old list: brought up to date with it)
         install = ["pacman", "-Syu", "--needed", "--noconfirm"] if manager == "pacman" and in_container() else INSTALL[manager]
         if not sudo_run([*install, *missing], a.dry_run):
@@ -1020,6 +1207,10 @@ def step_packages(a):
             raise Stop(f"These packages are still not installed: {', '.join(still)} (see above). Install them (or what "
                        "your distribution calls them) yourself, then run this again with --no-packages.")
     step_headers(manager, a)
+    say_vulkan(a)
+
+
+def say_vulkan(a):
     if not a.dry_run and not vulkan_ready():
         info("note: no Vulkan driver is installed. The game draws through Vulkan: install your graphics card's driver "
              "(Mesa's covers AMD and Intel, and has a software one, lavapipe; NVIDIA has its own)")
@@ -1030,10 +1221,15 @@ def venv_python():
     return os.path.join(VENV, "bin", "python")
 
 
+# A venv is kept for the Python it was made with (lib/python3.14). Its bin/python is a link to the system's: after an update of the
+# system to another version (0.6.5: 3.14 to 3.15) it starts and finds neither the packages nor pip, so nothing can be added: made anew.
+VENV_USABLE = "import sys, importlib.util as u; sys.exit(0 if u.find_spec('pip') or u.find_spec('Cryptodome') and u.find_spec('PIL') else 1)"
+
+
 def step_python(a):
     step("[4/8] Python")
     py = venv_python()
-    if not os.path.isfile(py) or subprocess.run([py, "-c", "import sys"], capture_output=True).returncode:
+    if not os.path.isfile(py) or subprocess.run([py, "-c", VENV_USABLE], capture_output=True).returncode:
         if a.dry_run:
             would(f"make a Python of OpenSmash's own in {os.path.relpath(VENV, ROOT)}, with requirements.txt and Pillow")
             return
@@ -1063,14 +1259,40 @@ def step_python(a):
     step_python_optional(py)
 
 
+PY7ZR_PIP = None   # the pip that adds py7zr beside the next steps
+
+
 def step_python_optional(py):
     """py7zr: the mod manager opens .7z mods with it when no 7-Zip or bsdtar is installed (GNU tar can't); as the
-    Windows installer adds it. Not needed for the game: a failure is only said."""
+    Windows installer adds it. Not needed for the game: a failure is only said, in one line (two of its parts have no wheel for
+    a new Python at first, and pip's 100 lines about compiling them look like a broken setup: build/logs/py7zr.log has them)."""
     if subprocess.run([py, "-c", "import py7zr"], capture_output=True).returncode == 0:
         return
-    info("adding py7zr (the mod manager opens .7z mods with it)")
-    if subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", PY7ZR]).returncode:
-        info("py7zr could not be added: .7z mods need 7-Zip or bsdtar from your distribution (p7zip, 7zip or libarchive-tools)")
+    info("adding py7zr beside the next steps (the mod manager opens .7z mods with it)")
+    global PY7ZR_PIP
+    out = tempfile.TemporaryFile()   # (no pipe: nobody reads it before the end, and a full one would hold pip up)
+    PY7ZR_PIP = subprocess.Popen([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", PY7ZR],
+                                 stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT), out
+
+
+def python_optional_said():
+    """step_python_optional's pip has ended: what is to be said of it. Beside the other steps since 0.6.4: where two of its parts have no
+    wheel it took 6 s to fail, with everything waiting."""
+    global PY7ZR_PIP
+    if not PY7ZR_PIP:
+        return
+    (pip, out), PY7ZR_PIP = PY7ZR_PIP, None
+    failed = pip.wait()
+    out.seek(0)
+    said = out.read()
+    out.close()
+    if failed:
+        os.makedirs(os.path.join(ROOT, "build", "logs"), exist_ok=True)
+        with open(os.path.join(ROOT, "build", "logs", "py7zr.log"), "wb") as f:
+            f.write(said)
+        own = next((n for n in ("bsdtar", "7zz", "7z", "7za") if shutil.which(n)), None)   # (tools/mods.py's UNPACKERS)
+        info(f"py7zr could not be added (build/logs/py7zr.log): .7z mods are opened with this system's {own}" if own else
+             "py7zr could not be added (build/logs/py7zr.log): .7z mods need 7-Zip or bsdtar from your distribution (p7zip, 7zip or libarchive-tools)")
 
 
 # ---- step 5: the build's third-party parts ------------------------------------------------------------
@@ -1155,18 +1377,40 @@ def scan_game(folder, keys):
         lines.append("romfs.bin found (the game data, used as it is).")
     if scan.get("program"):
         return True, " ".join(lines)
-    return False, " ".join(lines + [f"Problem: {scan.get('problem')}"])
+    return False, " ".join([f"Problem: {scan.get('problem')}"] + lines)   # (the problem first, as on Windows: a window shows the start)
+
+
+def typed(text):
+    """An answer as typed, or a folder dragged into the window: the terminal writes it as the shell would, in 'quotes' with
+    an apostrophe of the name as '\\'' (KDE's), or My\\ Games. A path that is there as it stands stays as it is."""
+    text = text.strip()
+    if "/" in text:
+        if os.path.exists(os.path.expanduser(text)):
+            return text
+        try:
+            words = shlex.split(text)
+        except ValueError:   # (an apostrophe of a name, not a quote)
+            words = []
+        if len(words) == 1:
+            return words[0]
+    return text.strip('"').strip("'")
 
 
 def ask(label, default, interactive):
     if not interactive:
         return default
     try:
-        answer = input(f"  {label} [{default or ''}]: ").strip().strip('"').strip("'")
+        answer = typed(input(f"  {label} [{default or ''}]: "))
     except EOFError:
         print()
         return default
     return os.path.expanduser(answer) if answer else default
+
+
+def need_folder(key):
+    """The line the launcher reads (tools/build_game.py need_folder): the update stops for want of this folder, and it asks for it."""
+    if key in ("game", "keys"):
+        print(f"__OPENSMASH_NEED_FOLDER__ {key}", flush=True)
 
 
 def ask_folder(label, value, check, interactive):
@@ -1179,10 +1423,15 @@ def ask_folder(label, value, check, interactive):
         info(f"{label}: {value or '(none)'} - {text}")
         if ok:
             return os.path.abspath(value) if value else None
+        if not interactive and label == "firmware":   # (the launcher's: an emulator's folder that is there but empty)
+            info("that is no firmware, and the firmware is optional: going on without it, with the open fonts (no Chinese, "
+                 "Japanese or Korean text; fights are the same). To add it later, name its folder with --firmware.")
+            return None
         if not interactive:
-            other = " (or --no-firmware: the open fonts)" if label == "firmware" else ""
-            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{label}{other} (see bash install-opensmash.sh "
-                       "--help).")
+            why = text.removeprefix("Problem: ").rstrip(".")
+            need_folder(label)
+            raise Stop(f"The {label} folder cannot be used: {why}. "
+                       f"Name it with --{label} (see bash install-opensmash.sh --help), or choose it in the launcher.")
         value = ask(f"{label.capitalize()} folder", value, True)
 
 
@@ -1192,6 +1441,22 @@ def files_ready():
     again - an update only builds what changed."""
     return subprocess.run([venv_python(), os.path.join(ROOT, "tools", "build_game.py"), "--check-ready"],
                           cwd=ROOT, capture_output=True).returncode == 0
+
+
+def questions_text(a):
+    """What is about to be asked (what was given on the command line is not), before the first question."""
+    asked = [text for given, text in (
+        (a.keys, "the keys folder: the one with prod.keys and title.keys, for example ~/MyKeys"),
+        (a.firmware is not None, "the firmware folder: optional, Enter goes on without it"),
+        (a.game, "the game folder: your game's files with the 13.0.5 update, for example ~/MyGame"),
+        (a.online_name, "your online name: what other players see")) if not given]
+    if not asked:
+        return "Nothing to ask: all of it was given."
+    return "\n  ".join([("One question" if len(asked) == 1 else f"{len(asked)} questions") + ", then the rest goes on by itself:",
+                        *(f"  {n}. {text}" for n, text in enumerate(asked, 1)),
+                        *(["Type the folder's path and press Enter. In KDE you can also drag the folder from the file manager into this window."]
+                          if any("folder" in text for text in asked) else []),
+                        "Enter alone keeps what stands in [brackets]."])
 
 
 def step_files(a):
@@ -1215,7 +1480,7 @@ def step_files(a):
         found["firmware"] = None
     interactive = sys.stdin.isatty() and not a.yes
     if interactive:
-        info("Press Enter to keep the folder in [brackets], or type another.")
+        info(questions_text(a))
     name_file = config_file("online_name.txt")
     default_name = a.online_name or read_text(name_file).strip() or f"Player{int.from_bytes(os.urandom(2), 'big') % 9000 + 1000}"
     if a.dry_run:
@@ -1248,7 +1513,7 @@ def step_files(a):
 # ---- step 7: launchers ----------------------------------------------------------------------------------
 def step_opensmash_launcher(a):
     """(v0.5.0) the OpenSmash launcher (OpenSmash.Avalonia: Windows' launcher, with the account sign-in the official
-    lobbies need) into this folder: built here with the .NET SDK, else the newest release's (tools/launcher_fetch.py).
+    lobbies need) into this folder: the published one, or in a git checkout its own build (tools/launcher_fetch.py).
     Not needed to play: when neither works the web launcher stays, and nothing stops."""
     import launcher_fetch
     try:
@@ -1313,13 +1578,84 @@ def step_build(a, files):
     if a.dry_run:
         would("run: " + " ".join(cmd))
         return False
+    import occ_build
     info("the program, fonts, data, DLC and fighters" + ("; not the build itself (--skip-build)" if a.skip_build else
-         ", then the build: one to a few hours the first time"))
+         f", then the build, the first time {occ_build.first_build()}"))
     env = {**os.environ, "SSBU_LINUX_TOOLCHAIN": TOOLCHAIN}
+    if shaders_follow():   # (build_linux.py early_shaders: begun beside the compile; the launcher asks for it itself)
+        env.setdefault("SSBU_SHADERS_EARLY", "1")
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode:
         raise Stop("The build stopped (the message above says why). Fix that, then run bash install-opensmash.sh again: it "
                    "carries on where it stopped.")
     return not a.skip_build
+
+
+LAYOUT = {"tools/linux/" + n: "OpenSmash.Avalonia/Layout/linux/" + n for n in ("install.sh", "play.sh")}
+
+
+def refresh_layout(root=None):
+    """tools/linux/install.sh and play.sh are the launcher's: it wrote them once, from its own copy, and they are not in
+    GitHub's ZIP, so no update ever replaced them. One of 0.6.2 or older knows no container: on an image-based system
+    each install from the launcher then stopped at the packages (a Bazzite handheld, 0.6.4-rc.3). Those that are there
+    are brought to this source's."""
+    root = root or ROOT
+    for own, source in LAYOUT.items():
+        try:
+            with open(os.path.join(root, source), "rb") as f:
+                new = f.read().replace(b"\r\n", b"\n")
+            with open(os.path.join(root, own), "rb") as f:
+                old = f.read()
+            if old != new:
+                write_atomic(os.path.join(root, own), new)
+                os.chmod(os.path.join(root, own), 0o755)
+        except OSError:
+            pass   # (not there: the launcher writes it when it needs it)
+
+
+def image_system():
+    """A system that comes as an image, outside a container: container.sh may have something to ask, and the build kit is
+    used. Any with read-only folders too, whatever its name (a SteamOS under another one: sudo pacman asked for a password
+    and then could not write)."""
+    return not in_container() and (os.path.exists("/run/ostree-booted")
+                                   or os_release(read_text("/etc/os-release")).get("ID") == "steamos" or read_only())
+
+
+def through_install_sh(a, args):
+    """The command that starts this again through install-opensmash.sh, which asks about the container first; None when it
+    came from there (SSBU_INSTALL_SH) or there is nothing to ask. An older installer that updated itself, or an older
+    install.sh, starts this file directly."""
+    script = os.path.join(ROOT, "install-opensmash.sh")
+    if (os.environ.get("SSBU_INSTALL_SH") or os.environ.get("SSBU_CONTAINER") == "0" or a.update_only or a.dry_run
+            or a.no_packages or a.host_packages or not os.path.isfile(script) or not image_system()):
+        return None
+    return ["bash", script, *args]
+
+
+def start_install_sh(command):
+    """(never returns) install.log: the install.sh this runs under writes it already"""
+    sys.stdout.flush()
+    os.environ.update(SSBU_INSTALL_SH="1", SSBU_INSTALL_LOG="0")   # (the first also when the script is an older one: no going round)
+    os.execvp(command[0], command)
+
+
+def shaders_follow():
+    """Whether this run prepares the shaders itself, right after the build."""
+    return os.environ.get("SSBU_GUI_INSTALL") != "1" and os.environ.get("OPENSMASH_SHADERS_AUTO") != "0"
+
+
+def step_shaders():
+    """Every shader before the first start. From the launcher's window (SSBU_GUI_INSTALL) the launcher does it, with its bar and
+    PLAY shut until they are made. Stopped or failed: what is made is kept, and the game waits for the rest before its menu."""
+    if not shaders_follow():
+        return
+    print("\nThe game is built. Its shaders are made now, about 5 minutes on a PC with 4 cores (Ctrl+C stops it; what is made is kept).",
+          flush=True)
+    try:
+        made = subprocess.call(["bash", os.path.join(ROOT, "launchers", "prepare-shaders.sh"), "--priority", "high"]) == 0
+    except KeyboardInterrupt:   # (the set-up itself is done: this is no "stopped")
+        made = False
+    print("\nEverything is ready. Start OpenSmash from your applications menu." if made else
+          "\nThe game is built, but its shaders are not all made (see above). The next start of the game goes on with them, before its menu.")
 
 
 def main(argv=None):
@@ -1341,11 +1677,21 @@ def main(argv=None):
     ap.add_argument("--host-packages", action="store_true", help="on an image-based system: add the packages to the system itself "
                     "instead of a container (rpm-ostree's layering; can break the system's updates)")
     ap.add_argument("--check-packages", action="store_true", help="only say, by the exit code, whether what the build needs is there")
+    ap.add_argument("--check-kit", action="store_true", help="only say, by the exit code, whether the build kit can be used here "
+                    "(tools/linux/kit.py: no container is needed then)")
     ap.add_argument("--yes", action="store_true", help="take the folders found or given, without asking")
     ap.add_argument("--dry-run", action="store_true", help="say what each step would do, do nothing")
     a = ap.parse_args(argv)
     if a.check_packages:
-        return 0 if build_ready(build_tools()) and not missing_headers(None, os.path.exists) else 1
+        return 0 if build_ready(build_tools()) and (kit.here() or not missing_headers(None, os.path.exists)) else 1
+    if a.check_kit:
+        return 0 if kit.offered() and "python" in build_tools() else 1
+    given = list(argv if argv is not None else sys.argv[1:])
+    if not a.dry_run:
+        refresh_layout()
+    again = through_install_sh(a, given)
+    if again:
+        start_install_sh(again)
     print("OpenSmash setup (Linux)")
     print(f"  {ROOT}")
     if a.dry_run:
@@ -1353,10 +1699,14 @@ def main(argv=None):
     try:
         if step_update(a):
             step("Starting the updated installer")
-            args = [x for x in (argv if argv is not None else sys.argv[1:]) if x != "--no-update"]
+            args = [x for x in given if x != "--no-update"]
+            script = os.path.join(ROOT, "install-opensmash.sh")
+            if os.path.isfile(script):   # (what the new version asks or needs before this file: the container)
+                start_install_sh(["bash", script, *args, "--no-update"])
             os.execv(sys.executable, [sys.executable, "-u", os.path.join(ROOT, "tools", "linux", "install_linux.py"),
                                       *args, "--no-update"])
         if a.update_only:
+            step("[7/8] The OpenSmash launcher")   # (its own name: its time stood under "Get the newest OpenSmash")
             step_opensmash_launcher(a)   # (the launcher's Update: a launcher of the updated sources, or a newer release's)
             print("Update done." if not a.dry_run else "")
             return 0
@@ -1370,15 +1720,20 @@ def main(argv=None):
         files = step_files(a)
         step_launchers(a)
         built = step_build(a, files)
-        print()
-        print("Done. Start the game with ./play-ssbu.sh, or OpenSmash in your applications menu." if built else "Setup done.")
-        if built:
-            print("To make the game's shaders in advance (no hitch when an effect shows first): bash launchers/prepare-shaders.sh")
+        python_optional_said()
+        if not built:
+            print("\nSetup done.")
+        elif shaders_follow():
+            step_shaders()
+        else:   # (the launcher makes the shaders itself, or OPENSMASH_SHADERS_AUTO=0)
+            print("\nThe game is built. Its shaders are made next, or at the first start, before the menu.")
         return 0
     except Stop as e:
+        python_optional_said()
         print(f"\nERROR: {e}")
         return 1
     except KeyboardInterrupt:
+        python_optional_said()   # (its pip was stopped by the same Ctrl+C)
         print("\nStopped. Run bash install-opensmash.sh again to carry on from here.")
         return 1
 

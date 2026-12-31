@@ -4,7 +4,8 @@ OpenSmash.exe, tools/install_opensmash.ps1, and of tools/linux/install_linux.py,
 platform-neutral helpers it uses: the update, the downloads, the folder checks).
 
 Usage: Install OpenSmash.command [--game <dir>] [--keys <dir>] [--firmware <dir> | --no-firmware] [--online-name <name>]
-                                   [--jobs N] [--skip-build] [--no-update] [--no-wizard] [--yes] [--dry-run]
+                                   [--jobs N] [--skip-build] [--no-update] [--no-wizard] [--no-launcher] [--keep-launcher]
+                                   [--yes] [--dry-run]
 
   1. update     the newest OpenSmash from GitHub (the BRANCH below): a git checkout of it is
                 pulled; a ZIP download gets the files of the newer commit (tools/source_version.txt
@@ -42,16 +43,17 @@ import plistlib
 import re
 import shlex
 import shutil
-import ssl
-import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools", "linux"))
+sys.path.insert(1, os.path.join(ROOT, "tools", "mac"))
+import icon as icon_file  # noqa: E402
 import install_linux as il  # noqa: E402  (the update, download and folder helpers)
 
 # Updates come from this repository's main branch.
@@ -66,7 +68,14 @@ APP = os.path.join(ROOT, "build-mac", "OpenSmash.app")   # the game (tools/mac/b
 STEPS = 9
 MIN_MACOS = (14, 0)
 MIN_SDK = (15, 0)   # (the oldest macOS SDK the runtime compiles with: tools/mac/toolchain.py's MIN_SDK)
-NEED_DISK_GB = 40   # (the C and the objects: 8 GB; the program: 2; the update's data: 4; a game to decrypt first: 17)
+# The free space a setup needs, as the Windows installer counts it (install_opensmash.ps1 Get-SetupNeedGb): 8 GB with "Save disk
+# space" on (the default: the game's data read in place), about 6 of them in use at the worst moment. Off: a decrypted copy of
+# the game too, and nothing given back. SLOW: clang writes and compiles all of the C (SSBU_OCC=0).
+NEED_DISK_GB, NEED_DISK_COPY_GB, NEED_DISK_SLOW_GB = 8, 40, 6
+# (an update, the game's data there already: the new program beside the old one, its texts and shaders, some 2.5 at the worst
+# moment; SLOW: the C and its objects as well)
+NEED_DISK_READY_GB, NEED_DISK_READY_SLOW_GB = 3, 12
+NEED_DISK_SWAP_GB, SWAP_RAM_GB = 2, 12   # (and more on a Mac with less memory than that, whose swap file grows on this disk meanwhile: an estimate)
 MIN_RAM_GB = 8
 SDL_RELEASES = "https://api.github.com/repos/libsdl-org/SDL/releases?per_page=30"
 SDL_FALLBACK = {"version": "3.4.18", "name": "SDL3-3.4.18.dmg",   # when GitHub's API cannot be read
@@ -76,7 +85,6 @@ SDL_IN_DMG = os.path.join("SDL3.xcframework", "macos-arm64_x86_64", "SDL3.framew
 FIREWALL = "/usr/libexec/ApplicationFirewall/socketfilterfw"
 LAUNCHER_NAME = "Play SSBU"
 LAUNCHER_ID = "io.github.sno2207.windowsmash.play"
-ICON = os.path.join(ROOT, "docs", "assets", "opensmash.ico")
 LAUNCHERS = ["Install OpenSmash.command", "Install WindowSmash.command", "Play SSBU.command", "launchers/Play SSBU Offline.command",
              "launchers/Host SSBU Netplay.command", "launchers/Join SSBU Netplay.command",
              "launchers/Unlock All Fighters.command", "launchers/Build OpenSmash.command",
@@ -200,10 +208,10 @@ def location_warnings(root, home, exists=os.path.exists, filesystem=None):
     for name in ("Desktop", "Documents"):
         if inside(root, os.path.join(home, name)) and exists(os.path.join(cloud, "com~apple~CloudDocs", name)):
             out.append(f"this folder is in {name}, which iCloud Drive keeps in sync: it would upload the build too "
-                       "(around 30 GB). Better: move OpenSmash to your home folder (for example ~/OpenSmash) and "
+                       "(some GB). Better: move OpenSmash to your home folder (for example ~/OpenSmash) and "
                        "run it there.")
     if inside(root, cloud):
-        out.append("this folder is in iCloud Drive, which would upload the build too (around 30 GB). Better: move "
+        out.append("this folder is in iCloud Drive, which would upload the build too (some GB). Better: move "
                    "OpenSmash to your home folder (for example ~/OpenSmash) and run it there.")
     if inside(root, os.path.join(home, "Downloads")):
         out.append("this folder is in Downloads: macOS asks the game (and Terminal) for access to that folder, and "
@@ -223,22 +231,6 @@ def osascript_command(script, args):
     """How a dialog script runs: its text on osascript's standard input, every string it shows as
     an argument of its own (argv in the script), so nothing is ever put into the script itself."""
     return ["osascript", "-", *[str(a) for a in args]], script
-
-
-def ico_png(data):
-    """The biggest PNG picture in an .ico file (docs/assets/opensmash.ico holds a 256-pixel one), or None."""
-    if len(data) < 6:
-        return None
-    _reserved, kind, count = struct.unpack_from("<HHH", data, 0)
-    best, size = None, -1
-    for i in range(count if kind == 1 else 0):
-        if 6 + 16 * (i + 1) > len(data):
-            break
-        w, h, _c, _r, _p, _b, length, offset = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
-        png = data[offset:offset + length]
-        if png[:8] == b"\x89PNG\r\n\x1a\n" and (w or 256) > size:
-            best, size = png, w or 256
-    return best
 
 
 def launcher_info(bundle_id=LAUNCHER_ID, name=LAUNCHER_NAME):
@@ -287,6 +279,13 @@ def sysctl(name):
     return text if code == 0 else ""
 
 
+def memory_gb():
+    try:
+        return int(sysctl("hw.memsize")) / 2**30
+    except ValueError:
+        return None
+
+
 def shown(path):
     """A path for messages: under the home folder as ~/..."""
     home = os.path.expanduser("~")
@@ -305,16 +304,9 @@ def ssl_certificates(dry=False):
     """Python's downloads (GitHub's API, the update, SDL3) check each server's certificate against a
     list of trusted ones; a Python that has no such list of its own (some do not read macOS's) gets
     macOS's, exported into deps/ (a dry run: the temporary folder) for this run and the build's."""
-    paths = ssl.get_default_verify_paths()
-    if os.environ.get("SSL_CERT_FILE") or (paths.cafile and os.path.isfile(paths.cafile)) or (
-            paths.capath and os.path.isdir(paths.capath) and os.listdir(paths.capath)):
-        return
-    r = subprocess.run(["security", "find-certificate", "-a", "-p", "/System/Library/Keychains/SystemRootCertificates.keychain"],
-                       capture_output=True, text=True)
-    if r.returncode == 0 and "BEGIN CERTIFICATE" in r.stdout:
-        pem = os.path.join(tempfile.gettempdir() if dry else DEPS, "macos-root-certificates.pem")
-        il.write_atomic(pem, r.stdout.encode())
-        os.environ["SSL_CERT_FILE"] = pem
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import certs
+    certs.use_system(os.path.join(tempfile.gettempdir(), "macos-root-certificates.pem") if dry else certs.PEM)
 
 
 def typed_path(text):
@@ -506,7 +498,63 @@ def filesystem_of(path):
     return None
 
 
-def step_check_mac():
+def nsz_game_gb(folder):
+    """The space the plain copy of a compressed game (.nsz) takes: the game's data is read from that copy, so it stays. An
+    .nsz of more than 6 GB holds the game itself; an update's copy is given back before the build (as Get-NszGameGb)."""
+    total, top = 0, os.path.abspath(folder or "")
+    for at, folders, names in os.walk(top) if folder else ():
+        if os.path.relpath(at, top).count(os.sep) >= 1:   # (two folders deep, as tools/gamefiles.py looks)
+            folders.clear()
+        for n in names:
+            if n.lower().endswith(".nsz"):
+                try:
+                    size = os.path.getsize(os.path.join(at, n))
+                except OSError:
+                    continue
+                total += size * 1.25 if size > 6 * 2**30 else 0
+    return total / 2**30
+
+
+def setup_need_gb(game=None):
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import save_disk
+    need = NEED_DISK_GB if save_disk.saving(ROOT, write=False) else NEED_DISK_COPY_GB
+    if need == NEED_DISK_GB and os.environ.get("SSBU_OCC", "").strip() == "0":
+        need += NEED_DISK_SLOW_GB
+    return need + nsz_game_gb(game)
+
+
+def files_ready():
+    """Whether everything the build reads from the game files is in dump/ already (tools/build_game.py --check-ready, as
+    tools/linux/install_linux.py asks): an update then builds without them."""
+    python = venv_python() if os.path.isfile(venv_python()) else sys.executable   # (step 2 comes before OpenSmash's own is mended)
+    return subprocess.run([python, os.path.join(ROOT, "tools", "build_game.py"), "--check-ready"], cwd=ROOT,
+                          capture_output=True).returncode == 0
+
+
+def check_room(game=None, dry_run=False):
+    """Stops the setup when the disk has too little room for what is still to be made; game: the folder chosen, once it is known."""
+    already = sum(il.folder_gb(os.path.join(ROOT, d)) for d in ("dump", "build", "build-mac")
+                  if os.path.isdir(os.path.join(ROOT, d)))
+    free = shutil.disk_usage(ROOT).free / 2**30
+    need, copy = il.disk_need_gb(setup_need_gb(game), already), nsz_game_gb(game)
+    # (an update: no copy of the game is made again. A 0.6.3 install's decrypted one had the 40 GB of a first setup asked for.
+    # Not in a dry run: --check-ready may write a moved folder's paths anew)
+    if not dry_run and files_ready():
+        need, copy = NEED_DISK_READY_SLOW_GB if os.environ.get("SSBU_OCC", "").strip() == "0" else NEED_DISK_READY_GB, 0
+        ram = memory_gb()
+        if ram is not None and ram < SWAP_RAM_GB:
+            need += NEED_DISK_SWAP_GB
+    if copy:
+        info(f"your game is compressed (.nsz): {copy:,.1f} GB of the space is for a plain copy of it, which the game reads")
+    info(f"{free:,.1f} GB free here, {need:,.1f} GB still needed for the build")
+    if free < need:
+        raise Stop(f"Only {free:,.1f} GB are free on the disk with {ROOT}, and the build still needs {need:,.1f} GB there: "
+                   f"free at least {max(0.1, need - free):,.1f} GB more (System Settings > General > Storage), or move "
+                   "OpenSmash to a disk with room.")
+
+
+def step_check_mac(dry_run=False):
     step_header(2, "Check this Mac")
     if os.geteuid() == 0:
         raise Stop("Run this as yourself, not as root (not with sudo): it asks for an administrator's password itself "
@@ -524,23 +572,12 @@ def step_check_mac():
     if version and version < MIN_MACOS:
         raise Stop(f"OpenSmash needs macOS {MIN_MACOS[0]} (Sonoma) or newer; this Mac has macOS {product}. Update it in "
                    "System Settings > General > Software Update, then run this again.")
-    try:
-        ram = int(sysctl("hw.memsize")) / 2**30
-    except ValueError:
-        ram = None
+    ram = memory_gb()
     if ram is not None and ram < MIN_RAM_GB - 0.5:
         raise Stop(f"This Mac has {ram:.0f} GB of memory; OpenSmash needs at least {MIN_RAM_GB} GB (16 GB is comfortable).")
     if ram is not None:
         info(f"{ram:.0f} GB of memory" + (": enough, but the build will be slow (16 GB is comfortable)" if ram < 15.5 else ""))
-    already = sum(il.folder_gb(os.path.join(ROOT, d)) for d in ("dump", "build", "build-mac")
-                  if os.path.isdir(os.path.join(ROOT, d)))
-    free = shutil.disk_usage(ROOT).free / 2**30
-    need = il.disk_need_gb(NEED_DISK_GB, already)
-    info(f"{free:,.1f} GB free here, {need:,.1f} GB still needed for the build")
-    if free < need:
-        raise Stop(f"Only {free:,.1f} GB are free on the disk with {ROOT}, and the build still needs {need:,.1f} GB there: "
-                   f"free at least {max(0.1, need - free):,.1f} GB more (System Settings > General > Storage), or move "
-                   "OpenSmash to a disk with room.")
+    check_room(dry_run=dry_run)
     for text in location_warnings(os.path.realpath(ROOT), os.path.realpath(os.path.expanduser("~")),
                                   filesystem=filesystem_of(ROOT)):
         info("note: " + text)
@@ -739,11 +776,12 @@ def sha256_of(path):
     return h.hexdigest()
 
 
-def install_sdl3_framework(dmg, dest):
+def install_sdl3_framework(dmg, dest, checked=False):
     """SDL3.framework (the macOS one of the DMG's SDL3.xcframework, symbolic links and signature
-    kept by ditto) and SDL's licence into dest, made afresh."""
+    kept by ditto) and SDL's licence into dest, made afresh. checked: the DMG's SHA-256 is the release's, so macOS
+    need not read it through for its own checksums (seconds, the first time)."""
     mount = tempfile.mkdtemp(prefix="opensmash-sdl3-")
-    code, said = output(["hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount, dmg])
+    code, said = output(["hdiutil", "attach", *(["-noverify"] if checked else []), "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount, dmg])
     if code != 0:
         os.rmdir(mount)
         raise Stop(f"{os.path.basename(dmg)} could not be opened (hdiutil: {said.splitlines()[-1] if said else code}). "
@@ -794,15 +832,42 @@ def check_tools():
             info(line)
 
 
-def step_sdl3(a):
+class Sdl3Ahead:
+    """SDL3's DMG downloaded while Python is made ready: the two wait for nothing of each other. Whatever comes of it, step 5
+    goes as it would have: what is not there it downloads, and says why it cannot."""
+
+    def __init__(self):
+        self.asset = None
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        try:
+            releases, _err = il.api(SDL_RELEASES)
+            asset = select_sdl3_asset(releases if isinstance(releases, list) else [])
+            if asset and asset["sha256"]:
+                self.asset = asset
+                il.download(asset["url"], os.path.join(DOWNLOADS, asset["name"]), f"SDL3 {asset['version']}", asset["sha256"])
+        except Exception:   # (Stop: no network, a download cut short)
+            pass
+
+    def found(self):
+        """The release's DMG it chose, once it is done with it; or None."""
+        self.thread.join()
+        return self.asset
+
+
+def step_sdl3(a, ahead=None):
     step_header(5, "SDL3 (the window, controllers and sound)")
     if sdl3_ready():
         v = sdl3_version(FRAMEWORK)
         info(f"deps/SDL3: already there{' (SDL ' + v + ')' if v else ''}")
         check_tools()
         return
-    releases, err = il.api(SDL_RELEASES)
-    asset = select_sdl3_asset(releases if isinstance(releases, list) else [])
+    asset, err = ahead and ahead.found(), None
+    if not asset:
+        releases, err = il.api(SDL_RELEASES)
+        asset = select_sdl3_asset(releases if isinstance(releases, list) else [])
     if not asset:
         if err:
             info(f"GitHub's release list could not be read ({err[1]}): taking SDL {SDL_FALLBACK['version']}")
@@ -815,7 +880,7 @@ def step_sdl3(a):
     if not (os.path.isfile(dmg) and (not asset["sha256"] or sha256_of(dmg) == asset["sha256"])):
         il.download(asset["url"], dmg, f"SDL3 {asset['version']}", asset["sha256"])
     info("SHA-256 matches the release" if asset["sha256"] else "the release lists no SHA-256 for it; taking the download as it is")
-    install_sdl3_framework(dmg, SDL_DIR)
+    install_sdl3_framework(dmg, SDL_DIR, checked=bool(asset["sha256"]))
     os.remove(dmg)
     info(f"deps/SDL3: SDL {sdl3_version(FRAMEWORK) or asset['version']}")
     check_tools()
@@ -949,10 +1014,16 @@ def ask_folder(label, key, value, check, interactive):
         info(f"{label}: {value or '(none)'} - {text}")
         if ok:
             return os.path.abspath(value) if value else None
+        if not interactive and key == "firmware":   # (an emulator's folder that is there but empty)
+            info("that is no firmware, and the firmware is optional: going on without it, with the open fonts (no Chinese, "
+                 "Japanese or Korean text; fights are the same). To add it later, name its folder with --firmware.")
+            return None
         if not interactive:
-            other = " (or --no-firmware: the open fonts)" if key == "firmware" else ""
-            raise Stop(f"The {label} folder is not usable ({text}). Name it with --{key}{other} (see Install OpenSmash.command "
-                       "--help).")
+            why = text.removeprefix("Problem: ").rstrip(".")
+            stop = Stop(f"The {label} folder cannot be used: {why}. "
+                        f"Name it with --{key} (see Install OpenSmash.command --help), or choose it in the launcher.")
+            stop.folder = key
+            raise stop
         value = ask(f"{label.capitalize()} folder", value, True)
 
 
@@ -1007,7 +1078,7 @@ def step_files(a, firewall):
     name_file = il.config_file("online_name.txt", ROOT)
     name = clean_name(a.online_name or read_text(name_file).strip()) or f"Player{int.from_bytes(os.urandom(2), 'big') % 9000 + 1000}"
     # (--yes: no question that needs an answer, the administrator's password included)
-    options = {"launcher": True, "firewall": firewall == "on" and not a.yes}
+    options = {"launcher": not a.no_launcher, "firewall": firewall == "on" and not a.yes}
     checks = Checks()
     if a.dry_run:
         if found["game"] and found["keys"]:
@@ -1023,29 +1094,42 @@ def step_files(a, firewall):
         except NoDialogs as e:
             info(f"the setup dialogs could not open ({e}); asking here instead")
     if answers is None:
-        answers = terminal_answers(a, found, name, options, firewall, checks, interactive)
+        try:
+            answers = terminal_answers(a, found, name, options, firewall, checks, interactive)
+        except Stop as e:
+            # (an update from the launcher, the game or keys folder moved or deleted since: not needed any more. It stopped
+            # here after the new sources were in, and again at each Play)
+            if interactive or a.game or a.keys or a.firmware or not files_ready():
+                il.need_folder(getattr(e, "folder", ""))   # (the launcher asks for it)
+                raise
+            info(f"the game files are not read again ({e}): not needed, the game is set up already. DLC added since the last "
+                 "build is turned on once the folders are there again")
+            answers = {"game": None, "keys": None, "firmware": None}, name, {**options, "firewall": False}
     folders, name, options = answers
     folders = {k: os.path.abspath(v) if v else None for k, v in folders.items()}   # (the firmware may be none)
     if name != read_text(name_file).strip():
         with open(name_file, "w", encoding="utf-8", newline="\n") as f:
             f.write(name + "\n")
-    for key in ("game", "keys", "firmware"):
+    for key in ("game", "keys", "firmware") if folders["game"] else ():
         info(f"{key}: {folders[key] or 'none: the open fonts'}")
     info(f"online name: {name}")
+    if nsz_game_gb(folders["game"]):   # (step 2 did not know of it)
+        check_room(folders["game"])
     return {**folders, "name": name, **options}
 
 
 # ---- step 7: the build -------------------------------------------------------------------------------------
 def build_command(a, files):
     cmd = [venv_python(), os.path.join(ROOT, "tools", "build_game.py")]
-    for key in ("game", "keys"):
-        cmd += [f"--{key}", files[key] or f"<the {key} folder>"]   # (a dry run's may be still to be chosen)
-    cmd += ["--firmware", files["firmware"]] if files.get("firmware") else ["--no-firmware"]   # (none: the open fonts)
+    if files["game"] or files["keys"] or a.dry_run:   # (neither: read already, see step_files)
+        for key in ("game", "keys"):
+            cmd += [f"--{key}", files[key] or f"<the {key} folder>"]   # (a dry run's may be still to be chosen)
+        cmd += ["--firmware", files["firmware"]] if files.get("firmware") else ["--no-firmware"]   # (none: the open fonts)
     if a.jobs:
         cmd += ["--jobs", str(a.jobs)]
     if a.skip_build:
         cmd.append("--prepare-only")
-    # (kept awake: a build of an hour or more is not stopped by the Mac going to sleep)
+    # (kept awake: a long build is not stopped by the Mac going to sleep)
     return (["caffeinate", "-i"] if shutil.which("caffeinate") else []) + cmd
 
 
@@ -1056,40 +1140,29 @@ def step_build(a, files):
         would("run: " + shlex.join(cmd))
         return False
     info("the program, fonts, data, DLC and fighters" + ("; not the build itself (--skip-build)" if a.skip_build else
-         ", then the build: one to a few hours the first time, minutes after an update. The Mac stays awake meanwhile; "
+         ", then the build: a few minutes, more on an older Mac. The Mac stays awake meanwhile; "
          "it can be used, but more slowly"))
-    if subprocess.run(cmd, cwd=ROOT).returncode:
+    # (SSBU_TOOLS_CHECKED: step 5 has just checked them, in the same way)
+    if subprocess.run(cmd, cwd=ROOT, env={**os.environ, "SSBU_TOOLS_CHECKED": "1"}).returncode:
         raise Stop("The build stopped (the message above says why). Fix that, then run Install OpenSmash.command again: "
                    "it carries on where it stopped.")
     return not a.skip_build and os.path.isdir(APP)
 
 
-# ---- step 8: launchers -----------------------------------------------------------------------------------
-def make_icns(ico, out):
-    """opensmash.icns from the .ico's 256-pixel picture (sips scales it, iconutil packs it)."""
-    with open(ico, "rb") as f:
-        png = ico_png(f.read())
-    if not png:
+def shaders_made():
+    """Whether the game has every shader for this Mac (tools/shader_aot.py --state, which the launcher keeps Play shut by); False when
+    it cannot be told."""
+    try:
+        r = subprocess.run([venv_python(), os.path.join(ROOT, "tools", "shader_aot.py"), "--state"], cwd=ROOT, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=120)
+        return json.loads(r.stdout.strip().splitlines()[-1])["state"] in ("ready", "none")
+    except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError):
         return False
-    with tempfile.TemporaryDirectory(prefix="opensmash-icon-") as tmp:
-        src = os.path.join(tmp, "icon.png")
-        with open(src, "wb") as f:
-            f.write(png)
-        iconset = os.path.join(tmp, "opensmash.iconset")
-        os.makedirs(iconset)
-        for size in (16, 32, 128, 256):
-            for scale in (1, 2):
-                px = size * scale
-                if px > 256:
-                    continue
-                name = f"icon_{size}x{size}{'@2x' if scale == 2 else ''}.png"
-                if output(["sips", "-z", str(px), str(px), src, "--out", os.path.join(iconset, name)])[0] != 0:
-                    return False
-        return output(["iconutil", "-c", "icns", iconset, "-o", out])[0] == 0
 
 
+# ---- step 8: launchers -----------------------------------------------------------------------------------
 def launcher_icns():
-    """The game's own icon (the build makes it), else made from docs/assets/opensmash.ico."""
+    """The game's own icon (the build makes it), or None: make_launcher_app makes it then (icon.py)."""
     built = os.path.join(APP, "Contents", "Resources", "opensmash.icns")
     return built if os.path.isfile(built) else None
 
@@ -1104,7 +1177,7 @@ def read_bytes(path):
 
 def make_launcher_app(app, root=ROOT, bundle_id=LAUNCHER_ID, icns=None):
     """The Play SSBU app, made whole beside it then moved into place (a running one keeps its old
-    files); True when it changed. icns: its icon (else the game's, else made from the .ico)."""
+    files); True when it changed. icns: its icon (else the game's, else made by icon.py)."""
     contents = os.path.join(app, "Contents")
     plist = plistlib.dumps(launcher_info(bundle_id), sort_keys=True)
     script = launcher_script(root).encode()
@@ -1129,7 +1202,7 @@ def make_launcher_app(app, root=ROOT, bundle_id=LAUNCHER_ID, icns=None):
     if icon is not None:
         with open(path, "wb") as f:
             f.write(icon)
-    elif not make_icns(ICON, path):
+    elif icon_file.make(path):
         info(f"(its icon could not be made: {LAUNCHER_NAME} gets the plain one)")
     output(["codesign", "--force", "--sign", "-", tmp])   # (ad hoc: one identity for macOS's privacy settings)
     os.makedirs(os.path.dirname(app), exist_ok=True)
@@ -1142,23 +1215,65 @@ def make_launcher_app(app, root=ROOT, bundle_id=LAUNCHER_ID, icns=None):
     return True
 
 
-def step_opensmash_launcher(a):
+def launcher_app_here(app, root=ROOT):
+    """Whether app is a Play SSBU that starts the game from this folder (not another folder's, not somebody else's)."""
+    script = (read_bytes(os.path.join(app, "Contents", "MacOS", "play")) or b"").decode("utf-8", "replace")
+    line = re.search(r"^root=(.+)$", script, re.M)   # (launcher_script's; the rest of it may be an older version's)
+    try:
+        return bool(line) and os.path.realpath("".join(shlex.split(line.group(1))[:1])) == os.path.realpath(root)
+    except ValueError:
+        return False
+
+
+class LauncherAhead:
+    """step_opensmash_launcher's download while the game is built: the network's two seconds, of which the build needs nothing.
+    (Not in a git checkout, which builds its launcher with the .NET SDK: the processors are the game's then.)"""
+
+    def __init__(self):
+        self.said, self.failed, self.thread = [], None, threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        import launcher_fetch
+        try:
+            launcher_fetch.ensure(ROOT, how="release", log=self.said.append)
+        except Exception as e:   # (said at its step)
+            self.failed = e
+
+    def finish(self):
+        self.thread.join()
+        for line in self.said:
+            info(line)
+        if self.failed:
+            raise self.failed
+
+
+def launcher_ahead():
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import launcher_fetch
+    return None if launcher_fetch.builds_here(ROOT) else LauncherAhead()
+
+
+def step_opensmash_launcher(a, ahead=None):
     """(v0.5.0) the OpenSmash launcher (OpenSmash.Avalonia.app: Windows' launcher, with the account sign-in the official
-    lobbies need) into this folder: built here with the .NET SDK, else the newest release's (tools/launcher_fetch.py).
+    lobbies need) into this folder: the published one, or in a git checkout its own build (tools/launcher_fetch.py).
     Not needed to play: when neither works OpenSmash Launcher.command opens the web launcher, and nothing stops."""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import launcher_fetch
     try:
-        launcher_fetch.ensure(ROOT, log=info, dry_run=a.dry_run)
+        if ahead:
+            ahead.finish()
+        else:
+            launcher_fetch.ensure(ROOT, log=info, dry_run=a.dry_run)
     except Exception as e:   # (never the setup's end: the web launcher is there)
         info(f"the OpenSmash launcher: not now ({type(e).__name__}: {e}); the web launcher stays")
 
 
-def step_launchers(a, files):
+def step_launchers(a, files, ahead=None):
     step_header(8, "Launchers")
     if not a.dry_run:
         make_executable()
-    step_opensmash_launcher(a)
+    step_opensmash_launcher(a, ahead)
     info("in this folder: Play SSBU.command (online); in launchers/: Play SSBU Offline, Host SSBU Netplay, "
          "Join SSBU Netplay, Unlock All Fighters, Build OpenSmash (.command)")
     if not files.get("launcher"):
@@ -1166,6 +1281,9 @@ def step_launchers(a, files):
         return None
     app = os.path.join(os.path.expanduser("~"), "Applications", LAUNCHER_NAME + ".app")
     link = os.path.join(os.path.expanduser("~"), "Desktop", LAUNCHER_NAME + ".app")
+    if a.keep_launcher and not launcher_app_here(app):
+        info(f"{LAUNCHER_NAME} in ~/Applications: none for this folder, and an update adds none")
+        return None
     if a.dry_run:
         would(f"make {shown(app)}, which starts the game from this folder, and link it on the Desktop ({shown(link)})")
         return app
@@ -1174,6 +1292,8 @@ def step_launchers(a, files):
     try:
         if os.path.islink(link) and os.path.realpath(link) == os.path.realpath(app):
             info(f"on the Desktop: {shown(link)} (there already)")
+        elif a.keep_launcher and not os.path.lexists(link):
+            info("on the Desktop: none, and an update adds none")
         elif os.path.lexists(link):
             info(f"on the Desktop: something else is called {LAUNCHER_NAME} there already; left as it is")
         else:
@@ -1248,6 +1368,9 @@ def main(argv=None):
     ap.add_argument("--no-update", action="store_true", help="don't look for a newer OpenSmash")
     ap.add_argument("--update-only", action="store_true", help="only get the newest OpenSmash (the launcher's Update)")
     ap.add_argument("--no-wizard", action="store_true", help="ask in this window instead of in dialogs")
+    ap.add_argument("--no-launcher", action="store_true", help=f"no {LAUNCHER_NAME} in ~/Applications and on the Desktop (with the dialogs: not ticked)")
+    ap.add_argument("--keep-launcher", action="store_true", help=f"{LAUNCHER_NAME} only where it is already (an update from the launcher: "
+                                                                 "one that was not wanted, or was thrown away, does not come back)")
     ap.add_argument("--yes", action="store_true", help="take the folders found or given, without asking")
     ap.add_argument("--dry-run", action="store_true", help="say what each step would do, do nothing")
     a = ap.parse_args(argv)
@@ -1263,21 +1386,24 @@ def main(argv=None):
             os.execv(sys.executable, [sys.executable, "-u", os.path.join(ROOT, "tools", "mac", "install_mac.py"),
                                       *args, "--no-update"])
         if a.update_only:
+            step_header(8, "The OpenSmash launcher")   # (its own name: its time stood under "Get the newest OpenSmash")
             step_opensmash_launcher(a)   # (the launcher's Update: a launcher of the updated sources, or a newer release's)
             print("Update done." if not a.dry_run else "")
             return 0
-        step_check_mac()
+        step_check_mac(a.dry_run)
         step_tools(a)
+        sdl3 = None if a.dry_run or sdl3_ready() else Sdl3Ahead()
         step_python(a)
         if a.dry_run and not os.path.isfile(venv_python()):
             print("\n(dry run) the later steps need OpenSmash's Python; stopping here")
             return 0
-        step_sdl3(a)
+        step_sdl3(a, sdl3)
         _code, said = output([FIREWALL, "--getglobalstate"])
         firewall = firewall_state(said)
         files = step_files(a, firewall)
+        launcher = None if a.dry_run else launcher_ahead()
         built = step_build(a, files)
-        app = step_launchers(a, files)
+        app = step_launchers(a, files, launcher)
         step_firewall(a, files, firewall)
         print()
         if not built:
@@ -1285,9 +1411,13 @@ def main(argv=None):
                                    if a.skip_build and not a.dry_run else ""))
             return 0
         desktop = app and os.path.islink(os.path.join(os.path.expanduser("~"), "Desktop", LAUNCHER_NAME + ".app"))
-        print("Done. Start the game with " + (f"{LAUNCHER_NAME} (in ~/Applications, the Applications folder in your home folder; "
-                                              "Spotlight finds it)" + (" or on the Desktop" if desktop else "")
-                                              + ", or " if app else "") + "Play SSBU.command in this folder.")
+        where = ((f"{LAUNCHER_NAME} (in ~/Applications, the Applications folder in your home folder; Spotlight finds it)"
+                  + (" or on the Desktop" if desktop else "") + ", or ") if app else "") + "Play SSBU.command in this folder"
+        if shaders_made():
+            print("Everything is ready. Start the game with " + where + ".")
+        else:
+            print("The game is built, but its shaders are not all made (see above). The next start of the game goes on with them, before "
+                  "its menu: " + where + ".")
         print(f"  the game: {os.path.relpath(APP, ROOT)}; its log: build/play.log; the other launchers are in launchers/")
         print("  the first time, macOS asks whether OpenSmash may find devices on your local network: Allow lets it "
               "open your router's port and play with players at home (docs/MACOS.md)")

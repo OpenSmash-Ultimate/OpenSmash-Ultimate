@@ -2,7 +2,8 @@
 // Notices: short messages from the OpenSmash team, the launcher's news, without a new release. The launcher lists them on
 // its NEWS page (a dot on the tab until read, config\news_read.txt); the game shows each new one once in its start popup.
 // They are read from one JSON file of the repository's main branch (NoticesFile, notices/launcher.json), served by GitHub as
-// plain text: changing a notice is a commit to main, reviewed as any other. The launcher asks for it once per start.
+// plain text: changing a notice is a commit to main, reviewed as any other. The launcher asks for it once per start
+// (the Avalonia one shows the last answer until then, and asks only for a newer one: AskFile).
 //   {"schema": 1,
 //    "notices": [{"id": "ranked-on-arena", "title": "...", "subtitle": "...", "text": "...", "image": "images/ranked-on-arena.png",
 //                 "button": "Open SSBU Arena", "url": "https://ssbuarena.com/", "page": "ranked",
@@ -17,7 +18,7 @@
 // Each notice pops up once: its id goes into config\notices_seen.txt when it is shown (the game's start popup, or the NEWS
 // page), and it does not pop up again (a new message needs a new id); it stays on the NEWS page while inside its dates. The
 // NEWS page lists them in the file's order (newest first, by the file's convention).
-// Tests: OPENSMASH_NOTICES_URL=<https URL or a local file> reads the notices from there instead.
+// Tests: OPENSMASH_NOTICES_URL=<https URL, http URL of this PC, or a local file> reads the notices from there instead.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -110,7 +111,7 @@ namespace OpenSmash.Core
         static readonly Regex ImagePattern = new Regex("^images/[a-z0-9][a-z0-9_-]{0,63}\\.png$");
 
         static string Str(JsonElement e, string name) =>
-            e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            e.TryGetProperty(name, out var v) ? v.Text() : "";
 
         static DateTime? Time(JsonElement e, string name)
         {
@@ -167,6 +168,19 @@ namespace OpenSmash.Core
             return list;
         }
 
+        /// <summary>the text is a notices file, whatever is in it: a sign-in page of the network or a cut-off answer is not, and is
+        /// no "there are no news"</summary>
+        public static bool IsFile(string json)
+        {
+            if (string.IsNullOrEmpty(json) || json.Length > MaxBytes) return false;
+            try
+            {
+                using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 8 });
+                return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("notices", out var all) && all.ValueKind == JsonValueKind.Array;
+            }
+            catch (JsonException) { return false; }
+        }
+
         /// <summary>the ids already shown here (config\notices_seen.txt: one a line)</summary>
         public static HashSet<string> Seen(string file)
         {
@@ -217,7 +231,7 @@ namespace OpenSmash.Core
             source ??= Source;
             if (!ImagePattern.IsMatch(image ?? "")) return "";
             if (File.Exists(source)) return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(source)), image.Replace('/', Path.DirectorySeparatorChar));
-            return Uri.TryCreate(source, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps ? new Uri(u, image).AbsoluteUri : "";
+            return Askable(source) ? new Uri(new Uri(source), image).AbsoluteUri : "";
         }
 
         /// <summary>true when the bytes are a PNG whose header says MaxImageSide or less each way (read before decoding: a
@@ -233,54 +247,62 @@ namespace OpenSmash.Core
             return w >= 8 && h >= 8 && w <= MaxImageSide && h <= MaxImageSide;
         }
 
+        /// <summary>an answer: its bytes and the mark (ETag) it can be asked for with again. Same: nothing new since that mark, no
+        /// bytes. Null in place of one: no answer.</summary>
+        public sealed record Answer(byte[] Bytes, string Mark, bool Same = false);
+
+        // (http only from this computer itself: a stand-in for tests)
+        static bool Askable(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp && u.IsLoopback);
+
+        static async Task<Answer> Ask(HttpClient http, string from, int most, string mark, CancellationToken cancel)
+        {
+            try
+            {
+                if (!Askable(from))
+                {
+                    var info = new FileInfo(from);
+                    return info.Exists && info.Length <= most ? new Answer(await File.ReadAllBytesAsync(from, cancel).ConfigureAwait(false), "") : null;
+                }
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                using var rq = new HttpRequestMessage(HttpMethod.Get, from);
+                if (!string.IsNullOrEmpty(mark)) rq.Headers.TryAddWithoutValidation("If-None-Match", mark);
+                using var r = await http.SendAsync(rq, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+                if (r.StatusCode == System.Net.HttpStatusCode.NotModified && !string.IsNullOrEmpty(mark)) return new Answer(null, mark, true);
+                if (!r.IsSuccessStatusCode || r.Content.Headers.ContentLength > most) return null;
+                byte[] body = await r.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
+                return body.Length <= most ? new Answer(body, r.Headers.ETag?.ToString() ?? "") : null;
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or IOException
+                                      or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException) { return null; }
+        }
+
         /// <summary>a notice's picture as bytes (MaxImageBytes at most, a PNG that PngFits), null when it cannot be read or is
         /// anything else; the caller decodes it and drops it when that fails</summary>
-        public static async Task<byte[]> FetchImage(HttpClient http, string image, CancellationToken cancel, string source = null)
+        public static async Task<byte[]> FetchImage(HttpClient http, string image, CancellationToken cancel, string source = null) =>
+            (await AskImage(http, image, "", cancel, source).ConfigureAwait(false))?.Bytes;
+
+        /// <summary>FetchImage, unless it is still the one with this mark</summary>
+        public static async Task<Answer> AskImage(HttpClient http, string image, string mark, CancellationToken cancel, string source = null)
         {
             string from = ImageSource(image, source);
             if (from.Length == 0) return null;
-            try
-            {
-                if (!from.StartsWith("https://", StringComparison.Ordinal))
-                {
-                    var info = new FileInfo(from);
-                    if (!info.Exists || info.Length > MaxImageBytes) return null;
-                    byte[] file = await File.ReadAllBytesAsync(from, cancel).ConfigureAwait(false);
-                    return PngFits(file) ? file : null;
-                }
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-                timeout.CancelAfter(TimeSpan.FromSeconds(10));
-                using var r = await http.GetAsync(from, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-                if (!r.IsSuccessStatusCode || r.Content.Headers.ContentLength > MaxImageBytes) return null;
-                byte[] body = await r.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
-                return body.Length <= MaxImageBytes && PngFits(body) ? body : null;
-            }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or IOException
-                                      or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { return null; }
+            var got = await Ask(http, from, MaxImageBytes, mark, cancel).ConfigureAwait(false);
+            return got == null || got.Same || PngFits(got.Bytes) ? got : null;
         }
 
         /// <summary>the notices file's text from Source (https, or a local file for tests), null when it cannot be read: no
-        /// network, GitHub down, too big, or a source that is neither</summary>
-        public static async Task<string> Fetch(HttpClient http, CancellationToken cancel, string source = null)
+        /// network, GitHub down, too big, a source that is neither, or an answer that is not a notices file</summary>
+        public static async Task<string> Fetch(HttpClient http, CancellationToken cancel, string source = null) =>
+            await AskFile(http, "", cancel, source).ConfigureAwait(false) is { Bytes: not null } got ? Encoding.UTF8.GetString(got.Bytes) : null;
+
+        /// <summary>Fetch, unless it is still the one with this mark</summary>
+        public static async Task<Answer> AskFile(HttpClient http, string mark, CancellationToken cancel, string source = null)
         {
             source ??= Source;
-            try
-            {
-                if (File.Exists(source))
-                {
-                    var info = new FileInfo(source);
-                    return info.Length <= MaxBytes ? await File.ReadAllTextAsync(source, cancel).ConfigureAwait(false) : null;
-                }
-                if (!Uri.TryCreate(source, UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps) return null;
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-                timeout.CancelAfter(TimeSpan.FromSeconds(10));
-                using var r = await http.GetAsync(u, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-                if (!r.IsSuccessStatusCode || r.Content.Headers.ContentLength > MaxBytes) return null;
-                byte[] body = await r.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
-                return body.Length <= MaxBytes ? Encoding.UTF8.GetString(body) : null;
-            }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or IOException
-                                      or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { return null; }
+            if (!File.Exists(source) && !Askable(source)) return null;
+            var got = await Ask(http, source, MaxBytes, mark, cancel).ConfigureAwait(false);
+            return got == null || got.Same || IsFile(Encoding.UTF8.GetString(got.Bytes)) ? got : null;
         }
     }
 }

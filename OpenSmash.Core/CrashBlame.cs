@@ -12,6 +12,12 @@
 // crash reports. The CSK Collection is a standard plugin (tools/std_plugins.py), not a mod of its own: the mod offered is
 // then the one that adds characters through it (dump\skyline\csk.json, the runtime's record of them) when only one does;
 // several are named.
+// A game that stopped itself (runtime/host.c rt_fatal: a "stopped_" report, its first line "*** stopped during ...") names a
+// plugin too: the one whose own code ended ("guest trap at <module>+0x...", a plugin's panic), or the one that called a
+// function nothing here has (a moveset built for another Smashline; the innermost line of the guest backtrace). Until
+// 26/12 the player was told nothing: one of rc.4's testers had nine such stops in a row, HDR's stop at its start two more.
+// A crash whose first line names no mod (none, or one of the standard plugins): the first plugin of a mod in the backtrace's innermost
+// Frames lines is named too, as a maybe: one that deep is only a suspect (runtime/host.c crash_blame).
 // OPENSMASH_CRASH_MOD_HINT=0 (or off): no suggestion, as before.
 using System;
 using System.Collections.Generic;
@@ -38,6 +44,38 @@ namespace OpenSmash.Core
             if (m.Success) return (m.Groups[2].Value, !m.Groups[1].Success, false);
             m = Regex.Match(first, @" - with plugin ([A-Za-z0-9_.\-]+) \(a known crash");
             return m.Success ? (m.Groups[1].Value, false, true) : null;
+        }
+
+        /// <summary>the plugin a game that stopped itself was stopped by (see above), or null: none, or a module of the
+        /// game's own (dump\skyline\plugins.json lists the plugins)</summary>
+        public static string StoppedBy(string root, string report)
+        {
+            var lines = (report ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Take(12).ToArray();
+            if (lines.Length == 0 || !lines[0].StartsWith("*** stopped during ", StringComparison.Ordinal)) return null;
+            var m = Regex.Match(lines[0], @": guest trap at ([A-Za-z0-9_.\-]+)\+0x[0-9a-f]+:");
+            if (!m.Success && lines[0].Contains(", which no module defines"))
+            {
+                int calls = Array.FindIndex(lines, l => l.StartsWith("guest backtrace", StringComparison.Ordinal));
+                if (calls > 0 && calls + 1 < lines.Length) m = Regex.Match(lines[calls + 1], @"^([A-Za-z0-9_.\-]+)\+0x[0-9a-f]+$");
+            }
+            return m.Success && ModOf(root, m.Groups[1].Value) != null ? m.Groups[1].Value : null;
+        }
+
+        const int Frames = 6;
+
+        /// <summary>the mod of the first plugin in a crash's guest backtrace (its innermost lines) that is neither a standard one nor
+        /// HDR's; null: none, or no crash (a game that stopped itself says more in its first line: StoppedBy)</summary>
+        public static string Suspect(string root, string report)
+        {
+            var lines = (report ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+            if (lines.Length == 0 || !lines[0].StartsWith("*** host exception", StringComparison.Ordinal)) return null;
+            foreach (string line in lines.SkipWhile(l => !l.StartsWith("guest backtrace", StringComparison.Ordinal)).Skip(1).Take(Frames))
+            {
+                var m = Regex.Match(line, @"^([A-Za-z0-9_.\-]+)\+0x[0-9a-f]+");
+                if (!m.Success) break;   // (the backtrace is over)
+                if (ModOf(root, m.Groups[1].Value) is { Standard: false } mod && !HdrInstall.Folders.Contains(mod.Mod)) return mod.Mod;
+            }
+            return null;
         }
 
         /// <summary>the mods (not the standard plugins) whose plugins added characters through The CSK Collection
@@ -109,10 +147,10 @@ namespace OpenSmash.Core
         public static (string Mod, string Text) Hint(string root, DateTime startedUtc)
         {
             if (!HintOn(Environment.GetEnvironmentVariable(HintVariable))) return (null, null);
-            string file = CrashReport.NewReport(root, startedUtc);
-            if (file == null || !Path.GetFileName(file).StartsWith("crash_", StringComparison.OrdinalIgnoreCase)) return (null, null);
+            string file = CrashReport.NewReport(root, startedUtc, stopped: true);
+            if (file == null || !new[] { "crash_", "stopped_" }.Any(k => Path.GetFileName(file).StartsWith(k, StringComparison.OrdinalIgnoreCase))) return (null, null);
             string head;
-            try { head = CrashReport.HeadAndTail(file, 4096, 4096); }
+            try { head = CrashReport.HeadAndTail(file, 8192, 8192); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (null, null); }
             return HintFor(root, head);
         }
@@ -128,9 +166,11 @@ namespace OpenSmash.Core
         /// <summary>Hint for a report's text (tests)</summary>
         public static (string Mod, string Text) HintFor(string root, string report)
         {
-            var p = Plugin(report);
+            var p = Plugin(report) ?? (StoppedBy(root, report) is { } by ? (by, true, false) : ((string, bool, bool)?)null);
+            var mod = p == null ? null : ModOf(root, p.Value.Module);
+            if ((p == null || mod is { Standard: true } && !p.Value.Known) && Suspect(root, report) is { } suspect)
+                return (suspect, "The game crashed. The mod \"" + suspect + "\" may be the cause. If it happens again, turn that mod off in Mods.");
             if (p == null) return (null, null);
-            var mod = ModOf(root, p.Value.Module);
             if (p.Value.Known)
             {
                 string known = "The game crashed in a way seen so far only with the plugin " + p.Value.Module + " loaded (in the game's own code, as a match loads or right after one)";
@@ -145,6 +185,8 @@ namespace OpenSmash.Core
                 return (null, known + ". If it happens again, try turning off the mods that add new characters.");
             }
             string where = p.Value.Own ? "in the plugin " + p.Value.Module : "in the game's code, called from the plugin " + p.Value.Module;
+            if (mod != null && HdrInstall.Folders.Contains(mod.Value.Mod))   // (HDR is no mod of the list: nothing to turn off there)
+                return (null, "The game crashed " + where + ".");
             if (mod == null)
                 return (null, "The game crashed " + where + ". If it happens again, try the game with the mod that installs this plugin turned off.");
             if (mod.Value.Standard)   // (on nearly every modded PC: the mod that uses it is more likely the cause, and which one is not known)

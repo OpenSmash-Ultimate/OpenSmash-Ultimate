@@ -80,6 +80,7 @@ class YuzuLauncherTests(unittest.TestCase):
         for folder in ('tools', 'build/yuzu', '.venv/Scripts', 'config'):
             (self.tree / folder).mkdir(parents=True)
         shutil.copy2(ROOT / 'tools/yuzu_client.ps1', self.tree / 'tools/yuzu_client.ps1')
+        shutil.copy2(ROOT / 'tools/find_python.ps1', self.tree / 'tools/find_python.ps1')
         shutil.copy2(self.helper, self.tree / 'build/ssbu.exe')
         shutil.copy2(self.helper, self.tree / '.venv/Scripts/python.exe')
         for name in ('enet.dll', 'libzstd.dll'):

@@ -17,7 +17,7 @@ work is done by the same programs the Windows launcher and the command-line guid
   play              play-ssbu.sh / launchers/play-ssbu-offline.sh (Linux), tools/mac/launch.sh (macOS), after
                     tools/os_mods.py apply or vanilla (as OpenSmash.exe's Play); a plugin build first when the
                     turned-on mods need one (os_mods.py build)
-  settings          display.ini, controllers.ini, online_server.txt, online_name.txt, online_direct.txt,
+  settings          display.ini, controllers.ini, online_server.txt, online_name.txt, online_direct.txt, online_rooms_relay.txt,
                     launcher.ini: the files and values OpenSmash.exe writes (runtime/config_folder.h's folder)
   mods              OpenSmash Mods, tools/modmanager/server.py, started with OpenSmash's Python: its
                     page opens from here, with a way back
@@ -205,21 +205,22 @@ def set_first_line(path, value):
 # What the page offers, per setting: (key, label, [(value, label)]) - OpenSmash.Launcher's _settings. The renderer
 # and graphics card are Windows' only (Linux draws through DXVK, macOS through Metal: runtime/renderer.h).
 CHOICES = {
-    "window": [("windowed", "A window"), ("borderless", "Borderless (whole monitor)"), ("fullscreen", "Full screen")],
-    "window_size": [(v, v) for v in ("1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160")],
-    "pacing": [("clock", "Steady 60 (any monitor)"), ("vrr", "G-Sync / FreeSync monitor"), ("display", "Follow the monitor's refresh")],
-    "render_scale": [("1", "1: 1920x1080 (the game's own)"), ("auto", "Auto: as big as the window"), ("1.5", "1.5: 2880x1620"),
-                     ("2", "2: 3840x2160 (4K)"), ("3", "3: 5760x3240")],
-    "overlay": [("1", "Show it in the corner"), ("0", "Hidden")],
-    "hide_cursor": [("1", "When it stops moving"), ("0", "Keep it shown")],
-    "lobby": [("public", "Official lobby (relay only, EU / NA East / SA)"), ("private", "Private lobby (a code)"), ("custom", "Join a friend or your own server"), ("host", "Host a room (your PC)"),
-              ("lan", "This network (LAN)"), ("offline", "Offline")],
+    "window": [("windowed", "Windowed"), ("borderless", "Borderless"), ("fullscreen", "Fullscreen")],
+    "window_size": [(v, v.replace("x", " \u00d7 ")) for v in ("1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160")],
+    "pacing": [("clock", "Steady 60"), ("vrr", "G-Sync / FreeSync"), ("display", "Match monitor refresh")],
+    "render_scale": [("1", "1\u00d7 (1080p)"), ("auto", "Auto (match window)"), ("1.5", "1.5\u00d7 (1620p)"),
+                     ("2", "2\u00d7 (4K)"), ("3", "3\u00d7 (6K)")],
+    "overlay": [("1", "On"), ("0", "Off")],
+    "hide_cursor": [("1", "When idle"), ("0", "Never")],
+    "lobby": [("public", "Official servers"), ("private", "Private lobby"), ("custom", "Your own server"), ("host", "Host a room"),
+              ("lan", "LAN"), ("offline", "Offline")],
     # (our regions only, as OpenSmash.Core.OnlineSettings: "auto" in the file - the game's default, the closest - is shown as
     # the region it plays on and written only when one is picked)
     "region": [(r[0], {"eu": "Europe", "na-east": "North America East", "sa": "South America"}.get(r[0], r[1])) for r in server_region.REGIONS],
     "direct": [("on", "On"), ("off", "Off")],
-    "keyboard_player": [(str(n), f"Player {n}") for n in range(1, 9)] + [("0", "Nobody (no keyboard)")],
-    "background": [("1", "Work while another window is in front"), ("0", "Only while the game is in front")],
+    "rooms_relay": [("on", "On"), ("off", "Off")],
+    "keyboard_player": [(str(n), f"Player {n}") for n in range(1, 9)] + [("0", "None")],
+    "background": [("1", "On"), ("0", "Off")],
 }
 if HOST == "windows":
     CHOICES["renderer"] = [("auto", "Auto"), ("direct3d11", "Direct3D 11"), ("vulkan", "Vulkan")]
@@ -263,7 +264,7 @@ def read_settings(root):
         v = ini_value(display, "", key)
         return fallback if v is None else v
     s = {"window": d("window", "windowed"), "width": d("width", "1280"), "height": d("height", "720"),
-         "pacing": d("pacing", "clock"), "render_scale": d("render_scale", "1"), "overlay": d("overlay", "1"),
+         "pacing": d("pacing", "clock"), "render_scale": d("render_scale", "1"), "overlay": d("overlay", "0"),
          "hide_cursor": d("hide_cursor", "1"), "volume": d("volume", "100"),
          "keyboard_player": ini_value(pads, "general", "keyboard_player") or "1",
          "background": ini_value(pads, "general", "background") or "1"}
@@ -279,6 +280,7 @@ def read_settings(root):
     if not s["server"] and saved["server"] and not means_public_lobby(saved["server"]):   # (issue #389)
         s["server"] = saved["server"]
     s["direct"] = "off" if first_line(config_file(root, "online_direct.txt")).lower().startswith("off") else "on"
+    s["rooms_relay"] = "off" if first_line(config_file(root, "online_rooms_relay.txt")).lower().startswith("off") else "on"   # (on until the player chose: runtime/net_relay.c)
     s["name"] = first_line(config_file(root, "online_name.txt"))
     # the official lobby's region: Europe, North America East or South America ("auto" shows as the region it plays on); region_shown: an
     # override's server
@@ -289,8 +291,8 @@ def read_settings(root):
 
 
 # ---- the Online rules (OpenSmash.Core/OnlineSettings.cs: the same in every launcher) ---------------------------------
-# The official servers (the official lobby "public", and the private lobby: the official lobby with a code) are relay
-# only: no Direct connections ("off"); the official lobby has no code and no server of one's own (reset, here and in
+# The official servers (the official lobby "public", and the private lobby: the official lobby with a code) have
+# "Always use the relay" (rooms_relay) instead of Direct connections ("off"); the official lobby has no code and no server of one's own (reset, here and in
 # launcher.ini's remembered copy, so no stale code or address reaches the game); the private lobby has no server of one's
 # own. Leaving them for a server of one's own or the LAN brings Direct connections back to its default ("on").
 OFFICIAL_SERVERS = ("public", "private")
@@ -404,6 +406,8 @@ def write_settings(root, values):
         set_first_line(config_file(root, "online_name.txt"), s["name"].strip())
     if "direct" in given:
         set_first_line(config_file(root, "online_direct.txt"), s["direct"])
+    if "rooms_relay" in given:
+        set_first_line(config_file(root, "online_rooms_relay.txt"), s["rooms_relay"])
     if "region" in values and s["region"] != server_region.setting(root):
         server_region.set_setting(root, s["region"])
     return read_settings(root)
@@ -749,6 +753,7 @@ class App:
         mods = [m for m in data.get("mods", []) if not m["name"].startswith(":")]
         on = [m for m in mods if m.get("enabled")]
         return {"available": True, "installed": len(mods), "on": len(on), "modded": bool(data.get("modded")),
+                "must_update": bool(data.get("must_update")),
                 "needs_build": data.get("needs_build") or "", "needs_build_vanilla": data.get("needs_build_vanilla") or "",
                 "waiting": sorted({m.get("title") or m["name"] for m in on if m.get("code") == "waiting"}),
                 "names": [m.get("title") or m["name"] for m in on][:12]}
@@ -826,8 +831,9 @@ class App:
         if status.get("available"):
             vanilla = mode == "vanilla"
             reason = status["needs_build_vanilla"] if vanilla else status["needs_build"]
-            if reason and not body.get("build") and not body.get("anyway"):
-                return {"ask_build": True, "reason": reason, "waiting": status["waiting"]}
+            must = bool(reason) and not vanilla and bool(status.get("must_update"))   # (a plugin's hook isn't in the game)
+            if reason and not body.get("build") and (must or not body.get("anyway")):
+                return {"ask_build": True, "reason": reason, "waiting": status["waiting"], "must": must}
             cmds = []
             py = venv_python(self.root)
             os_mods = os.path.join(self.root, "tools", "os_mods.py")

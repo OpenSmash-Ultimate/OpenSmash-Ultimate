@@ -34,7 +34,7 @@ static class FriendsChecks
         const string some = "\"friends\": [{\"id\": \"k\", \"name\": \"Kestrel#0412\", \"state\": \"arena\"}, {\"id\": \"m\", \"name\": \"Mossy#2210\", \"state\": \"match\"}, {\"id\": \"t\", \"name\": \"Tobin#0093\", \"state\": \"offline\"}]," +
             "\"requests\": [{\"id\": \"p\", \"name\": \"Pike#8080\"}], \"sent\": [{\"id\": \"o\", \"name\": \"Oriel#3302\"}], \"blocked\": [{\"id\": \"s\", \"name\": \"Sable#1999\"}]";
         var window = new MainWindow([], root, enableBackgroundActions: false); window.Show(); window.Width = 1280; window.Height = 720;
-        var surface = window.Surface; surface.FrozenTime = 10;
+        var surface = window.Surface; surface.FrozenTime = 10; surface.Navigate("play");
         var type = typeof(OpenSmash.Visuals.ClassicSurface); const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         var hits = (List<(string Id, System.Drawing.RectangleF R)>)type.GetField("_hits", flags)!.GetValue(surface)!;
         var box = (TextBox)type.GetField("_friendsBox", flags)!.GetValue(surface)!;
@@ -66,6 +66,10 @@ static class FriendsChecks
         now = Paint("friends-list.png");
         Check(now.Where(h => h.StartsWith("friends:row:")).SequenceEqual(["friends:row:k", "friends:row:m", "friends:row:t"]) && box.IsVisible, "the friends, online first");
         Check(now.Contains("friends:accept:p") && now.Contains("friends:decline:p") && !now.Contains("friends:accept:o") && !now.Contains("friends:add"), "a request to answer; no name typed: no ADD");
+        surface.Focus(); window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None); Paint();
+        string Hover() => (string)type.GetField("_hover", flags)!.GetValue(surface)!;
+        string first = Hover(); window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None); Paint();
+        Check(first.StartsWith("friends:") && Hover().StartsWith("friends:") && Hover() != first, "the arrows go from one to the next: " + first + ", " + Hover());
         Hit("friends:row:m"); Paint("friends-selected.png");
         Hit("friends:remove:m"); Paint("friends-remove.png");
         Check(surface.HasPrompt && !box.IsVisible && server.Asked.Count == 0, "remove asks first");
@@ -86,7 +90,7 @@ static class FriendsChecks
         Check(now.Contains("friends:row:k") && !now.Contains("friends:remove:k") && !now.Contains("friends:accept:p"), "not answering: the last list, nothing to press");
         Hit("nav:settings"); Check(!box.IsVisible, "another page: the box is gone");
         Hit("nav:friends"); surface.FriendsInit(null, root);
-        Check(surface.CurrentView == "home", "a project without friends: the page is left");
+        Check(surface.CurrentView == "play", "a project without friends: the page is left");
         window.Close();
     }
 }

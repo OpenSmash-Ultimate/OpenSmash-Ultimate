@@ -43,6 +43,20 @@ internal sealed class YuzuRoomPage : UserControl
         return base.ProcessCmdKey(ref msg, keyData);
     }
     public event Action? BackRequested;
+    public event Action? Saved;   // (the Save button wrote config/yuzu_client.json: Settings > Online's room rows read it)
+
+    // The fields as Settings > Online's room rows have them (Online mode's Yuzu room), and back: the page and the rows
+    // show the same room. Not while connecting or playing: those fields are the session's.
+    public void SetFields(YuzuRoomSettings room, string roomPassword)
+    {
+        if (busy || IsRunning) return;
+        server.Text = room.Server; nickname.Text = room.Nickname; password.Text = roomPassword;
+        if (room.Profile is "eden" or "yuzu") selectedProfile = room.Profile;
+        UpdateEnabled();
+    }
+    public YuzuRoomSettings Fields => ReadSettings();
+    public string Password => password.Text;
+    public Task Connect() => Launch(false);   // (Play with Online mode's Yuzu room)
 
     public YuzuRoomPage(string repo, Func<bool>? saveGameSettings = null)
     {
@@ -88,7 +102,7 @@ internal sealed class YuzuRoomPage : UserControl
             server.Text = saved.Server; nickname.Text = saved.Nickname;
             selectedProfile = saved.Profile;
             if (selectedProfile != "eden" && selectedProfile != "yuzu")
-                SetStatus("The saved format is unsupported. Select a compatibility format below.", true);
+                SetStatus("The saved room format isn't supported. Choose another one below.", true);
         }
         catch (Exception e) { nickname.Text = "OpenSmash"; SetStatus("Saved settings could not be read: " + e.Message, true); }
         UpdateEnabled();
@@ -145,7 +159,7 @@ internal sealed class YuzuRoomPage : UserControl
         Text("PASSWORD  /  NOT SAVED",lw*.48f+8,111,lw*.52f-8,22,11,Theme.Dim,true);
         Field(0,135,lw*.48f-8,nickname); Field(lw*.48f+8,135,lw*.52f-8,password);
         Text("COMPATIBILITY",0,199,lw,22,11,Theme.Dim,true);
-        Text("Eden is the default. Use Historical yuzu for older clients.",0,281,lw,37,13,Theme.Muted);
+        Text("Eden is the default. Use Historical yuzu for older clients. Everyone needs the same OpenSmash version: not checked here.",0,281,lw,37,13,Theme.Muted);
         Text("Your server and nickname are remembered. Password stays private to this launch.",0,398,lw,36,12,Theme.Dim);
         using (var panel = new SolidBrush(Theme.Bg2)) g.FillRectangle(panel,rx*s,0,rw*s,407*s);
         using (var accent = new SolidBrush(statusError ? Theme.Bad : IsRunning ? Theme.Ready : Theme.Accent)) g.FillRectangle(accent,rx*s,0,3*s,52*s);
@@ -187,7 +201,7 @@ internal sealed class YuzuRoomPage : UserControl
     }
     void Save()
     {
-        try { ReadSettings().Save(repo); SetStatus("Settings saved. Password was not saved.", false); }
+        try { ReadSettings().Save(repo); SetStatus("Settings saved. Password was not saved.", false); Saved?.Invoke(); }
         catch (Exception e) { SetStatus(e.Message, true); }
     }
     async Task Launch(bool checkOnly)
@@ -210,8 +224,7 @@ internal sealed class YuzuRoomPage : UserControl
             if (checkOnly) SetStatus("Setup is ready. No connection was made and room settings were not changed.", false);
             else
             {
-                password.Clear();
-                GameProcess?.Dispose();
+                GameProcess?.Dispose();   // (the password stays for this run: Settings > Online's Room password row)
                 GameProcess = game;
                 log?.Dispose(); log = null;
                 if (game == null || game.HasExited)

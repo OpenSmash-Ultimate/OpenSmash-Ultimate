@@ -337,7 +337,7 @@ class MacRunTests(unittest.TestCase):
         exe = Path(tmp) / 'run'
         includes = ['-I', str(ROOT / 'runtime' / 'macos' / 'include'), '-I', str(ROOT / 'runtime' / 'linux' / 'include'),
                     '-I', str(ROOT / 'runtime')]
-        r = subprocess.run([CLANG, *MAC_CFLAGS, '-O2', *includes, *sources, str(harness), '-o', str(exe)],
+        r = subprocess.run([CLANG, *MAC_CFLAGS, '-DSSBU_STORE_MARKS', '-O2', *includes, *sources, str(harness), '-o', str(exe)],
                            capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)

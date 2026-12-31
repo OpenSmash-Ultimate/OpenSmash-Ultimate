@@ -21,21 +21,38 @@ public partial class LauncherForm
             _yuzuPage.Visible = false;
             _yuzuPage.BusyChanged += () => Invalidate();
             _yuzuPage.BackRequested += GoBack;
+            _yuzuPage.Saved += PullRoomFields;
             Controls.Add(_yuzuPage);
         }
+        if (_settingsLoaded) _yuzuPage.SetFields(RoomRowSettings(), _iniValues.GetValueOrDefault("room_password", ""));   // (Settings > Online's room rows)
         GoView("yuzu");
     }
-    void PaintAdvancedMultiplayer(Graphics g, float x, float width, float top)
+
+    // Play with Online mode's Yuzu room: the rows checked, then the room page connects with them (and the row's password),
+    // showing how it goes.
+    void PlayYuzuRoom()
     {
-        float s = _s;
-        Theme.Label(g, "Advanced multiplayer", FD(24 * s), A(Theme.Muted), x, top, 34 * s, 0.24f * s);
-        Theme.DrawText(g, "Optional yuzu-compatible rooms", FB(14 * s), A(Theme.Dim), x, top + 46 * s, width, 28 * s);
-        float y = top + 98 * s, w = Math.Min(width, 300 * s), h = 42 * s;
-        bool enabled = !Busy || _yuzuPage?.IsBusy == true;
-        Theme.ButtonAnimated(g, "YUZU ROOM", x, y, w, h, s, false, Hov("nav:yuzu", enabled && _hover == "nav:yuzu"), enabled, 13 * s, _alpha, press: Press("nav:yuzu"));
-        if (enabled) AddHit("nav:yuzu", x, y, w, h);
+        CommitEdit();
+        var room = RoomRowSettings();
+        string roomPassword = _iniValues.GetValueOrDefault("room_password", "");
+        if (room.Validate(roomPassword) is string error) { UiLocale.Message(error, "OpenSmash"); return; }
+        try { room.Save(_repo); }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { UiLocale.Message(e.Message, "OpenSmash"); return; }
+        OpenYuzuRoom();
+        if (_view == "yuzu" && _yuzuPage != null) _ = _yuzuPage.Connect();
     }
 
+    // The page's fields back into the rows when it is left or saved: the page and the rows show the same room.
+    void PullRoomFields()
+    {
+        if (_yuzuPage == null || !_settingsLoaded) return;
+        _iniValues["room_password"] = _yuzuPage.Password;
+        var room = _yuzuPage.Fields;
+        bool changed = false;
+        foreach (var (key, value) in new[] { ("room_server", room.Server), ("room_nickname", room.Nickname), ("room_format", room.Profile) })
+            if (_iniValues.GetValueOrDefault(key, "") != value) { _iniValues[key] = value; _changed.Add(key); changed = true; }
+        if (changed) PersistSettings();
+    }
     void PaintYuzuRoom(Graphics g, int width, int height)
     {
         PaintSectionHead(g, "05 / SETTINGS", "YUZU ROOM");

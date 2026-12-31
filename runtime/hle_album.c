@@ -310,7 +310,8 @@ static u32 album_load(i32 *out_w, i32 *out_h, u64 *out_attr, u64 *out_user_size,
 }
 
 /* ---- nn::album ----------------------------------------------------------------------------- */
-#define G(T, a) ((a) ? P(T, a) : (T *)NULL)   /* a guest pointer, NULL for 0 */
+#define G(T, a) ((a) ? P(T, a) : (const T *)NULL)          /* a guest pointer, NULL for 0 */
+#define GW(T, a, n) ((a) ? (T *)G2W(a, n) : (T *)NULL)      /* one to write n bytes to */
 #define STK(i) ld64(c->sp + 8 * (i))           /* the i-th argument passed on the stack */
 
 HLE(_ZN2nn5album10InitializeEv) { c->x[0] = 0; }
@@ -330,34 +331,34 @@ HLE(_ZN2nn5album22SaveAndShareScreenshotEPKvmNS0_9ImageSizeENS0_17AlbumReportOpt
 
 /* (int *count, AlbumFileEntry *entries, int max): always a success */
 HLE(_ZN2nn5album26GetAlbumScreenshotFileListEPiPNS0_14AlbumFileEntryEi) {
-    int n = album_list(G(AlbumEntry, c->x[1]), (int)(i32)c->x[2]);
+    int n = album_list(GW(AlbumEntry, c->x[1], (u64)(u32)c->x[2] * sizeof(AlbumEntry)), (int)(i32)c->x[2]);
     if (c->x[0]) st32(c->x[0], (u32)n);
     c->x[0] = 0;
 }
 
 /* (int *w, int *h, void *buf, size_t, void *work, size_t, const AlbumFileEntry &) */
 HLE(_ZN2nn5album14LoadAlbumImageEPiS1_PvmS2_mRKNS0_14AlbumFileEntryE) {
-    c->x[0] = album_load(G(i32, c->x[0]), G(i32, c->x[1]), NULL, NULL, NULL, 0, G(void, c->x[2]), c->x[3], G(void, c->x[4]), c->x[5],
+    c->x[0] = album_load(GW(i32, c->x[0], 4), GW(i32, c->x[1], 4), NULL, NULL, NULL, 0, GW(void, c->x[2], c->x[3]), c->x[3], GW(void, c->x[4], c->x[5]), c->x[5],
                          G(AlbumEntry, c->x[6]), 0);
 }
 /* (int *w, int *h, size_t *userDataSize, void *userData, size_t, void *buf, size_t, void *work, [sp] size_t, [sp+8] entry) */
 HLE(_ZN2nn5album14LoadAlbumImageEPiS1_PmPvmS3_mS3_mRKNS0_14AlbumFileEntryE) {
-    c->x[0] = album_load(G(i32, c->x[0]), G(i32, c->x[1]), NULL, G(u64, c->x[2]), G(void, c->x[3]), c->x[4], G(void, c->x[5]), c->x[6],
-                         G(void, c->x[7]), STK(0), G(AlbumEntry, STK(1)), 0);
+    c->x[0] = album_load(GW(i32, c->x[0], 4), GW(i32, c->x[1], 4), NULL, GW(u64, c->x[2], 8), GW(void, c->x[3], c->x[4]), c->x[4], GW(void, c->x[5], c->x[6]), c->x[6],
+                         GW(void, c->x[7], STK(0)), STK(0), G(AlbumEntry, STK(1)), 0);
 }
 /* the same, the thumbnail */
 HLE(_ZN2nn5album23LoadAlbumThumbnailImageEPiS1_PmPvmS3_mS3_mRKNS0_14AlbumFileEntryE) {
-    c->x[0] = album_load(G(i32, c->x[0]), G(i32, c->x[1]), NULL, G(u64, c->x[2]), G(void, c->x[3]), c->x[4], G(void, c->x[5]), c->x[6],
-                         G(void, c->x[7]), STK(0), G(AlbumEntry, STK(1)), 1);
+    c->x[0] = album_load(GW(i32, c->x[0], 4), GW(i32, c->x[1], 4), NULL, GW(u64, c->x[2], 8), GW(void, c->x[3], c->x[4]), c->x[4], GW(void, c->x[5], c->x[6]), c->x[6],
+                         GW(void, c->x[7], STK(0)), STK(0), G(AlbumEntry, STK(1)), 1);
 }
 /* (int *w, int *h, AlbumFileAttribute *, void *buf, size_t, void *work, size_t, entry) */
 HLE(_ZN2nn5album23LoadAlbumThumbnailImageEPiS1_PNS0_18AlbumFileAttributeEPvmS4_mRKNS0_14AlbumFileEntryE) {
-    c->x[0] = album_load(G(i32, c->x[0]), G(i32, c->x[1]), G(u64, c->x[2]), NULL, NULL, 0, G(void, c->x[3]), c->x[4], G(void, c->x[5]), c->x[6],
+    c->x[0] = album_load(GW(i32, c->x[0], 4), GW(i32, c->x[1], 4), GW(u64, c->x[2], 16), NULL, NULL, 0, GW(void, c->x[3], c->x[4]), c->x[4], GW(void, c->x[5], c->x[6]), c->x[6],
                          G(AlbumEntry, c->x[7]), 1);
 }
 /* (int *w, int *h, AlbumFileAttribute *, size_t *userDataSize, void *userData, size_t, void *buf, size_t, [sp] work,
  *  [sp+8] size_t, [sp+16] entry) */
 HLE(_ZN2nn5album23LoadAlbumThumbnailImageEPiS1_PNS0_18AlbumFileAttributeEPmPvmS5_mS5_mRKNS0_14AlbumFileEntryE) {
-    c->x[0] = album_load(G(i32, c->x[0]), G(i32, c->x[1]), G(u64, c->x[2]), G(u64, c->x[3]), G(void, c->x[4]), c->x[5], G(void, c->x[6]),
-                         c->x[7], G(void, STK(0)), STK(1), G(AlbumEntry, STK(2)), 1);
+    c->x[0] = album_load(GW(i32, c->x[0], 4), GW(i32, c->x[1], 4), GW(u64, c->x[2], 16), GW(u64, c->x[3], 8), GW(void, c->x[4], c->x[5]), c->x[5], GW(void, c->x[6], c->x[7]),
+                         c->x[7], GW(void, STK(0), STK(1)), STK(1), G(AlbumEntry, STK(2)), 1);
 }

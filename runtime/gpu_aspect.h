@@ -5,7 +5,7 @@
 #include "recomp.h"
 
 /* How much wider than the game made it a w x h render target is drawn: the picture's widening for the
- * 16:9-shaped ones (the scene, the HUD; not shadow maps or other square ones), else 1. */
+ * 16:9-shaped ones (the scene, the HUD; not shadow maps or other square ones), padded to 64 pixels or not, else 1. */
 float aspect_widening(u32 w, u32 h);
 
 /* One draw, as the back end sees it. */

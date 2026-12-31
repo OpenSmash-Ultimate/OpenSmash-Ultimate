@@ -52,6 +52,7 @@
 #include <dxgi.h>
 #endif
 #ifdef _WIN32
+#include "monitor_rate.h"
 #include "gpu_display_loading.inc"   /* (the loading animation until the game's first present, Windows) */
 #endif
 
@@ -151,6 +152,7 @@ static const char DEFAULT_INI[] =
     "; hide_cursor = 1: hide the mouse pointer over the game after 2 seconds without moving it.\n"
     "hide_cursor = 1\n"
     "; overlay = 1: show the frame rate in the corner from the start (F1 shows or hides it while playing).\n"
+    ";   2: with the details that F2 adds.\n"
     "overlay = 1\n"
     "; volume = 0-100: the game's whole sound, over its own sound settings (0 is silent). The settings menu changes it while playing.\n"
     "volume = 100\n"
@@ -204,6 +206,12 @@ static const char DEFAULT_INI[] =
     ";               start, or stopped the game in its first seconds twice in a row).\n"
     ";   direct3d11: Direct3D 11 on any card.\n"
     ";   vulkan:     Vulkan on any card (Direct3D 11 if it cannot start; the log says why).\n"
+#elif defined(__linux__)
+    "; renderer = auto | direct3d11 | vulkan\n"
+    ";   auto:       Vulkan, and DXVK (Direct3D 11 on Vulkan) whenever Vulkan cannot start, or stopped the game in its\n"
+    ";               first seconds twice in a row.\n"
+    ";   direct3d11: DXVK.\n"
+    ";   vulkan:     Vulkan (DXVK if it cannot start; the log says why).\n"
 #else
     "; renderer = dxvk | vulkan\n"
     ";   dxvk:   Direct3D 11 through DXVK, the renderer the game is played and tested with.\n"
@@ -274,7 +282,7 @@ static void parse_timer(const char *v, const char *where) {
 /* renderer = d3d11 | dxvk | metal (the system's own: renderer.h) | vulkan */
 static void parse_renderer(const char *v, const char *where) {
     int r = renderer_parse(v);
-#ifdef _WIN32
+#ifndef __APPLE__
     if (r < 0) fprintf(stderr, "[display] %s: renderer is auto, direct3d11 or vulkan, not '%s': auto it is\n", where, v);
 #else
     if (r < 0) fprintf(stderr, "[display] %s: renderer is %s or vulkan, not '%s': %s it is\n", where, RENDERER_DEFAULT_NAME, v, RENDERER_DEFAULT_NAME);
@@ -331,7 +339,7 @@ static BOOL CALLBACK load_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
         else if (!_stricmp(key, "low_latency")) cfg.low_latency = atoi(value) != 0;
         else if (!_stricmp(key, "runahead")) (void)value;   /* (ignored: run-ahead is off for everyone, issue #250; SSBU_RUNAHEAD only) */
         else if (!_stricmp(key, "hide_cursor")) cfg.hide_cursor = atoi(value) != 0;
-        else if (!_stricmp(key, "overlay")) cfg.overlay = atoi(value) != 0;
+        else if (!_stricmp(key, "overlay")) cfg.overlay = atoi(value) == 2 ? 2 : atoi(value) != 0;
         else if (!_stricmp(key, "overlay_scale")) parse_overlay_scale(value);
         else if (!_stricmp(key, "net_ping")) net_ping = atoi(value) != 0;
         else if (!_stricmp(key, "gpu")) snprintf(cfg.gpu, sizeof cfg.gpu, "%s", value);
@@ -432,12 +440,13 @@ int display_movie_playing(void) {
     }
     return playing;
 }
+int game_fight_stale(void);  /* (hle_fight_test.c: a fight left from its pause menu keeps its flag) */
 int display_refresh_mult(void) {
     load();
     int fps = display_frame_rate(), m = fps >= 240 ? 4 : fps >= 120 ? 2 : 1;
     if (m == 1 || display_frame_rate_refused) return 1;
-#ifndef _WIN32
-    return 1;   /* (120/240 are Windows-only for now: net_match_now() does not see every networked match elsewhere) */
+#ifdef __APPLE__
+    return 1;   /* (120/240 are for Windows and Linux: net_match_now() sees no networked match on macOS, host.c) */
 #endif
     static int runahead = -1;
     if (runahead < 0) { const char *e = getenv("SSBU_RUNAHEAD"); runahead = e && *e ? atoi(e) > 0 : 0; }
@@ -446,7 +455,7 @@ int display_refresh_mult(void) {
     if (net_match_now()) { net_fight = 1; return 1; }
     if (net_fight) { if (game_fight_on()) return 1; net_fight = 0; }
     if (display_movie_playing()) return 1;   /* (a movie: at the game's own 60, display_movie_job) */
-    return game_fight_on() && !menu_is_open() ? m : 1;   /* (#695: menus at 60, the higher rate in offline fights) */
+    return game_fight_on() && !game_fight_stale() && !menu_is_open() ? m : 1;   /* (#695: menus at 60, the higher rate in offline fights) */
 }
 Pacing display_pacing(void) { load(); return cfg.pacing; }
 const char *display_gpu(void) { load(); return cfg.gpu; }
@@ -614,6 +623,7 @@ void display_dpi_aware(void) {}   /* (SDL gives the window's pixels: linux/windo
 static volatile LONG pending_size;          /* client w << 16 | h, 0 = none */
 #ifdef _WIN32
 static volatile LONG monitor_changed = 1;
+static MonitorRate rate;   /* (its thread: rate_on, below) */
 static int current_mode, hidden_cursor;
 static WINDOWPLACEMENT windowed_place = {sizeof(WINDOWPLACEMENT)};
 static int have_place;
@@ -881,6 +891,7 @@ int display_message(HWND h, UINT msg, WPARAM w, LPARAM l, LRESULT *result) {
     case WM_MOVE:
     case WM_DISPLAYCHANGE:
         InterlockedExchange(&monitor_changed, 1);
+        monitor_rate_ask(&rate);
         if (msg == WM_DISPLAYCHANGE && current_mode != MODE_WINDOWED) {   /* the monitor's resolution changed */
             RECT m = monitor_rect(h);
             SetWindowPos(h, NULL, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1039,6 +1050,25 @@ static int monitor_hz(void) {
         return 0;
     return (int)dm.dmDisplayFrequency;
 }
+static int monitor_hz_asked(void) {   /* (SSBU_TEST_MONITOR_RATE_MS=<ms>: as slow as Windows once was, tests) */
+    static int test_ms = -1;
+    if (test_ms < 0) { const char *e = getenv("SSBU_TEST_MONITOR_RATE_MS"); test_ms = e && atoi(e) > 0 ? atoi(e) : 0; }
+    if (test_ms) Sleep((DWORD)test_ms);
+    return monitor_hz();
+}
+/* 1: the rate is asked on its own thread (monitor_rate.h) and rate.hz is the answer, -1 before the first. 0
+ * (SSBU_MONITOR_RATE_THREAD=0, no window yet, no thread): asked where it is needed, as before. The frames' thread only. */
+static int rate_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("SSBU_MONITOR_RATE_THREAD");
+        if (e && *e == '0') on = 0;
+        else if (!gfx_window_handle()) return 0;
+        else on = monitor_rate_start(&rate, monitor_hz_asked);
+    }
+    return on;
+}
+static int rate_hz(void) { return rate_on() ? (int)rate.hz : monitor_hz_asked(); }
 
 /* `display` pacing: the next vblank the game should see, or 0 to use the clock this time. mult: the game's refreshes in a
  * 60 Hz frame (frame_rate / 60, display_refresh_mult): a tick every per60 / mult of the monitor's, when that is whole. */
@@ -1048,10 +1078,18 @@ static int vblank_tick(int mult) {
     static LONGLONG last;   /* (the refresh the last tick returned at, performance counter; 0 none) */
     if (failed) { InterlockedExchange(&vblank_hz, 0); return 0; }
     if (mult != mult_was) { mult_was = mult; last = 0; told = 0; }
-    if (InterlockedExchange(&monitor_changed, 0) || !output) {
+    static LONG answer;   /* (the rate's thread: a new answer says the monitor changed, not the message, which comes before it) */
+    int changed = (int)InterlockedExchange(&monitor_changed, 0);
+    if (rate_on()) {
+        if (rate.hz < 0) return 0;   /* (no answer yet: the clock) */
+        LONG now = rate.answers;
+        changed = now != answer;
+        answer = now;
+    }
+    if (changed || !output) {
         if (output) IDXGIOutput_Release(output);
         output = (IDXGIOutput *)gfx_display_output();
-        int hz = monitor_hz();
+        int hz = rate_hz();
         hz_now = hz;
         last = 0;
         told = 0;
@@ -1124,6 +1162,7 @@ static int vblank_tick(int mult) {
 int rt_window_wait_vblank(int n, int timeout_ms);   /* (macos/window.m) */
 
 static int monitor_hz(void) { return (int)refresh_hz; }
+static int rate_hz(void) { return monitor_hz(); }
 
 /* `display` pacing: the next refresh the game should see - every 1st/2nd/4th of a 60/120/240 Hz
  * display's (a display link's) - or 0 to use the clock this time: at other rates, and for a
@@ -1145,6 +1184,7 @@ static int vblank_tick(int mult) {
 }
 #else
 static int monitor_hz(void) { return (int)refresh_hz; }
+static int rate_hz(void) { return monitor_hz(); }
 
 static int vblank_tick(int mult) {
     static int logged;
@@ -1155,6 +1195,9 @@ static int vblank_tick(int mult) {
 #endif
 
 static volatile LONG64 tick_stretch_us;   /* (display_tick_stretch: owed to the clock's schedule, us) */
+static volatile LONG64 tick_sooner_us;
+/* (delayed spectating) the next tick that much sooner: only where the clock paces the ticks, not a monitor */
+void display_tick_sooner(double ms) { if (ms > 0 && !(cfg.pacing == PACING_DISPLAY && vblank_hz)) InterlockedExchange64(&tick_sooner_us, (LONG64)(ms * 1000)); }
 static double tick_owed;   /* (display pacing: what is owed short of one of the monitor's refreshes, ms; the main thread's) */
 /* Returns 1 when a whole 60 Hz refresh is owed on a 60 Hz monitor held to it: the caller leaves one out (ipc_vi.c's
  * rb_vsync_skip, which this file does not link against). */
@@ -1200,17 +1243,21 @@ void display_wait_tick(void) {
         if (freq.QuadPart) { QueryPerformanceCounter(&base); ticks = 0; }
     }
     InterlockedExchange(&tick_mult, mult);
-    {   static int look;   /* (the monitor's rate for display_fifo_tearfree: about once a second) */
-        if (--look <= 0 && gfx_window_handle()) { look = 60 * mult; InterlockedExchange(&tf_hz, monitor_hz()); } }
+    {   static int look;   /* (the monitor's rate for display_fifo_tearfree: about once a second. On Windows the last answer of its thread) */
+        if (--look <= 0 && gfx_window_handle()) {
+            int hz = rate_hz();
+            look = hz < 0 ? 1 : 60 * mult;   /* (-1: no answer yet) */
+            InterlockedExchange(&tf_hz, hz > 0 ? hz : 0);
+        } }
     if (!freq.QuadPart) {
         QueryPerformanceFrequency(&freq);
         QueryPerformanceCounter(&base);
         timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
         if (!timer) { timeBeginPeriod(1); timer = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS); }
     }
-    if (!logged && gfx_window_handle()) {
+    if (!logged && gfx_window_handle() && rate_hz() >= 0) {
         logged = 1;
-        int hz = monitor_hz();
+        int hz = rate_hz();
         fprintf(stderr, "[display] %d Hz monitor, %s pacing%s\n", hz,
                 cfg.pacing == PACING_VRR ? "vrr" : cfg.pacing == PACING_DISPLAY ? "display" : "clock",
                 cfg.pacing == PACING_VRR && !tearing ? " (no tearing support: as clock)" : "");
@@ -1234,7 +1281,9 @@ void display_wait_tick(void) {
     }
     ticks++;
     {   LONG64 st = InterlockedExchange64(&tick_stretch_us, 0);   /* (rollback's time sync: this refresh and the next ones later) */
-        if (st > 0) base.QuadPart += st * freq.QuadPart / 1000000; }
+        if (st > 0) base.QuadPart += st * freq.QuadPart / 1000000;
+        LONG64 so = InterlockedExchange64(&tick_sooner_us, 0);   /* (a watcher behind the players' match) */
+        if (so > 0) base.QuadPart -= (so > 2000 ? 2000 : so) * freq.QuadPart / 1000000; }
     long long due = base.QuadPart + ticks * freq.QuadPart / rate;
     for (;;) {
         QueryPerformanceCounter(&now);
@@ -1415,5 +1464,13 @@ int display_clipboard_copy(const char *text) {
 void display_before_present(void) {
 #ifdef _WIN32
     if (!g_la_first) la_stop();
+#endif
+}
+/* (a renderer with a frame of the game's but no window to show it in: the display off, a window with no size yet)
+ * SSBU_LOADING_ANIM_STOP=1: the animation stops there too - the game is drawing; else it ran all game with the monitor
+ * in standby. */
+void display_frame_unshown(void) {
+#ifdef _WIN32
+    if (!g_la_first && la_stop_unshown()) la_stop();
 #endif
 }

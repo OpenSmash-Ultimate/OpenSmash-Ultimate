@@ -24,25 +24,26 @@ namespace OpenSmash.Launcher
 
         static readonly string[] Markers =
         {
-            "complete.txt",        // Prepare Shaders finished (the launcher's ShadersDone)
+            "prepared.json",       // what is prepared, for which card and driver (OpenSmash.Core ShaderGate)
+            "complete.txt",        // Prepare Shaders finished
             "prepare_tries.txt",   // the game's own preparation attempts
             "warm.done", "prewarm-all.done", "warm.log", "warm.lock",   // D3D11 warm passes
         };
 
         public static string Folder(string repo) => Path.Combine(repo, "dump", "shadercache");
 
-        // The files and folders a rebuild removes, complete.txt first (so a rebuild cut short still reads as not done).
+        // The files and folders a rebuild removes, prepared.json first (so a rebuild cut short still reads as not done).
         public static List<string> RebuildTargets(string repo)
         {
             var list = new List<string>();
             string dir = Folder(repo);
             if (!Directory.Exists(dir)) return list;
-            string marker = Path.Combine(dir, "complete.txt");
+            string marker = Path.Combine(dir, "prepared.json");
             if (File.Exists(marker)) list.Add(marker);
             foreach (string path in Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly))
             {
                 string name = Path.GetFileName(path);
-                if (name.Equals("complete.txt", StringComparison.OrdinalIgnoreCase)) continue;
+                if (name.Equals("prepared.json", StringComparison.OrdinalIgnoreCase)) continue;
                 if (Array.Exists(Markers, m => m.Equals(name, StringComparison.OrdinalIgnoreCase)) || Array.Exists(Compiled, r => r.IsMatch(name)))
                     list.Add(path);
             }

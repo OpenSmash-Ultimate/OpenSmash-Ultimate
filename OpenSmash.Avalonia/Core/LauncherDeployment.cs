@@ -12,10 +12,18 @@ public sealed record LauncherDeployment(string Executable, DesktopPlatform Platf
             while (dir != null && !dir.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase)) dir = dir.Parent;
             if (dir == null) throw new IOException("Run the published OpenSmash.app to set up a new project.");
             string destination = Path.Combine(project, "OpenSmash.Avalonia.app");
-            CopyApp(dir.FullName, destination);
+            // (copied beside it, then in its place whole: a file left of another version's app would break its signature)
+            string fresh = Path.Combine(project, ".OpenSmash-copy-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                CopyApp(dir.FullName, fresh);
+                if (Directory.Exists(destination)) Directory.Delete(destination, true);
+                Directory.Move(fresh, destination);
+            }
+            catch { if (Directory.Exists(fresh) && Directory.Exists(destination)) Directory.Delete(fresh, true); throw; }
             return Path.Combine(destination, "Contents", "MacOS", Path.GetFileName(Executable));
         }
-        string target = Path.Combine(project, Platform == DesktopPlatform.Windows ? "OpenSmash.Avalonia.exe" : "OpenSmash-Launcher");
+        string target = Path.Combine(project, Platform == DesktopPlatform.Windows ? "OpenSmash.exe" : "OpenSmash-Launcher");
         File.Copy(Executable, target, overwrite:true);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         return target;

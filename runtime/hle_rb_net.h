@@ -23,6 +23,7 @@ void rbn_reset(int nplayers, int local, int delay);   /* a match starts: frames 
 int rbn_delay(void);
 RbnPad rbn_rest(RbnPad p);                             /* sticks and triggers as both sides store them */
 int rbn_same(const RbnPad *a, const RbnPad *b);
+int rbn_wrong(int p, uint32_t frame);   /* 1: `frame` ran on a guess of player p's pad that the real one contradicted (within RBN_RING frames) */
 /* the local pad read at `frame`: kept for frame + delay; returns the one for `frame` (none in the first frames) */
 RbnPad rbn_local(uint32_t frame, RbnPad now);
 int rbn_local_get(uint32_t frame, RbnPad *out);
@@ -35,8 +36,10 @@ uint32_t rbn_remote_newest(int p);                     /* the newest frame such 
 RbnPad rbn_get(int p, uint32_t frame, int *guessed);
 uint32_t rbn_peek_mismatch(void);                      /* (the pending one, left where it is) */
 uint32_t rbn_take_mismatch(void);                      /* the earliest frame run on a wrong guess since the last call, or 0 */
+uint32_t rbn_take_wrong(void);                         /* (a desync's report) the same of the wrong guesses alone, not what was put back or a resync's */
 void rbn_put_mismatch(uint32_t frame);                 /* (a rollback that could not be done now: again next time) */
 uint32_t rbn_confirmed(void);                          /* the newest frame every player's real pad is known for */
+uint32_t rbn_real_to(void);                            /* the newest frame that also RAN on real pads: before a wrong guess not yet run again */
 /* may the game run `frame` now? Not when it would put a guess further back than RBN_MAX_BACK */
 int rbn_max_back(void);   /* the furthest a rollback goes (RBN_MAX_BACK, or SSBU_RB_MAXBACK); the state ring is sized from it */
 int rbn_can_run(uint32_t frame);
@@ -86,12 +89,17 @@ int rbn_parse(const uint8_t *buf, size_t len, RbnMsg *m);       /* 1: a valid me
  * no seed until it has chosen, so player 2 takes both at once). */
 enum { RBN_MSG_HELLO = 2 };
 #define RBN_HELLO_BYTES 40
-#define RBN_VERSION 14  /* (3: PADS in runs; 4: a frame hash final once its own pads are real; M6. 5: an ack and a frame heard per player;
+#define RBN_VERSION 18  /* (3: PADS in runs; 4: a frame hash final once its own pads are real; M6. 5: an ack and a frame heard per player;
                             * 6: Host/Join, a joiner's number from the host; M7. 7: RULES. 8: READY. 9: MENU. 10: the name tag in CHOICE.
                             * 11: no + in fights (no pause menu online): every game must take it out alike.
                             * 12: a GameCube controller in CHOICE: its slot one on every PC, analog triggers and its controls.
                             * 13: a player without a tag sends its no-name controls as a tag: every game must, or they differ.
-                            * 14: PADS carry the sender's behind bit: an older game would read it as 128 more runs) */
+                            * 14: PADS carry the sender's behind bit: an older game would read it as 128 more runs.
+                            * 15: 0.6.4 simulates otherwise than the versions before it (net.h's SIM_VERSION 2): the only check in
+                            * a room without this project's relay or lobby, as a yuzu one: raise it with SIM_VERSION.
+                            * 16: 0.6.4's second test version (SIM_VERSION 3): not with 0.6.4-rc.5 and those before it.
+                            * 17: the third test version (SIM_VERSION 4): not with 0.6.4-rc.6 and those before it.
+                            * 18: 0.6.4 itself (SIM_VERSION 5): not with 0.6.4-rc.7 and those before it) */
 /* (M7: players, byte 5: how many play, from the host; 0 from the others.
  * Host/Join, version 6: a joining game has no number yet: player -1 (0xFF on the wire), and its seed field carries a
  * random join id instead, so the host tells two joiners from one address apart and knows one that comes back. The
@@ -101,7 +109,12 @@ enum { RBN_MSG_HELLO = 2 };
 /* (0.6.0, Auto delay v5) cost, byte 36: what this game's own rollback cost adds to the Auto delay (hle_rb_autodelay.h
  * rbad_v5_cost_frames, 0..2) + 1, so 0 = not said (an older game, which sends 0 there and reads nothing from it). A joiner says it
  * in every hello; the host adds the largest of everyone's to the delay it picks. No version change: the byte was always 0. */
-typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t seed, t, echo; uint32_t hold; int players, assign, delay_how, cost; } RbnHello;
+/* (0.6.4) runs, bytes 38-39: what the sending game runs on, for the log alone (hle_rb_core.c rb_runs), so that one player's
+ * log of a desync says what the other PC was: 0 = not said (an older game, which sends 0 there and reads nothing from it).
+ * Nothing is decided by it. Bits 0-1 the system (1 Windows, 2 Linux, 3 macOS), 2-3 the instruction set the game is
+ * compiled for (1 avx2, 2 x86-64-v2, 3 arm64, 0 another), 4-5 the processor's maker (1 Intel, 2 AMD, 3 another), 6 the
+ * processor has FMA3, 7 a mod runs, 8-15 the first two hex digits of the build's commit. */
+typedef struct RbnHello { int player, version, agreed, input_delay; uint64_t seed, t, echo; uint32_t hold; int players, assign, delay_how, cost, runs; } RbnHello;
 size_t rbn_hello_build(uint8_t *buf, size_t cap, const RbnHello *h);
 /* The input delay for a round trip (ms), when it is left to the handshake (RB_DELAY=auto): 1 up to 50 ms,
  * one more for each 50 ms, at most 5. The rest of the trip the rollback covers (RBN_MAX_BACK frames). */
@@ -113,8 +126,13 @@ int rbn_delay_for_rtt(double rtt_ms);
 int rbn_online_delay_for_rtt(double rtt_ms);
 /* (0.6.0) Auto input delay v5, SSBU Arena's rule (hle_rb_autodelay.h): v4 for the covered round trip eff_us (rbad_v4_eff_us of the
  * newest round trips' p50 and p90, microseconds) + bump frames for the rollback cost (0..2), at least 2, at most 7; never under
- * old, the 0.5.x rule's delay (rbn_online_delay_for_rtt: above 7 only from ~259 ms) */
+ * old, the 0.5.x rule's delay (rbn_online_delay_for_rtt: above 7 only from ~259 ms). (0.6.4) Then one frame less, at least 2
+ * (rbn_auto_less1: SSBU_RB_AUTO_DELAY_LESS1, default 1; 0 = as 0.6.3) */
 int rbn_auto_v5_delay(long eff_us, int bump, int old);
+int rbn_auto_less1(void);
+/* this game's own delay n frames longer from its next pad on, in a fight: the pads of the frames between are its last one,
+ * held. The other games read a pad by its frame, so nobody has to agree. At most `most` in all; the delay now. */
+int rbn_delay_more(int n, int most);
 int rbn_hello_parse(const uint8_t *buf, size_t len, RbnHello *h);
 
 /* CHOICE, the match's set-up: a player's own fighter and colour, from the game that plays it; player 1's
@@ -167,6 +185,18 @@ enum { RBN_MSG_PRE = 8 };
 typedef struct RbnPre { int player; uint32_t frames; } RbnPre;
 size_t rbn_pre_build(uint8_t *buf, size_t cap, const RbnPre *p);
 int rbn_pre_parse(const uint8_t *buf, size_t len, RbnPre *p);
+/* GEN (0.6.4), information only: one of the game's random generators at the sender's last final frames, for the log to say at
+ * which frame two games' generators went apart. It is in no hash the games compare and nothing is decided by it.
+ * type 10 | player u8 | count u8 | which u8 (0 the global one, 1 script generator 1; test versions before 0.6.4 sent only 0 and
+ * did not read it) | first frame u32 | count x u32 (its state's hash; 0: that frame was not looked at).
+ * (Older games drop it. 9 is the relay's HERE: hle_rb_link.h.) */
+enum { RBN_MSG_GEN = 10, RBN_GEN_MAX = 32, RBN_GENS = 2 };
+#define RBN_GEN_HEAD 8
+typedef struct RbnGen { int player, count; uint32_t first, h[RBN_GEN_MAX]; int which; } RbnGen;
+size_t rbn_gen_build(uint8_t *buf, size_t cap, const RbnGen *g);
+int rbn_gen_parse(const uint8_t *buf, size_t len, RbnGen *g);
+/* how often a xorshift128 (the game's: 4 words) was drawn from between two of its states, at most `most`; -1: more, or not its states */
+int rbn_gen_draws(const uint32_t from[4], const uint32_t to[4], int most);
 int rbn_ready_parse(const uint8_t *buf, size_t len, RbnReady *r);
 int rbn_rules_parse(const uint8_t *buf, size_t len, RbnRules *r);
 int rbn_choice_parse(const uint8_t *buf, size_t len, RbnChoice *c);

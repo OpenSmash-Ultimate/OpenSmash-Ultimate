@@ -19,6 +19,8 @@ Without the switch neither file is made, and the build is what it was."""
 import os
 import re
 
+import marks
+
 DEFINE = "SSBU_GAME_DLL"   # (the program's runtime is compiled with it: runtime/host.c loads the library)
 ENTRY = "rt_game_tables"
 DLL, SO, DYLIB = "ssbu_game.dll", "ssbu_game.so", "ssbu_game.dylib"   # (runtime/game_dll.h's RT_GAME_LIBRARY)
@@ -87,7 +89,8 @@ def tables_text(runtime):
     out = ["/* The game library's side of its interface with the runtime program (runtime/game_dll.h), written by\n"
            " * tools/game_dll.py from the runtime's sources: each runtime function the game's C calls is one here that\n"
            " * calls the program's through a slot runtime/host.c fills by its name. */\n",
-           '#include "game_dll.h"\n\n',
+           '#include "game_dll.h"\n'
+           '#ifdef _WIN32\n#include "upper_halves.h"   /* (this library has its own C library) */\n#endif\n\n',
            f"static RtGameFn *rt_game_slots[{len(every)}];\n"]
     for slot, (name, kind) in enumerate(every):
         if kind == "core":
@@ -120,6 +123,8 @@ def tables_text(runtime):
         out.append("/* The commit this library was linked from: tools/build_commit.py writes it over the 40 '?' right after the\n"
                    " * link (SSBU_BUILD_COMMIT_CHECK); the program says it at start (runtime/hle_build_commit.c). */\n"
                    'RT_GAME_EXPORT volatile const char rt_game_build_commit[] = "SSBU-BUILD-COMMIT:' + "?" * 40 + '";\n\n')
+    if marks.on():
+        out.append("/* The game's stores mark what they write (recomp.h rt_mark): the runtime asks for this name. */\nRT_GAME_EXPORT const int ssbu_store_marks = 1;\n\n")
     out.append("extern const RtModule rt_module_main, rt_module_subsdk0, rt_module_sdk;\n"
                "static const RtModule *const boot[] = {&rt_module_main, &rt_module_subsdk0, &rt_module_sdk};\n\n"
                f"RT_GAME_EXPORT const RtGameTables *{ENTRY}(void) {{\n"

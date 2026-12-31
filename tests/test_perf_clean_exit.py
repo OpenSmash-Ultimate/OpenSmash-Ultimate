@@ -22,6 +22,7 @@ SOURCE = r'''#include <windows.h>
 void perf_frame_shown(void);
 void perf_session_write(int clean);
 void perf_session_clean_exit(void);
+void h264_ahead_closed(void) {}   /* (gpu_h264.c) */
 int main(int argc, char **argv) {
     for (int i = 0; i < 5; i++) { perf_frame_shown(); Sleep(2); }
     perf_session_write(0);   /* (a 30 s write: false) */
@@ -57,6 +58,24 @@ class PerfCleanExit(unittest.TestCase):
             self.assertIs(run('quit')['clean_exit'], True, "the Quit's clean end: true")
             self.assertIs(run('quit', OPENSMASH_CLEAN_EXIT='0')['clean_exit'], False, 'OPENSMASH_CLEAN_EXIT=0: as before')
             self.assertEqual(run('quit')['frames'], 5)
+
+
+class MacWindowClose(unittest.TestCase):
+    def test_close_ends_as_quit(self):   # (it ended without either: a crash in the numbers, and what Metal had compiled was forgotten)
+        s = (ROOT / 'runtime' / 'macos' / 'window.m').read_text(encoding='utf-8')
+        close = s[s.index('case SDL_EVENT_QUIT:'):]
+        close = close[:close.index('ExitProcess(0);')]
+        self.assertIn('perf_session_clean_exit();', close)
+        self.assertIn('gfx_closing();', close)
+
+
+class LinuxWindowClose(unittest.TestCase):
+    def test_close_ends_as_quit(self):   # (it ended without: every session closed with the window's X was a crash in the numbers, and the fight under way was lost)
+        s = (ROOT / 'runtime' / 'linux' / 'window.c').read_text(encoding='utf-8')
+        close = s[s.index('case SDL_QUIT:'):]
+        close = close[:close.index('ExitProcess(0);')]
+        self.assertIn('perf_session_clean_exit();', close)
+        self.assertIn('vk_window_closed();', close)   # (gfx_closing, with Vulkan)
 
 
 if __name__ == '__main__':

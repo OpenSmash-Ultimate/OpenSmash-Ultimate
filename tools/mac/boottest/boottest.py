@@ -10,7 +10,7 @@ sleeps, atomics, a guest setjmp the runtime's longjmp comes back to, a guest C++
 through a hook slot and caught at its landing pad - and the process leaving cleanly through
 svcExitProcess. No game files.
 
-Usage: boottest.py [--tree <dir>] [--jobs N] [--only direct|open|launcher|library|refusal] [--show] [--game-dll]
+Usage: boottest.py [--tree <dir>] [--jobs N] [--only direct|open|launcher|library|refusal] [--show] [--game-dll] [--generated]
   --tree  the made-up game's folder (default: ~/Library/Caches/OpenSmash/boottest - not in the
           repository, whose own game it is not), laid out as a game tree: build/<module>/ (the C), dump/modules/ (the images), build-mac/
           (what build_mac.py makes: kept, so a second run only links)
@@ -20,6 +20,9 @@ Usage: boottest.py [--tree <dir>] [--jobs N] [--only direct|open|launcher|librar
             library  ssbu --game-library: the program loads and binds the library, and says so
             refusal  in a copy of the app, without the library and then with one built for
                      another interface (runtime/game_dll.h's RT_GAME_ABI): each refused (exit 4)
+  --generated  the modules as the real game's come (assemble.py): files of machine code, made into C and objects
+          by tools/mac/gen_mac.py with OpenSmash's own compiler for every function it takes (SSBU_OCC, if set, says
+          otherwise), and two NROs that are only linked
 The starts, each showing the game's window for a moment:
   direct    the app's program, <tree>/build-mac/OpenSmash.app/Contents/MacOS/ssbu <tree>/dump/modules,
             run in <tree>
@@ -44,6 +47,7 @@ MODULES = ("main", "subsdk0", "sdk")
 TREE = os.path.join(os.path.expanduser("~"), "Library", "Caches", "OpenSmash", "boottest")
 # A string the guest code uses, at the address before it: "= 0x<address>ull; X(n) = <length>; /* "<text>" */"
 STRING = re.compile(r'= 0x([0-9A-Fa-f]+)ull; X\(\d+\) = (\d+);\s*/\* "([^"]*)" \*/')
+GENERATED = "--generated" in sys.argv
 TABLE = re.compile(r'"(\w+)", 0x([0-9A-Fa-f]+)ull, 0x([0-9A-Fa-f]+)ull, 0x([0-9A-Fa-f]+)ull')
 
 
@@ -95,8 +99,46 @@ def image(module):
     return bytes(img)
 
 
-def make_tree(tree):
+def generate(tree):
+    """--generated: the made-up game's module files, and tools/mac/gen_mac.py run on them, in a copy of tools/ (its folders are
+    where it is)."""
+    sys.path[:0] = [HERE, os.path.join(REPO, "tools", "mac"), os.path.join(REPO, "tools", "dev", "mac")]
+    import assemble
+    import occarm_programs
+    from toolchain import CLANG
+    tools, exefs = os.path.join(tree, "tools"), os.path.join(tree, "dump", "exefs")
+    shutil.rmtree(tools, ignore_errors=True)
+    shutil.copytree(os.path.join(REPO, "tools"), tools, ignore=shutil.ignore_patterns("__pycache__"))
+    write_if_changed(os.path.join(tools, "hooks.txt"), "# (none: the caller of a hookable function is clang's, and nnMain is to be ours)\n")
+    if not os.path.lexists(os.path.join(tree, "runtime")):
+        os.symlink(os.path.join(REPO, "runtime"), os.path.join(tree, "runtime"))
     for m in MODULES:
+        assemble.module(m, os.path.join(tree, "build"), exefs, image(m), CLANG)
+    os.makedirs(os.path.join(tree, "dump", "modules"), exist_ok=True)
+    rows = ""
+    for n, kind in enumerate(("mix", "pads")):
+        name, base = f"boottest_{kind}", 0x7200000000 + (n << 24)
+        ident = f"B0075{n:X}F1"
+        size = assemble.fighter(os.path.join(tree, "dump", "nro", name + ".nro"), occarm_programs.sample(kind, 7, 300), ident,
+                                os.path.join(tree, "build", "nro", name, "module.txt"))
+        rows += f"{name} {base:x} {base + size:x} {ident}\n"
+    write_if_changed(os.path.join(tree, "dump", "nro", "bases.txt"), rows)
+    # (this main has 13.0.5's build id and none of its functions: neither its patches nor the runtime's wraps are for it)
+    recomp = os.path.join(tools, "recomp.py")
+    own, start = read(recomp), 'if __name__ == "__main__":'
+    assert own.count("\n" + start) == 1
+    write_if_changed(recomp, own.replace("\n" + start, "\nCODE_PATCHES = {}\n\n\ndef runtime_wraps():\n    return {}, {}\n\n\n" + start))
+    r = subprocess.run([sys.executable, os.path.join(tools, "mac", "gen_mac.py"), "all", exefs, "--out", os.path.join(tree, "build"),
+                        "--jobs", arg("--jobs", "6")], env={"SSBU_OCC": "all", **os.environ}, capture_output=True, text=True)
+    print("".join("    " + l + "\n" for l in r.stdout.splitlines() if "compiler" in l or "--show" in sys.argv), end="")
+    if r.returncode:
+        raise SystemExit(r.stdout + r.stderr + f"gen_mac.py: FAILED (exit {r.returncode})")
+
+
+def make_tree(tree):
+    if GENERATED:
+        generate(tree)
+    for m in () if GENERATED else MODULES:
         out = os.path.join(tree, "build", m)
         code = read(os.path.join(HERE, m, "g0000.c"))
         write_if_changed(os.path.join(out, "g0000.c"), code)
@@ -109,13 +151,14 @@ def make_tree(tree):
     write_if_changed(os.path.join(tree, "dump", "modules", "romfs.cfg"), romfs + "\n")
     write_if_changed(os.path.join(tree, "version.txt"), "1.0.0\n# tools/mac/boottest's made-up game\n")
     # (makes the tree the port's root too: the app started with no arguments works there, runtime/host.c)
-    write_if_changed(os.path.join(tree, "tools", "recomp.py"), "# tools/mac/boottest: this folder is the port's root, for the game's start\n")
+    if not GENERATED:
+        write_if_changed(os.path.join(tree, "tools", "recomp.py"), "# tools/mac/boottest: this folder is the port's root, for the game's start\n")
 
 
 def library_line(app):
     """What the program says once it has bound the game library (--game-dll): runtime/host.c game_open."""
     return (r"\[boot\] game library " + re.escape(os.path.join(app, "Contents", "Frameworks", "ssbu_game.dylib"))
-            + r": interface \d+, \d+ runtime functions bound, 1 hook slots, 0 NROs$")
+            + r": interface \d+, \d+ runtime functions bound, " + ("0 hook slots, 2" if GENERATED else "1 hook slots, 0") + " NROs$")
 
 
 def expected(tree, app, game_dll=False):
@@ -126,8 +169,10 @@ def expected(tree, app, game_dll=False):
              *([library_line(app)] if game_dll else []),
              r"\[mem\] write watch: page protection",
              r"\[clock\] ",
-             r"loaded 3 modules: 20 functions, 6 exported symbols, 8 symbol relocations; \d+ symbols bound to native "
-             r"code, 0 left undefined \(0 NROs recompiled for loading later\)$",
+             # (--generated: main has a setjmp of its own, and its setjmp check is a function: assemble.py; the NROs export 1 each)
+             r"loaded 3 modules: " + ("22 functions, 9" if GENERATED else "20 functions, 6") + r" exported symbols, 8 symbol "
+             r"relocations; \d+ symbols bound to native code, 0 left undefined \(" + ("2" if GENERATED else "0")
+             + r" NROs recompiled for loading later\)$",
              r"\[gfx\] window ready \(SDL cocoa video driver, ",
              r"\[boot\] nn::init::Start$",
              r"\[guest\] " + re.escape(sdk[0]) + "$",

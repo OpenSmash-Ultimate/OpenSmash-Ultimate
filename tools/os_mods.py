@@ -6,6 +6,8 @@
     os_mods.py switch <folder>|--all on|off   the game's settings menu: mods.json only, applied at the next start
     os_mods.py remove-id <gamebanana id>
     os_mods.py install <gamebanana id> [file id]
+    os_mods.py update <file id> <folder>...   the newer file of the GameBanana mod in these folders, in their place
+    os_mods.py add <file|folder>...    mods that are on this PC: downloaded files as they are, or folders
     os_mods.py apply
     os_mods.py vanilla
     os_mods.py fetch [--again]
@@ -21,13 +23,16 @@
     os_mods.py hdr-update              install the pinned version (RESULT: updated, version), then apply
     os_mods.py hdr-setup               ARCropolis' HDR workspace made (HDR's folders alone), not made the active one: the
                                        launcher's Settings > Mods > HDR turned on (applies first when HDR isn't shown yet)
-    os_mods.py hdr-ready               whether HDR's plugins are ready to start it (RESULT: ready, reason, fix "build")
+    os_mods.py hdr-ready               whether HDR's plugins are ready to start it (RESULT: ready, reason, fix "build" or "turn-on", off)
+    os_mods.py hdr-turn-on             the plugins of hdr-ready's "off" run in HDR mode, and stay off in every other start
     os_mods.py hdr-only on|off         the launcher's HDR mode: ARCropolis' HDR workspace (HDR's folders alone) made
                                        the active one, or the one before it again (tools/arc_workspace.py); the
                                        switches and plugins stay as they are (RESULT: changed: applied the first time)
     os_mods.py export-list <file>      the installed mods, to share (mods.py export-list)
+    os_mods.py export-code             the same list as one line of text to paste (RESULT: code, count, local)
+    os_mods.py plan-list <file>        what import-list would do, nothing changed (RESULT: install, already, missing)
     os_mods.py import-list <file>      install a shared list's mods from GameBanana (RESULT: installed,
-                                       already, missing)
+                                       already, missing, failed); the file may hold a code instead
 
 status prints one JSON object. The others print "LOG ..." lines and a final "RESULT" line.
 
@@ -46,6 +51,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hdr  # noqa: E402
+import https  # noqa: E402
 import mods  # noqa: E402
 import skyline  # noqa: E402
 import std_plugins  # noqa: E402
@@ -124,13 +130,17 @@ def result(ok, **extra):
     return 0 if ok else 1
 
 
-def thumb_for(folder, name, cache):
-    src = ""
+def picture_of(folder):
+    """The picture a mod brings in its folder, "" without one."""
     for n in ("preview.webp", "preview.png", "preview.jpg", "preview.jpeg"):
         p = os.path.join(folder, n)
         if os.path.isfile(p):
-            src = p
-            break
+            return p
+    return ""
+
+
+def thumb_for(folder, name, cache):
+    src = picture_of(folder)
     if not src:
         return ""
     dest = os.path.join(cache, mods.safe_name(name) + ".png")
@@ -146,18 +156,35 @@ def thumb_for(folder, name, cache):
     return dest
 
 
-def url_thumb(url, cache, name):
+_no_answer = False   # (GameBanana did not answer in this run: url_thumb)
+
+
+def url_thumb(url, cache, name, fetch=True):
+    """The kept small copy of a mod's picture on GameBanana. Without one it is fetched (fetch), but a connection that fails
+    once is not tried again for this run's other pictures: the list, and a start of the game, waits for them."""
+    global _no_answer
     if not url:
         return ""
     dest = os.path.join(cache, mods.safe_name(name) + ".png")
     try:
         if not os.path.exists(dest) or os.path.getsize(dest) == 0:
+            if not fetch or _no_answer:
+                return ""
+            import certs
+            certs.use_system()
+            import urllib.error
             import urllib.request
             from PIL import Image
             import io
             req = urllib.request.Request(url, headers={"User-Agent": "OpenSmash"})
-            with urllib.request.urlopen(req, timeout=20) as r:
-                raw = r.read()
+            try:
+                with https.open_url(req, 8) as r:
+                    raw = r.read()
+            except urllib.error.HTTPError:   # (this picture only)
+                return ""
+            except OSError:
+                _no_answer = True
+                return ""
             im = Image.open(io.BytesIO(raw)).convert("RGBA")
             im.thumbnail((128, 128))
             os.makedirs(cache, exist_ok=True)
@@ -178,6 +205,10 @@ def annotate(tree, m):
         m["about"] = describe.describe(folder) or ""
     except Exception:
         m["about"] = ""
+    try:
+        m["kind"] = describe.kind(folder)
+    except Exception:
+        m["kind"] = ""
     try:
         m["online"] = (packs.online_safety(folder) or {}).get("level") or ""
     except Exception:
@@ -258,7 +289,8 @@ def normalize_picks(tree, prefer=None):
     return changed
 
 
-def status(tree):
+def status(tree, fetch=True):
+    """What the launcher's Mods page shows. fetch=False (status --no-fetch): nothing is asked of the internet."""
     try:   # (an HDR replace that was stopped half way put right first: tools/hdr.py JOURNAL)
         if os.path.isfile(hdr.journal_path(tree)) and not hdr._job_running(tree):
             hdr.recover(tree)
@@ -268,10 +300,11 @@ def status(tree):
     cache = os.path.join(tree.root, "build", "work", "modthumbs")
     for m in data["mods"]:
         m["thumb"] = thumb_for(os.path.join(tree.mods, m["name"]), m["name"], cache)
+        m["picture"] = picture_of(os.path.join(tree.mods, m["name"]))   # (whole: the Avalonia launcher shows it large)
         annotate(tree, m)
     keys, picks, titles = annotate_groups(data)
     for key, g in titles.items():
-        g["thumb"] = url_thumb(g["image"], cache, key) or next(
+        g["thumb"] = url_thumb(g["image"], cache, key, fetch) or next(
             (m["thumb"] for m in data["mods"] if m.get("group") == key and m.get("thumb")), "")
     for m in data["mods"]:
         g = titles.get(m.get("group", ""))
@@ -280,6 +313,8 @@ def status(tree):
             m["group_thumb"] = g["thumb"]
     with skyline.cached_inlining_only():   # (the page never waits on the compiler: the build asks it)
         data["needs_build"] = skyline.game_link_reason(tree.root) or ""
+        # (a hook of a plugin that's on is not in the game yet: the launcher offers no PLAY ANYWAY then)
+        data["must_update"] = bool(data["needs_build"]) and skyline.hooks_need_update(tree.root)
     # (Play without mods asks only for this one: 30 mods turned on but not built don't hold up the plain game)
     data["needs_build_vanilla"] = data["needs_build"] and (skyline.game_link_reason(tree.root, mods=False) or "")
     data["needs_refresh"] = skyline.plugin_refresh_reason(tree.root) or ""
@@ -338,7 +373,16 @@ def recomp_line_busy(line, root):
     return "recomp.py" in low and " all " in low and root in low
 
 
-def fetch_plugins(tree, every, log):
+def standard_wanted(tree):
+    """Whether a build of the game fetches the standard plugins that are missing: when something here can use them. Else it
+    builds what the folder has (Linux: "Update the game" put five plugins nobody asked for into a game without mods)."""
+    folder = std_plugins.folder(tree.root)
+    own = os.path.isdir(folder) and any(n.lower().endswith(".nro") and n not in std_plugins.PLUGINS for n in os.listdir(folder))
+    return skyline.standard_needed(tree.root) or own or bool(hdr.installed(tree))
+
+
+def fetch_plugins(tree, every, log, missing=True):
+    """missing False: only those that are an older release than the one pinned"""
     old = set(std_plugins.outdated(tree.root))   # (0.6.2: an older release - Smashline 1.6 - fetched again too)
     for name, plugin in std_plugins.PLUGINS.items():
         if plugin[5] != "runs":
@@ -346,7 +390,7 @@ def fetch_plugins(tree, every, log):
         have = os.path.exists(os.path.join(std_plugins.folder(tree.root), name))
         if name in old:
             log(f"{name}: an older release than OpenSmash's {plugin[0]}: fetching {plugin[0]}")
-        if every or not have or name in old:
+        if every or missing and not have or name in old:
             try:
                 std_plugins.fetch(tree.root, name, log)
             except SystemExit as e:   # (std_plugins.fetch says a refused download this way)
@@ -355,7 +399,7 @@ def fetch_plugins(tree, every, log):
                 if name in old:
                     raise mods.Error(f"{name} {plugin[0]} could not be downloaded ({e}): HDR needs it. "
                                      "Check the connection and press UPDATE PLUGINS again") from None
-                raise
+                raise mods.Error(https.plain(e, name)) from None
 
 
 def main(argv):
@@ -363,7 +407,7 @@ def main(argv):
     cmd = argv[1] if len(argv) > 1 else "status"
     try:
         if cmd == "status":
-            return status(tree)
+            return status(tree, fetch="--no-fetch" not in argv[2:])
         if cmd in ("enable", "disable"):
             if len(argv) < 3:
                 raise mods.Error("name the mod's folder")
@@ -435,8 +479,12 @@ def main(argv):
                 hdr.make_workspace(tree, log)
             return result(True, version=hdr.installed(tree))
         if cmd == "hdr-ready":   # (0.6.2, before every HDR start: its plugins ready, or why not - the launcher builds then)
-            why = hdr.plugins_reason(tree)
-            return result(True, ready=why is None, reason=(why or {}).get("reason", ""), fix=(why or {}).get("fix", ""))
+            why = hdr.plugins_reason(tree) or {}
+            if hdr.installed(tree):
+                hdr.menu_files(tree, log)
+            return result(True, ready=not why, reason=why.get("reason", ""), fix=why.get("fix", ""), off=why.get("off", []))
+        if cmd == "hdr-turn-on":   # (the player's yes: a plugin HDR needs, turned off by hand, on for HDR alone)
+            return result(True, on=hdr.turn_on(tree, log))
         if cmd == "hdr-only":
             if len(argv) < 3 or argv[2] not in ("on", "off"):
                 raise mods.Error("hdr-only on|off")
@@ -447,8 +495,8 @@ def main(argv):
                 import arc_workspace
                 arc_workspace.activate(tree.root, argv[2] == "on", log)
             return result(True, changed=changed)
-        if cmd == "install":
-            if len(argv) < 3:
+        if cmd in ("install", "update"):
+            if len(argv) < (3 if cmd == "install" else 4):
                 raise mods.Error("name the GameBanana mod")
             file_id = argv[3] if len(argv) > 3 and argv[3] else None
             last = [0.0, -1]
@@ -467,7 +515,10 @@ def main(argv):
                 last[0], last[1] = now, pct
                 log(f"percent {pct}")
 
-            names = mods.gamebanana_install(tree, argv[2], file_id, progress)
+            if cmd == "update":
+                names = mods.gamebanana_update(tree, argv[3:], argv[2], progress)
+            else:
+                names = mods.gamebanana_install(tree, argv[2], file_id, progress)
             # Color packs unpack to many folders: keep one on so they don't all fight over ui/.
             normalize_picks(tree, prefer=names[:1] if names else None)
             log("percent 92")
@@ -475,13 +526,36 @@ def main(argv):
             log("percent 100")
             log("installed: " + ", ".join(names))
             return result(True, names=names)
+        if cmd == "add":   # (what the player has on this PC: downloaded files as they are, or folders)
+            if len(argv) < 3:
+                raise mods.Error("name the mod's file or folder")
+            names, failed = [], []
+            for path in argv[2:]:   # (one that can't be read doesn't keep the others out)
+                try:
+                    names += mods.install(tree, path)
+                    log("installed: " + os.path.basename(path))
+                except mods.Error as e:
+                    failed.append(str(e))
+            if names:
+                normalize_picks(tree, prefer=names[:1])
+                mods.apply(tree, log)
+            if failed:
+                raise mods.Error("\n".join(failed))
+            return result(True, names=names)
         if cmd == "remove":
             if len(argv) < 3:
                 raise mods.Error("name the mod's folder")
             if CODE in argv[2:]:
                 raise mods.Error(f"{CODE_TITLE} are part of the game: turn them off instead")
+            targets = []
             for name in argv[2:]:
-                mods.remove_folder(os.path.join(tree.mods, name))
+                # (the name alone says that it is a folder of mods/: one that is a link to elsewhere is a mod too, and
+                # only the link is taken out, mods.remove_folder. Windows drops dots and spaces at a name's end)
+                if not name.strip(" .") or "/" in name or "\\" in name or os.path.splitdrive(name)[0]:
+                    raise mods.Error(f"invalid mod folder name: {name!r}")
+                targets.append(os.path.join(tree.mods, name))
+            for path in targets:
+                mods.remove_folder(path)
             tree.save(tree.load())
             mods.apply(tree, log)
             return result(True)
@@ -490,10 +564,11 @@ def main(argv):
                 raise mods.Error("name the GameBanana id")
             state = tree.load()
             want = str(argv[2])
-            name = next((n for n, m in state["mods"].items() if str(m.get("gamebanana", "")) == want), None)
-            if not name:
+            # (every folder that came with it: one download can hold many)
+            names = [n for n, m in state["mods"].items() if want in (str(m.get("gamebanana", "")), m.get("gamebanana_item"))]
+            if not names:
                 raise mods.Error("that mod is not installed")
-            return main([argv[0], "remove", name])
+            return main([argv[0], "remove", *names])
         if cmd == "fetch":
             fetch_plugins(tree, "--again" in argv, log)
             return result(True)
@@ -501,11 +576,16 @@ def main(argv):
             skyline.sync(tree.root, log, skyline.build_jobs())
             skyline.cache_mod_plugins(tree.root, skyline.build_jobs(), log)
             skyline.probe_and_apply(tree.root, log)
-            return result(True)
+            # (the test start listed the plugins' hooks: one that is not in the game needs the update, and "refreshed"
+            # alone read as if all was done)
+            if not skyline.hooks_need_update(tree.root):
+                return result(True)
+            log("a plugin's hook is not in the game yet: updating the game")
+            cmd = "build"
         if cmd == "build":
             if recomp_busy():
                 raise mods.Error("plugins are already being built into the game")
-            fetch_plugins(tree, False, log)
+            fetch_plugins(tree, False, log, missing=standard_wanted(tree))
             code = skyline.build(tree.root, skyline.build_jobs(), log)
             if code:
                 raise mods.Error("the plugin build stopped")
@@ -525,13 +605,22 @@ def main(argv):
                 u["gamebanana"] = str(state["mods"].get(u["name"], {}).get("gamebanana", ""))
             log(f"{len(found)} mod(s) with a newer file on GameBanana")
             return result(True, updates=found)
-        if cmd in ("export-list", "import-list"):
+        if cmd == "export-code":
+            state = tree.load()
+            rows = [dict(state["mods"][n], name=n) for n in mods.players_mods(tree, state)]
+            return result(True, code=mods.list_code(rows), count=len(rows),
+                          local=[m.get("title") or m["name"] for m in rows if not m.get("gamebanana")])
+        if cmd in ("export-list", "import-list", "plan-list"):
             if len(argv) < 3:
                 raise mods.Error("name the list file")
+            if cmd == "plan-list":
+                return result(True, **mods.plan_list(tree, argv[2]))
             if cmd == "export-list":
                 written = mods.export_list(tree, argv[2])
                 log(f"{len(written)} mods written to {argv[2]}")
-                return result(True, count=len(written))
+                # (local: the mods with no GameBanana source - a friend's launcher cannot download those)
+                return result(True, count=len(written),
+                              local=[m.get("title") or m["name"] for m in written if not m.get("gamebanana")])
             got = mods.import_list(tree, argv[2], log)
             normalize_picks(tree)
             mods.apply(tree, log)

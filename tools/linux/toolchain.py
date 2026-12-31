@@ -2,7 +2,8 @@
 
 On Windows it cross-compiles, with the Visual Studio clang and an Ubuntu 22.04 sysroot. On Linux
 it builds natively, with the system's clang and lld and its headers and libraries
-(install-opensmash.sh installs them).
+(install-opensmash.sh installs them), or with the build kit's where the system can't be given them
+(deps/linux-kit: kit.py).
 
 Everything third-party lives outside the repository: in this checkout's deps/linux-toolchain
 (where install-opensmash.sh puts it), else in linux-toolchain/ next to the checkout
@@ -24,20 +25,51 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "tools"))   # (isa.py)
+sys.path.append(HERE)   # (kit.py, also when this file is loaded by its path, as the tests do)
 import isa  # noqa: E402
+import kit  # noqa: E402  (beside this file)
+import marks  # noqa: E402
 
 RUNTIME = os.path.join(REPO, "runtime")
 HOST_LINUX = sys.platform.startswith("linux")   # building on Linux itself, not cross-compiling on Windows
+KIT = kit.here()
 EXE = "" if HOST_LINUX else ".exe"
 OWN_TOOLCHAIN = os.path.join(REPO, "deps", "linux-toolchain")
 TOOLCHAIN = os.environ.get("SSBU_LINUX_TOOLCHAIN") or (
     OWN_TOOLCHAIN if os.path.isdir(OWN_TOOLCHAIN) else os.path.join(os.path.dirname(REPO), "linux-toolchain"))
-SYSROOT = "/" if HOST_LINUX else os.path.join(TOOLCHAIN, "sysroot")
+SYSROOT = kit.SYSROOT if KIT else "/" if HOST_LINUX else os.path.join(TOOLCHAIN, "sysroot")
 DXVK_LIBS = os.path.join(TOOLCHAIN, "dxvk-native", "usr", "lib")
 DXVK_INCLUDE = os.path.join(TOOLCHAIN, "dxvk-headers", "include", "native")
-VKD3D_SRC = sorted(glob.glob(os.path.join(TOOLCHAIN, "src", "vkd3d-*")))[-1:] or [""]
+VKD3D_SRC = sorted(glob.glob(os.path.join(glob.escape(TOOLCHAIN), "src", "vkd3d-*")))[-1:] or [""]
 VKD3D_SRC = VKD3D_SRC[0]
 VKD3D_BUILD = os.path.join(TOOLCHAIN, "build-vkd3d")
+VKD3D_LIBC = "glibc.txt"   # in VKD3D_BUILD/linux: the C library's version whose headers it was compiled with
+
+
+def libc(sysroot=None):
+    """The glibc whose headers the compiler reads ("2.35"), or "" when it cannot be told. What is compiled with 2.38's or newer
+    names functions an older one has not (__isoc23_strtol), so it cannot be linked where the headers are older: a SteamOS
+    update took the system's compiler away, the build kit (glibc 2.35) took over, and the library kept from before stopped
+    every build with "undefined symbol: __isoc23_strtol" (0.6.5)."""
+    try:
+        with open(os.path.join(sysroot or SYSROOT, "usr", "include", "features.h"), encoding="utf-8", errors="replace") as f:
+            found = dict(re.findall(r"^[ \t]*#[ \t]*define[ \t]+(__GLIBC(?:_MINOR)?__)[ \t]+(\d+)", f.read(), re.M))
+    except OSError:
+        return ""
+    return f"{found['__GLIBC__']}.{found['__GLIBC_MINOR__']}" if len(found) == 2 else ""
+
+
+def vkd3d_current():
+    """Whether vkd3d-shader is built, for this instruction set and with these C headers. (Without a record of them, as before
+    0.6.6: built once more.)"""
+    folder = os.path.join(VKD3D_BUILD, "linux")
+    if not os.path.isfile(os.path.join(folder, "libvkd3d-shader.a")) or (isa.recorded(folder) or (None,))[0] != ISA:
+        return False
+    try:
+        with open(os.path.join(folder, VKD3D_LIBC), encoding="utf-8") as f:
+            return f.read().strip() == libc()
+    except (OSError, ValueError):
+        return False
 
 # The game tree (dump/, build/, save/) a Linux build is made from unless --port names another:
 # this checkout when it has game data of its own (dump/), otherwise a
@@ -66,6 +98,17 @@ def write_port_stamp(folder, port):
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "port.txt"), "w", newline="\n") as f:
         f.write(port + "\n")
+
+
+def moved_tree(built, port, out):
+    """Whether the game in `out`, stamped `built`, is this tree's own from before its folder was moved, renamed or copied: `out`
+    is this tree's build-linux, and the folder of the stamp is gone, was emptied (only what is in it was moved: neither the
+    game's code nor a compiled game there), or has a build-linux of its own (this is a copy)."""
+    if not built or not same_path(out, os.path.join(port, "build-linux")):
+        return False
+    if not any(os.path.isdir(os.path.join(built, name)) for name in ("build", "build-linux")):
+        return True
+    return same_path(read_port_stamp(os.path.join(built, "build-linux")) or os.sep, built)
 
 
 LLVM_TOOLS = ("clang", "ld.lld", "llvm-ar", "llvm-nm")
@@ -105,6 +148,8 @@ def clang_major(folder):
 def _find_llvm():
     if os.environ.get("SSBU_LLVM_BIN"):
         return os.environ["SSBU_LLVM_BIN"]
+    if KIT:
+        return kit.LLVM
     if HOST_LINUX:
         # the newest of the distribution's versioned LLVMs (Debian, Ubuntu: /usr/lib/llvm-<n>/bin;
         # Fedora, Arch: older ones in /usr/lib64/llvm<n>/bin, /usr/lib/llvm<n>/bin) and the folders on PATH
@@ -131,8 +176,8 @@ LLVM = _find_llvm()
 CLANG = os.path.join(LLVM, "clang" + EXE)
 LLVM_AR = os.path.join(LLVM, "llvm-ar" + EXE)
 LLVM_NM = os.path.join(LLVM, "llvm-nm" + EXE)
-# (on Linux, the system's own target and headers)
-TARGET = [] if HOST_LINUX else ["--target=x86_64-linux-gnu", "--sysroot=" + SYSROOT]
+# (on Linux, the system's own target and headers, but for the kit's)
+TARGET = [] if HOST_LINUX and not KIT else ["--target=x86_64-linux-gnu", "--sysroot=" + SYSROOT]
 # The instruction set (tools/isa.py): avx2, or x86-64-v2 for older processors; whether SSBU_ISA chose
 # it (build-linux/isa.txt keeps that for the next build); why, in words.
 ISA, ISA_TOLD, ISA_WHY = isa.target(os.path.join(REPO, "build-linux"))
@@ -150,6 +195,8 @@ CFLAGS = cflags(ISA)
 # runtime/cpu_check.c's (a job's "baseline"): for any x86-64 processor, as it checks the processor
 # before anything else runs
 CHECK_CFLAGS = cflags(isa.ANY)
+# (the game's stores mark what they write: runtime/recomp.h rt_mark; tools/marks.py decides. For the game's and the runtime's files; vkd3d and the codecs write their own memory)
+MARKS = ["-DSSBU_STORE_MARKS"] if marks.on() else []
 
 
 # (below normal priority: a build here should not get in the way of anything else on the machine)
@@ -176,6 +223,8 @@ def compile_command(src, obj, opt, flags=(), extra=(), header=None):
     header: the compile ladder's optnone header, given before the file (-include), when it has one."""
     lang = ["-x", "c++", "-std=gnu++20", "-fexceptions"] if src.endswith((".cpp", ".cc")) or "c++" in flags else []
     base = CHECK_CFLAGS if "baseline" in flags else CFLAGS
+    if "-Wno-everything" in flags:   # (build_linux.py's CONST_KEPT: with -w clang says nothing even of a warning made an error)
+        base = [f for f in base if f != "-w"]
     return [CLANG, "-c", opt, *base, *lang, *extra, *[f for f in flags if f not in ("c++", "baseline")],
             *(["-include", header] if header else []), src, "-o", obj]
 

@@ -19,6 +19,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import patient  # noqa: E402
 import runtime_fetch   # noqa: E402  (download: GitHub only, Windows' own HTTPS when Python's is refused)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -63,7 +64,7 @@ def ensure(build=os.path.join(ROOT, "build"), get=runtime_fetch.download, log=pr
             tmp = os.path.join(build, name + ".part")
             with open(tmp, "wb") as f:
                 f.write(data)
-            os.replace(tmp, os.path.join(build, name))
+            patient.replace(tmp, os.path.join(build, name), log=log)
         log(f"  Discord ({DISCORD_TAG}): sign-in with Discord and Rich Presence")
         return True
     except (runtime_fetch.Error, OSError, ValueError) as e:

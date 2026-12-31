@@ -96,7 +96,7 @@ void rbl_upnp_close(void);   /* (rollback netplay, hle_rb_link.c: the router's p
 static LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     LRESULT result;
     if (display_message(h, msg, w, l, &result)) return result;   /* size, full screen, pointer (gpu_display.c) */
-    if (msg == WM_CLOSE) { fprintf(stderr, "[gfx] window closed\n"); { void perf_session_write(int clean); perf_session_write(1); } gfx_closing(); rbl_upnp_close(); fflush(stderr); ExitProcess(0); }
+    if (msg == WM_CLOSE) { fprintf(stderr, "[gfx] window closed\n"); { void kernel_thread_line(const char *tag); kernel_thread_line("end"); } { void perf_session_write(int clean); perf_session_write(1); } gfx_closing(); rbl_upnp_close(); fflush(stderr); ExitProcess(0); }
     if (msg == WM_KEYDOWN && ((w >= VK_F1 && w <= VK_F6) || w == VK_F9) && !(l & (1 << 30))) InterlockedOr(&hotkeys, 1 << (w - VK_F1));
     if (menu_keys(msg, w, l)) return 0;
     if (msg == WM_MOUSEACTIVATE && LOWORD(l) == HTCLIENT && menu_is_open()) return MA_ACTIVATEANDEAT;   /* (the click that brings the window back isn't a press in the menu) */
@@ -121,7 +121,7 @@ static DWORD WINAPI window_thread(LPVOID done) {
     wc.lpszClassName = L"ssbu";
     wc.hIconSm = small_icon ? small_icon : icon;
     RegisterClassExW(&wc);
-    window = display_create_window(wc.hInstance, L"ssbu", L"Super Smash Bros. Ultimate (native)");
+    window = display_create_window(wc.hInstance, L"ssbu", L"Super Smash Bros. Ultimate");
     /* Keep the screen saver and display sleep away while the game runs, as a game or a video player
      * does (#101). ES_CONTINUOUS holds for this thread's life, which is the window's: set once, no
      * per-frame cost. (Linux/macOS: SDL turns the screen saver off when it makes the window.) */

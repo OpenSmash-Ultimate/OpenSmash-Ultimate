@@ -20,7 +20,8 @@ class LoadListTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.plugins = []
         self.enterContext(mock.patch.object(skyline, "seed_lists"))
-        self.enterContext(mock.patch.object(skyline, "generate"))
+        self.enterContext(mock.patch.object(skyline, "generate_image", return_value=False))
+        self.enterContext(mock.patch.object(skyline, "write_c"))
         self.enterContext(mock.patch.object(skyline, "built_in", return_value=True))
         self.enterContext(mock.patch.object(paramconfig, "write"))
         def module_of(_paths, source, _record, _prefer=None):

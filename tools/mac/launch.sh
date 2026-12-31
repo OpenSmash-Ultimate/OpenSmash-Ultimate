@@ -130,6 +130,9 @@ game_folder() {
 pick_game() {
     local cfg path
     game_folder
+    # (tools/mac/build_mac.py UNFINISHED: what is in the program's place may not be the game)
+    [ ! -e "$tree/build-mac/ssbu.unfinished" ] ||
+        fail "The game's last build was stopped before its end: double-click Install OpenSmash.command (in $root) to finish it."
     cfg="$tree/dump/modules/romfs.cfg"
     [ -f "$cfg" ] || fail "The game is not set up yet ($cfg is missing): double-click Install OpenSmash.command."
     while IFS= read -r path || [ -n "$path" ]; do
@@ -176,8 +179,12 @@ go_online() {
     if [ -n "$SSBU_NET_RELAY" ]; then
         if [ ! -f "$name_file" ]; then
             pick="Player$((RANDOM % 9000 + 1000))"
-            say "Online, other players see your name (it is kept in $name_file)."
-            name=$(ask "Your online name" "$pick") || exit 0
+            if [ "$gui" = 1 ]; then   # (never a question: signed in, the account's name is used)
+                name=$pick
+            else
+                say "Online, other players see your name (it is kept in $name_file)."
+                name=$(ask "Your online name" "$pick") || exit 0
+            fi
             printf '%s\n' "$name" > "$name_file"
         fi
         while IFS= read -r name || [ -n "$name" ]; do
@@ -187,6 +194,7 @@ go_online() {
                 break
             fi
         done < "$name_file"
+        [ -n "$account_name" ] && SSBU_NET_NAME=$account_name
     fi
     # "off" in online_direct.txt: all of a room's traffic through the lobby (no direct connections, so
     # the players in your rooms don't learn your internet address)
@@ -277,7 +285,7 @@ launch() {
             SSBU_*) args+=(--env "$name=${!name}") ;;
         esac
     done
-    open "${args[@]}" -a "$app" --args "$tree/dump/modules" --status 30 2> "$opened" &
+    open "${args[@]}" -a "$app" --args "$tree/dump/modules" --status 30 "$@" 2> "$opened" &
     opener=$!
     trap 'kill $tailer $opener 2>/dev/null; exit 130' INT TERM HUP
 }
@@ -318,11 +326,13 @@ follow() {
 }
 
 mode_play() {
+    account_name=
+    [ "$gui" = 1 ] && account_name=$SSBU_NET_NAME   # (the OpenSmash launcher's, signed in: MainWindow.Account.cs WithAccountName)
     clear_net SSBU_NET_ROOM SSBU_NET_NAME
     pick_game
     go_online
     online_ticket
-    launch
+    launch --online   # (the game reads those files itself too, so the settings menu's changes count when it starts again, as on Linux)
     say "Starting the game..."
     follow
 }

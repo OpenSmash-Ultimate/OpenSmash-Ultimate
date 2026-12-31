@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import platform
 import plistlib
 import runpy
 import shutil
@@ -73,7 +74,7 @@ def load_build_mac(argv, toolchain):
 def write(path, text=''):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, newline='\n')
+    path.write_bytes(text.encode())
     return path
 
 
@@ -198,7 +199,7 @@ class BuildMacTests(unittest.TestCase):
         self.assertEqual(inc, ['-I', str(ROOT / 'runtime' / 'macos' / 'include'), '-I', str(ROOT / 'runtime' / 'linux' / 'include'),
                                '-I', str(ROOT / 'runtime'), '-I', str(out / 'gen'), '-F', str(ROOT / 'deps' / 'SDL3'),
                                '-I', str(ROOT / 'third_party' / 'libvpx')])
-        self.assertEqual(self.ns['RUNTIME_DEFINES'], ['-DSSBU_HAVE_OPUS', '-DSSBU_HAVE_VPX', '-DSSBU_HAVE_SDL3'])
+        self.assertEqual(self.ns['RUNTIME_DEFINES'], ['-DSSBU_HAVE_OPUS', '-DSSBU_HAVE_VPX', '-DSSBU_HAVE_SDL3', '-DSSBU_STORE_MARKS'])
 
     def test_overlay_font_size(self):
         # (a blank overlay_font.h of another size fails gpu_metal_overlay.m's _Static_assert: #155)
@@ -223,7 +224,7 @@ class BuildMacTests(unittest.TestCase):
         self.assertEqual(wrapper.read_text(), '#include "recomp.h"\nextern "C" {\n#include "%s"\n}\n'
                          % (self.tree / 'build' / 'main' / 'g0001.c'))
         for j in by_obj.values():
-            self.assertEqual(j[3], ['-I', str(ROOT / 'runtime')])
+            self.assertEqual(j[3], ['-I', str(ROOT / 'runtime'), '-DSSBU_STORE_MARKS'])
 
     def compile(self, jobs, ns=None):
         """The jobs as compile_all does them, the compiler stood in for: each object written (an
@@ -369,12 +370,6 @@ class BuildMacTests(unittest.TestCase):
         write(self.tree / 'version.txt', 'odd\n')
         self.assertIsNone(self.ns['tree_version']())
 
-    def test_icon_picture(self):
-        png = self.ns['ico_png'](str(ROOT / 'docs' / 'assets' / 'opensmash.ico'))
-        self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
-        self.assertEqual(struct.unpack('>II', png[16:24]), (256, 256))   # (its IHDR)
-        self.assertIsNone(self.ns['ico_png'](str(ROOT / 'docs' / 'assets' / 'opensmash.ico'), 512))
-
     def test_use_tree(self):
         out = Path(self.ns['OUT'])
         (out / 'obj' / 'main').mkdir(parents=True)
@@ -450,9 +445,12 @@ class BuildMacTests(unittest.TestCase):
             first = self.ns['runtime_jobs']()
         self.assertTrue(first)
         for src, obj, opt, flags in first:
-            self.assertEqual(opt, '-O1' if os.path.dirname(src) == self.ns['GEN'] else '-O2')
-            if not src.endswith('nro_table.c'):
-                self.assertEqual(flags, self.ns['RUNTIME_INCLUDES'] + self.ns['RUNTIME_DEFINES'])
+            landing = src == self.ns['landing_source']()[0]   # (it goes with the game's code, maybe in the library)
+            self.assertEqual(opt, '-O1' if landing or os.path.dirname(src) == self.ns['GEN'] else '-O2')
+            if not landing and not src.endswith('nro_table.c'):
+                # (the runtime's own files: what G2H gives, a pointer to const, handed to what writes is an error)
+                kept = [] if os.path.dirname(src) == self.ns['GEN'] else ['-Wno-everything', '-Werror=incompatible-pointer-types-discards-qualifiers']
+                self.assertEqual(flags, self.ns['RUNTIME_INCLUDES'] + self.ns['RUNTIME_DEFINES'] + kept)
             write(obj)
             later = time.time() + 3600
             os.utime(obj, (later, later))
@@ -547,6 +545,19 @@ class BuildMacOnMacTests(unittest.TestCase):
         self.assertEqual(self.ns['app_icon'](), icns)   # (made once)
         self.assertEqual(os.path.getmtime(icns), mtime)
 
+    def test_icon_changed_by_an_update(self):
+        """Another picture is another icon in the app, whatever its file's date; the one before is not kept."""
+        icon = self.ns['icon']
+        was = self.ns['app_icon']()
+        other = Path(self.temp.name) / 'other.ico'
+        data = (ROOT / 'media' / 'opensmash.ico').read_bytes()
+        other.write_bytes(data[:6] + b'\x01\x01' + data[8:])   # (without its 16-pixel picture: the first entry says 1)
+        os.utime(other, (1e9, 1e9))
+        with unittest.mock.patch.object(icon, 'ICO', str(other)), unittest.mock.patch.object(icon, 'pictures', lambda f=icon.pictures: f(str(other))):
+            now = self.ns['app_icon']()
+        self.assertNotEqual(now, was)
+        self.assertEqual(sorted(p.name for p in Path(self.ns['GEN']).glob('*.icns')), [os.path.basename(now)])
+
     @unittest.skipUnless((ROOT / 'deps' / 'SDL3' / 'SDL3.framework' / 'SDL3').exists(), 'needs deps/SDL3')
     def test_bundle(self):
         """The app around a program: Info.plist, SDL3.framework, the icon, signed as a whole."""
@@ -562,12 +573,56 @@ class BuildMacOnMacTests(unittest.TestCase):
         plist = plistlib.loads((app / 'Contents' / 'Info.plist').read_bytes())
         self.assertEqual(plist['CFBundleExecutable'], 'ssbu')
         self.assertTrue((app / 'Contents' / 'Frameworks' / 'SDL3.framework' / 'Versions' / 'Current').is_symlink())
-        self.assertTrue((app / 'Contents' / 'Resources' / 'opensmash.icns').is_file())
+        self.assertEqual((app / 'Contents' / 'Resources' / 'opensmash.icns').read_bytes(), Path(self.ns['app_icon']()).read_bytes())
         r = subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         r = subprocess.run(['codesign', '-dv', str(app)], capture_output=True, text=True)
         self.assertIn('Identifier=io.github.sno2207.windowsmash', r.stderr)
         self.assertIn('Signature=adhoc', r.stderr)
+
+    @unittest.skipUnless((ROOT / 'deps' / 'SDL3' / 'SDL3.framework' / 'SDL3').exists(), 'needs deps/SDL3')
+    def test_commit_in_the_app(self):
+        """link(), with the runtime's own hle_build_commit.c in a small program, as one file and with a game library: the
+        commit is in both, the signature is good, and the program starts and names it. With the check off, or no commit
+        known, the app is made all the same and says "not recorded"."""
+        commit = 'abc1234' + '5' * 33
+        top = Path(self.temp.name)
+        write(top / 'main.c', '#include <stdio.h>\nvoid rt_build_commit_boot(void);\nconst char *rt_build_commit(void);\n'
+              'int main(void) { rt_build_commit_boot(); const char *c = rt_build_commit(); printf("report: %s\\n", c ? c : "-"); return 0; }\n')
+        write(top / 'game.c', 'extern const volatile char mark[];\nconst volatile char mark[] = "SSBU-BUILD-COMMIT:' + '?' * 40 + '";\n'
+              'const volatile char *rt_game_tables(void) { return mark; }\n'
+              '__attribute__((visibility("default"))) extern const int ssbu_store_marks;\nconst int ssbu_store_marks = 1;\n')   # (tools/game_dll.py)
+        write(top / 'landing.c', 'int landing_made_up;\n')
+        objs = {}
+        for name, src in (('main', top / 'main.c'), ('commit', ROOT / 'runtime' / 'hle_build_commit.c'), ('game', top / 'game.c'),
+                          ('landing', top / 'landing.c')):
+            objs[name] = str(top / (name + '.o'))
+            code, out = self.tc.run([self.tc.CLANG, '-c', *self.tc.CFLAGS, str(src), '-o', objs[name]])
+            self.assertEqual(code, 0, out)
+        write(self.tree / 'tools' / 'source_version.txt', commit + ' 2026-12-26\n')
+        exe, library = Path(self.ns['EXE']), Path(self.ns['LIBRARY'])
+        self.ns.update(runtime_objects=lambda: [objs['main'], objs['commit']], library_sources=lambda: [(None, objs['game'], None)],
+                       landing_source=lambda: (None, objs['landing'], None), modules=lambda: [], codecs=lambda: [])
+        read, source = self.ns['build_commit'].read, self.ns['build_commit'].source_commit
+        for dll, check, known in ((True, '1', True), (False, '1', True), (True, '0', True), (True, '1', False)):
+            with self.subTest(dll=dll, check=check, known=known), mock.patch.dict(os.environ, {'SSBU_BUILD_COMMIT_CHECK': check}), \
+                    mock.patch.object(self.ns['build_commit'], 'source_commit', lambda _tree: source(str(self.tree)) if known else None):
+                self.ns['GAME_DLL'] = dll
+                os.makedirs(self.ns['OUT'], exist_ok=True)
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    self.assertTrue(self.ns['link'](), said.getvalue())
+                want = commit if check == '1' and known else ''
+                self.assertEqual(read(str(exe))[0], want)
+                self.assertEqual(library.exists(), dll)
+                if dll:
+                    self.assertEqual(read(str(library))[0], want)
+                r = subprocess.run(['codesign', '--verify', '--deep', '--strict', self.ns['APP']], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                r = subprocess.run([str(exe)], cwd=self.tree, capture_output=True, text=True, timeout=60)
+                self.assertEqual((r.returncode, r.stdout), (0, f'report: {want or "-"}\n'), r.stderr)
+                if want:
+                    self.assertIn(f"[boot] build commit {commit}, the sources' too", r.stderr)
+                self.assertEqual(list(Path(self.ns['OUT']).rglob('build_commit.txt')), [])
 
 
 # ---- codecs ------------------------------------------------------------------------------------
@@ -755,7 +810,7 @@ class TestProgramTests(unittest.TestCase):
             host, exe = os.path.join(tmp, 'host.o'), os.path.join(tmp, 'shimtest')
             self.build(*f, '-Dmain=rt_host_main', '-c', 'runtime/host.c', '-o', host)
             self.build(*f, '-DSHIMTEST_HOST', 'tools/mac/shimtest.c', host, 'runtime/kernel.c', 'runtime/hle_hooks.c', 'runtime/hle_build_commit.c',
-                       'runtime/linux/upnp.c', *shim, '-o', exe)
+                       'runtime/gpu_h264.c', 'runtime/linux/upnp.c', *shim, '-o', exe)
             with open(os.path.join(tmp, 'ssbu.syms'), 'w') as syms:   # (the profiler's names)
                 subprocess.run(['nm', '-n', '--defined-only', exe], stdout=syms, check=True)
             out = self.run_program(exe, cwd=tmp)
@@ -823,30 +878,45 @@ class BuildOnMacTests(unittest.TestCase):
             HOST='macos', LINUX=False, MACOS=True, ROOT=str(self.port), TOOLS=str(self.port / 'tools'), DUMP=str(dump),
             EXEFS=str(dump / 'exefs'), FONTS=str(dump / 'fonts'), MODULES=str(dump / 'modules'),
             SAVED=str(dump / 'build_folders.txt'), SOURCE=str(dump / 'game_source.txt'), EXE=str(self.exe),
-            log=lambda msg='': self.logged.append(msg), check_tools=lambda: None, install_packages=lambda: None,
+            log=lambda msg='': self.logged.append(msg), check_tools=lambda **_kw: None, install_packages=lambda: None,
             ask_folder=lambda key, given, saved: str(top), romfs_cfg_ok=lambda cfg: True, check_game_data=lambda cfg, game: None, missing_fonts=lambda folder: [],
             check_same_game=lambda rec: None, find_program=lambda game, keys: ('p', 0x01006A800016E000, {}, {'contents': []}),
             installed_ram_gb=lambda: 8.0, subprocess=fake_subprocess,
-            run=lambda args, failure: self.calls.append([str(a) for a in args]))
+            run=lambda args, failure, by_code=None: self.calls.append([str(a) for a in args]))
         (dump / 'modules' / 'aoc.cfg').write_text('')
         self.args = types.SimpleNamespace(game=None, keys=None, firmware=None, jobs=None, prepare_only=False)
 
     def tools_run(self):
         return [next((Path(a).name for a in c if a.endswith('.py')), c[0]) for c in self.calls]
 
+    def test_memory_budget(self):
+        """The compilers running at once stay within the Mac's memory less 3 GB, as on Windows and Linux."""
+        new_ladder = load_build_mac(['--port', str(self.port)], stub_toolchain())['new_ladder']
+        import ladder
+        with mock.patch.dict(os.environ, {}), mock.patch.object(ladder, 'installed_mb', lambda: 8192.0):
+            os.environ.pop('SSBU_COMPILE_MEMORY_MB', None)
+            self.assertEqual(new_ladder().memory, 5120)
+            os.environ['SSBU_COMPILE_MEMORY_MB'] = '2500'
+            self.assertEqual(new_ladder().memory, 2500)
+            os.environ['SSBU_COMPILE_MEMORY_MB'] = '0'
+            self.assertIsNone(new_ladder().memory)
+
     def test_step_9(self):
         self.ns['build'](self.args)
-        self.assertEqual(self.tools_run(), ['arc.py', 'recomp.py', 'build_mac.py'])
+        self.assertEqual(self.tools_run(), ['arc.py', 'gen_mac.py', 'build_mac.py'])
         recomp, mac = self.calls[1:]
-        self.assertIn('--generate-only', recomp)
-        self.assertEqual(recomp[recomp.index('--jobs') + 1], '4')   # (8 GB of RAM)
+        self.assertEqual(Path(recomp[1]).relative_to('tools'), Path('mac', 'gen_mac.py'))   # (recomp.py's C, and our own compiler)
+        self.assertEqual(recomp[2], 'all')
+        # (8 GB of RAM: four of clang's writers; our own compiler's take little memory, a processor each: mac_writers)
+        self.assertEqual(recomp[recomp.index('--jobs') + 1], str(max(4, os.cpu_count()) if platform.machine() == 'arm64' else 4))
         self.assertEqual(mac[mac.index('--port') + 1], str(self.port))
-        self.assertEqual(mac[mac.index('--jobs') + 1], '4')
+        self.assertEqual(mac[mac.index('--jobs') + 1], str(max(4, min(8, os.cpu_count()))))   # (and within ladder.py's memory budget)
         self.assertEqual(Path(mac[1]).relative_to('tools'), Path('mac', 'build_mac.py'))
         self.assertEqual(self.popens, [['caffeinate', '-i', '-w', str(os.getpid())]])   # (kept awake while it builds)
         text = '\n'.join(self.logged)
         self.assertIn(f"[9/9] Build the game ({os.path.join('build-mac', 'OpenSmash.app')})", text)
-        self.assertIn('Play SSBU.command', text)
+        self.assertIn("\nThe game's program is built: ", text)   # (install_mac.py says how to start it, after the shaders)
+        self.assertNotIn('ready', text.split("The game's program is built: ")[1])
         self.assertNotIn('.bat', text)
 
     def test_running_game_not_overwritten(self):
@@ -890,7 +960,7 @@ class BuildOnMacTests(unittest.TestCase):
                 os.utime(os.path.join(dp, f), (old, old))
         current = self.ns['build_is_current']
         self.assertFalse(current())   # (no program)
-        write(self.exe)
+        write(self.exe, 'program')
         self.assertFalse(current())   # (no SDL3.framework in the app)
         write(self.exe.parent.parent / 'Frameworks' / 'SDL3.framework' / 'SDL3')
         self.assertTrue(current())
@@ -900,6 +970,11 @@ class BuildOnMacTests(unittest.TestCase):
             os.utime(port / n, (later, later))
             self.assertFalse(current(), n)
             os.utime(port / n, (old, old))
+        self.assertTrue(current())
+        mark = write(self.exe.parents[3] / 'ssbu.unfinished')   # (a build killed before the app was signed)
+        with mock.patch.object(sys, 'platform', 'darwin'):
+            self.assertFalse(current())
+        mark.unlink()
         self.assertTrue(current())
 
     @unittest.skipUnless(DARWIN, 'libproc, and the Command Line Tools to build a program to run')

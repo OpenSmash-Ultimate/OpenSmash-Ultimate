@@ -10,14 +10,16 @@ Windows machine (tools/linux/hlsltest). The linux build is compiled for the game
 (tools/isa.py), which it writes into build-vkd3d/linux/isa.txt."""
 import glob
 import os
+import shutil
 import subprocess
 import sys
 
-from toolchain import CLANG, CFLAGS, HOST_LINUX, ISA, ISA_TOLD, LLVM, LLVM_AR, TOOLCHAIN, VKD3D_BUILD, VKD3D_SRC, compile_each
+from toolchain import CLANG, CFLAGS, HOST_LINUX, ISA, ISA_TOLD, KIT, LLVM, LLVM_AR, TOOLCHAIN, VKD3D_BUILD, VKD3D_LIBC, VKD3D_SRC, compile_each, libc
 import isa  # noqa: E402  (tools/, which toolchain puts on the path)
+import kit  # noqa: E402
 
 GEN = os.path.join(VKD3D_BUILD, "gen")
-SPIRV = (glob.glob(os.path.join(TOOLCHAIN, "src", "SPIRV-Headers-*", "include")) or [""])[0]
+SPIRV = (glob.glob(os.path.join(glob.escape(TOOLCHAIN), "src", "SPIRV-Headers-*", "include")) or [""])[0]
 
 CONFIG = """#define HAVE_ATOMIC_EXCHANGE_N 1
 #define HAVE_BUILTIN_ADD_OVERFLOW 1
@@ -64,7 +66,7 @@ CONFIG_WINDOWS = CONFIG + """#define HAVE__STRTOF_L 1
 
 
 def sources():
-    shader = sorted(glob.glob(os.path.join(VKD3D_SRC, "libs", "vkd3d-shader", "*.c")))
+    shader = sorted(glob.glob(os.path.join(glob.escape(VKD3D_SRC), "libs", "vkd3d-shader", "*.c")))
     common = [os.path.join(VKD3D_SRC, "libs", "vkd3d-common", n) for n in ("debug.c", "error.c", "memory.c", "utf8.c")]
     return shader, common
 
@@ -74,6 +76,10 @@ def generate():
     bison = os.environ.get("SSBU_BISON") or ("bison" if HOST_LINUX else os.path.join(TOOLCHAIN, "winflexbison", "win_bison.exe"))
     flex = os.environ.get("SSBU_FLEX") or ("flex" if HOST_LINUX else os.path.join(TOOLCHAIN, "winflexbison", "win_flex.exe"))
     src = os.path.join(VKD3D_SRC, "libs", "vkd3d-shader")
+    if KIT and kit.parsers_of() == os.path.basename(VKD3D_SRC):   # (made already: no bison and flex are needed)
+        for n in os.listdir(kit.PARSERS):
+            if n.startswith(("hlsl.", "preproc.")):
+                shutil.copy2(os.path.join(kit.PARSERS, n), os.path.join(GEN, n))
     for name in ("hlsl", "preproc"):
         if not os.path.exists(os.path.join(GEN, name + ".tab.c")):
             subprocess.run([bison, "-d", "-o", name + ".tab.c", os.path.join(src, name + ".y")], cwd=GEN, check=True)
@@ -122,11 +128,14 @@ def build(target):
     if failures:
         return False
     lib = os.path.join(out, "libvkd3d-shader.a" if target == "linux" else "vkd3d-shader.lib")
-    if os.path.exists(lib):
-        os.remove(lib)
+    for old in (lib, os.path.join(out, VKD3D_LIBC)):   # (the record stands for the library beside it)
+        if os.path.exists(old):
+            os.remove(old)
     subprocess.run([LLVM_AR, "rcs", lib, *objs], check=True)
-    if target == "linux":   # (what it was compiled for: build_game.py builds it again for another instruction set)
+    if target == "linux":   # (what it was compiled for: build_game.py builds it again for another instruction set, or with another C library's headers)
         isa.record(out, ISA, ISA_TOLD)
+        with open(os.path.join(out, VKD3D_LIBC), "w", encoding="utf-8", newline="\n") as f:
+            f.write(libc() + "\n")
     print(f"{target}: {lib} ({os.path.getsize(lib) / 1048576:.1f} MB)" + (f", for {ISA}" if target == "linux" else ""))
     return True
 

@@ -191,6 +191,59 @@ static inline void stv32(Cpu *c, int n, u64 a)  { st32(a, c->v[n].s[0]); }
 static inline void stv64(Cpu *c, int n, u64 a)  { st64(a, c->v[n].d[0]); }
 static inline void stv128(Cpu *c, int n, u64 a) { memcpy(RT_HOST(a), &c->v[n], 16); }
 
+/* Write marks (SSBU_STORE_MARKS=1 at the build): every store sets a byte for the 256 bytes of guest memory it is to, for the
+ * rollback, which then copies those alone. After the store, always: whoever sees the mark sees what was written. A mark at an
+ * address stands for the RT_MARK_REACH bytes after it too, over the end of its block. The table is below 2 GB, so that a mark
+ * at an address known at the build is one instruction; the runtime reserves it at start, whether it will be read or not.
+ * tools/occ_opt.c sets the same marks. nst..: a store whose mark comes later or that needs none (tools/lift.py plan_marks). */
+#ifdef SSBU_STORE_MARKS
+#define RT_MARK_LOW   0x6000000000ull       /* the guest memory it covers: 128 GiB, all there is to write to */
+#define RT_MARK_BYTES 0x2000000000ull
+#define RT_MARK_SHIFT 8
+#define RT_MARK_REACH 128
+#ifdef __APPLE__
+/* macOS: inside rt_guest_window() at guest offset [0x60000000, 0x80000000) (512 MB, unused by the game).
+ * Uses RT_MEMBASE (already in x17 in occ_arm.c), so no extra register is reserved. */
+#define RT_MARK_OF(a) ((u8 *)(uintptr_t)(RT_MEMBASE + ((u64)(a) >> RT_MARK_SHIFT)))
+#else
+#define RT_MARK_OF(a) ((u8 *)(uintptr_t)(((u64)(a) >> RT_MARK_SHIFT) - 0x50000000ull))
+#endif
+static inline void rt_mark(u64 a) { __atomic_store_n(RT_MARK_OF(a), 1, __ATOMIC_RELEASE); }
+#define RT_MARKED(T, N) \
+    static inline void nst##N(u64 a, T v) { st##N(a, v); } \
+    static inline void rt_mst##N(u64 a, T v) { st##N(a, v); rt_mark(a); } \
+    static inline void rt_msta##N(u64 a, T v) { sta##N(a, v); rt_mark(a); } \
+    static inline u32 rt_mcas##N(u64 a, u64 expect, u64 val) { u32 r = cas##N(a, expect, val); rt_mark(a); return r; }
+RT_MARKED(u8, 8) RT_MARKED(u16, 16) RT_MARKED(u32, 32) RT_MARKED(u64, 64)
+#define RT_MARKED_V(N) \
+    static inline void nstv##N(Cpu *c, int n, u64 a) { stv##N(c, n, a); } \
+    static inline void rt_mstv##N(Cpu *c, int n, u64 a) { stv##N(c, n, a); rt_mark(a); }
+RT_MARKED_V(8) RT_MARKED_V(16) RT_MARKED_V(32) RT_MARKED_V(64) RT_MARKED_V(128)
+static inline u32 rt_mcas128(u64 a, u64 expect_lo, u64 expect_hi, u64 lo, u64 hi) { u32 r = cas128(a, expect_lo, expect_hi, lo, hi); rt_mark(a); return r; }
+static inline void rt_mzva(u64 a) { rt_zva(a); rt_mark(a); }
+#define st8 rt_mst8
+#define st16 rt_mst16
+#define st32 rt_mst32
+#define st64 rt_mst64
+#define sta8 rt_msta8
+#define sta16 rt_msta16
+#define sta32 rt_msta32
+#define sta64 rt_msta64
+#define cas8 rt_mcas8
+#define cas16 rt_mcas16
+#define cas32 rt_mcas32
+#define cas64 rt_mcas64
+#define cas128 rt_mcas128
+#define stv8 rt_mstv8
+#define stv16 rt_mstv16
+#define stv32 rt_mstv32
+#define stv64 rt_mstv64
+#define stv128 rt_mstv128
+#define rt_zva rt_mzva
+#else
+static inline void rt_mark(u64 a) { (void)a; }
+#endif
+
 /* Scalar FP writes clear the rest of the vector register, as on AArch64. */
 static inline void wS(Cpu *c, int n, f32 v) { u32 b; memcpy(&b, &v, 4); c->v[n].d[0] = b; c->v[n].d[1] = 0; }
 static inline void wD(Cpu *c, int n, f64 v) { c->v[n].g[0] = v; c->v[n].d[1] = 0; }
@@ -595,6 +648,7 @@ static inline void rt_tbl(Cpu *c, int rd, int rn, int len, int rm, int q, int tb
 /* ld1-ld4 / st1-st4 over whole registers: `selem` registers are interleaved per element,
  * `rpt` repeats that for consecutive registers. */
 static inline void rt_ldst_multi(Cpu *c, int load, int rt, int rpt, int selem, int ebytes, int q, u64 addr) {
+    const u64 first = addr;   /* (64 bytes at most: one mark) */
     int elements = (8 << q) / ebytes;
     for (int r = 0; r < rpt; r++)
         for (int e = 0; e < elements; e++)
@@ -603,6 +657,7 @@ static inline void rt_ldst_multi(Cpu *c, int load, int rt, int rpt, int selem, i
                 if (load) memcpy(lane, RT_HOST(addr), ebytes);
                 else memcpy(RT_HOST(addr), lane, ebytes);
             }
+    if (!load) rt_mark(first);
     if (load && !q)
         for (int k = 0; k < rpt * selem; k++) c->v[(rt + k) & 31].d[1] = 0;
 }
@@ -610,6 +665,7 @@ static inline void rt_ldst_multi(Cpu *c, int load, int rt, int rpt, int selem, i
 /* Single-lane structure access, and ld1r-ld4r (load one element and replicate it). */
 static inline void rt_ldst_single(Cpu *c, int load, int replicate, int rt, int selem, int ebytes, int index,
                                   int q, u64 addr) {
+    const u64 first = addr;
     for (int s = 0; s < selem; s++, addr += ebytes) {
         V128 *v = &c->v[(rt + s) & 31];
         if (replicate) {
@@ -619,6 +675,7 @@ static inline void rt_ldst_single(Cpu *c, int load, int replicate, int rt, int s
         } else if (load) memcpy(v->b + index * ebytes, RT_HOST(addr), ebytes);
         else memcpy(RT_HOST(addr), v->b + index * ebytes, ebytes);
     }
+    if (!load && !replicate) rt_mark(first);
 }
 
 #ifdef __cplusplus

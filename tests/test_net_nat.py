@@ -17,6 +17,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -86,7 +87,7 @@ class Routers(ClientTest):
         guest = self.game(relay, protocol=3, name='Guest', SSBU_NET_TEST_NAT=guest_nat, **(guest_env or {}))
         host.join()
         guest.join()
-        session = secrets.token_bytes(16)
+        session = self.session = secrets.token_bytes(16)
         host.ldn(BCAST, R.LM_ADVERTISE, info_of(session, host.ip))
         self.assertTrue(until(lambda: session in server.lobby.listings))
         self.assertEqual(guest.list(), [host.ip])
@@ -139,7 +140,7 @@ class Routers(ClientTest):
         host, guest = self.room(3, 1)
         self.assert_direct(host, guest)
         self.assertTrue(any('next ones too' in line for line in guest.log), ''.join(guest.log))
-        self.assertTrue(any(re.search(r'Host: direct, via guessed', line) for line in guest.log), ''.join(guest.log))
+        self.assertTrue(any(re.search(r'Host: direct, via a guessed port', line) for line in guest.log), ''.join(guest.log))
 
     def test_ports_in_turn_without_a_nat_port_relays(self):
         """The same routers with a lobby that has no NAT port (as the lobbies before): nothing to guess from."""
@@ -175,6 +176,34 @@ class Routers(ClientTest):
             g.close()
             self.assertTrue(any(re.search(r'direct paths this session: 0 of 1 players introduced; relayed 1 \(.*both 1', line)
                                 for line in g.log), ''.join(g.log))
+
+    def test_path_lost_for_long_opens_once_and_stays(self):
+        """The straight path vanishes for longer than the quick hellos last, then comes back: it opens again once and
+        stays (the next hello could be 5 s away: without answers it went quiet and opened several times)."""
+        lost = Path(self.folder) / 'lost'
+        env = dict(SSBU_NET_TEST_LOSE=f'@{lost}')
+        host, guest = self.room(0, 0, host_env=env, guest_env=env)
+        self.assert_direct(host, guest)
+        said = lambda words: [sum(words in line for line in g.log) for g in (host, guest)]
+        def talk(secs, words=None):   # (as in a match: they talk, and the room is announced again now and then)
+            end = time.monotonic() + secs
+            while time.monotonic() < end and not (words and said(words) == [1, 1]):
+                host.ldn(BCAST, R.LM_ADVERTISE, info_of(self.session, host.ip, [guest.ip]))
+                host.datagram(guest.ip, b'a')
+                guest.datagram(host.ip, b'b')
+                time.sleep(0.2)
+
+        lost.write_bytes(b'')
+        try:
+            self.assertTrue(until(lambda: said('went quiet') == [1, 1], 5), ''.join(host.log + guest.log))
+            talk(7)
+        finally:
+            lost.unlink()
+        talk(7, 'the direct path opened')
+        talk(4)
+        self.assertEqual((said('went quiet'), said('the direct path opened')), ([1, 1], [1, 1]), ''.join(host.log + guest.log))
+        guest.received()
+        self.assert_direct(host, guest)
 
 
 if __name__ == '__main__':

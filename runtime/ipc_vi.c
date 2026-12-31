@@ -873,8 +873,8 @@ static u32 parcel_out(Out *o, u64 dst, u64 cap) {
     u32 total = 16 + o->size;
     if (!dst || total > cap) return 0;
     u32 h[4] = {o->size, 16, 0, 16 + o->size};
-    memcpy(P(void, dst), h, 16);
-    memcpy(P(void, dst + 16), o->d, o->size);
+    memcpy(G2W(dst, 16), h, 16);
+    memcpy(G2W(dst + 16, o->size), o->d, o->size);
     return total;
 }
 
@@ -929,13 +929,15 @@ static void transact(u32 code, In *in, Out *out, Cpu *c) {
         for (int i = 0; i < SLOTS; i++)
             if (queue.slots[i].has_buffer && queue.slots[i].state == FREE) { freemask |= 1ull << i; if (slot < 0) slot = i; }
         slot = vi_turn_pick(freemask, slot);   /* (in turn: see vi_last_dq) */
-        /* (round 4, SSBU_VI_DEQUEUE_WAIT_MS=<ms>, off unless set: with no free buffer the answer was "would block" at
+        /* (round 4, SSBU_VI_DEQUEUE_WAIT_MS=<ms>, 2 by default since OpenSmash runtime round 3, 0: off: with no free buffer the answer was "would block" at
          * once, and the buffer event stays signalled, so the game's main thread asked again some 3200 times a frame -
          * 8-9 ms of every frame at full speed on one core, measured by the rollback bench. With a wait, the call sleeps
          * here until a buffer comes free, at most that long, and only then says "would block": the same buffer at the
-         * same moment, the core left to the workers and the GPU's threads meanwhile.) */
+         * same moment, the core left to the workers and the GPU's threads meanwhile. OpenSmash runtime round 2, BF offline
+         * ABBA: the main thread's CPU 16.4 -> 3.6 ms a frame, frame times and late frames unchanged; two IDENTICAL stress
+         * pairs, -7..-10 ms of process CPU a frame in a rollback match.) */
         static int wait_ms = -1;
-        if (wait_ms < 0) { const char *e = getenv("SSBU_VI_DEQUEUE_WAIT_MS"); wait_ms = e && atoi(e) > 0 ? atoi(e) : 0; if (wait_ms > 20) wait_ms = 20; }
+        if (wait_ms < 0) { const char *e = getenv("SSBU_VI_DEQUEUE_WAIT_MS"); wait_ms = e && *e ? (atoi(e) > 0 ? atoi(e) : 0) : 2; if (wait_ms > 20) wait_ms = 20; }
         if (slot < 0 && wait_ms > 0) {
             extern void (*kernel_pace_hook)(int phase);
             if (kernel_pace_hook) kernel_pace_hook(2);   /* (the bench: the wait for the display begins here) */
@@ -951,7 +953,7 @@ static void transact(u32 code, In *in, Out *out, Cpu *c) {
             extern void (*kernel_pace_hook)(int phase);
             if (kernel_pace_hook) kernel_pace_hook(slot < 0 ? 2 : 3);
         }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         {   extern volatile LONG rb_vi_point; extern volatile LONG rb_fast;   /* (hle_rb_core.c rb_wait_point, called once this request is answered) */
             if (rb_fast <= 0) rb_vi_point = slot < 0 ? 2 : 1; }
 #endif
@@ -1080,8 +1082,8 @@ static u32 native_window(u64 dst, u64 cap) {
     u32 total = 16 + sizeof w + 4;
     if (!dst || cap < total) return 0;
     u32 h[4] = {sizeof w, 16, 4, 16 + sizeof w};
-    memcpy(P(void, dst), h, 16);
-    memcpy(P(void, dst + 16), w, sizeof w);
+    memcpy(G2W(dst, 16), h, 16);
+    memcpy(G2W(dst + 16, sizeof w), w, sizeof w);
     st32(dst + 16 + sizeof w, 0);   /* object table: the binder is at data offset 0 */
     return total;
 }
@@ -1132,8 +1134,8 @@ static void display_service(IpcObject *self, Ipc *ipc) {
     case 1000: {   /* ListDisplays -> count; DisplayInfo { name[0x40]; bool; pad; u64 layers, width, height } */
         u64 size, b = ipc_out_buffer(ipc, 0, &size);
         if (b && size >= 0x60) {
-            memset(P(void, b), 0, 0x60);
-            memcpy(P(void, b), "Default", 8);
+            memset(G2W(b, 0x60), 0, 0x60);
+            memcpy(G2W(b, 8), "Default", 8);
             st8(b + 0x40, 1);
             st64(b + 0x48, 1); st64(b + 0x50, WIDTH); st64(b + 0x58, HEIGHT);
             ipc_wrote(ipc, 0, 0x60);
