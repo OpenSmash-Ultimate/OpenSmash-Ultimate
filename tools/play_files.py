@@ -7,8 +7,9 @@ file changes nothing: the runtime leaves out the ones listed here. A line is one
 (key), so a file changed afterwards is counted again by itself.
 
 A skin in a costume slot of its own (c08 and up) brings the fighter's small parameters of a slot along (update.prc, ik.prc,
-flip.prc, scharge.prc: the game's eight slots have the same ones). The game has no file of that path, so it is compared with the
-fighter's own slots: such a line ends in "slot" (0.6.6 and 0.6.7 count those files, and mod_play.h tells them so).
+flip.prc, scharge.prc: the game's eight slots have the same ones, but for Joker's c06-c07 and Olimar's c04-c07, whose lists of
+bones differ). The game has no file of that path, so it is compared with the fighter's own slots: such a line ends in "slot"
+(0.6.6 and 0.6.7 count those files, and mod_play.h tells them so).
 
 Written as the mods are applied (tools/skyline.py sync's callers: mods.py, os_mods.py). What was compared once is kept in
 play_files.json (dump/skyline): a file is read again when its size or time changed, and the game's file table only for a
