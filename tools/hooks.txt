@@ -58,3 +58,19 @@
 # (rollback) the Lua collector step the main loop runs while its frame has time left: hle_rb_core.c rb_gc_step sets the
 # loop limit (x20) to end the loop in a frame run again (SSBU_RB_GC_RERUN=0)
 exact-callee 71038fec40 16 words, sha256 cf7b0b812eb864d3 lua_collector_step
+
+# (ultrawide) What host.c hooks to place the HUD and the views in a wider picture. The game calls these directly (a bl or b
+# to each, seen in main), and only Windows can patch a function's entry (hle_detour.c): without a slot the direct calls
+# missed the hooks on Linux (#849). host.c's other seven HUD functions have no direct call.
+hookable 71000589a0 16 words, sha256 441f29974edc114a pane_global_matrix
+hookable 7100058700 16 words, sha256 261a89b3f5caa395 pane_calculate
+hookable 71004fdc10 16 words, sha256 95e3999e1adcce37 fight_camera_update
+hookable 71004fe4f0 16 words, sha256 f7e959858ada9904 fight_camera_framing
+hookable 71004fec80 16 words, sha256 c235fe5bcc7dc0e4 fight_camera_move
+hookable 7103555140 16 words, sha256 6cf77dff53395121 camera_copy
+hookable 7103747820 16 words, sha256 9b10e36823628828 frame_prepare
+hookable 7101341670 16 words, sha256 db12d8437ff8c017 hud_projection_0
+hookable 710134c690 16 words, sha256 ecaa40bce2945716 hud_projection_1
+hookable 71013a3f50 16 words, sha256 114a4ef61baf8cda hud_projection_4
+hookable 71013a53d0 16 words, sha256 2f1a07cb06332404 hud_projection_5
+hookable 71013a67c0 16 words, sha256 096b927ab7f736b1 hud_projection_6
