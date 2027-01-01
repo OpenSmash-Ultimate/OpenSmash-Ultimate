@@ -125,14 +125,14 @@ HARNESS = r'''
 #include <string.h>
 typedef uint64_t u64; typedef uint32_t u32; typedef uint8_t u8;
 #define LOG(...) (printf("log: " __VA_ARGS__), printf("\n"))
-typedef struct { u64 ui_chara, base; int start; } Redirect;
+typedef struct { u64 ui_chara, base; int start, count; } Redirect;
 static Redirect redirects[64];
 static u32 redirect_n;
 %(load)s
 /* argv: the list file; prints the redirect table after a plugin's (CSK) character and the list */
 int main(int argc, char **argv) {
     (void)argc;
-    redirects[redirect_n++] = (Redirect){0xfee536919ull, 0, 120};
+    redirects[redirect_n++] = (Redirect){0xfee536919ull, 0, 120, 8};
     load_prcxml_redirects(argv[1]);
     for (u32 r = 0; r < redirect_n; r++) printf("%%llx %%d\n", (unsigned long long)redirects[r].ui_chara, redirects[r].start);
     return 0;
