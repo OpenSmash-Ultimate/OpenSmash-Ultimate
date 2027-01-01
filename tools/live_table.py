@@ -49,6 +49,8 @@ IN_A_MODE = {"ui/param/standard/standard_common.prc",   # (Classic Mode's routes
              "ui/layout/info/info_melee/info_melee/layout.arc"}   # (a match's damage meters)
 # ... and what may stay the game's until its next start: nothing is missing without it
 CAN_WAIT = {"ui/param/database/ui_tips_db.prc"}
+# What a match's rules don't count on
+SEEN_OR_HEARD = re.compile(r"(camera|effect|sound|ui)/")
 # Folders in a mod that some plugin reads as the game starts (Dionysus' fighters: database/*.json)
 AT_START = {"database"}
 
@@ -425,6 +427,14 @@ def missing_shares(table, config, new):
     return n
 
 
+def for_its_costumes(table, path, data, costumes):
+    """A mod's file over one the game's costumes read with one costume's folder (seen: Vegito's cameras over Captain Falcon's
+    c00). What is only seen or heard stays the game's for those, and the mod's costumes that share it get the mod's: returned.
+    None: it is the mod's for all of them, as in a game that starts with the mod."""
+    mine = [t for t in costumes if table.path_index(t) is None]
+    return mine if mine and SEEN_OR_HEARD.match(path) and not any([table.add_file(t, data) for t in mine]) else None
+
+
 def add(root, work, data_at, file_section, log=print):
     tree = mods.Tree(root)
     names = {"s": [], "l": [], "n": []}
@@ -513,6 +523,9 @@ def add(root, work, data_at, file_section, log=print):
                     raise NewGame(f"{mod.name}: {path} can't be made of its text ({e})")
                 left.append((path[:-3] + "yml", f"the .bin beside it is used ({e})"))
     shared_from = {t.lower(): s.lower() for key in ("share-to-vanilla", "share-to-added") for s, ts in config[key].items() for t in ts}
+    shares_of = {}
+    for t, s in shared_from.items():
+        shares_of.setdefault(s, []).append(t)
     patches = {}
     for mod in new:
         for path, sources in mod.patches.items():
@@ -569,10 +582,13 @@ def add(root, work, data_at, file_section, log=print):
             data = raw if raw is not None else read(src)
             sharers = table.sharers(path) or []
             if len(sharers) > 1 and not all(same(h) == data for h in sharers):
-                if not table.own_file(path, data):
-                    raise NewGame(f"{path} is other costumes' file too")
-                added.append(path)
-                continue
+                if table.own_file(path, data):
+                    added.append(path)
+                    continue
+                mine = for_its_costumes(table, path, data, [t for t in shares_of.get(path, ()) if t not in content])
+                if mine:
+                    added += mine
+                    continue
             if raw is not None:   # (made here: kept beside the rest, where the game reads it from)
                 src = os.path.join(work, f"made{replaced}.bin")
                 with open(src, "wb") as f:
