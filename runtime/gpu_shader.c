@@ -2101,14 +2101,12 @@ static int vertex_input = -1;   /* (as exact_f16; the tools ask the environment 
 void shader_set_vertex_input(int on) { __atomic_store_n(&vertex_input, on != 0, __ATOMIC_RELEASE); }
 int shader_vertex_input(void) {
     int v = __atomic_load_n(&vertex_input, __ATOMIC_ACQUIRE);
-#ifdef __linux__
     if (v < 0) {
         const char *e = getenv("SSBU_VK_VERTEX_INPUT");
         int want = e && *e && atoi(e) != 0, none = -1;
         __atomic_compare_exchange_n(&vertex_input, &none, want, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
         v = __atomic_load_n(&vertex_input, __ATOMIC_ACQUIRE);
     }
-#endif
     return v > 0;
 }
 

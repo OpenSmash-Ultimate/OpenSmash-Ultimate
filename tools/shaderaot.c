@@ -359,13 +359,15 @@ static int info_write(const char *dir, u64 file_hash, u32 vs_outputs, const Shad
     fprintf(stderr, "a program's description could not be written: %s\n", path);
     return 0;
 }
-typedef struct InfoSeen { InfoRecord r; ShaderInfo info; int ok; } InfoSeen;
+typedef struct InfoSeen { InfoRecord r; ShaderInfo info; int ok; u64 table; } InfoSeen;   /* (table: what the jump tables hold, INFO_TABLES) */
 static InfoSeen *infos;
 static u32 ninfos, infos_cap;
 static void info_seen(const InfoRecord *r, const u8 *data, void *user) {
     (void)user;
     if (ninfos == infos_cap) { infos_cap = infos_cap * 2 + 1024; infos = realloc(infos, infos_cap * sizeof *infos); if (!infos) exit(1); }
     infos[ninfos].r = *r;
+    infos[ninfos].table = 0;
+    if (r->stage & INFO_TABLES && r->bytes >= 8) memcpy(&infos[ninfos].table, data, 8);
     infos[ninfos].ok = info_unpack(data, r->bytes, &infos[ninfos].info) && info_fits(&infos[ninfos].info, r->stage);
     ninfos++;
 }
@@ -381,6 +383,12 @@ static void infos_load(const char *dir) {
     if (all && fread(all, 1, (size_t)n, f) == (size_t)n) info_each(all, (size_t)n, spv_version(), spirv_glslang_version(), info_seen, NULL);
     free(all);
     fclose(f);
+}
+static int info_table_known(u64 hash, int stage, u32 vs_outputs, u64 table, const char *dir) {
+    if (!infos) infos_load(dir);
+    for (u32 i = 0; i < ninfos; i++)
+        if (infos[i].table == table && infos[i].r.hash == hash && infos[i].r.stage == (stage | INFO_TABLES) && infos[i].r.vs_outputs == vs_outputs) return 1;
+    return 0;
 }
 /* (--infos-check, --infos-only) one key: "same", "differs", "none" (no record), "made", "unwritten", "unfit" (it can have
  * none), "tables", "untranslated" */
@@ -446,8 +454,8 @@ static int spirv_write(char *hlsl, int stage, const char *name, const char *path
     count.spirv++;
     return SPV_MADE;
 }
-/* The files of a program with jump tables, one for each content listed: SPV_TABLES when there is none. (No record beside them: the
- * game translates such a program at its first draw, to read its tables.) */
+/* The files of a program with jump tables, one for each content listed: SPV_TABLES when there is none; and what
+ * the translation says of each (gpu_shader_info.h). */
 static int spirv_tables(Program *p, int stage, u32 vs_outputs, const ShaderInfo *info, const char *name, const char *dir) {
     int got = SPV_TABLES;
     const char *at = NULL;
@@ -456,10 +464,17 @@ static int spirv_tables(Program *p, int stage, u32 vs_outputs, const ShaderInfo 
         Constants constants;
         ShaderInfo again;
         shader_cache_file_spv_v(path, sizeof path, dir, spv_version(), stage, p->hash, vs_outputs, table, spirv_glslang_version());
-        if (exists(path)) { if (got == SPV_TABLES) got = SPV_EXISTING; continue; }
+        int there = exists(path);
+        if (there && (!infos_wanted() || info_table_known(p->hash, stage, vs_outputs, table, dir))) { if (got == SPV_TABLES) got = SPV_EXISTING; continue; }
         if (!constants_find(p, info, table, &constants)) { fprintf(stderr, "%s: the listed jump table %016llx is not behind it\n", name, (unsigned long long)table); continue; }
         char *hlsl = translate_spirv(p, stage, vs_outputs, 0, &again, &constants);
         if (!hlsl) { count.spirv_failed++; return SPV_FAILED; }
+        if (infos_wanted()) {
+            char infos_file[1200];
+            info_path(infos_file, sizeof infos_file, dir, spv_version(), spirv_glslang_version());
+            info_add_table(infos_file, spv_version(), spirv_glslang_version(), p->hash, vs_outputs, &again, table);
+        }
+        if (there) { free(hlsl); if (got == SPV_TABLES) got = SPV_EXISTING; continue; }
         if ((got = spirv_write(hlsl, stage, name, path)) == SPV_FAILED) return got;
     }
     return got;
@@ -793,7 +808,44 @@ static int print_inputs(Program *prog, u32 total) {
     return 0;
 }
 
+/* "--sums <list>": a list of pipelines gets each record's sum (runtime/gpu_vk.c WarmRecord: kind, sum, the rest; desc_hash of the rest).
+ * tools/shaders/computed.py writes the records and leaves the sums to this. */
+static int write_sums(const char *path) {
+    FILE *f = fopen(path, "r+b");
+    u32 head[8], r[256];
+    if (!f || fread(head, 4, 8, f) != 8 || head[2] < 12 || head[2] > sizeof r || head[2] % 4) { fprintf(stderr, "%s is no list of pipelines\n", path); return 1; }
+    u32 words = head[2] / 4, n = 0;
+    fseek(f, 0, SEEK_END);
+    long long left = (ftell(f) - 32) / head[2];
+    u32 *all = malloc((size_t)(left ? left : 1) * head[2]);
+    fseek(f, 32, SEEK_SET);
+    if (!all || fread(all, head[2], (size_t)left, f) != (size_t)left) { fprintf(stderr, "%s cannot be read\n", path); return 1; }
+    for (; n < (u32)left; n++) {
+        u64 h = 1469598103934665603ull;
+        for (u32 i = 2; i < words; i++) h = (h ^ all[n * words + i]) * 0x100000001B3ull;
+        all[n * words + 1] = (u32)(h >> 32 ^ h);
+    }
+    fseek(f, 32, SEEK_SET);
+    int bad = fwrite(all, head[2], (size_t)left, f) != (size_t)left;
+    if (fclose(f) || bad) { fprintf(stderr, "%s cannot be written\n", path); return 1; }
+    return 0;
+}
+/* "--names <file>" (with --dry): the programs by their number in the pack, for tools/shaders/computed.py: each one's hash, what a vertex
+ * program outputs, and 0 for a vertex program, 1 for a pixel program, 2 for one that no record can name (not translated, jump tables). */
+static int write_names(const Program *prog, u32 total, const char *path) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return 1;
+    for (u32 i = 0; i < total; i++) {
+        const Program *p = &prog[i];
+        int vertex = p->stage == SHADER_VERTEX, good = vertex ? p->ok && !p->ntables : p->size > 0x50 && p->hash;
+        struct { u64 hash; u32 outputs, kind; } name = {p->hash, vertex ? p->outputs : 0, good ? !vertex : 2};
+        fwrite(&name, sizeof name, 1, f);
+    }
+    return fclose(f) != 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--sums")) return write_sums(argv[2]);
 #ifdef SPV_PARTS
     if (argc == 2 && !strcmp(argv[1], "--spirv-version")) {
         char why[300];
@@ -809,7 +861,7 @@ int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "usage: shaderaot <pack> <cache dir> [<part> <parts>] [--dry] [--keys <file>] [--serve] [--spirv]\n"); return 2; }
     const char *dir = argv[2];
     int dry = 0, serve = 0, positional = 0, spirv = 0, inputs = 0;
-    const char *share = NULL, **shares = calloc((size_t)argc, sizeof *shares);
+    const char *names = NULL, *share = NULL, **shares = calloc((size_t)argc, sizeof *shares);
     u32 share_first = 0, share_every = 1, nshares = 0;
     part = 0;
     parts = 1;
@@ -825,6 +877,7 @@ int main(int argc, char **argv) {
             if (!share_every) { fprintf(stderr, "bad share\n"); return 2; }
         }
         else if (!strcmp(argv[a], "--vertex-known") && a + 1 < argc) shares[nshares++] = argv[++a];
+        else if (!strcmp(argv[a], "--names") && a + 1 < argc) names = argv[++a];
         else if (!strcmp(argv[a], "--spirv")) spirv = 1;
         else if (!strcmp(argv[a], "--spirv-only")) spirv = spirv_only = 1;
         else if (!strcmp(argv[a], "--infos-only")) { spirv = spirv_only = 1; infos_mode = INFOS_ONLY; }
@@ -929,6 +982,7 @@ int main(int argc, char **argv) {
         }
         for (u32 m = 0; m < p->nmasks; m++) progress_of += to_count(p->hash * 5 ^ p->masks[m]);
     }
+    if (names && write_names(prog, total, names)) fprintf(stderr, "%s cannot be written\n", names);
     fprintf(stderr, "progress 0 %u\n", progress_of);   /* (the total, before the first compile) */
     fflush(stderr);
     /* this part's keys, in the pack's order: vertex and pixel ones come mixed, so the pace stays

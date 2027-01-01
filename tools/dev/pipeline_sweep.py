@@ -105,7 +105,7 @@ FINAL_AT = "600,900"   # SSBU_DEBUG_FINAL: the fighters' Final Smashes in turn, 
 
 WARM_HEAD = 32
 WARM_RECORD = 440
-WARM_MAX = 65536 * 9 // 10   # (gpu_vk.c WARM_RECORDS, less a tenth for what each card adds to its own list)
+WARM_MAX = 131072 * 9 // 10   # (gpu_vk.c WARM_RECORDS, less a tenth for what each card adds to its own list)
 STAGE_NAMES = ("vs", "ps", "cs")
 
 

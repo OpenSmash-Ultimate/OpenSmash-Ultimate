@@ -12,6 +12,7 @@ it is now, reads only, takes no lock and starts nothing.
   missing   what the last run could not make, by its cause (MISSING): pipelines, and the programs that cannot be translated; the names in
             prepared_missing.txt; {} when there is nothing. No reason to say another state than ready: a new run would find the same.
             (A file that could not be written is another thing: that run has failed.)
+  files     what the shader files were made from (shader_aot.files_of), once they are all there: a run that finds it so asks the driver alone
   dead      runs in a row that ended without a word and had got nowhere (DEAD_RUNS of them: failed)
   pid, born, started, at       the run, and when it last wrote
 """
@@ -37,7 +38,7 @@ NEW_ENOUGH = 20      # (a run that made this many new ones got somewhere)
 EXIT = {"none": 0, "disk_full": 10, "driver": 11, "program": 12, "no_vulkan": 13, "other": 1}
 STOPPED = 20         # (a game was started, or it was closed: no failure)
 PIPELINE_S = 0.0105  # (what one takes with every processor at it: 10 and 4 processors gave the same, 24/12; until this run's own pace is known)
-WHY = {"list": "the list of shaders is a new one", "driver": "the graphics driver is another version", "cards": "the graphics card is another one",
+WHY = {"list": "the list of shaders is a new one", "driver": "the graphics driver is another version", "cards": "the game draws with another graphics card",
        "files": "this version reads other shader files", "draws": "the game draws with another renderer now", "exe": "the game is in another folder"}
 WHY_MAC = dict(WHY, driver="macOS is another version", cards="it is another Mac")   # (parts whose "draws" is "metal": tools/mac/shader_state.py)
 
@@ -104,8 +105,7 @@ LIBRARIES = ("/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/
 
 
 def cards_linux(drm="/sys/class/drm", nvidia="/sys/module/nvidia/version", libraries=LIBRARIES):
-    """As cards_windows. An Intel processor's own graphics (PCI bus 0) are left out when another card is there: the game takes that
-    one (runtime/gpu_vk.c kind_rank). A driver of Mesa's has no version to read: its file's size and date."""
+    """As cards_windows. A driver of Mesa's has no version to read: its file's size and date."""
     import glob
 
     def line(path):
@@ -114,7 +114,7 @@ def cards_linux(drm="/sys/class/drm", nvidia="/sys/module/nvidia/version", libra
                 return f.readline().strip().lower().removeprefix("0x")
         except OSError:
             return ""
-    found, separate = [], []
+    found = []
     for path in sorted(glob.glob(os.path.join(drm, "card[0-9]*", "device"))):
         vendor = line(os.path.join(path, "vendor"))
         if not vendor:
@@ -128,11 +128,8 @@ def cards_linux(drm="/sys/class/drm", nvidia="/sys/module/nvidia/version", libra
                     break
                 except OSError:
                     continue
-        card = (f"{vendor}:{line(os.path.join(path, 'device'))}", version.strip() or "?")
-        found.append(card)
-        if vendor != "8086" or not os.path.basename(os.path.realpath(path)).startswith("0000:00:"):
-            separate.append(card)
-    return sorted(set(separate or found))
+        found.append((f"{vendor}:{line(os.path.join(path, 'device'))}", version.strip() or "?"))
+    return sorted(set(found))
 
 
 def cards_mac():
@@ -296,6 +293,10 @@ class Run:
         self.warm = bool(was) and was["state"] == "ready" and was.get("cards") == pairs(parts)
         died = same and was["state"] == "running"
         self.resumed = bool(was and was["state"] == "running")   # (the last run ended without a word: what it was at counts for this one)
+        self.files = str((was or {}).get("files") or "")   # (what the files that are there were made from)
+        self.read_from = ""   # (what the game's files were when this run began to read them: a mod may be applied meanwhile)
+        self.unread = 0   # (files of the game this run could not read: the next one reads them all again)
+        self.no_file = int(((was or {}).get("missing") or {}).get("no_file") or 0)
         self.steps = {"files": [0, 0], "pipelines": [0, 0], "direct3d11": [0, 0], "warm": [0, 0]}   # (warm: Linux with Direct3D 11, shader_aot.warm_shaders)
         self.fresh = {}
         self.pace = {}   # (step: when it was first counted, and at how many)
@@ -303,8 +304,8 @@ class Run:
         self.over = False
         self.r = {"state": "running", "key": key_of(parts), "parts": short(parts), "cards": pairs(parts), "done": 0, "total": 0, "left_s": None, "what": "Getting ready", "why": "", "code": "none",
                   "tries": int(was.get("tries") or 0) if same and was["state"] != "ready" else 0, "given_up": False, "dead": dead_runs(was) if died else 0, "new": 0,
-                  "missing": (was.get("missing") or {}) if same else {},   # (the pipelines are not made again then: what the run that made them said)
-                  "pid": os.getpid(), "born": born(os.getpid()), "started": now(), "at": now()}
+                  "missing": (was.get("missing") or {}) if same else {"no_file": self.no_file} if self.no_file else {},   # (what the run that made them said; the programs without a file until the driver's part has counted them)
+                  "files": self.files, "pid": os.getpid(), "born": born(os.getpid()), "started": now(), "at": now()}
         if self.r["dead"] >= DEAD_RUNS:   # (said as failed since: this is a try of its own)
             self.r["tries"] += 1
             self.r["dead"] = 0
@@ -325,6 +326,11 @@ class Run:
                 with self.lock:
                     self.write(True)
         threading.Thread(target=go, daemon=True).start()
+
+    def files_made(self, of):
+        with self.lock:
+            self.r["files"] = of
+            self.write(True)
 
     def made_for(self, parts):
         with self.lock:

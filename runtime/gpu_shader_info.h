@@ -6,7 +6,8 @@
  * processes can add at once). A record is tied to the program's code (hash: the cache's 64-bit hash of it, with the vertex
  * outputs a pixel program was made for) and, by the seed of its sum, to the translator's version, glslang's and the
  * struct's layout: one that does not fit is not taken, and the program is then translated at its first use, as before.
- * A program with jump tables depends on a draw's constant buffers: it has no record. */
+ * A program with jump tables depends on a draw's constant buffers: a record for each content of the tables that is known, its stage with
+ * INFO_TABLES in it and the content's hash (gpu_vk.c table_hash) before the bytes. */
 #pragma once
 #include <stddef.h>
 #include <stdio.h>
@@ -20,7 +21,8 @@
 
 typedef struct InfoRecord { u64 hash; u32 vs_outputs, sum; u16 stage, bytes; u32 magic; } InfoRecord;   /* (then the bytes, filled up to 8) */
 #define INFO_MAGIC 0x31495353u
-enum { INFO_PACKED_MAX = 2 * sizeof(ShaderInfo) + 8 };
+#define INFO_TABLES 0x8000u
+enum { INFO_PACKED_MAX = 2 * sizeof(ShaderInfo) + 16 };
 
 static inline void info_path(char *path, size_t size, const char *dir, unsigned spv, unsigned glslang) {
     snprintf(path, size, "%s/shader_infos1_g%u.%08x.bin", dir, spv, glslang);
@@ -75,13 +77,20 @@ static inline int info_fits(const ShaderInfo *info, int stage) {
         if (info->tex[i].type > TEX_ARRAY_CUBE || info->tex[i].shadow > 1) return 0;
     return 1;
 }
-/* One record added at the file's end. */
-static inline int info_add(const char *path, unsigned spv, unsigned glslang, u64 hash, u32 vs_outputs, const ShaderInfo *info) {
+/* The same for one with jump tables. */
+static inline int info_fits_tables(const ShaderInfo *info, int stage) {
+    ShaderInfo k = *info;
+    k.ntables = 0;
+    return info->ntables && info->ntables <= sizeof info->table / sizeof *info->table && info_fits(&k, stage);
+}
+/* One record added at the file's end. table: the hash of what the program's jump tables hold, 0 for a program without. */
+static inline int info_add_table(const char *path, unsigned spv, unsigned glslang, u64 hash, u32 vs_outputs, const ShaderInfo *info, u64 table) {
     union { InfoRecord r; u8 b[sizeof(InfoRecord) + INFO_PACKED_MAX + 8]; } u;
-    if (!info_fits(info, info->stage)) return 0;
+    if (!(table ? info_fits_tables(info, info->stage) : info_fits(info, info->stage))) return 0;
     memset(&u, 0, sizeof u);
-    u32 n = info_pack(info, u.b + sizeof(InfoRecord));
-    u.r = (InfoRecord){hash, vs_outputs, 0, (u16)info->stage, (u16)n, INFO_MAGIC};
+    u32 before = table ? sizeof table : 0, n = before + info_pack(info, u.b + sizeof(InfoRecord) + before);
+    if (table) memcpy(u.b + sizeof(InfoRecord), &table, sizeof table);
+    u.r = (InfoRecord){hash, vs_outputs, 0, (u16)(info->stage | (table ? INFO_TABLES : 0)), (u16)n, INFO_MAGIC};
     u.r.sum = info_sum(&u.r, u.b + sizeof(InfoRecord), spv, glslang);
     u32 size = (u32)sizeof(InfoRecord) + ((n + 7) & ~7u);
 #ifdef _WIN32
@@ -98,6 +107,9 @@ static inline int info_add(const char *path, unsigned spv, unsigned glslang, u64
     close(f);
     return put == (long)size;
 #endif
+}
+static inline int info_add(const char *path, unsigned spv, unsigned glslang, u64 hash, u32 vs_outputs, const ShaderInfo *info) {
+    return info_add_table(path, spv, glslang, hash, vs_outputs, info, 0);
 }
 /* Each record of a file read whole that fits: told to `each`. A cut or foreign one is passed over, a byte at a time,
  * to the next. */

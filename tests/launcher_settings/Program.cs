@@ -126,10 +126,11 @@ static partial class Tests
             "g1002.01100600_ps_4e9c6d74942d892b_00000007_0000000000000000.spv",
             "g1001_cs_4e9c6d74942d892b_00000000_0000000000000000.spv",
             "m1003_vs_4e9c6d74942d892b_000000ff_0000000000000000.metal",
-            "vulkan_10de_2d05.pipelines", "vulkan_10de_2d05.warm", "vulkan_10de_2d05.warm.warming", "vulkan_10de_2d05.warm.capped",
+            "vulkan_10de_2d05.pipelines", "vulkan_10de_2d05.warm.warming", "vulkan_10de_2d05.warm.capped", "vulkan_10de_2d05.warm.ready", "vulkan_10de_2d05.warm.not-kept",
+            "vulkan_10de_2d05.warm.passed-over", "vulkan_10de_2d05.warm.load-safe", "vulkan_ready.txt", "pipelines_computed.warm", "stored.txt",
             "vulkan_10de_2d05.pipelines.1234.tmp", "vulkan_10de_2d05.pipelines.vk99.tmp",
         };
-        string[] kept = { "drawn_keys.txt", "notes.txt", "vulkan_pipelines.warm", "v10_vs_readme.txt", "g1002.spv" };
+        string[] kept = { "drawn_keys.txt", "vulkan_10de_2d05.warm", "notes.txt", "vulkan_pipelines.warm", "v10_vs_readme.txt", "g1002.spv" };
         foreach (var f in gone.Concat(kept)) File.WriteAllText(Path.Combine(dir, f), "x");
         string[] outside =
         {

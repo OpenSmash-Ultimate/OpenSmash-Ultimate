@@ -117,7 +117,7 @@ class MarkerTests(unittest.TestCase):
         header = Path(S.ROOT, "runtime", "gpu_shader_cache.h").read_text(encoding="utf-8")
         version = S.cache_version() * 100 + int(S.SPV_VERSION.search(header).group(1))
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SSBU_SHADER_SHARE": "1"}):
-            plain, exact = sorted(S.spirv_siblings("g%d.0000000b" % version))
+            plain, _card_fetches, exact, _both = sorted(S.spirv_siblings("g%d.0000000b" % version))
             self.assertNotEqual(plain, exact)
             S.write_vulkan_ready(d, exact)
             S.write_vulkan_ready(d, plain)

@@ -7,8 +7,11 @@
  *   words FOUND MB        nv_cache_setting_words: "words TEXT"
  *   setup DIR             nv_cache_vulkan_setup(DIR): "setup PROCESS|CRT", __GL_SHADER_DISK_CACHE_PATH as the
  *                         process and this program's C runtime see it after ("-": not set)
+ *   first DIR             nv_cache_first(DIR, 0): "first MOVED"; newest DIR: nv_cache_first(DIR, 1)
+ *   used DIR              nv_cache_in_use(DIR): "used 0|1"
  *   check                 the driver's settings and folders, on the check's thread, waited for (its log lines on stderr) */
 #include "../../runtime/gpu_nvcache.c"
+#include "../../runtime/gpu_nvcache_order.c"
 
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
@@ -28,6 +31,11 @@ int main(int argc, char **argv) {
             if (!GetEnvironmentVariableA("__GL_SHADER_DISK_CACHE_PATH", v, sizeof v)) strcpy(v, "-");
             const char *c = getenv("__GL_SHADER_DISK_CACHE_PATH");
             printf("setup %s|%s\n", v, c ? c : "-");
+        } else if ((!strcmp(argv[i], "first") || !strcmp(argv[i], "newest")) && i + 1 < argc) {
+            int newest = argv[i][0] == 'n';
+            printf("first %u\n", nv_cache_first(argv[++i], newest));
+        } else if (!strcmp(argv[i], "used") && i + 1 < argc) {
+            printf("used %d\n", nv_cache_in_use(argv[++i]));
         } else if (!strcmp(argv[i], "check")) {
             check_main((void *)(intptr_t)1);
             printf("check\n");

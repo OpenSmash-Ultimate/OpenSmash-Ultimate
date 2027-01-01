@@ -54,7 +54,6 @@ of an earlier run, which is the floor: 450 CPU-minutes over 14, with the two lon
 import argparse
 import collections
 import concurrent.futures
-import contextlib
 import fnmatch
 import glob
 import hashlib
@@ -87,6 +86,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arc as A    # noqa: E402
 import bigdir   # noqa: E402
 import shader_ready as R   # noqa: E402
+from shaders import card as C, computed, stored   # noqa: E402
 from progress import bar, time_left   # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -113,7 +113,7 @@ def containers(arc):
     """(extension, (offset, stored size, size, flags)) of every distinct .eff/.nushdb/.arc. A file there is once per region (0x8000) or
     language (0x10000) has an empty entry and then one for each: all of them (left out until 25/12, and with Shulk's effects,
     ef_shulk.eff, 59 programs that listed pipelines are made of)."""
-    want = {A.hash40(e): e for e in ("eff", "nushdb", "arc")}
+    want = {A.hash40(e): e for e in ("eff", "nushdb", "arc", "nufxlb")}
     seen, out = set(), []
     off, size, count = arc.tab["paths"]
     progress = getattr(containers, "_progress", None)
@@ -174,7 +174,12 @@ def add_file(programs, ids, data, step, start):
 
 
 def file_programs(data, step, start):
-    """[(stage, bytes)] of the programs in one file's bytes (at start + a multiple of step), in order. A picture may hold a header's
+    """[(stage, bytes)] of the programs in one file's bytes, in order: placed_programs without their places."""
+    return [(stage, blob) for _at, stage, blob in placed_programs(data, step, start)]
+
+
+def placed_programs(data, step, start):
+    """[(offset, stage, bytes)] of the programs in one file's bytes (at start + a multiple of step), in order. A picture may hold a header's
     first bytes too: with nothing where the code begins (0x50) it is no program."""
     mv = memoryview(data)
     at = [k for k in (m.start() for m in HEADER_START.finditer(data))
@@ -183,7 +188,7 @@ def file_programs(data, step, start):
     for j, k in enumerate(at):
         end = min(len(data), k + MAX_PROGRAM, at[j + 1] if j + 1 < len(at) else len(data))
         blob = bytes(mv[k:end])
-        out.append((0 if blob[0] & 0x1F == 1 else 1, blob))
+        out.append((k, 0 if blob[0] & 0x1F == 1 else 1, blob))
     return out
 
 
@@ -252,32 +257,38 @@ def list_jobs():
 
 def _scan_share(cfg, base, boxes, with_compute=False):
     """(a worker of find_programs) The programs of these container files: ({digest: (stage, bytes)}, [[digest]] of each
-    file in order, add_compute's of them all). A file that can't be read or decompressed raises: find_programs then does it all itself, with its
+    file in order, add_compute's of them all, what they say of the pipelines). A file that can't be read or decompressed raises: find_programs then does it all itself, with its
     retries and counts."""
     image = A.RomfsImage(cfg)
-    known, files, compute = {}, [], {}
+    known, files, compute, said = {}, [], {}, computed.Said()
     try:
         for ext, (off, stored, size, flags) in boxes:
             data = image.read(base + off, stored)
             if flags & 3:
                 data = A.zstd_decompress(data, size)
-            step, start = (8, 0) if ext == "nushdb" else (256, 0x30)
-            here = []
-            for stage, blob in file_programs(data, step, start):
+            here, places = [], {}
+            for at, stage, blob in container_programs(ext, data):
                 key = hashlib.blake2b(blob, digest_size=16).digest()
                 known.setdefault(key, (stage, blob))
                 here.append(key)
+                places[at] = key
             files.append(here)
-            if with_compute:
-                add_compute(compute, data, step)
+            said.read(ext, data, places)
+            if with_compute and ext != "nufxlb":
+                add_compute(compute, data, 8 if ext == "nushdb" else 256)
     finally:
         image.close()
-    return known, files, compute
+    return known, files, compute, said
 
 
-def scan_parallel(cfg, boxes, report, compute=None):
+def container_programs(ext, data):
+    """placed_programs of a container file, by its kind."""
+    return [] if ext == "nufxlb" else placed_programs(data, *((8, 0) if ext == "nushdb" else (256, 0x30)))
+
+
+def scan_parallel(cfg, boxes, report, compute=None, said=None):
     """Each file's programs, in the files' order, by list_jobs() processes: an iterator of [(digest, stage, bytes)]; compute,
-    a dict: their compute programs into it. None when it is not worth it, or when any file could not be read."""
+    a dict: their compute programs into it; said (computed.Said): what the files say of the pipelines. None when it is not worth it, or when any file could not be read."""
     jobs = list_jobs()
     if not cfg or jobs <= 1 or len(boxes) < 200:
         return None
@@ -300,9 +311,11 @@ def scan_parallel(cfg, boxes, report, compute=None):
     try:
         with ProcessPoolExecutor(min(jobs, len(shares))) as pool:
             for job in [pool.submit(_scan_share, cfg, base, share, compute is not None) for share in shares]:
-                more, some, launches = job.result()
+                more, some, launches, told = job.result()
                 known.update((k, v) for k, v in more.items() if k not in known)
                 files += some
+                if said is not None:
+                    said.add(told)
                 launched.update((k, v) for k, v in launches.items() if v[0] or k not in launched)
                 report(len(files))
     except Exception as e:   # (a disk's error, a damaged file, a process that could not start)
@@ -323,14 +336,15 @@ def module_images(tree):
     return [p for p in paths if os.path.isfile(p)]
 
 
-def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None, cfg=None, compute=None):
+def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None, cfg=None, compute=None, said=None):
     """Distinct programs: list of [stage, bytes, set of paired vertex program ids], and how many
     files could not be read. A file the disk can't read is left out (its shaders compile when the
     game first uses them, as without this tool); read_errors, a list, gets each such error.
     modules: executables' images, scanned too (their programs on 16-byte boundaries; one that
     isn't one - no end within MAX_PROGRAM - shaderaot leaves out). cfg: the romfs.cfg `arc` reads, for several
     processes to read the files at once (scan_parallel): the same programs in the same order. compute, a dict, gets the
-    compute programs (add_compute)."""
+    compute programs (add_compute). said (computed.Said) gets what the files say of their pipelines, by the programs' digests, and
+    their numbers in the list returned."""
     programs, ids = [], {}
     unread, failing, seen = 0, 0, 0
     mods = list(modules)
@@ -362,10 +376,12 @@ def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None, c
         if compute is not None:
             add_compute(compute, data, 16)
         tick()
-    ready = scan_parallel(cfg, boxes, lambda done: progress("reading", len(mods) + done, total) if progress else None, compute)
+    ready = scan_parallel(cfg, boxes, lambda done: progress("reading", len(mods) + done, total) if progress else None, compute, said)
     if ready is not None:
         for found in ready:
             add_blobs(programs, ids, found)
+        if said is not None:
+            said.number(ids)
         return programs, 0
     for ext, (off, stored, size, flags) in boxes:
         try:
@@ -387,11 +403,15 @@ def find_programs(arc, read_errors=None, pause=0.5, modules=(), progress=None, c
                 unread += 1
                 tick()
                 continue
-        step, start = (8, 0) if ext == "nushdb" else (256, 0x30)
-        add_file(programs, ids, data, step, start)
-        if compute is not None:
-            add_compute(compute, data, step)
+        placed = [(at, hashlib.blake2b(blob, digest_size=16).digest(), stage, blob) for at, stage, blob in container_programs(ext, data)]
+        add_blobs(programs, ids, [p[1:] for p in placed])
+        if said is not None:
+            said.read(ext, data, {at: key for at, key, _stage, _blob in placed})
+        if compute is not None and ext != "nufxlb":
+            add_compute(compute, data, 8 if ext == "nushdb" else 256)
         tick()
+    if said is not None:
+        said.number(ids)
     return programs, unread
 
 
@@ -822,12 +842,7 @@ def main():
         return 0
     if a.no_spirv:
         os.environ["SSBU_AOT_SPIRV"] = "0"
-    if not a.by_game and amd_only_auto():
-        os.environ["SSBU_EXACT_F16"] = "1"   # (the translation this PC's game reads: see amd_only_auto)
-        print("every graphics card here is AMD's: the Vulkan shaders are made in the translation an AMD card's game reads "
-              "(#353; SSBU_SHADER_AMD_AUTO=0: the plain one, as 0.6.3)", flush=True)
-    if not a.by_game and vertices_by_card(os.path.join(ROOT, "dump", "shadercache")):
-        os.environ["SSBU_VK_VERTEX_INPUT"] = "1"
+    make_for(cards_now(os.path.join(ROOT, "dump", "shadercache"), again=True))
     if a.early:
         os.environ["SSBU_AOT_EARLY"] = "1"
     if a.files:
@@ -877,7 +892,9 @@ def main():
             return 0 if pipelines_linux(cache) else 1
         try:
             folder_moved()
-            code = prepare(a, tree, cache, t0)
+            code = only_the_driver(a, tree, cache, t0)
+            if code is None:
+                code = prepare(a, tree, cache, t0)
         except KeyboardInterrupt:
             print("\n" + STOPPED, flush=True)
             return RUN.stopped() if RUN else 1
@@ -907,7 +924,7 @@ UNTRANSLATED = {}   # (programs the translator or its compiler gave up on: {key:
 
 def unwritten(n):
     """That many files could not be written: this run has failed, whatever else it makes. The next one makes these, and has the driver
-    make their pipelines (PIPELINE_DONE goes)."""
+    make their pipelines."""
     global UNWRITTEN, FAILED
     if not n:
         return
@@ -917,8 +934,6 @@ def unwritten(n):
     print(f"{n:,} shader files could NOT be written", flush=True)
     cache = os.path.join(ROOT, "dump", "shadercache")
     fail("disk_full" if disk_low(cache) else "other", f"{UNWRITTEN:,} shader files could not be written")
-    with contextlib.suppress(OSError):
-        os.remove(os.path.join(cache, PIPELINE_DONE))
 
 
 def untranslated_told():
@@ -970,7 +985,7 @@ def translator_version(root=None):
     """The number of what translates the programs, as the shader files' names have it."""
     root = root or ROOT
     if not HOST_LINUX:
-        return spirv_expected(root, exact=False) or "none"
+        return spirv_expected(root, exact=False, vertices=False) or "none"
     try:   # (linked into the game: tools/glslang_shim.c)
         with open(os.path.join(root, "tools", "glslang_shim.c"), encoding="utf-8") as f:
             return OWN_TRANSLATOR.search(f.read()).group(1)
@@ -983,23 +998,19 @@ def state_parts(root=None, cache=None, cards=None):
     that says it is missing."""
     root = root or ROOT
     cache = cache or os.path.join(root, "dump", "shadercache")
-    lists = [os.path.join(root, "media", "vulkan_pipelines." + n) for n in ("warm", "groups")]
+    shipped = os.path.join(root, "media", "vulkan_pipelines.warm")   # (not .groups: which match needs what is no shader)
     try:
         with open(os.path.join(root, "runtime", "gpu_shader_cache.h"), encoding="utf-8") as f:
             names = re.findall(r"^#define (SHADER_CACHE_\w+) ([^/\n]+)", f.read(), re.M)
     except OSError:
         return None
-    if not names or not os.path.exists(lists[0]):
+    if not names or not os.path.exists(shipped):
         return None
-    cards = (R.cards() or R.known(cache)) if cards is None else cards
-    makers = [c[0].split(":")[0] for c in cards]
-    said = os.environ.get("SSBU_EXACT_F16")
-    exact = said == "1" if said is not None else amd_only_auto(makers or ["?"])
-    vertices = os.environ.get("SSBU_VK_VERTEX_INPUT") or vertices_by_card(cache, makers)
+    cards = cards_now(cache, root) if cards is None else [C.of(c) for c in cards]
     draws = "dxvk" if dxvk_draws(cache, root) else "vulkan" if HOST_LINUX or dxbc_skip(cache, root) else "direct3d11"
     game = os.path.join(root, "build-linux", "ssbu") if HOST_LINUX else os.path.join(root, "build", "ssbu.exe")
-    return {"files": [sorted((k, v.strip()) for k, v in names if "PLAYED" not in k), translator_version(root), bool(exact), bool(int(vertices or 0))],
-            "list": R.digest(*lists), "cards": [c[0] for c in cards], "driver": [c[1] for c in cards], "draws": draws,
+    return {"files": [sorted((k, v.strip()) for k, v in names if "PLAYED" not in k), translator_version(root), any(c.exact for c in cards), any(c.vertices for c in cards)],
+            "list": R.digest(shipped), "cards": [c[0] for c in cards], "driver": [c[1] for c in cards], "draws": draws,
             "exe": os.path.normcase(os.path.abspath(game))}
 
 
@@ -1013,7 +1024,7 @@ def state_now(cache=None):
     cache = cache or os.path.join(ROOT, "dump", "shadercache")
     if MACOS:
         return mac_side().state(ROOT, cache)
-    cards = R.cards() or R.known(cache)
+    cards = cards_now(cache)
     pending = "the last starts of the game ended while the shaders loaded" if left_by_game(cache, cards, "load-safe") else ""
     if HOST_LINUX:
         word = warm_state(cache)[0]
@@ -1053,8 +1064,52 @@ def say_state():
     return 0
 
 
+def files_of(cache, tree=None):
+    """What the shader files that are there were made from: the translator, the list, the renderer, and the game's files, by the list that names them."""
+    parts, game = state_parts(cache=cache), []
+    try:
+        with open(os.path.join(tree or ROOT, "dump", "modules", "romfs.cfg"), encoding="utf-8-sig", errors="replace") as f:
+            for line in f.read().splitlines():   # (by name, size and date: the folder may have moved)
+                s = os.stat(line.strip()) if os.path.isfile(line.strip()) else None
+                game.append([re.split(r"[\\/]", line.strip())[-1], s and s.st_size, s and s.st_mtime_ns])
+    except OSError:
+        return ""
+    return R.key_of([parts[k] for k in ("files", "list", "draws")] + [game]) if parts else ""
+
+
+def only_the_driver(a, tree, cache, t0):
+    """The shader files are all made, from what is there now: a new driver or card, a moved folder, a run that a game ended in its last part. The
+    driver's part alone, without reading the game first. None: that is not so."""
+    if not RUN or HOST_LINUX or a.dry or a.parts or a.jobs or not RUN.files or RUN.files != files_of(cache, tree) or not dxbc_skip(cache):
+        return None
+    global SPIRV, DXBC_SKIPPED
+    exe = os.path.join(ROOT, "build", "shaderaot.exe")
+    build_tool(exe)
+    SPIRV = spirv_names(exe)
+    if not SPIRV or not vulkan_ready(cache, SPIRV):
+        return None
+    print("the shader files are all there: only the graphics driver is asked", flush=True)
+    RUN.expect("pipelines", listed_count())
+    pipeline_warm(cache)
+    if FAILED:
+        return 1
+    if RUN.r["missing"].get("no_file", 0) > RUN.no_file:
+        print("shader files are gone since: they are made again", flush=True)
+        RUN.files_made("")   # (if this run is ended before they are, the next one does not take them for there)
+        return None
+    DXBC_SKIPPED = True
+    with open(os.path.join(cache, "complete.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(marker_text(cache_version(), SPIRV, None))
+    if not STORED and not game_running(cache):
+        store_shaders(tree, cache, lambda m: print(m, flush=True), lambda: game_running(cache))
+    print(f"done in {time.time() - t0:.0f} s", flush=True)
+    return 0
+
+
 def prepare(a, tree, cache, t0):
     """main()'s whole-game preparation, with the lock held (PrepareLock) when the preparations are shared."""
+    if RUN:
+        RUN.read_from = files_of(cache, tree)
     arc = A.Arc(os.path.join(tree, "dump", "modules", "romfs.cfg"))
     read_errors = []
 
@@ -1070,12 +1125,13 @@ def prepare(a, tree, cache, t0):
     pack = os.path.join(work, "programs.pack")
     exe = os.path.join(ROOT, "build-linux", "shaderaot") if HOST_LINUX else os.path.join(ROOT, "build", "shaderaot.exe")
     listed = None if a.dry else kept_list(tree, pack, exe)
+    said = computed.Said()
     compute = None if LINUX or a.dry else {}
     kept = kept_pack(tree, pack) if HOST_LINUX and not listed and compute is not None else None
     try:
         programs, unread = ([], 0) if listed or kept else find_programs(
             arc, read_errors, modules=module_images(tree), progress=report,
-            cfg=os.path.join(tree, "dump", "modules", "romfs.cfg"), compute=compute)
+            cfg=os.path.join(tree, "dump", "modules", "romfs.cfg"), compute=compute, said=said)
     except DiskGone as e:
         raise SystemExit(f"\nThe disk stopped answering: {READ_GIVE_UP} of the game's files running could not be read "
                          f"({e}). Check that it is still there (an SD card that came loose, a drive that went to sleep), "
@@ -1085,6 +1141,8 @@ def prepare(a, tree, cache, t0):
     elif kept:
         print(f"{kept} distinct programs, read from the game's files before (the files are the same)", flush=True)
     else:
+        if RUN:
+            RUN.unread = unread
         nvs = sum(1 for p in programs if p[0] == 0)
         print(f"{len(programs)} distinct programs ({nvs} vertex, {len(programs) - nvs} pixel) in {time.time() - t0:.0f} s"
               + (f"; {unread} files could not be read" if unread else ""), flush=True)
@@ -1092,6 +1150,7 @@ def prepare(a, tree, cache, t0):
             print(read_error_text(read_errors, tree), flush=True)
         write_pack(programs, pack)
         store_pack(pack)
+        said.save(work)
         if compute is not None:
             write_compute_pack(compute, compute_pack(pack))
             if HOST_LINUX and not unread:
@@ -1401,6 +1460,24 @@ def start_compute(exe, pack, cache):
     return finish
 
 
+def compute_list(cache, exe, pack):
+    """The pipelines nobody was seen to draw (tools/shaders/computed.py), listed before their programs are made. SSBU_SHADER_COMPUTED=0: none."""
+    path = os.path.join(cache, computed.FILE)
+    if os.environ.get("SSBU_SHADER_COMPUTED") == "0":
+        if os.path.exists(path):
+            os.remove(path)
+        return
+    t0 = time.time()
+    n = computed.write(cache, os.path.dirname(pack), exe, os.path.join(ROOT, "media", "vulkan_pipelines.warm"), warm_lists(cache), lambda m: print(m, flush=True))
+    if n is not None:
+        print(f"{n:,} pipelines nobody was seen to draw, from the game's files, in {time.time() - t0:.1f} s", flush=True)
+
+
+def all_lists(cache):
+    """Every list of pipelines that is prepared here: the shipped one, what this PC's games drew, the computed one."""
+    return [os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *warm_lists(cache), os.path.join(cache, computed.FILE)]
+
+
 def warm_lists(cache):
     """The lists of drawn pipelines this PC's games wrote (runtime/gpu_vk.c: vulkan_<vendor>_<device>.warm)."""
     try:
@@ -1409,13 +1486,13 @@ def warm_lists(cache):
         return []
 
 
-def known_first(cache, keys):
+def known_first(cache, keys, lists=None):
     """(the keys the game is known to draw with, the others): the shipped list's programs (media/vulkan_pipelines.warm: play
     of every fighter and stage, 13,000 of the 65,000 programs in the game's files), this PC's own lists' and those its games
-    made at a first draw. SSBU_SHADER_KNOWN_FIRST=0, or no list: everything at once, as 0.6.4."""
+    made at a first draw. lists: other lists than all_lists. SSBU_SHADER_KNOWN_FIRST=0, or no list: everything at once, as 0.6.4."""
     if os.environ.get("SSBU_SHADER_KNOWN_FIRST", "1").strip() == "0":
         return keys, []
-    known = listed_keys([os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *warm_lists(cache)])
+    known = listed_keys(all_lists(cache) if lists is None else lists)
     if not known:
         return keys, []
     known |= {k.key for k in drawn_keys(cache)}
@@ -1429,7 +1506,7 @@ def listed_alpha(cache, keys):
         return []
     have = {k.key for k in keys}
     by_file = {alpha_file_hash(k.hash): k for k in keys if k.kind == "ps"}
-    listed = listed_keys([os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *warm_lists(cache)]) - have
+    listed = listed_keys(all_lists(cache)) - have
     return [Key("pa", by_file[k[1]].hash, k[2], by_file[k[1]].size) for k in sorted(listed) if k[0] == "ps" and k[1] in by_file]
 
 
@@ -1442,7 +1519,7 @@ def listed_more(cache, keys):
     more = listed_alpha(cache, keys)
     have = {k.key for k in keys} | {key_of("ps", alpha_file_hash(k.hash), k.mask) for k in more}
     program = {k.hash: k for k in keys if k.kind == "ps"}
-    listed = listed_keys([os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *warm_lists(cache)]) - have
+    listed = listed_keys(all_lists(cache)) - have
     return more + [Key("ps", k[1], k[2], program[k[1]].size) for k in sorted(listed) if k[0] == "ps" and k[1] in program]
 
 
@@ -1472,7 +1549,8 @@ def d3d11_known(cache, keys):
     on = ("1", "on", "yes")
     if HOST_LINUX or os.environ.get("SSBU_SHADER_ALL", "").strip().lower() in on or os.environ.get("SSBU_SHADER_DXBC", "").strip().lower() in on:
         return keys
-    known, others = known_first(cache, keys)
+    # (not the computed list's: 2,000 more, at a second each, which the Vulkan renderer alone asks for)
+    known, others = known_first(cache, keys, [os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *warm_lists(cache)])
     if not others:
         return keys
     chosen = {k.key for k in known} | d3d11_listed_keys() | d3d11_listed_keys(kind="vs")
@@ -1622,7 +1700,7 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
     # (the order of the keys' sizes: none is timed for this pass, and glslang's time goes by the size)
     todo = sorted(todo, key=lambda k: -k.size)
     env = dict(os.environ, SSBU_SPV_STORE=stored_as(),
-               SSBU_SHADER_TABLES=listed_tables([os.path.join(ROOT, "media", "vulkan_pipelines.warm"), *warm_lists(cache)]))
+               SSBU_SHADER_TABLES=listed_tables(all_lists(cache)))
     if rest:
         env["SSBU_SHADER_INFOS"] = "0"   # (runtime/gpu_shader_info.h: the game looks there only for the programs in its list)
     popen = lambda: subprocess.Popen(tool_command(exe, pack, cache, "--serve", "--spirv-only"), env=env, stdin=subprocess.PIPE,   # noqa: E731
@@ -1658,7 +1736,6 @@ def run_spirv_pass(exe, pack, cache, keys, jobs, rest=False):
 
 
 OWN_TRANSLATOR = re.compile(r"^#define SHIM_REVISION (\d+)", re.M)
-PIPELINE_DONE = "vulkan_pipelines.done"   # (in the cache folder: the exe path whose driver cache pipeline_warm filled, and the shaders it did so from)
 
 
 def warm_strict():
@@ -1881,8 +1958,8 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
     """The graphics driver's own pipelines, made before the first play (Vulkan): the game started once with no window
     (SSBU_HEADLESS=1) and SSBU_VK_WARM_ONLY=1, where it gives every pipeline of its list to the driver, from the SPIR-V just made, and
     ends (runtime/gpu_vk.c vk_warm_only_run). It must be the exe the game runs as: AMD's driver keeps what it compiled by that path. At
-    this run's priority; it ends by itself when a game starts, and is started again here once that game has closed. Done once for an exe path,
-    the shaders, the list, the card and its driver (PIPELINE_DONE). `menus`: the menus' alone (=2), `first`: with any fight's
+    this run's priority; it ends by itself when a game starts, and is started again here once that game has closed. Always asked, also when a
+    preparation was through before: what the driver has costs seconds, and only it can say that it still has it. `menus`: the menus' alone (=2), `first`: with any fight's
     (SSBU_VK_WARM_FIRST; Linux' --menus). SSBU_SHADER_WARM=0: not at all; a game set to Direct3D 11: not either (warm_strict).
     True when it finished, else `fail` says why.
     A start that crashes (the graphics driver's compiler), or that finishes nothing for `still` seconds, is started again and told so: it knows
@@ -1897,19 +1974,9 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
         print("the graphics driver's pipelines: left out, the game is set to draw with Direct3D 11 (display.ini's renderer)", flush=True)
         return False
     game = os.path.abspath(game or (os.path.join(ROOT, "build-linux", "ssbu") if HOST_LINUX else os.path.join(ROOT, "build", "ssbu.exe")))
-    marker = os.path.join(cache, PIPELINE_DONE)
-    done = os.path.normcase(game) + "\n" + (f"spirv {SPIRV}\n" if SPIRV else "") + f"for {R.key_of(state_parts(cache=cache) or {})}\n"   # (before: the first two alone)
     if not os.path.exists(game):
         fail("program", f"{os.path.relpath(game, ROOT) if game.startswith(ROOT) else game} is not there")
         return False
-    cards = R.cards() or R.known(cache)
-    try:
-        with open(marker, encoding="utf-8") as f:
-            if f.read() == done and not left_by_game(cache, cards, "load-safe", "passed-over"):
-                print("the graphics driver's pipelines: made before for this folder", flush=True)
-                return True
-    except OSError:
-        pass
     data = os.path.join(ROOT, "dump", "aot", "warm_data")   # (a save of its own: the player's is not opened)
     os.makedirs(data, exist_ok=True)
     env = dict(os.environ, SSBU_VK_WARM_ONLY="1", SSBU_VK_WARM_FIRST="2" if first and menus else "1" if first else "0", SSBU_VK_WARM_FIRST_S="0",
@@ -1961,7 +2028,7 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
                         RUN.progress("pipelines", 0, new=before + result["fresh"])
                 elif line.startswith("[vulkan] warm only, done before:"):
                     result["noted"] = True
-                elif line.startswith(("[vulkan] warm only: the menus'", "[vulkan] warm start: passed over", "[vulkan] load all:")):
+                elif line.startswith(("[vulkan] warm only: the menus'", "[vulkan] warm start: passed over", "[vulkan] load all:", "[vulkan] computed list:")):
                     note_missing(result, line)
                     print(line.replace("[vulkan] warm only: ", "the graphics driver's pipelines: ").replace("[vulkan] ", "  "), flush=True)
                 elif line.startswith("[vulkan] warm only:"):
@@ -1995,9 +2062,6 @@ def pipeline_warm(cache, game=None, first=False, menus=False, still=STILL_S):
             if not first:
                 if RUN and "missing" in result:
                     RUN.missing(result["missing"], result["names"])
-                if not UNWRITTEN:   # (else the next run's pass has the pipelines of the files that are not there yet)
-                    with open(marker, "w", encoding="utf-8", newline="\n") as f:
-                        f.write(done)
             return True
         if p.returncode == 0:   # (it ended without making any: the game does not draw with Vulkan here)
             print("the graphics driver's pipelines: nothing to make here (the game does not draw with Vulkan on this PC)", flush=True)
@@ -2150,6 +2214,7 @@ def drop_left_files(root=ROOT, log=print):
         lock.release()
 
 
+BEGAN = time.time()
 STORED = False   # (this run stored the shader files beside the last pipelines: store_beside)
 
 
@@ -2170,12 +2235,29 @@ def store_shaders(tree, cache, log, busy):
         return busy()
     try:
         import compact
-        if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
+        if drop_unused_on(tree):
             drop_unused_translation(cache, SPIRV, log, until=end)
         if drop_unused_on(tree):
             drop_old_versions(cache, log, seconds=end - time.time(), busy=busy)
-        compact.run_from_env(tree, only=("shaders",), log=log, busy=ends)
-        if time.time() > end and "shaders" in compact.chosen(tree):
+        how = stored_as()
+        if how:   # (this run's own files are stored as they are made: only the others are looked at, tools/shaders/stored.py)
+            t0, files, over = time.time(), stored.left(cache, how, BEGAN), False
+            pack = os.path.join(tree, "dump", "aot", "programs.pack")
+            if not drop_unused_on(tree) and os.path.isfile(pack):   # (else it is removed after this: drop_pack)
+                files.append(pack)
+            try:
+                if files:
+                    compact.compress(files, how, busy=ends)
+                    log(f"  {len(files):,} files of the shaders looked at, and stored compressed by Windows, in {time.time() - t0:.0f} s")
+                stored.note(cache, how, BEGAN)   # (only when all of them were seen to)
+            except InterruptedError:   # (a game started, or the time is over: then the rest is left for later, below)
+                over = time.time() > end
+                if not over:
+                    raise
+        else:   # (nothing is stored here, or in a way that takes too long for a file just made)
+            compact.run_from_env(tree, only=("shaders",), log=log, busy=ends)
+            over = time.time() > end and "shaders" in compact.chosen(tree)
+        if over:
             if sys.platform == "win32":
                 compact.leave_for_later(tree)
                 log("  (this disk is slow: the launcher stores the rest later, in the background)")
@@ -2235,6 +2317,7 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
         # player waits for nothing. Behind it, while no game runs: the rest of the programs, before the other pipelines -
         # a match waits for those of its own fighters and stage, but not for a program in no list, whose first draw would
         # then translate it too, 15 ms)
+        compute_list(cache, exe, pack)
         first, rest = known_first(cache, keys)
         first += listed_more(cache, first + rest)
         if RUN and not (early or menus):   # (the bar's whole length, before anything is made)
@@ -2262,6 +2345,8 @@ def run_queue(exe, pack, cache, jobs, dry, found=None, early=False, store=None, 
         if made and rest:
             made = run_spirv_pass(exe, pack, cache, rest if every or RUN else likely_only(exe, pack, cache, first, rest), jobs, rest=True)
         untranslated_told()
+        if made and RUN and not UNWRITTEN and not RUN.unread:
+            RUN.files_made(RUN.read_from)
         if made:
             finish = store_beside(store, cache)
             try:
@@ -2358,72 +2443,28 @@ def share_on():
     return os.environ.get("SSBU_SHADER_SHARE", "1").strip() != "0"
 
 
-def display_vendors(drm="/sys/class/drm"):
-    """The PCI vendor ids (lower-case hex) of the display adapters Windows has present, [] when not known (not Windows,
-    or the query failed). Virtual and basic adapters (no PCI vendor) are left out. Linux: an Intel processor's own
-    graphics (on PCI bus 0) too when another card is there: the game takes the separate one (runtime/gpu_vk.c kind_rank)."""
-    if HOST_LINUX:
-        found, separate = [], []
-        for path in sorted(glob.glob(os.path.join(drm, "card[0-9]*", "device", "vendor"))):
-            try:
-                with open(path) as f:
-                    found.append(f.read().strip().lower().removeprefix("0x"))
-            except OSError:
-                continue
-            if found[-1] != "8086" or not os.path.basename(os.path.realpath(os.path.dirname(path))).startswith("0000:00:"):
-                separate.append(found[-1])
-        return separate or found
-    if sys.platform != "win32":
-        return []
-    found = [c[0].split(":")[0] for c in R.cards()]
-    if found:
-        return found
-    try:   # (as before SetupAPI was asked: a second and more)
-        r = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
-                            "Get-CimInstance Win32_VideoController | ForEach-Object { $_.PNPDeviceID }"],
-                           capture_output=True, text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        return []
-    return [m.group(1).lower() for m in re.finditer(r"VEN_([0-9A-Fa-f]{4})", r.stdout or "")]
+def cards_now(cache, root=None, again=False):
+    """The card the game draws with, as a list of one (tools/shaders/card.py Card), and no other in this PC. In a moment in which the
+    cards cannot be asked, the last preparation's; [] when there was none."""
+    found = R.cards()
+    if MADE_FOR:   # (this run's stays the one it began with; its driver may be another by now)
+        return [MADE_FOR._replace(driver=next((v for i, v in found if i == MADE_FOR.id), MADE_FOR.driver))]
+    return [C.drawing(root or ROOT, cache, found, again)] if found else [C.last(cache, c) for c in R.known(cache)]
 
 
-def amd_only_auto(vendors=None):
-    """SSBU_SHADER_AMD_AUTO (on unless 0; Windows): an AMD card's game reads the exact-f32tof16 translation of the
-    Vulkan shaders (#353: runtime/gpu_vk.c sets SSBU_EXACT_F16=1 for vendor 0x1002), under names of its own. The
-    launcher's preparation made the plain one, which such a game never reads: 3.2 GB of SPIR-V for nothing, then the
-    game's first start made its own (another 65,000 files and ~12 minutes before the menu). When every display adapter
-    present is AMD's, the preparation makes the AMD translation instead. SSBU_EXACT_F16 set by hand wins; with another
-    vendor's card present (a laptop's) the plain one is made, as before."""
-    if os.environ.get("SSBU_EXACT_F16") is not None or os.environ.get("SSBU_SHADER_AMD_AUTO", "1").strip() == "0" or LINUX:   # (LINUX: DXVK's have none)
-        return False
-    vendors = display_vendors() if vendors is None else vendors
-    return bool(vendors) and all(v == "1002" for v in vendors)
+MADE_FOR = None   # (this run's card: make_for)
 
 
-VERTEX_INPUT_DRIVER = 555   # (runtime/gpu_vk.c has the same)
-
-
-def vertices_by_card(cache, vendors=None, driver="/sys/module/nvidia/version"):
-    """Linux: with NVIDIA's own driver, new enough, the game lets the card fetch the vertices (runtime/gpu_vk.c vertex_input),
-    and reads vertex programs under names of their own: the preparation makes those. SSBU_VK_VERTEX_INPUT set by hand wins.
-    A game that started and could not leaves vertices_by_program.txt, with the driver's version: the plain ones are made."""
-    if not HOST_LINUX or os.environ.get("SSBU_VK_VERTEX_INPUT"):
-        return False
-    try:
-        with open(driver, encoding="ascii", errors="replace") as f:
-            version = f.readline().strip()
-    except OSError:
-        return False
-    number = re.match(r"\d+", version)
-    if not number or int(number.group(0)) < VERTEX_INPUT_DRIVER:
-        return False
-    if "10de" not in (display_vendors() if vendors is None else vendors):
-        return False
-    try:
-        with open(os.path.join(cache, "vertices_by_program.txt"), encoding="ascii", errors="replace") as f:
-            return f.readline().strip() != version
-    except OSError:
-        return True
+def make_for(cards):
+    """The translation of the programs that this card's game reads is the one made (the translator reads these variables)."""
+    global MADE_FOR
+    if not cards:
+        return
+    card = MADE_FOR = cards[0]
+    os.environ["SSBU_EXACT_F16"], os.environ["SSBU_VK_VERTEX_INPUT"] = "01"[card.exact], "01"[card.vertices]
+    print(f"the shaders are made for the card the game draws with, {card.id}"
+          + ("; f32tof16 written out, as an AMD card needs it (#353)" if card.exact else "")
+          + ("; it fetches the vertices itself, so the programs are shorter" if card.vertices else ""), flush=True)
 
 
 def listed_count():
@@ -2438,7 +2479,7 @@ def listed_count():
 
 def drop_unused_on(tree):
     """SSBU_SHADER_DROP_UNUSED=1, or "Save disk space" on with it unset: after a preparation that made an AMD card's
-    translation (amd_only_auto), the plain translation's SPIR-V of the same library - which this PC's game never
+    translation (exact_by_card), the plain translation's SPIR-V of the same library - which this PC's game never
     reads - is removed (3.2 GB on an install that has both). 0: kept, as 0.6.3."""
     value = os.environ.get("SSBU_SHADER_DROP_UNUSED")
     if value is not None:
@@ -2562,20 +2603,25 @@ def vulkan_part_only():
 
 
 def spirv_siblings(spirv):
-    """The names of both translations this build makes for the library of `spirv` ("g<version>.<library>"): the plain
-    one and the exact-f32tof16 one an AMD card's game reads (#353, runtime/gpu_shader_cache.h SHADER_CACHE_SPV_EXACT_F16).
-    A marker for either is current: the launcher's run makes the plain one, an AMD game's run its own."""
-    m = re.fullmatch(r"g(\d+)\.([0-9a-f]{8})", spirv or "")
-    try:
-        text = open(os.path.join(ROOT, "runtime", "gpu_shader_cache.h"), encoding="utf-8").read()
-    except OSError:
-        return {spirv}
-    spv, offset = SPV_VERSION.search(text), EXACT_F16.search(text)
-    if not m or not spv or not offset:
+    """The SPIR-V names of every translation of the same version and library as `spirv` ("g1003.<library>"), its own with them: which
+    one a card's game reads is the card's (runtime/gpu_vk_card.h). {spirv}: names of another translator's."""
+    m = re.match(r"g(\d+)\.([0-9a-f]+)$", spirv or "")
+    if not m:
+        return {spirv} if spirv else set()
+    with open(os.path.join(ROOT, "runtime", "gpu_shader_cache.h"), encoding="utf-8") as f:
+        text = f.read()
+    spv = SPV_VERSION.search(text)
+    if not spv:
         return {spirv}
     base = cache_version() * 100 + int(spv.group(1))
-    both = {f"g{base}.{m.group(2)}", f"g{base + int(offset.group(1))}.{m.group(2)}"}
-    return both if spirv in both else {spirv}   # (another translator's names: on their own)
+    every = {f"g{base + extra}.{m.group(2)}" for extra in translations(text)}
+    return every if spirv in every else {spirv}
+
+
+def translations(text):
+    """What each translation adds to the number in the files' names (runtime/gpu_shader_cache.h's text)."""
+    exact, vertices = (int(m.group(1)) if m else 0 for m in (EXACT_F16.search(text), VERTEX_INPUT.search(text)))
+    return {0, exact, vertices, exact + vertices}
 
 
 def write_vulkan_ready(cache, spirv):
@@ -2828,7 +2874,7 @@ def discover(exe, pack, cache):
                                        stderr=subprocess.DEVNULL, **low_priority()) for i, f in enumerate(files)]
             for p in shares:   # (one that fails: the listing translates its programs itself)
                 p.wait()
-        r = subprocess.run([exe, pack, cache, "0", "1", "--dry", *(a for f in files if os.path.exists(f) for a in ("--vertex-known", f))],
+        r = subprocess.run([exe, pack, cache, "0", "1", "--dry", "--names", os.path.join(os.path.dirname(pack), computed.NAMES), *(a for f in files if os.path.exists(f) for a in ("--vertex-known", f))],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if r.returncode:
         raise SystemExit(f"shaderaot --dry failed (code {r.returncode}): {r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ''}")
@@ -3348,9 +3394,10 @@ SPV_VERSION = re.compile(r"#define SHADER_CACHE_SPV_VERSION \(SHADER_CACHE_VERSI
 
 
 EXACT_F16 = re.compile(r"#define SHADER_CACHE_SPV_EXACT_F16 (\d+)")
+VERTEX_INPUT = re.compile(r"#define SHADER_CACHE_SPV_VERTEX_INPUT (\d+)")
 
 
-def spirv_expected(root=ROOT, exact=None):
+def spirv_expected(root=ROOT, exact=None, vertices=None):
     """The start of the SPIR-V files' names the built game reads, "g<version>.<library>" (runtime/gpu_shader_cache.h's
     shader_cache_file_spv), or None: no build\\ssbu_glslang.dll (no SPIR-V), or a header or DLL this can't read. The
     library is asked of the DLL as the game asks it (gpu_spirv.c: ssbu_glslang_version, 0 for a DLL without it)."""
@@ -3370,11 +3417,10 @@ def spirv_expected(root=ROOT, exact=None):
         library = ask()
     except AttributeError:
         library = 0
-    # (exact: the exact-f32tof16 SPIR-V's names, an AMD card's (#353): SSBU_EXACT_F16=1, which that card's game sets for
-    # the preparation it runs, as shaderaot's --spirv-version then says)
-    exact = os.environ.get("SSBU_EXACT_F16") == "1" if exact is None else exact
-    offset = EXACT_F16.search(text)
-    extra = int(offset.group(1)) if exact and offset else 0
+    # (which translation: this run's, make_for, unless said)
+    exact = C.by_hand("SSBU_EXACT_F16") if exact is None else exact
+    vertices = C.by_hand("SSBU_VK_VERTEX_INPUT") if vertices is None else vertices
+    extra = sum(int(m.group(1)) for on, m in ((exact, EXACT_F16.search(text)), (vertices, VERTEX_INPUT.search(text))) if on and m)
     return f"g{int(version.group(1)) * 100 + int(spv.group(1)) + extra}.{library:08x}"
 
 
@@ -3390,7 +3436,7 @@ def forget_stale_marker(root=ROOT, expected=None, log=print):
             have = re.search(r"^spirv (\S+)$", f.read(), re.M)
     except OSError:
         return False
-    current = {expected} if expected else {spirv_expected(root, exact=False), spirv_expected(root, exact=True)}
+    current = {expected} if expected else {spirv_expected(root, exact=e, vertices=v) for e in (False, True) for v in (False, True)}
     expected = expected or spirv_expected(root)
     if not have or not expected or have.group(1) in current:   # (either translation's names: an AMD card's are its own)
         if have and expected:

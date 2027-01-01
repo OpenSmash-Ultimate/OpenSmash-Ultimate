@@ -98,7 +98,6 @@ class Answers(Folder):
         keys = [S.Key("vs", f"{i:016x}", None, 1) for i in range(len(outcomes))]
         cache = os.path.join(self.d, "dump", "shadercache")
         os.makedirs(cache)
-        Path(cache, S.PIPELINE_DONE).write_text("made", encoding="utf-8")
 
         def serve(_exe, _pack, _cache, todo, *_a, answered, **_k):
             for k, o in zip(todo, outcomes):
@@ -110,16 +109,15 @@ class Answers(Folder):
             self.assertTrue(S.run_spirv_pass("exe", "pack", cache, keys, 1))
             S.untranslated_told()
             code = S.run_end(cache, 0)
-        return code, R.answer(cache, PARTS), os.path.exists(os.path.join(cache, S.PIPELINE_DONE))
+        return code, R.answer(cache, PARTS)
 
     def test_a_file_that_could_not_be_written_fails_the_run(self):
-        code, s, marked = self.pass_with(["compiled", "unwritten", "unwritten"])
+        code, s = self.pass_with(["compiled", "unwritten", "unwritten"])
         self.assertEqual((code, s["state"], s["code"], s["why"], s["tries"]), (1, "failed", "other", "2 shader files could not be written", 1))
-        self.assertFalse(marked)   # (the next run's pass has the pipelines of these)
 
     def test_a_program_that_cannot_be_translated_is_named_and_does_not(self):
-        code, s, marked = self.pass_with(["compiled", "untranslated", "failed"])
-        self.assertEqual((code, s["state"], s["missing"], marked), (0, "ready", {R.UNTRANSLATED: 2}, True))
+        code, s = self.pass_with(["compiled", "untranslated", "failed"])
+        self.assertEqual((code, s["state"], s["missing"]), (0, "ready", {R.UNTRANSLATED: 2}))
         self.assertEqual(self.said.getvalue().count("cannot be translated: vs "), 2)
 
     def describing(self, have, outcomes):
@@ -517,7 +515,7 @@ class Cards(unittest.TestCase):
             self.assertRegex(card, r"^[0-9a-f]{4}:[0-9a-f]{4}$")
 
     @unittest.skipIf(sys.platform == "win32", "needs links as Linux has them")
-    def test_intels_own_beside_another_card(self):
+    def test_every_card(self):
         with tempfile.TemporaryDirectory() as d:
             for i, (bus, vendor) in enumerate((("0000:00:02.0", "0x8086"), ("0000:01:00.0", "0x10de"))):
                 os.makedirs(os.path.join(d, bus))
@@ -526,7 +524,7 @@ class Cards(unittest.TestCase):
                 os.makedirs(os.path.join(d, "drm", f"card{i}"))
                 os.symlink(os.path.join(d, bus), os.path.join(d, "drm", f"card{i}", "device"))
             Path(d, "nv").write_text("580.95\n")
-            self.assertEqual(R.cards_linux(os.path.join(d, "drm"), os.path.join(d, "nv"), ()), [("10de:1c82", "580.95")])
+            self.assertEqual(R.cards_linux(os.path.join(d, "drm"), os.path.join(d, "nv"), ()), [("10de:1c82", "580.95"), ("8086:1c82", "?")])
 
 
 class ExitCodes(Folder):
@@ -541,6 +539,79 @@ class ExitCodes(Folder):
         self.assertEqual(self.ended(1), (1, "failed"))
         self.assertEqual(self.ended(1, low=True), (10, "failed"))
         self.assertEqual(self.ended(failed=("no_vulkan", "x")), (13, "failed"))
+
+
+class OnlyTheDriver(Folder):
+    """A run that finds the shader files made from what is there now gives them to the graphics driver, and reads nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.cache = os.path.join(self.d, "dump", "shadercache")
+        os.makedirs(os.path.join(self.d, "dump", "modules"))
+        os.makedirs(self.cache)
+        Path(self.d, "dump", "modules", "romfs.cfg").write_text("x", encoding="utf-8")
+        S.write_vulkan_ready(self.cache, "g1.2")
+
+    def run_with(self, parts, warm=lambda: None, files=None):
+        """(what it returned, whether the driver was asked, --state)"""
+        made = lambda *_a, **_k: warm() or True   # noqa: E731
+        with mock.patch.multiple(S, ROOT=self.d, HOST_LINUX=False, state_parts=lambda **_k: parts, FAILED=None, SPIRV="", STORED=True, DXBC_SKIPPED=False,
+                                 dxbc_skip=lambda *_a: "Vulkan", build_tool=lambda _e: None, spirv_names=lambda _e: "g1.2", listed_count=lambda: 5,
+                                 pipeline_warm=mock.Mock(side_effect=made), marker_text=lambda *_a: "made", cache_version=lambda: "1"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(S, "RUN", R.Run(self.cache, parts)):
+                self.run = S.RUN
+                if files:   # (as a whole run does once its files are there)
+                    S.RUN.files_made(S.files_of(self.cache))
+                got = S.only_the_driver(mock.Mock(dry=False, parts=False, jobs=0), self.d, self.cache, time.time())
+                asked = S.pipeline_warm.called
+                S.run_end(self.cache, got or 0)
+        return got, asked, R.answer(self.cache, parts)["state"]
+
+    def test_a_first_run_makes_the_files(self):
+        self.assertEqual(self.run_with(PARTS)[:2], (None, False))
+
+    def test_another_driver_card_or_folder(self):
+        self.run_with(PARTS, files=True)
+        for part in ({"driver": ["33.0"]}, {"cards": ["1002:744c"]}, {"exe": "d:/y/ssbu.exe"}, {}):
+            self.assertEqual(self.run_with(dict(PARTS, **part)), (0, True, "ready"), part)
+
+    def test_another_translator_list_renderer_or_game_makes_them_again(self):
+        self.run_with(PARTS, files=True)
+        for part in ({"files": []}, {"list": "bbbb"}, {"draws": "direct3d11"}):
+            self.assertEqual(self.run_with(dict(PARTS, **part))[:2], (None, False), part)
+        Path(self.d, "dump", "modules", "romfs.cfg").write_text("another", encoding="utf-8")
+        self.assertEqual(self.run_with(PARTS)[:2], (None, False))
+
+    def test_files_that_are_gone_are_made_again(self):
+        self.run_with(PARTS, files=True)
+        got = self.run_with(PARTS, warm=lambda: S.RUN.missing({"no_file": 3}, ["a", "b", "c"]))
+        self.assertEqual(got[:2], (None, True))
+        self.run_with(PARTS, files=True)
+        S.forget_vulkan_ready(self.cache, "g9.9")   # (the game found them gone)
+        self.assertEqual(self.run_with(PARTS)[:2], (None, False))
+
+    def test_a_repair_that_is_ended_is_not_taken_for_done(self):
+        self.run_with(PARTS, files=True)
+        self.run_with(PARTS, warm=lambda: S.RUN.missing({"no_file": 3}, ["a", "b", "c"]))   # (gone; and the run ends before they are made)
+        self.assertEqual(self.run_with(PARTS)[:2], (None, False))
+
+    def test_a_folder_that_moved_with_its_game_files(self):
+        """The list of the game's files is written anew for the new place: they are the same files."""
+        cfg, old, new = Path(self.d, "dump", "modules", "romfs.cfg"), Path(self.d, "old"), Path(self.d, "new place")
+        old.mkdir()
+        (old / "base.nca").write_bytes(b"game")
+        cfg.write_text(f"layered\n{old / 'base.nca'}\n", encoding="utf-8")
+        self.run_with(PARTS, files=True)
+        old.rename(new)
+        cfg.write_text(f"layered\n{new / 'base.nca'}\n", encoding="utf-8")
+        self.assertEqual(self.run_with(PARTS)[:2], (0, True))
+        (new / "base.nca").write_bytes(b"another game")
+        self.assertEqual(self.run_with(PARTS)[:2], (None, False))
+
+    def test_a_driver_that_fails_fails_the_run(self):
+        self.run_with(PARTS, files=True)
+        self.assertEqual(self.run_with(PARTS, warm=lambda: S.fail("driver", "it stopped"))[::2], (1, "failed"))
 
 
 if __name__ == "__main__":

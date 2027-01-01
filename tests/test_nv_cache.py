@@ -3,6 +3,7 @@ Vulkan driver's cache, trimmed oldest set first (a .bin and its .toc go together
 minutes stays), the variable the driver reads set for the process and its C runtime (a player's own setting
 kept), and the words for the driver's Shader Cache Size. Windows only; skipped where there is no clang-cl."""
 from pathlib import Path
+import contextlib
 import os
 import shutil
 import subprocess
@@ -91,6 +92,52 @@ class NvCache(unittest.TestCase):
         out, _ = self.run_test('trim', d, '3072', '600000')
         self.assertEqual(out[0].split()[2:], ['0', '0'])
         self.assertEqual(len(list(sub.iterdir())), 2)
+
+    def first(self, sizes, held=None, how='first', ages=None):
+        """Sets of these megabytes, numbered one after the other as the driver does (over a hex carry): (how many moved, what is there then)."""
+        d = tempfile.mkdtemp(dir=self.folder)
+        for k, mb in enumerate(sizes):
+            sub = self.make_set(d, f'{0xbd1551256dd9fd0f + k:016x}', mb, ages[k] if ages else 60)
+        with open(sub / held, 'rb') if held else contextlib.nullcontext():
+            out, _ = self.run_test(how, d)
+        return out[0], {p.name[12:16]: p.stat().st_size // MB for p in sorted(sub.iterdir()) if p.suffix == '.bin'}, len(list(sub.glob('*.toc')))
+
+    def test_what_was_prepared_beside_an_open_game_is_put_first(self):
+        """The driver reads a program's first set alone: a fuller second one was lost to every game after it."""
+        self.assertEqual(self.first([1, 4]), ('first 1', {'fd0f': 4}, 1))
+        self.assertEqual(self.first([1, 2, 4]), ('first 1', {'fd0f': 4, 'fd10': 2}, 2))
+        self.assertEqual(self.first([4, 1]), ('first 0', {'fd0f': 4, 'fd10': 1}, 2))
+        self.assertEqual(self.first([4]), ('first 0', {'fd0f': 4}, 1))
+
+    def test_a_game_that_prepared_takes_what_was_just_written(self):
+        """Its preparation filled the second set; the first is an older version's, and bigger."""
+        self.assertEqual(self.first([4, 1], how='newest', ages=[600, 60]), ('first 1', {'fd0f': 1}, 1))
+        self.assertEqual(self.first([1, 4], how='newest', ages=[60, 600]), ('first 0', {'fd0f': 1, 'fd10': 4}, 2))
+
+    def test_sets_that_a_process_has_open_stay(self):
+        for held in ('bd1551256dd9fd0f.toc', 'bd1551256dd9fd10.bin'):
+            self.assertEqual(self.first([1, 4], held), ('first 0', {'fd0f': 1, 'fd10': 4}, 2))
+
+    def test_another_game_that_has_the_first_set_open_is_seen(self):
+        """The driver gives this one an empty set then: nothing was lost, and nothing is prepared again for it."""
+        d = tempfile.mkdtemp(dir=self.folder)
+        for k in range(2):
+            sub = self.make_set(d, f'{0xbd1551256dd9fd0f + k:016x}', 1, 60)
+        self.assertEqual(self.run_test('used', d)[0], ['used 0'])
+        for held, said in (('bd1551256dd9fd0f.bin', 'used 1'), ('bd1551256dd9fd10.bin', 'used 0')):   # (the second alone: the first is free)
+            with open(sub / held, 'rb'):
+                self.assertEqual(self.run_test('used', d)[0], [said])
+
+    def test_a_game_that_starts_itself_again_hands_on_no_choice_of_the_players(self):
+        """It gives the new one its own environment: taken for the player's, the set just prepared stayed where nobody looks."""
+        d = tempfile.mkdtemp(dir=self.folder)
+        want = os.path.join(d, 'nvidia')
+        for k, (mb, age) in enumerate(((4, 600), (1, 60))):
+            sub = self.make_set(want, f'{0xbd1551256dd9fd0f + k:016x}', mb, age)
+        self.run_test('setup', d, __GL_SHADER_DISK_CACHE_PATH=self.folder, SSBU_SHADERS_PREPARED='1')   # (the player's)
+        self.assertEqual(len(list(sub.glob('*.bin'))), 2)
+        self.run_test('setup', d, __GL_SHADER_DISK_CACHE_PATH=want, SSBU_SHADERS_PREPARED='1')
+        self.assertEqual([p.stat().st_size // MB for p in sub.glob('*.bin')], [1])
 
     def test_setup_points_the_driver_at_the_game_folder(self):
         d = tempfile.mkdtemp(dir=self.folder)

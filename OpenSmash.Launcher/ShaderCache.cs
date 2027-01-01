@@ -9,7 +9,8 @@ namespace OpenSmash.Launcher
     // tools/shader_aot.py compiles only the keys not in the cache yet, so a rebuild removes the translated shaders too.
     // Everything is named by the game's own patterns (runtime/gpu_shader_cache.h, gpu_vk.c, gpu_d3d11.c, gpu_nvcache.c);
     // a file the list does not know (drawn_keys.txt: the pairings the game found at a first draw, which shader_aot.py
-    // reads back) stays. Only the top level of the cache folder and its nvidia\ folder; never anything outside it.
+    // reads back) stays, and so does vulkan_<card>.warm: the pipelines this player's own games drew. It is no shader but the list
+    // to make them by, and without it each would be missing at its first use once more. Only the top level of the cache folder and its nvidia\ folder; never anything outside it.
     internal static class ShaderCache
     {
         static readonly Regex[] Compiled =
@@ -18,7 +19,7 @@ namespace OpenSmash.Launcher
             new(@"^g\d+([._][0-9a-f]+)?_(vs|ps|cs)_[0-9a-f]+_[0-9a-f]+_[0-9a-f]+\.spv$", RegexOptions.IgnoreCase),   // Vulkan SPIR-V (old names: g1001_...)
             new(@"^m\d+_(vs|ps|cs)_[0-9a-f]+_[0-9a-f]+_[0-9a-f]+\.metal$", RegexOptions.IgnoreCase),  // macOS MSL
             new(@"^vulkan_[0-9a-f]{4}_[0-9a-f]{4}\.pipelines$", RegexOptions.IgnoreCase),           // Vulkan pipeline cache
-            new(@"^vulkan_[0-9a-f]{4}_[0-9a-f]{4}\.warm(\.warming|\.capped)?$", RegexOptions.IgnoreCase),   // warm list, markers (#430 cap)
+            new(@"^vulkan_[0-9a-f]{4}_[0-9a-f]{4}\.warm\.(warming|warming-ahead|capped|ready|not-kept|made|at-driver|at-driver-ahead|passed-over|load-safe)$", RegexOptions.IgnoreCase),   // what the driver was given, and how that went
             new(@"\.tmp$", RegexOptions.IgnoreCase),                                                   // writes cut short
         };
 
@@ -26,6 +27,9 @@ namespace OpenSmash.Launcher
         {
             "prepared.json",       // what is prepared, for which card and driver (OpenSmash.Core ShaderGate)
             "complete.txt",        // Prepare Shaders finished
+            "vulkan_ready.txt",    // the Vulkan renderer's shader files are there
+            "pipelines_computed.warm", "stored.txt",   // made again by the preparation
+            "vulkan_pipelines.done",   // (an older version's)
             "prepare_tries.txt",   // the game's own preparation attempts
             "warm.done", "prewarm-all.done", "warm.log", "warm.lock",   // D3D11 warm passes
         };

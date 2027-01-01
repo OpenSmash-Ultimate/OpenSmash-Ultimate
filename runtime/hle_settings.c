@@ -334,6 +334,12 @@ int settings_line_write(const char *path, const char *line) {
 
 /* ---- starting again --------------------------------------------------------------------- */
 static const char *const NET_VARS[] = {"SSBU_NET_RELAY", "SSBU_NET_ROOM", "SSBU_NET_NAME", "SSBU_NET_DIRECT", "SSBU_PRIVATE_PLAY"};
+static int restart_as_is;
+void settings_restart_as_is(void) {   /* (no setting has changed: the room the player asked the launcher for stays the one it joins) */
+    restart_as_is = 1;
+    settings_restart();
+    restart_as_is = 0;
+}
 
 #ifdef _WIN32
 /* The new game gets the log's handles and no other (found and mended by CheapCyborg, OpenSmash Next, GPL-3.0-or-later). With all of them it
@@ -365,7 +371,7 @@ static BOOL start_with(const HANDLE std[3], const wchar_t *exe, wchar_t *cmd, co
     return CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &bare, pi);
 }
 void settings_restart(void) {
-    if (online_files)
+    if (online_files && !restart_as_is)
         for (u32 i = 0; i < sizeof NET_VARS / sizeof *NET_VARS; i++) SetEnvironmentVariableA(NET_VARS[i], NULL);
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(NULL, exe, MAX_PATH);
@@ -403,7 +409,7 @@ void settings_restart(void) {
  * for it), with the arguments it started with. The log stays stdout and stderr (without SSBU_LOG,
  * which would start it again empty); every other file and socket is closed. */
 void settings_restart(void) {
-    if (online_files)
+    if (online_files && !restart_as_is)
         for (u32 i = 0; i < sizeof NET_VARS / sizeof *NET_VARS; i++) unsetenv(NET_VARS[i]);
     const char *exe = rt_exe_path();
     if (!start_argv || !start_argv[0] || !exe[0]) { fprintf(stderr, "[settings] could not start the game again (no command line)\n"); return; }
@@ -427,7 +433,7 @@ void settings_restart(void) {
 }
 #else
 void settings_restart(void) {
-    if (online_files)
+    if (online_files && !restart_as_is)
         for (u32 i = 0; i < sizeof NET_VARS / sizeof *NET_VARS; i++) unsetenv(NET_VARS[i]);
     static char buf[16384];
     char *argv[256];

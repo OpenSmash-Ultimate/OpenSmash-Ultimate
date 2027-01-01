@@ -84,7 +84,7 @@ typedef struct { u64 hash; u32 stage, vs_outputs; } K; typedef struct { u32 kind
 static WarmRecord warm_records[5] = {{1, 1, {1, 0, 0}, {2, 1, 0}}, {1, 2, {3, 0, 0}, {4, 1, 0}}, {1, 0x77f31e8d, {5, 0, 0}, {6, 1, 0}}, {1, 4, {7, 0, 0}, {8, 1, 0}}, {1, 5, {9, 0, 0}, {10, 1, 0}}};
 static LONG warm_taken[5] = {2, 3, LEFT_OUT, 2, SUSPECT};
 static Pipe made = {1}, *warm_pipe[5] = {&made, 0, 0, &made, 0};
-static u32 warm_nrecords = 5, warm_dropped, compiled_anew; static int pass_failed, load_safe; static u64 warm_bytes0;
+static u32 warm_nrecords = 5, warm_dropped, compiled_anew, computed_from = ~0u; static struct { u32 n; } computed; static int pass_failed, load_safe; static u64 warm_bytes0;
 static u64 private_bytes(void) { return 0; }
 static WarmShader *warm_find(const K *k) { (void)k; return 0; }
 ''' + told + 'int main(void) { load_all_told(); return 0; }\n'

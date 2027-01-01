@@ -46,7 +46,7 @@ static WarmGroup warm_groups[2];
 static int vk_gated;
 static volatile LONG warm_running, warm_stopped, warm_ndone, warm_urgent, suspects_left;
 static u32 warm_ngroups = 2, warm_nrecords = 100, warm_threads_all = 4, warm_threads_wait, warm_threads_bg = 1;
-static int load_tries, load_no_room, pass_failed, load_safe; static u64 warm_t0;
+static int load_tries, load_no_room, pass_failed, load_safe, not_kept; static u64 warm_t0;
 #define WARM_RETRIES 3
 #define WARM_NOTE_AFTER_MS 2000
 static long long vk_stat_warm_pipelines;

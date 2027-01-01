@@ -98,8 +98,8 @@ int main(void) {
         pick = lambda name: source[source.index(name):source.index('\n}\n', source.index(name)) + 3]
         block = pick('static int driver_keeps(void) {') + pick('static void pc_mode_read(void) {')
         amd, nvidia = 0x1002, 0x10de
-        # (all: every listed pipeline is loaded and kept, so nothing is made again from the cache after a match: 2 everywhere)
-        for windows, vendor, switch, want, all_ in ((1, amd, None, 2, 0), (1, nvidia, None, 1, 0), (1, 0x8086, None, 1, 0), (0, amd, None, 1, 0), (0, nvidia, None, 1, 0),
+        # (all: every listed pipeline is loaded and kept, so nothing is made again from the cache after a match: 2 everywhere. On Windows AMD's and NVIDIA's drivers keep them all themselves: 2 as well)
+        for windows, vendor, switch, want, all_ in ((1, amd, None, 2, 0), (1, nvidia, None, 2, 0), (1, 0x8086, None, 1, 0), (0, amd, None, 1, 0), (0, nvidia, None, 1, 0),
                                                     (1, amd, '', 2, 0), (1, amd, '0', 0, 0), (0, nvidia, '0', 0, 0), (1, amd, '1', 1, 0), (1, nvidia, '2', 2, 0),
                                                     (1, nvidia, None, 2, 1), (0, amd, None, 2, 1), (0, nvidia, '1', 1, 1)):
             harness = ('#include <stdlib.h>\n#undef _WIN32\n' + ('#define _WIN32 1\n' if windows else '') +

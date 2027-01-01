@@ -20,6 +20,17 @@ void nv_cache_check(int vulkan);
  * now). Returns the bytes left; *removed, *removed_bytes what went (any may be NULL). For the test. */
 uint64_t nv_cache_trim(const char *dir, uint64_t cap, uint64_t keep_ms, uint32_t *removed, uint64_t *removed_bytes);
 
+/* (nv_cache_vulkan_setup, Windows) The driver reads a program's first set of files alone, and fills the second when another process has the first
+ * open: a fuller one further on takes the first one's place, when nobody has any of them open. How many programs' were moved.
+ * newest: the one written last, not the fullest (a game that starts again after its own preparation: that is the set it just had made, and a
+ * first one full of an older version's may be bigger). */
+uint32_t nv_cache_first(const char *dir, int newest);
+
+/* (Windows) A process has a program's first set open: the driver gives the next one an empty set, whatever was prepared. */
+int nv_cache_in_use(const char *dir);
+/* So it was when this process began, and still after a short wait (a game that was closing). */
+int nv_cache_taken(void);
+
 /* "10 GB", "Unlimited", "Driver Default"... for the driver's setting value (DRS 0x00AC8497, megabytes);
  * found 0: the setting is not in the profile. For the test. */
 void nv_cache_setting_words(int found, uint32_t mb, char *out, size_t size);
