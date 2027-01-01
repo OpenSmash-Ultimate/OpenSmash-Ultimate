@@ -82,11 +82,30 @@ static inline int mod_play_plugin_kind(const unsigned char *b, size_t n) {
     }
     return MOD_PLAY_MAYBE;
 }
+/* Case-insensitive ASCII check (plugins_all.txt keeps the file's own case on Windows). */
+static inline int mod_play_ieq(const char *a, const char *b) {
+    for (; *a && *b; a++, b++) {
+        unsigned char ca = (unsigned char)*a, cb = (unsigned char)*b;
+        if (ca >= 'A' && ca <= 'Z') ca += 'a' - 'A';
+        if (cb >= 'A' && cb <= 'Z') cb += 'a' - 'A';
+        if (ca != cb) return 0;
+    }
+    return *a == *b;
+}
 /* The plugins every install has, or that OpenSmash runs a version of its own of: a mod's copy of one is never loaded. */
 static inline int mod_play_plugin_ours(const char *name) {
     static const char *const ours[] = {"libarcropolis.nro", "libnro_hook.nro", "libone_slot_eff.nro", "libsmashline_plugin.nro", "libsmashline_hook.nro",
         "libthe_csk_collection.nro", "libparam_config.nro", 0};
-    return mod_play_in(name, ours);
+    for (const char *const *p = ours; *p; p++) if (mod_play_ieq(name, *p)) return 1;
+    return 0;
+}
+/* Plugins that stay inactive outside offline Training Mode (such as Ultimate Training Modpack, which hooks lua2cpp_common
+ * behind is_training_mode() checks): they do not affect online matches, so they are not counted in `game` or `maybe`.
+ * 0.6.6 and 0.6.7 counted them as changing the game when they matched mod_play_plugin_kind (MOD_PLAY_WAS_GAME). */
+static inline int mod_play_plugin_offline(const char *name) {
+    static const char *const offline[] = {"libtraining_modpack.nro", 0};
+    for (const char *const *p = offline; *p; p++) if (mod_play_ieq(name, *p)) return 1;
+    return 0;
 }
 static inline int mod_play_patch(const char *path) {   /* (a patch of a file: each mod's counts, in their order; a whole file: the last mod's) */
     static const char *const ext[] = {"prcx", "prcxml", "stprmx", "stprmxml", "stdatx", "stdatxml", "motdiff", 0};
