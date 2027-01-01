@@ -22,7 +22,7 @@ namespace OpenSmash.Core
         static readonly TimeSpan T = TimeSpan.FromSeconds(2);
 
         /// <summary>the parts of the log whose lines are kept only in a form listed in Forms</summary>
-        public static readonly string[] Closed = { "net", "online", "nex", "discord", "yuzu", "results", "swkbd", "keyboard", "mii", "guest", "share" };
+        public static readonly string[] Closed = { "net", "online", "nex", "discord", "yuzu", "results", "swkbd", "keyboard", "mii", "guest", "share", "friends" };
         /// <summary>the game's other parts: kept, with Values' rules</summary>
         public static readonly string[] Open =
         {
@@ -86,6 +86,7 @@ namespace OpenSmash.Core
                 @"room of -?\d+, fight \d+, \d+ picked here, \d+ messages heard, download \d+", @"picked: (?<t>.*)", @"(?<t>.*) is ready to send: \d+ files, \d+ bytes",
                 @"(?<t>.*) is here: \d+ bytes in [\d.]+ s", @"(?<t>.*): (what came is not what was sent|not the mod that was picked)",
             }),
+            ("friends", new[] { @"in-game (invite|join request) from (?<n>.*): (accepted|declined)" }),
             ("mii", new[] { @"\d+ of your Miis, from .*" }),
             // [rb] link: the rollback's own connection (the rest of [rb] is open)
             ("rb link", new[]
