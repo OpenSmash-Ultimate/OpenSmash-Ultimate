@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Friends and invites · OpenSmash review</title>
+<style>
+* { box-sizing:border-box }
+:root { color-scheme:dark; font:16px/1.5 system-ui,sans-serif; color:#f2f5fa; background:#101217 }
+body { margin:0; background:linear-gradient(140deg,#202536 0,transparent 55%); min-height:100vh }
+main { width:min(1080px,93%); margin:auto; padding:6vh 0 }
+header, .identity, .line { display:flex; align-items:center; gap:14px; flex-wrap:wrap }
+header { justify-content:space-between; padding-bottom:20px; border-bottom:1px solid #434859 }
+.brand, .tag, small { font-weight:750; text-transform:uppercase; letter-spacing:.12em; font-size:.74rem }
+.brand { border-left:5px solid #ff634f; padding-left:12px }
+#health { color:#7ee5b2 }
+h1 { font-size:clamp(2rem,5vw,3.7rem); line-height:1; letter-spacing:-.05em; margin:38px 0 12px }
+p { margin:8px 0 18px; color:#bbc3d4 }
+#players { display:grid; grid-template-columns:1fr 1fr; gap:20px; margin:28px 0 }
+article { --accent:#ffa564; border-top:4px solid var(--accent); background:#20242f; border-radius:12px;
+          padding:clamp(18px,3vw,32px); box-shadow:0 12px 30px #090a1026; min-width:0 }
+article + article { --accent:#70cdee }
+.identity { flex-wrap:nowrap; margin:16px 0 20px }
+.initial { color:#14161c; background:var(--accent); font-size:1.5rem; font-weight:800;
+           width:54px; text-align:center; line-height:54px; border-radius:50% }
+h2 { font-size:1.42rem; letter-spacing:-.035em; margin:0 }
+.tag, small { color:var(--accent) }
+section { padding:18px 0; border-top:1px solid #424856 }
+section *:last-child { margin-bottom:0 }
+.line { gap:10px; margin:12px 0 }
+label { display:block; color:#d8dfee; font-size:.9rem }
+input,button { font:inherit; color:inherit; border:1px solid #525969; border-radius:7px; padding:10px 12px }
+input { min-width:0; width:100%; background:#131720; margin:6px 0 10px }
+button { font-size:.91rem; font-weight:650; cursor:pointer; background:#303646 }
+button:hover { border-color:#fff; filter:brightness(1.12) }
+button:focus-visible, input:focus-visible { outline:3px solid white; outline-offset:3px }
+button.primary { background:var(--accent); border-color:transparent; color:#151822 }
+.invite { padding:15px; border-radius:8px; background:#123b45; border-left:3px solid #74dded }
+.notice { color:#97e4bd; min-height:3em; font-size:.91rem; margin:12px 0 0 }
+.error, #health.error { color:#ff9b8e }
+.dim { color:#a7b2c8; font-size:.87rem }
+footer { color:#abb7ce; font-size:.9rem }
+@media (max-width:760px) { #players { grid-template-columns:1fr } main { padding-top:4vh } }
+</style>
+<main>
+<header><span class="brand">OpenSmash × SSU</span><span id="health" role="status">Connecting…</span></header>
+<h1>Friends &amp; invites</h1>
+<p>Send a friend request from Ada to Sam. Accept it as Sam, then invite Sam to Ada’s room.</p>
+<div id="players">
+<article><strong class="tag">PC example</strong><div class="panel"></div><div class="notice" role="status"></div></article>
+<article><strong class="tag">PS5 example</strong><div class="panel"></div><div class="notice" role="status"></div></article>
+</div>
+<footer>Local review session · Two test accounts, one PostgreSQL database and a local OpenSmash lobby.
+Both views run in the browser. No game, console or production account is connected.</footer>
+</main>
+<script>
+const articles = [...document.querySelectorAll("article")];
+const health = document.getElementById("health");
+const previous = ["", ""];
+let acting = false, revision = 0;
+function element(parent, tag, content, style) {
+  const x = document.createElement(tag);
+  if (content) x.textContent = content;
+  if (style) x.className = style;
+  parent.append(x);
+  return x;
+}
+function message(i, msg, error=false) {
+  const n = articles[i].querySelector(".notice");
+  n.className = error ? "notice error" : "notice";
+  n.textContent = msg;
+}
+async function act(i, op, ref, name) {
+  if (acting) return;
+  acting = true;
+  revision++;
+  try {
+    const r = await fetch("/action", {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({side:i,op,ref,name})});
+    const result = await r.json();
+    message(i, result.message || "Action unavailable.", !r.ok);
+  } catch { message(i, "Could not reach the local demo.", true); }
+  finally { acting = false; await refresh(); }
+}
+function render(i, s, together) {
+  const state = JSON.stringify([s,together]);
+  if (state === previous[i]) return;
+  const panel = articles[i].querySelector(".panel");
+  articles[i].querySelector(".tag").textContent = (s.host ? "Host" : "Guest") + (i ? " · PS5 example" : " · PC example");
+  const oldName = panel.querySelector("input")?.value;
+  const focus = panel.contains(document.activeElement) ? document.activeElement.dataset.op : "";
+  const last = previous[i] ? JSON.parse(previous[i])[0] : {};
+  previous[i] = state;
+  panel.replaceChildren();
+  function button(line, label, op, primary=false, getName=()=>"") {
+    const b = element(line, "button", label, primary ? "primary" : "");
+    b.dataset.op = op;
+    b.onclick = () => act(i, op, s.invite, getName());
+    return b;
+  }
+  const user = element(panel,"div","","identity");
+  element(user,"div",s.name[0],"initial");
+  const text = element(user,"div");
+  element(text,"h2",s.name);
+  element(text,"div",!s.visible ? "Appearing offline" : together ? "In room · 2 / 8" :
+          s.host ? "Hosting · 1 / 8" : s.busy ? "In a match" : "Available","dim");
+  const card = element(panel,"section");
+  if (s.state === "none") {
+    const label = element(card,"label","Find a friend by name");
+    const input = element(label,"input");
+    input.maxLength = 45;
+    input.value = oldName ?? s.other;
+    input.dataset.op = "name";
+    const submit = button(card,"Send friend request","request",true,()=>input.value.trim());
+    input.onkeydown = e => { if (e.key === "Enter") submit.click(); };
+  } else {
+    element(card,"strong",s.other);
+    const labels = {friend:"Friends · "+s.status,received:"Friend request received",
+                    sent:"Waiting for a reply",blocked:"Blocked"};
+    element(card,"div",labels[s.state],"dim");
+    const line = element(card,"div","","line");
+    if (s.state === "received") {
+      button(line,"Accept request","accept",true);
+      button(line,"Decline request","remove");
+    }
+    if (s.state === "sent") button(line,"Cancel request","remove");
+    if (s.state === "blocked") button(line,"Unblock","unblock");
+    if (s.state === "friend") {
+      if (s.host && !together && s.visible && s.status !== "offline")
+        button(line,s.sent ? "Withdraw invite" : "Invite to room",s.sent ? "withdraw" : "invite",!s.sent);
+      if (s.sent) element(card,"div","Invite pending · expires in five minutes","dim");
+      if (s.alerted && s.visible) {
+        const box = element(card,"div","","invite");
+        element(box,"strong",s.other+" invited "+s.name.split("#")[0]+" to a room");
+        element(box,"div","NA East · Netplay 2 · Local Wireless","dim");
+        const actions = element(box,"div","","line");
+        button(actions,"Accept invite","join",true);
+        button(actions,"Decline","decline");
+        if (!last.alerted || s.invite !== last.invite) message(i,"New room invitation received.");
+      }
+      if (last.invite && !s.invite && !together && !acting)
+        message(i,"Invitation cleared.");
+      if (last.sent && !s.sent && together) message(i,"Guest joined. Room ready.");
+      if (last.sent && !s.sent && !together) message(i,"No pending invitation.");
+      if (together && !s.host) button(line,"Leave room","leave",true);
+      const more = element(card,"div","","line");
+      button(more,"Remove friend","remove");
+      button(more,"Block","block");
+    }
+  }
+  const settings = element(panel,"section");
+  element(settings,"small","Test controls");
+  const options = element(settings,"div","","line");
+  button(options,s.visible ? "Appear offline" : "Appear online","visibility");
+  if (!together) button(options,s.host ? "Replace room" : "Host instead","rehost");
+  if (!together && !s.host) {
+    button(options,s.busy ? "End test match" : "Simulate match","busy");
+    button(options,s.mismatch ? "Match host mods" : "Simulate mod mismatch","mismatch");
+  }
+  if (s.mismatch) element(settings,"div","Mod mismatch enabled. The invitation remains available for retry.","error");
+  if (focus) panel.querySelector('[data-op="'+focus+'"]')?.focus({preventScroll:true});
+}
+async function refresh() {
+  if (acting) return;
+  const id = ++revision;
+  try {
+    const r = await fetch("/state",{cache:"no-store"});
+    if (!r.ok) throw Error();
+    const data = await r.json();
+    if (id !== revision) return;
+    data.forEach((s,i)=>render(i,s,data.every(p=>p.inside)));
+    health.className = "";
+    health.textContent = "● Local service connected";
+  } catch {
+    if (id === revision) {
+      health.className = "error";
+      health.textContent = "Local service unavailable";
+    }
+  }
+}
+(async function poll(){ await refresh(); setTimeout(poll,650); })();
+</script>
+</html>
