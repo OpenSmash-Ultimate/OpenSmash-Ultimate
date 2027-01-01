@@ -6,6 +6,7 @@
  *
  * Exit code 0 when every check passes. */
 #include <stdarg.h>
+#include "noswap.h"
 #include "../../runtime/hle_pad.c"
 #include "../../runtime/hle_padusb.c"
 

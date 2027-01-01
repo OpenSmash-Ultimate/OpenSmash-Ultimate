@@ -153,6 +153,21 @@ static struct {
 } L = {SRWLOCK_INIT, CONDITION_VARIABLE_INIT};
 
 static u64 now_ms_(void) { return rt_now_ns() / 1000000; }
+/* (hle_mod_share.c, hle_menu_walk.c) 0: in no Local Wireless room, 1: this player made it, 2: joined another's. */
+int ldn_role(void) { int s = L.state; return s == LS_AP_CREATED ? 1 : s == LS_CONNECTED ? 2 : 0; }
+/* A fight the player is in. Not the stage where a room's player who is ready waits for the others, which the game runs as a fight
+ * of its own (its ready-go is set there too: game_fight_on): what the other player asks can be answered there, and mods go on. */
+int ldn_fight_on(void) {
+    int game_fight_on(void);
+    void game_scene(char name[32]);
+    char scene[32];
+    if (!game_fight_on()) return 0;
+    if (!ldn_role()) return 1;
+    game_scene(scene);
+    return strcmp(scene, "PracticeScene") != 0;
+}
+static volatile LONG scans_found;   /* scans in a row that found a room */
+int ldn_scans_found(void) { return (int)scans_found; }
 /* (lock held) more than ms since heard, with the time read under the same lock as heard was written: a time read before
  * the lock can be older than one another thread stored meanwhile, and t - heard would then wrap to a long silence */
 static int silent_for(u64 t, u64 heard, u64 ms) { return t > heard && t - heard > ms; }
@@ -671,6 +686,7 @@ static void scan(Cpu *c, u64 out, u64 count_p, i32 room, u64 filter) {
     for (int i = 0; test_room && i < test_rooms && found < room; i++) { test_room_make(G2W(out + (u64)NI_SIZE * found, NI_SIZE), i); found++; }
     st32(count_p, (u32)found);
     if (found) input_seq_mark("ldn:scan-found");
+    InterlockedExchange(&scans_found, found ? scans_found + 1 : 0);
     if (net_log() > 1 || (net_log() && found)) fprintf(stderr, "[net] ldn: scan found %d network%s\n", found, found == 1 ? "" : "s");
     c->x[0] = 0;
 }
@@ -748,6 +764,21 @@ int ldn_in_network(u32 ip) {
     int in = has_network() && node_of(ip) >= 0;
     ReleaseSRWLockShared(&L.lock);
     return in;
+}
+int ldn_room_peers(u32 *out, int max) {
+    if (!out || max <= 0) return 0;
+    u32 me = net_local_ip();
+    int n = 0;
+    AcquireSRWLockShared(&L.lock);
+    if (has_network()) {
+        for (int i = 0; i < 8 && n < max; i++) {
+            if (!L.net[NODE(i) + 0xB]) continue;
+            u32 ip = get_u32(L.net + NODE(i));
+            if (ip && ip != me) out[n++] = ip;
+        }
+    }
+    ReleaseSRWLockShared(&L.lock);
+    return n;
 }
 HLE(_ZN2nn3ldn14GetNetworkInfoEPNS0_11NetworkInfoE) { LDN_TRACE;
     AcquireSRWLockShared(&L.lock);

@@ -15,6 +15,7 @@
 #include "display.h"      /* (display_ini_path) */
 #include "fight_test.h"   /* (FIXED_TIME) */
 #include "language.h"
+#include "swap.h"
 #include "settings.h"
 
 #define CREATE_SYSTEM_EVENT "_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb"
@@ -254,6 +255,7 @@ static const u64 *user_id(void) {
 }
 #define USER (user_id())
 
+void save_user(u64 uid[2]) { uid[0] = SAVE_USER[0]; uid[1] = SAVE_USER[1]; }   /* (hle_fs.c fs_arcropolis_mods) */
 void account_save_id(u64 uid[2]) {   /* (hle_fs.c) the id a user's save folder is named by */
     if (uid[0] == USER[0] && uid[1] == USER[1]) { uid[0] = SAVE_USER[0]; uid[1] = SAVE_USER[1]; }
 }
@@ -427,7 +429,7 @@ static void error_dialog(u32 category, u32 number) {
 #ifdef _WIN32
     static LONG shown;
     const char *off = getenv("SSBU_ERROR_DIALOG"), *headless = getenv("SSBU_HEADLESS");
-    if ((off && off[0] == '0') || getenv("SSBU_SEQ") || (headless && headless[0] == '1')) return;
+    if ((off && off[0] == '0') || getenv("SSBU_SEQ") || (headless && headless[0] == '1') || swap_waiting()) return;   /* (behind another game: that one says it did not work) */
     if (InterlockedIncrement(&shown) > 3) return;
     wchar_t text[200];
     _snwprintf(text, 200, L"Error Code: %04u-%04u\n\nAn error has occurred.", category, number);

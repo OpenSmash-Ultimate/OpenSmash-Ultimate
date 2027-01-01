@@ -15,6 +15,8 @@ public sealed partial class ClassicSurface
     public string PluginBuildReason {get;private set;}="";
     public string VanillaBuildReason {get;private set;}="";
     public bool PluginMustUpdate {get;private set;}
+    /// <summary>the game runs plugins from their own files (os_mods status: live): nothing is built for a mod</summary>
+    public bool LivePlugins {get;private set;}
     public string PluginRefreshReason {get;private set;}="";
     public string[] WaitingPlugins => _mods.Where(m=>m.Enabled&&m.Code=="waiting").Select(m=>m.Title).Distinct().ToArray();
     public Task<string> ShowNewMods(string[] names)

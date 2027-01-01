@@ -1688,7 +1688,7 @@ function Find-VenvBase {
 function Test-PythonPackages {
     <# Whether the chosen Python has what the tools import (pycryptodomex, a zstd, and a TOML reader). #>
     $Script:PackagesFault = ''
-    foreach ($check in 'import Cryptodome', $ZstdCheck, $TomlCheck) {
+    foreach ($check in 'from Cryptodome.Cipher import AES', $ZstdCheck, $TomlCheck) {
         $r = Get-PythonOutput @('-c', $check)
         if ($r.Code -eq 0) { continue }
         $last = @("$($r.Output)" -split "`n" | Where-Object { $_.Trim() })   # (its last line says why: ImportError: ...)

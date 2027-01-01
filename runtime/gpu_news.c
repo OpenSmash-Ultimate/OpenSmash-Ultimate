@@ -349,6 +349,8 @@ static void scene_now(char name[32], u32 *hash) {
         if (name[i] < 32 || name[i] > 126) { name[i] = 0; break; }
 }
 
+void game_scene(char name[32]) { u32 hash; scene_now(name, &hash); }   /* (hle_menu_walk.c) */
+
 /* Whether the main menu's top screen is up, not one of its sub-screens (Smash, Spirits, Games & More, Vault...): the
  * scene stays MainMenuScene in those. b = [[S+0x88]+0x58] (S = [X+0x148] the scene object, its +0x78 is X) holds
  * the menu's layout parts in 0x100-byte slots from b+0x100 (found M128.9/M128.10 by snapshots, game 13.0.5). The
@@ -539,6 +541,8 @@ static void main_menu_watch(void) {
         Sleep(100);
     }
 }
+#else
+void game_scene(char name[32]) { name[0] = 0; }   /* (not read elsewhere) */
 #endif
 
 static DWORD WINAPI start_thread(LPVOID arg) {
@@ -588,6 +592,8 @@ void news_start(void) {
     started = 1;
     const char *off = getenv("SSBU_NEWS"), *at = getenv("SSBU_NEWS_AT");
     if (off && !strcmp(off, "0")) return;
+    int menu_walk_on(void);
+    if (menu_walk_on()) return;   /* (a start that goes back to a room by itself: hle_menu_walk.c) */
     const char *scripted = getenv("SSBU_INPUT");
     if ((scripted && *scripted) || bench_on() || input_seq_on()) return;   /* (the popup takes the scripted input: tests stall at the main menu) */
     DWORD ms = (DWORD)-1;

@@ -259,6 +259,7 @@ class LauncherIniTests(unittest.TestCase):
 
 DRIVER = r'''
 #include "%s"
+const char *config_path(enum ConfigFile file) { (void)file; return "online_server.txt"; }   /* (hle_config.c, not linked here) */
 void perf_session_clean_exit(void) {}   /* (debug_perf_session.c, not linked here: hle_settings.c restart) */
 /* driver <file> then edits: ini <section|-> <key> <value|-> | line <text>; "-" is NULL */
 int main(int argc, char **argv) {

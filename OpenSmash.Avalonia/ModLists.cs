@@ -80,6 +80,7 @@ public sealed partial class MainWindow
         }
         if (await PickFolder(choice=="link" ? "Choose a mod folder to add as a link" : "Choose a mod folder to copy", "Add mod") is not { } path) return;
         CheckModIdle();
+        if(choice=="link"){await ModCommand("link",[path]);return;}   // (tools/mods.py link: a junction on Windows, where a symbolic link needs an administrator)
         string name=Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
         string destination=RequireProject().PathIn("mods",name);
         if(Directory.Exists(destination)||File.Exists(destination))throw new InvalidOperationException(UiLocale.Format("{0} is already installed.",name));
@@ -87,8 +88,7 @@ public sealed partial class MainWindow
         if(Path.GetFullPath(destination).StartsWith(sourceRoot+Path.DirectorySeparatorChar,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal))
             throw new IOException("Choose the mod folder itself, outside this project's mods folder.");
         Directory.CreateDirectory(RequireProject().PathIn("mods"));
-        if(choice=="link"){Directory.CreateSymbolicLink(destination,path);await ModCommand("enable",[name]);}
-        else await AddMods([path]);   // (it finds the mod inside the folder, also one level down, and says when there is none)
+        await AddMods([path]);   // (it finds the mod inside the folder, also one level down, and says when there is none)
         }
         finally{_addingLocalMod=false;}
     }
@@ -176,7 +176,7 @@ public sealed partial class MainWindow
                 try
                 {
                     var result = ModResult(await Python("os_mods.py", "import-list", path));
-                    if (result.TryGetProperty("installed", out var installed)) new OpenSmash.Core.ModChanges(RequireProject()).Remember(installed.EnumerateArray().Select(n => n.GetString()!));
+                    if (result.TryGetProperty("installed", out var installed)) RememberMods(installed.EnumerateArray().Select(n => n.GetString()!));
                     (outcome, ok) = ("Installed", true);
                     await RefreshMods();
                     string[] failed = ModListNames(result, "failed"), left = ModListNames(result, "missing");

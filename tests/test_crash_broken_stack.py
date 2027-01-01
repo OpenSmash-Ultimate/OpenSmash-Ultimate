@@ -45,6 +45,10 @@ void kernel_thread_states(void (*line)(const char *)) { line("  guest thread 7: 
 int profile_dump_threads(void (*line)(const char *)) { line("thread 99 the others\n"); return 1; }
 void gfx_report_compiles(void (*line)(const char *)) { line("the compiles\n"); }
 const char *rt_build_commit(void) { return NULL; }
+/* (no plugins here: hle_live.c, hle_null_page.c) */
+static void *by_host; static u64 guest_of(u64 pc) { return 0; }
+int live_running(void) { return 0; }
+int null_page_fault(EXCEPTION_POINTERS *e, u64 (*guest_at)(u64 pc)) { return 0; }
 """
 
 TAIL = r"""

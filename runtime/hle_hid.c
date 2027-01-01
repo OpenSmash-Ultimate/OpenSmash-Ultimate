@@ -11,6 +11,7 @@
 
 #include "pad.h"
 #include "input_seq.h"
+#include "swap.h"
 
 enum { STYLE_FULLKEY = 1u << 0, STYLE_GC = 1u << 5 };
 enum { NPAD_NO1 = 0, NPAD_HANDHELD = 0x20 };
@@ -170,10 +171,13 @@ u32 rb_slot_phys(u32 id);
 
 /* A player is connected while a pad drives it, while it is the keyboard's, and (player 1) during
  * a scripted run. */
+int menu_walk_on(void);   /* (hle_menu_walk.c) */
+void menu_walk_pad(u64 *buttons, i32 *lx, i32 *ly);
 static int pad_connected(u32 id) {
     static int scripted = -1;
     if (scripted < 0) scripted = getenv("SSBU_INPUT") != NULL || input_seq_on();
     if (id >= PAD_SLOTS) return 0;
+    if (id == NPAD_NO1 && menu_walk_on()) return 1;
     if (bench_on() && !bench_pads()) return id == NPAD_NO1;
     PadState p;
     u32 ph = rb_slot_phys(id);   /* (rollback: the game's slot reads this PC's slot ph; id itself with SSBU_RB unset) */
@@ -274,9 +278,10 @@ static void npad_state(u64 out, u32 id, u32 style) {
         }
         if (ph == NPAD_NO1 && !bench_on()) buttons |= scripted_buttons(&lx, &ly);
         if ((int)ph == keyboard_slot() && (!bench_on() || bench_pads())) buttons |= keyboard_buttons(&lx, &ly, &rx, &ry);
-        if (menu_blocks_input() || (input_gate && !bench_on() && !input_seq_on() && !getenv("SSBU_INPUT"))) {
-            buttons = 0; lx = ly = rx = ry = 0;   /* (the menu, or the shader preparation, has them; still connected) */
+        if (menu_blocks_input() || swap_holds() || (input_gate && !bench_on() && !input_seq_on() && !getenv("SSBU_INPUT"))) {
+            buttons = 0; lx = ly = rx = ry = 0;   /* (the menu, the next game (hle_swap.c) or the shader preparation has them; still connected) */
         }
+        if (id == NPAD_NO1 && menu_walk_on()) menu_walk_pad(&buttons, &lx, &ly);
         web_modes_pad(id, &buttons);
         rb_pad(id, &buttons, &lx, &ly, &rx, &ry, &lt, &rt);
         if (id == NPAD_NO1) { void vi_lat_poll(u64 b); vi_lat_poll(buttons); }   /* (SSBU_LAT_TRACE: ipc_vi.c) */

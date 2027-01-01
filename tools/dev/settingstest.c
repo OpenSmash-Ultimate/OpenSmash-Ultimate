@@ -13,6 +13,7 @@ static int failures, checks;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static char path[MAX_PATH];
+const char *config_path(enum ConfigFile file) { (void)file; return path; }
 
 static void put(const char *text) {
     FILE *f = fopen(path, "wb");
@@ -54,6 +55,26 @@ static const char PADS[] =
     "\n"
     "[device  ps5]\n"
     "rumble = 60\n";
+
+/* What the next game is told (net_vars_for_next): the first start's variables, online_server.txt then and now. */
+static void next_net(const char *play, const char *back, const char *was, const char *now, const char *want) {
+    static const char *const ALL[] = {"SSBU_PRIVATE_PLAY", "SSBU_NET_RELAY", "SSBU_NET_NAME"};
+    char v[300], got_[600] = "";
+    for (u32 i = 0; i < sizeof NET_VARS / sizeof *NET_VARS; i++) var_drop(NET_VARS[i]);
+    SetEnvironmentVariableA("SSBU_PRIVATE_PLAY", play);
+    SetEnvironmentVariableA("SSBU_NET_RELAY", "auto");
+    SetEnvironmentVariableA("SSBU_NET_NAME", "Me");
+    SetEnvironmentVariableA("SSBU_SHARE_RETURN", back);
+    char *args[] = {"ssbu", "--online"};
+    put(was);
+    settings_args(2, args);
+    put(now);
+    settings_args(2, args);   /* (a next game's start: the choice is still the first one's) */
+    net_vars_for_next();
+    for (int i = 0; i < 3; i++) snprintf(got_ + strlen(got_), sizeof got_ - strlen(got_), "%s ", var_get(ALL[i], v, sizeof v) ? v : "-");
+    CHECK(!strcmp(got_, want), "next game (%s, back to %s): '%s', wanted '%s'", play ? play : "-", back ? back : "-", got_, want);
+    SetEnvironmentVariableA("SSBU_SHARE_RETURN", NULL);
+}
 
 int main(void) {
     char dir[MAX_PATH], v[128];
@@ -124,6 +145,14 @@ int main(void) {
     CHECK(!settings_line_read(path, v, sizeof v), "missing file");
     CHECK(settings_line_write(path, "on"), "line file made");
     CHECK(settings_line_read(path, v, sizeof v) && !strcmp(v, "on"), "read back: '%s'", v);
+
+    next_net("host", "host", "auto code\n", "auto code\n", "host auto Me ");   /* (a mod came: the room again) */
+    next_net("5VH4M-AAAAA", "join", "auto\n", "auto\n", "5VH4M-AAAAA auto Me ");
+    next_net("host", "menu", "auto\n", "auto other\n", "host auto Me ");        /* (new mods: the server stays the one played on) */
+    next_net("host", NULL, "auto code\n", "auto code\n", "host auto - ");      /* (Restart: still the host, the name from its file) */
+    next_net("host", NULL, "", "", "host auto - ");
+    next_net("host", NULL, "auto\n", "auto friends\n", "- - - ");              /* (Restart after another server was picked) */
+    next_net(NULL, NULL, "auto\n", "auto\n", "- - - ");
 
     char tmp[MAX_PATH + 8];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);

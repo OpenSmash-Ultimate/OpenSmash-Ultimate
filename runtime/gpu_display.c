@@ -46,6 +46,7 @@
 #include "display.h"
 #include "gpu_menu.h"
 #include "host.h"
+#include "swap.h"
 #include "testrun.h"
 #include <wchar.h>
 #ifndef __APPLE__
@@ -669,10 +670,11 @@ static RECT windowed_rect(HWND h) {
 
 /* (SSBU_HEADLESS=1, test runs: the window stays off every screen whatever happens - two headless games came onto
  * the owner's desktop, 11-04; a monitor of another DPI sends WM_DPICHANGED with a rectangle on it) */
+static volatile LONG swap_placed;   /* (display_swap_place, below) */
 static int win_headless(void) {
     static int v = -1;
     if (v < 0) { const char *e = getenv("SSBU_HEADLESS"); v = e && !strcmp(e, "1"); }
-    return v;
+    return v || (swap_waiting() && !swap_placed);
 }
 static void set_mode(HWND h, int mode) {
     if (mode == current_mode || win_headless()) return;
@@ -701,6 +703,53 @@ static void set_mode(HWND h, int mode) {
 #define WM_DISPLAY_MODE (WM_APP + 1)
 #define WM_DISPLAY_SHOW (WM_APP + 2)
 #define WM_DISPLAY_SIZE (WM_APP + 3)
+#define WM_DISPLAY_SWAP (WM_APP + 4)
+
+/* (hle_swap.c) This game got ready behind another: its window, off screen until now, goes where the other's is, behind it (it
+ * draws at that size then), and in front once it has. */
+static WINDOWPLACEMENT swap_place;
+static int swap_mode;
+static HWND swap_behind;
+void display_swap_place(const void *place, int mode, void *other) {
+    HWND h = game_window;
+    memcpy(&swap_place, place, sizeof swap_place);
+    swap_mode = mode;
+    swap_behind = (HWND)other;
+    if (h) SendMessageW(h, WM_DISPLAY_SWAP, 0, 0);
+}
+void display_swap_front(int focus) {
+    HWND h = game_window;
+    if (h) SendMessageW(h, WM_DISPLAY_SWAP, 1, focus);
+}
+int display_mode_now(void) { return current_mode; }
+static void swap_window(HWND h, int front, int focus) {
+    const char *e = getenv("SSBU_HEADLESS");
+    if (e && !strcmp(e, "1")) return;   /* (test runs: off screen for good) */
+    if (front) {
+        SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | (focus ? 0 : SWP_NOACTIVATE));
+        if (focus) SetForegroundWindow(h);
+        return;
+    }
+    InterlockedExchange(&swap_placed, 1);
+    SetWindowLongPtrW(h, GWL_EXSTYLE, (GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_APPWINDOW) & ~(LONG_PTR)WS_EX_TOOLWINDOW);
+    SetWindowLongPtrW(h, GWL_STYLE, WINDOWED_STYLE & ~WS_VISIBLE);
+    RECT r = swap_place.rcNormalPosition;
+    if (r.right <= r.left || r.bottom <= r.top) r = windowed_rect(h);
+    windowed_place = swap_place;
+    windowed_place.length = sizeof windowed_place;
+    windowed_place.showCmd = SW_SHOWNOACTIVATE;
+    have_place = 1;
+    SetWindowPos(h, swap_behind, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (swap_mode == MODE_WINDOWED && swap_place.showCmd != SW_SHOWMAXIMIZED) SetWindowPlacement(h, &windowed_place);
+    else if (swap_mode != MODE_WINDOWED) {
+        set_mode(h, swap_mode);
+        have_place = 1;
+        windowed_place = swap_place;
+        windowed_place.showCmd = SW_SHOWNOACTIVATE;
+    }
+    SetWindowPos(h, swap_behind, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (swap_mode == MODE_WINDOWED && swap_place.showCmd == SW_SHOWMAXIMIZED) ShowWindow(h, SW_SHOWMAXIMIZED);
+}
 
 /* The windowed size (display.ini height; the width follows the picture's shape), now if windowed, else
  * the next time it is: the menu's Window size, and a new picture shape. */
@@ -738,7 +787,7 @@ HWND display_create_window(HINSTANCE inst, const wchar_t *cls, const wchar_t *ti
     /* A plugin probe (tools/skyline.py, SSBU_SKYLINE_PROBE) only needs the plugins to load.
      * The window stays unshown and off the taskbar, and it is not sent full screen. */
     int probe = getenv("SSBU_SKYLINE_PROBE") != NULL;
-    int headless = getenv("SSBU_HEADLESS") && !strcmp(getenv("SSBU_HEADLESS"), "1");
+    int headless = win_headless();
     /* made at the system DPI first, then sized for its own monitor's */
     /* WS_EX_APPWINDOW: a top-level game window gets a taskbar button. A probe stays off the taskbar. */
     /* Shown at create (black class brush) so the taskbar button exists from boot; first Present then
@@ -771,7 +820,7 @@ void display_show_window(void) {
     /* First Present only: raise once. Posting every frame steals focus so nothing can sit above the game. */
     static LONG shown;
     if (!game_window || getenv("SSBU_SKYLINE_PROBE")) return;
-    if (getenv("SSBU_HEADLESS") && !strcmp(getenv("SSBU_HEADLESS"), "1")) return;   /* (off screen, no taskbar button, never focused) */
+    if (win_headless() || swap_placed) return;   /* (off screen, no taskbar button, never focused; or shown by display_swap_place) */
     if (InterlockedCompareExchange(&shown, 1, 0) != 0) return;
     PostMessageW(game_window, WM_DISPLAY_SHOW, 0, 0);
 }
@@ -808,6 +857,10 @@ int display_message(HWND h, UINT msg, WPARAM w, LPARAM l, LRESULT *result) {
         if (w != VK_RETURN || !(l & (1 << 29))) return 0;
         if (!(l & (1 << 30)))
             set_mode(h, current_mode == MODE_WINDOWED ? (cfg.mode == MODE_FULLSCREEN ? MODE_FULLSCREEN : MODE_BORDERLESS) : MODE_WINDOWED);
+        *result = 0;
+        return 1;
+    case WM_DISPLAY_SWAP:
+        swap_window(h, (int)w, (int)l);
         *result = 0;
         return 1;
     case WM_DISPLAY_MODE:

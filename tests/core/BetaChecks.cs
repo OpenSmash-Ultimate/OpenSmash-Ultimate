@@ -72,7 +72,7 @@ static class BetaChecks
             "[net] UPnP: port 39420 opened; friends join " + A + " (LAN address 192.168.1.20)", "[net] STUN: the relay is " + A + " outside the router (port 39420 here)", "[net] sendto(3, 120 bytes, 93.184.216.34:5000) from port 1 = 120",
             "[net] a line of a later version about " + n, "[online] NEX login to " + A, "[online] a later line with " + n, "[nex] arena ID of gathering 7: " + c, "[nex] UNHANDLED protocol 1 method 2 from pid 1234: 4d6172696f " + n,
             "[discord] connected as " + n, "[discord] join: the room of " + n + " on " + A + " (lobby code \"" + c + "\")", "[yuzu] joined " + A + " as " + n + ", virtual IP 192.168.4.2 (room protocol 1)", "[results] match played ({\"id\":\"0011\",\"player\":\"" + n + "\"}) with the account's ticket: the lobby answered HTTP 200: hello " + n,
-            "[swkbd] \"" + n + "\" (1 to 10 characters): typed on the on-screen keyboard", "[mii] miis/FriendsMii.bin is not a Mii OpenSmash can use: skipped", "[guest] " + n,
+            "[swkbd] \"" + n + "\" (1 to 10 characters): typed on the on-screen keyboard", "[mii] miis/FriendsMii.bin is not a Mii OpenSmash can use: skipped", "[guest] " + n, "[share] asked: " + n + " picked a fighter from a mod you do not have. Ask for it? (Skins, 12 MB)", "[share] picked: " + n, "[friends] in-game invite from " + n + ": accepted",
             "[rb] name tags: this game's player plays with tag \"" + OtherTag + "\" (slot 3): sent with its choice", "[rb] name tags: player 2's tag \"" + n + "\" put in this PC's free slot 4 for the match",
             "[rb] link: UDP port 39422, player 2 at " + A + " (my private folder.example)", "[rb] link: the other game's address \"my private folder\" is not one (error 11001)", "[rb] link: player 2 found at " + B, "[rb] link: a later line about " + n,
             "[input] player 1: \"Wireless Controller\" (PS4, GUID 030000004c, serial a4:c3:f0:12:34:56, path A4C3F0123456)", "[input] Switch 2 controller A4C3F0123456 (Pro Controller 2) in Sync, connecting", "[input] Pro Controller 2 HXW10012345678 connected over Bluetooth (port 1)",
@@ -352,7 +352,7 @@ static class BetaChecks
                                  "[results] match played (<text>) with the account's ticket: the lobby answered HTTP 200<text>", "[rb] link: player 2 found at [<address>]:5000" })
                         check(outLines.Contains(keep), "beta data: kept: " + keep);
                     int hidden = outLines.Count(l => l.EndsWith("<hidden>", StringComparison.Ordinal));
-                    check(hidden <= 10, "beta data: the known lines keep their sense, " + hidden + " of " + lines.Length + " hidden whole");
+                    check(hidden <= 11, "beta data: the known lines keep their sense, " + hidden + " of " + lines.Length + " hidden whole");
                 }
             }
             string plain = "[rb] net mode (player 1): 5400 hashes compared with the peer's, 0 DIFFERENT (in sync); messages 5500 sent (0 failed), 5400 received\n[vulkan] device: AMD Radeon RX 6800 XT (driver 32.0.21025.1024)\n[status] 30 s into play; GPU: 100 submissions\n[net] server region: Auto (EU, 23 ms)\n[net] online step: state 4, delay 2 (base 1)\n  thread 12 (priority 44): waiting on a condition\n  main+0x35c4580\n[boot] built with clang version 23.1.3.0 on Windows 10.0.26100";

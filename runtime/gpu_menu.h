@@ -49,6 +49,11 @@ int menu_too_old(void);   /* the lobby or the host refuses this game for its ver
 int menu_lobby_refused(void);   /* that, or the lobby's words when the player has to sign in first */
 void menu_toast_for(const char *text, unsigned ms);   /* (the same, shown ms from its first draw) */
 
+/* The same in the look of the game's own boxes, for the mods that come and go on (gpu_game_box.h): menu_progress a bar, `part` of it done
+ * (0..1), with a line under it, for ms from now (called again as it goes on); title NULL takes it away. Not over a match. */
+void menu_progress(const char *title, const char *detail, float part, unsigned ms);
+void menu_say(const char *text, unsigned ms);
+
 /* A page of choices the game's thread asks for and waits on (hle_applet.c: a web page that is a list of switches,
  * HDR's custom game modes): a Play row, one row cycling through cycle[] (left out when ncycle is 0) and a switch a
  * toggle, at most max_on of them on. on[] and *cycle_at go in as the choices shown first and come back as picked.
@@ -64,3 +69,8 @@ int menu_picks_open(const char *title, const MenuPick *toggles, int ntoggles, in
                     const int *on, int cycle_at, int live);
 int menu_picks_done(int *on, int *cycle_at);
 int menu_picks_busy(void);
+/* A question over the game, any thread's: 1 when it is up (0: another one is, or the player types), then menu_ask_answer until it
+ * is not -1: 1 yes, 0 no (also when the menu is closed). */
+int menu_ask(const char *question, const char *detail);
+int menu_ask_share(const char *question, const char *detail); /* 0 no, 1 permanent, 2 session */
+int menu_ask_answer(void);

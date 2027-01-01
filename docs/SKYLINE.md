@@ -18,6 +18,57 @@ of time and loads them natively (`tools/recomp.py`, `runtime/hle_ro.c`). A plugi
 kind of file, so the plan is: recompile each plugin the same way, and provide what Skyline,
 Smashline and the other dependency plugins provide on the console natively in the runtime.
 
+## Plugins that run live (Windows)
+
+On Windows a plugin is no longer turned into C and built into the game. The game opens the `.nro` itself and translates its arm64 code while it runs (`jit/bin/ssbu_jit.dll`: `jit/ssbu_jit.cpp` with dynarmic), so a plugin, a mod or a moveset is put in its folder and played, with no build:
+
+- The game's own code stays compiled. Only plugins run live, and those game functions that a plugin patches or hooks inside (`runtime/hle_live.c`, `rt_make_live` in `runtime/host.c`).
+- `tools/skyline.py` writes `dump/skyline/live_plugins.txt` (name and file of each plugin); while it is there the game runs live. `SSBU_LIVE_MODS=0` when it is written keeps the way below, which Linux and macOS use as before.
+- A read near address 0 gives 0 and a write there is dropped, as on an emulator (`runtime/null_page.h`): some mods do that and play on there. `SSBU_LIVE_GAME=0` keeps the game's own functions out of it (tests).
+- Mods put in `mods/` are on at the next start, a `.zip`, `.7z` or `.rar` too (it is unpacked and kept in `mods/.added`). `mods/` may hold links to folders kept elsewhere: `python tools/os_mods.py link <folder>`, or the launcher's **Link folder**; a folder named `mods` is linked mod by mod.
+- A script cut short (a move interrupted) ends by a C++ exception that lands in Smashline's interpreter. The runtime asks that landing pad's own function for its stack pointer (`runtime/hle_unwind.c`), since a script that never returns, such as a run's `loop { wait }`, leaves its return address nowhere. `tests/test_live_unwind.py` runs the three cases.
+- Known: stage_config's lava part stays off while Dionysus hooks the same function.
+
+What follows is the way with a build.
+
+## Mods without a restart (Windows)
+
+A mod put in the folder while the game is open (or sent by another player in a room) goes into the open game where that is possible: most new fighters, costumes, stages, effects, sounds and music. ARCropolis, Smashline and the CSK Collection are left as they are.
+
+1. `runtime/hle_open_add.c` writes the game's file table out as it is in memory, and `tools/live_table.py` adds the mods' files at its ends, some seconds during which you go on playing. No entry the game has moves. A bar shows how far it is.
+2. Once you are in no match and on a menu or a select screen, the game gets the longer table, the mod's code is started as ARCropolis starts it, and the select screen's tables are read again: about half a second, one step a frame. If the select screen is up, it then opens anew by itself with the new fighter's tile (`runtime/hle_select_again.c`, about 0.3 s; the fighters picked stay picked). The announcer's names are loaded again with the new one's (`runtime/hle_announcer.c`, about 0.1 s). A mod that adds files to a folder of a fighter the game has loaded (Olimar picked, as Paper Mario comes) waits until that fighter is let go.
+3. Files the game already had are given to ARCropolis through its plugin interface (`arcrop_register_callback`), so they count from their next load on. The texts a mod adds are answered by their label.
+4. The mod list other players compare is made again. In a private room you stay in the room; the public lobby is joined again with the new list at the main menu.
+
+`dump/skyline/run/<process>` holds what an open game reads (the added files' data, and the `mods/.characters` it started with); a later start removes it.
+
+Some mods change what the game reads only once, as it starts, and `live_table.py` says so before anything is changed: menus and their pictures (`ui/layout`), whole text files, most of `ui/param`, what every fighter shares (`fighter/common`), plugins that are no moveset, Dionysus fighters (`database`), a file that several costumes share, more fighters than the select screen has tiles, and any mod that was taken away. For these a second game takes the open one's place. Classic Mode's list of routes (`ui/param/standard/standard_common`) can: the game reads it each time the player goes into Classic Mode, so a mod with it waits only while the player is in there.
+
+### The second game
+
+`runtime/hle_swap.c` starts a second game out of sight with the mods as they are on the disk now, and that one takes the first one's place. Nothing in it knows any plugin: what works at a start works here.
+
+1. The second game starts with no window, sound, controllers or network, and writes no save. Its log is `build/play.next.log` until it is the one played, then `build/play.log` as usual.
+2. It stops where the game opens its save. The mods are in by then: about 12 to 22 s, during which you go on playing, in a match too.
+3. Once you are in no match and on a menu or a select screen, it reads the save and goes to the main menu: about 8 to 10 s.
+   A bar at the bottom shows how far it is, in both steps: by the time they took the last time (`dump/skyline/swap_times.txt`).
+4. It puts its window where the first one's is, and the first one ends. In a room, it then goes back into it (`runtime/hle_menu_walk.c`).
+
+If the save was written during step 3, the second game is dropped and another gets ready; the controllers rest during that one's step 3, so it is not dropped again. If the second game fails, the first goes on (in a room, for a mod that was asked for, it starts again as before). It takes 3 to 4.5 GB of memory for that time and is not tried with less than 6.5 GB free.
+
+| Variable | |
+| --- | --- |
+| `SSBU_OPEN_ADD=0` | Nothing goes into the open game: always the second one |
+| `SSBU_SWAP_MODS=0` | Neither: a restart, as before |
+| `SSBU_SELECT_AGAIN=0` | The fighter select screen does not open anew after a mod went in: the new tile is there the next time |
+| `SSBU_ANNOUNCER_AGAIN=0` | The announcer says the names of fighters added to the open game only from the next start on |
+| `SSBU_SWAP_NEED_MB=<n>` | The memory that must be free, in MB (6500) |
+| `SSBU_SWAP_YES=1`, `=0` | Tests: the question about a new mod answered |
+| `SSBU_SWAP_TEST=<s>[,<back>]` | Tests: one begins after `s` seconds, back to `menu`, `host` or `join` |
+| `SSBU_WALK_ON=<n>` | Tests: `n` more presses of A once in a room |
+
+`tests/test_swap.py` runs the handover with a made-up game, `tests/test_live_table.py` the longer tables with a made-up one.
+
 ## Plugin discovery probes
 
 `tools/skyline.py probe` uses a fresh temporary `SSBU_DATA_ROOT`, with no copied save,

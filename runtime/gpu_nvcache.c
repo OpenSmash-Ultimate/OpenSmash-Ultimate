@@ -38,6 +38,7 @@ void nv_cache_setting_words(int found, uint32_t mb, char *out, size_t size) {
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "find_files.h"
+#include "swap.h"
 
 typedef struct NvFile { char *path; size_t stem; uint64_t size, time; } NvFile;
 typedef struct NvFiles { NvFile *v; uint32_t n, cap; uint64_t total; } NvFiles;
@@ -148,8 +149,93 @@ static void set_env(const char *name, const char *value) {
     _putenv_s(name, value);   /* (this program's own) */
 }
 
-#define NV_CACHE_KEEP_MS (10 * 60 * 1000)   /* (a set written in the last 10 minutes is a game's running now) */
 static char vk_dir[MAX_PATH];
+
+/* open in a program right now */
+static int in_use(const char *path) {
+    HANDLE h = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return 0; }
+    return GetLastError() == ERROR_SHARING_VIOLATION;
+}
+
+static int is_toc(const char *path) { const char *e = strrchr(path, '.'); return e && !_stricmp(e, ".toc"); }
+
+/* A copy of a file the driver has open. It locks a part of each, which a read (CopyFile's too) stops at and a view of the file does not. */
+static int copy_locked(const char *from, const char *to) {
+    HANDLE f = CreateFileA(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    LARGE_INTEGER size = {0};
+    int ok = 0;
+    HANDLE m = GetFileSizeEx(f, &size) && size.QuadPart ? CreateFileMappingA(f, NULL, PAGE_READONLY, size.HighPart, size.LowPart, NULL) : NULL;
+    const char *v = m ? MapViewOfFile(m, FILE_MAP_READ, 0, 0, (size_t)size.QuadPart) : NULL;
+    HANDLE t = v ? CreateFileA(to, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL) : INVALID_HANDLE_VALUE;
+    if (t != INVALID_HANDLE_VALUE) {
+        ok = 1;
+        for (LONGLONG at = 0; ok && at < size.QuadPart;) {
+            DWORD n = size.QuadPart - at > 8 << 20 ? 8 << 20 : (DWORD)(size.QuadPart - at), wrote = 0;
+            ok = WriteFile(t, v + at, n, &wrote, NULL) && wrote == n;
+            at += n;
+        }
+        CloseHandle(t);
+    }
+    if (v) UnmapViewOfFile(v);
+    if (m) CloseHandle(m);
+    CloseHandle(f);
+    return ok;
+}
+
+uint64_t nv_cache_copy_used(const char *from, const char *to) {
+    NvFiles f = {0};
+    list_files(from, &f, 0);
+    char *used = calloc(f.n ? f.n : 1, 1);
+    uint64_t copied = 0;
+    ULARGE_INTEGER room = {0};
+    for (uint32_t i = 0; used && i < f.n; i++)
+        if (in_use(f.v[i].path)) for (uint32_t j = 0; j < f.n; j++) if (same_set(&f.v[i], &f.v[j])) used[j] = 1;
+    uint64_t need = 1ull << 30;   /* (left free on the disk) */
+    for (uint32_t i = 0; used && i < f.n; i++) if (used[i]) need += f.v[i].size;
+    CreateDirectoryA(to, NULL);
+    if (!used || !GetDiskFreeSpaceExA(to, &room, NULL, NULL) || room.QuadPart < need) { free(used); free_files(&f); return 0; }
+    /* the lists before what they list: one that is written meanwhile names nothing its copy lacks */
+    for (int toc = 1; toc >= 0; toc--)
+        for (uint32_t i = 0; i < f.n; i++) {
+            if (!used[i] || is_toc(f.v[i].path) != toc) continue;
+            char path[MAX_PATH + 8], tmp[MAX_PATH + 16];
+            if (snprintf(path, sizeof path, "%s%s", to, f.v[i].path + strlen(from)) >= (int)sizeof path) continue;
+            for (char *p = path + strlen(to) + 1; (p = strchr(p, '\\')) != NULL; p++) { *p = 0; CreateDirectoryA(path, NULL); *p = '\\'; }
+            snprintf(tmp, sizeof tmp, "%s.part", path);
+            if (copy_locked(f.v[i].path, tmp) && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) copied += f.v[i].size;
+            else DeleteFileA(tmp);
+        }
+    free(used);
+    free_files(&f);
+    return copied;
+}
+
+/* (hle_swap.c) A game that gets ready behind the one being played. The driver gives each set to one game at a time: the second one had an
+ * empty set, so the whole list was compiled anew once it took over - 249 s instead of 3 (RTX 3070, driver 621.47), and each match
+ * meanwhile waited its 30 s for its own. So it has a folder of its own, with a copy of the set in use: <folder>\nvidia and
+ * <folder>\nvidia-next, whichever the game being played does not have. 1: the variable is set. */
+static int behind_another(const char *main_dir) {
+    static int done;   /* (asked more than once at a start) */
+    if (done) return 1;
+    char now[MAX_PATH], next[MAX_PATH + 8];
+    DWORD n = GetEnvironmentVariableA("__GL_SHADER_DISK_CACHE_PATH", now, sizeof now);
+    snprintf(next, sizeof next, "%s-next", main_dir);
+    if (!n || n >= sizeof now || (_stricmp(now, main_dir) && _stricmp(now, next))) return 0;   /* (the player's own choice) */
+    const char *to = _stricmp(now, main_dir) ? main_dir : next;
+    ULONGLONG t = GetTickCount64();
+    uint64_t bytes = nv_cache_copy_used(now, to);
+    if (!bytes) return 0;
+    done = 1;
+    set_env("__GL_SHADER_DISK_CACHE_PATH", to);
+    snprintf(vk_dir, sizeof vk_dir, "%s", to);
+    fprintf(stderr, "[vulkan] NVIDIA's shader cache: %s, a copy of the set of the game being played (%.0f MB, %llu ms)\n", to, bytes / 1048576.0,
+            (unsigned long long)(GetTickCount64() - t));
+    return 1;
+}
+
+#define NV_CACHE_KEEP_MS (10 * 60 * 1000)   /* (a set written in the last 10 minutes is a game's running now) */
 
 void nv_cache_vulkan_setup(const char *shader_cache_dir) {
     const char *on = getenv("SSBU_NV_CACHE");
@@ -157,15 +243,18 @@ void nv_cache_vulkan_setup(const char *shader_cache_dir) {
         fprintf(stderr, "[vulkan] NVIDIA's shader cache: left in %%LOCALAPPDATA%%\\NVIDIA\\GLCache (SSBU_NV_CACHE=0)\n");
         return;
     }
-    char have[8];
+    char have[8], dir[MAX_PATH];
+    DWORD n = GetFullPathNameA(shader_cache_dir, sizeof dir - 16, dir, NULL);
+    int named = n && n < sizeof dir - 16;
+    if (named) {
+        strcat(dir, "\\nvidia");
+        for (char *p = dir; *p; p++) if (*p == '/') *p = '\\';
+        if (swap_waiting() && behind_another(dir)) return;
+    }
     if (GetEnvironmentVariableA("__GL_SHADER_DISK_CACHE_PATH", have, sizeof have) ||
         GetEnvironmentVariableA("__GL_SHADER_DISK_CACHE", have, sizeof have))
         return;   /* (the player's own choice) */
-    char dir[MAX_PATH];
-    DWORD n = GetFullPathNameA(shader_cache_dir, sizeof dir - 8, dir, NULL);
-    if (!n || n >= sizeof dir - 8) return;
-    strcat(dir, "\\nvidia");
-    for (char *p = dir; *p; p++) if (*p == '/') *p = '\\';
+    if (!named) return;
     if (!CreateDirectoryA(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) return;
     uint64_t cap = 3072ull << 20;
     const char *mb = getenv("SSBU_NV_CACHE_MB");

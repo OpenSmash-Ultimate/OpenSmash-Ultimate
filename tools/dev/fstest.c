@@ -53,6 +53,7 @@ static BOOL test_move(LPCSTR from, LPCSTR to, DWORD flags) {
     return r;
 }
 #define MoveFileExA test_move
+#include "noswap.h"
 #include "../../runtime/hle_fs.c"
 char rt_romfs_warning[320];   /* (host.c's, not linked here) */
 unsigned rt_romfs_blocks_open;   /* (debug_perf_session.c's) */
@@ -65,6 +66,7 @@ unsigned rt_romfs_blocks_open;   /* (debug_perf_session.c's) */
 void skyline_load_plugins(Cpu *c) { (void)c; }
 static int texture_snapshots;
 void mod_refresh_file_opened(const char *path) { (void)path; texture_snapshots++; }
+int live_game(void) { return 0; }   /* (host.c: the mods' code is built in) */
 void native_mods_load(void) {}   /* (hle_native_mods.c: no mods here) */
 void select_screen_install(void) {}   /* (hle_select_screen.c: no game here) */
 void replay_video_install(void) {}   /* (hle_offline.c: no game here) */
@@ -90,6 +92,7 @@ void rt_fatal(const char *fmt, ...) {
     exit(3);
 }
 void account_save_id(u64 uid[2]) { (void)uid; }
+void save_user(u64 uid[2]) { uid[0] = uid[1] = 0; }
 int save_language_wanted(const char **code) { if (code) *code = NULL; return -1; }   /* (hle_env.c: no language chosen) */
 int save_language_new(const char **code) { *code = "it"; return 5; }   /* (hle_env.c: the game is given Italian) */
 static const char *caller = "main+0x10";   /* (host.c: the module a call comes from) */
