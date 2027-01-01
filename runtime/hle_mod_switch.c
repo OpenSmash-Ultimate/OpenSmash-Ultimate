@@ -257,6 +257,7 @@ int mods_apply_now(void) {   /* (what the next start would do; 1: done) */
     return 1;
 }
 const char *fs_mod_listed(int i, int *since);   /* (hle_fs.c) */
+int fs_mod_session(const char *root);           /* (hle_fs.c) another player's, here for this session: not in mods/ */
 static const char *next_line(const char *s, char *line, size_t n) {
     size_t l = strcspn(s, "\r\n");
     snprintf(line, n, "%.*s", (int)l, s);
@@ -278,6 +279,7 @@ int mods_new(char *names, size_t size) {
         if (!line[0]) continue;
         int i = 0;
         while (i < have && strcmp(fs_mod_listed(i, NULL), line)) i++;
+        if (i < have && fs_mod_session(line)) { n = -1; break; }   /* (installed now, and its session copy runs) */
         if (i < have) { kept++; continue; }
         if (line[0] == '.') continue;   /* (.characters: a game without one adds nothing of it) */
         if (at + strlen(line) + 2 > size) { n = -1; break; }
@@ -285,6 +287,7 @@ int mods_new(char *names, size_t size) {
         n++;
     }
     for (int i = 0; i < have; i++) if (!strcmp(fs_mod_listed(i, NULL), ".characters") && !strstr(now, ".characters")) kept++;
+    for (int i = 0; i < have; i++) kept += fs_mod_session(fs_mod_listed(i, NULL));
     if (kept < have) n = -1;
     for (const char *s = plugs; *s && n >= 0;) {   /* ("<name> <file>": a mod's own are that mod's) */
         s = next_line(s, line, sizeof line);
@@ -304,9 +307,37 @@ int mods_new(char *names, size_t size) {
 void mods_are_in(int n) { running += n; }
 
 void mod_share_start(const char *root);   /* (hle_mod_share.c) */
+#ifdef _WIN32
+void mod_share_session(const char *names);    /* (hle_mod_share.c) */
+const char *fs_run_folder(void);              /* (hle_fs.c) */
+/* Before the mods are read: the session copies of the game before this one come over, and the player's own copies they stand in
+ * for go off (the names, a line each); or those of a game that ended are on again. tools/mod_share.py adopt, restore. */
+static char *session_mods_first(void) {
+    char from[16] = "", args[100], path[1400], *names = NULL;
+    GetEnvironmentVariableA("SSBU_SESSION_FROM", from, sizeof from);
+    SetEnvironmentVariableA("SSBU_SESSION_FROM", NULL);
+    const char *run = *from ? fs_run_folder() : NULL;
+    if (run && strspn(from, "0123456789") == strlen(from)) {
+        snprintf(args, sizeof args, "adopt %lx-0 %s", GetCurrentProcessId(), from);
+        int code = mods_run_script("mod_share.py", args, 15 * 60 * 1000, NULL);
+        if (code) fprintf(stderr, "[mods] the session's mods did not come over (code %d)\n", code);
+        snprintf(path, sizeof path, "%s/borrowed/adopted", run);
+        if (!code) names = read_all(path, 16000);
+        DeleteFileA(path);
+        if (!names) swap_failed("the session's mods did not come over");
+        return names;
+    }
+    snprintf(path, sizeof path, "%s/mods/.share-session.json", root);
+    if (exists(path)) mods_run_script("mod_share.py", "restore 0", 15 * 60 * 1000, NULL);
+    return NULL;
+}
+#endif
 void mods_start(const char *data_dir) {
     root_from(data_dir);
     char path[1200];
+#ifdef _WIN32
+    char *session = session_mods_first();
+#endif
     snprintf(path, sizeof path, "%s/dump/mods/apply_pending", root);
     if (!exists(path) && folders_changed()) {   /* (put there by hand and started without the launcher, which looks itself) */
         fprintf(stderr, "[mods] mods or plugins were added or taken away since the last start: getting them ready\n");
@@ -341,6 +372,10 @@ void mods_start(const char *data_dir) {
             setting < 0 && !(env && (*env == '0' || *env == '1')) ? " (on while a mod runs)" : "");
     plugins_first = skyline_file("live_plugins.txt");
     mod_share_start(root);
+#ifdef _WIN32
+    if (session) mod_share_session(session);
+    free(session);
+#endif
     swap_watch_start(root);
 }
 

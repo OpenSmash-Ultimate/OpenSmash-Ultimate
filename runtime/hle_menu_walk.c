@@ -125,8 +125,8 @@ void menu_walk_pad(u64 *buttons, i32 *lx, i32 *ly) {
             since = t;
         }
     }
-    if (to_menu && !strcmp(scene, "MainMenuScene") && t - since > 1500) { swap_here(); end("at the main menu"); step = NULL; }
-    if (swap_waiting() && !to_menu && !strcmp(scene, "MainMenuScene")) {   /* (as far as it gets behind the other game: Local Wireless closes without the network) */
+    if (to_menu && !strcmp(scene, "MainMenuScene") && t - since > 1500 && !mod_share_session_on()) { swap_here(); end("at the main menu"); step = NULL; }
+    if ((swap_waiting() || mod_share_session_on()) && !to_menu && !strcmp(scene, "MainMenuScene")) {   /* (as far as it gets behind the other game: Local Wireless closes without the network) */
         if (!held) { held = 1; at_menu = t; }
         if (t - at_menu > 1500) swap_here();
         ReleaseSRWLockExclusive(&lock);

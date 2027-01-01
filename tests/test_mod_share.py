@@ -47,7 +47,7 @@ def bundle(folder, scratch):
     data = share.manifest(folder)
     scratch.mkdir(parents=True, exist_ok=True)
     share.package(folder, data, scratch / "data.part")
-    return len(data), hashlib.sha256(data).hexdigest()
+    return len(data), share.compare_hash(data)
 
 
 class Install(unittest.TestCase):
@@ -59,7 +59,7 @@ class Install(unittest.TestCase):
         self.new = fixture(root / "other", "1.1", b"new")
         self.tree = mods.Tree(root)
         self.scratch = root / "mods/.incoming/test"
-        self.previous = hashlib.sha256(share.manifest(self.old)).hexdigest()
+        self.previous = share.compare_hash(share.manifest(self.old))
         self.args = (self.tree, self.scratch, "Fighter", *bundle(self.new, self.scratch), self.previous)
 
     def test_apply_failure_restores_the_old_folder_and_switches(self):
@@ -113,6 +113,119 @@ class Install(unittest.TestCase):
             apply.assert_called_once()
         self.assertTrue(self.tree.load()["mods"]["Fighter"]["enabled"])
         self.assertFalse((root / "mods/.share-backups").exists())
+
+    def test_disabled_other_copy_is_replaced_only_when_agreed(self):
+        root = Path(self.tree.root)
+        state = self.tree.load()
+        state["mods"]["Fighter"]["enabled"] = False
+        self.tree.save(state)
+        write(root / "dump/skyline/mods.txt", b"Other\n")
+        with patch.object(mods, "apply"):
+            with self.assertRaisesRegex(ValueError, "already has this name"):
+                share.install(*self.args[:-1], "new")
+            self.assertEqual((self.old / "plugin.nro").read_bytes(), b"old")
+            share.install(*self.args[:-1], "off")
+        self.assertEqual((self.old / "plugin.nro").read_bytes(), b"new")
+        self.assertTrue(self.tree.load()["mods"]["Fighter"]["enabled"])
+        self.assertEqual(next((root / "mods/.share-backups").glob("*/*/plugin.nro")).read_bytes(), b"old")
+
+    def test_own_copy_that_is_turned_off_is_recognized(self):
+        root = Path(self.tree.root)
+        key = share.metadata(self.old)[0]
+        want = share.compare_hash(share.manifest(self.old))
+        self.assertIsNone(share.own_off(root, want, key, "Fighter"))   # (it runs)
+        write(root / "dump/skyline/mods.txt", b"Other\n")
+        self.assertEqual(share.own_off(root, want, key, "Fighter"), ("same", "Fighter"))
+        self.assertEqual(share.own_off(root, want, key, "Fighter v2.0"), ("same", "Fighter"))
+        self.assertEqual(share.own_off(root, "0" * 64, key, "Fighter"), ("differs", "Fighter"))
+        self.assertIsNone(share.own_off(root, "0" * 64, key, "Fighter v2.0"))
+
+    def test_comparison_counts_every_byte_the_game_reads_and_nothing_else(self):
+        def now():
+            return share.compare_hash(share.manifest(self.old))
+        was = now()
+        write(self.old / "info.toml", b"another note")
+        write(self.old / "README.txt", b"read me")
+        write(self.old / "Preview.PNG", b"picture")
+        write(self.old / "ui/Thumbs.db", b"windows")
+        self.assertEqual(now(), was)
+        skin = self.old / "fighter/test/model/body/c80/skin.bin"
+        skin.rename(skin.with_name("x")).rename(skin.with_name("SKIN.bin"))
+        self.assertEqual(now(), was)
+        for path, data in ((skin, b"common" * 3499 + b"commoN"), (self.old / "config.json", b"{}"),
+                           (self.old / "ui/readme.txt", b"x"), (self.old / "settings.toml", b"x"), (self.old / "list.txt", b"x")):
+            before = now()
+            write(path, data)
+            self.assertNotEqual(now(), before, path)
+
+    def test_an_edit_that_keeps_size_and_date_is_noticed(self):
+        root = Path(self.tree.root)
+        for path in self.old.rglob("*"):
+            os.utime(path, ns=(10**18, 10**18))
+        with patch.object(share, "settled", return_value=True):
+            was = share.known_manifest(root, "Fighter")
+            plugin = self.old / "plugin.nro"
+            time.sleep(0.05)
+            write(plugin, b"odl")
+            os.utime(plugin, ns=(10**18, 10**18))
+            self.assertNotEqual(share.known_manifest(root, "Fighter"), was)
+            with patch.object(share, "file_hash", side_effect=AssertionError("read again")):
+                share.known_manifest(root, "Fighter")
+
+    @unittest.skipUnless(os.name == "nt", "session copies are Windows only")
+    def test_session_copy_takes_the_place_of_the_players_own_until_the_game_ends(self):
+        root = Path(self.tree.root)
+        write(root / "mods/Same Costume/fighter/test/model/body/c80/x.bin", b"x")
+        state = self.tree.load()
+        for name in ("Fighter", "Other", "Same Costume"):
+            state["mods"][name]["enabled"] = True
+        self.tree.save(state)
+        def on():
+            return {n for n, m in self.tree.load()["mods"].items() if m["enabled"]}
+        games = [subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) for _ in range(3)]
+        for g in games:
+            self.addCleanup(g.stdin.close)
+            self.addCleanup(g.wait, 5)
+            self.addCleanup(g.kill)
+        ids = [f"{g.pid:x}-0" for g in games]
+        with patch.dict(os.environ, SSBU_SESSION_KEY="5a" * 32), patch.object(mods, "apply") as apply, \
+                patch("subprocess.Popen"):
+            for g in games:
+                (root / "dump/skyline/run" / str(g.pid)).mkdir(parents=True)
+            share.session_start(root, ids[0])
+            base = share.session_dir(root, ids[0])
+            plain = (self.scratch / "data.part").read_bytes()
+            with (base / f"t_{ids[0]}.dat").open("r+b") as f:
+                f.write(share.session_xor(b"\x5a" * 32, 0, plain))
+            _, _, _, length, digest, previous = self.args
+            share.borrow(root, ids[0], "Fighter", length, digest, previous, "1.1", "Fighter")
+            self.assertEqual(on(), {"Fighter", "Other", "Same Costume"})
+            share.main(root, "handoff", ids[0], "Fighter", "Fighter")
+            self.assertEqual(on(), {"Fighter", "Other", "Same Costume"})   # (nothing before the next game starts)
+            apply.assert_not_called()
+            share.main(root, "adopt", ids[1], str(games[0].pid))
+            self.assertEqual(on(), {"Other"})
+            apply.assert_called_once()
+            new = share.session_dir(root, ids[1])
+            self.assertEqual((new / "adopted").read_text(), "Fighter\n")
+            blob = share.borrow_file(share.borrow_dir(new, "Fighter"), "plugin.nro").read_bytes()
+            self.assertEqual(share.session_xor(b"\x5a" * 32, 0, blob), b"new")
+            self.assertEqual((self.old / "plugin.nro").read_bytes(), b"old")
+            share.restore_off(root)   # (another start while that game is open)
+            share.restore_off(root, games[0].pid)
+            self.assertEqual(on(), {"Other"})
+            # That game goes the same way once more, and ends: the last one's end turns them on.
+            share.handoff(root, ids[1])
+            share.adopt(root, ids[2], str(games[1].pid))
+            self.assertEqual(on(), {"Other"})
+            games[1].communicate(b"\n")
+            share.expire(root, ids[1])
+            self.assertFalse(new.exists())
+            self.assertEqual(on(), {"Other"})
+            games[2].communicate(b"\n")
+            share.restore_off(root)
+            self.assertEqual(on(), {"Fighter", "Other", "Same Costume"})
+            self.assertFalse((root / "mods" / share.OFF_RECORD).exists())
 
     def test_local_change_during_transfer_stays(self):
         write(self.old / "plugin.nro", b"new local edit")
@@ -174,9 +287,9 @@ class Install(unittest.TestCase):
             share.package(root / "skyline/plugins", data, scratch / "data.part")
             peer = root / "peer"
             write(peer / "skyline/plugins/custom_hud.nro", b"v1-old")
-            prev = hashlib.sha256(share.plugin_manifest(peer, "custom_hud.nro")).hexdigest()
+            prev = share.compare_hash(share.plugin_manifest(peer, "custom_hud.nro"))
             with patch.object(mods, "apply"):
-                share.install(mods.Tree(peer), scratch, "@plugin_custom_hud.nro", len(data), hashlib.sha256(data).hexdigest(), prev)
+                share.install(mods.Tree(peer), scratch, "@plugin_custom_hud.nro", len(data), share.compare_hash(data), prev)
             self.assertEqual((peer / "skyline/plugins/custom_hud.nro").read_bytes(), b"v2-bytes")
             backup = next((peer / "mods/.share-backups").glob("*/custom_hud.nro"))
             self.assertEqual(backup.read_bytes(), b"v1-old")
@@ -194,7 +307,7 @@ class Install(unittest.TestCase):
             data = share.plugin_group_manifest(root, name)
             share.package(root / "skyline/plugins", data, scratch / "data.part")
             with patch.object(mods, "apply", side_effect=[mods.Error("failed"), None]), self.assertRaises(mods.Error):
-                share.install(mods.Tree(peer), scratch, name, len(data), hashlib.sha256(data).hexdigest(), "new")
+                share.install(mods.Tree(peer), scratch, name, len(data), share.compare_hash(data), "new")
             self.assertFalse((peer / "skyline/plugins/a.nro").exists())
             self.assertEqual((peer / "skyline/plugins/b.nro").read_bytes(), b"v1")
 
@@ -228,6 +341,9 @@ class Install(unittest.TestCase):
         for f in self.old.rglob("*"):
             if f.is_file():
                 os.utime(f, (1, 1))
+        settled = patch.object(share, "settled", return_value=True)   # (as if written long ago)
+        settled.start()
+        self.addCleanup(settled.stop)
         first = share.known_manifest(root, "Fighter")
         with patch.object(share, "file_hash", wraps=share.file_hash) as read:
             self.assertEqual(first, share.known_manifest(root, "Fighter"))
@@ -241,7 +357,7 @@ class Install(unittest.TestCase):
         part = self.scratch / "data.part"
         self.assertLess(part.stat().st_size, (self.new / "fighter/test/model/body/c80/skin.bin").stat().st_size)
         stage = self.scratch / "unpacked"
-        share.unpack(part, len(data), hashlib.sha256(data).hexdigest(), stage)
+        share.unpack(part, len(data), share.compare_hash(data), stage)
         self.assertEqual(share.manifest(stage), data)
 
     def test_repeat_transfer_reuses_verified_compressed_data(self):
@@ -533,6 +649,60 @@ class Peers(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertFalse(list(self.b.glob("dump/skyline/run/*/borrowed")))
+
+    def turned_off(self, root, name="Fighter"):
+        state = mods.Tree(root).load()
+        state["mods"][name]["enabled"] = False
+        mods.Tree(root).save(state)
+        write(root / "dump/skyline/mods.txt", b"Other\n")
+
+    def test_same_copy_that_is_turned_off_is_turned_on_without_a_request(self):
+        fixture(self.a, "1.0", b"new")
+        fixture(self.b, "1.0", b"new")
+        self.turned_off(self.b)
+        installed, sent, logs = self.exchange(("", "1"))
+        self.assertEqual((installed, sent), ([1], [[], []]), logs)
+        self.assertIn("You already have this mod!", logs[1])
+        self.assertTrue(mods.Tree(self.b).load()["mods"]["Fighter"]["enabled"])
+        self.assertIn("all players have Fighter", logs[0])
+
+    def test_session_copy_beside_another_that_is_turned_off(self):
+        fixture(self.a, "1.0", b"new")
+        b = fixture(self.b, "1.0", b"old")
+        self.turned_off(self.b)
+        installed, _, logs = self.exchange(("2", "1"))
+        self.assertEqual(installed, [1], logs)
+        self.assertIn("verified encrypted session mod Fighter", logs[1])
+        self.assertEqual((b / "plugin.nro").read_bytes(), b"old")
+        self.assertFalse(mods.Tree(self.b).load()["mods"]["Fighter"]["enabled"])
+
+    def test_session_copy_replaces_the_one_that_runs_in_the_next_game(self):
+        fixture(self.a, "1.0", b"new")
+        b = fixture(self.b, "1.0", b"old")
+        installed, sent, logs = self.exchange(("2", "1"))
+        self.assertEqual(installed, [1], logs)
+        self.assertNotIn("cannot", logs[1])
+        self.assertIn("off for them: Fighter", logs[1])
+        self.assertEqual(len(sent[0]), 2, sent)   # the list, the plugin: what is the same here is not sent
+        self.assertEqual((b / "plugin.nro").read_bytes(), b"old")
+        self.assertTrue(mods.Tree(self.b).load()["mods"]["Fighter"]["enabled"])
+
+    def test_both_games_compute_the_same_comparison(self):
+        folder = fixture(self.a, "1.0", b"new")
+        for name in ("README", "readme.txt", "Changes.txt", "Preview.webp", "UI/B.bin", "ui/a_b.bin", "ui/a-b.bin", "x/info.toml", "x/Desktop.ini",
+                     "caf\u00c9.bin", "credits.bin", "noext"):
+            write(folder / name, name.encode())
+        data = share.manifest(folder)
+        (self.a / "list").write_bytes(data)
+        out = subprocess.run([self.exe, "hash", self.a / "list"], capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), share.compare_hash(data))
+
+    def test_same_files_under_another_name_are_the_same_mod(self):
+        fixture(self.a, "", b"new", "Fighter")
+        fixture(self.b, "", b"new", "Something Else")
+        installed, sent, logs = self.exchange(("", ""), schedule=lambda tick, i: {(0, 1): "list", (2, 0): "pick 0"}.get((tick, i)))
+        self.assertEqual((installed, sent), ([], [[], []]), logs)
+        self.assertIn("all players have Fighter", logs[0])
 
     def test_session_copy_allows_host_repick_while_guest_in_waiting_room(self):
         fixture(self.a, "1.0", b"new")

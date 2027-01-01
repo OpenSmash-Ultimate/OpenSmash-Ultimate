@@ -11,12 +11,19 @@ void swap_failed(const char *why);
 /* back: "menu" the main menu, "host" a room of its own, "join" the room of another. 1: one gets ready, and takes over by itself;
  * 0: not on this PC now (memory), and the caller starts the game again instead. Any thread. */
 int swap_begin(const char *back);
+int swap_session(const char *back);        /* the same for a session copy (hle_mod_share.c): never into this game, and never given up for a restart but for memory */
+int swap_at_save(void);                    /* the game that waits has its mods in, and stands before the save */
+void mod_share_carry(int on);              /* (hle_mod_share.c) the session copies go along to the game started next */
+void mod_share_carry_failed(void);
+int mod_share_session_on(void);            /* (hle_mod_share.c) those are still to go into this game */
+int mod_share_session_making(void);
 void swap_name(const char *what, float from);   /* what the next swap_begin's progress is called, and how much of it is done by then (0..1) */
 int swap_can(void);                        /* whether swap_begin would */
 int swap_may_go(void);                     /* the player is where mods can go on: in no match, on a screen nothing is lost from */
 /* Mods put in the game that is open, without a second one (hle_open_add.c; hle_swap.c asks it first). names: their folders, a line
  * each. 1: they are in; 0: they need a game started with them, and nothing was changed that matters to it. */
 int open_add_can(void);
+int open_add_ready(void);
 int open_add_now(void);                    /* they go in this very moment: the buttons rest */
 int swap_borrow(const char *name);
 int open_add_try(const char *names, void (*progress)(float part, const char *detail));

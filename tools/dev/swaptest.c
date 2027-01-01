@@ -2,7 +2,8 @@
  * and takes its place. tests/test_swap.py runs it; the order of things is in what both print to the one log (stderr).
  *   swaptest.exe <case>: ok, saved (the save is written in the last seconds), fight (a match goes on meanwhile), dies
  *   (it ends on its way), late (as it takes over), fails (it does not get there), closed (the played game ends first), memory (not enough of it);
- *   into (the mods go into the played game itself, with no memory for two), other (they need a game started with them), gone (not only new mods) */
+ *   into (the mods go into the played game itself, with no memory for two), other (they need a game started with them), gone (not only new mods);
+ *   session (another player's copy for this session goes into the next game, which is ready only with it), session-fails (it cannot be added there) */
 #include "../../runtime/hle_swap.c"
 #pragma comment(lib, "user32.lib")
 
@@ -33,6 +34,11 @@ int mods_new(char *names, size_t n) { snprintf(names, n, "A mod\n"); return case
 void mods_are_in(int n) { SAY("%d in", n); }
 void net_mods_changed(void) { SAY("the lobby is told"); }
 void mod_share_again(void) { SAY("the room is told"); }
+static volatile LONG session_left;
+int mod_share_session_on(void) { return session_left != 0; }
+int mod_share_session_making(void) { return session_left > 1; }
+void mod_share_carry(int on) { SAY("session copies %s", on ? "go along" : "went along"); }
+void mod_share_carry_failed(void) { SAY("the player's own copy stays"); }
 void menu_walk_clock(void) {}
 void watchdog_pause(int on) { (void)on; }
 void menu_say(const char *text, unsigned ms) { (void)ms; SAY("says %s", text); }
@@ -58,6 +64,18 @@ int game_start_another(DWORD flags, PROCESS_INFORMATION *pi) {
     snprintf(line, sizeof line, "\"%s\" %s", exe, which);
     return CreateProcessA(exe, line, NULL, NULL, TRUE, flags, NULL, NULL, &si, pi);
 }
+static DWORD WINAPI session_adds(void *unused) {
+    (void)unused;
+    while (!swap_at_save()) Sleep(10);
+    SAY("session copy made, before the save %d", !mine->at_save);
+    session_left = 1;
+    while (!mine->load) Sleep(10);
+    Sleep(900);
+    if (case_is("session-fails")) { swap_failed("no place for it"); return 0; }
+    SAY("session copy in, before ready %d", !mine->ready);
+    session_left = 0;
+    return 0;
+}
 int main(int argc, char **argv) {
     which = argc > 1 ? argv[1] : "ok";
     swap_child_start();
@@ -68,10 +86,13 @@ int main(int argc, char **argv) {
         if (!strcmp(which, "dies")) return 3;
         if (!strcmp(which, "fails")) { swap_failed("made up"); Sleep(20000); return 4; }
         if (!strcmp(which, "closed")) { Sleep(20000); return 4; }
+        if (case_is("session") || case_is("session-fails")) session_left = 2;
+        HANDLE t = session_left ? CreateThread(NULL, 0, session_adds, NULL, 0, NULL) : NULL;
         swap_save_turn();
         SAY("child reads the save");
         Sleep(600);
-        swap_here();
+        for (int i = 0; i < 200 && !mine->ready; i++) { swap_here(); Sleep(50); }
+        if (t) CloseHandle(t);
         swap_wait_turn();
         SAY("child plays, waiting %d", swap_waiting());
         return 0;
@@ -79,7 +100,8 @@ int main(int argc, char **argv) {
     int room = !strcmp(which, "dies");
     fight = !strcmp(which, "fight");
     if (!strcmp(which, "memory") || !strcmp(which, "into")) _putenv("SSBU_SWAP_NEED_MB=100000000");
-    int made = swap_begin(room ? "host" : "menu");
+    int session = case_is("session") || case_is("session-fails");
+    int made = session ? swap_session("join") : swap_begin(room ? "host" : "menu");
     SAY("begun %d on %d", made, swap_on());
     if (!made) return 6;
     if (!strcmp(which, "closed")) { Sleep(700); return 7; }

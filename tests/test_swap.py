@@ -91,6 +91,19 @@ class Swap(unittest.TestCase):
         self.assertEqual(code, 5, lines)
         self.order(lines, 'it ended by itself', 'the game starts again instead', 'restart host')
 
+    def test_session_copy_is_in_before_the_next_game_takes_over(self):
+        code, lines = self.run_case('session')
+        self.assertEqual(code, 0, lines)
+        self.order(lines, 'session copies go along', '[settings] starting the game again')
+        self.order(lines, 'child back=join', 'made, before the save 1', 'child reads the save', 'in, before ready 1', 'ready at', 'child plays, waiting 0')
+        self.assertFalse(any('applied' in x for x in lines), lines)
+
+    def test_session_copy_that_fails_neither_restarts_nor_changes_the_game(self):
+        code, lines = self.run_case('session-fails')
+        self.assertEqual(code, 8, lines)
+        self.order(lines, 'it did not get there: no place for it', "the player's own copy stays", 'still the first game, on 0, holds 0')
+        self.assertFalse(any('restart' in x for x in lines), lines)
+
     def test_ends_with_the_game_before(self):
         code, _ = self.run_case('closed')   # (run_case comes back only once both have ended)
         self.assertEqual(code, 7)

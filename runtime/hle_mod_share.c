@@ -23,6 +23,7 @@ void mod_share_picture(unsigned long long chara, unsigned long long kind, unsign
 #ifndef _WIN32
 void mod_share_start(const char *root) { (void)root; }
 void mod_share_picture(unsigned long long chara, unsigned long long kind, unsigned slot) { (void)chara; (void)kind; (void)slot; }
+int mod_share_session_on(void) { return 0; }
 #else
 #include <bcrypt.h>
 #pragma comment(lib, "bcrypt.lib")
@@ -41,11 +42,11 @@ void game_scene(char name[32]);   /* (gpu_news.c) */
 #define SIZE_MOST (4ull << 30)
 #define MANIFEST_MOST (8u << 20)
 
-/* MS v4: every pick has its own sequence. OK is a positive, per-member
+/* MS v5 (v4: a mod was known by its whole file list's digest, now by manifest_hash): every pick has its own sequence. OK is a positive, per-member
  * acknowledgement of the selected manifest, never just permission to send. Sequence 0: a fighter nobody picked, one of the
  * other player's that is not here (M_ITEM_GET asks for its name, M_FACE_GET its picture, M_WANT the fighter). */
 enum { M_PICK = 1, M_OFFER, M_WANT, M_ANSWER, M_INFO, M_GET, M_BLOCK, M_INDEX, M_OK, M_CLEAR, M_HOVER, M_FACE_GET, M_FACE, M_ITEM_GET, M_ITEM, M_CARD_GET, M_CARD, M_PLUGINS, M_STAGE };
-enum { HEAD = 40, VERSION = 4, VER = 32, LABEL = 64, NOTICE = HEAD + 72 + VER + NAME + LABEL + 10 };
+enum { HEAD = 40, VERSION = 5, VER = 32, LABEL = 64, NOTICE = HEAD + 72 + VER + NAME + LABEL + 10 };
 typedef struct Digest { u8 b[32]; } Digest;
 typedef struct Request { u32 ip, seq; Digest hash; } Request;
 typedef struct Item { char name[NAME], version[VER], label[LABEL]; Digest key; u64 size, ui; int stage; } Item;
@@ -53,7 +54,7 @@ typedef struct Pick { Request req; Item item; char who[33]; int offered, hover, 
 typedef struct Slot { u64 chara, kind; unsigned slot; } Slot;
 typedef struct File { char path[401]; u64 size, at; Digest hash; } File;
 typedef struct Package {
-    Digest hash;
+    Digest hash, list;           /* what it is compared by; of the file list as it is, with what is not compared */
     u8 *manifest;
     u32 manifest_len, count;
     File *files;
@@ -193,8 +194,53 @@ static void package_close(Package *p) {
     free(p->manifest); free(p->files);
     memset(p, 0, sizeof *p);
 }
+/* tools/mod_share.py cosmetic(): what the game never reads, so that a note or a preview is no difference. low: in lower case. */
+static int cosmetic(const char *low) {
+    static const char *const notes[] = {"readme", "read me", "changelog", "credits", "license", "licence"};
+    static const char *const pictures[] = {".md", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".pdf", ".rtf", ".html", ".htm"};
+    const char *base = strrchr(low, '/'), *dot;
+    base = base ? base + 1 : low;
+    if (!strcmp(base, "thumbs.db") || !strcmp(base, "desktop.ini")) return 1;
+    if (base != low) return 0;
+    if (!strcmp(low, "info.toml")) return 1;
+    dot = strrchr(low, '.');
+    for (size_t i = 0; dot && i < sizeof pictures / sizeof *pictures; i++) if (!strcmp(dot, pictures[i])) return 1;
+    for (size_t i = 0; (!dot || !strcmp(dot, ".txt")) && i < sizeof notes / sizeof *notes; i++) if (!strncmp(low, notes[i], strlen(notes[i]))) return 1;
+    return 0;
+}
+typedef struct Line { char low[401]; const File *f; } Line;
+static int by_path(const void *a, const void *b) { return strcmp(((const Line *)a)->low, ((const Line *)b)->low); }
+/* tools/mod_share.py compare_hash(): every byte of every file the game can read, and where it is. */
+static int manifest_hash(Package *p) {
+    Line *l = malloc(p->count * sizeof *l);
+    u8 *b = malloc((size_t)p->manifest_len + 8);
+    size_t n = 8;
+    int ok = l && b;
+    for (u32 i = 0; ok && i < p->count; i++) {
+        const char *s = p->files[i].path;
+        size_t k = 0;
+        for (; s[k]; k++) l[i].low[k] = s[k] >= 'A' && s[k] <= 'Z' ? (char)(s[k] + 32) : s[k];
+        l[i].low[k] = 0;
+        l[i].f = &p->files[i];
+    }
+    if (ok) {
+        qsort(l, p->count, sizeof *l, by_path);
+        memcpy(b, "SSBUMOD1", 8);
+        for (u32 i = 0; i < p->count; i++) {
+            size_t k = strlen(l[i].low);
+            if (i && !strcmp(l[i].low, l[i-1].low)) ok = 0;
+            if (cosmetic(l[i].low)) continue;
+            w16(b + n, (u32)k); memcpy(b + n + 2, l[i].low, k);
+            w64(b + n + 2 + k, l[i].f->size); memcpy(b + n + 10 + k, l[i].f->hash.b, 32);
+            n += 42 + k;
+        }
+        ok = ok && digest(b, (u32)n, &p->hash);
+    }
+    free(l); free(b);
+    return ok;
+}
 static int parse_manifest(Package *p, const u8 *data, u32 len) {
-    if (len < 4 || len > MANIFEST_MOST || !digest(data, len, &p->hash)) return 0;
+    if (len < 4 || len > MANIFEST_MOST || !digest(data, len, &p->list)) return 0;
     p->count = r32(data);
     if (!p->count || p->count > (len - 4) / 43) return 0;
     p->files = calloc(p->count, sizeof *p->files);
@@ -216,7 +262,7 @@ static int parse_manifest(Package *p, const u8 *data, u32 len) {
         p->total += aligned(f->size);
         at += 42 + n;
     }
-    return at == len;
+    return at == len && manifest_hash(p);
 }
 static int prepare(Mod *m) {
     if (m->borrowed) {
@@ -262,6 +308,13 @@ static Mod *counterpart(const Item *item) {
         if (same(mods[i].item.key, item->key)) { by_key = &mods[i]; count++; }
     }
     return count == 1 ? by_key : NULL;
+}
+/* The copy here of what another player picked: the same files under whatever name, else the one with its name or its fighter. */
+static Mod *copy_of(const Pick *p) {
+    for (LONG i = 0; i < nmods; i++)
+        if (mods[i].item.stage == p->item.stage && same(mods[i].index_hash, p->req.hash) && !same(p->req.hash, empty_hash) && !same(p->req.hash, no_hash))
+            return &mods[i];
+    return counterpart(&p->item);
 }
 static Pick installed;   /* verified on disk, waiting for mods_are_in() before announcing it */
 static void publish_mods(Mod *next, int count);
@@ -378,7 +431,7 @@ static const char *size_text(u64 n, char *out, size_t cap) {
 /* What a mod is sent as (tools/mod_share.py, package): made once somebody may have it, by a thread of its own, and gone with
  * the room or the game. */
 enum { Z_NONE, Z_MAKING, Z_READY, Z_FAILED };
-typedef struct Zip { Digest hash; char name[NAME], dir[1200]; HANDLE file; u64 total; volatile LONG state; int dead; } Zip;
+typedef struct Zip { Digest hash, list; char name[NAME], dir[1200]; HANDLE file; u64 total; volatile LONG state; int dead; } Zip;
 static Zip zips[4];
 static Zip *zip_of(Digest hash) {
     for (int i = 0; i < 4; i++) if (zips[i].state && same(zips[i].hash, hash)) return &zips[i];
@@ -406,7 +459,7 @@ static void zip_drop(Zip *z) {   /* (made, or failed) */
 static DWORD WINAPI zip_worker(void *arg) {
     Zip *z = arg;
     char more[200], path[1300], hash[65];
-    hex_digest(hash, z->hash);
+    hex_digest(hash, z->list);
     snprintf(more, sizeof more, " \"%s\" %s", z->name, hash);
     int ok = !apart("zip", more, z->dir, NULL);
     snprintf(path, sizeof path, "%s/package", z->dir);
@@ -434,12 +487,14 @@ static void zips_drop(void) {
 static int sender_ready(Mod *m) {
     AcquireSRWLockExclusive(&lock);
     Zip *z = zip_of(m->pack.hash);
+    if (z && z->state != Z_MAKING && !same(z->list, m->pack.list)) { zip_drop(z); z = NULL; }   /* (a note in it is another: its package's list is the old one) */
     if (z) z->dead = 0;
     else {
         for (int i = 0; i < 4 && !z; i++) if (!zips[i].state) z = &zips[i];
         for (int i = 0; i < 4 && !z; i++) if (zips[i].state != Z_MAKING) { z = &zips[i]; zip_drop(z); }
         if (z) {
             z->hash = m->pack.hash;
+            z->list = m->pack.list;
             snprintf(z->name, sizeof z->name, "%s", m->item.name);
             z->state = Z_MAKING;
             HANDLE t = CreateThread(NULL, 0, zip_worker, z, 0, NULL);
@@ -692,6 +747,8 @@ static struct {
     Digest previous;
     int order, planned, alternate;
     char name[NAME], part[1400];
+    char own[NAME];                          /* the copy here that is turned off */
+    enum { OFF_NONE, OFF_SAME, OFF_DIFFERS } off;
     u32 manifest_len, count, blocks, limit, next, got, reused;
     u64 total, asked_at, heard, sent_at;
     int answer, info, temporary;
@@ -745,7 +802,7 @@ static int get_open(void) {
         const char *run = fs_run_folder();
         char args[100];
         snprintf(args,sizeof args,"session %s",session);
-        if (!run || get.local || mods_run_script("mod_share.py",args,30000,NULL)) return 0;
+        if (!run || mods_run_script("mod_share.py",args,30000,NULL)) return 0;
         snprintf(get.part,sizeof get.part,"%s/borrowed/t_%s.dat",run,session);
         DWORD attrs = GetFileAttributesA(get.part);
         if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
@@ -825,12 +882,17 @@ static const char *display_name(const char *s) {
 /* Build a single manifest of exactly the plugins missing or different at this
  * peer. The order of standalone plugins matches catalog()'s sorted filenames.
  * A conflicting version goes from host to guest, never in both directions. */
+static void plugin_line(const char *name, const char *what, Digest here, Digest there) {
+    char a[65], b[65];
+    hex_digest(a, here); hex_digest(b, there);
+    SAY("plugin %s: %s (here %.16s, there %.16s)", name, what, a, same(there, empty_hash) ? "none" : b);
+}
 static void plugin_diff_tick(void) {
     if (get.state != G_NONE || asking || game_fight_on() || swap_on() || list_again) return;
     for (int i=0;i<PEERS;i++) {
         Member *m = members+i;
-        Digest mask = {0};
-        int ready = 1, k = 0;
+        Digest mask = {0}, theirs[256] = {0};
+        int ready = 1, k = 0, which[256], missing = 0, other = 0;
         u32 ip;
         AcquireSRWLockShared(&lock);
         ip = m->ip;
@@ -840,8 +902,13 @@ static void plugin_diff_tick(void) {
             int has = (m->has[j/8] >> (j%8)) & 1;
             if (same(mods[j].index_hash,empty_hash) || (has && same(m->files[j],empty_hash))) ready = 0;
             else if (!same(mods[j].index_hash,no_hash) && (!has ||
-                     (ldn_role()==1 && !same(m->files[j],mods[j].index_hash) && !same(m->files[j],no_hash))))
+                     (ldn_role()==1 && !same(m->files[j],mods[j].index_hash) && !same(m->files[j],no_hash)))) {
                 mask.b[31-k/8] |= 1u << (k%8);
+                which[missing + other] = j;
+                theirs[missing + other] = has ? m->files[j] : empty_hash;
+                if (has) other++;
+                else missing++;
+            }
             k++;
         }
         ReleaseSRWLockShared(&lock);
@@ -856,7 +923,9 @@ static void plugin_diff_tick(void) {
             memcpy(out->item.name,"@plugins_",9);
             hex_digest(out->item.name+9,mask);
             if (!prepare(out)) { group->sent = now(); continue; }
-            snprintf(out->item.version,VER,"%u",out->pack.count);
+            snprintf(out->item.version,VER,"%d+%d",missing,other);   /* (they lack these; theirs are other files) */
+            for (int j=0;j<missing+other;j++)
+                plugin_line(mods[which[j]].item.name+8, same(theirs[j],empty_hash) ? "the other player has none" : "the other player's is another file", mods[which[j]].index_hash, theirs[j]);
             size_t used = 0;
             for (u32 j=0;j<out->pack.count;j++) {
                 const char *file = out->pack.files[j].path;
@@ -885,62 +954,118 @@ static void plugin_diff_tick(void) {
     }
     ReleaseSRWLockExclusive(&lock);
 }
-static void get_done(void) {
-    char args[520], t[300], expected[65], previous[65] = "new", folder[NAME];
-    snprintf(folder, sizeof folder, "%s", get.local ? get.local->item.name : get.name);
-    const char *shown = display_name(folder);
-    hex_digest(expected, get.pick.req.hash);
-    if (get.local) hex_digest(previous, get.previous);
-    unmap();
-    snprintf(args, sizeof args, "%s %s \"%s\" %u %s %s \"%s\"", get.temporary ? "borrow" : "install", session, folder, get.manifest_len, expected, previous, get.pick.item.version);
-    if (get.pick.item.stage) {
-        char key[65];
-        hex_digest(key, get.pick.item.key);
-        snprintf(args, sizeof args, "install-stage %s \"%s\" %u %s %s \"%s\" %s", session, folder,
-                 get.manifest_len, expected, previous, get.pick.item.version, key);
+/* ---- what the next game takes over (tools/mod_share.py handoff, adopt) ---- */
+static char carry_name[NAME];   /* (the session copy another game gets ready with) */
+static int carries;   /* (the list for it is written: 1 with all there are now, 2 with one in the place of another) */
+static void carry_file(const char *name, char path[1400]) { snprintf(path, 1400, "%s/borrowed/%s", fs_run_folder(), name); }
+static void carry_drop(void) {
+    char path[1400];
+    if (!carries) return;
+    carry_file("handoff.json", path);
+    DeleteFileA(path);
+    carries = 0;
+}
+/* (hle_swap.c, before a game is started in this one's place; 0 after it was) The session copies go along. */
+void mod_share_carry(int on) {
+    char path[1400], args[100], id[20];
+    if (on && carries != 2 && has_borrowed) {
+        snprintf(args, sizeof args, "handoff %lx-0", GetCurrentProcessId());
+        carries = !mods_run_script("mod_share.py", args, 60000, NULL);
     }
-    snprintf(t, sizeof t, "Installing %s", shown);
-    menu_progress(t, get.pick.item.stage ? "Checking stage files..." : is_plugin_name(folder) ? "Checking plugin..." : "Checking files and plugins...", 0.12f, 60000);
-    if (mods_run_script("mod_share.py", args, 600000, NULL)) {
-        char path[1400], reason[220] = "";
-        snprintf(path,sizeof path,"%s/failure",scratch);
-        FILE *failure = fopen(path,"rb");
-        if (failure) {
-            fgets(reason,sizeof reason,failure);
-            fclose(failure);
-            DeleteFileA(path);
+    if (on && carries) {
+        carry_file("taken", path);   /* (a game before that did not get there) */
+        DeleteFileA(path);
+    }
+    snprintf(id, sizeof id, "%lu", GetCurrentProcessId());
+    SetEnvironmentVariableA("SSBU_SESSION_FROM", on && carries ? id : NULL);
+}
+/* A session copy could not be put on by another game: this one goes on, with what it has. */
+void mod_share_carry_failed(void) {
+    char args[300];
+    carry_drop();
+    if (!carry_name[0]) return;
+    snprintf(args, sizeof args, "discard %lx-0 \"%s\" n_", GetCurrentProcessId(), carry_name);
+    mods_run_script("mod_share.py", args, 30000, NULL);
+    snprintf(args, sizeof args, "%s: this moveset cannot be loaded for this session. Your own copy stays on.", carry_name);
+    carry_name[0] = 0;
+    SAY("%s", args);
+    menu_say(args, 10000);
+}
+/* The session copies the game before handed over: added as soon as this one can take them, before it goes back to the room
+ * (hle_menu_walk.c waits), and before it says it is ready when it waits behind the other (hle_swap.c). */
+static char session_names[16384];
+static volatile LONG session_on, session_made;
+int mod_share_session_on(void) { return session_on != 0; }
+void mod_share_session_made(void) { InterlockedExchange(&session_made, 1); }   /* (hle_open_add.c: the long part is done) */
+int mod_share_session_making(void) { return session_on && !session_made; }
+static DWORD WINAPI session_thread(void *unused) {
+    (void)unused;
+    SetThreadDescription(GetCurrentThread(), L"mod share: session copies");
+    u64 t0 = now();
+    while (now() - t0 < 300000 && !open_add_ready()) Sleep(50);
+    int failed = 0;
+    for (const char *s = session_names; *s;) {
+        char name[NAME], t[300], args[300];
+        size_t l = strcspn(s, "\n");
+        snprintf(name, sizeof name, "%.*s", (int)l, s);
+        s += l + (s[l] == '\n');
+        if (!*name) continue;
+        if (swap_borrow(name)) {
+            has_borrowed = 1;
+            SAY("%s is in this game, for this session", name);
+            continue;
         }
-        get_fail(*reason ? reason : "installer stopped. Check build/play.log and update the sharing tools");
-        return;
+        failed = 1;
+        snprintf(args, sizeof args, "discard %lx-0 \"%s\"", GetCurrentProcessId(), name);
+        mods_run_script("mod_share.py", args, 30000, NULL);
+        snprintf(t, sizeof t, "%s: this moveset cannot be loaded for this session.", name);
+        SAY("%s", t);
+        if (swap_waiting()) { swap_failed(t); break; }   /* (the game before goes on) */
+        menu_say(t, 10000);
     }
-    if (get.temporary) {
-        if (!swap_borrow(folder)) {
-            snprintf(args,sizeof args,"discard %s \"%s\"", session,folder);
-            mods_run_script("mod_share.py",args,30000,NULL);
-            get_fail("this moveset cannot be loaded for this session");
-            return;
-        }
-        has_borrowed = 1;
-        installed = get.pick;
-        get_close();
-        mod_share_again();
-        menu_progress(NULL,NULL,0,0);
-        menu_say("Ready for this session only.",6000);
-        select_again();
-        return;
+    menu_progress(NULL, NULL, 0, 0);
+    mod_share_again();
+    InterlockedExchange(&session_made, 1);
+    if (!failed || !swap_waiting()) InterlockedExchange(&session_on, 0);
+    return 0;
+}
+void mod_share_session(const char *names) {   /* (hle_mod_switch.c, as the game starts) */
+    if (!root[0] || !*names) return;
+    snprintf(session_names, sizeof session_names, "%s", names);
+    InterlockedExchange(&session_on, 1);
+    HANDLE t = CreateThread(NULL, 0, session_thread, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+    else InterlockedExchange(&session_on, 0);
+}
+
+static int get_script(const char *args) {   /* (1: done; 0: said why not, and closed) */
+    if (!mods_run_script("mod_share.py", args, 600000, NULL)) return 1;
+    char path[1400], reason[220] = "";
+    snprintf(path, sizeof path, "%s/failure", scratch);
+    FILE *failure = fopen(path, "rb");
+    if (failure) {
+        fgets(reason, sizeof reason, failure);
+        fclose(failure);
+        DeleteFileA(path);
     }
-    SAY("%s verified and installed", shown);
-    installed = get.pick;
-    snprintf(installed.item.name, NAME, "%s", folder);
-    if (get.local) {
-        if (get.local == picked) picked = NULL;
-        package_close(&get.local->pack);
-    }
-    get_close();
+    get_fail(*reason ? reason : "installer stopped. Check build/play.log and update the sharing tools");
+    return 0;
+}
+/* Another copy of it ran here for the session, and is not to go along: the one installed now is the one to play. */
+static void leave_session_copy(const char *name) {
+    char args[520];
+    if (!get.local || !get.local->borrowed) return;
+    snprintf(args, sizeof args, "handoff %s \"%s\" \"%s\" 0", session, name, get.local->item.name);
+    if (!mods_run_script("mod_share.py", args, 60000, NULL)) carries = 2;
+}
+/* On the disk as it is to be: into this game, or the next one. session: nothing is installed, so only the next one can have it. */
+static void game_gets_it(const char *shown, int for_session) {
+    char t[300];
     const char *stay = getenv("SSBU_SHARE_STAY");
     int role = ldn_role();
+    const char *back = role == 1 ? "host" : "join";
     swap_name(shown, 0.18f);
-    if (!(stay && *stay == '1') && swap_begin(role == 1 ? "host" : "join")) {   /* (hle_swap.c: the game with it gets ready behind this one) */
+    if (!(stay && *stay == '1') && (for_session ? swap_session(back) : swap_begin(back))) {   /* (hle_swap.c: the game with it gets ready behind this one) */
         snprintf(t, sizeof t, "%s is here. Getting it ready", shown);
         SAY("%s", t);
         return;
@@ -951,8 +1076,84 @@ static void get_done(void) {
     if (stay && *stay == '1') { mod_share_again(); return; }
     for (int i = 0; i < 40; i++) { serve_tick(); Sleep(50); }
     while (game_fight_on()) Sleep(200);
-    SetEnvironmentVariableA("SSBU_SHARE_RETURN", role == 1 ? "host" : "join");   /* (hle_menu_walk.c; from the menus too: only a player in a room says what they picked) */
+    SetEnvironmentVariableA("SSBU_SHARE_RETURN", back);   /* (hle_menu_walk.c; from the menus too: only a player in a room says what they picked) */
+    mod_share_carry(1);
     settings_restart();
+}
+/* The copy here that is turned off is the very same: on, with nothing downloaded. */
+static void get_enable(void) {
+    char args[300], t[200], name[NAME];
+    snprintf(name, sizeof name, "%s", get.own);
+    if (!workspace()) { get_fail("no folder to work in"); return; }
+    snprintf(args, sizeof args, "enable %s \"%s\"", session, name);
+    snprintf(t, sizeof t, "Turning on %s", name);
+    menu_progress(t, "Nothing to download.", 0.12f, 60000);
+    if (!get_script(args)) return;
+    SAY("%s is the same as theirs: turned on", name);
+    installed = get.pick;
+    snprintf(installed.item.name, NAME, "%s", name);
+    leave_session_copy(name);
+    get_close();
+    game_gets_it(name, 0);
+}
+static void get_done(void) {
+    char args[700], t[300], expected[65], previous[65] = "new", folder[NAME];
+    int over = get.local && !get.local->borrowed;   /* (in the place of a copy of the player's that runs) */
+    snprintf(folder, sizeof folder, "%s", over && !get.temporary ? get.local->item.name : get.name);
+    const char *shown = display_name(folder);
+    hex_digest(expected, get.pick.req.hash);
+    if (over) hex_digest(previous, get.previous);
+    else if (get.temporary && get.local) snprintf(previous, sizeof previous, "borrowed");
+    else if (!get.temporary && get.off == OFF_DIFFERS) snprintf(previous, sizeof previous, "off");
+    unmap();
+    snprintf(args, sizeof args, "%s %s \"%s\" %u %s %s \"%s\"", get.temporary ? "borrow" : "install", session, folder, get.manifest_len, expected, previous, get.pick.item.version);
+    if (get.temporary && over) snprintf(args + strlen(args), sizeof args - strlen(args), " \"%s\"", get.local->item.name);
+    if (get.pick.item.stage) {
+        char key[65];
+        hex_digest(key, get.pick.item.key);
+        snprintf(args, sizeof args, "install-stage %s \"%s\" %u %s %s \"%s\" %s", session, folder,
+                 get.manifest_len, expected, previous, get.pick.item.version, key);
+    }
+    snprintf(t, sizeof t, "Installing %s", shown);
+    menu_progress(t, get.pick.item.stage ? "Checking stage files..." : is_plugin_name(folder) ? "Checking plugin..." : "Checking files and plugins...", 0.12f, 60000);
+    if (!get_script(args)) return;
+    if (get.temporary) {
+        if (!get.local && swap_borrow(folder)) {
+            has_borrowed = 1;
+            installed = get.pick;
+            get_close();
+            mod_share_again();
+            menu_progress(NULL,NULL,0,0);
+            menu_say("Ready for this session only.",6000);
+            select_again();
+            return;
+        }
+        /* The copy that runs here, or a mod on the same costume, can't be taken out of this game: the next one has theirs,
+         * and the player's own comes back once it is closed. */
+        snprintf(args, sizeof args, "handoff %s \"%s\" \"%s\"", session, folder, get.local ? get.local->item.name : "");
+        if (mods_run_script("mod_share.py", args, 120000, NULL)) {
+            snprintf(args, sizeof args, "discard %s \"%s\" %s", session, folder, get.local && get.local->borrowed ? "n_" : "b_");
+            mods_run_script("mod_share.py",args,30000,NULL);
+            get_fail("this moveset cannot be loaded for this session");
+            return;
+        }
+        carries = 2;
+        snprintf(carry_name, sizeof carry_name, "%s", folder);
+        SAY("%s takes the place of the copy here, for this session", folder);
+        get_close();
+        game_gets_it(folder, 1);
+        return;
+    }
+    SAY("%s verified and installed", shown);
+    installed = get.pick;
+    snprintf(installed.item.name, NAME, "%s", folder);
+    leave_session_copy(folder);
+    if (get.local) {
+        if (get.local == picked) picked = NULL;
+        package_close(&get.local->pack);
+    }
+    get_close();
+    game_gets_it(shown, 0);
 }
 static void get_ask_blocks(void) {
     for (int round = 0; round < 4; round++) {
@@ -991,6 +1192,30 @@ static void get_ask_blocks(void) {
         if (!more) return;
     }
 }
+/* Whether a copy is here that is turned off, and the same. (A mod that is off is not in the list: it was asked for, sent
+ * whole, and only then refused.) */
+static void look_for_own(void) {
+    char args[500], path[1400], key[65], hash[65], line[200] = "";
+    get.off = OFF_NONE;
+    if ((get.local && !get.local->borrowed) || is_plugin_name(get.name) || !workspace()) return;
+    hex_digest(key, get.pick.item.key); hex_digest(hash, get.pick.req.hash);
+    snprintf(args, sizeof args, "have %s %s %s \"%s\"", session, hash, key, get.name);
+    snprintf(path, sizeof path, "%s/have", scratch);
+    FILE *f = mods_run_script("mod_share.py", args, 600000, NULL) ? NULL : fopen(path, "rb");
+    if (f) {
+        if (!fgets(line, sizeof line, f)) line[0] = 0;
+        fclose(f);
+        DeleteFileA(path);
+    }
+    char *own = strchr(line, '\t');
+    if (own && name_ok(own + 1)) {
+        *own++ = 0;
+        snprintf(get.own, sizeof get.own, "%s", own);
+        get.off = !strcmp(line, "same") ? OFF_SAME : OFF_DIFFERS;
+        SAY("%s is here, turned off: %s", get.own, get.off == OFF_SAME ? "the same files" : "other files");
+    }
+    tidy();
+}
 /* The non-picker chooses on a tie. If both picked the same moveset at once, only
  * one side asks, to avoid exchanging copies in opposite directions. */
 static int consider_want(void) {
@@ -999,7 +1224,7 @@ static int consider_want(void) {
     int asked = e && e->named;
     if (asked) {
         get.pick = e->pick;
-        get.local = counterpart(&e->pick.item);
+        get.local = copy_of(&e->pick);
         snprintf(get.name, NAME, "%s", e->pick.item.name);
     }
     room.want = empty_hash;
@@ -1011,6 +1236,7 @@ static int consider_want(void) {
         get.order = compare_versions(get.local->item.version, get.pick.item.version);
         get.alternate = 1;   /* (theirs was asked for: ours is not on offer) */
     }
+    look_for_own();
     get.state = G_ASK;
     return 1;
 }
@@ -1029,7 +1255,8 @@ static void consider_pick(void) {
     for (int i = 0; i < NOTICES; i++) {
         Pick *p = &peers[i];
         if (!p->req.ip || p->hover || (t > p->heard && t - p->heard > 5000) || matches(settled[i], p->req)) continue;
-        if (p->offered && (!picked || p->req.seq != sequence || counterpart(&p->item) != picked)) continue;
+        if (p->offered && (!picked || p->req.seq != sequence || copy_of(p) != picked)) continue;
+        if (indexing && !copy_of(p)) continue;   /* (it may be here under another name: known once all are compared) */
         choice = *p;
         index = i;
         break;
@@ -1038,7 +1265,7 @@ static void consider_pick(void) {
     if (index < 0) return;
     settled[index] = choice.req;
     if (!ldn_in_network(choice.req.ip)) return;
-    Mod *local = counterpart(&choice.item);
+    Mod *local = copy_of(&choice);
     if (local && local != picked && !prepare(local)) { menu_say("Could not verify your copy. No changes made.", 7000); return; }
     if (local && same(local->pack.hash, choice.req.hash)) {
         AcquireSRWLockExclusive(&lock);
@@ -1053,15 +1280,18 @@ static void consider_pick(void) {
         return;
     }
     int order = local ? compare_versions(local->item.version, choice.item.version) : 0;
-    if (!choice.offered && local && picked == local && (order > 0 || (!order && ip > choice.req.ip))) return;
+    int lent = local && local->borrowed;   /* (a session copy here is not this player's to offer) */
+    if (!choice.offered && local && !lent && picked == local && (order > 0 || (!order && ip > choice.req.ip))) return;
     AcquireSRWLockExclusive(&lock);
     /* Hashing can take seconds. Don't ask about a fighter they already switched away from. */
     if (!matches(peers[index].req, choice.req)) { ReleaseSRWLockExclusive(&lock); return; }
-    get.pick = choice; get.local = local; get.order = order;
+    get.pick = choice; get.local = local; get.order = lent ? 0 : order;
+    get.alternate = lent;
     if (local) get.previous = local->pack.hash;
     snprintf(get.name, NAME, "%s", choice.item.name);
-    get.state = !choice.offered && order > 0 ? G_OFFER : G_ASK;
+    get.state = !choice.offered && !lent && order > 0 ? G_OFFER : G_ASK;
     ReleaseSRWLockExclusive(&lock);
+    look_for_own();
 }
 static int taker_tick(void) {
     char q[200], d[400], s[32];
@@ -1073,7 +1303,6 @@ static int taker_tick(void) {
     const char *who = get.pick.who, *ver = get.pick.item.version;
     Request req = get.pick.req;
     if (!ldn_in_network(req.ip) && asking != BY_TAKER) { get_fail("the other player left"); return 0; }
-    if (get.local && get.local->borrowed) { get_fail("a temporary moveset cannot be replaced or shared"); return 0; }
     if (get.state == G_ASK || get.state == G_OFFER) {
         const char *local = get.local ? get.local->item.version : "";
         int is_plug = is_plugin_name(get.name);
@@ -1082,13 +1311,22 @@ static int taker_tick(void) {
             get_fail("Missing Python packages. Run OpenSmash Python setup and restart the game.");
             return 0;
         }
-        if (get.pick.item.stage) {
+        if (get.pick.item.stage && get.off != OFF_SAME) {
             snprintf(q, sizeof q, "Request this stage from %s?", who);
             snprintf(d, sizeof d, "%s (%s) for %s\n%s", shown, size_text(get.pick.item.size, s, sizeof s),
-                     get.pick.item.label, get.local ? "Back up and replace your stage mod?" : "Install this stage mod?");
+                     get.pick.item.label, get.local || get.off ? "Back up and replace your stage mod?" : "Install this stage mod?");
         } else if (plugin_set(get.name)) {
-            snprintf(q, sizeof q, "Request %s Skyline plugin%s from %s?", ver, !strcmp(ver, "1") ? "" : "s", who);
-            snprintf(d,sizeof d,"%s\nOne download (%s). Differing plugins will be backed up and replaced. Only accept code from someone you trust.",get.pick.item.label,size_text(get.pick.item.size,s,sizeof s));
+            unsigned missing = 0, other = 0;
+            char what[90] = "";
+            sscanf(ver, "%u+%u", &missing, &other);
+            if (missing) snprintf(what, sizeof what, "You don't have: %u.", missing);
+            if (other) snprintf(what + strlen(what), sizeof what - strlen(what), "%sNot the same file as yours: %u.", missing ? " " : "", other);
+            snprintf(q, sizeof q, "Request %u Skyline plugin%s from %s?", missing + other, missing + other == 1 ? "" : "s", who);
+            snprintf(d,sizeof d,"%s\n%s\nOne download (%s). Differing plugins will be backed up and replaced. Only accept code from someone you trust.",
+                     get.pick.item.label,what,size_text(get.pick.item.size,s,sizeof s));
+        } else if (get.off == OFF_SAME) {
+            snprintf(q, sizeof q, "You already have this mod!");
+            snprintf(d, sizeof d, "%s is the same as %s's, but it is turned off.\nTurn it on? Nothing is downloaded.", get.own, who);
         } else if (get.state == G_OFFER) {
             snprintf(q, sizeof q, "Offer your %scopy to %s?", get.order > 0 ? "newer " : "", who);
             snprintf(d, sizeof d, "%s: files differ.\nYours: %s   Theirs: %s\nSend your moveset and plugins if they agree?\nNot Now: %s",
@@ -1099,7 +1337,7 @@ static int taker_tick(void) {
             snprintf(d, sizeof d, "Plugin %s differs from yours.\nOK: back up and replace your plugin.\nNot Now: keep yours.", shown);
         } else if (get.local) {
             snprintf(q, sizeof q, "Use %s's %scopy?", who, get.order < 0 ? "newer " : "");
-            snprintf(d, sizeof d, "Files differ.\nYours: %s (%s)\nTheirs: %s (%s)\nOK: back up and replace yours, including plugins.\nNot Now: %s",
+            snprintf(d, sizeof d, "Files differ.\nYours: %s (%s)\nTheirs: %s (%s)\nOK: use theirs, and yours is kept safe.\nNot Now: %s",
                      get.local->item.name, *local ? local : "unknown", get.name, *ver ? ver : "unknown",
                      !get.alternate && !get.pick.offered ? "choose whether to offer yours." : "keep yours.");
         } else if (is_plug) {
@@ -1109,6 +1347,7 @@ static int taker_tick(void) {
             if (req.seq) snprintf(q, sizeof q, "%s picked a moveset\nyou don't have!", who);
             else snprintf(q, sizeof q, "Ask %s for this moveset?", who);
             snprintf(d, sizeof d, req.seq ? "%s %s (%s)\nAsk for it, including its plugins?" : "%s %s (%s)\nIts plugins come with it.", get.name, ver, size_text(get.pick.item.size, s, sizeof s));
+            if (get.off) snprintf(d + strlen(d), sizeof d - strlen(d), "\nYours is turned off and not the same. It is kept safe.");
         }
         int a = ask(BY_TAKER, q, d);
         if (a < 0) return 0;
@@ -1129,6 +1368,7 @@ static int taker_tick(void) {
             return 0;
         }
         if (!a) { get_close(); return 0; }
+        if (get.off == OFF_SAME) { get_enable(); return 0; }
         snprintf(d, sizeof d, "Asked %s for %s...", who, shown);
         menu_say(d, 5000);
         AcquireSRWLockExclusive(&lock);
@@ -1160,9 +1400,8 @@ static int taker_tick(void) {
             head(p, M_WANT, req);
             memcpy(p + HEAD, my_name, 32);
             w32(p + HEAD + 32, attempt);
-            /* Older owners ignore the extension. Retry in their original format. */
-            p[HEAD + 36] = 1;
-            net_share_send(req.ip, p, HEAD + 36 + (!get.local && !get.pick.item.stage && !is_plugin_name(get.name) && t - get.began < 5000));
+            p[HEAD + 36] = 1;   /* (it may be for this session only) */
+            net_share_send(req.ip, p, HEAD + 36 + (!get.pick.item.stage && !is_plugin_name(get.name)));
             get.asked_at = t;
         }
         return 0;
@@ -1300,9 +1539,10 @@ static void message(u32 src, const void *data, u32 len) {
             unsigned count=0;
             Digest mask = from_hex(candidate.item.name+9);
             for (int i=0;i<32;i++) for (unsigned v=mask.b[i];v;v>>=1) count+=v&1;
-            char number[16];
-            snprintf(number,sizeof number,"%u",count);
-            if (count && !strcmp(number,candidate.item.version)) sender->plugin_offer = candidate;
+            unsigned missing = 0, other = 0;
+            int end = 0;
+            if (sscanf(candidate.item.version,"%3u+%3u%n",&missing,&other,&end) == 2 && !candidate.item.version[end] &&
+                count && missing + other == count) sender->plugin_offer = candidate;
         }
         break;
     }
@@ -1454,7 +1694,7 @@ static void ack_matching_picks(int fight_now) {
         if (!m || !p->req.ip || p->hover || p->offered || !p->req.seq || !p->item.ui) continue;
         if (t > p->heard && t - p->heard > 5000) continue;
         if (matches(m->matched, p->req)) continue;
-        Mod *local = counterpart(&p->item);
+        Mod *local = copy_of(p);
         if (local && (fight_now || local->borrowed) &&
             !same(local->index_hash, empty_hash) && !same(local->index_hash, no_hash) &&
             same(local->index_hash, p->req.hash)) {

@@ -763,6 +763,12 @@ const char *fs_run_folder(void) {
                 HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid);
                 int runs = p ? WaitForSingleObject(p, 0) == WAIT_TIMEOUT : GetLastError() == ERROR_ACCESS_DENIED;
                 if (p) CloseHandle(p);
+                snprintf(cmd, sizeof cmd, "%s/%s/borrowed/handoff.json", all, fd.cFileName);   /* (for a game that starts now: tools/mod_share.py adopt) */
+                WIN32_FILE_ATTRIBUTE_DATA fresh;
+                FILETIME t;
+                GetSystemTimeAsFileTime(&t);
+                if (!runs && GetFileAttributesExA(cmd, GetFileExInfoStandard, &fresh) &&
+                    ((u64)t.dwHighDateTime << 32 | t.dwLowDateTime) - ((u64)fresh.ftLastWriteTime.dwHighDateTime << 32 | fresh.ftLastWriteTime.dwLowDateTime) < 6000000000ull) runs = 1;
                 snprintf(cmd, sizeof cmd, "%s/%s", all, fd.cFileName);
                 if (!runs || pid == GetCurrentProcessId()) run_folder_gone(cmd, 0);
             }
@@ -790,6 +796,7 @@ static int is_session_mod(const char *root) {
     for (int i = 0; i < count; i++) if (!strcmp(root, session_mods[i])) return 1;
     return 0;
 }
+int fs_mod_session(const char *root) { return is_session_mod(root); }
 static const char *mod_place(char *out, size_t n, const char *root) {   /* (a mod's folder on the disk) */
     if (characters_at[0] && !strcmp(root, ".characters")) snprintf(out, n, "%s", characters_at);
     else {

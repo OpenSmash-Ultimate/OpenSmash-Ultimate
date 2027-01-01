@@ -111,6 +111,18 @@ int main(int argc, char **argv) {
         fwrite(tile, 1, sizeof tile, f);
         return fclose(f) ? 31 : 0;
     }
+    if (argc == 3 && !strcmp(argv[1], "hash")) {   /* what a file list is compared by */
+        static u8 data[1 << 20];
+        FILE *f = fopen(argv[2], "rb");
+        u32 n = f ? (u32)fread(data, 1, sizeof data, f) : 0;
+        if (f) fclose(f);
+        Package p = {0};
+        char hash[65];
+        if (!parse_manifest(&p, data, n)) return 32;
+        hex_digest(hash, p.hash);
+        puts(hash);
+        return 0;
+    }
     if (argc != 4) return 1;
     me = (u32)atoi(argv[1]);
     responses = argv[2]; python = argv[3];

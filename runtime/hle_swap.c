@@ -35,6 +35,7 @@ void swap_failed(const char *why) { (void)why; }
 int swap_begin(const char *back) { (void)back; return 0; }
 void swap_name(const char *what, float from) { (void)what; (void)from; }
 int swap_can(void) { return 0; }
+int swap_session(const char *back) { (void)back; return 0; }
 int swap_may_go(void) { return 0; }
 int swap_on(void) { return 0; }
 void swap_watch_start(const char *root) { (void)root; }
@@ -73,11 +74,12 @@ typedef struct Shared {
 /* ---- the one that gets ready ----------------------------------------------------------------------------------------- */
 static Shared *mine;            /* (NULL: no such start) */
 static HANDLE other;            /* the game before */
-static volatile LONG waiting, other_gone = 1;
+static volatile LONG waiting, other_gone = 1, at_save;
 static int play_log = -1;       /* (the player's log: this game's lines go there once it is the one played) */
 static char own_log[600];
 
 int swap_waiting(void) { return waiting != 0; }
+int swap_at_save(void) { return at_save != 0; }
 void swap_wait_turn(void) { while (!other_gone) Sleep(15); }
 
 /* Its log until then: beside the player's, whose last lines are of the game being played. */
@@ -154,15 +156,17 @@ void swap_save_turn(void) {
     game_scene(scene);
     if (strcmp(scene, "SystemLoadSaveScene")) { SAY("the save's language read at \"%s\"", scene); return; }   /* (not the game's own read of it: ARCropolis') */
     SAY("the mods are in at %.1f s: the save once the player is in the menus", rt_now_ns() / 1e9);
-    InterlockedExchange(&mine->at_save, 1);
     watchdog_pause(1);
+    InterlockedExchange(&at_save, 1);
+    while (mod_share_session_making() && !mine->failed) Sleep(15);   /* (the long part of the session copies, while the other game is played) */
+    InterlockedExchange(&mine->at_save, 1);
     while (!mine->load) Sleep(15);
     watchdog_pause(0);
     menu_walk_clock();
     SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);   /* (in no match now: as fast as it goes) */
 }
 void swap_here(void) {
-    if (!mine || mine->ready) return;
+    if (!mine || mine->ready || mod_share_session_on()) return;
     InterlockedExchange(&mine->ready, 1);
     SAY("ready at %.1f s", rt_now_ns() / 1e9);
 }
@@ -176,6 +180,7 @@ void swap_failed(const char *why) {
 static volatile LONG begun;
 static char back_to[8];
 static volatile LONG holds;
+static volatile LONG session_only;   /* (swap_session) */
 
 /* How far it is. The two parts - the mods, then the save and the way to the menu - take about as long as the last time here
  * (dump/skyline/swap_times.txt); past that the bar goes on ever slower, and never says it is done before it is. */
@@ -263,7 +268,9 @@ static int one(Shared *s, const char *name, int again) {
     SetEnvironmentVariableA("SSBU_SWAP", name);
     SetEnvironmentVariableA("SSBU_SHARE_RETURN", back_to);
     SetEnvironmentVariableA("SSBU_BENCH", NULL);   /* (a test match, this game's alone: hle_bench.c) */
+    mod_share_carry(1);
     int made = game_start_another(BELOW_NORMAL_PRIORITY_CLASS, &pi);
+    mod_share_carry(0);
     SetEnvironmentVariableA("SSBU_SWAP", NULL);
     SetEnvironmentVariableA("SSBU_SHARE_RETURN", NULL);
     if (!made) return 0;
@@ -374,7 +381,7 @@ static DWORD WINAPI begin_thread(void *unused) {
     SetThreadDescription(GetCurrentThread(), L"swap: the next game");
     char name[64];
     most_shown = 0;
-    if (into_this_one()) {
+    if (!session_only && into_this_one()) {
         char scene[32] = "MainMenuScene";
         int in_room = strcmp(back_to, "menu") != 0;
         swap_name("", 0);
@@ -386,8 +393,8 @@ static DWORD WINAPI begin_thread(void *unused) {
     snprintf(name, sizeof name, "Local\\opensmash-swap-%lu", GetCurrentProcessId());
     HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Shared), name);
     Shared *s = m ? MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof *s) : NULL;
-    int r = 0;
-    if (!room_for_two()) SAY("not enough memory free for a second game");
+    int r = 0, room = room_for_two();
+    if (!room) SAY("not enough memory free for a second game");
     else for (int i = 0; s && i < AGAIN_MAX && (r = one(s, name, i)) < 0; i++) InterlockedExchange(&holds, 0);
     InterlockedExchange(&holds, 0);
     if (s) UnmapViewOfFile(s);
@@ -395,14 +402,28 @@ static DWORD WINAPI begin_thread(void *unused) {
     (void)r;
     menu_progress(NULL, NULL, 0, 0);
     swap_name("", 0);
+    if (session_only && room) {   /* (it would end the same way after a restart) */
+        mod_share_carry_failed();
+        InterlockedExchange(&session_only, 0);
+        InterlockedExchange(&begun, 0);
+        return 0;
+    }
     if (strcmp(back_to, "menu")) {   /* (a mod the player asked for in a room, who waits for it: the way with a new start) */
         SAY("the game starts again instead");
         while (!may_go()) Sleep(100);
         SetEnvironmentVariableA("SSBU_SHARE_RETURN", back_to);
+        mod_share_carry(1);
         settings_restart();
     }
     menu_say("The new mods could not be made ready while you play. Restart the game to turn them on (Game page).", 10000);
     InterlockedExchange(&begun, 0);
+    return 0;
+}
+int swap_session(const char *back) {
+    if (!room_for_two() || begun) return 0;
+    InterlockedExchange(&session_only, 1);
+    if (swap_begin(back)) return 1;
+    InterlockedExchange(&session_only, 0);
     return 0;
 }
 int swap_begin(const char *back) {

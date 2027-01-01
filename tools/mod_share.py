@@ -1,6 +1,7 @@
 """Movesets, replacement stages and standalone plugins. Local catalog, SHA-256 manifests and clean installs for hle_mod_share.c."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -122,6 +123,15 @@ def mounted(root):
     return [n for n in dict.fromkeys(lines) if n and not n.startswith(".") and "/" not in n and n not in packs]
 
 
+def active(root):
+    """Every folder of mods/ the game runs something of, a pack's too."""
+    try:
+        lines = (root / "dump/skyline/mods.txt").read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        return set()
+    return {line.split("/", 1)[0] for line in lines if line}
+
+
 def fighter_label_from_bytes(fighter, xmsbt_bytes):
     for raw in xmsbt_bytes:
         if not raw or len(raw) > 512 << 10:
@@ -207,6 +217,41 @@ def stage_key(slot):
     return hashlib.sha256(("stage:" + slot).encode()).hexdigest()
 
 
+def fighter_rows(folder):
+    name = folder.name
+    slots = set()
+    portraits = []
+    for base, files in walk(folder):
+        rel = base.relative_to(folder).as_posix()
+        match = SLOT.search(rel)
+        if files and match and int(match[2]) < 256:
+            slots.add((match[1].lower(), int(match[2])))
+        if base.name.lower() in ("chara_1", "chara_3", "chara_7"):
+            for file in files:
+                path = f"{rel}/{file}"
+                p = PORTRAIT.fullmatch(path)
+                if p and not linked(base / file):
+                    portraits.append((p[1], p[2].lower(), int(p[3]), path))
+    if slots:
+        key, ui, label, portrait = portrait_info(folder, portraits, slots)
+        tiles = sorted((color, path) for kind, fid, color, path in portraits
+                       if kind == "7" and hash40("ui_chara_" + fid) == ui)
+        icon = tiles[0][1] if tiles else ""
+        yield f"M\t{name}\t{key}\t{ui:x}\t{label}\t{portrait}\t{icon}\n"
+        for fighter, slot in sorted(slots):
+            yield f"S\t{hash40('ui_chara_' + fighter):x}\t{hash40('fighter_kind_' + fighter):x}\t{slot}\n"
+
+
+def folder_rows(folder):
+    """What the catalog says of one folder, turned on or not."""
+    if (folder / "stage").is_dir() and not (folder / "fighter").is_dir():
+        slot = stage_slot(folder)
+        if slot:
+            yield f"M\t{folder.name}\t{stage_key(slot)}\tt\t{slot}\t\t\n"
+        return
+    yield from fighter_rows(folder)
+
+
 def catalog(root, temporary=None):
     """Read slot and identity metadata independently of the background file comparison."""
     if temporary is not None:
@@ -242,27 +287,7 @@ def catalog(root, temporary=None):
                     # Two overlays for one slot cannot be individually compared.
                     stages[slot] = name if slot not in stages else None
                 continue
-            slots = set()
-            portraits = []
-            for base, files in walk(folder):
-                rel = base.relative_to(folder).as_posix()
-                match = SLOT.search(rel)
-                if files and match and int(match[2]) < 256:
-                    slots.add((match[1].lower(), int(match[2])))
-                if base.name.lower() in ("chara_1", "chara_3", "chara_7"):
-                    for file in files:
-                        path = f"{rel}/{file}"
-                        p = PORTRAIT.fullmatch(path)
-                        if p and not linked(base / file):
-                            portraits.append((p[1], p[2].lower(), int(p[3]), path))
-            if slots:
-                key, ui, label, portrait = portrait_info(folder, portraits, slots)
-                tiles = sorted((color, path) for kind, fid, color, path in portraits
-                               if kind == "7" and hash40("ui_chara_" + fid) == ui)
-                icon = tiles[0][1] if tiles else ""
-                yield f"M\t{name}\t{key}\t{ui:x}\t{label}\t{portrait}\t{icon}\n"
-                for fighter, slot in sorted(slots):
-                    yield f"S\t{hash40('ui_chara_' + fighter):x}\t{hash40('fighter_kind_' + fighter):x}\t{slot}\n"
+            yield from fighter_rows(folder)
         except (OSError, ValueError) as e:
             print(f"[share] skipped {name}: {e}", file=sys.stderr)
     for slot, name in stages.items():
@@ -291,12 +316,88 @@ def file_hash(path):
     return digest.digest()
 
 
+# What the game never reads: the same mod with another note or preview beside it plays the same. Everything else counts.
+NOTES = ("readme", "read me", "changelog", "credits", "license", "licence")
+PICTURES = (".md", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".pdf", ".rtf", ".html", ".htm")
+
+
+def cosmetic(low):
+    """low: a file's path in the mod, ASCII lower case, as bytes or text. hle_mod_share.c has the same rule."""
+    if isinstance(low, bytes):
+        low = low.decode()
+    if low.rsplit("/", 1)[-1] in ("thumbs.db", "desktop.ini"):
+        return True
+    if "/" in low:
+        return False
+    stem, dot, ext = low.rpartition(".")
+    return (low == "info.toml" or dot + ext in PICTURES and bool(dot)
+            or (not dot or ext == "txt") and low.startswith(NOTES))
+
+
+def compare_hash(data):
+    """What says that two copies are the same: every byte of every file the game can read, and where it is. Not the case
+    of the paths' letters (neither Windows nor the game tells them apart), nor cosmetic files."""
+    try:
+        files = sorted((rel.encode().lower(), size, digest) for rel, size, digest in listed(data))
+    except struct.error as e:
+        raise ValueError("incomplete moveset manifest") from e
+    total = hashlib.sha256(b"SSBUMOD1")
+    for rel, size, digest in files:
+        if not cosmetic(rel):
+            total.update(struct.pack("<H", len(rel)) + rel + struct.pack("<Q", size) + digest)
+    return total.hexdigest()
+
+
 def align(size):
     return (size + BLOCK - 1) // BLOCK * BLOCK
 
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                    wintypes.DWORD, wintypes.HANDLE)
+    _kernel.CreateFileW.restype = wintypes.HANDLE
+    _kernel.GetFileInformationByHandleEx.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    _kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+    def change_time(path, info):
+        """NTFS' own time of the last change, which no program sets back as it can the modified date (ns, 0: none kept here)."""
+        handle = _kernel.CreateFileW(str(path), 0x80, 7, None, 3, 0x02000000, None)   # FILE_READ_ATTRIBUTES, shared, OPEN_EXISTING
+        if handle == wintypes.HANDLE(-1).value:
+            return 0
+        try:
+            out = (ctypes.c_int64 * 5)()   # FILE_BASIC_INFO: created, read, written, changed, attributes
+            if not _kernel.GetFileInformationByHandleEx(handle, 0, out, 40) or not out[3]:
+                return 0
+            return (out[3] - 116444736000000000) * 100
+        finally:
+            _kernel.CloseHandle(handle)
+else:
+    def change_time(path, info):
+        return info.st_ctime_ns
+
+
+def stamp(path):
+    """A file with the same one as last time has the same bytes: its size, its date, its last change, which file it is."""
+    info = path.stat()
+    return [info.st_size, info.st_mtime_ns, change_time(path, info), info.st_ino]
+
+
+def known_digest(was, now):
+    """The SHA-256 kept for a file whose stamp is now this, or None: to be read."""
+    return (was[4] if isinstance(was, list) and len(was) == 5 and was[:4] == now and isinstance(was[4], str)
+            and re.fullmatch("[a-f0-9]{64}", was[4]) else None)
+
+
+def settled(entry, now):
+    """Not written a moment ago: it could be written again within the same tick of its times."""
+    return now - max(entry[1], entry[2]) > 3 * 10**9
+
+
 def load_hashes(root, name):
-    """What each file of the mod hashed to last time, {path: [size, modified, SHA-256]}, and the file that says it."""
+    """What each file of the mod hashed to last time, {path: [*stamp(file), SHA-256]}, and the file that says it."""
     path = root / "mods/.share-hashes" / (hashlib.sha256(name.encode()).hexdigest()[:24] + ".json")
     try:
         with path.open(encoding="utf-8") as f:
@@ -318,7 +419,7 @@ def save_hashes(path, known):
 
 def manifest(folder, known=None):
     """Little endian count, then path length, UTF-8 path, byte count and SHA-256. No folder name or timestamps.
-    known (load_hashes): a file of the same size and date there is not read again; it is left with what is here now."""
+    known (load_hashes): a file with the same stamp there is not read again; it is left with what is here now."""
     paths = []
     for base, files in walk(folder):
         for filename in files:
@@ -334,29 +435,26 @@ def manifest(folder, known=None):
     paths.sort()
     old, found, size, length = known or {}, {}, 0, 4
     for rel in paths:
-        info = (folder / rel.decode()).stat()
-        size += align(info.st_size)
+        now_at = stamp(folder / rel.decode())
+        size += align(now_at[0])
         length += 42 + len(rel)
         if size > MAX_BYTES or length > MAX_LIST:
             raise ValueError("moveset too large")
-        was = old.get(rel.decode())
-        same = (isinstance(was, list) and was[:2] == [info.st_size, info.st_mtime_ns] and len(was) == 3
-                and isinstance(was[2], str) and re.fullmatch("[a-f0-9]{64}", was[2]))
-        found[rel.decode()] = [info.st_size, info.st_mtime_ns, was[2] if same else None]
+        found[rel.decode()] = [*now_at, known_digest(old.get(rel.decode()), now_at)]
     if align(length) + size > MAX_BYTES:
         raise ValueError("moveset too large")
-    read = [rel for rel, entry in found.items() if entry[2] is None]
+    read = [rel for rel, entry in found.items() if entry[4] is None]
     now = time.time_ns()
     with ThreadPoolExecutor(4) as pool:
         for rel, digest in zip(read, pool.map(lambda rel: file_hash(folder / rel), read)):
-            found[rel][2] = digest.hex()
+            found[rel][4] = digest.hex()
     out = bytearray(struct.pack("<I", len(paths)))
     for rel in paths:
-        n, _, digest = found[rel.decode()]
+        n, *_, digest = found[rel.decode()]
         out.extend(struct.pack("<H", len(rel)) + rel + struct.pack("<Q", n) + bytes.fromhex(digest))
     if known is not None:
-        known.clear()   # (a file written a moment ago may be written again within the same tick of its date)
-        known.update((rel, entry) for rel, entry in found.items() if now - entry[1] > 3 * 10**9)
+        known.clear()
+        known.update((rel, entry) for rel, entry in found.items() if settled(entry, now))
     return bytes(out)
 
 
@@ -364,18 +462,15 @@ def plugin_manifest(root, fname, known=None):
     path = root / "skyline/plugins" / fname
     if not plugin_allowed(fname) or linked(path) or not path.is_file():
         raise ValueError(f"cannot share plugin {fname}")
-    info = path.stat()
-    old, found = known or {}, {}
-    was = old.get(fname)
-    same = (isinstance(was, list) and was[:2] == [info.st_size, info.st_mtime_ns] and len(was) == 3
-            and isinstance(was[2], str) and re.fullmatch("[a-f0-9]{64}", was[2]))
-    digest = bytes.fromhex(was[2]) if same else file_hash(path)
-    found[fname] = [info.st_size, info.st_mtime_ns, digest.hex()]
+    now_at, now = stamp(path), time.time_ns()
+    digest = known_digest((known or {}).get(fname), now_at) or file_hash(path).hex()
+    entry = [*now_at, digest]
     if known is not None:
         known.clear()
-        known.update(found)
+        if settled(entry, now):
+            known[fname] = entry
     rel = fname.encode()
-    return struct.pack("<IH", 1, len(rel)) + rel + struct.pack("<Q32s", info.st_size, digest)
+    return struct.pack("<IH", 1, len(rel)) + rel + struct.pack("<Q32s", now_at[0], bytes.fromhex(digest))
 
 
 def known_manifest(root, name):
@@ -523,7 +618,7 @@ def unpack(part, length, expected, stage, mine=None, require_fighter=True):
     folder, here = (mine[0], set(listed(mine[1]))) if mine else (None, ())
     with part.open("rb") as source:
         data = source.read(length)
-        if hashlib.sha256(data).hexdigest() != expected:
+        if compare_hash(data) != expected:
             raise ValueError("moveset manifest changed")
         fighter = False
         for rel, at, packed, size, digest in entries(data, source.read(8 * struct.unpack_from("<I", data)[0]), total):
@@ -611,7 +706,7 @@ def install_plugin(tree, scratch, name, length, expected, previous):
     group = plugin_set(name)
     with (scratch / "data.part").open("rb") as f:
         data = f.read(length)
-    if hashlib.sha256(data).hexdigest() != expected:
+    if compare_hash(data) != expected:
         raise ValueError("plugin manifest changed")
     names = [n for n, _, _ in listed(data)]
     if not all(plugin_allowed(n) for n in names) or len(names) > 256:
@@ -627,12 +722,16 @@ def install_plugin(tree, scratch, name, length, expected, previous):
             if linked(dest) or not dest.is_file():
                 raise ValueError("invalid plugin destination")
             old.append(n)
+    for n, size, digest in listed(data):   # (what was the matter with each, for a report)
+        own = plugin_manifest(root, n) if n in old else None
+        yours = "none" if own is None else f"{own[-32:].hex()[:16]}, {struct.unpack_from('<Q', own, len(own) - 40)[0]} bytes"
+        print(f"[share] plugin {n}: yours {yours}; theirs {digest.hex()[:16]}, {size} bytes", file=sys.stderr)
     mine = None
     if previous != "new":
         if group or not old:
             raise ValueError("previous plugin missing")
         current = plugin_manifest(root, names[0])
-        if hashlib.sha256(current).hexdigest() != previous:
+        if compare_hash(current) != previous:
             raise ValueError("your plugin changed during the transfer")
         mine = plugins, current
     with tempfile.TemporaryDirectory(dir=scratch) as temp:
@@ -663,6 +762,50 @@ def install_plugin(tree, scratch, name, length, expected, previous):
             raise
 
 
+def turn_on(tree, name, state):
+    import mods
+    import os_mods
+    try:
+        os_mods.share_add(tree, name)
+    except (Exception, SystemExit):
+        tree.save(state)
+        mods.apply(tree, os_mods.log)
+        raise
+
+
+def enable(tree, name):
+    """The player's own copy, turned off until now and the same as the one picked: nothing is downloaded."""
+    import mods
+    check_name(name)
+    state = tree.load()
+    if name not in state["mods"]:
+        raise ValueError("your copy is gone")
+    if state.get("hdr_only") or name in mods.hdr_seen(tree):
+        raise ValueError("cannot change HDR files")
+    turn_on(tree, name, state)
+
+
+def own_off(root, expected, key, name):
+    """The turned-off copy the player has of a mod: ("same", its folder), ("differs", the folder of that name) or None."""
+    on, found = active(root), []
+    for folder in sorted((root / "mods").iterdir() if (root / "mods").is_dir() else (), key=lambda p: p.name):
+        if folder.name.startswith(".") or folder.name.lower().endswith(".hdr-old") or folder.name in on or not folder.is_dir():
+            continue
+        try:
+            check_name(folder.name)
+            named = folder.name.lower() == name.lower()
+            if named or any(row.split("\t")[2] == key for row in folder_rows(folder) if row.startswith("M\t")):
+                found.append((named, folder.name, compare_hash(known_manifest(root, folder.name)) == expected))
+        except (OSError, ValueError) as e:
+            print(f"[share] {folder.name}: {e}", file=sys.stderr)
+            if folder.name.lower() == name.lower():
+                found.append((True, folder.name, False))
+    for named, own, same in sorted(found, reverse=True):
+        if same:
+            return "same", own
+    return next((("differs", own) for named, own, same in found if named), None)
+
+
 def install(tree, scratch, name, length, expected, previous, version="", stage_id=None):
     if is_plugin_name(name) or plugin_set(name):
         if stage_id is not None:
@@ -679,15 +822,22 @@ def install(tree, scratch, name, length, expected, previous, version="", stage_i
         old, mine = os.path.lexists(dest), None
         if old and not dest.is_dir():
             raise ValueError("cannot replace a file or a broken link")
-        if previous != "new":
+        # "off": the player was told of their turned-off copy, which is not the same, and wants this one in its place.
+        running = previous not in ("new", "off")
+        twin = False
+        if running:
             data = manifest(dest) if old and name in mounted(Path(tree.root)) else b""
-            if hashlib.sha256(data).hexdigest() != previous:
+            if not data or compare_hash(data) != previous:
                 raise ValueError("your copy changed during the transfer")
             mine = dest, data
         elif old:
             # A disabled moveset is absent from the room catalog. Never replace a
             # folder the player did not agree to update. Reuse an identical copy.
-            if name in mounted(Path(tree.root)) or hashlib.sha256(manifest(dest)).hexdigest() != expected:
+            try:
+                twin = name not in active(Path(tree.root)) and compare_hash(manifest(dest)) == expected
+            except ValueError:   # (a folder that could not be shared as it is)
+                pass
+            if not twin and (previous != "off" or name in active(Path(tree.root))):
                 raise ValueError("another folder already has this name and different files")
         unpack(scratch / "data.part", length, expected, stage, mine, require_fighter=stage_id is None)
         if stage_id is not None:
@@ -704,13 +854,8 @@ def install(tree, scratch, name, length, expected, previous, version="", stage_i
         state = tree.load()
         if state.get("hdr_only") or (name.lower() in mods.HDR_FOLDERS and (Path(tree.root) / "dump/hdr/installed.json").exists()):
             raise ValueError("cannot replace HDR files")
-        if old and previous == "new":
-            try:
-                os_mods.share_add(tree, name)
-            except (Exception, SystemExit):
-                tree.save(state)
-                mods.apply(tree, os_mods.log)
-                raise
+        if twin:
+            turn_on(tree, name, state)
             return
         backup = None
         if old:
@@ -730,7 +875,7 @@ def install(tree, scratch, name, length, expected, previous, version="", stage_i
             current = tree.load()
             current["mods"][name] = {"enabled": True}
             tree.save(current)
-            if old:
+            if running:
                 # Replacing an active fighter does not require changing anyone else's switches.
                 mods.apply(tree, os_mods.log, require_plugins=True)
             else:
@@ -798,9 +943,9 @@ def session_xor(key, offset, data):
     return bytes(out)
 
 
-def borrow_dir(base, name):
-    """Opaque per-mod directory under borrowed/ so mod names never appear on disk."""
-    return Path(base) / ("b_" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16])
+def borrow_dir(base, name, kind="b_"):
+    """Opaque per-mod directory under borrowed/ so mod names never appear on disk. n_: for the next game, this one has another."""
+    return Path(base) / (kind + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16])
 
 
 def borrow_file(mod_dir, rel):
@@ -870,7 +1015,7 @@ class _EncryptHashWriter:
         self.f.close()
 
 
-def session_start(root, session):
+def session_base(root, session):
     """Prepare a hidden per-process directory backed by ephemeral RAM-key encryption (no Windows EFS popup)."""
     import ctypes
     import subprocess
@@ -895,7 +1040,11 @@ def session_start(root, session):
             raise
     if linked(base):
         raise OSError("invalid session directory")
-    part = base / f"t_{session}.dat"
+    return base
+
+
+def session_start(root, session):
+    part = session_base(root, session) / f"t_{session}.dat"
     with part.open("xb"):
         pass
     hide_path(part)
@@ -915,30 +1064,244 @@ def expire(root, session):
             return
     elif ctypes.get_last_error() != 87:
         return
+    # Started again with these mods: the next game takes them first (adopt).
+    until = time.monotonic() + 180
+    while (base / HANDOFF).exists() and not (base / TAKEN).exists() and time.monotonic() < until:
+        time.sleep(0.25)
     # Never follow a path replaced during play, or remove another process's session.
     for _ in range(8):
         try:
             if linked(base.parent) or linked(base):
-                return
+                break
             shutil.rmtree(base)
-            return
+            break
         except FileNotFoundError:
-            return
+            break
         except OSError:
             time.sleep(0.25)
+    restore_off(root, int(base.parent.name))
 
 
-def borrow(root, session, name, length, expected, previous, version):
-    """Unpack a temporary moveset directly into opaque, fully encrypted files with zero plaintext on disk."""
+# ---- a session copy in the place of the player's own -------------------------------------------------------------------
+# What a mod changes in a game that runs can't be taken back, so the game with the other player's copy is a new one
+# (hle_swap.c). The one before writes what goes over (handoff); the new one takes it as it starts, turns the player's own
+# copies off (adopt), and adds the session copies in its menus. Which copies are off for whom is in OFF_RECORD from before
+# the first is, and they are turned on again once that game has ended: by its watcher (expire), or by the next start.
+HANDOFF, TAKEN, OFF_RECORD = "handoff.json", "taken", ".share-session.json"
+
+
+def process_born(pid):
+    """When the process that has this number started; None: there is none."""
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return 0
+        except ProcessLookupError:
+            return None
+        except OSError:
+            return 0
+    _kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = _kernel.OpenProcess(0x101000, False, pid)   # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None if ctypes.get_last_error() == 87 else 0
+    try:
+        times = (ctypes.c_uint64 * 4)()
+        _kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.c_void_p,) * 4
+        _kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        if _kernel.WaitForSingleObject(handle, 0) == 0:
+            return None
+        at = [ctypes.byref(times, 8 * i) for i in range(4)]
+        return times[0] if _kernel.GetProcessTimes(handle, *at) else 0
+    finally:
+        _kernel.CloseHandle(handle)
+
+
+@contextmanager
+def session_lock(root):
+    """One at a time: a game's watcher turning the mods on again, the next game's start."""
+    with (root / "mods/.share-session.lock").open("a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+            until = time.monotonic() + 600
+            while True:
+                try:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() > until:
+                        raise
+                    time.sleep(0.1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def read_off(root):
+    try:
+        record = json.loads((root / "mods" / OFF_RECORD).read_text(encoding="utf-8"))
+        return {"pid": int(record["pid"]), "born": int(record["born"]), "names": [str(n) for n in record["names"]]}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"[share] {OFF_RECORD}: {e}", file=sys.stderr)
+        return None
+
+
+def write_json(path, data):
+    temp = path.with_suffix(f".{os.getpid()}")
+    with temp.open("w", encoding="utf-8") as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, path)
+
+
+def switch(root, names, on):
+    """These mods on or off, as far as they are still there, and everything made from the list again."""
+    import mods
+    import os_mods
+    tree = mods.Tree(root)
+    state = tree.load()
+    names = [n for n in names if n in state["mods"] and bool(state["mods"][n].get("enabled")) != on]
+    if names:
+        for n in names:
+            state["mods"][n]["enabled"] = on
+        tree.save(state)
+        mods.apply(tree, os_mods.log)
+    return names
+
+
+def restore_off(root, pid=None):
+    """The player's own copies on again, once the game they were off for has ended (pid: only if it was this one)."""
+    path = root / "mods" / OFF_RECORD
+    if not path.exists():
+        return
+    with session_lock(root):
+        record = read_off(root)
+        if record is None:
+            return
+        if pid is not None and record["pid"] != pid:
+            return
+        born = process_born(record["pid"])
+        if pid is None and born is not None and record["born"] in (born, 0):   # (that game is open)
+            return
+        names = switch(root, record["names"], True)
+        path.unlink()
+        if names:
+            print("[share] on again, the session copies are gone: " + ", ".join(names), file=sys.stderr)
+
+
+def session_meta(folder):
+    return json.loads(session_xor(session_key_bytes(), 0, (folder / "m.dat").read_bytes()).decode("utf-8"))
+
+
+def handoff(root, session, name="", own="", keep="1"):
+    """What the next game takes over from this one. name: the session copy to put in the place of the player's own (a
+    folder that runs, or an earlier session copy) and of whatever has the same costume. keep 0: name is installed now, its session
+    copy stays behind."""
+    import os_mods
+    base = session_dir(root, session)
+    if linked(base):
+        raise ValueError("invalid session storage")
+    record = read_off(root)
+    off = list(record["names"]) if record and record["pid"] == int(base.parent.name) else []
+    load = {}
+    for folder in sorted(base.glob("b_*"), key=lambda p: p.stat().st_ctime_ns):
+        if not linked(folder) and (folder / "m.dat").is_file():
+            load[session_meta(folder)["name"]] = folder.name
+    if name and keep == "0":
+        load.pop(name, None)
+        load.pop(own, None)
+        off = [n for n in off if n != name]
+    elif name:
+        new = borrow_dir(base, name, "n_")
+        replaced = new.is_dir()
+        folder = new if replaced else borrow_dir(base, name)
+        slots = {(m[1] or m[3], int(m[2] or m[4])) for rel in session_meta(folder)["files"] if (m := os_mods.SLOT.search(rel.lower()))}
+        state = mods_state(root)
+        more = [n for n, m in state.items() if m.get("enabled") and n not in off and
+                (n in (name, own) or slots & os_mods.costume_slots(str(root / "mods" / n)))]
+        if own in load:
+            replaced = True
+            del load[own]
+        if not more and not replaced:
+            raise ValueError("this moveset cannot be loaded for this session")
+        off += more
+        load.pop(name, None)
+        load[name] = folder.name
+    (base / TAKEN).unlink(missing_ok=True)
+    write_json(base / HANDOFF, {"off": off, "load": list(load.values())})
+    print(f"[share] for the next game: {len(load)} session copies, off for them: {', '.join(off) or 'none'}", file=sys.stderr)
+
+
+def mods_state(root):
+    import mods
+    return mods.Tree(root).load()["mods"]
+
+
+def adopt(root, session, old):
+    """A game's start: what the one before handed over. The names of the session copies to add go to <base>/adopted."""
+    before = root / "dump/skyline/run" / str(int(old)) / "borrowed"
+    if linked(before.parent) or linked(before):
+        raise ValueError("invalid session storage")
+    plan = json.loads((before / HANDOFF).read_text(encoding="utf-8"))
+    base = session_base(root, session)
+    names = []
+    for folder in plan["load"]:
+        if not re.fullmatch("[bn]_[0-9a-f]{16}", folder) or linked(before / folder):
+            raise ValueError("invalid session storage")
+        names.append(session_meta(before / folder)["name"])
+        # (the files never change: a second name for each, and the game before keeps its own until it ends)
+        shutil.copytree(before / folder, borrow_dir(base, names[-1]), copy_function=link_or_copy)
+        hide_path(borrow_dir(base, names[-1]))
+    pid = int(base.parent.name)
+    if plan["off"]:
+        try:
+            with session_lock(root):
+                record = read_off(root)
+                off = list(dict.fromkeys([*(record["names"] if record else []), *plan["off"]]))
+                write_json(root / "mods" / OFF_RECORD, {"pid": pid, "born": process_born(pid) or 0, "names": off})
+                switch(root, plan["off"], False)
+        except (Exception, SystemExit):
+            restore_off(root, pid)
+            raise
+    (base / "adopted").write_text("".join(n + "\n" for n in names), encoding="utf-8", newline="\n")
+    (before / TAKEN).write_bytes(b"")
+
+
+def link_or_copy(src, dest):
+    try:
+        os.link(src, dest)
+    except OSError:
+        shutil.copy2(src, dest)
+
+
+def borrow(root, session, name, length, expected, previous, version, own=""):
+    """Unpack a temporary moveset directly into opaque, fully encrypted files with zero plaintext on disk.
+    previous: "new", "borrowed" (this game has an earlier session copy), or the hash of the player's copy that runs, the folder
+    own: what is the same there was not sent."""
     check_name(name)
     key = session_key_bytes()
     base = session_dir(root, session)
     part = base / f"t_{session}.dat"
-    if previous != "new" or os.path.lexists(root / "mods" / name):
-        raise ValueError("a session copy cannot replace an installed mod")
+    folder, here = None, ()
+    if previous not in ("new", "borrowed"):
+        check_name(own)
+        folder = root / "mods" / own
+        data = manifest(folder)
+        if compare_hash(data) != previous:
+            raise ValueError("your copy changed during the transfer")
+        here = set(listed(data))
     if any(linked(p) for p in (base, part)):
         raise ValueError("invalid session storage")
-    target = borrow_dir(base, name)
+    target = borrow_dir(base, name, "n_" if previous == "borrowed" else "b_")
     if os.path.lexists(target):
         if linked(target):
             raise ValueError("invalid session storage")
@@ -960,7 +1323,7 @@ def borrow(root, session, name, length, expected, previous, version):
         with part.open("rb") as raw_f:
             source = _SessionStream(raw_f, key)
             data = source.read(length)
-            if hashlib.sha256(data).hexdigest() != expected:
+            if compare_hash(data) != expected:
                 raise ValueError("moveset manifest changed")
             packed_tbl = source.read(8 * struct.unpack_from("<I", data)[0])
             for rel, at, packed, size, digest in entries(data, packed_tbl, total):
@@ -978,7 +1341,10 @@ def borrow(root, session, name, length, expected, previous, version):
                 dest = borrow_file(stage, rel)
                 with _EncryptHashWriter(dest, key, capture_limit=cap) as out:
                     source.seek(at)
-                    if packed < size:
+                    if (rel, size, digest) in here:
+                        with (folder / rel).open("rb") as f:
+                            copy(f, size, out)
+                    elif packed < size:
                         inflate(source, packed, size, out, rel)
                     else:
                         copy(source, size, out)
@@ -1028,22 +1394,37 @@ def main(root, action, session, *args):
     if not re.fullmatch(r"[0-9a-f-]+", session):
         raise ValueError("invalid share session")
     scratch = root / "mods/.incoming" / session
-    if linked(scratch.parent) or linked(scratch):
+    if any(os.path.lexists(p) and linked(p) for p in (scratch.parent, scratch)):   # (a game that starts has none yet)
         raise ValueError("invalid incoming folder")
     if action == "session":
         session_start(root, session)
     elif action == "expire":
         expire(root, session)
     elif action == "discard":
-        name, = args
+        name, *kind = args
         check_name(name)
-        folder = borrow_dir(session_dir(root, session), name)
+        kind, = kind or ["b_"]
+        if kind not in ("b_", "n_"):
+            raise ValueError("invalid session storage")
+        folder = borrow_dir(session_dir(root, session), name, kind)
         if os.path.lexists(folder) and not linked(folder):
             shutil.rmtree(folder)
-    elif action in ("borrow", "install", "install-stage"):
+    elif action == "restore":
+        restore_off(root)
+    elif action == "adopt":
+        adopt(root, session, *args)
+    elif action == "have":
+        found = own_off(root, *args)
+        (scratch / "have").write_text("\t".join(found) if found else "", encoding="utf-8")
+    elif action in ("borrow", "install", "install-stage", "enable", "handoff"):
         try:
             if action == "borrow":
                 borrow(root, session, *args)
+            elif action == "handoff":
+                handoff(root, session, *args)
+            elif action == "enable":
+                import mods
+                enable(mods.Tree(root), *args)
             else:
                 import mods
                 stage_id = None
@@ -1079,7 +1460,7 @@ def main(root, action, session, *args):
                     data = known_manifest(root, name)
                     size = align(len(data)) + sum(align(n) for _, n, _ in listed(data))
                     ver = "" if is_plugin_name(name) else metadata(root / "mods" / name)[1]
-                    out.write(f"{hashlib.sha256(data).hexdigest()}\t{size}\t{ver}\t{name}\n")
+                    out.write(f"{compare_hash(data)}\t{size}\t{ver}\t{name}\n")
                 except (OSError, ValueError) as e:
                     print(f"[share] cannot compare {name}: {e}", file=sys.stderr)
                     out.write(f"{'f' * 64}\t0\t\t{name}\n")

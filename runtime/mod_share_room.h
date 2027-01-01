@@ -274,6 +274,13 @@ static void index_tick(void) {
         room_send(b, HEAD + 4 + 64 * n);
     }
 }
+static int is_hash(const Digest *mine, const u8 *theirs) {
+    return !memcmp(mine->b, theirs, 32) && !same(*mine, empty_hash) && !same(*mine, no_hash);
+}
+static int is_here(Digest hash) {
+    for (int j = 0; j < nmods; j++) if (is_hash(&mods[j].index_hash, hash.b)) return 1;
+    return 0;
+}
 static void index_in(Member *m, u32 rev, const u8 *p, u32 len) {
     if (len < 4) return;
     u32 total = r16(p), at = r16(p+2);
@@ -290,7 +297,7 @@ static void index_in(Member *m, u32 rev, const u8 *p, u32 len) {
     for (u32 i = 0; i < n; i++) {
         const u8 *key = p + 4 + 64*i;
         int here = 0;
-        for (int j = 0; j < nmods; j++) if (!memcmp(key, mods[j].item.key.b, 32)) {
+        for (int j = 0; j < nmods; j++) if (!memcmp(key, mods[j].item.key.b, 32) || is_hash(&mods[j].index_hash, key + 32)) {   /* (the same files under another name are the same mod) */
             memcpy(m->files[j].b, key + 32, 32);
             m->has[j / 8] |= (u8)(1 << j % 8);
             here = 1;
@@ -301,7 +308,8 @@ static void index_in(Member *m, u32 rev, const u8 *p, u32 len) {
     }
     m->pages |= 1ull << (at / PAGE);
     m->complete = !total || m->pages == (1ull << ((total + PAGE - 1) / PAGE)) - 1;
-    for (int i = nextras - 1; m->complete && i >= 0; i--) if (extras[i].pick.req.ip == m->ip && extras[i].revision != rev) extra_drop(i);
+    for (int i = nextras - 1; m->complete && i >= 0; i--) if (extras[i].pick.req.ip == m->ip &&
+        (extras[i].revision != rev || (!extras[i].pick.item.stage && is_here(extras[i].pick.req.hash)))) extra_drop(i);
 }
 
 /* The game thread looks a fighter's framing up (hle_select_screen.c), one at a time; asked again after a live addition,
@@ -493,13 +501,11 @@ static void publish_mods(Mod *next, int count) {
     for (int i = 0; i < PEERS; i++) {
         Member *m = members + i;
         if (!m->ip) continue;
-        /* An index received before installation has no slots for the
-         * newly installed plugins. Wait for a complete list in the new
-         * catalog before offering anything back. */
-        if (plugins_changed) {
-            m->pages = m->complete = 0;
-            m->plugin_offer = (Pick){0};
-        }
+        /* An index received before has no slots for what is new here: it
+         * would count as missing there. Wait for a complete list in the
+         * new catalog before saying or offering anything. */
+        m->pages = m->complete = 0;
+        if (plugins_changed) m->plugin_offer = (Pick){0};
         Digest files[MODS];
         u8 has[MODS / 8];
         memcpy(files, m->files, sizeof files);
@@ -524,7 +530,7 @@ static void publish_mods(Mod *next, int count) {
     memcpy(mods, next, sizeof mods);
     InterlockedExchange(&nmods, count);
     for (int i = nextras - 1; i >= 0; i--) {
-        Mod *local = counterpart(&extras[i].pick.item);
+        Mod *local = copy_of(&extras[i].pick);
         if (local && (!local->item.stage || same(local->index_hash, extras[i].pick.req.hash))) extra_drop(i);
     }
     room.over = room.want = empty_hash;
@@ -570,8 +576,8 @@ void mod_room_cards(const u64 ui[8], const int pads[8]) {
     }
     ReleaseSRWLockExclusive(&lock);
 }
-static int counterpart_at(const Item *item) {
-    Mod *m = counterpart(item);
+static int counterpart_at(const Pick *p) {
+    Mod *m = copy_of(p);
     return m ? (int)(m - mods) : -1;
 }
 static int preview_slot(int seat) {
@@ -579,7 +585,7 @@ static int preview_slot(int seat) {
     for (int i = 0; i < PEERS; i++) {
         const Pick *p = peers + i;
         if (!p->req.ip || p->hover || p->seat != seat || !p->item.ui || now() - p->heard > 6000) continue;
-        int id = counterpart_at(&p->item);
+        int id = counterpart_at(p);
         if (id < 0 || !same(mods[id].index_hash, p->req.hash)) return i;
     }
     return -1;
@@ -590,7 +596,7 @@ static int others_apart(u64 t) {
     for (int i = 0; i < PEERS; i++) {
         const Pick *p = peers + i;
         if (!p->req.ip || !p->item.ui || t - p->heard > 6000) continue;
-        int id = counterpart_at(&p->item);
+        int id = counterpart_at(p);
         if (id < 0 || !same(mods[id].index_hash, p->hover ? members[i].files[id] : p->req.hash)) return 1;
     }
     return 0;
@@ -853,7 +859,7 @@ int mod_room_view(ShareView *v) {
         int id = ui_mod(room.cards[i], room.colors[i]), from = preview_slot(i);
         if (from >= 0) {
             Pick *p = peers + from;
-            differ = counterpart_at(&p->item) >= 0;
+            differ = counterpart_at(p) >= 0;
             v->card[i].preview = retry = 1;
             v->card[i].status = differ ? SHARE_DIFFERENT : SHARE_MISSING;
             snprintf(v->card[i].name, sizeof v->card[i].name, "%s", p->item.label[0] ? p->item.label : p->item.name);
