@@ -1445,7 +1445,7 @@
     "Build did not finish": "Erstellung nicht abgeschlossen",
     "Launcher build pending": "Launcher muss noch erstellt werden",
     "Game built": "Spiel erstellt",
-    "The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.": "Das Spiel wurde neu erstellt, der Launcher nicht: Installiere dafür das .NET 8 SDK oder nimm den fertigen Launcher.",
+    "The game was rebuilt. The launcher stays as it is: a rebuild is for the game only.": "Das Spiel wurde neu erstellt. Der Launcher bleibt, wie er ist: Neu erstellt wird nur das Spiel.",
     "Finish launcher update?": "Launcher-Update abschließen?",
     "The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.": "Das Launcher-Update wurde letztes Mal nicht fertig. Jetzt neu erstellen und neu starten? Das .NET SDK ist nötig.",
     "Launcher update pending": "Launcher-Update steht aus",
@@ -1778,6 +1778,8 @@
     "Error code {0} — sending it to the developers…": "Fehlercode {0} — wird an die Entwickler gesendet…",
     "The launcher was updated to {0}, but the game was not: it is still another version's ({1}). Press Update to bring the game up to date and rebuild it.": "Der Launcher wurde auf {0} aktualisiert, das Spiel aber nicht: Es gehört noch zu einer anderen Version ({1}). Mit Update wird auch das Spiel aktualisiert und neu erstellt.",
     "This launcher ({0}) is older than the game ({1}). Press Update to get the new launcher.": "Dieser Launcher ({0}) ist älter als das Spiel ({1}). Mit Update bekommst du den neuen Launcher.",
+    "This launcher ({0}) is older than the game ({1}), and it is not the one in the game's folder. Open OpenSmash.exe in the game's folder instead.": "Dieser Launcher ({0}) ist älter als das Spiel ({1}) und nicht der im Spielordner. Öffne stattdessen OpenSmash.exe im Spielordner.",
+    "This launcher ({0}) is older than the game ({1}). Close it and open it again: it then gets the new one.": "Dieser Launcher ({0}) ist älter als das Spiel ({1}). Schließe ihn und öffne ihn wieder: Dann holt er sich den neuen.",
     "This launcher ({0}) is older than the game ({1}) and can't replace itself where it is. Get the new one from its page.": "Dieser Launcher ({0}) ist älter als das Spiel ({1}) und kann sich an seinem Ort nicht selbst ersetzen. Den neuen gibt es auf seiner Seite.",
     "The game can be played as it is. The launcher tries again the next time it is opened, or get it from its page.": "Das Spiel kann so gespielt werden. Der Launcher versucht es beim nächsten Öffnen erneut, oder hol ihn von seiner Seite.",
     "The game was not rebuilt after the update: it was built from {0} and the sources are {1}. Press Update (or Rebuild in Settings) to build it again.": "Das Spiel wurde nach dem Update nicht neu erstellt: Es stammt von {0}, die Quellen sind {1}. Mit Update (oder Neu erstellen in den Einstellungen) wird es neu erstellt.",
@@ -2177,12 +2179,16 @@
     "You are signed in as {0}.": "Du bist als {0} angemeldet.",
     "Your account's name is used while you are signed in.": "Solange du angemeldet bist, wird der Name deines Kontos verwendet.",
     "Making your save file": "Dein Spielstand wird angelegt",
-    "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "Dieses Match kann nicht gespielt werden: Deine Mods und die des anderen Spielers ändern das Spiel auf unterschiedliche Weise. Skins dürfen verschieden sein.",
+    "This match can't be played: your mods and the other player's change the game in different ways. Yours that do (a skin can, too):": "Dieses Match kann nicht gespielt werden: Deine Mods und die des anderen Spielers ändern das Spiel auf unterschiedliche Weise. Diese von deinen tun das (auch ein Skin kann das):",
+    "This match can't be played: the other player has mods that change the game, and you don't. Nothing is wrong with your game.": "Dieses Match kann nicht gespielt werden: Der andere Spieler hat Mods, die das Spiel ändern, du nicht. Mit deinem Spiel ist alles in Ordnung.",
     "Your mods and the other player's are different: the match may go out of sync.": "Deine Mods und die des anderen Spielers sind verschieden: Das Match kann asynchron werden.",
     "Windows does not let OpenSmash write to this folder. It can go here instead: {0}": "Windows lässt OpenSmash in diesen Ordner nicht schreiben. Stattdessen geht es hier: {0}",
     "Use that folder": "Diesen Ordner nehmen",
     "OpenSmash goes into {0}.": "OpenSmash kommt nach {0}.",
     "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "Der Online-Pass wurde abgelehnt: Datum und Uhrzeit dieses PCs stimmen nicht. Stelle sie ein und versuche es erneut.",
-    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "Der Online-Pass wurde abgelehnt. Prüfe Datum und Uhrzeit dieses PCs und versuche es erneut; passiert es wieder, melde dich erneut an."
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "Der Online-Pass wurde abgelehnt. Prüfe Datum und Uhrzeit dieses PCs und versuche es erneut; passiert es wieder, melde dich erneut an.",
+    "OpenSmash can't be found": "OpenSmash wurde nicht gefunden",
+    "Install again": "Neu installieren",
+    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash ist in {0} installiert, aber dieser Ordner wurde nicht gefunden. Liegt er auf einem anderen Laufwerk, schließe es an und öffne OpenSmash erneut. Hast du ihn verschoben, wähle den Ordner, in dem er jetzt ist. Du kannst OpenSmash auch ganz neu installieren."
   }
 }

@@ -106,12 +106,15 @@ public sealed partial class MainWindow
         StaleGame.Finding? found;
         try{found=StaleGame.Check(p.Root,release);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){return false;}
         if(found==null)return false;
-        _staleSaid=true;ReportLog(p.Root,"stale game: "+found.Detail);
+        _staleSaid=true;ReportLog(p.Root,"stale game: "+found.Detail+"; this launcher is the game folder's own: "+(OwnLauncher(p)?"yes":"no"));
         string line=ReportSetup(StaleGame.Failure(p.Root,found),(before,now)=>Surface.ShowReportLine(before,now));
-        string said=found.Message;bool away=false;
+        string said=found.Message;bool away=false,outside=found.Reason=="launcher_older"&&p.Platform==DesktopPlatform.Windows&&!InstallsLauncher(p);
+        if(found.Reason=="launcher_older"&&p.Platform==DesktopPlatform.Windows&&release!=null)said=LauncherOlderHere(p,release);
         if(found.Reason=="launcher_older"&&p.Platform!=DesktopPlatform.Windows&&release!=null){away=!OwnLauncher(p);said=LauncherHere(p)?LauncherWaits:away?LauncherElsewhere(release):said;}   // (UpdateLauncher.cs)
         said=OpenSmash.Launcher.UiLocale.Text(said)+" "+OpenSmash.Launcher.UiLocale.Text("Press Play again to start it as it is.")+(line.Length>0?"\n\n"+line:"");
-        if(away)SayWithPage("Update not finished",said,LauncherPage(release!));else Surface.Alert("Update not finished",said);
+        if(away)SayWithPage("Update not finished",said,LauncherPage(release!));
+        else if(outside)Surface.Confirm("Update not finished",said,()=>Surface.OpenOrSay(p.Root),"Open folder","Close");
+        else Surface.Alert("Update not finished",said);
         return true;
     }
 

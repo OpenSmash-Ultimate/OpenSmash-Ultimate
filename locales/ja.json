@@ -1444,7 +1444,7 @@
     "Build did not finish": "ビルドが終わりませんでした",
     "Launcher build pending": "ランチャーのビルドが残っています",
     "Game built": "ゲームをビルドしました",
-    "The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.": "ゲームは再ビルドしましたが、ランチャーはまだです。.NET 8 SDK を入れてビルドするか、配布版のランチャーを使ってください。",
+    "The game was rebuilt. The launcher stays as it is: a rebuild is for the game only.": "ゲームを再ビルドしました。ランチャーはそのままです。再ビルドの対象はゲームだけです。",
     "Finish launcher update?": "ランチャーの更新を終えますか?",
     "The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.": "前回、ランチャーの更新が終わりませんでした。今すぐ再ビルドして再起動しますか? .NET SDK が必要です。",
     "Launcher update pending": "ランチャーの更新が残っています",
@@ -1777,6 +1777,8 @@
     "Error code {0} — sending it to the developers…": "エラーコード {0} — 開発者に送信中…",
     "The launcher was updated to {0}, but the game was not: it is still another version's ({1}). Press Update to bring the game up to date and rebuild it.": "ランチャーは {0} に更新されましたが、ゲームは別のバージョン ({1}) のままです。「更新」を押すと、ゲームも更新してビルドし直します。",
     "This launcher ({0}) is older than the game ({1}). Press Update to get the new launcher.": "このランチャー ({0}) はゲーム ({1}) より古いバージョンです。「更新」を押すと新しいランチャーになります。",
+    "This launcher ({0}) is older than the game ({1}), and it is not the one in the game's folder. Open OpenSmash.exe in the game's folder instead.": "このランチャー ({0}) はゲーム ({1}) より古く、ゲームのフォルダーにあるものではありません。ゲームのフォルダーにある OpenSmash.exe を開いてください。",
+    "This launcher ({0}) is older than the game ({1}). Close it and open it again: it then gets the new one.": "このランチャー ({0}) はゲーム ({1}) より古いバージョンです。閉じてもう一度開くと、新しいものになります。",
     "This launcher ({0}) is older than the game ({1}) and can't replace itself where it is. Get the new one from its page.": "このランチャー ({0}) はゲーム ({1}) より古いバージョンですが、今の場所では自分を更新できません。新しいランチャーは配布ページから入手できます。",
     "The game can be played as it is. The launcher tries again the next time it is opened, or get it from its page.": "ゲームはこのまま遊べます。次にランチャーを開いたときにもう一度試します。配布ページからも入手できます。",
     "The game was not rebuilt after the update: it was built from {0} and the sources are {1}. Press Update (or Rebuild in Settings) to build it again.": "更新後にゲームがビルドし直されていません (ゲームは {0}、ソースは {1})。「更新」(または設定の「再ビルド」) を押すとビルドし直します。",
@@ -2176,12 +2178,16 @@
     "You are signed in as {0}.": "{0}としてログインしました。",
     "Your account's name is used while you are signed in.": "ログイン中はアカウントの名前が使われます。",
     "Making your save file": "セーブデータを作成しています",
-    "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "この試合はプレイできません。あなたと相手のMODは、ゲームの内容をそれぞれ違う形で変えています。スキンは違っていてもかまいません。",
+    "This match can't be played: your mods and the other player's change the game in different ways. Yours that do (a skin can, too):": "この試合はプレイできません。あなたと相手のMODは、ゲームの内容をそれぞれ違う形で変えています。あなたのMODで内容を変えるもの（スキンの場合もあります）：",
+    "This match can't be played: the other player has mods that change the game, and you don't. Nothing is wrong with your game.": "この試合はプレイできません。相手はゲームの内容を変えるMODを使っていて、あなたは使っていません。あなたのゲームに問題はありません。",
     "Your mods and the other player's are different: the match may go out of sync.": "あなたと相手のMODが違います。試合の同期がずれることがあります。",
     "Windows does not let OpenSmash write to this folder. It can go here instead: {0}": "Windows により、このフォルダーには書き込めません。代わりにここを使えます: {0}",
     "Use that folder": "そのフォルダーを使う",
     "OpenSmash goes into {0}.": "OpenSmash は {0} に入ります。",
     "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "オンラインパスが拒否されました。この PC の日付と時刻が正しくありません。直してから再試行してください。",
-    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "オンラインパスが拒否されました。この PC の日付と時刻を確認してから再試行してください。再び起きる場合は、サインインし直してください。"
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "オンラインパスが拒否されました。この PC の日付と時刻を確認してから再試行してください。再び起きる場合は、サインインし直してください。",
+    "OpenSmash can't be found": "OpenSmash が見つかりません",
+    "Install again": "もう一度インストール",
+    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash は {0} にインストールされていますが、このフォルダーが見つかりません。別のドライブにある場合は、接続してから OpenSmash を開き直してください。移動した場合は、今あるフォルダーを選んでください。最初からインストールし直すこともできます。"
   }
 }

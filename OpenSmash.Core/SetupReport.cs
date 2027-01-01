@@ -292,6 +292,7 @@ namespace OpenSmash.Core
             if (f.ExitCode is int x) sb.Append("exit code: ").Append(x.ToString(CultureInfo.InvariantCulture)).Append(" (0x").Append(x.ToString("X8", CultureInfo.InvariantCulture)).Append(")\n");
             sb.Append("sent:      ").Append(utcNow.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append(" UTC\n");
             sb.Append("launcher:  ").Append(Updater.Current.ToString()).Append(OperatingSystem.IsWindows() ? "" : " (shared launcher)").Append('\n');
+            if (!string.IsNullOrEmpty(f.Root)) sb.Append("in folder: ").Append((OperatingSystem.IsWindows() ? LauncherCopy.IsOwn(f.Root, Environment.ProcessPath) : UnixLauncher.IsOwn(f.Root, OperatingSystem.IsMacOS(), Environment.ProcessPath)) ? "yes" : "no").Append(" (this launcher is the game folder's own)\n");
             sb.Append("sources:   ").Append(commit ?? "not known").Append(string.IsNullOrEmpty(f.Root) ? "" : ", game " + (VersionInfo.Game(f.Root) is string g && g.Length > 0 ? g : "?")).Append('\n');
             sb.Append("build:     ").Append(BuildLine(f.Root)).Append('\n');
             if (!string.IsNullOrEmpty(f.Root)) sb.Append("storage:   ").Append(DiskSpace.Facts(f.Root)).Append('\n');

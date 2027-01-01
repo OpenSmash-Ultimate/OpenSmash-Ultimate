@@ -160,6 +160,42 @@ class OldVersions(unittest.TestCase):
         self.assertEqual(S.drop_old_versions(self.cache, lambda _m: None, seconds=-1)[0], 255)
         self.assertEqual(S.drop_old_versions(self.cache, lambda _m: None, busy=lambda: True)[0], 255)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows stores files compressed")
+    def test_the_end_of_a_preparation_has_two_minutes(self):
+        """A mechanical disk: the removing and the storing stop in time, long before the launcher takes the run for a stuck one, and
+        the storing is left to the launcher."""
+        import compact
+        now, said = [1000.0], []
+        for k in range(600):
+            Path(self.cache, f"g1.01100600_vs_{k:016x}_00000001_0000000000000000.spv").write_bytes(b"")
+        with tempfile.TemporaryDirectory() as tree:
+            Path(tree, "build").mkdir()
+
+            def run(removed_in, stored_in):   # (seconds each file takes to remove; the storing's)
+                remove = os.remove
+
+                def slow(p):
+                    now[0] += removed_in
+                    remove(p)
+
+                def store(_tree, only, log, busy):
+                    now[0] += stored_in
+                    try:
+                        busy()
+                    except InterruptedError as e:
+                        log(f"nothing: {e}")
+                with mock.patch.object(S.time, "time", lambda: now[0]), mock.patch.object(S.os, "remove", slow), mock.patch.object(S, "drop_unused_on", return_value=True), \
+                        mock.patch.object(compact, "run_from_env", store), mock.patch.object(compact, "chosen", return_value={"shaders"}):
+                    began = now[0]
+                    self.assertTrue(S.store_shaders(tree, self.cache, said.append, lambda: False))
+                return now[0] - began, os.path.exists(os.path.join(tree, compact.LATER))
+            self.assertEqual(run(0.5, 1), (128.5, True))   # (255 files gone, the rest at the next time)
+            self.assertIn("nothing: 120 seconds are over", said)
+            os.remove(os.path.join(tree, compact.LATER))
+            took, later = run(0.01, 5)
+            self.assertEqual((round(took), later), (9, False))
+            self.assertEqual(sorted(os.listdir(self.cache)), sorted(self.keep))
+
     def test_the_names_are_the_games(self):
         # (runtime/gpu_shader_cache.h's formats: what this takes for a shader file)
         header = (Path(S.ROOT) / "runtime" / "gpu_shader_cache.h").read_text(encoding="utf-8")

@@ -5,7 +5,8 @@
  * Which mods: dump/skyline/mods.txt, the folders ARCropolis reads, in their order (a later one's file wins); each one's
  * plugins; and the plugins beside them that are not OpenSmash's own (skyline/plugins, by plugins.txt).
  * A mod often brings a file just as the game has it (a stage's new look with the stage's own collisions):
- * dump/skyline/same_as_game.txt (tools/play_files.py) lists those, by path and content, and they are not counted.
+ * dump/skyline/same_as_game.txt (tools/play_files.py) lists those, by path and content, and they are not counted. A line
+ * that ends in "slot": a costume slot of the mod's own with the fighter's own file in it (counted for 0.6.6 and 0.6.7 only).
  * SSBU_MOD_PLAY=0: nothing read, said or compared (as 0.6.5). */
 #define _CRT_SECURE_NO_WARNINGS
 #include <ctype.h>
@@ -21,13 +22,17 @@
 #include "mod_play.h"
 #include "hle_mod_play.h"
 
-typedef struct PlayFile { char *path; u64 content; int kind; unsigned nth; } PlayFile;
+typedef struct PlayFile { char *path; u64 content; int kind; unsigned nth; int mod; } PlayFile;   /* (mod: in tops) */
 static PlayFile *files;
 static int nfiles, cap_files;
-static u64 *same;            /* (same_as_game.txt) */
+static struct { u64 key; int slot; } *same;            /* (same_as_game.txt) */
 static int nsame;
 static ModPlay own;
 static volatile LONG own_ready;
+static char tops[1024][160];   /* (the mods' own folders seen: a pack has several data folders in one; and the plugins beside them) */
+static int ntops, top_now;
+static char names[2][240];
+static int nnames[2];
 
 /* a file's content; kind_out: a plugin's kind, by what is in it. 0: could not be read */
 static int content_of(const char *file, u64 *h, int *plugin_kind) {
@@ -52,18 +57,18 @@ static void put_file(const char *path, int kind, unsigned nth, u64 content) {
         files = more;
     }
     char *p = _strdup(path);
-    if (p) files[nfiles++] = (PlayFile){p, content, kind, nth};
+    if (p) files[nfiles++] = (PlayFile){p, content, kind, nth, top_now};
 }
 static void one_file(const char *file, const char *path, u64 size) {
     int kind = mod_play_kind(path);
     u64 h = size;
     if (kind == MOD_PLAY_LOOKS) return;
-    if (kind == MOD_PLAY_GAME && !content_of(file, &h, NULL)) return;   /* (the MAYBE ones by path and size: thousands of animations) */
+    if (kind != MOD_PLAY_MAYBE && !content_of(file, &h, NULL)) return;   /* (the MAYBE ones by path and size: thousands of animations) */
     unsigned nth = 0;
     int patch = mod_play_patch(path);
     for (int i = 0; i < nfiles; i++) {
         if (strcmp(files[i].path, path)) continue;
-        if (!patch) { files[i].content = h; return; }   /* (a later mod's whole file wins) */
+        if (!patch) { files[i].content = h; files[i].mod = top_now; return; }   /* (a later mod's whole file wins) */
         nth++;
     }
     put_file(path, kind, nth, h);
@@ -138,22 +143,28 @@ static int by_line(const char *name, void (*f)(const char *line)) {
 static void same_line(const char *line) {
     static int cap;
     if (nsame == cap) {
-        u64 *more = realloc(same, (size_t)(cap = cap ? cap * 2 : 256) * sizeof *same);
+        void *more = realloc(same, (size_t)(cap = cap ? cap * 2 : 256) * sizeof *same);
         if (!more) { cap = nsame; return; }
         same = more;
     }
-    same[nsame++] = strtoull(line, NULL, 16);
+    char *end;
+    same[nsame].key = strtoull(line, &end, 16);
+    same[nsame++].slot = !strcmp(end, " slot");
 }
-static char tops[1024][160];   /* (the mods' own folders seen: a pack has several data folders in one) */
-static int ntops;
+static int top_of(const char *name) {   /* (1: not seen before; top_now: its place) */
+    for (top_now = 0; top_now < ntops; top_now++) if (!strcmp(tops[top_now], name)) return 0;
+    if (ntops == (int)(sizeof tops / sizeof *tops)) { top_now = ntops - 1; return 1; }
+    snprintf(tops[ntops++], sizeof tops[0], "%s", name);
+    return 1;
+}
 static void mod_line(const char *line) {
     char dir[1400], top[160];
-    snprintf(dir, sizeof dir, "%s/../../mods/%s", rt_data_dir, line);
-    each_file(dir, "", 0, 1, data_file);
     snprintf(top, sizeof top, "%s", line);
     top[strcspn(top, "/")] = 0;
-    for (int i = 0; i < ntops; i++) if (!strcmp(tops[i], top)) return;
-    if (ntops < (int)(sizeof tops / sizeof *tops)) memcpy(tops[ntops++], top, sizeof top);
+    int first = top_of(top);
+    snprintf(dir, sizeof dir, "%s/../../mods/%s", rt_data_dir, line);
+    each_file(dir, "", 0, 1, data_file);
+    if (!first) return;
     snprintf(dir, sizeof dir, "%s/../../mods/%s", rt_data_dir, top);
     each_file(dir, "", 0, 0, plugin_file);
 }
@@ -167,9 +178,24 @@ static void owner_line(const char *line) {   /* (plugins_all.txt: "<name>\t(stan
         if (strlen(on_now[i]) != (size_t)(t - line) || strncmp(on_now[i], line, (size_t)(t - line))) continue;
         char file[1400];
         snprintf(file, sizeof file, "%s/../../skyline/plugins/%s", rt_data_dir, t + 12);
+        top_of(t + 12);
         one_plugin(file);
         return;
     }
+}
+static void name_add(int was, int mod) {   /* (each mod once; three by name) */
+    char *t = names[was], cut[64];
+    static unsigned char told[2][sizeof tops / sizeof *tops];
+    if (told[was][mod]) return;
+    told[was][mod] = 1;
+    if (++nnames[was] > 3) return;
+    snprintf(cut, sizeof cut, "%s", tops[mod]);
+    if (strlen(tops[mod]) >= sizeof cut) {   /* (cut between two characters) */
+        size_t n = sizeof cut - 1;
+        while (n && ((unsigned char)tops[mod][n] & 0xc0) == 0x80) n--;
+        cut[n] = 0;
+    }
+    snprintf(t + strlen(t), sizeof names[0] - strlen(t), "%s%s", *t ? ", " : "", cut);
 }
 
 static DWORD WINAPI read_own(LPVOID arg) {
@@ -183,20 +209,25 @@ static DWORD WINAPI read_own(LPVOID arg) {
     for (int i = 0; i < nfiles; i++) {
         ModPlay one = {0};
         mod_play_add(&one, files[i].kind, files[i].path, files[i].nth, files[i].content);
-        int as_game = 0;
-        for (int k = 0; k < nsame && files[i].kind == MOD_PLAY_GAME && !as_game; k++) as_game = same[k] == one.game;
-        if (as_game) { left++; continue; }
-        m.game += one.game; m.maybe += one.maybe; m.ngame += one.ngame; m.nmaybe += one.nmaybe;
-        if (files[i].kind == MOD_PLAY_GAME && said < 12) { fprintf(stderr, "[mods] changes the game: %s (%016llx)\n", files[i].path, (unsigned long long)files[i].content); said++; }
+        int as_game = 0;   /* (1: the game's own file; 2: the fighter's own, in a slot of the mod's) */
+        for (int k = 0; k < nsame && one.nwas && !as_game; k++) if (same[k].key == one.was) as_game = 1 + same[k].slot;
+        if (as_game) left++;
+        if (as_game == 1) continue;
+        if (as_game) one.game = one.ngame = 0;
+        m.game += one.game; m.maybe += one.maybe; m.was += one.was; m.ngame += one.ngame; m.nmaybe += one.nmaybe; m.nwas += one.nwas;
+        if (one.nwas) name_add(1, files[i].mod);
+        if (one.ngame) name_add(0, files[i].mod);
+        if (one.ngame && said < 12) { fprintf(stderr, "[mods] changes the game: %s (%016llx)\n", files[i].path, (unsigned long long)files[i].content); said++; }
     }
-    fprintf(stderr, "[mods] compared online: %u files that change the game (%016llx), %u that may (%016llx), %d as the game has them, of %d mod folders (%llu ms)\n",
-            m.ngame, (unsigned long long)m.game, m.nmaybe, (unsigned long long)m.maybe, left, mods, (unsigned long long)(GetTickCount64() - t0));
+    for (int w = 0; w < 2; w++) if (nnames[w] > 3) { size_t n = strlen(names[w]); snprintf(names[w] + n, sizeof names[0] - n, ", +%d", nnames[w] - 3); }
+    fprintf(stderr, "[mods] compared online: %u files that change the game (%016llx), %u that may (%016llx), %d as the game has them, of %d mod folders (%llu ms); with a 0.6.6 or 0.6.7: %u (%016llx)\n",
+            m.ngame, (unsigned long long)m.game, m.nmaybe, (unsigned long long)m.maybe, left, mods, (unsigned long long)(GetTickCount64() - t0), m.nwas, (unsigned long long)m.was);
     for (int i = 0; i < nfiles; i++) free(files[i].path);
     free(files); files = NULL; nfiles = cap_files = 0;
     free(same); same = NULL; nsame = 0;
     {   /* (tests, two games of one install: this one's mods as if they were others) */
         const char *t = getenv("SSBU_TEST_MOD_PLAY");
-        if (t && !strcmp(t, "game")) { m.game ^= 0x6d6f64; m.ngame++; }
+        if (t && !strcmp(t, "game")) { m.game ^= 0x6d6f64; m.ngame++; m.was ^= 0x6d6f64; m.nwas++; }
         if (t && !strcmp(t, "maybe")) { m.maybe ^= 0x6d6f64; m.nmaybe++; }
         if (t && *t) fprintf(stderr, "[mods] SSBU_TEST_MOD_PLAY=%s: said as if they were others\n", t);
     }
@@ -219,3 +250,4 @@ void mod_play_start(void) {
     if (h) { SetThreadPriority(h, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(h); }
 }
 const ModPlay *mod_play_own(void) { return InterlockedCompareExchange(&own_ready, 0, 0) ? &own : NULL; }
+const char *mod_play_names(int was) { return names[was != 0]; }

@@ -2153,15 +2153,34 @@ def drop_left_files(root=ROOT, log=print):
 STORED = False   # (this run stored the shader files beside the last pipelines: store_beside)
 
 
+STORE_S = 120   # (seconds store_shaders goes on at most)
+
+
 def store_shaders(tree, cache, log, busy):
-    """SSBU_COMPACT, or "Save disk space": the shader files and the pack stored compressed by Windows. Never fails the run."""
+    """SSBU_COMPACT, or "Save disk space": the shader files and the pack stored compressed by Windows. Never fails the run.
+    Two minutes at most: every shader is made by now and the player waits for nothing else. On a mechanical disk an older version's
+    65,000 files took longer to remove than the 10 minutes after which the launcher stops a run that moves no further (0.6.6). The
+    old files left go at the next preparations; the storing, by the launcher in the background (Windows: compact.py's LATER)
+    or at the next preparation."""
+    end = time.time() + STORE_S
+
+    def ends():
+        if time.time() > end:
+            raise InterruptedError(f"{STORE_S} seconds are over")
+        return busy()
     try:
-        if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
-            drop_unused_translation(cache, SPIRV, log)
-        if drop_unused_on(tree):
-            drop_old_versions(cache, log, busy=busy)
         import compact
-        compact.run_from_env(tree, only=("shaders",), log=log, busy=busy)
+        if drop_unused_on(tree) and os.environ.get("SSBU_EXACT_F16") == "1":
+            drop_unused_translation(cache, SPIRV, log, until=end)
+        if drop_unused_on(tree):
+            drop_old_versions(cache, log, seconds=end - time.time(), busy=busy)
+        compact.run_from_env(tree, only=("shaders",), log=log, busy=ends)
+        if time.time() > end and "shaders" in compact.chosen(tree):
+            if sys.platform == "win32":
+                compact.leave_for_later(tree)
+                log("  (this disk is slow: the launcher stores the rest later, in the background)")
+            else:   # (only Windows' launcher goes on with it: MainWindow.UpdateBuild.cs StoreTheRest)
+                log("  (this disk is slow: the rest is stored at the next preparation)")
         return True
     except Exception as e:
         log(f"  (nothing compressed: {e})")
@@ -2449,15 +2468,18 @@ def ready_slow_drive(tree, cache):
         drop_old_versions(cache, seconds=300, busy=lambda: game_running(cache))
 
 
-def drop_unused_translation(cache, spirv, log=None):
+def drop_unused_translation(cache, spirv, log=None, until=None):
     """The other translation's SPIR-V files of `spirv`'s library (spirv_siblings), and its vulkan_ready.txt line, removed:
-    (files, bytes). A game that reads them after all (another card put in) makes them again at its start."""
+    (files, bytes). A game that reads them after all (another card put in) makes them again at its start. until: when to stop at
+    the latest (time.time(); the rest at the next preparation)."""
     log = log or (lambda m: print(m, flush=True))
     others = spirv_siblings(spirv) - {spirv} if spirv else set()
     files = size = 0
     if not others:
         return files, size
     for n in bigdir.listdir(cache):
+        if until and files % 256 == 255 and time.time() > until:
+            break
         if n.endswith(".spv") and any(n.startswith(o + "_") for o in others):
             p = os.path.join(cache, n)
             try:

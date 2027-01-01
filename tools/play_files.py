@@ -6,15 +6,23 @@ file the game already has, unchanged - a stage's new look comes with the stage's
 file changes nothing: the runtime leaves out the ones listed here. A line is one number, of the file's path and its content
 (key), so a file changed afterwards is counted again by itself.
 
+A skin in a costume slot of its own (c08 and up) brings the fighter's small parameters of a slot along (update.prc, ik.prc,
+flip.prc, scharge.prc: the game's eight slots have the same ones, but for Joker's c06-c07 and Olimar's c04-c07, whose lists of
+bones differ). The game has no file of that path, so it is compared with the fighter's own slots: such a line ends in "slot"
+(0.6.6 and 0.6.7 count those files, and mod_play.h tells them so).
+
 Written as the mods are applied (tools/skyline.py sync's callers: mods.py, os_mods.py). What was compared once is kept in
 play_files.json (dump/skyline): a file is read again when its size or time changed, and the game's file table only for a
 path and content not seen before."""
 import json
 import os
+import re
 
 FNV0, PRIME, MASK = 0xcbf29ce484222325, 0x100000001b3, (1 << 64) - 1
 # (the kinds of file mod_play.h may count as changing the game, prebuilt code and plugins aside: the others are not looked up)
 KINDS = (".prc", ".lvd", ".stprm", ".stdat", ".lc", ".lua")
+RULE = 2         # (of play_files.json: another one, and what was found different is looked at again)
+SLOT = re.compile(r"(?<=/)c(\d{2,3})(?=/)", re.I)
 MOST = 8 << 20   # (a bigger file is none of these)
 
 
@@ -59,6 +67,8 @@ def write(tree, log=print):
         with open(seen_path, encoding="utf-8") as f:
             seen = json.load(f)
         read, known = dict(seen["read"]), dict(seen["same"])
+        if seen.get("rule") != RULE:
+            known = {k: v for k, v in known.items() if v}
     except (OSError, ValueError, KeyError, TypeError):
         read, known = {}, {}
     now, new, files = {}, [], {}
@@ -69,7 +79,7 @@ def write(tree, log=print):
             if st.st_size > MOST:
                 continue
             was = read.get(name)
-            if isinstance(was, list) and was[:2] == [st.st_size, st.st_mtime_ns] and isinstance(known.get(was[2]), bool):
+            if isinstance(was, list) and was[:2] == [st.st_size, st.st_mtime_ns] and was[2] in known:
                 files[name], now[was[2]] = was, known[was[2]]
                 continue
             with open(file, "rb") as f:
@@ -78,35 +88,44 @@ def write(tree, log=print):
             continue
         k = key(path, data)
         files[name] = [st.st_size, st.st_mtime_ns, k]
-        if isinstance(known.get(k), bool):
+        if k in known:
             now[k] = known[k]
         else:
             new.append((k, path, data))
     if new:
         now.update(compare(tree, new))
-    same = sorted(k for k, v in now.items() if v)
+    same = sorted(k + (" slot" if v == "slot" else "") for k, v in now.items() if v)
     os.makedirs(folder, exist_ok=True)
     _put(target, "".join(k + "\n" for k in same))
-    _put(seen_path, json.dumps({"read": files, "same": now}, indent=0, sort_keys=True))
+    _put(seen_path, json.dumps({"rule": RULE, "read": files, "same": now}, indent=0, sort_keys=True))
     if new:
         log(f"mods compared online: {len(same)} of {len(now)} files that could change a match are as the game has them")
     return len(same)
 
 
 def compare(tree, files):
-    """{key: whether the game's own file of that path (any region's) has the same bytes}"""
+    """{key: as_game's answer}"""
     import mods
     image = mods.RomfsImage(tree.vanilla_cfg)
     try:
         at = next(o for p, o, _s in mods.romfs_entries(image) if p == "data.arc")
         table = mods.Table(mods.Arc(lambda off, n: image.read(at + off, n)))
-        out = {}
-        for k, path, data in files:
-            found = table.file_targets(path) or []
-            out[k] = any(table.original(*t) == data for t in found)
-        return out
+        return {k: as_game(table, path, data) for k, path, data in files}
     finally:
         mods.close_image(image)
+
+
+def as_game(table, path, data):
+    """True: the game's own file of that path (any region's) has the same bytes. "slot": the path is in a costume slot the game
+    doesn't have, and the file of one of its own slots has them. False: neither."""
+    def has(p):
+        return any(table.original(*t) == data for t in table.file_targets(p) or [])
+    if has(path):
+        return True
+    slot = SLOT.search(path)
+    if slot and int(slot.group(1)) > 7 and any(has(SLOT.sub(f"c{n:02d}", path, count=1)) for n in range(8)):
+        return "slot"
+    return False
 
 
 def _put(path, text):

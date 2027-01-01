@@ -77,11 +77,45 @@ static class SetupChecks
 
         var first = new Page(["--first-run"], root);
         try { FirstStart(first, temporary); } finally { first.Window.Close(); }
+        Gone(temporary);
         Emulator(root, temporary);
         var p = new Page(["--project", root], root);
         try { Files(p, root, games, keys); Build(p, root); } finally { p.Window.Close(); }
         AtRandom(root);
         Check(XInputPadSource.Controls(0x1000 | 0x0002, 0, 200).SetEquals(["south", "dpdown", "righttrigger"]) && XInputPadSource.Controls(0, 0, 0).Count == 0, "setup: XInput's bits are the right buttons");
+    }
+
+    // An install that was moved by hand, or whose drive is away: said over the first page, with its folder to choose.
+    static void Gone(string temporary)
+    {
+        string elsewhere = Path.Combine(temporary, "setup-gone", "Downloads"), gone = Path.Combine(temporary, "setup-gone", "OpenSmash");
+        Directory.CreateDirectory(elsewhere);
+        string? before = Environment.GetEnvironmentVariable("OPENSMASH_SETTINGS_DIR"), pictures = Environment.GetEnvironmentVariable("OPENSMASH_TEST_SCREENSHOT");
+        Environment.SetEnvironmentVariable("OPENSMASH_SETTINGS_DIR", Path.Combine(temporary, "setup-gone", "settings"));
+        try
+        {
+            OpenSmash.Core.InstallFolder.Remember(gone);
+            var p = new Page([], elsewhere);
+            try
+            {
+                string Of(string field) => typeof(ClassicSurface).GetProperty("_modal", any)!.GetValue(p.S) is { } asked ? (string)asked.GetType().GetField(field)!.GetValue(asked)! : "";
+                Check(Of("Title") == "OpenSmash can't be found" && Of("Yes") == "Choose folder" && Of("No") == "Install again" && Of("Body").Contains(gone), "setup: an install that is gone is said before a new one is made");
+                p.S.Activate("modal:yes"); Check(!p.S.HasPrompt && p.S.IsFirstRun, "setup: its yellow answer closes it");
+                foreach (string language in new[] { "de", "es", "fr", "ja", "ko", "zh-CN", "en" })
+                {
+                    OpenSmash.Launcher.UiLocale.Select(language);
+                    typeof(MainWindow).GetMethod("AskGone", any)!.Invoke(p.Window, ["D:\\Games and programs\\Super Smash Bros\\OpenSmash"]); p.S.FrozenTime += 2; p.Step();
+                    var answers = p.Hits.Where(h => h.Id is "modal:yes" or "modal:no").ToList();
+                    Check(answers.Count == 2 && answers.All(a => a.R.Left >= 0 && a.R.Top >= 0 && a.R.Right <= 1280 && a.R.Bottom <= 720), "setup: an install that is gone, both answers are on the page: " + language);
+                    if (pictures != null) { Directory.CreateDirectory(pictures); using var frame = p.Window.CaptureRenderedFrame(); frame?.Save(Path.Combine(pictures, "gone-" + language + ".png")); }
+                    p.S.Activate("modal:no"); Check(p.S.IsFirstRun && !p.S.HasPrompt, "setup: the first page is there behind it: " + language);
+                }
+            }
+            finally { OpenSmash.Launcher.UiLocale.Select("en"); p.Window.Close(); }
+            var asked = new Page(["--first-run"], elsewhere);
+            try { Check(!asked.S.HasPrompt, "setup: a first start that was asked for asks nothing"); } finally { asked.Window.Close(); }
+        }
+        finally { Environment.SetEnvironmentVariable("OPENSMASH_SETTINGS_DIR", before); }
     }
 
     // The mark lands first; a press then opens the page at once and does nothing on it.

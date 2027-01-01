@@ -64,7 +64,7 @@ int menu_blocks_input(void) { return open_ || news_open_ || wait_on || releasing
 
 /* ---- messages ------------------------------------------------------------------------- */
 static SRWLOCK toast_lock = SRWLOCK_INIT;
-static char toast[480];
+static char toast[640];
 static ULONGLONG toast_until; /* 1: not shown yet (its time starts at the first draw) */
 static ULONGLONG toast_ms;
 
@@ -4165,7 +4165,7 @@ static void wait_draw(float w, float h)
 
 static void draw_toast(float w, float h, float s)
 {
-    char t[480];
+    char t[640];
     if (!toast_now(t, sizeof t))
         return;
     float size = 28 * s;
@@ -5036,7 +5036,7 @@ void menu_draw(float w, float h)
     }
     else if (restart_pending)
         snprintf(banner, sizeof banner, ui_text("Some changes take effect when the game starts again: Game > Restart the game."));
-    char t[480];
+    char t[640];
     int have_toast = toast_now(t, sizeof t);
     if (have_toast)
         ovl_text(px + 300 * s, py + 34 * s, 24 * s, WHITE, t); /* (a message, in the menu: here) */

@@ -83,7 +83,7 @@ public sealed partial class MainWindow
         if(failure.Length>0){Surface.Alert("Build did not finish",StepSays(failure)+"\n\nThe log is build/logs/rebuild_all.log.");return;}
         if(launcher){try{ScheduleLauncherBuildAndRestart();}catch(Exception error){Surface.Alert("The launcher was not updated",error.Message);}return;}
         Surface.SetProject(p);
-        Surface.Alert("Game built","The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.");
+        Surface.Alert("Game built","The game was rebuilt. The launcher stays as it is: a rebuild is for the game only.");
         Surface.SayNoVulkan(vulkan);
     }
 }

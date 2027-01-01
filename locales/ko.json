@@ -1444,7 +1444,7 @@
     "Build did not finish": "빌드가 끝나지 않았습니다",
     "Launcher build pending": "런처 빌드가 남아 있습니다",
     "Game built": "게임 빌드 완료",
-    "The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.": "게임은 다시 빌드했지만 런처는 아닙니다. .NET 8 SDK를 설치해 다시 빌드하거나 배포된 런처를 사용하세요.",
+    "The game was rebuilt. The launcher stays as it is: a rebuild is for the game only.": "게임을 다시 빌드했습니다. 런처는 그대로입니다. 다시 빌드하는 것은 게임뿐입니다.",
     "Finish launcher update?": "런처 업데이트를 마칠까요?",
     "The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.": "지난번에 런처 업데이트가 끝나지 않았습니다. 지금 다시 빌드하고 재시작할까요? .NET SDK가 필요합니다.",
     "Launcher update pending": "런처 업데이트 대기 중",
@@ -1777,6 +1777,8 @@
     "Error code {0} — sending it to the developers…": "오류 코드 {0} — 개발자에게 보내는 중…",
     "The launcher was updated to {0}, but the game was not: it is still another version's ({1}). Press Update to bring the game up to date and rebuild it.": "런처는 {0}(으)로 업데이트되었지만 게임은 아직 다른 버전({1})입니다. 업데이트를 누르면 게임도 최신으로 맞추고 다시 빌드합니다.",
     "This launcher ({0}) is older than the game ({1}). Press Update to get the new launcher.": "이 런처({0})는 게임({1})보다 오래되었습니다. 업데이트를 눌러 새 런처를 받으세요.",
+    "This launcher ({0}) is older than the game ({1}), and it is not the one in the game's folder. Open OpenSmash.exe in the game's folder instead.": "이 런처({0})는 게임({1})보다 오래되었고, 게임 폴더에 있는 런처가 아닙니다. 게임 폴더의 OpenSmash.exe를 여세요.",
+    "This launcher ({0}) is older than the game ({1}). Close it and open it again: it then gets the new one.": "이 런처({0})는 게임({1})보다 오래되었습니다. 닫았다가 다시 열면 새 런처로 바뀝니다.",
     "This launcher ({0}) is older than the game ({1}) and can't replace itself where it is. Get the new one from its page.": "이 런처({0})는 게임({1})보다 오래되었지만 지금 위치에서는 스스로 교체할 수 없습니다. 새 런처는 배포 페이지에서 받으세요.",
     "The game can be played as it is. The launcher tries again the next time it is opened, or get it from its page.": "게임은 지금 그대로 할 수 있습니다. 런처는 다음에 열 때 다시 시도합니다. 배포 페이지에서 받을 수도 있습니다.",
     "The game was not rebuilt after the update: it was built from {0} and the sources are {1}. Press Update (or Rebuild in Settings) to build it again.": "업데이트 후 게임이 다시 빌드되지 않았습니다(게임은 {0}, 소스는 {1}). 업데이트(또는 설정의 다시 빌드)를 눌러 다시 빌드하세요.",
@@ -2176,12 +2178,16 @@
     "You are signed in as {0}.": "{0}(으)로 로그인했습니다.",
     "Your account's name is used while you are signed in.": "로그인 중에는 계정의 이름이 사용됩니다.",
     "Making your save file": "저장 데이터를 만드는 중",
-    "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "이 경기는 플레이할 수 없습니다. 내 모드와 상대방의 모드가 게임을 서로 다르게 바꿉니다. 스킨은 달라도 됩니다.",
+    "This match can't be played: your mods and the other player's change the game in different ways. Yours that do (a skin can, too):": "이 경기는 플레이할 수 없습니다. 내 모드와 상대방의 모드가 게임을 서로 다르게 바꿉니다. 게임을 바꾸는 내 모드(스킨일 수도 있습니다):",
+    "This match can't be played: the other player has mods that change the game, and you don't. Nothing is wrong with your game.": "이 경기는 플레이할 수 없습니다. 상대방은 게임을 바꾸는 모드를 사용하고 나는 사용하지 않습니다. 내 게임에는 문제가 없습니다.",
     "Your mods and the other player's are different: the match may go out of sync.": "내 모드와 상대방의 모드가 다릅니다. 경기 동기화가 어긋날 수 있습니다.",
     "Windows does not let OpenSmash write to this folder. It can go here instead: {0}": "Windows에서 이 폴더에 쓰는 것을 허용하지 않습니다. 대신 여기에 넣을 수 있습니다: {0}",
     "Use that folder": "그 폴더 사용",
     "OpenSmash goes into {0}.": "OpenSmash는 {0}에 들어갑니다.",
     "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "온라인 패스가 거부되었습니다. 이 PC의 날짜와 시간이 잘못되었습니다. 맞춘 다음 다시 시도하세요.",
-    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "온라인 패스가 거부되었습니다. 이 PC의 날짜와 시간을 확인한 뒤 다시 시도하고, 또 발생하면 다시 로그인하세요."
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "온라인 패스가 거부되었습니다. 이 PC의 날짜와 시간을 확인한 뒤 다시 시도하고, 또 발생하면 다시 로그인하세요.",
+    "OpenSmash can't be found": "OpenSmash를 찾을 수 없습니다",
+    "Install again": "다시 설치",
+    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash는 {0}에 설치되어 있지만 지금 그 폴더를 찾을 수 없습니다. 다른 드라이브에 있다면 연결한 다음 OpenSmash를 다시 여세요. 옮겼다면 지금 있는 폴더를 선택하세요. 처음부터 다시 설치할 수도 있습니다."
   }
 }

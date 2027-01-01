@@ -21,7 +21,10 @@ PACKAGES = {
 ASSETS = (1_173_767, 1_250_000)    # fonts, the emblem and the Browse mods page: OpenSmash.Avalonia/Assets
 # (1,200,000 until 2026-12-29: 0.6.4's new texts, in six languages, are the rooms' direct connections and who then sees a
 # player's IP address, "Always use the relay", and the shaders' preparation before Play: 12.9 KB, 1% more)
-LOCALES = (1_205_706, 1_250_000)   # every language's texts: locales/*.json
+# (1,250,000 until 2027-01-01: 0.6.8's new texts, in six languages, say why a match with different mods can't be played and
+# which mods those are, what to do when the installed game's folder can't be found or the launcher is older than the game, and
+# that a refused online pass may be the PC's clock: 8.5 KB, 0.7% more)
+LOCALES = (1_253_399, 1_300_000)   # every language's texts: locales/*.json
 
 
 def packages(project):

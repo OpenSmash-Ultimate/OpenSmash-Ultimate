@@ -99,11 +99,17 @@ class CompactSettingTests(unittest.TestCase):
                 C.PRIORITY = before
                 with mock.patch.object(sys, "argv", ["compact.py", "--tree", d, "--setting"]):
                     self.assertEqual(C.main(), 0)
+                os.makedirs(os.path.join(d, "build"))
+                C.leave_for_later(d)
+                with mock.patch.object(sys, "argv", ["compact.py", "--tree", d, "--setting", "--later"]):
+                    self.assertEqual(C.main(), 0)
+                self.assertFalse(os.path.exists(os.path.join(d, C.LATER)))
         finally:
             C.PRIORITY = before
         self.assertEqual([(only, prio) for only, _busy, prio in calls],
-                         [(("dll",), 0x40), (("obj", "c", "deps", "nro", "images"), 0x40), (("obj", "c", "deps", "nro", "images", "dll"), 0x4000)])
-        self.assertEqual([busy is not None for _only, busy, _prio in calls], [True, True, False])
+                         [(("dll",), 0x40), (("obj", "c", "deps", "nro", "images"), 0x40), (("obj", "c", "deps", "nro", "images", "dll"), 0x4000),
+                          (("dll",), 0x40), (("obj", "c", "deps", "nro", "images", "shaders"), 0x40)])   # (later: what a slow preparation left, too)
+        self.assertEqual([busy is not None for _only, busy, _prio in calls], [True, True, False, True, True])
 
     def test_targets_name_what_the_docstring_says(self):
         for name in C.WHAT:

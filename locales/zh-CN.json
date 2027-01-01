@@ -1188,7 +1188,7 @@
     "Build did not finish": "构建未完成",
     "Launcher build pending": "启动器尚待构建",
     "Game built": "游戏已构建",
-    "The game was rebuilt. The launcher was not: install the .NET 8 SDK to rebuild it, or use the release launcher.": "游戏已重新构建，但启动器没有：请安装 .NET 8 SDK 来构建，或使用发布版启动器。",
+    "The game was rebuilt. The launcher stays as it is: a rebuild is for the game only.": "游戏已重新构建。启动器保持不变：重新构建只针对游戏。",
     "Finish launcher update?": "完成启动器更新？",
     "The launcher update did not finish last time. Rebuild and restart it now? The .NET SDK is required.": "上次启动器更新未完成。现在重新构建并重启吗？需要 .NET SDK。",
     "Launcher update pending": "启动器更新待完成",
@@ -2402,6 +2402,8 @@
     "Error code {0} — sending it to the developers…": "错误代码 {0} — 正在发送给开发者…",
     "The launcher was updated to {0}, but the game was not: it is still another version's ({1}). Press Update to bring the game up to date and rebuild it.": "启动器已更新到 {0}，但游戏仍是另一个版本（{1}）。请按“更新”来更新并重新构建游戏。",
     "This launcher ({0}) is older than the game ({1}). Press Update to get the new launcher.": "此启动器（{0}）比游戏（{1}）旧。请按“更新”获取新的启动器。",
+    "This launcher ({0}) is older than the game ({1}), and it is not the one in the game's folder. Open OpenSmash.exe in the game's folder instead.": "此启动器（{0}）比游戏（{1}）旧，而且不是游戏文件夹中的那一个。请改为打开游戏文件夹中的 OpenSmash.exe。",
+    "This launcher ({0}) is older than the game ({1}). Close it and open it again: it then gets the new one.": "此启动器（{0}）比游戏（{1}）旧。请关闭后重新打开，它会获取新的启动器。",
     "This launcher ({0}) is older than the game ({1}) and can't replace itself where it is. Get the new one from its page.": "此启动器（{0}）比游戏（{1}）旧，并且无法在当前位置更新自己。请从发布页面获取新的启动器。",
     "The game can be played as it is. The launcher tries again the next time it is opened, or get it from its page.": "游戏可以照常运行。启动器会在下次打开时重试，也可以从发布页面获取。",
     "The game was not rebuilt after the update: it was built from {0} and the sources are {1}. Press Update (or Rebuild in Settings) to build it again.": "更新后游戏没有重新构建：游戏来自 {0}，源代码为 {1}。请按“更新”（或设置中的“重新构建”）重新构建。",
@@ -2825,12 +2827,16 @@
     "You are signed in as {0}.": "你已以 {0} 的身份登录。",
     "Your account's name is used while you are signed in.": "登录期间使用你的账号名称。",
     "Making your save file": "正在创建存档",
-    "This match can't be played: your mods and the other player's change the game in different ways. Skins may differ.": "无法进行这场比赛：你和对方的模组以不同方式改变了游戏内容。皮肤可以不同。",
+    "This match can't be played: your mods and the other player's change the game in different ways. Yours that do (a skin can, too):": "无法进行这场比赛：你和对方的模组以不同方式改变了游戏内容。你的模组中改变了内容的（皮肤也可能会）：",
+    "This match can't be played: the other player has mods that change the game, and you don't. Nothing is wrong with your game.": "无法进行这场比赛：对方使用了改变游戏内容的模组，而你没有。你的游戏没有问题。",
     "Your mods and the other player's are different: the match may go out of sync.": "你和对方的模组不同：比赛可能会不同步。",
     "Windows does not let OpenSmash write to this folder. It can go here instead: {0}": "Windows 不允许 OpenSmash 写入此文件夹。可以改放在这里：{0}",
     "Use that folder": "使用该文件夹",
     "OpenSmash goes into {0}.": "OpenSmash 将放在 {0}。",
     "The online pass was refused: this PC's date and time are wrong. Set them, then retry.": "联机凭证被拒绝：这台电脑的日期和时间不正确。请先校准，然后重试。",
-    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "联机凭证被拒绝。请检查这台电脑的日期和时间后重试；如果再次出现，请重新登录。"
+    "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "联机凭证被拒绝。请检查这台电脑的日期和时间后重试；如果再次出现，请重新登录。",
+    "OpenSmash can't be found": "找不到 OpenSmash",
+    "Install again": "重新安装",
+    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash 安装在 {0}，但现在找不到该文件夹。如果它在其他磁盘上，请连接后重新打开 OpenSmash。如果你移动过它，请选择它现在所在的文件夹。你也可以从头重新安装。"
   }
 }

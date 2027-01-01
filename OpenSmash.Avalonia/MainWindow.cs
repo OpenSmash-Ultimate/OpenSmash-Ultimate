@@ -90,7 +90,11 @@ public sealed partial class MainWindow : Window
         }
         catch(Exception error){Surface.Alert("Could not open project",error.Message);}
         StartTimes.Mark("window");
-        if(_project==null)Surface.ShowFirstRun(DefaultBootstrapParent());
+        if(_project==null)
+        {
+            Surface.ShowFirstRun(DefaultBootstrapParent());
+            if(root==null&&!args.Contains("--first-run")&&WindowsStart.GoneInstall() is { } gone)AskGone(gone);
+        }
         else if(!_project.IsBuilt&&Core.GameFiles.AwayFolder(_project) is { } away)Surface.Alert("Game files not found",AwayText(away));   // (not an install to begin again: MainWindow.Play.cs)
         if(args.Contains("--play")&&_project?.IsBuilt==true)Opened+=async(_,_)=>{if(!_playAsked){_playAsked=true;await Action("play");}};   // (not again after the game; as the button: the start-up check of the mods is on by now, and Play() alone would leave without a word)
     }
@@ -194,6 +198,9 @@ public sealed partial class MainWindow : Window
         if(_opened&&_backgroundActions){_=CheckExternalChanges(atBoot:true);CommunityStart();ArenaInit(_project.Root);BetaAtStart();}   // (CommunityStart: MainWindow.Discord.cs)
     }
     Project RequireProject()=>_project??throw new InvalidOperationException("Choose an OpenSmash project folder first.");
+    /// <summary>OpenSmash is on this PC, but not where it was: said before anyone installs it a second time (Bootstrap.cs)</summary>
+    void AskGone(string folder)=>Surface.Confirm("OpenSmash can't be found",OpenSmash.Launcher.UiLocale.Format("OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.",folder),
+        ()=>_=Action("project:choose"),"Choose folder","Install again",main:true);
     async Task ChooseProject()
     {
         if(await PickFolder("Choose OpenSmash project","Use existing copy",file:Path.Combine("config","version.ini"),found:"OpenSmash found") is not { } folder)return;

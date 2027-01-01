@@ -19,6 +19,7 @@ internal static class Program
         if(args.Contains("--licenses")) { Core.LegalNotices.Open(); return; }
         if(args.Contains("--source-info")) {   // (asked too of a new launcher before it takes the old one's place: OpenSmash.Core/UnixLauncher.cs)
             Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(Core.BootstrapSource.Bundled())); return; }
+        if(OperatingSystem.IsWindows()&&args.Contains(Core.LauncherCopy.Argument)){Core.LauncherCopy.Run(args);return;}   // (no window)
         // (no window) --online-pass --project <folder>: a fresh lobby ticket in <folder>/build/cache/online_pass.txt from
         // the session signed in here, for a game started without this launcher (tools/mac/launch.sh, the web launcher)
         if(args.Contains("--online-pass"))

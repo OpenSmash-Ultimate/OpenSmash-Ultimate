@@ -6,7 +6,7 @@ Usage:
   compact.py [--tree <dir>] --setting      what SSBU_COMPACT or "Save disk space" names (obj, c, deps, nro, images, dll of it)
   compact.py --setting --beside            the same beside the shaders' preparation of a first install (tools/install_opensmash.ps1):
                                            at idle priority, nothing new started while a game runs
-  compact.py --setting --later             what a slow disk's build left (LATER, below), the same careful way; without --later
+  compact.py --setting --later             what a slow disk's build or preparation left (LATER, below; the shaders too), the same careful way; without --later
                                            --setting leaves it alone
 
   obj      the build's objects (build\\**\\*.obj, about 2.3 GB): only the link reads them, after an update
@@ -49,7 +49,8 @@ import bigdir   # noqa: E402
 # A build whose disk was too slow to store its objects beside the compiling leaves this note (tools/tidy.py finish). While it is there
 # and the disk has room, nothing is stored before the game can be played, nor beside the shaders: the installer does it after them, or
 # the launcher at its next start (--setting --later), which takes the note away once it is through. Killed on the way, the note
-# stays and the next go does what is left: files already stored are skipped.
+# stays and the next go does what is left: files already stored are skipped. The shaders' preparation leaves it too, when its
+# two minutes for the storing were not enough (tools/shader_aot.py store_shaders).
 LATER = os.path.join("build", "compact_later.txt")
 
 
@@ -186,6 +187,14 @@ def is_junction(path):
         return False
 
 
+def asked(files, busy):
+    """files, one by one; busy() asked now and then, for what it raises: on a slow disk the look at 65,000 files takes minutes."""
+    for k, p in enumerate(files):
+        if busy and k % 256 == 255:
+            busy()
+        yield p
+
+
 def sizes(files):
     """(logical bytes, bytes on disk) of files."""
     logical = disk = 0
@@ -248,7 +257,7 @@ def compress(files, algo=DEFAULT_ALGO, workers=None, busy=None, flush=False):
     stays as it was, Windows changes over to the compressed copy once it is whole. What busy() raises ends it all. flush (macOS): each on the disk
     itself before it takes the plain one's place, for files a build does not make again."""
     exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "compact.exe")
-    work = batches([p for p in files if not stored(p)])
+    work = batches([p for p in asked(files, busy) if not stored(p)])
     if not work:
         return
     mac = ["nice", "-n", "10", mac_tool(), "lzfse", *(["--flush"] if flush else [])] if sys.platform == "darwin" else None   # (whatever algo: its best)
@@ -295,10 +304,10 @@ def compact(tree, what, dry=False, algo=None, log=print, busy=None):
     for name in [w for w in WHAT if w in what]:
         t0 = time.time()
         files = [p for folder, pats, rec in targets(tree, name) if can_store(folder) for p in files_of(folder, pats, rec)]
-        logical, before = sizes(files)
+        logical, before = sizes(asked(files, busy))
         if not dry and files:
             compress(files, algo or DEFAULT_ALGO, busy=busy, flush=name in ("nro", "images"))
-        after = sizes(files)[1] if not dry else before
+        after = sizes(asked(files, busy))[1] if not dry else before
         total += before - after
         log(f"  {name}: {len(files):,} files, {logical / 2**30:.2f} GB, on disk {before / 2**30:.2f} -> "
             f"{after / 2**30:.2f} GB ({time.time() - t0:.0f} s)")
@@ -381,7 +390,7 @@ def main():
         if ("--beside" in args or later) and sys.platform == "win32":
             from shader_aot import game_running
             PRIORITY, busy = 0x00000040, game_running
-        for part in (("dll",), ("obj", "c", "deps", "nro", "images")) if busy else (("obj", "c", "deps", "nro", "images", "dll"),):   # (the game's library before a game is likely to start)
+        for part in (("dll",), ("obj", "c", "deps", "nro", "images") + (("shaders",) if later else ())) if busy else (("obj", "c", "deps", "nro", "images", "dll"),):   # (the game's library before a game is likely to start)
             run_from_env(tree, only=part, busy=busy)
         try:
             os.remove(os.path.join(tree, LATER))

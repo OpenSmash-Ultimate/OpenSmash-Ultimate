@@ -16,7 +16,33 @@ static class WindowsStart
     public static string[]? Begin(string[] args)
     {
         if (!TakeInstance(args.Contains("--updated") || args.Contains("--handoff"))) { ShowOther(); return null; }
-        return TakeOver(args, AppContext.BaseDirectory) is { } go ? WithInstall(go, AppContext.BaseDirectory) : null;
+        if (TakeOver(args, AppContext.BaseDirectory) is not { } go) return null;
+        if (GoesOn(go, AppContext.BaseDirectory, Updater.Current) is { } newer)
+        {
+            s_instance?.ReleaseMutex(); s_instance?.Dispose(); s_instance = null;
+            try { StartOther(newer, go); return null; }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+            {   // (Windows does not let it start: this one opens, as it did)
+                Updater.Log(Path.GetDirectoryName(newer)!, "the newer launcher in the game's folder did not start: " + error.Message);
+                if (!TakeInstance(false)) { ShowOther(); return null; }
+            }
+        }
+        return WithInstall(go, AppContext.BaseDirectory);
+    }
+
+    /// <summary>(0.6.8) a launcher that lies outside the game's folder, the one downloaded: the folder's OpenSmash.exe when that is newer,
+    /// and the start is left to it. Once: the other one is told (--handoff), and the folder's own never leaves it to anyone. See OpenSmash.Core/LauncherCopy.cs.</summary>
+    internal static string? GoesOn(string[] args, string launcherDirectory, SemVer me) =>
+        args.Contains("--project") || args.Contains("--first-run") || args.Contains("--updated") || args.Contains("--handoff") || Project.AtLauncherLocation(launcherDirectory) != null
+            ? null : LauncherCopy.NewerIn(FindInstall(launcherDirectory) ?? "", me);
+
+    /// <summary>the folder's launcher, which waits for this one to close</summary>
+    internal static void StartOther(string launcher, IEnumerable<string> args)
+    {
+        var start = new ProcessStartInfo(launcher) { WorkingDirectory = Path.GetDirectoryName(launcher)!, UseShellExecute = false };
+        foreach (string arg in args) start.ArgumentList.Add(arg);
+        start.ArgumentList.Add("--handoff");
+        using var started = Process.Start(start) ?? throw new IOException("The launcher did not start.");
     }
 
     /// <summary>(0.6.4) a test version started from Downloads: asked whether the install on this PC becomes the test version - its
@@ -58,6 +84,9 @@ static class WindowsStart
         string remembered = InstallFolder.Remembered();
         return remembered.Length > 0 && Project.IsProject(remembered) ? remembered : null;
     }
+
+    /// <summary>(every system) the remembered folder when there is no OpenSmash in it now: moved by hand, or its drive is away. null: none is remembered, or it is there</summary>
+    internal static string? GoneInstall() => InstallFolder.Remembered() is { Length: > 0 } remembered && !Project.IsProject(remembered) ? remembered : null;
 
     static bool TakeInstance(bool wait)
     {

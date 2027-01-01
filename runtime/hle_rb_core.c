@@ -7364,12 +7364,19 @@ static int online_mods_differ(u32 ip, int arena) {
     online_mods_have = (mine != NULL) | (said ? 2 : 0);
     online_mods_word = mod_play_word(mine, said ? &theirs : NULL);
     perf_rb_mods(online_mods_word);
+    if (v == MOD_PLAY_GO && mine && said && mine->was != theirs.was) fprintf(stderr, "[mods] online: cloth, cameras or an added costume slot's parameters are not the same (here: %s): the match is played\n", *mod_play_names(1) ? mod_play_names(1) : "none");
     if (v == MOD_PLAY_GO) return 0;
-    fprintf(stderr, "[mods] online: the other game's mods are not this one's: %u files that change the game here, %u there (%s); %u that may here, %u there (%s): %s\n",
-            mine->ngame, theirs.ngame, mine->game == theirs.game ? "the same" : "DIFFERENT", mine->nmaybe, theirs.nmaybe, mine->maybe == theirs.maybe ? "the same" : "different",
+    int was = theirs.old;   /* (a 0.6.6 or 0.6.7: by its rule, as it stops by it) */
+    unsigned ours_n = was ? mine->nwas : mine->ngame;
+    fprintf(stderr, "[mods] online: the other game's mods are not this one's%s: %u files that change the game here, %u there (%s); %u that may here, %u there (%s): %s\n",
+            was ? " (by the rule of 0.6.6, the other game's)" : "", ours_n, theirs.ngame, (was ? mine->was : mine->game) == theirs.game ? "the same" : "DIFFERENT", mine->nmaybe, theirs.nmaybe, mine->maybe == theirs.maybe ? "the same" : "different",
             v == MOD_PLAY_STOP && !arena ? "the match is stopped before its start" : "a warning, the match is played");
     if (v == MOD_PLAY_STOP && !arena) {
-        menu_toast_for(menu_text(MOD_PLAY_STOP_TEXT), 20000);
+        if (ours_n) {
+            char t[640];
+            snprintf(t, sizeof t, "%s\n%s", menu_text(MOD_PLAY_STOP_TEXT), mod_play_names(was));
+            menu_toast_for(t, 20000);
+        } else menu_toast_for(menu_text(MOD_PLAY_STOP_THEIRS_TEXT), 20000);
         for (int k = 0; k < 5; k++) { rbl_relay_mods(ip, mine); Sleep(20); }   /* (so that the other game knows why, too) */
         InterlockedExchange(&mods_error_due, 1);
         return 1;

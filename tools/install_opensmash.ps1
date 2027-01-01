@@ -2922,6 +2922,29 @@ function Update-LauncherExe {
     }
 }
 
+function Update-LauncherCopy {
+    <# (0.6.8) The launcher that started this may lie outside the game's folder: the OpenSmash.exe that was downloaded, opened from
+       there every time. From 0.6.4 on nothing brought it up to date, and it stayed old at every release. The folder's
+       OpenSmash.exe, new by now, is started without a window: it waits until that launcher has closed and takes its place, only
+       if it is an older OpenSmash launcher in no game folder, and never with an error (OpenSmash.Core\LauncherCopy.cs). An
+       OpenSmash.exe that is not of these files' version may not know the word, so it is not asked. #>
+    try {
+        if ($DryRun -or $env:SSBU_GUI_INSTALL -ne '1' -or $env:OPENSMASH_LAUNCHER_REBUILDS -eq '1') { return }   # ('1': the folder's own)
+        if (Test-Path -LiteralPath (Join-Path $Root '.git')) { return }
+        $exe = Join-Path $Root 'OpenSmash.exe'
+        $here = (Get-Item -LiteralPath $exe -ErrorAction Stop).VersionInfo
+        $version = ([string]$here.ProductVersion -split '\+')[0]
+        if (-not $version -or $version -ne ([string](Get-Content -LiteralPath (Join-Path $Root 'tools\release_version.txt') -TotalCount 1 -ErrorAction Stop)).Trim()) { return }
+        $id = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop).ParentProcessId
+        $from = [string](Get-Process -Id $id -ErrorAction Stop).Path
+        if (-not $from -or $from -ieq $exe) { return }
+        $its = (Get-Item -LiteralPath $from -ErrorAction Stop).VersionInfo
+        if ($its.ProductName -ne $here.ProductName -or $its.ProductVersion -eq $here.ProductVersion) { return }
+        Start-Process -FilePath $exe -ArgumentList '--replace-copy', "$id" -WorkingDirectory $Root
+        Write-Info "launcher: the OpenSmash.exe that was opened is not this folder's; it becomes $version when it is closed"
+    } catch { }
+}
+
 function Get-ReleaseLauncher {
     # OpenSmash.exe from the release at $Base, checked against the SHA-256 published beside it. Throws when it cannot be had.
     param([string]$Base, [string]$Exe)
@@ -3027,6 +3050,7 @@ function Main {
             return 0
         }
         if ($BuildAfterUpdate) {
+            Update-LauncherCopy   # (first: by this version's installer, whichever launcher runs it, and whatever the build comes to)
             Invoke-UpdateGameBuild
             return 0
         }
@@ -3042,6 +3066,7 @@ function Main {
         if ($UpdateOnly) {
             # the launcher only asked for the files: do not run the rest of setup.
             $swapped = Update-LauncherExe
+            Update-LauncherCopy
             if ($updated) { Write-Host 'Updated.' -ForegroundColor Green }
             elseif (-not $swapped) { Write-Host 'Nothing to update.' }
             if ($swapped) { Write-Host 'The launcher was updated too: close OpenSmash and open it again.' -ForegroundColor Green }

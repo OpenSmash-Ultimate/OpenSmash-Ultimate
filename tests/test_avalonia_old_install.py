@@ -9,7 +9,8 @@ Made-up folders only. The installer's addresses are changed to the stand-in's an
 OPENSMASH_TEST_SCREENSHOT's folder, and into the log with OPENSMASH_TEST_LOG_PICTURES=1. Skipped off Windows and without both
 programs (tools/publish_avalonia.py --rid win-x64; dotnet publish OpenSmash.Launcher -p:Version=99.0.0 -o dist/old-launcher). The
 release's needs two more: publish_avalonia.py with --version 99.0.0 --output-root dist/next, and OpenSmash.Launcher without a
-version into dist/older-launcher."""
+version into dist/older-launcher. The one of a launcher outside the game's folder needs, beside dist/next, launchers of a version
+above 0.0.0 and below 99.0.0 in dist/outside, each an .exe: a public one from 0.6.4 on, or this one published with such a number."""
 import base64
 import ctypes
 import hashlib
@@ -34,6 +35,7 @@ NEW = ROOT / 'dist' / 'avalonia' / 'win-x64' / 'OpenSmash.Avalonia.exe'
 OLD = ROOT / 'dist' / 'old-launcher' / 'OpenSmash.exe'
 NEXT = ROOT / 'dist' / 'next' / 'win-x64' / 'OpenSmash.Avalonia.exe'
 OLDER = ROOT / 'dist' / 'older-launcher' / 'OpenSmash.exe'
+OUTSIDE = sorted((ROOT / 'dist' / 'outside').glob('*.exe'))
 REPO = 'OpenSmash-Ultimate/OpenSmash-Ultimate'
 BEFORE, AFTER, TAG = 'a' * 40, 'b' * 40, 'v99.0.0'
 
@@ -200,7 +202,7 @@ class OldInstallTests(unittest.TestCase):
         GitHub.old_lobby = source['online_server.txt'].decode()
         packed = io.BytesIO()
         with zipfile.ZipFile(packed, 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as z:
-            for name, data in {**source, 'README.md': b'the newer release', 'tools/new_in_the_release.py': b'# new'}.items():
+            for name, data in {**source, 'README.md': b'the newer release', 'tools/release_version.txt': TAG[1:].encode(), 'tools/new_in_the_release.py': b'# new'}.items():
                 z.writestr(f'OpenSmash-Ultimate-{AFTER}/{name}', data)
         GitHub.zip = packed.getvalue()
         exe = release.read_bytes()
@@ -310,6 +312,8 @@ class OldInstallTests(unittest.TestCase):
         self.wait('Python is ready', 240, lambda: (self.root / 'deps/venv/.opensmash-ready').is_file())
         time.sleep(8)
         self.picture('5-asks')
+        if p.poll() is not None:   # (outside the folder: the update is over, and it left the rest to the folder's one)
+            return
         user32.SetForegroundWindow(wintypes.HWND(windows_of(p.pid)[0]))
         user32.keybd_event(0x1B, 0, 0, 0)   # (Escape: Later)
         user32.keybd_event(0x1B, 0, 2, 0)
@@ -354,6 +358,57 @@ class OldInstallTests(unittest.TestCase):
     @unittest.skipUnless(NEXT.is_file(), "needs the release's launcher")
     def test_it_replaces_itself(self):
         self.assertEqual(self.takes_the_release(NEW, '10-from-itself'), 0)
+
+    @unittest.skipUnless(NEXT.is_file() and OUTSIDE, "needs the release's launcher and one to lie outside the folder")
+    def test_one_outside_the_folder(self):
+        """the downloaded OpenSmash.exe, opened from Downloads every time: an update brings it up to date too, once it is closed"""
+        for launcher in OUTSIDE:
+            with self.subTest(launcher=launcher.name):
+                self.outside(launcher)
+            self.tearDown()
+            self.setUp()
+
+    def outside(self, launcher):
+        self.install(NEXT)
+        folders, downloads = self.root / 'OpenSmash.exe', self.dir / 'Downloads'
+        copy = downloads / 'OpenSmash (1).exe'
+        downloads.mkdir()
+        (self.dir / 'settings').mkdir()
+        (self.dir / 'settings' / 'project_folder.txt').write_text(str(self.root) + '\n', encoding='utf-8')
+        shutil.copy2(launcher, folders)
+        shutil.copy2(launcher, copy)
+
+        def opened(exe):
+            p = Running(self.wait(f'{exe.parent.name} opens', 90, lambda: [pid for pid in running(exe) if windows_of(pid)])[0])
+            self.started.append(p)
+            return p
+
+        def from_downloads():
+            self.started.append(subprocess.Popen([str(copy)], cwd=downloads, env=self.env))
+        from_downloads()
+        p = opened(copy)
+        self.answered(p)
+        self.wait('the build after it', 420, lambda: 'the stand-in build' in self.text('build/logs/update_game_build.log'))
+        self.assertEqual(folders.read_bytes(), NEXT.read_bytes(), "the folder's is the release's")
+        self.wait('the update ends', 60, lambda: not (self.root / 'config/update-game-build.pending').exists())
+        time.sleep(6)
+        if p.poll() is None:   # (one from before this: it stays open)
+            self.assertEqual(copy.read_bytes(), launcher.read_bytes(), 'never while it runs')
+            self.close(p, copy.name)
+        else:                  # (it left the rest to the folder's one)
+            self.assertEqual(p.returncode, 0)
+            self.close(opened(folders), folders.name)
+        self.wait('the one in Downloads is the release\'s', 30, lambda: copy.read_bytes() == NEXT.read_bytes())
+        self.assertEqual([f.name for f in downloads.iterdir()], [copy.name])
+        self.assertEqual(self.text('README.md'), 'the newer release')
+        self.kept('from Downloads')
+        from_downloads()
+        p = opened(copy)
+        time.sleep(8)
+        self.picture('11-' + launcher.stem)
+        self.close(p, copy.name)
+        self.assertEqual((running(copy), running(folders)), ([], []))
+        self.assertNotIn('stale launcher', self.text('build/launcher_update.log'))
 
     def text(self, name):
         file = self.root / name
