@@ -805,6 +805,63 @@ class Peers(unittest.TestCase):
         self.assertIn("Request this stage", logs[1])
         self.assertEqual(share.manifest(a), share.manifest(self.b / "mods/Heart"))
 
+    def test_stage_for_this_session_only(self):
+        a = self.stage(self.a)
+        cmds = {(0, 0): "list", (5, 1): "stage"}
+        installed, sent, logs = self.exchange(("2", "1"), schedule=lambda t, i: cmds.get((t, i)))
+        self.assertFalse((self.b / "mods/Heart").exists())
+        if "encrypted session storage unavailable" in logs[1]:
+            self.skipTest("EFS unavailable")
+        self.assertEqual(installed, [1], logs)
+        self.assertTrue(a.exists())
+
+    def movesets(self, *names):
+        for i, name in enumerate(names):
+            folder = fixture(self.a, "", b"code of " + name.encode(), name)
+            write(folder / f"ui/replace/chara/chara_7/chara_7_{name.lower()}_00.bntx", b"tile")
+        write(self.a / "dump/skyline/mods.txt", "".join(n + "\n" for n in names).encode())
+
+    def test_more_asked_for_during_a_download_come_after_it(self):
+        self.movesets("First", "Second", "Third", "Fourth")
+        cmds = {(0, 0): "lists", (5, 1): "press First", (6, 1): "press Second", (7, 1): "press Third", (8, 1): "press Fourth", (9, 1): "press Third"}
+        installed, _, logs = self.exchange(("1111", "111"), schedule=lambda t, i: cmds.get((t, i)), ticks=110)
+        self.assertEqual(installed, [1, 1, 1], logs)
+        self.assertEqual({p.name for p in (self.b / "mods").iterdir() if p.is_dir() and p.name[0] != "."}, {"First", "Second", "Fourth"})
+        lines = [line for line in logs[1].splitlines() if line.startswith(("hover: ", "note: "))]
+        self.assertIn("A: ask for it", lines[0])
+        self.assertEqual(lines[1:], ["hover: You don't have Second  A: add it to the list", "note: Second comes next, after the one on its way",
+                                     "hover: You don't have Third  A: add it to the list", "note: Third is on the list: 2 before it",
+                                     "hover: You don't have Fourth  A: add it to the list", "note: Fourth is on the list: 3 before it",
+                                     "hover: Third is on the list  A: take it off", "note: Third is off the list again"], logs[1])
+
+    def test_the_tile_of_one_that_came_keeps_its_picture(self):
+        # It was Mario's until the screen opened anew, which waits for all that are on the list.
+        self.movesets("First")
+        cmds = {(0, 0): "lists", (5, 1): "press First", (39, 1): "landed"}
+        installed, _, logs = self.exchange(schedule=lambda t, i: cmds.get((t, i)), ticks=41)
+        self.assertEqual(installed, [1], logs)
+
+    def test_one_on_the_list_that_is_declined_does_not_stop_the_rest(self):
+        self.movesets("First", "Second", "Third")
+        cmds = {(0, 0): "lists", (5, 1): "press First", (6, 1): "press Second", (7, 1): "press Third"}
+        installed, _, logs = self.exchange(("101", "111"), schedule=lambda t, i: cmds.get((t, i)), ticks=110)
+        self.assertEqual(installed, [1, 1], logs)
+        here = {p.name for p in (self.b / "mods").iterdir() if p.is_dir() and p.name[0] != "."}
+        self.assertEqual((len(here), "First" in here), (2, True), here)   # (which of the two they said no to is a matter of timing)
+        self.assertIn("declined", logs[1])
+
+    def test_a_player_who_is_ready_and_waits_gets_the_question(self):
+        fixture(self.a, "1.0", b"new")
+        cmds = {(0, 1): "waits", (1, 0): "pick 0"}
+        installed, _, logs = self.exchange(schedule=lambda t, i: cmds.get((t, i)), ticks=40)
+        self.assertEqual(installed, [1], logs)
+
+    def test_a_player_in_a_match_is_asked_after_it(self):
+        fixture(self.a, "1.0", b"new")
+        cmds = {(0, 1): "fight 1", (1, 0): "pick 0"}
+        installed, _, logs = self.exchange(("1", ""), schedule=lambda t, i: cmds.get((t, i)), ticks=25)
+        self.assertEqual(installed, [], logs)
+
     def test_stage_difference_by_slot_keeps_backup(self):
         a = self.stage(self.a)
         b = self.stage(self.b, "Other", b"old")

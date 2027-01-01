@@ -6,6 +6,7 @@
  *   session (another player's copy for this session goes into the next game, which is ready only with it), session-fails (it cannot be added there) */
 #include "../../runtime/hle_swap.c"
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
 
 static const char *which;
 static volatile LONG fight, saves;
@@ -20,6 +21,9 @@ int display_mode_now(void) { return 2; }
 long fs_save_commits(void) { return saves; }
 int mods_folders_changed(char *names, size_t n) { (void)names; (void)n; return 0; }
 int ldn_role(void) { return 0; }
+int ldn_fight_on(void) { return fight; }
+int menu_walk_on(void) { return 0; }
+int mod_share_more(void) { return 0; }
 static int case_is(const char *s) { return !strcmp(which, s); }
 int open_add_now(void) { return 0; }
 int select_again(void) { return 0; }

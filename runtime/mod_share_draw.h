@@ -73,7 +73,7 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
         char key[8192];
         int at = snprintf(key,sizeof key,"atlas %u",v.faces);
         for (int i=0; i<v.nextra; i++)
-            at += snprintf(key+at,sizeof key-(size_t)at,"/%llx:%s",v.extra[i].ui,v.extra[i].name);
+            at += snprintf(key+at,sizeof key-(size_t)at,"/%llx%c%s",v.extra[i].ui,v.extra[i].here ? '+' : ':',v.extra[i].name);
         for (int i=0; i<4; i++)
             at += snprintf(key+at,sizeof key-(size_t)at,"/%d:%s",v.card[i].preview,v.card[i].name);
         snprintf(key+at,sizeof key-(size_t)at,"/%s/%s/%d/%d/%d",line,v.stage_name,(int)(part*100),badge ? 1+v.stage_status : 0,v.stage_request);
@@ -94,6 +94,7 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
                 for(int i=0;i<v.nextra;i++){
                     float x=(float)(i%12*160), y=(float)(i/12*90);
                     share_card(mod_room_extra_face(v.extra[i].ui,face)?face:NULL,v.extra[i].name,tile,1,x,y,160,90,21,1);
+                    if (v.extra[i].here) continue;   /* (no mark of one to be asked for) */
                     unsigned ink=OVL_RGBA(20,22,31,255);
                     gb_fill(x+131,y+3,26,26,ink);
                     gb_fill(x+133,y+5,22,22,OVL_RGBA(67,221,255,255));

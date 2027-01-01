@@ -35,4 +35,5 @@ int mods_apply_now(void);
 int mods_new(char *names, size_t size);
 void mods_are_in(int n);
 int swap_on(void);                         /* one gets ready behind this game */
+int swap_covered(void);                    /* this one took over and goes back to the room under the last picture of the one before: no sound yet */
 void swap_watch_start(const char *root);   /* (hle_mod_switch.c) mods put in the folder while the game runs are offered */

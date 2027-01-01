@@ -127,6 +127,7 @@ int menu_corner_hit(float x, float y)
 void menu_toast_for(const char *text, unsigned ms) { toast_for(text, ms); }   /* (a longer message: hle_rb_core.c quit_watch) */
 
 int game_fight_on(void);      /* (hle_fight_test.c) */
+int ldn_fight_on(void);       /* (hle_net.c) not the stage a room's player waits on */
 int game_fight_stale(void);
 int menu_too_old(void)
 {
@@ -5097,7 +5098,7 @@ void menu_draw(float w, float h)
         draw_corner(w, s);
         char title[200], detail[200];
         float part = -1;
-        int going = !news_open_ && !game_fight_on() && going_now(title, detail, sizeof title, &part);
+        int going = !news_open_ && !ldn_fight_on() && going_now(title, detail, sizeof title, &part);
 #ifdef _WIN32
         if (share_native_active())
             return;

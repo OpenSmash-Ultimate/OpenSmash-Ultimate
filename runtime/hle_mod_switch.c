@@ -120,7 +120,7 @@ static BOOL CALLBACK choose_python(PINIT_ONCE once, PVOID param, PVOID *context)
         snprintf(cmd, sizeof cmd, "\"%s\" -c \"import sys; from Cryptodome.Cipher import AES; "
                  "__import__('compression.zstd' if sys.version_info >= (3,14) else 'zstandard'); "
                  "__import__('tomllib' if sys.version_info >= (3,11) else 'tomli')\"", py);
-        if (!run_command(cmd, 10000, NULL)) {
+        if (!run_command(cmd, 60000, NULL)) {   /* (a PC busy with something else: what is there was said to be missing after 10 s) */
             snprintf(tools_python, sizeof tools_python, "%s", py);
             packages_ready = 1;
             fprintf(stderr, "[mods] Python for mod tools: %s\n", py);

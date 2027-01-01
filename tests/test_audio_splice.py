@@ -80,6 +80,7 @@ int main(int argc, char **argv) {
 int rt_trace;
 u64 rt_now_ns(void) { return 0; }
 int swap_waiting(void) { return 0; }   /* (hle_swap.c) */
+int swap_covered(void) { return 0; }
 void rt_fatal(const char *fmt, ...) { puts(fmt); exit(1); }
 u32 kernel_create_event(void) { return 1; }
 void kernel_signal_event(u32 handle) {}

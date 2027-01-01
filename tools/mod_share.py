@@ -188,6 +188,9 @@ def portrait_info(folder, portraits, slots):
     return key, hash40("ui_chara_" + fighter), fighter_label(folder, fighter), pics[0][2] if pics else ""
 
 
+STAGE_EXTRAS = ("config.json", "info.toml", "preview.png", "preview.jpg", "README.md")
+
+
 def stage_slot(folder):
     """One independent stage replacement. Never offer a whole pack for a single stage."""
     slot = None
@@ -199,7 +202,7 @@ def stage_slot(folder):
             rel = path.relative_to(folder).as_posix()
             if linked(path) or not valid(rel) or path.suffix.lower() in (".nro", ".nso"):
                 return None
-            if rel in ("config.json", "info.toml", "preview.png", "preview.jpg", "README.md"):
+            if rel in STAGE_EXTRAS:
                 continue
             match = re.fullmatch(r"stage/([a-z0-9_]{1,50})/.+", rel)
             if not match or slot and slot != match[1]:
@@ -209,19 +212,21 @@ def stage_slot(folder):
     if slot and cfg.is_file():
         if cfg.stat().st_size > MAX_LIST:
             return None
-        data = json.loads(cfg.read_text(encoding="utf-8-sig"))
-        if not isinstance(data, dict) or data.keys() - {"new-dir-files"}:
+        if not stage_config_ok(slot, cfg.read_text(encoding="utf-8-sig")):
             return None
-        dirs = data.get("new-dir-files", {})
-        if not isinstance(dirs, dict):
-            return None
-        for directory, files in dirs.items():
-            if not isinstance(files, list):
-                return None
-            for path in [directory, *files]:
-                if not isinstance(path, str) or not valid(path) or not path.startswith(f"stage/{slot}/"):
-                    return None
     return slot
+
+
+def stage_config_ok(slot, text):
+    """A stage's config.json may list new files of that stage, and nothing else."""
+    data = json.loads(text)
+    if not isinstance(data, dict) or data.keys() - {"new-dir-files"}:
+        return False
+    dirs = data.get("new-dir-files", {})
+    return isinstance(dirs, dict) and all(
+        isinstance(files, list) and all(isinstance(path, str) and valid(path) and path.startswith(f"stage/{slot}/")
+                                        for path in [directory, *files])
+        for directory, files in dirs.items())
 
 
 def stage_key(slot):
@@ -1300,8 +1305,17 @@ def link_or_copy(src, dest):
         shutil.copy2(src, dest)
 
 
+def staged_slot(rels):
+    """The one stage a session copy's files are for (stage_slot's rule), or None."""
+    slots = {m[1] for rel in rels if (m := re.match(r"stage/([a-z0-9_]{1,50})/.", rel))}
+    others = [rel for rel in rels if not rel.startswith("stage/") and rel not in STAGE_EXTRAS]
+    if len(slots) != 1 or others or any(rel.lower().endswith((".nro", ".nso")) for rel in rels):
+        return None
+    return slots.pop()
+
+
 def borrow(root, session, name, length, expected, previous, version, own=""):
-    """Unpack a temporary moveset directly into opaque, fully encrypted files with zero plaintext on disk.
+    """Unpack a temporary moveset or stage directly into opaque, fully encrypted files with zero plaintext on disk.
     previous: "new", "borrowed" (this game has an earlier session copy), or the hash of the player's copy that runs, the folder
     own: what is the same there was not sent."""
     check_name(name)
@@ -1333,7 +1347,7 @@ def borrow(root, session, name, length, expected, previous, version, own=""):
         data_dir.mkdir()
         slots = set()
         portraits = []
-        info_bytes = None
+        info_bytes = config = None
         xmsbt_map = {}
         all_rels = []
         fighter = False
@@ -1354,7 +1368,7 @@ def borrow(root, session, name, length, expected, previous, version, own=""):
                 p = PORTRAIT.fullmatch(rel)
                 if p:
                     portraits.append((p[1], p[2].lower(), int(p[3]), rel))
-                cap = 256 << 10 if low == "info.toml" else (512 << 10 if low in ("ui/message/msg_name+us_en.xmsbt", "ui/message/msg_name.xmsbt") else 0)
+                cap = MAX_LIST if rel == "config.json" else 256 << 10 if low == "info.toml" else (512 << 10 if low in ("ui/message/msg_name+us_en.xmsbt", "ui/message/msg_name.xmsbt") else 0)
                 dest = borrow_file(stage, rel)
                 with _EncryptHashWriter(dest, key, capture_limit=cap) as out:
                     source.seek(at)
@@ -1367,17 +1381,24 @@ def borrow(root, session, name, length, expected, previous, version, own=""):
                         copy(source, size, out)
                     if out.digest() != digest:
                         raise ValueError(f"wrong contents for {rel}")
-                    if low == "info.toml":
+                    if rel == "config.json":
+                        config = out.captured() or b""
+                    elif low == "info.toml":
                         info_bytes = out.captured()
                     elif low in ("ui/message/msg_name+us_en.xmsbt", "ui/message/msg_name.xmsbt"):
                         xmsbt_map[low] = out.captured()
-        if not fighter:
+        stage_id = None if fighter else staged_slot(all_rels)
+        if not fighter and not stage_id:
             raise ValueError("no fighter in the moveset")
+        if stage_id and config is not None and not stage_config_ok(stage_id, config.decode("utf-8-sig")):
+            raise ValueError("invalid stage")
         meta_key, meta_ver = metadata_from_bytes(name, info_bytes)
         if version and meta_ver != version:
             raise ValueError("moveset version changed")
         ids = {fid for kind, fid, _, _ in portraits if kind == "7"} or {p[1] for p in portraits}
-        if len(ids) == 1:
+        if stage_id:
+            item_key, ui, label, portrait, icon = stage_key(stage_id), None, stage_id, "", ""
+        elif len(ids) == 1:
             fid, = ids
             pics = sorted((kind, color, path) for kind, f2, color, path in portraits if f2 == fid and kind != "7")
             item_key = meta_key if any(base_f == fid for base_f, _ in slots) else hashlib.sha256(("portrait:" + fid).encode()).hexdigest()
@@ -1391,7 +1412,7 @@ def borrow(root, session, name, length, expected, previous, version, own=""):
         meta = {
             "name": name,
             "key": item_key,
-            "ui": f"{ui:x}",
+            "ui": "t" if ui is None else f"{ui:x}",   # (t: a stage, as in the catalog)
             "label": label,
             "portrait": portrait,
             "icon": icon,

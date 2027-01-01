@@ -428,6 +428,7 @@ static void cmd_pad(const char *names, int n) {
 
 static int fight;
 int game_fight_on(void) { return fight; }      /* (hle_fight_test.c's, not linked here) */
+int ldn_fight_on(void) { return fight; }
 int game_fight_stale(void) { return 0; }
 
 int main(int argc, char **argv) {

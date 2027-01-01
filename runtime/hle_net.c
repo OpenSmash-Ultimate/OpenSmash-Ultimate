@@ -155,6 +155,17 @@ static struct {
 static u64 now_ms_(void) { return rt_now_ns() / 1000000; }
 /* (hle_mod_share.c, hle_menu_walk.c) 0: in no Local Wireless room, 1: this player made it, 2: joined another's. */
 int ldn_role(void) { int s = L.state; return s == LS_AP_CREATED ? 1 : s == LS_CONNECTED ? 2 : 0; }
+/* A fight the player is in. Not the stage where a room's player who is ready waits for the others, which the game runs as a fight
+ * of its own (its ready-go is set there too: game_fight_on): what the other player asks can be answered there, and mods go on. */
+int ldn_fight_on(void) {
+    int game_fight_on(void);
+    void game_scene(char name[32]);
+    char scene[32];
+    if (!game_fight_on()) return 0;
+    if (!ldn_role()) return 1;
+    game_scene(scene);
+    return strcmp(scene, "PracticeScene") != 0;
+}
 static volatile LONG scans_found;   /* scans in a row that found a room */
 int ldn_scans_found(void) { return (int)scans_found; }
 /* (lock held) more than ms since heard, with the time read under the same lock as heard was written: a time read before
