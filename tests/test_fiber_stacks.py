@@ -59,6 +59,16 @@ class FiberStackTests(unittest.TestCase):
         self.assertLess(step.index('\n    if (rb_fast > 0) return;\n    if (net_mode == 2) {'), call, 'not while frames run again')
         self.assertLess(step.index('else net_send(key);'), call, 'the pads go first')
 
+    def test_in_an_offline_fight_with_a_state_too(self):
+        core = (ROOT / 'runtime' / 'hle_rb_core.c').read_text(encoding='utf-8')
+        at = core.index('\nstatic void savestates(Cpu *c, u64 frame) {')
+        body = core[at:core.index('\n}\n', at)]
+        call = body.index('fiber_rb_sweep_fight(rb_fast > 0);')
+        self.assertIn('if (S.in_fight && !(net_mode == 2 && net_armed) && !ra_engaged) {', body[body.rindex('\n', 0, call):call],
+                      'an online fight and run-ahead ask for it themselves')
+        for first in ('net_step(c, frame); return; }', 'ring_test(c, frame); return; }', 'rb_ref_capture(c);', 'auto_left--;', 'if (new_save) rb_save(c, frame);'):
+            self.assertLess(call, body.index(first), 'before whatever may load a state: a load does not come back here')
+
 
 if __name__ == '__main__':
     unittest.main()
