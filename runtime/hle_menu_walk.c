@@ -324,7 +324,7 @@ static void walk_frame_end(Cpu *c, const u64 args[8], void *unused) {
         InterlockedExchange(&local_state, 0);
         InterlockedExchange(&waiting_host, 0);
         if (!main_since) main_since = t;
-        if (to_menu || swap_waiting()) return;
+        if (to_menu || swap_waiting() || mod_share_session_on()) return;
         int idle = !r32(layer + 0x30) && !*P(u8, layer + 0x8c) && !r64(queue + 0x10);
         if (idle && t - main_since >= 250 && (!sent_local_at || t - sent_local_at >= 1000)) {
             if (local_tries >= 2) {
@@ -394,10 +394,10 @@ void menu_walk_pad(u64 *buttons, i32 *lx, i32 *ly) {
         }
     }
 
-    if (to_menu && !strcmp(scene, "MainMenuScene") && t - since > 1500) {
+    if (to_menu && !strcmp(scene, "MainMenuScene") && t - since > 1500 && !mod_share_session_on()) {
         swap_here(); end("at the main menu"); step = NULL;
     }
-    if (swap_waiting() && !to_menu && !strcmp(scene, "MainMenuScene")) {
+    if ((swap_waiting() || mod_share_session_on()) && !to_menu && !strcmp(scene, "MainMenuScene")) {
         if (!held) { held = 1; at_menu = t; }
         if (t - at_menu > 1500) swap_here();
         ReleaseSRWLockExclusive(&lock);

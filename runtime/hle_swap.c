@@ -35,16 +35,21 @@ void swap_failed(const char *why) { (void)why; }
 int swap_begin(const char *back) { (void)back; return 0; }
 void swap_name(const char *what, float from) { (void)what; (void)from; }
 int swap_can(void) { return 0; }
+int swap_session(const char *back) { (void)back; return 0; }
 int swap_may_go(void) { return 0; }
 int swap_on(void) { return 0; }
+int swap_covered(void) { return 0; }
 void swap_watch_start(const char *root) { (void)root; }
 #else
 #include <io.h>
 #include "gpu_menu.h"
 #include "settings.h"
+#include "swap_cover.h"
 
 int game_fight_on(void);
 int ldn_role(void);                                /* (hle_net.c) */
+int ldn_fight_on(void);                            /* (hle_net.c) a fight, not the stage a room's player waits on */
+int menu_walk_on(void);                            /* (hle_menu_walk.c) on its way back to the room */
 void game_scene(char name[32]);                    /* (gpu_news.c) */
 void *gfx_window_handle(void);
 int gfx_window_focused(void);
@@ -55,6 +60,7 @@ long fs_save_commits(void);                        /* (hle_fs.c) */
 int mods_folders_changed(char *names, size_t n);   /* (hle_mod_switch.c) */
 void net_mods_changed(void);                       /* (net_relay.c) */
 void mod_share_again(void);                        /* (hle_mod_share.c) */
+int mod_share_more(void);                          /* (hle_mod_share.c) another one comes after this: the select screen opens anew once, for all */
 
 #define SAY(...) do { fprintf(stderr, "[swap] " __VA_ARGS__); fputc('\n', stderr); fflush(stderr); } while (0)
 enum { NEED_MB = 6500, AGAIN_MAX = 5 };
@@ -73,11 +79,12 @@ typedef struct Shared {
 /* ---- the one that gets ready ----------------------------------------------------------------------------------------- */
 static Shared *mine;            /* (NULL: no such start) */
 static HANDLE other;            /* the game before */
-static volatile LONG waiting, other_gone = 1;
+static volatile LONG waiting, other_gone = 1, at_save;
 static int play_log = -1;       /* (the player's log: this game's lines go there once it is the one played) */
 static char own_log[600];
 
 int swap_waiting(void) { return waiting != 0; }
+int swap_at_save(void) { return at_save != 0; }
 void swap_wait_turn(void) { while (!other_gone) Sleep(15); }
 
 /* Its log until then: beside the player's, whose last lines are of the game being played. */
@@ -109,6 +116,19 @@ static void log_back(void) {
     play_log = -1;
 }
 
+int swap_covered(void) { return covered != 0; }
+/* Back on a select screen in the room (it is drawn by then), or not on the way any more. */
+static int cover_done(u64 ms) {
+    static u64 there, off;
+    char scene[32];
+    u64 t = GetTickCount64();
+    game_scene(scene);
+    if (!ldn_role() || (strcmp(scene, "CharaSelectScene") && strcmp(scene, "StageSelectScene"))) there = 0;
+    else if (!there) there = t;
+    if (ms < 3000 || ldn_role() || menu_walk_on()) off = 0;
+    else if (!off) off = t;
+    return (there && t - there > 900) || (off && t - off > 2000);
+}
 static DWORD WINAPI child_thread(void *unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"swap: waits for its turn");
@@ -118,9 +138,11 @@ static DWORD WINAPI child_thread(void *unused) {
             TerminateProcess(GetCurrentProcess(), 0);
         }
     }
+    int back = strcmp(mine->back, "menu") != 0 && cover_take((HWND)(uintptr_t)mine->window);
     display_swap_place(&mine->place, (int)mine->mode, (void *)(uintptr_t)mine->window);
     Sleep(200);   /* (pictures of the window's size first: nothing black in between) */
     InterlockedExchange(&waiting, 0);
+    if (back) cover_show((HWND)gfx_window_handle(), "Putting the mod on. Back in the room in a moment...", cover_done);
     display_swap_front((int)mine->focus);
     InterlockedExchange(&mine->shown, 1);
     DWORD w = WaitForSingleObject(other, 20000);
@@ -154,15 +176,17 @@ void swap_save_turn(void) {
     game_scene(scene);
     if (strcmp(scene, "SystemLoadSaveScene")) { SAY("the save's language read at \"%s\"", scene); return; }   /* (not the game's own read of it: ARCropolis') */
     SAY("the mods are in at %.1f s: the save once the player is in the menus", rt_now_ns() / 1e9);
-    InterlockedExchange(&mine->at_save, 1);
     watchdog_pause(1);
+    InterlockedExchange(&at_save, 1);
+    while (mod_share_session_making() && !mine->failed) Sleep(15);   /* (the long part of the session copies, while the other game is played) */
+    InterlockedExchange(&mine->at_save, 1);
     while (!mine->load) Sleep(15);
     watchdog_pause(0);
     menu_walk_clock();
     SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);   /* (in no match now: as fast as it goes) */
 }
 void swap_here(void) {
-    if (!mine || mine->ready) return;
+    if (!mine || mine->ready || mod_share_session_on()) return;
     InterlockedExchange(&mine->ready, 1);
     SAY("ready at %.1f s", rt_now_ns() / 1e9);
 }
@@ -176,6 +200,7 @@ void swap_failed(const char *why) {
 static volatile LONG begun;
 static char back_to[8];
 static volatile LONG holds;
+static volatile LONG session_only;   /* (swap_session) */
 
 /* How far it is. The two parts - the mods, then the save and the way to the menu - take about as long as the last time here
  * (dump/skyline/swap_times.txt); past that the bar goes on ever slower, and never says it is done before it is. */
@@ -209,7 +234,7 @@ static void progress(int part, float done, const char *detail) {   /* (part 0: t
 }
 
 int swap_on(void) { return begun != 0; }
-int swap_holds(void) { return (holds || open_add_now()) && !game_fight_on(); }
+int swap_holds(void) { return covered || ((holds || open_add_now()) && !ldn_fight_on()); }
 
 static int room_for_two(void) {
     const char *off = getenv("SSBU_SWAP_MODS"), *need = getenv("SSBU_SWAP_NEED_MB");
@@ -224,14 +249,16 @@ int swap_can(void) {
     return !(off && *off == '0') && !waiting && (open_add_can() || room_for_two());
 }
 
-/* A screen the player may be taken from: in no match, not between two screens, nothing on it that is lost. */
+/* A screen the player may be taken from: in no match, not between two screens, nothing on it that is lost. The stage a room's
+ * player waits on for the others is one, too: the fight there is none. */
 static int may_go(void) {
     static const char *const AT[] = {"MainMenuScene", "LocalTopScene", "CharaSelectScene", "StageSelectScene", "TitleScene"};
     static u64 since;
     char scene[32];
     int ok = 0;
-    if (!game_fight_on() && (!ldn_role() || strcmp(back_to, "menu"))) {   /* (a room is not left for a mod nobody in it asked for) */
+    if (!ldn_fight_on() && (!ldn_role() || strcmp(back_to, "menu"))) {   /* (a room is not left for a mod nobody in it asked for) */
         game_scene(scene);
+        ok = game_fight_on();
         for (size_t i = 0; i < sizeof AT / sizeof *AT; i++) ok |= !strcmp(scene, AT[i]);
     }
     u64 t = GetTickCount64();
@@ -263,7 +290,9 @@ static int one(Shared *s, const char *name, int again) {
     SetEnvironmentVariableA("SSBU_SWAP", name);
     SetEnvironmentVariableA("SSBU_SHARE_RETURN", back_to);
     SetEnvironmentVariableA("SSBU_BENCH", NULL);   /* (a test match, this game's alone: hle_bench.c) */
+    mod_share_carry(1);
     int made = game_start_another(BELOW_NORMAL_PRIORITY_CLASS, &pi);
+    mod_share_carry(0);
     SetEnvironmentVariableA("SSBU_SWAP", NULL);
     SetEnvironmentVariableA("SSBU_SHARE_RETURN", NULL);
     if (!made) return 0;
@@ -299,7 +328,7 @@ static int one(Shared *s, const char *name, int again) {
             progress(1, 0, holds ? AT_REST : SOON);
             continue;
         }
-        if (game_fight_on()) InterlockedExchange(&holds, 0);
+        if (ldn_fight_on()) InterlockedExchange(&holds, 0);
         if (!s->ready) continue;
         if (fs_save_commits() != saves) {
             SAY("the save was written since: another one gets ready");
@@ -364,7 +393,7 @@ static int into_this_one(void) {
     mod_share_again();
     menu_progress(NULL, NULL, 0, 0);
     game_scene(scene);
-    menu_say(strcmp(scene, "CharaSelectScene") || select_again() ? "Installed!" : "Installed! A new fighter is there the next time this screen opens.", 6000);
+    menu_say(strcmp(scene, "CharaSelectScene") || mod_share_more() || select_again() ? "Installed!" : "Installed! A new fighter is there the next time this screen opens.", 6000);
     SAY("%d new mod%s in this game", n, n == 1 ? "" : "s");
     return 1;
 }
@@ -374,7 +403,7 @@ static DWORD WINAPI begin_thread(void *unused) {
     SetThreadDescription(GetCurrentThread(), L"swap: the next game");
     char name[64];
     most_shown = 0;
-    if (into_this_one()) {
+    if (!session_only && into_this_one()) {
         char scene[32] = "MainMenuScene";
         int in_room = strcmp(back_to, "menu") != 0;
         swap_name("", 0);
@@ -386,8 +415,8 @@ static DWORD WINAPI begin_thread(void *unused) {
     snprintf(name, sizeof name, "Local\\opensmash-swap-%lu", GetCurrentProcessId());
     HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Shared), name);
     Shared *s = m ? MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof *s) : NULL;
-    int r = 0;
-    if (!room_for_two()) SAY("not enough memory free for a second game");
+    int r = 0, room = room_for_two();
+    if (!room) SAY("not enough memory free for a second game");
     else for (int i = 0; s && i < AGAIN_MAX && (r = one(s, name, i)) < 0; i++) InterlockedExchange(&holds, 0);
     InterlockedExchange(&holds, 0);
     if (s) UnmapViewOfFile(s);
@@ -395,14 +424,28 @@ static DWORD WINAPI begin_thread(void *unused) {
     (void)r;
     menu_progress(NULL, NULL, 0, 0);
     swap_name("", 0);
+    if (session_only && room) {   /* (it would end the same way after a restart) */
+        mod_share_carry_failed();
+        InterlockedExchange(&session_only, 0);
+        InterlockedExchange(&begun, 0);
+        return 0;
+    }
     if (strcmp(back_to, "menu")) {   /* (a mod the player asked for in a room, who waits for it: the way with a new start) */
         SAY("the game starts again instead");
         while (!may_go()) Sleep(100);
         SetEnvironmentVariableA("SSBU_SHARE_RETURN", back_to);
+        mod_share_carry(1);
         settings_restart();
     }
     menu_say("The new mods could not be made ready while you play. Restart the game to turn them on (Game page).", 10000);
     InterlockedExchange(&begun, 0);
+    return 0;
+}
+int swap_session(const char *back) {
+    if (!room_for_two() || begun) return 0;
+    InterlockedExchange(&session_only, 1);
+    if (swap_begin(back)) return 1;
+    InterlockedExchange(&session_only, 0);
     return 0;
 }
 int swap_begin(const char *back) {

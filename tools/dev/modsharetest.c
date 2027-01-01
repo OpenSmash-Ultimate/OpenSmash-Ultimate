@@ -19,6 +19,12 @@ int swap_borrow(const char *name) {
     session_borrow_dir(dir, sizeof dir, fs_run_folder(), name);
     snprintf(meta, sizeof meta, "%s/m.dat", dir);
     if (GetFileAttributesA(meta) == INVALID_FILE_ATTRIBUTES) return 0;
+    if (!strcmp(name, "Heart")) {   /* (a stage: no code) */
+        session_borrow_file(nro, sizeof nro, fs_run_folder(), name, "stage/battlefield/normal/model/heart.numdlb");
+        if (GetFileAttributesA(nro) == INVALID_FILE_ATTRIBUTES) return 0;
+        printf("installed %s\n", name);
+        return 1;
+    }
     session_borrow_file(nro, sizeof nro, fs_run_folder(), name, "plugin.nro");
     DWORD a = GetFileAttributesA(nro);
     if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
@@ -50,6 +56,8 @@ static int in_fight;
 static int room_gone;
 static int relay_peers_empty;
 int game_fight_on(void) { return in_fight; }
+static int waits_ready;   /* (on the stage a room's player waits on) */
+int ldn_fight_on(void) { return in_fight && !waits_ready; }
 int ldn_role(void) { return room_gone ? 0 : (int)me; }
 int ldn_in_network(u32 ip) { return !room_gone && ip == 3 - me; }
 int ldn_room_peers(u32 *out, int max) { if (room_gone || max <= 0) return 0; out[0] = 3 - me; return 1; }
@@ -111,6 +119,18 @@ int main(int argc, char **argv) {
         fwrite(tile, 1, sizeof tile, f);
         return fclose(f) ? 31 : 0;
     }
+    if (argc == 3 && !strcmp(argv[1], "hash")) {   /* what a file list is compared by */
+        static u8 data[1 << 20];
+        FILE *f = fopen(argv[2], "rb");
+        u32 n = f ? (u32)fread(data, 1, sizeof data, f) : 0;
+        if (f) fclose(f);
+        Package p = {0};
+        char hash[65];
+        if (!parse_manifest(&p, data, n)) return 32;
+        hex_digest(hash, p.hash);
+        puts(hash);
+        return 0;
+    }
     if (argc != 4) return 1;
     me = (u32)atoi(argv[1]);
     responses = argv[2]; python = argv[3];
@@ -148,6 +168,34 @@ int main(int argc, char **argv) {
             fflush(stdout);
             continue;
         }
+        if (!strncmp(line, "plus", 4)) {
+            /* Plus with a fighter taken. "plus": it waits for the others, and is Plus afterwards, not A. "plus waits": a
+             * fighter of the other player's is on its way here, so nothing is asked, and it is said why. */
+            mod_share_picture(mods[0].slots[0].chara, mods[0].slots[0].kind, mods[0].slots[0].slot);
+            u64 cards[8] = {mods[0].item.ui}, buttons = 0;
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
+            ShareView v;
+            room.css = 1;
+            mod_room_cards(cards, pads);
+            if (!strcmp(line, "plus done")) {
+                mod_room_pad(0, &buttons);
+                if (!room.accepted || buttons != 1024) return 50;
+            } else {
+                room_change(room.fighter);
+                mod_room_pad(0, &buttons);
+                buttons = 1024;
+                mod_room_pad(0, &buttons);
+                if (buttons) return 51;
+                int waits = !strcmp(line, "plus waits");
+                if (room.pending == waits) return 52;
+                if (waits && (!mod_room_view(&v) || !strstr(v.note, "still downloading"))) return 53;
+                picks_look();
+            }
+            puts(".");
+            fflush(stdout);
+            continue;
+        }
+        if (!strcmp(line, "waits")) { in_fight = waits_ready = 1; puts("."); fflush(stdout); continue; }
         if (!strcmp(line, "fight 1")) { in_fight = 1; puts("."); fflush(stdout); continue; }
         if (!strcmp(line, "fight 0")) { in_fight = 0; puts("."); fflush(stdout); continue; }
         if (!strcmp(line, "check")) {
@@ -169,6 +217,44 @@ int main(int argc, char **argv) {
             if (nmods < 1 || !prepare(mods)) return 9;
             package_close(&mods[0].pack);  /* only the background fingerprint is available */
             index_tick();
+        } else if (!strcmp(line, "lists")) {
+            for (int j = 0; j < nmods; j++) if (!prepare(mods + j)) return 9;
+            index_tick();
+        } else if (!strcmp(line, "landed")) {
+            /* The one asked for is here, the screen not opened anew yet: its tile keeps its picture, and A on it opens the screen. */
+            ShareTile tile = room.tiles[0];
+            u64 cards[8] = {tile.ui}, buttons = 0;
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
+            ShareView v;
+            mod_room_cards(cards, pads);
+            if (ui_mod(tile.ui, -1) < 0 || !mod_room_view(&v) || v.nextra != 1 || !v.extra[0].here || v.ntiles) return 63;
+            if (!strstr(v.note, "is in now") || room.fighter >= 0) return 64;
+            mod_room_pad(0, &buttons);
+            buttons = 1;
+            mod_room_pad(0, &buttons);
+            if (buttons || !room.reopen || nqueue || !same(room.want, empty_hash)) return 65;
+            room.reopen = 0;
+            mod_room_grid(&tile, 1, 144, 82);
+            mod_room_cards(cards, pads);
+            if (!mod_room_view(&v) || v.nextra || room.fighter < 0) return 66;
+        } else if (!strncmp(line, "press ", 6)) {   /* (A on one of theirs, by its name) */
+            u64 ui[8], buttons = 1;
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1}, n = mod_room_extras(ui, 8), i = 0;
+            while (i < n && strcmp(extra_ui(ui[i])->pick.item.name, line + 6)) i++;
+            if (i == n) return 60;
+            u64 cards[8] = {ui[i]}, none = 0;
+            ShareTile tile = {ui[i], 0, 0};
+            ShareView v;
+            mod_room_grid(&tile, 1, 144, 82);
+            mod_room_cards(cards, pads);
+            if (!mod_room_view(&v)) return 61;
+            fprintf(stderr, "hover: %s\n", v.note[0] ? v.note : v.msg ? v.msg : "");
+            mod_room_pad(0, &none);
+            mod_room_pad(0, &buttons);
+            if (buttons) return 62;
+            if (!mod_room_view(&v)) return 61;
+            if (v.note[0]) fprintf(stderr, "note: %s\n", v.note);
+            room.note_until = 0;
         } else if (!strcmp(line, "stage") || !strcmp(line, "matched")) {
             room.stage = 1;
             ShareView v;
@@ -232,10 +318,10 @@ int main(int argc, char **argv) {
             ack_matching_picks(game_fight_on());
             preview_tick();
             if (plugins) plugin_diff_tick();
-            if (!game_fight_on()) taker_tick();
+            if (!ldn_fight_on()) taker_tick();
             owner_tick();
             /* Drive the worker to completion before the next virtual network tick. */
-            for (int i = 0; i < 4; i++) while (zips[i].state == Z_MAKING) Sleep(5);
+            for (int i = 0; i < ZIPS; i++) while (zips[i].state == Z_MAKING) Sleep(5);
             serve_tick();
         } else if (!strcmp(line, "leave")) {
             room_gone = 1;
@@ -251,8 +337,47 @@ int main(int argc, char **argv) {
             if (mod_room_extras(ui, 8) != 1) return 15;
             /* Empty grid before extras arrive must keep extras_changed armed! */
             ShareTile empty = {0x123456789ull, 0, 0};
+            extras[0].named_at = now();
             mod_room_grid(&empty, 1, 144, 82);
             if (!extras_changed) return 16;
+        } else if (!strcmp(line, "due")) {
+            /* The screen opens anew once, when all their fighters are known; never for one that does not fit on it. */
+            ShareTile other = {0x123456789ull, 0, 0};
+            extras[0].named_at = now();
+            mod_room_grid(&other, 1, 144, 82);
+            members[0].comparing = 1;
+            if (extras_due(now() + 5000) || !extras_due(now() + 31000)) return 40;
+            members[0].comparing = 0;
+            if (extras_due(now()) || !extras_due(now() + 5000)) return 41;
+            extras[0].named_at = now() - 1000;
+            mod_room_grid(&other, 1, 144, 82);
+            if (extras_changed || extras_due(now() + 99000)) return 42;
+        } else if (!strcmp(line, "tiles")) {
+            u64 ui[8] = {0};
+            if (mod_room_extras(ui, 8) != 1) return 43;
+            ShareTile tile = {ui[0], 0, 0};
+            mod_room_grid(&tile, 1, 144, 82);
+        } else if (!strcmp(line, "ghosts")) {
+            /* They left: their tile on the open screen looks as before, and A on it does nothing. */
+            u64 ui[8] = {0}, cards[8] = {room.tiles[0].ui}, buttons = 1;
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
+            ShareView v;
+            mod_room_cards(cards, pads);
+            if (room.live || !mod_room_visible() || !mod_room_view(&v) || v.nextra != 1 || strcmp(v.extra[0].name, "Its Name")) return 44;
+            if (!v.msg || !strstr(v.msg, "left the room") || mod_room_extras(ui, 8)) return 45;
+            mod_room_pad(0, &buttons);
+            if (buttons || !same(room.want, empty_hash)) return 46;
+        } else if (!strcmp(line, "back")) {   /* (the same player again: the same tile, and no new screen) */
+            if (nextras != 1 || extras[0].gone || !extras[0].named || extras_changed || extras_due(now() + 99000)) return 47;
+        } else if (!strcmp(line, "closed")) {
+            ShareTile other = {0x123456789ull, 0, 0};
+            mod_room_grid(&other, 1, 144, 82);
+            if (nextras || mod_room_visible()) return 48;
+        } else if (!strcmp(line, "fresh")) {   /* (another game that was handed the session copies knows only what is on the disk) */
+            installed = (Pick){0};
+            InterlockedExchange(&nmods, 0);
+            read_mods();
+            if (nmods < 1 || !mods[0].borrowed || !mods[0].item.size) return 49;
         } else {
             u8 buf[1500];
             size_t n = strlen(line) / 2;

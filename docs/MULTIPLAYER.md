@@ -87,12 +87,17 @@ The overlay shows the code after `Online`. A lobby code is not a password: anyon
 
 Both players need a build with the same sharing protocol. The game checks active movesets in the background and caches file hashes locally. In a private Local Wireless room it automatically exchanges moveset fingerprints with the other players in that room. Missing fighters also share their names, versions, sizes and portrait previews. Install fighters from a multi-mod pack in separate folders to share them individually.
 
-- **Matching files** need no prompt. Each file's relative path, size and SHA-256 count. Files whose size and modification time are unchanged can reuse a cached hash.
+- **Matching files** need no prompt. Every byte of every file counts (SHA-256), and where it is in the mod. Only files the game never reads are left out: `info.toml`, previews, readme, changelog, credits and license files beside them, `Thumbs.db` and `desktop.ini`. The same files under another folder name are the same mod. A file is read once, and again when its size, date or the disk's own record of its last change is different.
+- **Turned-off copies** are found too. If yours is the same as theirs, the game asks whether to turn it on and downloads nothing.
 - **An up arrow** means another player needs your moveset. Pick the fighter to offer it.
 - **A down arrow** marks a fighter you can request. When the layout has room, missing fighters appear in grey at the end of the grid. Press A on one to ask for it, or Minus to ask again when another player has picked it. An install turns off mods occupying the same costume slots.
 - **Different copies:** the game suggests the newer numeric `version` from `info.toml` (`1.10` is newer than `1.9`), even if the person who picked the fighter has the older one. A folder name isn't proof of a version. If the versions are missing, equal or unclear, the player asked to choose can select **OK** to request the other copy or **Not Now** to get a second prompt offering their own. Decline both to change nothing.
 
 Both players must agree before files are sent. **Only accept movesets from someone you trust:** plugins are programs. Hashes verify that the files match, not that they're safe. Unchanged files are copied locally; only the file list and changed or missing files need downloading. The game verifies a fresh folder before replacing the old one. This removes obsolete files from play and saves the previous folder under `mods/.share-backups/`. For a linked moveset, the backup is the link; the external source stays untouched.
+
+The owner can also agree **for this session only**. That copy is encrypted, is never added to your mods, and is gone when you close the game. If your own copy, or another mod on the same costume, is on, it is turned off for that session and the next game opens with theirs. Your files aren't changed, and your copy is turned on again once the game closes (after a crash or a power cut, at the next start).
+
+**Skyline plugins** outside a mod are compared the same way. The request says how many you don't have and how many aren't the same file as yours. `build/play.log` names each one with both hashes.
 
 A new fighter can often be [added without restarting](SKYLINE.md#mods-without-a-restart-windows). Replacing a loaded version needs a fresh game so the old plugin is no longer running. The game prepares it in the background or restarts if memory is low, then returns to the room. If the host updates, the room briefly closes and the host may have to let players back in. Wait for everyone to return before starting the match.
 

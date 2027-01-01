@@ -64,7 +64,7 @@ class OnlineMatch(unittest.TestCase):
 
     def test_game_setup_back(self):
         core = src('hle_rb_core.c')
-        self.assertIn('f_71017880c0_orig(c);', core, 'the game\'s own record built again from its panel')
+        self.assertIn('frame_record_orig(c);', core, 'the game\'s own record built again from its panel')
         self.assertIn('memcpy(online_rec[idx], P(u8, rec), ONLINE_REC); online_rec_have[idx] = 1;', core)
         # (the results page lost the loser's card and the names: the record's + 0xc, the fighter's number, stays the fight's)
         self.assertIn('rbm_record_back(G2W(rec, ONLINE_REC), online_rec[p], ONLINE_REC, keep); n++;', core)

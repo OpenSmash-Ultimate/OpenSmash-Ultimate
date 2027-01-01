@@ -109,6 +109,22 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual([h for h, _f, _own in self.run_of(table, 'fighter/a/camera/c80')], [mods.path_hash(win)])
         self.assertEqual([own for _h, _f, own in self.run_of(table, 'fighter/a/c00/camera')], [True])   # (the game's own keeps its files)
 
+    def test_a_file_of_all_the_games_costumes_is_the_mods_costumes_only(self):
+        """Vegito's cameras are over Captain Falcon's own, which his other costumes read too: the whole mod was refused."""
+        table = live_table.LiveTable(live_table.MemoryArc(table_of(self.GAME, ('fighter/a/c00/camera',))))
+        c00, c80 = 'camera/fighter/a/c00/win.nuanmb', 'camera/fighter/a/c80/win.nuanmb'
+        table.use_config({'new-dir-infos': ['fighter/a/camera/c80'], 'new-dir-infos-base': {}, 'share-to-vanilla': {}, 'share-to-added': {c00: [c80]},
+                          'new-dir-files': {'fighter/a/camera/c80': [c80]}})
+        was = table.file_of(table.path_index(c00))
+        self.assertFalse(table.own_file(c00, b'mod'))
+        self.assertEqual(live_table.for_its_costumes(table, c00, b'mod', [c80]), [c80])
+        self.assertIsNone(live_table.for_its_costumes(table, c00, b'mod', []))   # (no costume of its own has it: all get the mod's)
+        self.assertIsNone(live_table.for_its_costumes(table, 'fighter/a/model/body/c00/m.numdlb', b'mod', ['fighter/a/model/body/c80/m.numdlb']))
+        table.commit_files()
+        self.assertEqual(table.file_of(table.path_index(c00)), was)
+        self.assertNotEqual(table.file_of(table.path_index(c80))[1], was[1])
+        self.assertEqual([h for h, _flags, _own in self.run_of(table, 'fighter/a/camera/c80')], [mods.path_hash(c80)])
+
     def test_a_file_others_share_says_so(self):
         first, second = 'fighter/a/model/body/c80/m.numdlb', 'fighter/a/model/body/c81/m.numdlb'
         table = self.add({'new-dir-infos': ['fighter/a/c80', 'fighter/a/c81'], 'share-to-added': {first: [second]},

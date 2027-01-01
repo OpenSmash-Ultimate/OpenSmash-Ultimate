@@ -44,6 +44,8 @@ void fs_mod_added(const char *folder, int temporary);
 const char *fs_mod_listed(int i, int *since);   /* (the i-th mods folder the game reads, NULL past the last; since: added while it is open) */
 const char *fs_run_folder(void);       /* a folder of this game's own, gone after it */
 int live_game(void);
+int mod_share_session_on(void);        /* (hle_mod_share.c: this game begins with session copies) */
+void mod_share_session_made(void);
 u64 announcer_names(void);             /* (hle_announcer.c) */
 void announcer_again(Cpu *c, u64 before);
 int open_add_data(const char *path);   /* (hle_fs.c: the new files' data, past data.arc's end) */
@@ -533,8 +535,11 @@ static void frame_end(Cpu *c, const u64 args[8], void *unused) {
 int open_add_now(void) { return state == 2; }
 
 int open_add_can(void) {
-    return most_paths && !swap_waiting() && rt_symbol("arcrop_register_callback") && rt_code_patches_on() > 0;
+    return most_paths && (!swap_waiting() || mod_share_session_on()) && rt_symbol("arcrop_register_callback") && rt_code_patches_on() > 0;
 }
+
+/* A game that starts can take one now: its tables are read, and the mods it starts with are in them. */
+int open_add_ready(void) { return open_add_can() && ready() && (swap_waiting() ? swap_at_save() : swap_may_go()); }
 
 static void (*say_part)(float part, const char *detail);
 static void tool_goes_on(unsigned ms) {   /* (about ten seconds a moveset; the bar never says it is done before it is) */
@@ -604,6 +609,7 @@ int open_add_try(const char *names, void (*progress)(float part, const char *det
     SAY("%s in %.1f s", made ? "the longer tables are made" : "not in the open game: looked", (double)(GetTickCount64() - t0) / 1000);
     if (made) {
         InterlockedExchange(&state, 1);
+        mod_share_session_made();
         while (state == 1 || state == 2) {
             progress(0.85f, more_wait == 2 ? "Almost there! It goes on once you leave the fighter select screen."
                           : more_wait ? "Almost there! It goes on once you are back in the menus." : "One moment...");
