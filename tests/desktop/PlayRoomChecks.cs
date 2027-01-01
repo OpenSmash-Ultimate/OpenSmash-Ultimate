@@ -61,7 +61,7 @@ static class PlayRoomChecks
         bool Asking() => Get<object?>("_roomAsking") != null;
         object? Question() => Get<object?>("_modalShown");
         string? asked = null; Task started = Task.CompletedTask;
-        surface.ActionRequested += id => { if (id.StartsWith("room:")) { asked = id; started = (Task)typeof(MainWindow).GetMethod("StartRoom", Any)!.Invoke(window, [id == "room:host"])!; } };
+        surface.ActionRequested += id => { if (id.StartsWith("room:")) { asked = id; started = (Task)typeof(MainWindow).GetMethod("StartRoom", Any)!.Invoke(window, [id == "room:host", null])!; } };
 
         // down from Vanilla's menu, and back up again
         Frame(); surface.Activate("play:open:vanilla"); Frame(); surface.Activate("play:vanilla:room"); Frame("room");

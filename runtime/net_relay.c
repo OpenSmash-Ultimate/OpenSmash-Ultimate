@@ -329,7 +329,8 @@ static void name_from_file(void) {
     snprintf(name, sizeof name, "%s", line);
 }
 
-/* The launcher's Host / Join (SSBU_PRIVATE_PLAY=host, or a host's room code to join): this start only, the saved
+/* The launcher's Host / Join (SSBU_PRIVATE_PLAY=host, or a host's room code to join; host:<code>, a room in an official
+ * lobby, whose code the launcher made: room_code.h lobby_room_read): this start only, the saved
  * settings stay as they are. It wins over SSBU_NET_RELAY and SSBU_NET_ROOM, which the macOS and Linux scripts set from
  * those settings. 0: none of it, 1: Host, 2: Join. */
 static const char *private_target(void) {
@@ -338,7 +339,16 @@ static const char *private_target(void) {
 }
 int net_private_play(void) {
     const char *v = private_target();
-    return !v ? 0 : !_stricmp(v, "host") ? 1 : 2;
+    return !v ? 0 : !_stricmp(v, "host") || !_strnicmp(v, "host:", 5) ? 1 : 2;
+}
+/* The room in an official lobby that Host / Join is about: its region's id and its code (12 bytes), else NULL. */
+static const char *private_lobby(char *code) {
+    const char *v = private_target();
+    return v ? lobby_room_read(!_strnicmp(v, "host:", 5) ? v + 5 : v, code) : NULL;
+}
+int net_private_lobby(void) {
+    char code[12];
+    return private_lobby(code) != NULL;
 }
 
 static void configure_from_files(void) {
@@ -438,7 +448,10 @@ static BOOL CALLBACK configure_once(PINIT_ONCE once, void *param, void **ctx) {
     }
     const char *h = getenv("SSBU_NET_HOST"), *r = getenv("SSBU_NET_RELAY"), *v;
     hosting = h && *h && strcmp(h, "0");
-    if (private_target()) { r = private_target(); hosting = 0; }
+    char lobby_code[12];
+    const char *lobby_region = private_lobby(lobby_code);
+    if (private_target()) { r = lobby_region ? "auto" : private_target(); hosting = 0; }
+    if (lobby_region) { net_region_use(net_region_index(lobby_region)); snprintf(room, sizeof room, "%s", lobby_code); room_named = 1; }
     if (r && !_stricmp(r, "host")) hosting = 1;   /* (the macOS and Linux launchers pass the file's first word) */
     if ((v = getenv("SSBU_NET_PORT")) && atoi(v) > 0 && atoi(v) < 65536) port = (u16)atoi(v);
     if (!private_target() && (v = getenv("SSBU_NET_ROOM")) && *v) { snprintf(room, sizeof room, "%s", v); room_named = 1; }
@@ -3214,6 +3227,7 @@ int net_peer_quality(NetPeerQ *out, int max) {
  * 2 only one for this network. */
 int net_share_code(char out[12]) {
     start();
+    if (net_private_play() == 1 && private_lobby(out)) return 1;
     LONG u = upnp_state;
     if (!configured || !hosting || relay_sock == INVALID_SOCKET || !u) return 0;
     unsigned a, b, c, d;

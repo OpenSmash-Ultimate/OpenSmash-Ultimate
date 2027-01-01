@@ -21,10 +21,11 @@ namespace OpenSmash.Core
 
         const string Digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-        /// <summary>the environment of one game start: this start only, the saved settings stay as they are</summary>
+        /// <summary>the environment of one game start: this start only, the saved settings stay as they are. A host's code: the room
+        /// is in an official lobby (NewLobbyRoom); none: this PC is the server</summary>
         public static Dictionary<string, string> Environment(bool host, string code) => new()
         {
-            [Variable] = host ? "host" : (code ?? "").Replace(" ", ""),
+            [Variable] = !host ? (code ?? "").Replace(" ", "") : IsLobbyRoom(code) ? "host:" + code : "host",
         };
 
         public const string Variable = "SSBU_PRIVATE_PLAY";
@@ -48,7 +49,7 @@ namespace OpenSmash.Core
                 {
                     if (between == @"\s" && plain.Trim().Length != m.Length) continue;   // (two words of a sentence are no code)
                     string code = (m.Groups[1].Value + "-" + m.Groups[2].Value).ToUpperInvariant().Replace('O', '0').Replace('I', '1').Replace('L', '1');
-                    if (ReadRoomCode(code, out _, out _)) return code;
+                    if (ReadRoomCode(code, out _, out _) || IsLobbyRoom(code)) return code;
                 }
             return null;
         }
@@ -123,37 +124,207 @@ namespace OpenSmash.Core
             return HostAnswer.Silent;
         }
 
-        /// <summary>whether the router opens the hosting port by UPnP and its own address is on the internet. Windows
-        /// only (elsewhere: true, nothing to warn of). Slow (seconds): off the window's thread.</summary>
-        public static bool RouterOpensPorts()
+        /// <summary>Opens: friends on the internet reach a hosted room. BehindAnother: the router opened the port, but its own address
+        /// is not on the internet (the provider's box, or its shared addresses, in front of it). Refuses: no port opened</summary>
+        public enum RouterAnswer { Opens, BehindAnother, Refuses }
+
+        // A room in an official lobby, for a host whose router lets nobody in: a code typed where a room code goes, which holds the
+        // lobby's region and no address (runtime/room_code.h lobby_room_read).
+        static readonly Dictionary<char, string> LobbyLetters = new() { ['E'] = "eu", ['N'] = "na-east", ['S'] = "sa" };
+
+        /// <summary>a new code of a room in that region's official lobby, XXXXX-XXXXX</summary>
+        public static string NewLobbyRoom(ServerRegion region)
         {
-            if (!OperatingSystem.IsWindows()) return true;
+            char first = LobbyLetters.FirstOrDefault(l => l.Value == region?.Id).Key;
+            string code = (first == 0 ? 'E' : first) + "" + Digits[RandomNumberGenerator.GetInt32(2, 10)] + string.Concat(Enumerable.Range(0, 7).Select(_ => Digits[RandomNumberGenerator.GetInt32(32)]));
+            code += LobbyCheck(code);
+            return code[..5] + "-" + code[5..];
+        }
+        static char LobbyCheck(string nine) => Digits[nine.Select((c, i) => (2 * i + 1) * Digits.IndexOf(c)).Sum() & 31];
+        /// <summary>whether a room code's first letter can be this one: an address's is 0 to 7, a lobby's its region's</summary>
+        public static bool FirstLetter(char c) => c is >= '0' and <= '7' || LobbyLetters.ContainsKey(c);
+        static string NormalizeLobbyCode(string text) => string.Concat((text ?? "").Where(c => c != '-' && c != ' ')).ToUpperInvariant().Replace('O', '0').Replace('I', '1').Replace('L', '1');
+        /// <summary>whether it is the code of a room in an official lobby</summary>
+        public static bool IsLobbyRoom(string text)
+        {
+            string code = NormalizeLobbyCode(text);
+            return code.Length == 10 && code.All(c => Digits.Contains(c)) && LobbyLetters.ContainsKey(code[0]) && code[1] is >= '2' and <= '9' && code[9] == LobbyCheck(code[..9]);
+        }
+
+        public enum LobbyAnswer { Found, Empty, NoAnswer, NoNetwork, Unauthorized }
+
+        // 13.0.5 main module build id (runtime/hle_frame_rate.c FR_BUILD): required by official lobbies on protocol 2.
+        const string MainBuildId = "21450C647B8C5940ED5B68218EA128FD3C5D597D";
+
+        // Official lobbies isolate protocol 2 (the game's default, runtime/net.h NET_PROTOCOL_DEFAULT)
+        // from protocol 3. Check protocol 2 first (PONG players counts members in this room code),
+        // then protocol 3 (PONG code_players) so hosts on either protocol are found.
+        public static async Task<LobbyAnswer> AskLobbyRoomAsync(string text, string ticket, string root = null, int tries = 2, int waitMs = 1200)
+        {
+            if (!IsLobbyRoom(text)) return LobbyAnswer.Empty;
+            string raw = NormalizeLobbyCode(text);
+            string code = raw[..5] + "-" + raw[5..];
+            string server = OfficialLobby.Override(root) ?? ServerRegion.ById(LobbyLetters[raw[0]])?.Lobby ?? OfficialLobby.Default;
+            int colon = server.LastIndexOf(':');
+            string host = colon > 0 ? server[..colon] : server;
+            int port = colon > 0 && int.TryParse(server[(colon + 1)..], out int parsed) ? parsed : OfficialLobby.Port;
+
+            byte[] auth = System.Text.Encoding.UTF8.GetBytes(ticket ?? "");
+            if (auth.Length > ushort.MaxValue) return LobbyAnswer.Unauthorized;
+
+            IPAddress address;
+            try
+            {
+                var addresses = await Dns.GetHostAddressesAsync(host).ConfigureAwait(false);
+                address = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
+                if (address == null) return LobbyAnswer.NoNetwork;
+            }
+            catch (SocketException e) when (e.SocketErrorCode is SocketError.NetworkUnreachable or SocketError.NetworkDown or SocketError.HostUnreachable or SocketError.AddressNotAvailable or SocketError.HostNotFound or SocketError.TryAgain)
+            {
+                return LobbyAnswer.NoNetwork;
+            }
+            catch (SocketException)
+            {
+                return LobbyAnswer.NoAnswer;
+            }
+
+            var v2 = await AskLobbyProtocolAsync(address, port, code, auth, protocol: 2, tries, waitMs).ConfigureAwait(false);
+            if (v2 is LobbyAnswer.Found or LobbyAnswer.Unauthorized or LobbyAnswer.NoNetwork) return v2;
+            var v3 = await AskLobbyProtocolAsync(address, port, code, auth, protocol: 3, tries, waitMs).ConfigureAwait(false);
+            if (v3 is LobbyAnswer.Found or LobbyAnswer.Unauthorized or LobbyAnswer.NoNetwork) return v3;
+            return v2 == LobbyAnswer.Empty || v3 == LobbyAnswer.Empty ? LobbyAnswer.Empty : LobbyAnswer.NoAnswer;
+        }
+
+        static async Task<LobbyAnswer> AskLobbyProtocolAsync(IPAddress address, int port, string code, byte[] auth, byte protocol, int tries, int waitMs)
+        {
+            // Same JOIN as runtime/net_relay.c, empty mod set, optional ticket and client level.
+            byte[] nonce = RandomNumberGenerator.GetBytes(8);
+            byte[] Packet(byte type, int length)
+            {
+                var bytes = new byte[length];
+                bytes[0] = (byte)'S';
+                bytes[1] = (byte)'N';
+                bytes[2] = protocol;
+                bytes[3] = type;
+                nonce.CopyTo(bytes, 4);
+                return bytes;
+            }
+
+            int head = protocol == 2 ? 123 : 121;
+            var join = Packet(1, head + (auth.Length == 0 ? 0 : 4 + auth.Length) + 4);
+            System.Text.Encoding.ASCII.GetBytes(code).CopyTo(join, 12);
+            "check"u8.CopyTo(join.AsSpan(44));
+            if (protocol == 2)
+            {
+                System.Text.Encoding.ASCII.GetBytes(MainBuildId).CopyTo(join, 76);
+                "WS"u8.CopyTo(join.AsSpan(116));
+                join[121] = 6; // SIM_VERSION
+            }
+            else
+            {
+                join[119] = 6; // SIM_VERSION
+            }
+            if (auth.Length > 0)
+            {
+                "TK"u8.CopyTo(join.AsSpan(head));
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(join.AsSpan(head + 2), (ushort)auth.Length);
+                auth.CopyTo(join, head + 4);
+            }
+            "CV"u8.CopyTo(join.AsSpan(join.Length - 4));
+            join[^1] = 3; // NET_CLIENT_LEVEL
+
+            try
+            {
+                using var udp = new UdpClient(AddressFamily.InterNetwork);
+                udp.Connect(address, port);
+                var ping = Packet(4, 30);
+                nonce.CopyTo(ping, 12); // echoed by PONG
+                ping[28] = ping[29] = 0xff;
+                bool joined = false;
+                try
+                {
+                    for (int i = 0; i < tries; i++)
+                    {
+                        using var deadline = new System.Threading.CancellationTokenSource(waitMs);
+                        var request = joined ? ping : join;
+                        await udp.SendAsync(request, request.Length).ConfigureAwait(false);
+                        while (!deadline.IsCancellationRequested)
+                        {
+                            UdpReceiveResult got;
+                            try { got = await udp.ReceiveAsync(deadline.Token).ConfigureAwait(false); }
+                            catch (OperationCanceledException) { break; }
+                            var b = got.Buffer;
+                            if (b.Length < 12 || b[0] != 'S' || b[1] != 'N' || b[2] != protocol || !b.AsSpan(4, 8).SequenceEqual(nonce)) continue;
+                            if (b[3] == 3 && b.Length >= 13) // REJECT
+                                return b[12] == 7 ? LobbyAnswer.Unauthorized : LobbyAnswer.NoAnswer;
+                            if (b[3] == 2 && b.Length >= 26 && !joined) // WELCOME
+                            {
+                                joined = true;
+                                Buffer.BlockCopy(b, 16, ping, 20, 8);
+                                await udp.SendAsync(ping, ping.Length).ConfigureAwait(false);
+                            }
+                            if (joined && b[3] == 5)
+                            {
+                                if (protocol == 2 && b.Length >= 17)
+                                    return ((b[12] << 8) | b[13]) >= 2 ? LobbyAnswer.Found : LobbyAnswer.Empty;
+                                if (protocol == 3 && b.Length >= 21)
+                                    return ((b[19] << 8) | b[20]) >= 2 ? LobbyAnswer.Found : LobbyAnswer.Empty;
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    if (joined)
+                    {
+                        try { await udp.SendAsync(Packet(8, 12), 12).ConfigureAwait(false); }
+                        catch (SocketException) { }
+                    }
+                }
+            }
+            catch (SocketException e) when (e.SocketErrorCode is SocketError.NetworkUnreachable or SocketError.NetworkDown or SocketError.HostUnreachable or SocketError.AddressNotAvailable or SocketError.HostNotFound or SocketError.TryAgain)
+            {
+                return LobbyAnswer.NoNetwork;
+            }
+            catch (SocketException) { }
+            return LobbyAnswer.NoAnswer;
+        }
+
+        /// <summary>whether the router opens the hosting port by UPnP and its own address is on the internet. Windows
+        /// only (elsewhere: Opens, nothing to warn of). Slow (seconds): off the window's thread.</summary>
+        public static RouterAnswer AskRouter()
+        {
+            if (!OperatingSystem.IsWindows()) return RouterAnswer.Opens;
             try
             {
                 var type = Type.GetTypeFromProgID("HNetCfg.NATUPnP");
-                if (type == null) return false;
+                if (type == null) return RouterAnswer.Refuses;
                 object nat = Activator.CreateInstance(type);
                 object maps = Get(nat, "StaticPortMappingCollection");
-                if (maps == null) return false;   // (no UPnP router)
+                if (maps == null) return RouterAnswer.Refuses;   // (no UPnP router)
                 object map = null;
                 bool ours = false;
                 try { map = Get(maps, "Item", Port, "UDP"); } catch { }   // (none yet)
                 if (map == null)
                 {
                     string local = LocalAddress();
-                    if (local == null) return false;
+                    if (local == null) return RouterAnswer.Refuses;
                     map = maps.GetType().InvokeMember("Add", BindingFlags.InvokeMethod, null, maps,
                         new object[] { Port, "UDP", Port, local, true, "SSBU netplay relay" });
                     ours = true;
                 }
-                if (map == null) return false;
+                if (map == null) return RouterAnswer.Refuses;
                 string outside = Get(map, "ExternalIPAddress") as string;
                 if (ours)
                     maps.GetType().InvokeMember("Remove", BindingFlags.InvokeMethod, null, maps, new object[] { Port, "UDP" });
-                return Reachable(outside);
+                return RouterSays(outside);
             }
-            catch { return false; }
+            catch { return RouterAnswer.Refuses; }
         }
+
+        /// <summary>the answer of a router that opened the port, by the address it says it has outside</summary>
+        public static RouterAnswer RouterSays(string outside) => Reachable(outside) ? RouterAnswer.Opens
+            : IPAddress.TryParse(outside ?? "", out var ip) && ip.AddressFamily == AddressFamily.InterNetwork && !ip.Equals(IPAddress.Any) ? RouterAnswer.BehindAnother : RouterAnswer.Refuses;
 
         static object Get(object target, string name, params object[] args) =>
             target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, args);

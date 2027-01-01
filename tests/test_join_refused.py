@@ -34,6 +34,7 @@ static char no_port[64];
 static void start(void) {}
 static int net_unreachable(void) { return 0; }
 static int net_private_play(void) { return 2; }   /* (Join) */
+static int net_private_lobby(void) { return 0; }   /* (... with a friend's own code, not a Host online one) */
 static int net_share_code(char *code) { (void)code; return 0; }
 static void copy_room_code(void) {}
 static int game_fight_on(void) { return 0; }

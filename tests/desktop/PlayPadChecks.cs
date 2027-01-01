@@ -92,12 +92,52 @@ static class PlayPadChecks
         Go("RAA", "play:mods", "the preset played last"); Say(asked.Contains("play"), "the game is asked for");
 
         // ---- a private room ----
+        Go("DRADADDA", "play:room:friends", "opening the friends list"); Say(asked.Contains("room:friends"), "friends requested");
+        // Verify themed in-app Friends page and Back returning to Private Room
+        s.OpenFriendsPage("mods", "Cesar#0001");
+        s.SetFriendsState(
+        [
+            new FriendEntry("Alex#1042", "friend", true, true, "N4K2M-9P3QT", true, "invite", "pending", true, false, "N4K2M-9P3QT"),
+            new FriendEntry("Daniel#7721", "friend", true, false, "E2ABC-DEFGN", false, "invite", "accepted", false, true, "E2ABC-DEFGN"),
+            new FriendEntry("Carlos#3310", "friend", true, true, null, false, null, null, false, false, null),
+            new FriendEntry("Miguel#5504", "friend", true, false, null, false, null, null, false, false, null),
+            new FriendEntry("Sofia#8890", "received", false, false, null, false, null, null, false, false, null),
+            new FriendEntry("Mateo#4120", "friend", false, false, null, false, null, null, false, false, null),
+        ], "Paired with Daniel#7721 as Host. Start when ready!", false, false, true, true,
+        new FriendPairState(true, "E2ABC-DEFGN", "Daniel#7721", false, "invite", false));
+        Step(); Step();
+        Say(s.CurrentView == "friends", "themed friends page opens");
+        if (Environment.GetEnvironmentVariable("SSBU_TEST_PICTURES") is { Length: > 0 } friendsPicDir)
+        {
+            Directory.CreateDirectory(friendsPicDir);
+            using var ff = window.CaptureRenderedFrame();
+            ff?.Save(Path.Combine(friendsPicDir, "friends-themed.png"));
+        }
+        Go("B", "play:room:friends", "back from themed friends returns to Private Room", home: false);
         Go("DRADAA", "play:room:host", "hosting a room"); Say(asked.Contains("room:host"), "the room is asked for");
         Go("DRADADA", "key:0", "joining starts on the keyboard for the code"); Say(Hint("B") == "Cancel", "with nothing typed back leaves it");
         Go("AB", "key:0", "back takes a letter away", home: false); Go("B", "play:room:code", "and leaves the empty keyboard", home: false); Go("B", "play:room:join", "then the page", home: false); Go("BB", "play:open:vanilla", "and so on to the panels", home: false);
         Go("DRADADA", "key:0", "the keyboard again"); foreach (char c in "3Z00003F43") s.Activate("key:" + char.ToLowerInvariant(c)); Step(); Say(At() == "key:done", "a whole code goes on to Done");
         Go("AA", "play:room:go", "Done, then Join", home: false); Say(asked.Contains("room:join"), "the room is joined");
         var warned = s.RoomWarn("The host does not answer", "Words", "Try again", "Join anyway", main: true); Step(); Step(); Say(At() == "modal:yes", "a host that does not answer: the box starts on Try again"); Press("east"); Say(warned.Result == "no", "back answers it");
+        // (SSBU_TEST_PICTURES=<folder>: what the player sees)
+        void Picture(string name) { if (Environment.GetEnvironmentVariable("SSBU_TEST_PICTURES") is { Length: > 0 } to) { Step(3); using var f = window.CaptureRenderedFrame(); f?.Save(Path.Combine(to, name + ".png")); } }
+        foreach (bool behind in new[] { true, false })
+        {
+            var router = s.RouterWarn(behind); Step(); Step(); Picture(behind ? "router-behind" : "router-refuses");
+            Say(At() == "modal:yes", "a router that keeps friends out: the box starts on Host online"); Press("south"); Say(router.Result == "yes", "and confirm takes it");
+            router = s.RouterWarn(behind); Step(); s.Activate("modal:also"); Say(router.Result == "also", "hosting all the same is there too");
+        }
+        if (Environment.GetEnvironmentVariable("SSBU_TEST_PICTURES") is { Length: > 0 })
+            foreach (string tongue in new[] { "de", "fr", "ja" })
+            {
+                Environment.SetEnvironmentVariable("SSBU_UI_LANGUAGE", tongue); OpenSmash.Launcher.UiLocale.Select(tongue);
+                _ = s.RouterWarn(true); Step(); Picture("behind-" + tongue); s.Activate("modal:no"); Environment.SetEnvironmentVariable("SSBU_UI_LANGUAGE", null); OpenSmash.Launcher.UiLocale.Select("en");
+            }
+        Home();
+        // (a friend types the code of a room in the lobby where a room code goes)
+        Set("_roomTyped", ""); asked.Clear(); Go("DRADADA", "key:0", "the keyboard for a lobby room's code"); foreach (char c in "E2ABCDEFGN") s.Activate("key:" + char.ToLowerInvariant(c)); Step(); Say(At() == "key:done", "a lobby room's code is a whole code");
+        Go("AA", "play:room:go", "Done, then Join", home: false); Say(asked.Contains("room:join") && s.RoomCode == "E2ABC-DEFGN", "and it is joined");
 
         // ---- confirm twice: starts the game, and neither ends nor begins a download ----
         void Quick(string control) { pads.Held.Add(control); s.PollMenuPads(); pads.Held.Remove(control); s.PollMenuPads(); Dispatcher.UIThread.RunJobs(); Step(.12); }

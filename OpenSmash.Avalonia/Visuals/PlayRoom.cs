@@ -37,16 +37,18 @@ public sealed partial class ClassicSurface
         // (the line under the two is about the one that is chosen)
         bool join = !RoomLooking && _playOpen == id && _sel == 1; string same = panel.Id == "mods" ? "Everyone in the room needs the same mods." : "";
         string trust = UiLocaleText("Send it only to people you trust: it holds your internet address.");
-        return new(id, "Private room", "", join ? "Your friend gets the code when they host." : "The game copies your room code when it starts.", RoomLooking ? [doing, stop] :
+        bool friends = !RoomLooking && _playOpen == id && _sel == 2;
+        return new(id, "Private room", "", friends ? "Invite or join a friend through your account." : join ? "Your friend gets the code when they host." : "The game copies your room code when it starts.", RoomLooking ? [doing, stop] :
         [
             new("play:room:host", "Host", "In the game: Local Wireless > Create a Room.", true, on),
             new("play:room:join", "Join", "Type or paste your friend's room code.", true, on),
-        ], join ? same : same != "" ? trust + "\n" + UiLocaleText(same) : trust);
+            new("play:room:friends", "Friends", "Invite a friend or join their room.", true, on),
+        ], friends ? "" : join ? same : same != "" ? trust + "\n" + UiLocaleText(same) : trust);
     }
 
     // Two buttons of the size of Vanilla's, one over the other, beside the logo in a head of the room's mark. The code's page is laid out alike, with its own mark whole.
     static MenuLook RoomLook => new(_ =>
-        [[(168, 106), (708, 144), (702, 316), (138, 292)], [(136, 314), (700, 338), (680, 498), (112, 496)]],
+        [[(168, 94), (708, 121), (702, 235), (148, 213)], [(146, 229), (700, 251), (686, 369), (129, 350)], [(127, 366), (684, 385), (670, 502), (110, 490)]],
         (13.5f, 17), (1022, 272), (35, 17), (1702, 240), 0, new(800, 40, 444, 464), .5f, new(66, 520, 770, 76), Big: .7f, Behind: "room");
     static MenuLook CodeLook => new(_ =>
         [[(158, 130), (836, 160), (826, 316), (134, 306)], [(132, 328), (470, 333), (452, 458), (114, 460)], [(496, 333), (824, 338), (814, 454), (478, 458)]],
@@ -77,15 +79,24 @@ public sealed partial class ClassicSurface
     public void RoomAskEnd(object asked) { if (RoomAsked(asked)) RoomStop(); }
     void RoomStop() { _roomAsking = null; _hover = ""; _sel = CodeOpen ? 2 : 0; InvalidateVisual(); }
 
-    /// <summary>a question about the answer: "yes", "mid" or "no" (also when it is closed without one: another page)</summary>
-    public Task<string> RoomWarn(string title, string text, string yes, string mid = "", string small = "", bool main = false)
+    /// <summary>a question about the answer: "yes", "mid", "also" or "no" (also when it is closed without one: another page)</summary>
+    public Task<string> RoomWarn(string title, string text, string yes, string mid = "", string small = "", bool main = false, string also = "")
     {
         var answer = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _modal = new Prompt { Title = title, Body = text, Small = small, Main = main, Waits = true, Yes = yes, Mid = mid, No = "Back", OnYes = () => answer.TrySetResult("yes"), OnMid = () => answer.TrySetResult("mid"), OnNo = () => answer.TrySetResult("no") };
+        _modal = new Prompt { Title = title, Body = text, Small = small, Main = main, Waits = true, Yes = yes, Mid = mid, Also = also, No = "Back", OnYes = () => answer.TrySetResult("yes"), OnMid = () => answer.TrySetResult("mid"), OnAlso = also == "" ? null : () => answer.TrySetResult("also"), OnNo = () => answer.TrySetResult("no") };
         UpdateNativeControls(); InvalidateVisual();
         return answer.Task;
     }
 
+    /// <summary>hosting is not possible as things are: why, and what to do. "yes" a room in the official lobby instead, "also" host anyway, "mid" that and no warning again, "no"</summary>
+    public Task<string> RouterWarn(bool behindAnother)
+    {
+        var answer = RoomWarn(behindAnother ? "Your router is behind another one" : "Your router did not open the port",
+            behindAnother ? "Your router opened the port, but your internet provider's box is in front of it and keeps friends out. Host online needs no open port: the game starts and copies a code for your friends." : "Friends outside your network may not be able to join. Host online needs no open port: the game starts and copies a code for your friends.",
+            "Host online", "Don't warn again",
+            behindAnother ? "To host here all the same: put that box in bridge mode, or forward UDP port 39420 in it to your router." : "To host here all the same: turn on UPnP in your router, or forward UDP port 39420 to this PC.", main: true, also: "Host anyway");
+        return answer;
+    }
     /// <summary>opens the private room's menu under a panel's</summary>
     public void OpenRoomMenu(string panel) { if (!Busy) OpenPlayMenu(panel + "/room"); }
 
@@ -108,9 +119,9 @@ public sealed partial class ClassicSurface
 
     // (O is written 0, and I and L are 1, as the game reads them: no code has these letters)
     static string CodeOnly(string text) => string.Concat(OpenSmash.Core.PrivatePlay.CleanCode(text).Where(char.IsAsciiLetterOrDigit).Take(CodeLetters)).Replace('O', '0').Replace('I', '1').Replace('L', '1');
-    // The letters that cannot be right: U is in no code, and the first one is 0 to 7. With none of them it is all of it.
-    static bool BadLetter(string code, int i) => code[i] == 'U' || i == 0 && code[0] > '7';
-    static bool IsCode(string typed) => typed.Length == CodeLetters && OpenSmash.Core.PrivatePlay.ReadRoomCode(typed, out _, out _);
+    // The letters that cannot be right: U is in no code, and few can be the first. With none of them it is all of it.
+    static bool BadLetter(string code, int i) => code[i] == 'U' || i == 0 && !OpenSmash.Core.PrivatePlay.FirstLetter(code[0]);
+    static bool IsCode(string typed) => typed.Length == CodeLetters && (OpenSmash.Core.PrivatePlay.ReadRoomCode(typed, out _, out _) || OpenSmash.Core.PrivatePlay.IsLobbyRoom(typed));
     bool RoomRight()
     {
         if (IsCode(_roomTyped)) { _roomWrong = false; _roomSays = ""; return true; }
@@ -152,6 +163,7 @@ public sealed partial class ClassicSurface
     {
         switch (id)
         {
+            case "play:room:friends": if (!Busy && _roomAsking == null) ActionRequested?.Invoke("room:friends"); return true;
             case "play:room:host": if (!Busy && _roomAsking == null) ActionRequested?.Invoke("room:host"); return true;
             case "play:room:join": if (_roomAsking == null) OpenRoomCode(); return true;
             case "play:room:stop": if (Now - _roomAskedAt > .6) RoomStop(); return true;   // (not by the second half of a double click on what was there)
