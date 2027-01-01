@@ -630,6 +630,7 @@ static int scale_skipped(u32 w, u32 h) {
 /* The host size of a w x h render target. It depends on the game's size only (never the format
  * or depth), so a colour target and the depth target drawn with it always match. A target too
  * big to scale stays at the game's size. */
+static void depth_copy_dirty(Surface *s);   /* (below: a copy of this depth is out of date) */
 static void scaled_size(u32 w, u32 h, u32 *hw, u32 *hh) {
     *hw = w; *hh = h;
     if (render_scale == 1.0f || scale_skipped(w, h)) return;
@@ -734,6 +735,7 @@ static id<MTLRenderCommandEncoder> render_pass(const Targets *t) {
     }
     if (t->depth) {
         Surface *s = t->depth;
+        if (s->clear & 6) depth_copy_dirty(s);
         rp.depthAttachment.texture = s->tex;
         rp.depthAttachment.loadAction = s->clear & 2 ? MTLLoadActionClear : MTLLoadActionLoad;
         rp.depthAttachment.clearDepth = s->clear_depth;
@@ -3208,6 +3210,21 @@ static void bind_resources(const u32 *regs, const CbBinding cb[STAGES][18], int 
         out->tex[k] = get_texture(tic, shader_msl_texture(&s->info.tex[k]), shadow);
         if (k < nsmp) out->smp[k] = get_sampler(tsc, shadow, out->tex[k].integer);
         params->swz[stage][k] = (tic[0] >> 19) & 0xFFF;
+        /* A 24-bit depth buffer read as a texture (gpu_d3d11.c's depth_green_red): the hardware gives the depth in green
+         * (S8Z24), surface_srv's view in red. The game's depth reads ask for green, which read 0 here before. */
+        Surface *ds = out->tex[k].surface;
+        if (ds && ds->depth && (ds->format == 0x14 || ds->format == 0x15 || ds->format == 0x16)) {
+            u32 swz = params->swz[stage][k], swapped = 0;
+            for (int i = 0; i < 4; i++) {
+                u32 c = (swz >> (3 * i)) & 7;
+                swapped |= (c == 3 ? 2u : c == 2 ? 3u : c) << (3 * i);
+            }
+            params->swz[stage][k] = swapped;
+        }
+        /* a B5G6R5 target read through a B5G6R5 header (the stadiums' screens): red and blue exchanged, as gpu_d3d11.c
+         * does (gpu_texture.h) */
+        Surface *of = out->tex[k].surface;
+        if (of && !of->depth && rt565_read_swaps(of->format, tic[0] & 0x7F)) params->swz[stage][k] = swz_swap_rb(params->swz[stage][k]);
         /* Before macOS 26 a sampler has no LOD bias: the TSC's (13 bits, signed, 1/256ths) goes to
          * the shader above the swizzle's 12 bits, for the translator to apply (its swizzle reads
          * only those 12) */
@@ -3229,6 +3246,52 @@ static void bind_resources(const u32 *regs, const CbBinding cb[STAGES][18], int 
                     (tsc[0] >> 3) & 7, tsc[1] & 0xFF, ok ? "" : "(format unknown) ", out->tex[k].tex != dummy_texture(shader_msl_texture(&s->info.tex[k]), shadow) ? "bound" : "NOT BOUND",
                     rt ? " (render target)" : "");
         }
+    }
+}
+
+/* A draw that samples its own depth target while it writes neither depth nor stencil (soft
+ * particles; the backgrounds of the Final Smashes and of the KO zoom, whose fade by the scene's
+ * depth is all of their alpha): Direct3D gives it a read-only view of the bound target
+ * (gpu_d3d11.c dsv_ro). Metal may not read an attachment of the open pass, so such a draw reads a
+ * copy of the depth, made with the pass ended, and kept until the depth is written again. */
+static struct { Surface *of; u64 guest; u32 w, h; int dirty; id<MTLTexture> tex, srv[2][2]; } depth_copy;
+
+static void depth_copy_dirty(Surface *s) { if (!s || depth_copy.of == s) depth_copy.dirty = 1; }
+
+static void depth_copy_rebind(StageBinds *b, u32 ntex, Surface *zt) {
+    for (u32 k = 0; k < ntex; k++) {
+        Surface *s = b->tex[k].surface;
+        if (s != zt || !b->tex[k].tex) continue;
+        int o = -1, a = 0;
+        for (int i = 0; i < 2 && o < 0; i++)
+            for (int j = 0; j < 2; j++) if (s->srv[i][j] == b->tex[k].tex) { o = i; a = j; break; }
+        if (o < 0) continue;
+        if (depth_copy.of != s || depth_copy.guest != s->guest || depth_copy.w != s->hw || depth_copy.h != s->hh ||
+            depth_copy.dirty || s->clear || !depth_copy.tex) {
+            if (s->clear) settle(s);
+            if (attached(s)) end_encoding();
+            if (!depth_copy.tex || depth_copy.tex.width != s->tex.width || depth_copy.tex.height != s->tex.height ||
+                depth_copy.tex.pixelFormat != s->tex.pixelFormat) {
+                MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:s->tex.pixelFormat
+                                                                                              width:s->tex.width height:s->tex.height mipmapped:NO];
+                td.storageMode = MTLStorageModePrivate;
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
+                depth_copy.tex = [dev newTextureWithDescriptor:td];
+                if (!depth_copy.tex) { depth_copy.of = NULL; return; }
+            }
+            for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) depth_copy.srv[i][j] = nil;
+            [blits() copyFromTexture:s->tex toTexture:depth_copy.tex];
+            depth_copy.of = s; depth_copy.guest = s->guest; depth_copy.w = s->hw; depth_copy.h = s->hh; depth_copy.dirty = 0;
+        }
+        if (!depth_copy.srv[o][a]) {   /* (the same view as surface_srv's of the target) */
+            id<MTLTexture> v = s->srv[o][a];
+            if (v == s->tex) depth_copy.srv[o][a] = depth_copy.tex;
+            else depth_copy.srv[o][a] = [depth_copy.tex newTextureViewWithPixelFormat:v.pixelFormat textureType:a ? MTLTextureType2DArray : MTLTextureType2D
+                                                                               levels:NSMakeRange(0, 1) slices:NSMakeRange(0, 1) swizzle:v.swizzle];
+        }
+        if (!depth_copy.srv[o][a]) continue;
+        b->tex[k].tex = depth_copy.srv[o][a];
+        b->tex[k].surface = NULL;   /* (not the attachment any more: set_resources binds it) */
     }
 }
 
@@ -3698,6 +3761,15 @@ void gfx_draw(const u32 *regs, const CbBinding cb[STAGES][18], int indexed) {
         gfx_stat_skipped++;
         leave();
         return;
+    }
+
+    if (tg.depth) {   /* its own depth target sampled: a copy when the draw only reads it; written: an earlier copy is out of date */
+        int writes = (regs[M_DEPTH_TEST] & 1 && regs[M_DEPTH_WRITE] & 1) || (regs[M_STENCIL_TEST] & 1);
+        if (writes) depth_copy_dirty(tg.depth);
+        else {
+            depth_copy_rebind(vbind, vs->info.ntex, tg.depth);
+            if (ps) depth_copy_rebind(pbind, ps->info.ntex, tg.depth);
+        }
     }
 
     /* everything at hand (any copies done): the draw itself, in its targets' render pass */
@@ -4522,6 +4594,7 @@ static int make_final(u32 w, u32 h) {
 }
 
 void gfx_present(u64 guest, u32 width, u32 height) {
+    depth_copy_dirty(NULL);   /* (a new copy each frame) */
     (void)width; (void)height;
     static int gated;
     if (!gated++ && enter()) { leave(); warm_gate(); }   /* (the first frame: the menus' first shaders) */
