@@ -150,7 +150,7 @@ class Install(unittest.TestCase):
         write(self.old / "ui/Thumbs.db", b"windows")
         self.assertEqual(now(), was)
         skin = self.old / "fighter/test/model/body/c80/skin.bin"
-        skin.rename(skin.with_name("x")).rename(skin.with_name("SKIN.bin"))
+        skin = skin.rename(skin.with_name("x")).rename(skin.with_name("SKIN.bin"))
         self.assertEqual(now(), was)
         for path, data in ((skin, b"common" * 3499 + b"commoN"), (self.old / "config.json", b"{}"),
                            (self.old / "ui/readme.txt", b"x"), (self.old / "settings.toml", b"x"), (self.old / "list.txt", b"x")):
