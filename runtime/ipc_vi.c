@@ -200,17 +200,18 @@ static int vi_slot_drawn(int slot) {
     return m && done >= m;
 }
 /* (vsync thread, at a refresh, before take_oldest) 1: the oldest queued buffer is not drawn yet - show nothing new now */
-/* On offline (no savestates, or outside a net fight: low_latency can release late enough that the card is still
- * drawing it), in an Online match (rb_online_match_now), for a few refreshes after a rollback's load (vi_rb_load),
+/* On outside a net fight (offline fights: low_latency can release late enough that the card is still drawing it; menus:
+ * below), in an Online match (rb_online_match_now), for a few refreshes after a rollback's load (vi_rb_load),
  * and everywhere with SSBU_VI_READY=2. */
 extern int rb_on;   /* (hle_rb_core.c) */
 static volatile int ready_grace;   /* (refreshes left after a vi_rb_load) */
 static LONG64 vi_ready_waited;   /* (the last refresh's wait for the card to finish drawing the oldest slot) */
 static int vi_ready_active(void) {
-    int rb_online_match_now(void), rb_net_fight_now(void), game_fight_on(void);   /* (hle_rb_core.c, hle_latency.c) */
-    /* (offline: in a fight only - the flashbacks were there; menus, movies and loads queue a picture and may submit
-     * nothing after it for a while, and the wait would then show nothing new for up to 50 ms a refresh) */
-    if ((!rb_net_fight_now() && game_fight_on()) || rb_online_match_now() > 0 || ready_on == 2) return 1;
+    int rb_online_match_now(void), rb_net_fight_now(void);   /* (hle_rb_core.c) */
+    /* (menus too: the job of a picture that has a fighter's portrait to read in outlasts the refresh, and the hand on the
+     * select screen jumped back to where it was three pictures before at every few fighters it went over. Measured from
+     * the start to that screen, movie and loads included: as many pictures a second as without the wait) */
+    if (!rb_net_fight_now() || rb_online_match_now() > 0 || ready_on == 2) return 1;
     if (ready_grace > 0) { ready_grace--; return 1; }
     return 0;
 }
