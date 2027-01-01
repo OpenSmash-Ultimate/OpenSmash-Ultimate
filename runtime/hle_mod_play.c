@@ -73,9 +73,12 @@ static void one_file(const char *file, const char *path, u64 size) {
     }
     put_file(path, kind, nth, h);
 }
-static void one_plugin(const char *file) {
+static void one_plugin(const char *file, const char *name) {
     u64 h; int kind;
-    if (content_of(file, &h, &kind)) put_file("plugin", kind, 0, h);
+    if (!content_of(file, &h, &kind)) return;
+    if (mod_play_plugin_offline(name)) kind = kind == MOD_PLAY_GAME ? MOD_PLAY_WAS_GAME : MOD_PLAY_LOOKS;
+    if (kind == MOD_PLAY_LOOKS) return;
+    put_file("plugin", kind, 0, h);
 }
 
 typedef void EachFile(const char *file, const char *rel, u64 size);
@@ -120,7 +123,7 @@ static void plugin_file(const char *file, const char *rel, u64 size) {
     const char *n = strrchr(rel, '/'), *e = strrchr(rel, '.');
     n = n ? n + 1 : rel;
     (void)size;
-    if (e && !strcmp(e, ".nro") && strncmp(rel, "prebuilt", 8) && !strstr(rel, "/prebuilt;/") && !mod_play_plugin_ours(n)) one_plugin(file);
+    if (e && !strcmp(e, ".nro") && strncmp(rel, "prebuilt", 8) && !strstr(rel, "/prebuilt;/") && !mod_play_plugin_ours(n)) one_plugin(file, n);
 }
 static void data_file(const char *file, const char *rel, u64 size) {
     const char *e = strrchr(rel, '.');
@@ -179,7 +182,7 @@ static void owner_line(const char *line) {   /* (plugins_all.txt: "<name>\t(stan
         char file[1400];
         snprintf(file, sizeof file, "%s/../../skyline/plugins/%s", rt_data_dir, t + 12);
         top_of(t + 12);
-        one_plugin(file);
+        one_plugin(file, t + 12);
         return;
     }
 }

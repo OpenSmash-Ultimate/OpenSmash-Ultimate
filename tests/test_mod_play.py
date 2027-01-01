@@ -78,6 +78,8 @@ int main(void) {
     CHECK(mod_play_plugin_kind((const unsigned char *)"only a voice, no script", 23) == MOD_PLAY_MAYBE);
     CHECK(mod_play_plugin_kind((const unsigned char *)"acmd", 4) == MOD_PLAY_MAYBE && mod_play_plugin_kind((const unsigned char *)"", 0) == MOD_PLAY_MAYBE);
     CHECK(mod_play_plugin_ours("libsmashline_plugin.nro") && !mod_play_plugin_ours("plugin.nro"));
+    CHECK(mod_play_plugin_offline("libtraining_modpack.nro") && mod_play_plugin_offline("libTraining_Modpack.nro"));
+    CHECK(!mod_play_plugin_offline("plugin.nro") && !mod_play_plugin_offline("libsmashline_plugin.nro"));
     CHECK(mod_play_patch("a/b.prcxml") && !mod_play_patch("a/b.prc") && !mod_play_patch("a/b"));
 
     ModPlay none = {0}, a = {0}, b = {0}, c = {0}, d = {0};
@@ -201,7 +203,7 @@ class ModPlay(unittest.TestCase):
             def read(*names, plugins=''):
                 (skyline / 'mods.txt').write_text(''.join(n + '\n' for n in names), encoding='utf-8')
                 (skyline / 'plugins.txt').write_text('arcropolis\n' + plugins, encoding='utf-8')
-                (skyline / 'plugins_all.txt').write_text('arcropolis\t(standard) libarcropolis.nro\nstage_alts\t(standard) libstage_alts.nro\n', encoding='utf-8')
+                (skyline / 'plugins_all.txt').write_text('arcropolis\t(standard) libarcropolis.nro\nstage_alts\t(standard) libstage_alts.nro\ntraining_modpack\t(standard) libtraining_modpack.nro\n', encoding='utf-8')
                 ran = build_and_run(folder, READER, [str(root / 'dump' / 'modules')], ROOT / 'runtime' / 'hle_mod_play.c')
                 self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
                 numbers, *self.names = ran.stdout.rstrip('\n').split('|')
@@ -249,6 +251,13 @@ class ModPlay(unittest.TestCase):
             (root / 'skyline' / 'plugins' / 'libstage_alts.nro').write_bytes(b'NRO0 lua2cpp')
             self.assertEqual(read()[1], '0')                                      # (there, but not turned on)
             self.assertEqual(read(plugins='stage_alts\n')[1], '1')
+            # Training Modpack hooks lua2cpp_common for Training Mode only: ignored online, still tracked in `was` for 0.6.6-0.6.7
+            (root / 'skyline' / 'plugins' / 'libtraining_modpack.nro').write_bytes(b'NRO0 lua2cpp_common')
+            self.assertEqual((read(plugins='training_modpack\n'), self.was, self.names), (nothing, '1', ['', 'libtraining_modpack.nro']))
+            put('Training/libtraining_modpack.nro', b'NRO0 lua2cpp_common')
+            self.assertEqual((read('Training'), self.was, self.names), (nothing, '1', ['', 'Training']))
+            put('TrainingOnly/libtraining_modpack.nro', b'NRO0 no moveset sign')
+            self.assertEqual((read('TrainingOnly'), self.was, self.names), (nothing, '0', ['', '']))
 
     def test_a_slot_of_its_own(self):
         """A file in an added costume slot is the fighter's own when one of the game's slots has the same bytes; one in the game's

@@ -7364,7 +7364,7 @@ static int online_mods_differ(u32 ip, int arena) {
     online_mods_have = (mine != NULL) | (said ? 2 : 0);
     online_mods_word = mod_play_word(mine, said ? &theirs : NULL);
     perf_rb_mods(online_mods_word);
-    if (v == MOD_PLAY_GO && mine && said && mine->was != theirs.was) fprintf(stderr, "[mods] online: cloth, cameras or an added costume slot's parameters are not the same (here: %s): the match is played\n", *mod_play_names(1) ? mod_play_names(1) : "none");
+    if (v == MOD_PLAY_GO && mine && said && mine->was != theirs.was) fprintf(stderr, "[mods] online: cloth, cameras, an added costume slot's parameters or an offline-only plugin are not the same (here: %s): the match is played\n", *mod_play_names(1) ? mod_play_names(1) : "none");
     if (v == MOD_PLAY_GO) return 0;
     int was = theirs.old;   /* (a 0.6.6 or 0.6.7: by its rule, as it stops by it) */
     unsigned ours_n = was ? mine->nwas : mine->ngame;
