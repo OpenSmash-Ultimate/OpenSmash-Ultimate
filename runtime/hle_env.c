@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include "game_addr.h"
 #include "host.h"
 #include "net.h"
 #include "display.h"      /* (display_ini_path) */
@@ -160,9 +161,18 @@ int test_fixed_clock(u64 lr);   /* (hle_fight_test.c) SSBU_FIXED_SEED: a clock r
  * enter the simulation (Smashville's time of day: hour, minute, day), so two PCs with other clocks or zones went out
  * of sync on that stage. SSBU_RB_FIXCLOCK=0: the real clock, as before. */
 int rb_net_fixed_clock(void);
+int rb_net_between_matches(void);
 #define NET_FIXED_TIME (FIXED_TIME + 50400ull)   /* (a day's afternoon, the same on every PC) */
 static u64 time_now(Cpu *c) {
     if (test_fixed_clock(c->x[30])) return FIXED_TIME;
+    /* The game seeds its global generator from the time of day (CLOCK_READ_4), and an arena draws the next match's random stage
+     * from it: with the fixed clock every match after the first got the seed 44000000 (12:13:20 in ms) and the same stage.
+     * Between matches that one read has the real clock; a match's own set-up sets the generator from the agreed seed. */
+    if (c->x[30] == GAME_ADDR(CLOCK_READ_4) && rb_net_fixed_clock() && rb_net_between_matches()) {
+        u64 now = (u64)time(NULL);
+        fprintf(stderr, "[rb] online: between matches: the game's generator seeded from the real clock (%llu)\n", (unsigned long long)now);
+        return now;
+    }
     return rb_net_fixed_clock() ? NET_FIXED_TIME : (u64)time(NULL);
 }
 HLE(_ZN2nn4time23StandardUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE) { st64(c->x[0], time_now(c)); c->x[0] = 0; }

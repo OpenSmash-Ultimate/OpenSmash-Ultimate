@@ -49,6 +49,7 @@ int net_match_on(void) { return 0; }
 void rb_shadow_note(u64 at, u64 size) { (void)at; (void)size; }
 int rb_net_fixed_clock(void) { return 0; }
 int rb_online_match_now(void) { return 0; }   /* (hle_online_delay.c) */
+int rb_net_between_matches(void) { return 0; }   /* (hle_env.c) */
 int rb_net_fight_now(void) { return 0; }      /* (ipc_vi.c: low_latency's hold) */
 #include "net_ping.h"
 int rb_net_ping_view(NetPingView *v) { memset(v, 0, sizeof *v); return 0; }   /* (gpu_overlay.c: no online rollback fight here) */
@@ -6270,6 +6271,11 @@ int rb_online_watch_cut(void) { return net_watching && watch_cut; }   /* (hle_on
 int rb_online_match_now(void) {
     if (watch_cut && ld32(LOGIC_FRAME) >= net_key0 + WATCH_CUT_FROM) return 0;
     return net_mode == 2 && net_online && online_match ? net_n : 0;
+}
+/* (hle_env.c, FIXCLOCK) Online, and no match set up, under way or watched: an arena's lobby. net_match_on stays 1 there after
+ * the first match (the match block's mode, and the others still talking), so the fixed clock did too. */
+int rb_net_between_matches(void) {
+    return net_mode == 2 && net_online && !online_match && !net_armed && !net_watching && !S.in_fight;
 }
 /* (ipc_vi.c, low_latency's hold) a fight of net mode under way - Online, a relay's or a direct link's - with no run-ahead:
  * the frames before its first safe point and after its end are left out (rb_on is fixed at boot, the hold follows this) */
