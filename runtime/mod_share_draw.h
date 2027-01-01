@@ -63,8 +63,9 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
         mod_room_view(&v);
         char title[200], detail[200], toast[480], line[460] = "";
         float part = -1;
-        int going = going_now(title, detail, sizeof title, &part);
-        if (going) snprintf(line,sizeof line,"%s  %s",title,detail);
+        int going = !v.note[0] && going_now(title, detail, sizeof title, &part);
+        if (v.note[0]) { snprintf(line,sizeof line,"%s",v.note); part = -1; }
+        else if (going) snprintf(line,sizeof line,"%s  %s",title,detail);
         else if (toast_now(toast, sizeof toast)) snprintf(line,sizeof line,"%s",toast);
         else if (v.msg) snprintf(line,sizeof line,"%s",v.msg);
         int badge = v.stage && v.msg && !going && !strcmp(line,v.msg);

@@ -19,6 +19,7 @@ typedef struct ShareView {
     struct { int status, preview; char name[64]; } card[4];   /* preview: draw the other player's fighter there */
     unsigned faces;                                   /* changes with the previews' pictures */
     char hover[120];
+    char note[200];                                   /* why a press did nothing: over everything else on the line */
     const char *msg;
 } ShareView;
 int mod_room_enabled(void);

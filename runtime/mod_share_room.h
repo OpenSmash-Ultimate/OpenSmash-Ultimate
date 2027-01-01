@@ -49,6 +49,9 @@ static struct {
     int listed;                      /* the open screen has tiles of extra fighters */
     ShareHand hands[8];
     u64 moved;                       /* when this game's hand last moved */
+    int press;                       /* the button that is held back for the pending pick, and pressed once it may be */
+    char note[200];                  /* why Plus did nothing, and until when that is said */
+    u64 note_until;
     int popup;                       /* a native Smash modal popup is open over CSS */
     u64 popup_until;                 /* short grace window after a popup closes so confirming OK never triggers a share */
 } room;
@@ -633,14 +636,23 @@ static int preview_slot(int seat) {
 }
 /* Another player is on a fighter whose files are not the ones here: a costume changed after its fighter was taken gets
  * there without a press that could be held back, so the match is what waits. */
-static int others_apart(u64 t) {
+static const Pick *others_apart(u64 t) {
     for (int i = 0; i < PEERS; i++) {
         const Pick *p = peers + i;
         if (!p->req.ip || !p->item.ui || t - p->heard > 6000) continue;
         int id = counterpart_at(p);
-        if (id < 0 || !same(mods[id].index_hash, p->hover ? members[i].files[id] : p->req.hash)) return 1;
+        if (id < 0 || !same(mods[id].index_hash, p->hover ? members[i].files[id] : p->req.hash)) return p;
     }
-    return 0;
+    return NULL;
+}
+static void plus_waits(const Pick *p, u64 t) {
+    if (p) {
+        const char *what = p->item.label[0] ? p->item.label : p->item.name;
+        if (downloading()) snprintf(room.note, sizeof room.note, "Not yet: %s is still downloading. Press again when it is done", what);
+        else if (swap_on()) snprintf(room.note, sizeof room.note, "Not yet: %s is being installed. Press again when it is done", what);
+        else snprintf(room.note, sizeof room.note, "Not yet: you don't have the same %s as %s. Minus: ask for it", what, p->who);
+    } else snprintf(room.note, sizeof room.note, "Not yet: the other player is still getting %s", mods[room.fighter].item.label);
+    room.note_until = t + 4000;
 }
 /* By the scene, not by the time since its last frame: a screen that stutters (files read, the other game loading) reads
  * the press afterwards, and it has to have been held back. */
@@ -749,7 +761,12 @@ void mod_room_pad(u32 id, u64 *buttons) {
             *buttons &= ~(u64)MINUS;
             break;
         }
-        if (others_apart(t)) *buttons &= ~(u64)PLUS;
+        const Pick *apart = others_apart(t);
+        if (apart) {
+            if (hit & PLUS) plus_waits(apart, t);
+            hit &= ~PLUS;   /* (the match is what waits: no pick is made of it) */
+            *buttons &= ~(u64)PLUS;
+        }
         if (!same(room.over, empty_hash) && (int)id == room.pad) {   /* one of theirs: A asks for it */
             Extra *e = extra_of(0, room.over);
             if ((hit & A) && e && !e->gone) room.want = room.over;
@@ -760,7 +777,11 @@ void mod_room_pad(u32 id, u64 *buttons) {
             if (hit & B) room_change(room.fighter);
             if (!room.accepted) {
                 /* Keep the sequence stable while the first comparison and its reply are in flight. */
+                if ((hit & PLUS) && room.pending && t - room.pressed_at >= 1500) plus_waits(NULL, t);
                 if ((hit & (A | PLUS)) && (!room.pending || t - room.pressed_at >= 1500)) {
+                    /* The same button afterwards: A on a fighter that is taken already opens its costumes, where Plus
+                     * was to start the match. An A that waits stays one, or the fighter would never be taken. */
+                    if (!room.pending || (hit & A)) room.press = hit & A ? A : PLUS;
                     room_change(room.fighter);
                     room.pressed_at = t;
                     room.pending = 1;
@@ -770,7 +791,7 @@ void mod_room_pad(u32 id, u64 *buttons) {
                 /* Start the press on the first pad poll after confirmation. The game can be
                  * busy reopening fighter select for longer than the whole press. */
                 if (room.replay == 1) room.replay = t + 85;
-                if (room.replay > t) *buttons |= A;
+                if (room.replay > t && !(apart && room.press == PLUS)) *buttons |= (u64)room.press;
                 else room.replay = 0;
             }
         }
@@ -934,7 +955,8 @@ int mod_room_view(ShareView *v) {
         if (e) v->msg = v->hover;
     }
     if (!v->msg && comparing) v->msg = "Comparing mods... The other player's fighters come in a moment";
-    if (room.popup) v->msg = NULL;
+    if (now() < room.note_until) snprintf(v->note, sizeof v->note, "%s", room.note);
+    if (room.popup) { v->msg = NULL; v->note[0] = 0; }
     ReleaseSRWLockShared(&lock);
     return 1;
 }

@@ -384,6 +384,7 @@ void mod_share_again(void) { InterlockedExchange(&list_again, 1); }
 static void advertise(Mod *m, u32 ip, u32 seq);
 static int apart(const char *action, const char *more, char dir[1200], void (*tick)(unsigned ms));
 static int plugin_set(const char *s);
+static int downloading(void);
 #include "mod_share_room.h"
 
 /* A portrait request alone isn't a pick (the grid and the other players
@@ -772,6 +773,7 @@ static struct {
     u64 cut_at, said_at, said_got, began;
 } get;
 #define FLY 2048
+static int downloading(void) { return get.state == G_WAIT || get.state == G_TAKE; }
 static u32 attempt;
 
 static void unmap(void) {

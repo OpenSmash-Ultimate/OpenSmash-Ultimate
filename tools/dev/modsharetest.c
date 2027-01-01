@@ -160,6 +160,33 @@ int main(int argc, char **argv) {
             fflush(stdout);
             continue;
         }
+        if (!strncmp(line, "plus", 4)) {
+            /* Plus with a fighter taken. "plus": it waits for the others, and is Plus afterwards, not A. "plus waits": a
+             * fighter of the other player's is on its way here, so nothing is asked, and it is said why. */
+            mod_share_picture(mods[0].slots[0].chara, mods[0].slots[0].kind, mods[0].slots[0].slot);
+            u64 cards[8] = {mods[0].item.ui}, buttons = 0;
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
+            ShareView v;
+            room.css = 1;
+            mod_room_cards(cards, pads);
+            if (!strcmp(line, "plus done")) {
+                mod_room_pad(0, &buttons);
+                if (!room.accepted || buttons != 1024) return 50;
+            } else {
+                room_change(room.fighter);
+                mod_room_pad(0, &buttons);
+                buttons = 1024;
+                mod_room_pad(0, &buttons);
+                if (buttons) return 51;
+                int waits = !strcmp(line, "plus waits");
+                if (room.pending == waits) return 52;
+                if (waits && (!mod_room_view(&v) || !strstr(v.note, "still downloading"))) return 53;
+                picks_look();
+            }
+            puts(".");
+            fflush(stdout);
+            continue;
+        }
         if (!strcmp(line, "fight 1")) { in_fight = 1; puts("."); fflush(stdout); continue; }
         if (!strcmp(line, "fight 0")) { in_fight = 0; puts("."); fflush(stdout); continue; }
         if (!strcmp(line, "check")) {

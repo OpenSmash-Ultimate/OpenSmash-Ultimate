@@ -745,6 +745,24 @@ class Peers(unittest.TestCase):
         self.assertEqual(installed, [1], logs)
         self.assertIn("all players have Fighter", logs[1])
 
+    def test_start_stays_start_after_the_others_are_asked(self):
+        # It came back as A, which opens the costumes of a fighter that is taken already.
+        for root in (self.a, self.b):
+            fixture(root, "1.0", b"new")
+        cmds = {(0, 0): "plus", (20, 0): "plus done"}
+        installed, _, logs = self.exchange(schedule=lambda t, i: cmds.get((t, i)), ticks=22)
+        self.assertEqual(installed, [], logs)
+
+    def test_start_during_a_download_says_why_it_waits(self):
+        write(fixture(self.a, "1.0", b"new") / "ui/replace/chara/chara_7/chara_7_custom_00.bntx", b"tile")
+        other = self.b / "mods/Other"
+        write(other / "fighter/other/model/body/c80/skin.bin", b"other")
+        write(other / "ui/replace/chara/chara_7/chara_7_other_00.bntx", b"tile")
+        write(self.b / "dump/skyline/mods.txt", b"Other\n")
+        cmds = {(0, 0): "pick 0", (2, 1): "plus waits"}
+        installed, _, logs = self.exchange(schedule=lambda t, i: cmds.get((t, i)), ticks=35)
+        self.assertEqual(installed, [1], logs)
+
     def named(self):
         a = fixture(self.a, "1.0", b"new")
         write(a / "ui/replace/chara/chara_7/chara_7_custom_00.bntx", b"tile")
