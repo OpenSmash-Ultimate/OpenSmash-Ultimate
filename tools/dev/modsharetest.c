@@ -263,8 +263,47 @@ int main(int argc, char **argv) {
             if (mod_room_extras(ui, 8) != 1) return 15;
             /* Empty grid before extras arrive must keep extras_changed armed! */
             ShareTile empty = {0x123456789ull, 0, 0};
+            extras[0].named_at = now();
             mod_room_grid(&empty, 1, 144, 82);
             if (!extras_changed) return 16;
+        } else if (!strcmp(line, "due")) {
+            /* The screen opens anew once, when all their fighters are known; never for one that does not fit on it. */
+            ShareTile other = {0x123456789ull, 0, 0};
+            extras[0].named_at = now();
+            mod_room_grid(&other, 1, 144, 82);
+            members[0].comparing = 1;
+            if (extras_due(now() + 5000) || !extras_due(now() + 31000)) return 40;
+            members[0].comparing = 0;
+            if (extras_due(now()) || !extras_due(now() + 5000)) return 41;
+            extras[0].named_at = now() - 1000;
+            mod_room_grid(&other, 1, 144, 82);
+            if (extras_changed || extras_due(now() + 99000)) return 42;
+        } else if (!strcmp(line, "tiles")) {
+            u64 ui[8] = {0};
+            if (mod_room_extras(ui, 8) != 1) return 43;
+            ShareTile tile = {ui[0], 0, 0};
+            mod_room_grid(&tile, 1, 144, 82);
+        } else if (!strcmp(line, "ghosts")) {
+            /* They left: their tile on the open screen looks as before, and A on it does nothing. */
+            u64 ui[8] = {0}, cards[8] = {room.tiles[0].ui}, buttons = 1;
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
+            ShareView v;
+            mod_room_cards(cards, pads);
+            if (room.live || !mod_room_visible() || !mod_room_view(&v) || v.nextra != 1 || strcmp(v.extra[0].name, "Its Name")) return 44;
+            if (!v.msg || !strstr(v.msg, "left the room") || mod_room_extras(ui, 8)) return 45;
+            mod_room_pad(0, &buttons);
+            if (buttons || !same(room.want, empty_hash)) return 46;
+        } else if (!strcmp(line, "back")) {   /* (the same player again: the same tile, and no new screen) */
+            if (nextras != 1 || extras[0].gone || !extras[0].named || extras_changed || extras_due(now() + 99000)) return 47;
+        } else if (!strcmp(line, "closed")) {
+            ShareTile other = {0x123456789ull, 0, 0};
+            mod_room_grid(&other, 1, 144, 82);
+            if (nextras || mod_room_visible()) return 48;
+        } else if (!strcmp(line, "fresh")) {   /* (another game that was handed the session copies knows only what is on the disk) */
+            installed = (Pick){0};
+            InterlockedExchange(&nmods, 0);
+            read_mods();
+            if (nmods < 1 || !mods[0].borrowed || !mods[0].item.size) return 49;
         } else {
             u8 buf[1500];
             size_t n = strlen(line) / 2;

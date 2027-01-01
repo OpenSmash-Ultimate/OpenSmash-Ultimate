@@ -11,6 +11,8 @@ typedef struct Member {
     u32 revision;
     u64 pages;
     int complete, heard;             /* heard: their game speaks this version */
+    u64 blank;                       /* the pages with a mod their game has not compared yet */
+    int comparing;                   /* there were any when the list was last whole */
     u8 has[MODS / 8], told[MODS / 8];   /* by OUR catalog: they have it (its hash may still be on its way); its name is to be told */
     Request icon_req;                /* the picture of one of our fighters they lack, and its blocks still to send */
     u64 icon_want;
@@ -23,6 +25,8 @@ enum { EXTRAS = 64 };
 typedef struct Extra {
     Pick pick;                       /* its name and size, once told (named); sequence 0 */
     int named, tries, card_tries;
+    int gone;                        /* its player left: its tile is on the open screen still, and keeps its picture until that closes */
+    u64 named_at;
     u32 revision;                    /* the list it was last in */
     u64 asked, received;
     u8 *face, *card;
@@ -30,7 +34,7 @@ typedef struct Extra {
 } Extra;
 static Extra extras[EXTRAS];
 static int nextras;
-static u64 extras_changed;
+static u64 extras_changed;           /* when one that the open screen has no tile for came */
 static struct {
     int live, seat, pad, fighter, pressed, pending, accepted, retry;
     unsigned stage, stage_index, stage_pad, stage_cycle;
@@ -71,20 +75,42 @@ static void extra_drop(int i) {
     memset(extras + nextras, 0, sizeof *extras);
     face_version++;
 }
-static void extras_drop(u32 ip) {
-    for (int i = nextras - 1; i >= 0; i--) if (!ip || extras[i].pick.req.ip == ip) extra_drop(i);
+static int on_screen(u64 ui) {
+    for (unsigned i = 0; ui && i < room.count; i++) if (room.tiles[i].ui == ui) return 1;
+    return 0;
 }
+static int ghosts(void) {
+    for (int i = 0; i < nextras; i++) if (extras[i].gone) return 1;
+    return 0;
+}
+/* Their player left. What the open screen has a tile for stays as it looks: the game itself has nothing to show there but
+ * Mario, and the player is often back in a moment (a game that starts again for a mod). */
+static void extras_leave(u32 ip) {
+    for (int i = nextras - 1; i >= 0; i--) if (!ip || extras[i].pick.req.ip == ip) {
+        if (!extras[i].pick.item.stage && on_screen(extras[i].pick.item.ui)) extras[i].gone = 1;
+        else extra_drop(i);
+    }
+}
+static void ghosts_drop(void) {
+    for (int i = nextras - 1; i >= 0; i--) if (extras[i].gone) extra_drop(i);
+}
+/* The select screen is the game's as far as the other players' tiles go: in a room, or with some of one that closed. */
+static int room_shown(void) { return room.live || (nextras && ghosts()); }
 static void extra_seen(u32 ip, const u8 *key, const u8 *hash, u32 rev) {
     Digest k, h;
     memcpy(k.b, key, 32); memcpy(h.b, hash, 32);
     if (same(h, empty_hash) || same(h, no_hash)) return;
     for (int i = 0; i < nextras; i++) if (same(extras[i].pick.item.key, k)) {
         Extra *e = extras + i;
-        if (e->pick.req.ip != ip) return;   /* (two of them have it: one tile) */
+        if (e->pick.req.ip != ip && !e->gone) return;   /* (two of them have it: one tile) */
         e->revision = rev;
+        e->gone = 0;
+        e->pick.req.ip = ip;
         if (same(e->pick.req.hash, h)) return;
-        free(e->face); free(e->card);
-        *e = (Extra){.pick = {.req = {ip, 0, h}, .item = {.key = k}}, .revision = rev};
+        /* (its files changed: it is asked for anew, and its tile shows what it had until then) */
+        e->pick.req.hash = h;
+        e->named = e->tries = e->card_tries = 0;
+        e->asked = e->card_asked = 0;
         return;
     }
     if (nextras < EXTRAS) extras[nextras++] = (Extra){.pick = {.req = {ip, 0, h}, .item = {.key = k}}, .revision = rev};
@@ -94,11 +120,12 @@ static void extra_named(const Pick *p) {
     if (!e || e->named || !same(e->pick.item.key, p->item.key)) return;
     e->pick = *p;
     e->named = 1; e->asked = 0; e->tries = 0;
+    e->named_at = now();
     if (p->item.stage) {
         SAY("Stage advertised by %s: %s", p->who, p->item.name);
         return;
     }
-    extras_changed = now();
+    if (!on_screen(p->item.ui)) extras_changed = now();
     face_version++;
     SAY("Moveset advertised by %s: %s", p->who, p->item.name);
 }
@@ -113,7 +140,7 @@ static void extra_face_in(Request r, unsigned block, const u8 *data, int card) {
     if (*bits == FACE_ALL) face_version++;
 }
 static Extra *extra_ui(u64 ui) {
-    for (int i = 0; ui && i < nextras; i++) if (extras[i].named && extras[i].pick.item.ui == ui) return extras + i;
+    for (int i = 0; ui && i < nextras; i++) if (extras[i].pick.item.ui == ui) return extras + i;   /* (0 until it was named once) */
     return NULL;
 }
 
@@ -176,7 +203,7 @@ static int room_members(void) {
         for (int j = 0; j < NOTICES; j++) if (peers[j].req.ip == m->ip) {
             memset(peers + j, 0, sizeof peers[j]); settled[j] = (Request){0};
         }
-        extras_drop(m->ip);
+        extras_leave(m->ip);
         memset(m, 0, sizeof *m);
         face_version++;
     }
@@ -290,10 +317,11 @@ static void index_in(Member *m, u32 rev, const u8 *p, u32 len) {
     if (m->revision != rev) {
         if (m->pages && (i32)(rev - m->revision) < 0) return;
         m->revision = rev;
-        m->pages = m->complete = 0;
+        m->pages = m->blank = m->complete = 0;
         memset(m->files, 0, sizeof m->files);
         memset(m->has, 0, sizeof m->has);
     }
+    for (u32 i = 0; i < n; i++) if (!memcmp(p + 36 + 64*i, empty_hash.b, 32)) m->blank |= 1ull << (at / PAGE);
     for (u32 i = 0; i < n; i++) {
         const u8 *key = p + 4 + 64*i;
         int here = 0;
@@ -308,7 +336,8 @@ static void index_in(Member *m, u32 rev, const u8 *p, u32 len) {
     }
     m->pages |= 1ull << (at / PAGE);
     m->complete = !total || m->pages == (1ull << ((total + PAGE - 1) / PAGE)) - 1;
-    for (int i = nextras - 1; m->complete && i >= 0; i--) if (extras[i].pick.req.ip == m->ip &&
+    if (m->complete) m->comparing = m->blank != 0;
+    for (int i = nextras - 1; m->complete && i >= 0; i--) if (extras[i].pick.req.ip == m->ip && !extras[i].gone &&
         (extras[i].revision != rev || (!extras[i].pick.item.stage && is_here(extras[i].pick.req.hash)))) extra_drop(i);
 }
 
@@ -356,7 +385,7 @@ static int extras_tick(void) {
         AcquireSRWLockExclusive(&lock);
         Extra *e = extra_ui(room.cards[seat]);
         u32 ip = 0;
-        if (e && e->card_received != FACE_ALL && e->card_tries < 40) {
+        if (e && e->named && !e->gone && e->card_received != FACE_ALL && e->card_tries < 40) {
             /* Card and icon requests share one send queue. Allow time for the
              * portrait to arrive, without blocking icons on older clients. */
             if (t - e->card_asked >= 450) {
@@ -375,7 +404,7 @@ static int extras_tick(void) {
         int len = 0;
         AcquireSRWLockExclusive(&lock);
         Extra *e = extras + i;
-        u32 ip = i < nextras ? e->pick.req.ip : 0;
+        u32 ip = i < nextras && !e->gone ? e->pick.req.ip : 0;
         if (ip && t - e->asked >= 700 && asks < 16) {
             if (!e->named) { head(b, M_ITEM_GET, e->pick.req); len = HEAD; }
             else if (e->pick.face && e->received != FACE_ALL && e->tries < 40) {
@@ -426,7 +455,7 @@ unsigned mod_room_extras(u64 *ui, unsigned most) {
     unsigned n = 0;
     AcquireSRWLockExclusive(&lock);
     for (int i = 0; room.live && i < nextras && n < most; i++) {
-        u64 u = extras[i].named ? extras[i].pick.item.ui : 0;
+        u64 u = extras[i].gone ? 0 : extras[i].pick.item.ui;
         int here = !u || ui_mod(u, -1) >= 0;
         for (unsigned j = 0; j < n; j++) here |= ui[j] == u;
         if (!here) ui[n++] = u;
@@ -441,15 +470,25 @@ void mod_room_hands(const ShareHand hands[8]) {
     memcpy(room.hands, hands, sizeof room.hands);
     ReleaseSRWLockExclusive(&lock);
 }
+static u64 grid_at;   /* when the open screen was laid out */
+/* Fighters of theirs that came after the screen was laid out. (One that was there then and has no tile does not fit on it:
+ * opening it anew would leave it out again, and so without end.) */
 static int unlisted_extras_locked(void) {
     for (int i = 0; i < nextras; i++) {
-        u64 u = extras[i].named ? extras[i].pick.item.ui : 0;
-        if (!u || ui_mod(u, -1) >= 0) continue;
-        int listed = 0;
-        for (unsigned j = 0; j < room.count; j++) if (room.tiles[j].ui == u) { listed = 1; break; }
-        if (!listed) return 1;
+        const Extra *e = extras + i;
+        u64 u = e->named && !e->gone ? e->pick.item.ui : 0;
+        if (u && ui_mod(u, -1) < 0 && !on_screen(u) && e->named_at + 300 > grid_at) return 1;
     }
     return 0;
+}
+/* Whether the screen is to open anew for them, which the player sees: once, with all of them, so not while the other game
+ * still compares its mods (a minute the first time) and names one after another, unless nothing came for long. */
+static int extras_due(u64 t) {
+    if (!extras_changed || !unlisted_extras_locked()) { extras_changed = 0; return 0; }
+    int more = 0;
+    for (int i = 0; i < PEERS; i++) more |= members[i].ip && members[i].heard && (members[i].comparing || !members[i].pages);
+    for (int i = 0; i < nextras; i++) more |= !extras[i].named && !extras[i].gone;
+    return t > extras_changed + (more ? 30000 : 1200);
 }
 void mod_room_grid(const ShareTile *tiles, unsigned count, float dx, float dy) {
     if (count > 256 || !(dx > 0 && dy > 0)) return;
@@ -457,6 +496,8 @@ void mod_room_grid(const ShareTile *tiles, unsigned count, float dx, float dy) {
     memcpy(room.tiles, tiles, count * sizeof *tiles);
     room.count = count; room.dx = dx; room.dy = dy;
     room.listed = 0;
+    grid_at = now();
+    for (int i = nextras - 1; i >= 0; i--) if (extras[i].gone && !on_screen(extras[i].pick.item.ui)) extra_drop(i);
     for (unsigned i = 0; i < count; i++) room.listed |= extra_ui(tiles[i].ui) && ui_mod(tiles[i].ui, -1) < 0;
     extras_changed = unlisted_extras_locked() ? now() : 0;
     ReleaseSRWLockExclusive(&lock);
@@ -504,7 +545,7 @@ static void publish_mods(Mod *next, int count) {
         /* An index received before has no slots for what is new here: it
          * would count as missing there. Wait for a complete list in the
          * new catalog before saying or offering anything. */
-        m->pages = m->complete = 0;
+        m->pages = m->blank = m->complete = 0;
         if (plugins_changed) m->plugin_offer = (Pick){0};
         Digest files[MODS];
         u8 has[MODS / 8];
@@ -548,7 +589,7 @@ static void publish_mods(Mod *next, int count) {
 }
 void mod_room_cards(const u64 ui[8], const int pads[8]) {
     AcquireSRWLockExclusive(&lock);
-    if (room.live) {
+    if (room_shown()) {
         room.frame = now();
         memcpy(room.cards, ui, sizeof room.cards);
         memcpy(room.pads, pads, sizeof room.pads);
@@ -568,7 +609,7 @@ void mod_room_cards(const u64 ui[8], const int pads[8]) {
         for (int s = 0; s < 8; s++) if (pads[s] >= 0 && pads[s] < 8) {
             int id = ui_mod(ui[s], room.colors[s]);
             if (id < 0 && ui[s] == UI_RANDOM && apart) { room.random = 1; room.pad = pads[s]; }
-            if (id < 0) continue;
+            if (id < 0 || !room.live) continue;   /* (alone, a fighter of one's own is nobody else's business) */
             room.seat = s; room.pad = pads[s]; fighter = id;
             break;
         }
@@ -603,7 +644,7 @@ static int others_apart(u64 t) {
 }
 /* By the scene, not by the time since its last frame: a screen that stutters (files read, the other game loading) reads
  * the press afterwards, and it has to have been held back. */
-static int room_up(u64 t) { return room.live && (room.css || t - room.frame < 500); }
+static int room_up(u64 t) { return room_shown() && (room.css || t - room.frame < 500); }
 /* The hand is on its way over the other player's fighters: the tile under it is known a frame late. */
 static int near_extra(u64 t) {
     if (!room.listed || t - room.moved > 60) return 0;
@@ -710,7 +751,8 @@ void mod_room_pad(u32 id, u64 *buttons) {
         }
         if (others_apart(t)) *buttons &= ~(u64)PLUS;
         if (!same(room.over, empty_hash) && (int)id == room.pad) {   /* one of theirs: A asks for it */
-            if (hit & A) room.want = room.over;
+            Extra *e = extra_of(0, room.over);
+            if ((hit & A) && e && !e->gone) room.want = room.over;
             *buttons &= ~(u64)(A | PLUS);
         } else if (near_extra(t)) *buttons &= ~(u64)A;
         if (room.random && room.fighter < 0 && (int)id == room.pad) *buttons &= ~(u64)(A | PLUS);
@@ -818,7 +860,7 @@ static void preview_tick(void) {
 int mod_room_visible(void) {
     if (!enabled) return 0;
     AcquireSRWLockShared(&lock);
-    int show = room.live && (room.stage || now() - room.frame < 450);
+    int show = (room.live && room.stage) || (room_shown() && now() - room.frame < 450);
     ReleaseSRWLockShared(&lock);
     return show;
 }
@@ -833,10 +875,13 @@ int mod_room_view(ShareView *v) {
         ReleaseSRWLockShared(&lock);
         return 1;
     }
-    if (!room.live || now() - room.frame >= 450) { ReleaseSRWLockShared(&lock); return 0; }
-    int status[MODS], silent = 0, differ = 0;
+    if (!room_shown() || now() - room.frame >= 450) { ReleaseSRWLockShared(&lock); return 0; }
+    int status[MODS], silent = 0, differ = 0, comparing = 0;
     for (int j = 0; j < nmods; j++) status[j] = availability(j);
-    for (int i = 0; i < PEERS; i++) silent |= members[i].ip && !members[i].heard;
+    for (int i = 0; i < PEERS; i++) {
+        silent |= members[i].ip && !members[i].heard;
+        comparing |= members[i].ip && members[i].comparing;
+    }
     v->dx = room.dx; v->dy = room.dy;
     for (unsigned i = 0; i < room.count; i++) {
         int id = ui_mod(room.tiles[i].ui, -1);
@@ -884,9 +929,11 @@ int mod_room_view(ShareView *v) {
         v->msg = differ ? "Your copy of this fighter is different  Minus: ask again" : "You don't have this fighter  Minus: ask for it";
     if (!same(room.over, empty_hash)) {
         Extra *e = extra_of(0, room.over);
-        if (e) snprintf(v->hover, sizeof v->hover, "%s has this fighter and you don't  A: ask for it", e->pick.who);
+        if (e && e->gone) snprintf(v->hover, sizeof v->hover, "%s has this fighter and left the room", e->pick.who);
+        else if (e) snprintf(v->hover, sizeof v->hover, "%s has this fighter and you don't  A: ask for it", e->pick.who);
         if (e) v->msg = v->hover;
     }
+    if (!v->msg && comparing) v->msg = "Comparing mods... The other player's fighters come in a moment";
     if (room.popup) v->msg = NULL;
     ReleaseSRWLockShared(&lock);
     return 1;

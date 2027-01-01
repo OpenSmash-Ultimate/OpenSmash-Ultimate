@@ -379,6 +379,15 @@ class Install(unittest.TestCase):
         share.trim_packages(cache, 0)
         self.assertFalse(path.exists())
 
+    def test_name_from_message_files_with_a_wrong_encoding_in_their_head(self):
+        text = ('<?xml version="1.0" encoding="utf-16 be"?>\r\n<xmsbt><entry label="nam_chr0_00_emperte"><text>Empoleon</text></entry>'
+                '<entry label="nam_chr2_00_dossun"><text>THWOMP</text></entry></xmsbt>')
+        for raw in (text.encode("utf-16"), b"\xfe\xff" + text.encode("utf-16-be"), text.encode("utf-16-le"), text.encode("utf-16-be"),
+                    text.encode(), text.encode("utf-8-sig")):
+            self.assertEqual(share.fighter_label_from_bytes("emperte", [None, raw]), "Empoleon")
+            self.assertEqual(share.fighter_label_from_bytes("dossun", [raw]), "Thwomp")
+        self.assertEqual(share.fighter_label_from_bytes("paper_mario", [b"<broken"]), "Paper Mario")
+
     def test_paths_and_duplicate_files(self):
         for bad in ["../plugin.nro", "a/.git/b", "x.dll", "a//b", "a:b", "x/COM1.txt", "x\\plugin.nro", "a/../b"]:
             self.assertFalse(share.valid(bad), bad)
@@ -726,6 +735,28 @@ class Peers(unittest.TestCase):
         self.assertEqual(installed, [1], logs)
         self.assertIn("verified encrypted session mod Fighter", logs[1])
         self.assertGreaterEqual(logs[0].count("all players have Fighter"), 2, logs)
+
+    def test_session_copy_can_be_picked_in_the_game_that_took_it_over(self):
+        # The next game knows a session copy only from its file: without its size the other game took the pick for none,
+        # and the player waited for it forever.
+        fixture(self.a, "1.0", b"new")
+        cmds = {(0, 0): "pick 0", (26, 1): "fresh", (27, 1): "pick 0"}
+        installed, _, logs = self.exchange(("2", "1"), schedule=lambda t, i: cmds.get((t, i)), ticks=48)
+        self.assertEqual(installed, [1], logs)
+        self.assertIn("all players have Fighter", logs[1])
+
+    def named(self):
+        a = fixture(self.a, "1.0", b"new")
+        write(a / "ui/replace/chara/chara_7/chara_7_custom_00.bntx", b"tile")
+        write(a / "ui/message/msg_name.xmsbt", ('<?xml version="1.0" encoding="utf-16 be"?>\n<xmsbt><entry label="nam_chr0_00_custom">'
+                                                '<text>Its Name</text></entry></xmsbt>').encode("utf-16"))
+
+    def test_tiles_of_a_player_who_left_stay_until_the_screen_closes(self):
+        self.named()
+        cmds = {(0, 0): "list", (4, 1): "due", (5, 1): "tiles", (6, 0): "leave", (6, 1): "leave", (7, 1): "ghosts",
+                (8, 0): "rejoin", (8, 1): "rejoin", (9, 0): "list", (12, 1): "back", (13, 0): "leave", (13, 1): "leave",
+                (14, 1): "ghosts", (15, 1): "closed"}
+        self.exchange(schedule=lambda t, i: cmds.get((t, i)), ticks=17)
 
     def test_native_popup_keeps_controller_buttons_when_hovering_missing_fighter(self):
         fixture(self.a, "1.0", b"new")

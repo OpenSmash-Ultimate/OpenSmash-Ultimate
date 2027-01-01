@@ -132,18 +132,29 @@ def active(root):
     return {line.split("/", 1)[0] for line in lines if line}
 
 
+def xmsbt_texts(raw):
+    """label: text of a mod's message file. By its bytes, not by the encoding it names: mods' say "utf-16 be" in little
+    endian files and the like, which no XML reader takes."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = raw.decode("utf-16", "replace")
+    elif b"\0" in raw[:2]:
+        text = raw.decode("utf-16-be" if raw[:1] == b"\0" else "utf-16-le", "replace")
+    else:
+        text = raw.decode("utf-8-sig", "replace")
+    try:
+        root = ET.fromstring(re.sub(r"^\s*<\?xml.*?\?>", "", text, count=1, flags=re.S))
+        return {e.get("label", "").casefold(): e.findtext("text") or "" for e in root.iter("entry")}
+    except (ET.ParseError, ValueError):
+        return {}
+
+
 def fighter_label_from_bytes(fighter, xmsbt_bytes):
-    for raw in xmsbt_bytes:
-        if not raw or len(raw) > 512 << 10:
-            continue
-        try:
-            for entry in ET.fromstring(raw).iter("entry"):
-                if entry.get("label", "").casefold() == f"nam_chr0_00_{fighter}":
-                    label = " ".join((entry.findtext("text") or "").split())
-                    if label and len(label.encode()) < 64 and label.isprintable():
-                        return label
-        except (ET.ParseError, ValueError):
-            pass
+    tables = [xmsbt_texts(raw) for raw in xmsbt_bytes if raw and len(raw) <= 512 << 10]
+    for n in range(4):   # (0: the menus' name; 2 and 3 are in capitals)
+        for table in tables:
+            label = " ".join(table.get(f"nam_chr{n}_00_{fighter}", "").split())
+            if label and len(label.encode()) < 64 and label.isprintable():
+                return label.title() if n > 1 and label.isupper() else label
     return fighter.replace("_", " ").title()
 
 
@@ -268,7 +279,8 @@ def catalog(root, temporary=None):
                 check_name(name)
                 yield f"M\t{name}\t{meta['key']}\t{meta['ui']}\t{meta['label']}\t{meta['portrait']}\t{meta['icon']}\n"
                 if meta.get("manifest_hash"):
-                    yield f"H\t{meta['manifest_hash']}\n"
+                    # (without its size the other players' games take no pick of it)
+                    yield f"H\t{meta['manifest_hash']}\t{meta.get('size', 0)}\t{meta.get('version', '')}\n"
                 for chara_hex, kind_hex, slot in meta.get("slots", []):
                     yield f"S\t{chara_hex}\t{kind_hex}\t{slot}\n"
             except (OSError, ValueError, KeyError) as e:
@@ -1384,6 +1396,7 @@ def borrow(root, session, name, length, expected, previous, version, own=""):
             "portrait": portrait,
             "icon": icon,
             "manifest_hash": expected,
+            "size": align(length) + sum(align(size) for _, size, _ in listed(data)),
             "version": meta_ver,
             "slots": [[f"{hash40('ui_chara_' + f):x}", f"{hash40('fighter_kind_' + f):x}", s] for f, s in sorted(slots)],
             "files": all_rels,

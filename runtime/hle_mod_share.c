@@ -360,6 +360,11 @@ static int read_mods(void) {
             if (*portrait && mod_share_path_ok(portrait)) snprintf(m->portrait, sizeof m->portrait, "%s", portrait);
         } else if (m && line[0] == 'H' && strlen(line) >= 66) {
             m->index_hash = from_hex(line + 2);
+            char *version = line[66] == '\t' ? strchr(line + 67, '\t') : NULL;   /* (a session copy's, which no index has) */
+            if (version) {
+                m->item.size = strtoull(line + 67, NULL, 10);
+                snprintf(m->item.version, VER, "%s", version + 1);
+            }
         } else if (m && line[0] == 'S') {
             Slot s;
             if (sscanf(line + 2, "%llx\t%llx\t%u", &s.chara, &s.kind, &s.slot) != 3) continue;
@@ -548,7 +553,7 @@ static void advertise(Mod *m, u32 ip, u32 seq) {
     int type = list ? (m->item.stage ? M_STAGE : plugin_set(m->item.name) ? M_PLUGINS : M_ITEM) : ip ? M_OFFER : hover ? M_HOVER : M_PICK;
     head(b, type, (Request){ip, seq, hover ? empty_hash : list ? m->index_hash : m->pack.hash});
     memcpy(b + HEAD, my_name, strlen(my_name));
-    w64(b + HEAD + 32, m->item.size);
+    w64(b + HEAD + 32, m->item.size ? m->item.size : 1);   /* (a pick with none is no pick to them) */
     memcpy(b + HEAD + 40, m->item.key.b, 32);
     memcpy(b + HEAD + 72, m->item.version, VER);
     memcpy(b + HEAD + 72 + VER, m->item.name, NAME);
@@ -640,9 +645,14 @@ static void owner_tick(void) {
         int is_plug = is_plugin_name(m->item.name);
         const char *shown = is_plug ? m->item.name + 8 : m->item.name;
         snprintf(q, sizeof q, is_plug ? "%s wants your plugin!" : "%s wants your moveset!", who);
-        snprintf(d, sizeof d, is_plug ? "Send plugin %s (%s)?" : "Send %s %s (%s), including its plugins?",
-                 shown, is_plug ? size_text(m->item.size, s, sizeof s) : m->item.version,
-                 is_plug ? "" : size_text(m->item.size, s, sizeof s));
+        int part = 0;   /* (they have a copy of it, and get what is not the same in it) */
+        AcquireSRWLockShared(&lock);
+        Member *to = member(r.ip);
+        if (to && m >= mods && m < mods + nmods) part = to->has[(m - mods) / 8] >> (m - mods) % 8 & 1;
+        ReleaseSRWLockShared(&lock);
+        if (is_plug) snprintf(d, sizeof d, "Send plugin %s (%s)?", shown, size_text(m->item.size, s, sizeof s));
+        else if (part) snprintf(d, sizeof d, "Send what is not the same in %s, including its plugins?\nThey have another copy of it.", shown);
+        else snprintf(d, sizeof d, "Send %s%s%s (%s), including its plugins?", shown, m->item.version[0] ? " " : "", m->item.version, size_text(m->item.size, s, sizeof s));
         if (m->item.stage) {
             snprintf(q, sizeof q, "%s wants your stage", who);
             snprintf(d, sizeof d, "Send %s (%s) for %s?", shown, size_text(m->item.size, s, sizeof s), m->item.label);
@@ -1236,7 +1246,7 @@ static void look_for_own(void) {
 static int consider_want(void) {
     AcquireSRWLockExclusive(&lock);
     Extra *e = extra_of(0, room.want);
-    int asked = e && e->named;
+    int asked = e && e->named && !e->gone;
     if (asked) {
         get.pick = e->pick;
         get.local = copy_of(&e->pick);
@@ -1352,7 +1362,7 @@ static int taker_tick(void) {
             snprintf(d, sizeof d, "Plugin %s differs from yours.\nOK: back up and replace your plugin.\nNot Now: keep yours.", shown);
         } else if (get.local) {
             snprintf(q, sizeof q, "Use %s's %scopy?", who, get.order < 0 ? "newer " : "");
-            snprintf(d, sizeof d, "Files differ.\nYours: %s (%s)\nTheirs: %s (%s)\nOK: use theirs, and yours is kept safe.\nNot Now: %s",
+            snprintf(d, sizeof d, "Files differ. Only those are sent.\nYours: %s (%s)\nTheirs: %s (%s)\nOK: use theirs, and yours is kept safe. You leave the room for a moment and come back by yourself.\nNot Now: %s",
                      get.local->item.name, *local ? local : "unknown", get.name, *ver ? ver : "unknown",
                      !get.alternate && !get.pick.offered ? "choose whether to offer yours." : "keep yours.");
         } else if (is_plug) {
@@ -1445,7 +1455,8 @@ static int taker_tick(void) {
     if (!get.said_got) speed[0] = 0;
     if (t - drawn_at >= 100) {
         drawn_at = t;
-        snprintf(q, sizeof q, "Downloading %s", display_name(get.name));
+        if (get.planned && get.reused) snprintf(q, sizeof q, "Downloading %s (only what differs: %s)", display_name(get.name), size_text((u64)(get.blocks - get.reused) * BLOCK, s, sizeof s));
+        else snprintf(q, sizeof q, "Downloading %s", display_name(get.name));
         menu_progress(q, speed[0] ? speed : "You can keep playing.", (float)(got - get.reused) / (float)(get.blocks - get.reused), 5000);
     }
     if (t - get.said_at >= 1000) {
@@ -1670,20 +1681,20 @@ static void leave_room(void) {
     memset(answers, 0, sizeof answers);
     AcquireSRWLockExclusive(&lock);
     room.live = 0;
-    room.frame = room.pressed = room.retry = 0;
+    room.pressed = room.retry = 0;
     room_change(-1);
     memset(members, 0, sizeof members);
     face_version++;
     memset(settled, 0, sizeof settled);
     for (int i=0;i<PEERS;i++) package_close(&groups[i].mod.pack);
     memset(groups,0,sizeof groups);
-    extras_drop(0);
+    extras_leave(0);
     extras_changed = 0;
     last_index = 0;
     room.want = empty_hash;
     room.over = empty_hash;
-    room.count = 0;
-    room.listed = room.random = room.css = room.popup = 0;
+    if (!ghosts()) room.count = room.listed = 0;
+    room.random = room.css = room.popup = 0;
     room.stage = room.stage_pad = room.stage_cycle = room.stage_index = 0;
     room.popup_until = 0;
     installed = (Pick){0};
@@ -1694,6 +1705,21 @@ static void leave_room(void) {
     for (LONG i = 0; i < nmods; i++) package_close(&mods[i].pack);
     zips_drop();
     get_close();
+}
+/* In no room: the tiles of the one before keep their pictures until the select screen closes. */
+static void ghosts_tick(void) {
+    char scene[32];
+    AcquireSRWLockShared(&lock);
+    int there = nextras > 0;
+    ReleaseSRWLockShared(&lock);
+    if (!there) return;
+    game_scene(scene);
+    AcquireSRWLockExclusive(&lock);
+    if (strcmp(scene, "CharaSelectScene") && now() - room.frame > 600) {
+        ghosts_drop();
+        if (!room.live) room.count = room.listed = 0;
+    }
+    ReleaseSRWLockExclusive(&lock);
 }
 /* Even while in the Local Wireless practice/waiting room (game_fight_on() == 1),
  * immediately acknowledge a room member's pick when our catalog already has the
@@ -1781,8 +1807,7 @@ static DWORD WINAPI share_thread(void *unused) {
                 AcquireSRWLockExclusive(&lock);
                 if (!extras_changed && extras_retries < 6 && room.css && t - room.frame < 500 &&
                     unlisted_extras_locked()) extras_changed = t;
-                int refresh = extras_changed && t > extras_changed + 1200 && room.css && t - room.frame < 500 &&
-                              !room.pending && !asking && !get.state;
+                int refresh = room.css && t - room.frame < 500 && !room.pending && !asking && !get.state && extras_due(t);
                 if (refresh) extras_changed = 0;
                 ReleaseSRWLockExclusive(&lock);
                 if (refresh) {
@@ -1798,10 +1823,13 @@ static DWORD WINAPI share_thread(void *unused) {
             owner_tick();
             busy |= serve_tick() > 0;
         } else if (in_at) {
+            if (ldn_role() == 1 && sent_at && now() - sent_at < 180000)
+                menu_say("The other player left the room.\nIf their game is putting your mod on, they come back by themselves.", 12000);
+            if (ldn_role() == 1) sent_at = 0;
             leave_room();
             in_at = 0;
             extras_retries = 0;
-        }
+        } else ghosts_tick();
         if (asking == BY_OLD_ROOM && menu_ask_answer() >= 0) asking = 0;
         follow_host();
         if (share_wake) WaitForSingleObject(share_wake, busy ? 2 : 25);
