@@ -837,6 +837,11 @@ def install(tree, scratch, name, length, expected, previous, version="", stage_i
                 twin = name not in active(Path(tree.root)) and compare_hash(manifest(dest)) == expected
             except ValueError:   # (a folder that could not be shared as it is)
                 pass
+            if previous == "off" and not twin:
+                try:
+                    mine = dest, manifest(dest)   # (what is the same was not sent; each file is checked again)
+                except ValueError:
+                    pass
             if not twin and (previous != "off" or name in active(Path(tree.root))):
                 raise ValueError("another folder already has this name and different files")
         unpack(scratch / "data.part", length, expected, stage, mine, require_fighter=stage_id is None)
@@ -1415,6 +1420,11 @@ def main(root, action, session, *args):
         adopt(root, session, *args)
     elif action == "have":
         found = own_off(root, *args)
+        if found and found[0] == "differs":
+            try:
+                (scratch / "own").write_bytes(known_manifest(root, found[1]))
+            except (OSError, ValueError):   # (one that can't be read whole: all of theirs is sent)
+                pass
         (scratch / "have").write_text("\t".join(found) if found else "", encoding="utf-8")
     elif action in ("borrow", "install", "install-stage", "enable", "handoff"):
         try:

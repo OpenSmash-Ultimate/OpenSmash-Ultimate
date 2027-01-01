@@ -670,11 +670,23 @@ class Peers(unittest.TestCase):
         fixture(self.a, "1.0", b"new")
         b = fixture(self.b, "1.0", b"old")
         self.turned_off(self.b)
-        installed, _, logs = self.exchange(("2", "1"))
+        installed, sent, logs = self.exchange(("2", "1"))
         self.assertEqual(installed, [1], logs)
+        self.assertEqual(len(sent[0]), 2, sent)   # the list, the plugin
         self.assertIn("verified encrypted session mod Fighter", logs[1])
         self.assertEqual((b / "plugin.nro").read_bytes(), b"old")
         self.assertFalse(mods.Tree(self.b).load()["mods"]["Fighter"]["enabled"])
+
+    def test_turned_off_copy_is_backed_up_and_replaced_for_good(self):
+        a = fixture(self.a, "1.0", b"new")
+        b = fixture(self.b, "1.0", b"old")
+        self.turned_off(self.b)
+        installed, sent, logs = self.exchange(("1", "1"))
+        self.assertEqual(installed, [1], logs)
+        self.assertEqual(len(sent[0]), 2, sent)
+        self.assertEqual(share.manifest(a), share.manifest(b))
+        self.assertTrue(mods.Tree(self.b).load()["mods"]["Fighter"]["enabled"])
+        self.assertEqual(next((self.b / "mods/.share-backups").glob("*/*/plugin.nro")).read_bytes(), b"old")
 
     def test_session_copy_replaces_the_one_that_runs_in_the_next_game(self):
         fixture(self.a, "1.0", b"new")

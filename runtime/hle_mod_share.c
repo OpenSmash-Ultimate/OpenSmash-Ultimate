@@ -749,6 +749,7 @@ static struct {
     char name[NAME], part[1400];
     char own[NAME];                          /* the copy here that is turned off */
     enum { OFF_NONE, OFF_SAME, OFF_DIFFERS } off;
+    Package own_files;                       /* what is the same in it need not be sent */
     u32 manifest_len, count, blocks, limit, next, got, reused;
     u64 total, asked_at, heard, sent_at;
     int answer, info, temporary;
@@ -773,6 +774,7 @@ static void unmap(void) {
 }
 static void get_close(void) {
     unmap();
+    package_close(&get.own_files);
     if (get.part[0]) DeleteFileA(get.part);
     tidy();
     AcquireSRWLockExclusive(&lock);
@@ -853,7 +855,7 @@ static int plan_files(void) {
         ok = at <= get.total;
     }
     if (!ok || at != get.total) { free(dec); package_close(&p); return 0; }
-    Package *old = get.local ? &get.local->pack : NULL;
+    Package *old = get.local && !get.local->borrowed ? &get.local->pack : get.own_files.count ? &get.own_files : NULL;
     u32 reused = 0;
     for (u32 i = 0, j = 0; old && i < p.count; i++) {
         File *f = &p.files[i];
@@ -1104,10 +1106,11 @@ static void get_done(void) {
     hex_digest(expected, get.pick.req.hash);
     if (over) hex_digest(previous, get.previous);
     else if (get.temporary && get.local) snprintf(previous, sizeof previous, "borrowed");
+    else if (get.temporary && get.own_files.count) hex_digest(previous, get.own_files.hash);
     else if (!get.temporary && get.off == OFF_DIFFERS) snprintf(previous, sizeof previous, "off");
     unmap();
     snprintf(args, sizeof args, "%s %s \"%s\" %u %s %s \"%s\"", get.temporary ? "borrow" : "install", session, folder, get.manifest_len, expected, previous, get.pick.item.version);
-    if (get.temporary && over) snprintf(args + strlen(args), sizeof args - strlen(args), " \"%s\"", get.local->item.name);
+    if (get.temporary && (over || get.own_files.count)) snprintf(args + strlen(args), sizeof args - strlen(args), " \"%s\"", over ? get.local->item.name : get.own);
     if (get.pick.item.stage) {
         char key[65];
         hex_digest(key, get.pick.item.key);
@@ -1212,8 +1215,20 @@ static void look_for_own(void) {
         *own++ = 0;
         snprintf(get.own, sizeof get.own, "%s", own);
         get.off = !strcmp(line, "same") ? OFF_SAME : OFF_DIFFERS;
+        if (get.off == OFF_DIFFERS && !get.local) {
+            u8 *data = NULL;
+            snprintf(path, sizeof path, "%s/own", scratch);
+            f = fopen(path, "rb");
+            long n = f && !fseek(f, 0, SEEK_END) ? ftell(f) : 0;
+            if (n > 0 && (u32)n <= MANIFEST_MOST && (data = malloc((size_t)n)) && !fseek(f, 0, SEEK_SET) && fread(data, 1, (size_t)n, f) == (size_t)n &&
+                parse_manifest(&get.own_files, data, (u32)n)) get.own_files.manifest = data;
+            else { free(data); package_close(&get.own_files); }
+            if (f) fclose(f);
+        }
         SAY("%s is here, turned off: %s", get.own, get.off == OFF_SAME ? "the same files" : "other files");
     }
+    snprintf(path, sizeof path, "%s/own", scratch);
+    DeleteFileA(path);
     tidy();
 }
 /* The non-picker chooses on a tie. If both picked the same moveset at once, only
