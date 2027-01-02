@@ -78,8 +78,9 @@ static class ArenaChecks
             [50] = ("online_settings", ArenaOffer.OpenSettings), [51] = ("game_files", ArenaOffer.RepairFiles), [52] = ("codecs", ArenaOffer.InstallCodecs),
             [53] = ("arena_menu", ArenaOffer.RepairFiles), [54] = ("game_code", ArenaOffer.RepairCode), [55] = ("shared_data", ArenaOffer.Setup),
             [56] = ("no_pass", ArenaOffer.NewTicket),
+            [58] = ("benchmark_required", ArenaOffer.RunBenchmark),
         };
-        check(ArenaCodes.All.OrderBy(c => c).SequenceEqual(want.Keys.OrderBy(c => c)), "arena codes: the contract's 25 (18 of v1 with 0.2.81's 15, 50-56 of v2)");
+        check(ArenaCodes.All.OrderBy(c => c).SequenceEqual(want.Keys.OrderBy(c => c)), "arena codes: the contract's 26 (18 of v1 with 0.2.81's 15, 50-56 & 58 of v2)");
         foreach (var (c, (name, offer)) in want)
             check(ArenaCodes.Name(c) == name && ArenaCodes.Offer(c) == offer, "arena codes: " + c + " " + name + " " + offer);
         // --uninstall's lists (0.2.81): what goes, what is kept, what is left in place; a new setup forgets them

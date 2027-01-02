@@ -505,6 +505,16 @@ static BOOL CALLBACK configure_once(PINIT_ONCE once, void *param, void **ctx) {
          * online_rooms_relay.txt, "Always use the relay". No file (not asked yet: an older launcher, or none), another word or a file
          * that cannot be read: all through the relay. Quickplay and Ranked always are: the lobby introduces nobody there. online_direct.txt is
          * not read here: the launchers wrote "off" in it for the official lobby, a choice nobody made) */
+        if (!room_named) {
+            int pb_bench_gate_ok(char *why, size_t cap);
+            char why[256] = "";
+            if (!pb_bench_gate_ok(why, sizeof why)) {
+                fprintf(stderr, "[net] benchmark gate: %s - public official servers disabled (run the 60 FPS benchmark in the launcher)\n", why);
+                configured = 0;
+                relay_text[0] = 0;
+                return TRUE;
+            }
+        }
         char v2[16];
         const char *e = getenv("SSBU_NET_ROOMS_RELAY");
         int relay = e && *e ? strcmp(e, "0") != 0

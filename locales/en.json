@@ -1,4 +1,13 @@
 {
   "name": "English",
-  "messages": {}
+  "messages": {
+    "Online Ranked requires a passing 60 FPS benchmark on your current graphics settings.": "Online Ranked requires a passing 60 FPS benchmark on your current graphics settings.",
+    "Run Benchmark": "Run Benchmark",
+    "Running 60 FPS benchmark": "Running 60 FPS benchmark",
+    "Preparing benchmark save": "Preparing benchmark save",
+    "Preparing stage backgrounds": "Preparing stage backgrounds",
+    "60 FPS benchmark": "60 FPS benchmark",
+    "0.25× (270p)": "0.25× (270p)",
+    "0.5× (540p)": "0.5× (540p)"
+  }
 }

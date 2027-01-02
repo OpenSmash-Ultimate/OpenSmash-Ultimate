@@ -115,6 +115,7 @@ void InitializeSettings() {
             switch (spec.Key)
             {
                 case "preload_shaders": row.Action = "settings:shaders"; break;
+                case "benchmark": row.Action = "settings:benchmark"; break;
                 case "game_files": row.Action = "settings:game"; break;
                 case "renderer" when RowsOf == DesktopPlatform.Linux: row.Labels = ["Auto", "DXVK (Direct3D 11)", "Vulkan"]; break;   // (Auto: Vulkan, and by itself DXVK where Vulkan cannot)
                 case "region": (row.Values, row.Labels) = ([OpenSmash.Core.ServerRegion.Auto, .. spec.Values], ["Closest", .. spec.Labels]); break;   // (the measured one, as with no region chosen)

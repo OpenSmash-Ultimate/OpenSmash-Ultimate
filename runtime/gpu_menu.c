@@ -1283,7 +1283,8 @@ static void build(void)
         if (ds.render_scale <= 0)
             snprintf(r->value, sizeof r->value, "Auto (match window)");
         else /* (x, not the launchers' ×: the menu's font has only the characters its catalogs use) */
-            snprintf(r->value, sizeof r->value, "%gx%s", ds.render_scale, ds.render_scale == 1 ? " (1080p)" : ds.render_scale == 1.5f ? " (1620p)"
+            snprintf(r->value, sizeof r->value, "%gx%s", ds.render_scale, ds.render_scale == 0.25f ? " (270p)" : ds.render_scale == 0.5f ? " (540p)"
+                                                                           : ds.render_scale == 1 ? " (1080p)" : ds.render_scale == 1.5f ? " (1620p)"
                                                                            : ds.render_scale == 2 ? " (4K)" : ds.render_scale == 3 ? " (6K)" : "");
         note_env(r, "SSBU_RENDER_SCALE");
         int original = !_stricmp(display_aspect_setting(), "16:9"), locked = display_shape_locked();
@@ -2169,8 +2170,8 @@ static void change(const Row *row, int dir)
 #endif
     case R_SCALE:
     {
-        static const char *const SCALES[] = {"1", "auto", "1.5", "2", "3"};
-        static const float VALUES[] = {1, 0, 1.5f, 2, 3};
+        static const char *const SCALES[] = {"0.25", "0.5", "1", "auto", "1.5", "2", "3"};
+        static const float VALUES[] = {0.25f, 0.5f, 1, 0, 1.5f, 2, 3};
         int n = sizeof SCALES / sizeof *SCALES, i = -1;
         for (int k = 0; k < n; k++)
             if (VALUES[k] == ds.render_scale)

@@ -54,7 +54,7 @@ namespace OpenSmash.Launcher
             ["window"] = new[] { "windowed", "borderless", "fullscreen" },
             ["window_size"] = new[] { "1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160" },
             ["pacing"] = new[] { "clock", "vrr", "display" },
-            ["render_scale"] = new[] { "1", "auto", "1.5", "2", "3" },
+            ["render_scale"] = new[] { "0.25", "0.5", "1", "auto", "1.5", "2", "3" },
             ["renderer"] = new[] { "auto", "direct3d11", "vulkan" },
             ["lobby"] = new[] { "auto", "private", "custom", "host", "lan", "offline" },   // (an older "eos" - Epic Online Services, gone in 0.5.0 - reads as "auto": LineFromLobby)
             // (our regions only: Europe, North America East, South America. "auto" - the game's default, the closest - is shown as the region

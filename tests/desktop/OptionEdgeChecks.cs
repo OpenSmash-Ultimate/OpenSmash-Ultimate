@@ -116,7 +116,7 @@ static class OptionEdgeChecks
         foreach (string tab in new[] { "Game", "Display & Graphics", "Online", "Privacy" }) { p.Tab(tab); p.Shot("healthy-" + tab.Split(' ')[0].ToLowerInvariant()); }
         p.S.Navigate("play"); p.S.ValidateSettingsForPlay();
         var now = All(); Check(now.Count == before.Count && now.All(f => before.GetValueOrDefault(f.Key) == f.Value), "healthy files: every page, list and text box opened and left writes nothing", string.Join(", ", now.Where(f => before.GetValueOrDefault(f.Key) != f.Value).Select(f => f.Key)));
-        Check(p.Shown("window") == "Borderless" && p.Labels("window_size").Length == SettingDefaults.Choices["window_size"].Length && p.Labels("render_scale").Length == 5 && p.Labels("aspect").Length == 4 && p.Labels("gpu").Length == 2, "healthy files: the lists have their own choices and no more");
+        Check(p.Shown("window") == "Borderless" && p.Labels("window_size").Length == SettingDefaults.Choices["window_size"].Length && p.Labels("render_scale").Length == SettingDefaults.Choices["render_scale"].Length && p.Labels("aspect").Length == 4 && p.Labels("gpu").Length == 2, "healthy files: the lists have their own choices and no more");
         Check(p.Prompt == "", "healthy files: nothing is said");
     }
 

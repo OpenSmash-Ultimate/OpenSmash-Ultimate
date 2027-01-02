@@ -45,6 +45,7 @@ namespace OpenSmash.Core.Arena
         RepairCode,            // game_code (action "repair-code"): RunActionAsync("repair-code")
         Setup,                 // shared_data (action "setup"): InstallAsync() again (it links OpenSmash's game files again)
         NewTicket,             // no_pass (action "ticket"): Play again (a fresh ticket; PlayAsync already retried once by itself)
+        RunBenchmark,          // benchmark_required (action "benchmark"): RunActionAsync("benchmark")
         SignIn,                // (OpenSmash's own) online play without an OpenSmash sign-in: "Sign in to play ranked" (or play offline)
     }
 
@@ -55,7 +56,7 @@ namespace OpenSmash.Core.Arena
                          GameVersionUnsupported = 12, DiskSpace = 13, InstallDirInvalid = 14, OpenSmashDataDamaged = 15, DownloadFailed = 20, ToolsFailed = 21,
                          InstallFailed = 30, BuildFailed = 31, NotInstalled = 40, LaunchFailed = 41, NotSupported = 60, Internal = 70,
                          // protocol 2, --play
-                         OnlineSettings = 50, GameFiles = 51, Codecs = 52, ArenaMenu = 53, GameCode = 54, SharedData = 55, NoPass = 56;
+                         OnlineSettings = 50, GameFiles = 51, Codecs = 52, ArenaMenu = 53, GameCode = 54, SharedData = 55, NoPass = 56, BenchmarkRequired = 58;
 
         static readonly Dictionary<int, (string Name, ArenaOffer Offer)> Codes = new Dictionary<int, (string, ArenaOffer)>
         {
@@ -71,6 +72,7 @@ namespace OpenSmash.Core.Arena
             [OnlineSettings] = ("online_settings", ArenaOffer.OpenSettings), [GameFiles] = ("game_files", ArenaOffer.RepairFiles),
             [Codecs] = ("codecs", ArenaOffer.InstallCodecs), [ArenaMenu] = ("arena_menu", ArenaOffer.RepairFiles),
             [GameCode] = ("game_code", ArenaOffer.RepairCode), [SharedData] = ("shared_data", ArenaOffer.Setup), [NoPass] = ("no_pass", ArenaOffer.NewTicket),
+            [BenchmarkRequired] = ("benchmark_required", ArenaOffer.RunBenchmark),
         };
 
         /// <summary>what the card offers for an error line's "action" (protocol 2); null action: the code's offer</summary>
@@ -82,6 +84,7 @@ namespace OpenSmash.Core.Arena
             "repair-code" => ArenaOffer.RepairCode,
             "setup" => ArenaOffer.Setup,
             "ticket" => ArenaOffer.NewTicket,
+            "benchmark" => ArenaOffer.RunBenchmark,
             "opensmash_files" => ArenaOffer.RepairOpenSmashFiles,   // (0.2.81, code 15: nothing SSBU Arena can repair)
             _ => Offer(code),
         };
@@ -119,6 +122,12 @@ namespace OpenSmash.Core.Arena
         /// <summary>--uninstall's done: what goes (dry run: remove) or went (removed), what was kept (the saves), what was left
         /// in place as not SSBU Arena's (left)</summary>
         public string[] Remove, Removed, Kept, Left;
+        /// <summary>--os-status / --action benchmark fields</summary>
+        public bool? BenchOk, Eligible, FallbackUsed, AppliedBlackBg, FailFast;
+        public string BenchCode, BenchReason, AppliedScale, AppliedLabel, Reason, Summary, Override;
+        public double? FpsAvg, FpsLow1, LatePct, RbMsAvg, RbOverPct;
+        public int? Attempt, AttemptsTotal;
+        public string[] Attempts;
 
         /// <summary>a line printed by SSBU-Arena.exe, or null when it is not one of the protocol's (empty, not JSON, no "ev")</summary>
         public static ArenaLine Parse(string line)
@@ -151,6 +160,14 @@ namespace OpenSmash.Core.Arena
                 l.LauncherOpen = Bool(r, "launcher_open"); l.SetupRunning = Bool(r, "setup_running"); l.PlayRunning = Bool(r, "play_running");
                 l.Problems = Strs(r, "problems"); l.Missing = Strs(r, "missing");
                 l.Remove = Strs(r, "remove"); l.Removed = Strs(r, "removed"); l.Kept = Strs(r, "kept"); l.Left = Strs(r, "left");
+                l.BenchOk = Bool(r, "bench_ok"); l.BenchCode = Str(r, "bench_code"); l.BenchReason = Str(r, "bench_reason");
+                l.Eligible = Bool(r, "eligible"); l.FallbackUsed = Bool(r, "fallback_used"); l.AppliedScale = Str(r, "applied_scale");
+                l.AppliedBlackBg = Bool(r, "applied_black_bg"); l.AppliedLabel = Str(r, "applied_label"); l.FailFast = Bool(r, "fail_fast");
+                l.FpsAvg = Num(r, "fps_avg"); l.FpsLow1 = Num(r, "fps_low1"); l.LatePct = Num(r, "late_pct");
+                l.RbMsAvg = Num(r, "rb_ms_avg"); l.RbOverPct = Num(r, "rb_over_pct");
+                l.Reason = Str(r, "reason"); l.Summary = Str(r, "summary"); l.Override = Str(r, "override");
+                l.Attempt = (int?)Num(r, "attempt"); l.AttemptsTotal = (int?)Num(r, "attempts_total");
+                l.Attempts = Strs(r, "attempts");
                 return l;
             }
             catch (JsonException) { return null; }
