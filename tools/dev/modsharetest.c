@@ -357,6 +357,35 @@ int main(int argc, char **argv) {
             if (mod_room_extras(ui, 8) != 1) return 43;
             ShareTile tile = {ui[0], 0, 0};
             mod_room_grid(&tile, 1, 144, 82);
+        } else if (!strcmp(line, "art") || !strcmp(line, "no art")) {
+            /* The whole chara_1 of a fighter under the hand that is not here. It was a picture of another format there
+             * (tests/test_mod_share.py picture()): what came is the game's own, and looks the same. */
+            u64 ui[8] = {0};
+            static u8 got[ART_ALL], linear[ART_BYTES], rgba[ART_SIZE * ART_SIZE * 4];
+            int pads[8] = {0,-1,-1,-1,-1,-1,-1,-1};
+            ShareView v;
+            if (mod_room_extras(ui, 8) != 1) return 70;
+            ShareTile tile = {ui[0], 0, 0};
+            mod_room_grid(&tile, 1, 144, 82);
+            u64 cards[8] = {ui[0]}, none[8] = {0};
+            mod_room_cards(cards, pads);
+            if (!mod_room_view(&v) || v.card[0].preview != 1) return 71;   /* (the game took no picture: drawn over the card) */
+            if (!strcmp(line, "no art")) { if (mod_room_art(ui[0], got)) return 72; puts("."); fflush(stdout); continue; }
+            if (!mod_room_art(ui[0], got) || mod_room_art(0x123456789ull, NULL)) return 73;
+            mod_room_cards(cards, pads);
+            if (!mod_room_view(&v) || v.card[0].preview != 2 || strcmp(v.card[0].name, "Its Name") || !mod_room_on_card(ui[0])) return 74;
+            mod_room_cards(none, pads);
+            if (!mod_room_view(&v) || v.card[0].preview || mod_room_on_card(ui[0])) return 75;
+            tex_bl_to_linear(linear, got, ART_ROW, ART_ROWS, 1, ART_GOBS, 0);
+            if (tex_decode_rgba8(0x4d, linear, ART_SIZE, ART_SIZE, rgba)) return 76;
+            int worst = 0;
+            for (int y = 0; y < ART_SIZE; y++) for (int x = 0; x < ART_SIZE; x++) {
+                const u8 *p = rgba + (y * ART_SIZE + x) * 4;
+                int want[4] = {x / 2, y / 2, 128, x < 128 ? 0 : 255};
+                for (int k = want[3] ? 0 : 3; k < 4; k++) if (abs(p[k] - want[k]) > worst) worst = abs(p[k] - want[k]);
+            }
+            fprintf(stderr, "art: at most %d off, colours as %d\n", worst, got[ART_SRGB]);
+            if (worst > 4) return 77;
         } else if (!strcmp(line, "ghosts")) {
             /* They left: their tile on the open screen looks as before, and A on it does nothing. */
             u64 ui[8] = {0}, cards[8] = {room.tiles[0].ui}, buttons = 1;

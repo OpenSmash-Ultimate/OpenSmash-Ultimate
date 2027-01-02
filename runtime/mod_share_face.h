@@ -1,6 +1,6 @@
 /* Included only in hle_mod_share.c. Decode LOCAL chara_7 icons and a chara_1 texture (the select card's; chara_3 for a mod without one), never one
- * supplied by the network. The only preview format on the wire is a fixed
- * 240x128 RGBA4444 thumbnail, with no paths, compression or executable data. */
+ * supplied by the network. The previews on the wire are a fixed 240x128 RGBA4444 thumbnail here and the
+ * whole chara_1 of mod_share_art.h, with no paths, compression or executable data. */
 #include "../ssbu-recomp/runtime/tex_decode.h"
 enum { FACE_W = SHARE_FACE_W, FACE_H = SHARE_FACE_H, FACE_BYTES = FACE_W * FACE_H * 2, FACE_BLOCKS = FACE_BYTES / BLOCK };
 #define FACE_ALL ((1ull << FACE_BLOCKS) - 1)
@@ -12,7 +12,9 @@ enum { FACE_W = SHARE_FACE_W, FACE_H = SHARE_FACE_H, FACE_BYTES = FACE_W * FACE_
 typedef struct Framing { float x, y, scale; } Framing;
 enum { FACE_TILE_W = 142, FACE_TILE_H = 80 };
 
-static int thumbnail(const u8 *src, u32 n, u8 *out, const Framing *icon) {
+typedef struct Bntx { u32 format, w, h, gobs; u64 data; int raw, srgb, stride, rows; } Bntx;
+/* The first texture of a file, whose header says nothing that is not in it. */
+static int bntx_open(const u8 *src, u32 n, Bntx *t) {
     if (n < 128 || memcmp(src, "BNTX", 4)) return 0;
     u32 at = 0;
     while (at <= n - 128 && memcmp(src + at, "BRTI", 4)) at++;
@@ -27,12 +29,30 @@ static int thumbnail(const u8 *src, u32 n, u8 *out, const Framing *icon) {
     int stride = raw ? (int)w * 4 : (int)((w + 3) / 4) * (fmt == 0x1a ? 8 : 16);
     int rows = raw ? (int)h : (int)((h + 3) / 4);
     if (off > n || tex_bl_size(stride, rows, 1, bh, 0) > n - off) return 0;
-    u8 *linear = malloc((size_t)stride * rows);
-    u8 *rgba = raw ? linear : malloc((size_t)w * h * 4);
+    *t = (Bntx){fmt, w, h, bh, off, raw, b[0x1c] == 6, stride, rows};
+    return 1;
+}
+static u8 *bntx_rgba(const u8 *src, const Bntx *t) {
+    u8 *linear = malloc((size_t)t->stride * t->rows);
+    u8 *rgba = t->raw ? linear : malloc((size_t)t->w * t->h * 4);
     int ok = 0;
     if (linear && rgba) {
-        tex_bl_to_linear(linear, src + off, stride, rows, 1, bh, 0);
-        ok = raw || tex_decode_rgba8(fmt == 0x20 ? 0x4d : fmt == 0x1c ? 0x44 : 0x42, linear, w, h, rgba) == 0;
+        tex_bl_to_linear(linear, src + t->data, t->stride, t->rows, 1, (int)t->gobs, 0);
+        ok = t->raw || tex_decode_rgba8(t->format == 0x20 ? 0x4d : t->format == 0x1c ? 0x44 : 0x42, linear, t->w, t->h, rgba) == 0;
+    }
+    if (!t->raw) free(linear);
+    if (!ok) { free(rgba); rgba = NULL; }
+    return rgba;
+}
+static int thumbnail(const u8 *src, u32 n, u8 *out, const Framing *icon) {
+    Bntx t = {0};
+    u8 *rgba = bntx_open(src, n, &t) ? bntx_rgba(src, &t) : NULL;
+    u32 w = t.w, h = t.h;
+    int ok = rgba != NULL;
+    if (ok && t.srgb) {   /* (the console reads such a texture's colours darker than they are written: the game's own are not such) */
+        u8 as[256];
+        for (int i = 0; i < 256; i++) as[i] = (u8)(255 * (i <= 10 ? i / 255.0f / 12.92f : powf((i / 255.0f + 0.055f) / 1.055f, 2.4f)) + 0.5f);
+        for (u32 i = 0; i < w * h * 4; i++) if (i % 4 < 3) rgba[i] = as[rgba[i]];
     }
     if (ok) {
         if (icon) {
@@ -95,24 +115,30 @@ static int thumbnail(const u8 *src, u32 n, u8 *out, const Framing *icon) {
         }
     }
 done:
-    if (!raw) free(rgba);
-    free(linear);
+    free(rgba);
     return ok;
 }
 
-static int local_face(const Mod *m, u8 *out, const Framing *icon) {
-    const char *source = icon ? m->icon : m->portrait;
-    if (!source[0]) return 0;
+static u8 *local_file(const Mod *m, const char *source, u32 *size) {
     char path[1800];
+    if (!source[0]) return NULL;
     if (m->borrowed) session_borrow_file(path, sizeof path, fs_run_folder(), m->item.name, source);
     else snprintf(path, sizeof path, "%s/mods/%s/%s", root, m->item.name, source);
     FILE *f = fopen(path, "rb");
-    if (!f) return 0;
+    if (!f) return NULL;
     long n = !fseek(f, 0, SEEK_END) ? ftell(f) : 0;
     u8 *data = n > 0 && n <= (64 << 20) ? malloc((size_t)n) : NULL;
     int ok = data && !fseek(f, 0, SEEK_SET) && fread(data, 1, n, f) == (size_t)n &&
-             (!m->borrowed || session_crypt_xor(data, (u64)n, 0)) && thumbnail(data, n, out, icon);
+             (!m->borrowed || session_crypt_xor(data, (u64)n, 0));
     fclose(f);
+    if (!ok) { free(data); return NULL; }
+    *size = (u32)n;
+    return data;
+}
+static int local_face(const Mod *m, u8 *out, const Framing *icon) {
+    u32 n;
+    u8 *data = local_file(m, icon ? m->icon : m->portrait, &n);
+    int ok = data && thumbnail(data, n, out, icon);
     free(data);
     return ok;
 }

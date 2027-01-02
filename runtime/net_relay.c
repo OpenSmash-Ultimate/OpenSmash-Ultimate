@@ -968,6 +968,7 @@ static volatile LONG joined;           /* WELCOME seen and not timed out */
 static volatile LONG lobby;            /* ...from a lobby */
 static volatile u32 my_ip;
 static u64 cookie, last_pong, unjoined_since;
+static volatile LONG waits_turn;   /* (behind the game it takes over from: not asked for an answer yet, so none is missing) */
 static int unanswered, rejoining;      /* (client thread) PINGs since the last PONG; rescue's JOIN has no answer yet */
 static volatile LONG members, rooms_open, ping_ms = -1;
 static volatile LONG lobby_flags;                         /* the last WELCOME's (W_*) */
@@ -1003,7 +1004,7 @@ static SRWLOCK members_lock = SRWLOCK_INIT;
 u32 net_local_ip(void) { start(); return net_backend ? net_backend->ip() : joined ? my_ip : 0; }
 int net_protocol_wanted(void) { configure_backend(); return net_backend ? 0 : proto_wanted; }
 int net_protocol_spoken(void) { start(); return joined ? (int)proto : 0; }
-int net_unreachable(void) { start(); return net_backend ? net_backend->unreachable() : configured && !joined && now_ms() - unjoined_since > UNREACHABLE_MS; }
+int net_unreachable(void) { start(); return net_backend ? net_backend->unreachable() : configured && !joined && !waits_turn && now_ms() - unjoined_since > UNREACHABLE_MS; }
 int net_lobby(void) { start(); return joined && lobby; }
 /* (the opponent-quit notice, hle_rb_core.c) ms since the relay last answered this game, -1: not joined or another backend */
 double net_link_heard_ms(void) { u64 p = last_pong; return !net_backend && joined && p ? (double)(now_ms() - p) : -1; }
@@ -2980,8 +2981,10 @@ static DWORD WINAPI client_thread(LPVOID unused) {
     SetThreadDescription(GetCurrentThread(), L"netplay client");
     static u8 buf[65536];
     if (swap_waiting()) {   /* (one of a player's games at a time) */
+        InterlockedExchange(&waits_turn, 1);
         swap_wait_turn();
         unjoined_since = now_ms();
+        InterlockedExchange(&waits_turn, 0);
         if (hosting) relay_open();
     }
     if (lan_mode) { lan_listen(); lan_wait(); }   /* (LAN discovery: the relay is the host heard) */

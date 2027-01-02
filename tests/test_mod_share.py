@@ -769,6 +769,40 @@ class Peers(unittest.TestCase):
         write(a / "ui/message/msg_name.xmsbt", ('<?xml version="1.0" encoding="utf-16 be"?>\n<xmsbt><entry label="nam_chr0_00_custom">'
                                                 '<text>Its Name</text></entry></xmsbt>').encode("utf-16"))
 
+    def picture(self, size, srgb):
+        # A chara_1 as some mods have it: not compressed, and here of a size of its own. mod_share_art.h makes the game's of it.
+        head = bytearray(0x200)
+        head[0:4], head[0x80:0x84] = b"BNTX", b"BRTI"
+        struct.pack_into("<I", head, 0x9c, 0x0b06 if srgb else 0x0b01)
+        struct.pack_into("<II", head, 0xa4, size, size)
+        struct.pack_into("<Q", head, 0xf0, 0x180)
+        struct.pack_into("<Q", head, 0x180, 0x200)
+        out = bytearray(size * size * 4)   # (rows of 64x8 bytes, one under the other, then the next column: a block height of one)
+        for y in range(size):
+            for x in range(size):
+                # where a texel is in a 64x8 GOB (the console's own order)
+                bx, by = x * 4 & 63, y & 7
+                at = (y // 8 * (size * 4 // 64) + x * 4 // 64) * 512 + ((bx & 32) << 3 | (by & 6) << 5 | (bx & 16) << 1 | (by & 1) << 4 | bx & 15)
+                out[at:at + 4] = bytes((x * 256 // size, y * 256 // size, 128, 0 if x < size // 4 else 255))
+        return bytes(head) + bytes(out)
+
+    def test_the_whole_picture_comes_for_the_cards_own_slot(self):
+        for size, srgb in ((512, 0), (1024, 1)):
+            with self.subTest(size=size):
+                self.setUp()
+                self.named()
+                write(self.a / "mods/Fighter/ui/replace/chara/chara_1/chara_1_custom_00.bntx", self.picture(size, srgb))
+                cmds = {(0, 0): "list", (4, 1): "no art", (80, 1): "art"}
+                _, _, logs = self.exchange(schedule=lambda t, i: cmds.get((t, i)), ticks=81)
+                self.assertIn("the picture of Fighter is here", logs[1])
+                self.assertIn(f"colours as {srgb}", logs[1])
+
+    def test_without_a_picture_the_card_is_drawn_as_before(self):
+        self.named()
+        write(self.a / "mods/Fighter/ui/replace/chara/chara_1/chara_1_custom_00.bntx", b"no texture")
+        cmds = {(0, 0): "list", (30, 1): "no art"}
+        self.exchange(schedule=lambda t, i: cmds.get((t, i)), ticks=31)
+
     def test_tiles_of_a_player_who_left_stay_until_the_screen_closes(self):
         self.named()
         cmds = {(0, 0): "list", (4, 1): "due", (5, 1): "tiles", (6, 0): "leave", (6, 1): "leave", (7, 1): "ghosts",

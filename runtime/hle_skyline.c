@@ -2045,6 +2045,8 @@ static void ui_path(Cpu *c) {
     }
     bench_note("portrait path asked");
     bench_picture(h, c->x[2]);
+    u64 mod_card_path(u64 ui);   /* (hle_mod_card.c: another player's fighter that is not here) */
+    u64 card = c->x[2] == 1 ? mod_card_path(h) : 0;
     for (u32 i = 0; i < redirect_n; i++) {
         Redirect *r = &redirects[i];
         int span = r->count > 0 ? r->count : 64;
@@ -2056,6 +2058,7 @@ static void ui_path(Cpu *c) {
         }
     }
     rt_call(c, ui_path_original);
+    if (card) c->x[0] = (c->x[0] & ~0xFFFFFFFFFFull) | card;
 }
 
 /* The CSK Collection's picture loads with an old loader. Its hook on main+0x323c4e0 (a UI layout's

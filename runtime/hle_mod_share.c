@@ -46,7 +46,7 @@ void game_scene(char name[32]);   /* (gpu_news.c) */
 /* MS v5 (v4: a mod was known by its whole file list's digest, now by manifest_hash): every pick has its own sequence. OK is a positive, per-member
  * acknowledgement of the selected manifest, never just permission to send. Sequence 0: a fighter nobody picked, one of the
  * other player's that is not here (M_ITEM_GET asks for its name, M_FACE_GET its picture, M_WANT the fighter). */
-enum { M_PICK = 1, M_OFFER, M_WANT, M_ANSWER, M_INFO, M_GET, M_BLOCK, M_INDEX, M_OK, M_CLEAR, M_HOVER, M_FACE_GET, M_FACE, M_ITEM_GET, M_ITEM, M_CARD_GET, M_CARD, M_PLUGINS, M_STAGE };
+enum { M_PICK = 1, M_OFFER, M_WANT, M_ANSWER, M_INFO, M_GET, M_BLOCK, M_INDEX, M_OK, M_CLEAR, M_HOVER, M_FACE_GET, M_FACE, M_ITEM_GET, M_ITEM, M_CARD_GET, M_CARD, M_PLUGINS, M_STAGE, M_ART_GET, M_ART };
 enum { HEAD = 40, VERSION = 5, VER = 32, LABEL = 64, NOTICE = HEAD + 72 + VER + NAME + LABEL + 10 };
 typedef struct Digest { u8 b[32]; } Digest;
 typedef struct Request { u32 ip, seq; Digest hash; } Request;
@@ -70,8 +70,8 @@ typedef struct Mod {
     Digest index_hash;
     int shown;                   /* the costume its fighter's card showed last */
     u8 *face;                    /* its picture, once somebody asked for it */
-    int faceless, borrowed, no_card;
-    u8 *card;
+    int faceless, borrowed, no_card, no_art;
+    u8 *card, *art;              /* (art: its whole chara_1, mod_share_art.h) */
     u64 framing_asked;           /* when its tile's framing was asked of the game */
 } Mod;
 const char *fs_run_folder(void);
@@ -724,7 +724,7 @@ static void follow_host(void) {
 static int serve_tick(void) {
     static double budget;
     static u64 last;
-    int sent = 0, previews = 0;
+    int sent = 0, previews = 0, arts = 0;
     u64 t = now();
     budget += (double)(t - last) * (game_fight_on() ? 0.2 : 0.3);
     last = t;
@@ -747,7 +747,14 @@ static int serve_tick(void) {
             else there = 0;
         }
         ReleaseSRWLockExclusive(&lock);
-        if (!there) break;
+        if (!there) {   /* (nothing of a mod to send: the whole pictures) */
+            u32 n = arts < 8 ? art_send(b, &ip, budget >= 1) : 0;
+            if (!n) break;
+            if (ldn_in_network(ip)) net_share_send(ip, b, n);
+            arts++; sent++;
+            if (!net_share_fast(ip)) budget--;
+            continue;
+        }
         float part = 0;
         if (permission(g.req) <= 0 || !ldn_in_network(g.req.ip) || !package_block(g.req.hash, g.block, b + HEAD + 4, &part)) continue;
         head(b, M_BLOCK, g.req); w32(b + HEAD, g.block);
@@ -1640,6 +1647,16 @@ static void message(u32 src, const void *data, u32 len) {
     case M_CARD:
         if (!r.seq && len == HEAD + 1 + BLOCK && p[HEAD] < FACE_BLOCKS)
             extra_face_in(r, p[HEAD], p + HEAD + 1, 1);
+        break;
+    case M_ART:
+        if (!r.seq && (len == HEAD + 2 + BLOCK || len == HEAD + 2 + 16)) extra_art_in(r, p[HEAD], p + HEAD + 2, len - HEAD - 2, p[HEAD + 1]);
+        break;
+    case M_ART_GET:
+        if (len == HEAD + 8 * ART_MASKS && !r.seq) {
+            sender->art_req = r;
+            for (int i = 0; i < ART_MASKS; i++) sender->art_want[i] = r64(p + HEAD + 8 * i);
+            wake = 1;
+        }
         break;
     case M_CARD_GET:
     case M_FACE_GET:

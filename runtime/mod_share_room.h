@@ -1,6 +1,7 @@
 /* Private-room state in hle_mod_share.c. The pad, CSS, network and present
  * threads share only these snapshots (lock); no disk/network I/O under lock. */
 #include "mod_share_face.h"
+#include "mod_share_art.h"
 typedef struct Member {
     u32 ip;
     Pick plugin_offer;
@@ -17,6 +18,8 @@ typedef struct Member {
     Request icon_req;                /* the picture of one of our fighters they lack, and its blocks still to send */
     u64 icon_want;
     int card_request;
+    Request art_req;                 /* the whole chara_1 of one they lack, and its pieces still to send */
+    u64 art_want[ART_MASKS];
     u8 face[FACE_BYTES];
 } Member;
 static Member members[PEERS];
@@ -32,6 +35,10 @@ typedef struct Extra {
     u64 asked, received;
     u8 *face, *card;
     u64 card_received, card_asked;
+    u8 *art;                         /* its whole chara_1, for the card's own slot */
+    u64 art_received[ART_MASKS], art_asked, art_shown;   /* (shown: when the game last took it for a card) */
+    u32 art_id;                      /* which it is, once it is whole */
+    int art_tries;
 } Extra;
 static Extra extras[EXTRAS];
 static int nextras;
@@ -55,6 +62,8 @@ static struct {
     u64 note_until;
     int popup;                       /* a native Smash modal popup is open over CSS */
     int reopen;                      /* A on one that came since the screen opened: it opens anew with it */
+    u64 card_since[4];               /* when the fighter on a card came there, */
+    int native[4];                   /* and that the game itself shows the picture of it */
     u64 popup_until;                 /* short grace window after a popup closes so confirming OK never triggers a share */
 } room;
 static volatile LONG indexing;
@@ -77,7 +86,7 @@ static Extra *extra_of(u32 ip, Digest hash) {
     return NULL;
 }
 static void extra_drop(int i) {
-    free(extras[i].face); free(extras[i].card);
+    free(extras[i].face); free(extras[i].card); free(extras[i].art);
     memmove(extras + i, extras + i + 1, (size_t)(--nextras - i) * sizeof *extras);
     memset(extras + nextras, 0, sizeof *extras);
     face_version++;
@@ -111,13 +120,15 @@ static void extra_seen(u32 ip, const u8 *key, const u8 *hash, u32 rev) {
         Extra *e = extras + i;
         if (e->pick.req.ip != ip && !e->gone) return;   /* (two of them have it: one tile) */
         e->revision = rev;
+        if (e->gone) e->art_tries = 0;
         e->gone = 0;
         e->pick.req.ip = ip;
         if (same(e->pick.req.hash, h)) return;
         /* (its files changed: it is asked for anew, and its tile shows what it had until then) */
         e->pick.req.hash = h;
-        e->named = e->tries = e->card_tries = 0;
-        e->asked = e->card_asked = 0;
+        e->named = e->tries = e->card_tries = e->art_tries = 0;
+        e->asked = e->card_asked = e->art_asked = 0;
+        memset(e->art_received, 0, sizeof e->art_received);
         return;
     }
     if (nextras < EXTRAS) extras[nextras++] = (Extra){.pick = {.req = {ip, 0, h}, .item = {.key = k}}, .revision = rev};
@@ -145,6 +156,23 @@ static void extra_face_in(Request r, unsigned block, const u8 *data, int card) {
     memcpy(*image + BLOCK * block, data, BLOCK);
     *bits |= 1ull << block;
     if (*bits == FACE_ALL) face_version++;
+}
+static int art_whole(const Extra *e) {
+    for (int i = 0; i < ART_MASKS; i++) if (~e->art_received[i]) return 0;
+    return 1;
+}
+static void extra_art_in(Request r, unsigned block, const u8 *data, u32 n, int srgb) {
+    static u32 ids;
+    Extra *e = extra_of(r.ip, r.hash);
+    if (!e || !e->named || e->pick.item.stage || e->art_received[block / 64] >> block % 64 & 1 || (!e->art && !(e->art = calloc(1, ART_ALL)))) return;
+    art_piece_in(e->art, block, data, n);
+    e->art[ART_SRGB] = srgb == 1;
+    e->art_received[block / 64] |= 1ull << block % 64;
+    e->art_asked = now();
+    e->art_tries = 0;
+    if (!art_whole(e)) return;
+    e->art_id = ++ids;
+    SAY("the picture of %s is here", e->pick.item.name);
 }
 static Extra *extra_ui(u64 ui) {
     for (int i = 0; ui && i < nextras; i++) if (extras[i].pick.item.ui == ui) return extras + i;   /* (0 until it was named once) */
@@ -389,6 +417,58 @@ static int framing_of(Mod *m, Framing *out) {
     return there;
 }
 
+/* The whole chara_1 of each of theirs, one at a time and after all else that is asked for: first of the ones under a hand, then,
+ * so that it is there before a hand is, of the rest. A game from before this doesn't answer, and is not asked for long. */
+static void art_tick(int others) {
+    u64 t = now();
+    u8 b[HEAD + 8 * ART_MASKS];
+    u32 ip = 0;
+    AcquireSRWLockExclusive(&lock);
+    Extra *next = NULL;
+    for (int i = -4; i < nextras && !next; i++) {
+        if (i >= 0 && (others || downloading())) break;
+        Extra *e = i < 0 ? extra_ui(room.cards[i + 4]) : extras + i;
+        if (e && e->named && !e->gone && !e->pick.item.stage && e->pick.item.ui && e->art_tries < 6 && !art_whole(e)) next = e;
+    }
+    if (next && t - next->art_asked >= 500) {
+        head(b, M_ART_GET, next->pick.req);
+        for (int i = 0; i < ART_MASKS; i++) w64(b + HEAD + 8 * i, ~next->art_received[i]);
+        ip = next->pick.req.ip;
+        next->art_asked = t;
+        next->art_tries++;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    if (ip && ldn_in_network(ip)) net_share_send(ip, b, sizeof b);
+}
+static int art_wanted(const Member *m) {
+    u64 any = 0;
+    for (int i = 0; i < ART_MASKS; i++) any |= m->art_want[i];
+    return m->ip && any;
+}
+/* (owner) The next piece asked for: its message's length, or 0. */
+static u32 art_send(u8 *out, u32 *ip, int may) {   /* (may: also through the lobby's server) */
+    u32 len = 0;
+    AcquireSRWLockExclusive(&lock);
+    for (int i = 0; i < PEERS && !len; i++) {
+        Member *m = members + i;
+        const Mod *o = NULL;
+        if (!art_wanted(m) || !(may || net_share_fast(m->ip))) continue;
+        for (int j = 0; j < nmods; j++) if (same(mods[j].index_hash, m->art_req.hash)) o = mods + j;
+        if (!o || o->no_art) memset(m->art_want, 0, sizeof m->art_want);
+        if (!o || !o->art) continue;
+        unsigned block = 0;
+        while (!(m->art_want[block / 64] >> block % 64 & 1)) block++;
+        m->art_want[block / 64] &= ~(1ull << block % 64);
+        head(out, M_ART, m->art_req);
+        out[HEAD] = (u8)block;
+        out[HEAD + 1] = o->art[ART_SRGB];
+        len = HEAD + 2 + art_piece(o->art, block, out + HEAD + 2);
+        *ip = m->ip;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    return len;
+}
+
 /* Asks for the names of the others' fighters that are not here, then for their pictures one after another; answers the same. */
 static int extras_tick(void) {
     u64 t = now();
@@ -400,7 +480,7 @@ static int extras_tick(void) {
         AcquireSRWLockExclusive(&lock);
         Extra *e = extra_ui(room.cards[seat]);
         u32 ip = 0;
-        if (e && e->named && !e->gone && e->card_received != FACE_ALL && e->card_tries < 40) {
+        if (e && e->named && !e->gone && e->card_received != FACE_ALL && !art_whole(e) && e->card_tries < 40) {
             /* Card and icon requests share one send queue. Allow time for the
              * portrait to arrive, without blocking icons on older clients. */
             if (t - e->card_asked >= 450) {
@@ -461,7 +541,17 @@ static int extras_tick(void) {
             break;
         }
         busy |= wants;
+        AcquireSRWLockShared(&lock);
+        r = m->art_req;
+        wants = art_wanted(m);
+        ReleaseSRWLockShared(&lock);
+        for (int j = 0; wants && j < nmods; j++) if (same(mods[j].index_hash, r.hash)) {
+            if (!mods[j].art && !mods[j].no_art && !(mods[j].art = local_art(mods + j))) mods[j].no_art = 1;
+            break;
+        }
+        busy |= wants;
     }
+    art_tick(asks);
     return busy;
 }
 
@@ -588,7 +678,7 @@ static void publish_mods(Mod *next, int count) {
             }
         }
     }
-    for (int k = 0; k < nmods; k++) { free(mods[k].slots); free(mods[k].face); free(mods[k].card); package_close(&mods[k].pack); }
+    for (int k = 0; k < nmods; k++) { free(mods[k].slots); free(mods[k].face); free(mods[k].card); free(mods[k].art); package_close(&mods[k].pack); }
     memcpy(mods, next, sizeof mods);
     InterlockedExchange(&nmods, count);
     for (int i = nextras - 1; i >= 0; i--) {
@@ -612,6 +702,12 @@ void mod_room_cards(const u64 ui[8], const int pads[8]) {
     AcquireSRWLockExclusive(&lock);
     if (room_shown()) {
         room.frame = now();
+        for (int s = 0; s < 4; s++) {   /* (the game takes a card's picture as the fighter comes on it, and only then) */
+            const Extra *e = extra_tile(ui[s]);
+            if (ui[s] != room.cards[s]) { room.card_since[s] = room.frame; room.native[s] = 0; }
+            if (!e) room.native[s] = 0;
+            else if (!room.native[s] && e->art_shown && room.frame - room.card_since[s] < 1000 && e->art_shown + 400 >= room.card_since[s]) room.native[s] = 1;
+        }
         memcpy(room.cards, ui, sizeof room.cards);
         memcpy(room.pads, pads, sizeof room.pads);
         for (int s = 0; s < 8; s++) {
@@ -673,7 +769,7 @@ static void plus_waits(const Pick *p, u64 t) {
     room.note_until = t + 4000;
 }
 /* By the scene, not by the time since its last frame: a screen that stutters (files read, the other game loading) reads
- * the press afterwards, and it has to have been held back. */
+ * the press afterwards, and it has to have been held back - and what we draw over the tiles has to be there still. */
 static int room_up(u64 t) { return room_shown() && (room.css || t - room.frame < 500); }
 /* The hand is on its way over the other player's fighters: the tile under it is known a frame late. */
 static int near_extra(u64 t) {
@@ -899,7 +995,7 @@ static void preview_tick(void) {
 int mod_room_visible(void) {
     if (!enabled) return 0;
     AcquireSRWLockShared(&lock);
-    int show = (room.live && room.stage) || (room_shown() && now() - room.frame < 450);
+    int show = (room.live && room.stage) || room_up(now());
     ReleaseSRWLockShared(&lock);
     return show;
 }
@@ -915,7 +1011,7 @@ int mod_room_view(ShareView *v) {
         ReleaseSRWLockShared(&lock);
         return 1;
     }
-    if (!room_shown() || now() - room.frame >= 450) { ReleaseSRWLockShared(&lock); return 0; }
+    if (!room_up(now())) { ReleaseSRWLockShared(&lock); return 0; }
     int status[MODS], silent = 0, differ = 0, comparing = 0;
     for (int j = 0; j < nmods; j++) status[j] = availability(j);
     for (int i = 0; i < PEERS; i++) {
@@ -946,13 +1042,14 @@ int mod_room_view(ShareView *v) {
         if (from >= 0) {
             Pick *p = peers + from;
             differ = counterpart_at(p) >= 0;
-            v->card[i].preview = retry = 1;
+            v->card[i].preview = room.native[i] && room.cards[i] == p->item.ui ? 2 : 1;
+            retry = 1;
             v->card[i].status = differ ? SHARE_DIFFERENT : SHARE_MISSING;
             snprintf(v->card[i].name, sizeof v->card[i].name, "%s", p->item.label[0] ? p->item.label : p->item.name);
         } else if (id >= 0 && room.pads[i] >= 0 && !extra_tile(room.cards[i])) v->card[i].status = status[id];
         else if (room.listed && extra_tile(room.cards[i])) {   /* (one of theirs under a hand: the game here has no picture of it) */
             Pick *p = &extra_ui(room.cards[i])->pick;
-            v->card[i].preview = 1;
+            v->card[i].preview = room.native[i] ? 2 : 1;
             v->card[i].status = id < 0 ? SHARE_MISSING : SHARE_SAME;
             snprintf(v->card[i].name, sizeof v->card[i].name, "%s", p->item.label[0] ? p->item.label : p->item.name);
         }
@@ -982,6 +1079,24 @@ int mod_room_view(ShareView *v) {
     if (room.popup) { v->msg = NULL; v->note[0] = 0; }
     ReleaseSRWLockShared(&lock);
     return 1;
+}
+/* ---- for the card's own slot (hle_mod_card.c; the game's threads) ---- */
+int mod_room_art_wanted(void) { return enabled && room.live && nextras; }
+unsigned mod_room_art(u64 ui, unsigned char *out) {
+    AcquireSRWLockExclusive(&lock);
+    Extra *e = room_shown() ? extra_tile(ui) : NULL;
+    unsigned id = e && art_whole(e) ? e->art_id : 0;
+    if (id && out) memcpy(out, e->art, ART_ALL);
+    if (id) e->art_shown = now();
+    ReleaseSRWLockExclusive(&lock);
+    return id;
+}
+int mod_room_on_card(u64 ui) {
+    int on = 0;
+    AcquireSRWLockShared(&lock);
+    for (int i = 0; i < 8; i++) on |= ui && room.cards[i] == ui;
+    ReleaseSRWLockShared(&lock);
+    return on;
 }
 static void face_rgba(const u8 *face, unsigned char *rgba) {
     for (int i = 0; i < FACE_W * FACE_H; i++) {

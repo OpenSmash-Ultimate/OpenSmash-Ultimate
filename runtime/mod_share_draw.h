@@ -89,7 +89,7 @@ const unsigned char *menu_share_atlas(u64 frame, u64 *version) {
             if (fresh) {
                 memcpy(portraits,key,(size_t)at);
                 portraits[at]=0;
-                for (int i=0; i<4; i++) if (v.card[i].preview)
+                for (int i=0; i<4; i++) if (v.card[i].preview == 1)
                     share_card(mod_room_face(i,face) ? face : NULL,v.card[i].name,tile,0,i*452,544,449,245,46,1);
                 for(int i=0;i<v.nextra;i++){
                     float x=(float)(i%12*160), y=(float)(i/12*90);

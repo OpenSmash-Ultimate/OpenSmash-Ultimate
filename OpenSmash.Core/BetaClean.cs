@@ -31,7 +31,7 @@ namespace OpenSmash.Core
             "aspect", "mod", "menu", "rb-io", "gputime", "pl", "ipc", "frame rate", "bench", "ro", "gpu times", "framing", "find", "css", "album", "vic", "test",
             "ring", "plugins", "paramconfig", "overlay", "latency", "hunt", "host1x", "probe", "panes", "opus", "n12", "motion", "loop", "kept", "hid", "game", "cs",
             "clock", "capture", "vi", "shader", "rtld", "present", "icache", "hudcalls", "fiber", "env", "debug", "d3d debug", "camwide", "camtrace", "camobj", "aoc",
-            "d3d11", "timing", "perf", "NRO hook", "host", "web", "live", "null page", "walk", "swap", "add", "select", "announcer", "modfile",
+            "d3d11", "timing", "perf", "NRO hook", "host", "web", "live", "null page", "walk", "swap", "add", "select", "announcer", "modfile", "card",
         };
         // (the mods' own loaders, by the start of their tag; another plugin's lines are hidden)
         static readonly string[] OpenStarts = { "arcropolis", "smashline", "skyline" };

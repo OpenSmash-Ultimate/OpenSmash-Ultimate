@@ -16,7 +16,7 @@ typedef struct ShareView {
     struct { float x, y; int status; } tile[256];
     int nextra;                                       /* the others' fighters that are not here: their tiles at the end */
     struct { float x, y; u64 ui; int here; char name[64]; } extra[SHARE_EXTRAS];   /* here: it came since the screen opened */
-    struct { int status, preview; char name[64]; } card[4];   /* preview: draw the other player's fighter there */
+    struct { int status, preview; char name[64]; } card[4];   /* preview: 1 draw the other player's fighter there, 2 only its name: the picture is in the card's own slot */
     unsigned faces;                                   /* changes with the previews' pictures */
     char hover[120];
     char note[200];                                   /* why a press did nothing: over everything else on the line */
@@ -37,4 +37,8 @@ int mod_room_view(ShareView *v);
 /* The preview's picture on a player's card, RGBA with alpha; 0: not here yet. */
 int mod_room_face(int seat, unsigned char *rgba);
 int mod_room_extra_face(u64 ui, unsigned char *rgba);
+/* The whole chara_1 of another player's fighter that is not here (262144 bytes, mod_share_art.h): which it is, 0 when it is not. */
+int mod_room_art_wanted(void);
+unsigned mod_room_art(u64 ui, unsigned char *out);
+int mod_room_on_card(u64 ui);
 #endif

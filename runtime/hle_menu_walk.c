@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "host.h"
+#include "net.h"
 #include "swap.h"
 
 #ifndef _WIN32   /* (no mod sharing there, so no way back to take) */
@@ -20,7 +21,8 @@ void menu_walk_clock(void) {}
 void menu_walk_pad(u64 *buttons, i32 *lx, i32 *ly) { (void)buttons; (void)lx; (void)ly; }
 #else
 
-enum { A = 1 << 0, B = 1 << 1, PLUS = 1 << 10, LEFT = 1 << 12, UP = 1 << 13, RIGHT = 1 << 14, DOWN = 1 << 15, CORNER = 1 << 16 };   /* (CORNER: the stick up and left) */
+enum { A = 1 << 0, B = 1 << 1, PLUS = 1 << 10, LEFT = 1 << 12, UP = 1 << 13, RIGHT = 1 << 14, DOWN = 1 << 15, CORNER = 1 << 16,   /* (CORNER: the stick up and left) */
+       NET_WAIT_MS = 25000 };
 typedef struct Press { u32 key; u16 wait, hold; } Press;   /* (wait, then hold: ms) */
 
 /* The main menu to Local Wireless, in its side list: the game's own menu, and the ones menu mods make (Peek's, HDR's: the
@@ -131,6 +133,16 @@ void menu_walk_pad(u64 *buttons, i32 *lx, i32 *ly) {
         if (t - at_menu > 1500) swap_here();
         ReleaseSRWLockExclusive(&lock);
         return;
+    }
+    /* A game that takes over from another is in the lobby only once that one has closed, a second or more after its turn came.
+     * Local Wireless entered before that is the game's "no network" error (2124-0300). */
+    static u64 net_wait;
+    if (!to_menu && !strcmp(scene, "MainMenuScene") && net_configured() && !net_local_ip()) {
+        if (!net_wait) net_wait = t;
+        if (t - net_wait < NET_WAIT_MS) { since = t; ReleaseSRWLockExclusive(&lock); return; }
+    } else if (net_wait) {
+        fprintf(stderr, "[walk] in the lobby after %llu ms\n", (unsigned long long)(t - net_wait));
+        net_wait = 0;
     }
     if (held) { held = 0; slow = 2; began = since = t; menus = 1; seen = ldn_scans_found(); step = list = menu_mod() ? MOD_MENU : OWN_MENU; }   /* (its turn. The window, the sound and the prepared shaders come in these seconds: slower presses, none lost) */
     if (step && !step->key && t - since > (list == TO_TOP ? 600 : 5000)) {   /* (still the main menu: the other way) */

@@ -107,7 +107,7 @@ static int place(u64 p, float x, float y, float sx, float sy) {
 }
 /* These nodes are children of the actual player panel and inherit its
  * mask, transforms, colours and draw order. Never edit animation targets. */
-static unsigned preview_seats;
+static unsigned preview_seats, native_seats;   /* (native: the card's own picture is the other player's fighter, hle_mod_card.c) */
 static char preview_names[4][64];
 static u32 set_native_name_text(Cpu *c, u64 pane, const char *utf8, int upper, int *changed) {
     wchar_t w[64] = L"";
@@ -175,13 +175,14 @@ int select_screen_portrait(Cpu *c, u64 pane) {
     for (u64 parent=ld64(pane+0x18); parent; parent=ld64(parent+0x18)) {
         const char *part = P(char,parent+0xb0);
         if (strncmp(part,"set_panel_",10) || part[10]<'1' || part[10]>'4' || strcmp(part+11,"p")) continue;
-        int seat = part[10]-'1', preview = (preview_seats>>seat)&1;
+        int seat = part[10]-'1', preview = (preview_seats>>seat)&1, own = (native_seats>>seat)&1;
         if (label) {
             int ch = visible(pane, preview);
             if (preview) ch |= set_native_name(c, pane, preview_names[seat]);
             return ch;
         }
-        return visible(pane,stock ? !preview : preview && name[12]=='0'+seat);
+        /* (oss_stock0 and 1 are the picture and its change to the next one; then the series' marks and the name) */
+        return visible(pane,stock ? !preview || (own && name[9] < '2') : preview && !own && name[12]=='0'+seat);
     }
     return 0;
 }
@@ -190,10 +191,11 @@ int select_screen_marks(Cpu *c, u64 panel) {
     if (node == head || strncmp(P(char, node - 8 + 0xb0), "oss_mark", 8)) return 0;
     ShareView v;
     int n = mod_room_view(&v) ? v.ntiles : 0, changed = 0;
-    preview_seats = 0;
+    preview_seats = native_seats = 0;
     for (int i=0;i<4;i++) {
         if (v.card[i].preview) {
             preview_seats |= 1u<<i;
+            if (v.card[i].preview == 2) native_seats |= 1u<<i;
             snprintf(preview_names[i], sizeof preview_names[i], "%s", v.card[i].name);
         } else preview_names[i][0] = 0;
     }
@@ -321,6 +323,8 @@ static float layout_float(Cpu *c, u64 rows, u32 row, u64 field, float none) {
  * (0x71019ee668). The chara_7_1 values, the ones of every select screen of 49 tiles or more. */
 static void share_framing(Cpu *c, const u64 args[8], void *ctx) {
     (void)args; (void)ctx;
+    void mod_card_frame(Cpu *c);   /* (hle_mod_card.c) */
+    mod_card_frame(c);
     u64 ui = mod_room_framing_wanted();
     if (!ui) return;
     u64 main_db = ld64(MAIN_DB), tables = main_db ? ld64(main_db + 8) : 0, db = tables ? ld64(tables + 0x2a8) : 0;
