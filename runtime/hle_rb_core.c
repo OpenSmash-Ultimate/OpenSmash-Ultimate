@@ -7122,7 +7122,7 @@ static int online_setup_try(u64 st) {
 }
 static u64 record_caller;
 /* (FRAME_HOOK_RECORD's after, SSBU_RB_LOG: the record as built and the match block's melee mode) */
-void f_71017880c0_orig(Cpu *c);   /* (the builder itself: hle_each_frame.c's wrap) */
+void frame_record_orig(Cpu *c);   /* (the builder itself: hle_each_frame.c's wrap) */
 static void record_after(Cpu *c, const u64 args[8], void *ctx) {
     (void)c; (void)ctx;
     u64 rec = args[3];
@@ -7136,7 +7136,7 @@ static void record_after(Cpu *c, const u64 args[8], void *ctx) {
         memcpy(G2W(args[0], 0x460), online_panel[idx], 0x460);
         keep = *c;
         for (int k = 0; k < 8; k++) c->x[k] = args[k];
-        f_71017880c0_orig(c);
+        frame_record_orig(c);
         *c = keep;
         memcpy(online_rec[idx], P(u8, rec), ONLINE_REC); online_rec_have[idx] = 1;
         memcpy(G2W(rec, ONLINE_REC), conv_rec, ONLINE_REC);
@@ -7167,24 +7167,35 @@ static void record_before(Cpu *c, const u64 args[8], void *ctx) {
 static void record_before_steps(Cpu *c) {
     int idx = (int)c->x[1];
     u64 st = c->x[0];
-    record_caller = c->x[30];
-    ms_record(idx, st, c->x[30]);   /* (mastery: a match's set-up, and this game's own player as the game built the panel) */
+    u64 caller = c->x[30];
+    if (caller >= 0x7200000000ull) {   /* (plugin/native hook on 0x71017880c0: walk past hook frames to main's caller) */
+        u64 fp = c->x[29];
+        for (int d = 0; d < 5 && fp && readable(fp, 16); d++) {
+            u64 lr = ld64(fp + 8);
+            if (lr == MATCH_SETUP_CALLER || (lr >= 0x7100000000ull && lr < 0x7200000000ull)) { caller = lr; break; }
+            fp = ld64(fp);
+        }
+    }
+    record_caller = caller;
+    ms_record(idx, st, caller);   /* (mastery: a match's set-up, and this game's own player as the game built the panel) */
     if (rb_log && readable(st, 0x460))
         fprintf(stderr, "[rb] record %d: panel type %u, slot %d, ui_chara %016llx, colour %u, +0x450 %02x %02x\n", idx, ld32(st + 0x78),
                 (int)ld32(st + 0x210), (unsigned long long)ld64(st + 0x88), ld8(st + 0x90), ld8(st + 0x450), ld8(st + 0x451));
     if (idx == 0) {   /* (research, 10-31: the controls screen builds records too; who calls, to tell a match's set-up apart) */
         char chain[160]; int k = snprintf(chain, sizeof chain, "%#llx", (unsigned long long)c->x[30]);
         u64 fp = c->x[29];
+        int is_setup = caller == MATCH_SETUP_CALLER;
         for (int d = 0; d < 5 && fp && readable(fp, 16) && k < (int)sizeof chain - 20; d++) {
-            k += snprintf(chain + k, sizeof chain - k, " %#llx", (unsigned long long)ld64(fp + 8));
+            u64 lr = ld64(fp + 8);
+            k += snprintf(chain + k, sizeof chain - k, " %#llx", (unsigned long long)lr);
             fp = ld64(fp);
         }
         fprintf(stderr, "[rb] record build: player 1's, called from %s\n", chain);
-        if (c->x[30] == MATCH_SETUP_CALLER) { void ra_set_up(void); watchdog_note("rollback: record_before -> ra_set_up"); ra_set_up(); }   /* (run-ahead: its first save's copy in the loading) */
+        if (is_setup) { void ra_set_up(void); watchdog_note("rollback: record_before -> ra_set_up"); ra_set_up(); }   /* (run-ahead: its first save's copy in the loading) */
         if (net_mode == 2) {
-            if (sd_holding && c->x[30] == MATCH_SETUP_CALLER) sd_hold_end("a new match is set up");
-            if (c->x[30] == MATCH_SETUP_CALLER && (!net_online || net_match_on())) { void gfx_match_setup(void), game_fight_next(void); game_fight_next(); gfx_match_setup(); }   /* (gpu_vk.c: the shader threads stop now) */
-            net_armed = c->x[30] == MATCH_SETUP_CALLER; net_armed_at = S.fights;
+            if (sd_holding && is_setup) sd_hold_end("a new match is set up");
+            if (is_setup && (!net_online || net_match_on())) { void gfx_match_setup(void), game_fight_next(void); game_fight_next(); gfx_match_setup(); }   /* (gpu_vk.c: the shader threads stop now) */
+            net_armed = is_setup; net_armed_at = S.fights;
             watchdog_note("rollback: record_before -> online_setup (the other game's rollback, up to 15-45 s)");
             if (net_online) net_armed = net_armed && online_setup(st);   /* (Online mode: only its own matches, agreed) */
             if (!net_armed) { void gfx_match_refused(void); gfx_match_refused(); }   /* (gpu_vk.c: a match that may never load) */

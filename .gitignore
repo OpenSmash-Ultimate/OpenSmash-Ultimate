@@ -57,6 +57,8 @@
 *.dxbc
 *.exe
 *.dll
+# (the translator plugins run live with: jit/ssbu_jit.cpp built, tools/skyline.py place_jit)
+!/jit/bin/ssbu_jit.dll
 *.obj
 *.lib
 *.o

@@ -34,6 +34,7 @@ static void setup(int stage) { perf_fight_setup(0, 1, 0x11aabbccddull + stage); 
 extern unsigned long long gfx_stat_card_bytes, (*gfx_card_ask)(void);
 extern unsigned perf_stat_pipelines, rt_romfs_blocks_open;
 static unsigned long long card(void) { return 900ull << 20; }
+int swap_waiting(void) { return 0; }   /* (hle_swap.c) */
 int main(int argc, char **argv) {
     int cost = argc > 1 && !strcmp(argv[1], "cost");
     perf_fight_keys(key);
@@ -209,6 +210,7 @@ void perf_frame_shown(void);
 void perf_session_write(int clean);
 void perf_session_clean_exit(void);
 void h264_ahead_closed(void) {}   /* (gpu_h264.c) */
+int swap_waiting(void) { return 0; }   /* (hle_swap.c) */
 static void show(int n) { while (n-- > 0) { Sleep(1); perf_frame_shown(); } }
 int main(int argc, char **argv) {
     show(5);
@@ -249,6 +251,7 @@ BUSY = r'''#include <windows.h>
 #include <stdio.h>
 void perf_frame_shown(void);
 void h264_ahead_closed(void) {}   /* (gpu_h264.c) */
+int swap_waiting(void) { return 0; }   /* (hle_swap.c) */
 static int written(void) { FILE *f = fopen("reports/perf_session.json", "r"); if (f) fclose(f); return f != NULL; }
 int main(void) {   /* 2 s of frames, more until the file is there (a PC busy with other things); the longest time one of them was held */
     LARGE_INTEGER f, a, b, t0;

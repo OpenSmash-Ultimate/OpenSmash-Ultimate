@@ -9,6 +9,39 @@ os.walk themselves."""
 import os
 import sys
 
+
+def is_link(path):
+    """A symbolic link or a junction (os.path.islink misses junctions)."""
+    return os.path.islink(path) or getattr(os.path, "isjunction", lambda _p: False)(path)
+
+
+def walk_through(top):
+    """os.walk(top) that goes through links too, symbolic ones and junctions, to folders and files: a player keeps one mod for the
+    emulator and this game. Left out: a link that leads nowhere, and one to a folder it is in itself (that never ends)."""
+    try:
+        with os.scandir(top) as it:
+            found = list(it)
+    except OSError:
+        return
+    dirs, files, here = [], [], None
+    for e in found:
+        try:
+            folder, linked = e.is_dir(), e.is_symlink() or getattr(e, "is_junction", lambda: False)()
+        except OSError:
+            continue
+        if linked:
+            if not os.path.exists(e.path):
+                continue
+            if folder:
+                here = here or os.path.normcase(os.path.realpath(top))
+                to = os.path.normcase(os.path.realpath(e.path))
+                if here == to or here.startswith(to.rstrip(os.sep) + os.sep):
+                    continue
+        (dirs if folder else files).append(e.name)
+    yield top, dirs, files
+    for n in dirs:
+        yield from walk_through(os.path.join(top, n))
+
 DIRECTORY, REPARSE_POINT = 0x10, 0x400
 SYMLINK = 0xA000000C   # (IO_REPARSE_TAG_SYMLINK)
 

@@ -102,6 +102,8 @@ typedef int SOCKET;
 
 #include "config_folder.h"
 #include "host.h"
+#include "links.h"
+#include "swap.h"
 #include "mod_diff.h"
 #include "net.h"
 #include "room_code.h"
@@ -966,6 +968,7 @@ static volatile LONG joined;           /* WELCOME seen and not timed out */
 static volatile LONG lobby;            /* ...from a lobby */
 static volatile u32 my_ip;
 static u64 cookie, last_pong, unjoined_since;
+static volatile LONG waits_turn;   /* (behind the game it takes over from: not asked for an answer yet, so none is missing) */
 static int unanswered, rejoining;      /* (client thread) PINGs since the last PONG; rescue's JOIN has no answer yet */
 static volatile LONG members, rooms_open, ping_ms = -1;
 static volatile LONG lobby_flags;                         /* the last WELCOME's (W_*) */
@@ -1001,7 +1004,7 @@ static SRWLOCK members_lock = SRWLOCK_INIT;
 u32 net_local_ip(void) { start(); return net_backend ? net_backend->ip() : joined ? my_ip : 0; }
 int net_protocol_wanted(void) { configure_backend(); return net_backend ? 0 : proto_wanted; }
 int net_protocol_spoken(void) { start(); return joined ? (int)proto : 0; }
-int net_unreachable(void) { start(); return net_backend ? net_backend->unreachable() : configured && !joined && now_ms() - unjoined_since > UNREACHABLE_MS; }
+int net_unreachable(void) { start(); return net_backend ? net_backend->unreachable() : configured && !joined && !waits_turn && now_ms() - unjoined_since > UNREACHABLE_MS; }
 int net_lobby(void) { start(); return joined && lobby; }
 /* (the opponent-quit notice, hle_rb_core.c) ms since the relay last answered this game, -1: not joined or another backend */
 double net_link_heard_ms(void) { u64 p = last_pong; return !net_backend && joined && p ? (double)(now_ms() - p) : -1; }
@@ -1019,8 +1022,15 @@ double net_link_heard_ms(void) { u64 p = last_pong; return !net_backend && joine
 static volatile NetRbSink rb_sink;
 static volatile LONG64 rb_out_data, rb_out_lobby, rb_in_direct, rb_in_relayed, rb_in_lobby;
 void net_rb_sink(NetRbSink sink) { rb_sink = sink; }
+static volatile NetRbSink share_sink;
+void net_share_sink(NetRbSink sink) { share_sink = sink; }
 static int rb_take(u32 src, u16 dport, const u8 *data, u32 len, volatile LONG64 *count) {   /* 1: the sink's */
     NetRbSink s = rb_sink;
+    if (dport == NET_SHARE_PORT) {   /* (mod sharing's: hle_mod_share.c) */
+        if (!(s = share_sink)) return 0;
+        if (len) s(src, data, len);
+        return 1;
+    }
     if (!s || dport != NET_RB_PORT) return 0;
     InterlockedIncrement64(count);
     if (len) s(src, data, len);
@@ -2014,6 +2024,7 @@ static u64 mod_tree_hash(const char *dir, const char *rel, int depth, int *files
         const char *nm = fd.cFileName;
         int isdir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         u64 size = (u64)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
+        if (!link_followed(dir, &fd, &size)) continue;
         snprintf(sub, sizeof sub, "%s/%s", dir, nm);
 #else
     DIR *dp = opendir(dir);
@@ -2089,13 +2100,32 @@ static int applied_mods(const char *js, char (*out)[256], int max) {
     }
     return n;
 }
+u32 net_mod_folder_hash(const char *dir) {
+    int files = 0;
+    u64 h = mod_tree_hash(dir, "", 0, &files);
+    return (u32)(h ^ h >> 32);
+}
 typedef struct ModSum { char name[MOD_NAME + 1]; u32 hash; } ModSum;
 static int modsum_cmp(const void *a, const void *b) { return _stricmp(((const ModSum *)a)->name, ((const ModSum *)b)->name); }
-/* mod_set from the last apply's mods, once (a game started before an apply keeps the set it started with) */
+/* mod_set from the last apply's mods, once (a game started before an apply keeps the set it started with), and again when mods
+ * went into this game while it is open (net_mods_changed) */
+static volatile LONG mod_set_done, mods_rejoin, mods_change;
+static void mod_set_make_now(void);
 static void mod_set_make(void) {
-    static int done;
-    if (done) return;
-    done = 1;
+    static SRWLOCK once = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&once);
+    if (!mod_set_done) { mod_set_make_now(); InterlockedExchange(&mod_set_done, 1); }
+    ReleaseSRWLockExclusive(&once);
+}
+/* Where the mods say who meets whom (the public lobby), it is joined again with the new set, as after a new start; hle_swap.c
+ * calls this once they are in, and there only in no room (may_go). */
+void net_mods_changed(void) {
+    InterlockedIncrement(&mods_change);
+    InterlockedExchange(&mod_set_done, 0);
+    InterlockedExchange(&mods_rejoin, 1);
+}
+long net_mods_change(void) { return mods_change; }   /* (hle_online.c: another number, another net_part_key) */
+static void mod_set_make_now(void) {
     const char *data = rt_data_dir ? rt_data_dir : "dump/modules";
     char path[1024];
     static char js[1 << 20];
@@ -2168,6 +2198,8 @@ static void mod_set_make(void) {
     free(m);
 }
 
+static const u8 *mod_set_sent(int *len) { *len = mod_set_len; return mod_set; }
+
 /* (the in-game NEX server's gatherings, hle_online.c) who may meet whom, as one short key: the game build, the lobby
  * code, the simulation version and the mods (their hashes, in any order: the lobby's mods_key) - "p1-" and 16 hex
  * digits of their FNV-1a 64 hash */
@@ -2187,9 +2219,31 @@ void net_part_key(char *out, size_t n) {
     snprintf(out, n, "p1-%016llx", (unsigned long long)x);
 }
 
+/* (net.h, "Mod sharing") Players who know each other: a private room, LAN, a lobby code. In the public lobby the mods still
+ * say who meets whom: a mod is code, and nobody there should be asked to take a stranger's. */
+int net_share_on(void) {
+    configure();
+    return share_sink && !net_backend && !(official_relay() && !strcmp(room, "smash"));
+}
+int net_share_fast(u32 ip) {
+    if (!joined || !lobby) return joined;
+    u64 t = now_ms();
+    int yes = 0;
+    AcquireSRWLockShared(&peers_lock);
+    for (int i = 0; i < npeers && !yes; i++) yes = peers[i].ip == ip && usable(&peers[i], t) && !doubtful(&peers[i], t);
+    ReleaseSRWLockShared(&peers_lock);
+    return yes;
+}
+void net_share_send(u32 dst, const void *data, u32 len) {
+    if (joined && client_sock != INVALID_SOCKET && len && net_share_on()) net_send(my_ip, NET_SHARE_PORT, dst ? dst : NET_BROADCAST, NET_SHARE_PORT, data, len);
+}
+
 static void send_join(void) {
     u8 p[JOIN_V3_MAX + 2 + 4 + sizeof ticket + 4] = {0};
-    mod_set_make();
+    static u8 none[1] = {0};
+    const u8 *mod_set = none;
+    int mod_set_len = 1;
+    if (!net_share_on()) { mod_set_make(); mod_set = mod_set_sent(&mod_set_len); }
     int official = official_relay();
     if (official) ticket_refresh();   /* (a renewed ticket, and its name) */
     InterlockedExchange(&no_ticket, official && !ticket[0]);   /* (a sign-in after the start: the file's ticket, said at once) */
@@ -2874,6 +2928,7 @@ static SOCKET client_socket(void) {
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) return s;
 #ifdef _WIN32
+    SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);   /* (a game this one starts does not hold it) */
     DWORD timeout = 100;
 #else
     struct timeval timeout = {0, 100000};
@@ -2919,10 +2974,19 @@ static void rescue(void) {
 }
 
 #define LOBBY_SILENT_MS 10000
+static void relay_open(void);
+static void leave(void);
 static DWORD WINAPI client_thread(LPVOID unused) {
     (void)unused;
     SetThreadDescription(GetCurrentThread(), L"netplay client");
     static u8 buf[65536];
+    if (swap_waiting()) {   /* (one of a player's games at a time) */
+        InterlockedExchange(&waits_turn, 1);
+        swap_wait_turn();
+        unjoined_since = now_ms();
+        InterlockedExchange(&waits_turn, 0);
+        if (hosting) relay_open();
+    }
     if (lan_mode) { lan_listen(); lan_wait(); }   /* (LAN discovery: the relay is the host heard) */
     else
         while (!resolve_relay()) {
@@ -2940,6 +3004,15 @@ static DWORD WINAPI client_thread(LPVOID unused) {
     else if (!direct_ok) fprintf(stderr, "[net] direct connections off (SSBU_NET_DIRECT=0): all through the relay\n");
     for (;;) {
         u64 t = now_ms();
+        if (InterlockedExchange(&mods_rejoin, 0) && joined && !net_share_on()) {
+            fprintf(stderr, "[net] joining again with the new mods\n");
+            leave();
+            InterlockedExchange(&joined, 0);
+            nonce = random64() | 1;   /* (another player's, to the lobby: one it knows would keep the mods it said first) */
+            unjoined_since = t;
+            clear_peers();
+            last_join = 0;
+        }
         if (!joined && t - last_join >= 500) { send_join(); last_join = t; if (!first_join) first_join = t; }
         if (!heard && !said_silent && first_join && t - first_join >= LOBBY_SILENT_MS) {
             said_silent = 1;
@@ -3136,6 +3209,39 @@ static void leave(void) {
     send_udp(client_sock, p, sizeof p, &relay_at);
 }
 
+/* This game's own relay (hosting): its port, and the threads that serve it. */
+static void relay_open(void) {
+#ifdef _WIN32
+    DWORD timeout = 100;
+#else
+    struct timeval timeout = {0, 100000};
+#endif
+    relay_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+#ifdef _WIN32   /* (not the restarted game's too, hle_settings.c settings_restart: the port stayed taken, and it hosted no room) */
+    SetHandleInformation((HANDLE)relay_sock, HANDLE_FLAG_INHERIT, 0);
+#endif
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    const char *only = getenv("SSBU_NET_BIND");   /* (an address to listen on alone, e.g. 127.0.0.1 for tests) */
+    if (only && *only) inet_pton(AF_INET, only, &a.sin_addr);
+    if (ntohl(a.sin_addr.s_addr) >> 24 == 127) lan_test = 1;   /* (a relay on loopback: announced to this PC's loopback only) */
+    if (relay_sock == INVALID_SOCKET || bind(relay_sock, (struct sockaddr *)&a, sizeof a)) {
+        snprintf(no_port, sizeof no_port, "cannot use port %u for the relay (in use?)", port);
+        fprintf(stderr, "[net] %s\n", no_port);
+    } else {
+        setsockopt(relay_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+        no_connreset(relay_sock);
+        big_sends(relay_sock);
+        CloseHandle(CreateThread(NULL, 0, relay_thread, NULL, 0, NULL));
+        fprintf(stderr, "[net] hosting the relay on UDP port %u, room %s\n", port, room);
+        lan_announce_start();   /* (before UPnP's share file, which says whether the room is announced) */
+        const char *upnp = getenv("SSBU_NET_UPNP");   /* 0: leave the router alone */
+        if (upnp && !strcmp(upnp, "0")) { lan_address(); upnp_state = 3; }
+        else CloseHandle(CreateThread(NULL, 0, upnp_thread, NULL, 0, NULL));
+    }
+}
+
 /* Started on first use (the overlay asks every frame), once Winsock is up. */
 static void start(void) {
     static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
@@ -3148,37 +3254,12 @@ static void start(void) {
 #ifdef _WIN32
         WSADATA wsa;
         WSAStartup(MAKEWORD(2, 2), &wsa);
-        DWORD timeout = 100;
-#else
-        struct timeval timeout = {0, 100000};
 #endif
         unsigned int r1, r2;
         rand_s(&r1); rand_s(&r2);
         nonce = (u64)r1 << 32 | r2;
         unjoined_since = now_ms();
-        if (hosting) {
-            relay_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-            struct sockaddr_in a = {0};
-            a.sin_family = AF_INET;
-            a.sin_port = htons(port);
-            const char *only = getenv("SSBU_NET_BIND");   /* (an address to listen on alone, e.g. 127.0.0.1 for tests) */
-            if (only && *only) inet_pton(AF_INET, only, &a.sin_addr);
-            if (ntohl(a.sin_addr.s_addr) >> 24 == 127) lan_test = 1;   /* (a relay on loopback: announced to this PC's loopback only) */
-            if (relay_sock == INVALID_SOCKET || bind(relay_sock, (struct sockaddr *)&a, sizeof a)) {
-                snprintf(no_port, sizeof no_port, "cannot use port %u for the relay (in use?)", port);
-                fprintf(stderr, "[net] %s\n", no_port);
-            } else {
-                setsockopt(relay_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
-                no_connreset(relay_sock);
-                big_sends(relay_sock);
-                CloseHandle(CreateThread(NULL, 0, relay_thread, NULL, 0, NULL));
-                fprintf(stderr, "[net] hosting the relay on UDP port %u, room %s\n", port, room);
-                lan_announce_start();   /* (before UPnP's share file, which says whether the room is announced) */
-                const char *upnp = getenv("SSBU_NET_UPNP");   /* 0: leave the router alone */
-                if (upnp && !strcmp(upnp, "0")) { lan_address(); upnp_state = 3; }
-                else CloseHandle(CreateThread(NULL, 0, upnp_thread, NULL, 0, NULL));
-            }
-        }
+        if (hosting && !swap_waiting()) relay_open();
         client_sock = client_socket();
         if (client_sock != INVALID_SOCKET) {
             CloseHandle(CreateThread(NULL, 0, client_thread, NULL, 0, NULL));

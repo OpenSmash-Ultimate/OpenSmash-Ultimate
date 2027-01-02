@@ -88,6 +88,11 @@ static DWORD WINAPI bench_watch(void *unused) {
 void bench_fighter_setup(u64 rec) {
     int entry = *P(u8, rec + 0xa7);
     if (!bench_on() || entry > 1 || !want[entry].name[0]) return;
+    if (!strcmp(want[entry].name, "picked")) {   /* (the select screen's own choice) */
+        LOG("set-up of entry %d: kind %d c%02u, as picked", entry, *P(i8, rec + 8), *P(u8, rec + 0x19));
+        if (setup_at < 0) setup_at = now_s();
+        return;
+    }
     if (want[entry].kind < 0) {
         want[entry].kind = skyline_fighter_kind(want[entry].name);
         if (want[entry].kind < 0) { LOG("no fighter called %s", want[entry].name); result("MENUS", "unknown fighter name"); }
@@ -139,18 +144,18 @@ static void stick(int dir, i32 *lx, i32 *ly) {
     if (dir == S_RIGHT) *lx = 32767;
 }
 
-/* The menus (the user's save: title, news, Smash, the rules screen), from the start. */
-static const struct { double at; int button; } MENUS[] = {
-    {8, B_A}, {10, B_A}, {13, B_B}, {15, B_A}, {18, B_A}, {22, B_A}, {24.5, B_A}, {26, B_A}, {27.5, B_A}, {29, B_A}, {30.5, B_A},
+/* The menus, by the screen the game is at (gpu_news.c game_scene), over and over from its start: the title, the main menu and
+ * the rules want A alone. On the select screen the stick goes up onto the tiles (each time around: far enough for a 91+ grid's
+ * smaller tiles too), then pick, start; on the stages, A. */
+typedef struct { double at, hold; int button, dir; } Press;
+static const Press CSS[] = {
+    {8, 0.55, -1, S_UP}, {9, 0.15, B_A, 0}, {10.5, 0.15, B_A, 0}, {12, 0.15, B_PLUS, 0}, {13.5, 0.15, B_PLUS, 0},   /* (its tiles come in first) */
 };
-/* One try at the select screen and the stage select, from its start: the stick up onto the
- * tiles (the first try only; far enough for a 91+ grid's smaller tiles too), pick, start, the stage. */
-static const struct { double at, hold; int button, dir; } CSS[] = {
-    {0, 0.55, -1, S_UP}, {1, 0.15, B_A, 0}, {2.5, 0.15, B_A, 0}, {4, 0.15, B_PLUS, 0}, {5.5, 0.15, B_PLUS, 0},
-    {8, 0.15, B_A, 0}, {10, 0.15, B_A, 0}, {12, 0.15, B_A, 0},
-};
-#define CSS_FIRST 40.0
 #define CSS_EVERY 15.0
+#define MENU_FIRST 0.6
+#define MENU_EVERY 1.3
+void game_scene(char name[32]);
+extern volatile int select_agains;   /* (hle_select_again.c) */
 /* In the match, over and over: (button, stick, hold) each 0.7 s. */
 static const struct { int button, dir; double hold; } MOVES[] = {
     {B_A, 0, 0.1}, {B_A, 0, 0.1}, {B_A, S_RIGHT, 0.1}, {B_B, 0, 0.1}, {B_B, S_LEFT, 0.1}, {B_B, S_DOWN, 0.1},
@@ -160,6 +165,47 @@ static const struct { int button, dir; double hold; } MOVES[] = {
 
 /* Whether the pads play now (hle_hid.c): in play mode, once the match runs. */
 int bench_pads(void) { return play && match_at >= 0; }
+
+/* SSBU_BENCH_TILE=<ui_chara hash>: that character's tile, wherever it is: the hand to the corner at the top right, then along the
+ * columns, one down, one up, until the game asks for its big picture (as the hand is over a tile), then pick. */
+static u64 tile;
+static volatile int over;
+void bench_picture(u64 chara, u64 kind) {   /* (asked for three times in a row; the one it left once, after) */
+    static u64 last;
+    if (!tile || kind != 1) return;
+    if (chara == last) over = chara == tile;
+    last = chara;
+}
+static int find_tile(double into, u64 *buttons, i32 *lx, i32 *ly) {
+    static int asked;
+    static double found, before;
+    if (into < before) { found = 0; over = 0; }   /* (the screen opened anew) */
+    before = into;
+    if (!asked++ && getenv("SSBU_BENCH_TILE")) tile = strtoull(getenv("SSBU_BENCH_TILE"), NULL, 16);
+    if (!tile) return 0;
+    static double still, nudge;
+    static int way;
+    int row = into >= 9.5 ? (int)((into - 9.5) / 1.2) : 0;
+    if (over && !found && into > 9.5) { found = nudge = still = into; way = row & 1 ? S_DOWN : S_UP; LOG("the hand is over the tile"); }
+    if (found) {   /* (it slides on a little: back by small steps, until it stays) */
+        if (!over && into - still < 1) {   /* (picked at 1 s: it asks for other pictures then) */
+            still = into;
+            if (into - nudge > 0.3) nudge = into;
+            if (into - nudge < 0.04) stick(way, lx, ly);
+        }
+        double s = into - still;
+        if ((s > 1 && s < 1.15) || (s > 2.5 && s < 2.65)) *buttons |= 1ull << B_A;
+        if (s > 4 && s - (int)(s / 1.3) * 1.3 < 0.2) *buttons |= 1ull << B_PLUS;
+        return 1;
+    }
+    if (into >= 8 && into < 9.5) { stick(S_UP, lx, ly); stick(S_RIGHT, lx, ly); }
+    if (into >= 9.5) {
+        double s = into - 9.5 - row * 1.2;
+        if (s < 1.06) stick(row & 1 ? S_UP : S_DOWN, lx, ly);
+        else stick(S_LEFT, lx, ly);
+    }
+    return 1;
+}
 
 u64 bench_buttons(i32 *lx, i32 *ly) {
     double t = now_s();
@@ -177,16 +223,30 @@ u64 bench_buttons(i32 *lx, i32 *ly) {
         return buttons;
     }
     if (setup_at >= 0) return 0;   /* (loading) */
-    for (u32 i = 0; i < sizeof MENUS / sizeof *MENUS; i++)
-        if (t >= MENUS[i].at && t < MENUS[i].at + 0.25) buttons |= 1ull << MENUS[i].button;
-    if (t >= CSS_FIRST) {
-        int attempt = (int)((t - CSS_FIRST) / CSS_EVERY);
-        double into = t - CSS_FIRST - attempt * CSS_EVERY;
+    static double from = -1;   /* SSBU_BENCH_FROM=<seconds>: it waits at the main menu until then */
+    if (from < 0) from = getenv("SSBU_BENCH_FROM") ? atof(getenv("SSBU_BENCH_FROM")) : 0;
+    static char scene[32];
+    static double since, looked = -1;
+    if (t - looked >= 0.05) {
+        char now[32];
+        looked = t;
+        game_scene(now);
+        static int opened;
+        if (strcmp(now, scene) || opened != select_agains) { opened = select_agains; snprintf(scene, sizeof scene, "%s", now); since = t; LOG("screen \"%s\"", scene); }
+    }
+    if (t < from && !strcmp(scene, "MainMenuScene")) { since = t; return 0; }
+    double into = t - since;
+    if (!strcmp(scene, "CharaSelectScene")) {
+        if (find_tile(into, &buttons, lx, ly)) return buttons;
+        into -= (int)(into / CSS_EVERY) * CSS_EVERY;
         for (u32 i = 0; i < sizeof CSS / sizeof *CSS; i++) {
             if (into < CSS[i].at || into >= CSS[i].at + CSS[i].hold) continue;
             if (CSS[i].button >= 0) buttons |= 1ull << CSS[i].button;
-            if (CSS[i].dir && attempt == 0) stick(CSS[i].dir, lx, ly);
+            if (CSS[i].dir) stick(CSS[i].dir, lx, ly);
         }
+    } else if (into >= MENU_FIRST) {
+        into -= MENU_FIRST;
+        if (into - (int)(into / MENU_EVERY) * MENU_EVERY < 0.2) buttons |= 1ull << B_A;
     }
     return buttons;
 }

@@ -22,7 +22,7 @@ namespace OpenSmash.Core
         static readonly TimeSpan T = TimeSpan.FromSeconds(2);
 
         /// <summary>the parts of the log whose lines are kept only in a form listed in Forms</summary>
-        public static readonly string[] Closed = { "net", "online", "nex", "discord", "yuzu", "results", "swkbd", "keyboard", "mii", "guest" };
+        public static readonly string[] Closed = { "net", "online", "nex", "discord", "yuzu", "results", "swkbd", "keyboard", "mii", "guest", "share" };
         /// <summary>the game's other parts: kept, with Values' rules</summary>
         public static readonly string[] Open =
         {
@@ -31,7 +31,7 @@ namespace OpenSmash.Core
             "aspect", "mod", "menu", "rb-io", "gputime", "pl", "ipc", "frame rate", "bench", "ro", "gpu times", "framing", "find", "css", "album", "vic", "test",
             "ring", "plugins", "paramconfig", "overlay", "latency", "hunt", "host1x", "probe", "panes", "opus", "n12", "motion", "loop", "kept", "hid", "game", "cs",
             "clock", "capture", "vi", "shader", "rtld", "present", "icache", "hudcalls", "fiber", "env", "debug", "d3d debug", "camwide", "camtrace", "camobj", "aoc",
-            "d3d11", "timing", "perf", "NRO hook", "host", "web",
+            "d3d11", "timing", "perf", "NRO hook", "host", "web", "live", "null page", "walk", "swap", "add", "select", "announcer", "modfile", "card",
         };
         // (the mods' own loaders, by the start of their tag; another plugin's lines are hidden)
         static readonly string[] OpenStarts = { "arcropolis", "smashline", "skyline" };
@@ -79,6 +79,13 @@ namespace OpenSmash.Core
             ("results", new[] { @"match played \((?<t>.*)\)( with the account's ticket)?: the lobby answered HTTP \d+(?<t2>.*)", @"a match not sent: the (game plays on no official lobby|official lobby's name) \((?<a>.*)\).*" }),
             ("swkbd", new[] { @"""(?<t>.*)"" \(\d+ to \d+ characters\): (typed on the on-screen keyboard|cancelled|[a-z' -]{1,60})", @"answered with SSBU_SWKBD's text \(\d+ bytes\)" }),
             ("keyboard", Array.Empty<string>()), ("guest", Array.Empty<string>()),
+            // (a mod another player has: who picked it, and the questions, name players: hidden. runtime/hle_mod_share.c)
+            ("share", new[]
+            {
+                @"\d+ mods? to compare with the room's players", @"answered: (yes|no)", @"the room closed: its player starts the game again with the mod", @"off here: in the public lobby .*",
+                @"room of -?\d+, fight \d+, \d+ picked here, \d+ messages heard, download \d+", @"picked: (?<t>.*)", @"(?<t>.*) is ready to send: \d+ files, \d+ bytes",
+                @"(?<t>.*) is here: \d+ bytes in [\d.]+ s", @"(?<t>.*): (what came is not what was sent|not the mod that was picked)",
+            }),
             ("mii", new[] { @"\d+ of your Miis, from .*" }),
             // [rb] link: the rollback's own connection (the rest of [rb] is open)
             ("rb link", new[]

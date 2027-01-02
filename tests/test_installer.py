@@ -1553,7 +1553,7 @@ class InstallerDecisionTests(unittest.TestCase):
                 out = ps_text(self.PYTHON_MOCKS + f"$Root = '{top}'; $global:setups = 0; function Find-VenvBase {{ $null }}; "
                               "function Test-PythonCommand { '3.14.8' }; function Get-PythonFault { $null }; "
                               f"function Get-SmartAppControlState {{ {sac} }}; function Invoke-Python {{ {pip} }}; "
-                              f"function Get-PythonOutput {{ param($a) if ($a[1] -like 'import Crypto*' -and $global:setups -lt {loads}) "
+                              f"function Get-PythonOutput {{ param($a) if ($a[1] -like '*Cryptodome*' -and $global:setups -lt {loads}) "
                               "{ @{ Code = 1; Output = ('Traceback' + [char]10 + 'ImportError: blocked') } } else { @{ Code = 0; Output = '' } } }; "
                               f"function Install-OwnPython {{ $global:setups++; @{{ Command = @('{own}'); Version = '3.14.8' }} }}; "
                               "try { Step-Python; 'uses=own' } catch { $_.Exception.Message }; 'setups=' + $global:setups; $global:said")

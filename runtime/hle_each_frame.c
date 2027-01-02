@@ -71,18 +71,36 @@ HLE_WRAP_EXPORT(_ZN7lua2cpp16L2CFighterCommon31sys_line_system_control_fighterEv
  * count with the one at the last frame, and reports count - (last + 1) "dropped" refreshes through
  * its third argument (x2), with the result 0xF0044007 / 0xF0044005 through its first (x0); the
  * game then runs that many extra logic frames on the same pad sample. */
+static GuestFn *orig_71038701e0;
 HLE_WRAP(71038701e0) {
+    GuestFn *orig = orig_71038701e0 ? orig_71038701e0 : f_71038701e0_orig;
     const FrameHooks *l = __atomic_load_n(&in_use[FRAME_HOOK_END], __ATOMIC_ACQUIRE);
-    if (!l) { f_71038701e0_orig(c); return; }
-    run(l, c, f_71038701e0_orig);
+    if (!l) { orig(c); return; }
+    run(l, c, orig);
 }
 
 /* The player record builder (PLAYER_RECORD_BUILDER in game_addr.h): one player's choice on the
  * select screens (a panel state, x0) into that player's record of the match block (x3); x1 the
  * player. Once per player as a match is set up (and by other screens that build records: the
  * controls screen's test fight). */
+static GuestFn *orig_71017880c0;
 HLE_WRAP(71017880c0) {
+    GuestFn *orig = orig_71017880c0 ? orig_71017880c0 : f_71017880c0_orig;
     const FrameHooks *l = __atomic_load_n(&in_use[FRAME_HOOK_RECORD], __ATOMIC_ACQUIRE);
-    if (!l) { f_71017880c0_orig(c); return; }
-    run(l, c, f_71017880c0_orig);
+    if (!l) { orig(c); return; }
+    run(l, c, orig);
 }
+
+void frame_record_orig(Cpu *c) {
+    GuestFn *orig = orig_71017880c0 ? orig_71017880c0 : f_71017880c0_orig;
+    orig(c);
+}
+
+#if defined(_WIN32) && !defined(SSBU_GAME_DLL)
+__attribute__((constructor)) static void each_frame_register_wraps(void) {
+    orig_71038701e0 = f_71038701e0_orig;
+    orig_71017880c0 = f_71017880c0_orig;
+    rt_register_wrap(0x71038701e0ull, &orig_71038701e0);
+    rt_register_wrap(0x71017880c0ull, &orig_71017880c0);
+}
+#endif

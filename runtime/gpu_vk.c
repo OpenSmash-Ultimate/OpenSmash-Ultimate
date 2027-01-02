@@ -67,6 +67,7 @@
 #include "gpu_vulkan.h"
 #include "gpu_watch.h"
 #include "gpu_window.h"
+#include "swap.h"
 #include "cpu_count.h"
 #include "debug_profile.h"
 #include "gpu_menu.h"
@@ -4048,6 +4049,15 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
     u64 size = is3d ? texture_3d_size(&d) : texture_layer_size(&d) * layers;
     int watch = watched(g, size);
     u64 sh = watch ? 0 : sample_hash(g, size);
+#ifdef _WIN32
+    const u8 *atlas = NULL;
+    if (d.width == 8 && d.height == 8 && layers == 1 && size >= 32 &&
+        !memcmp(P(u8,g), "\xffO\0\0\0\0\0\0\xffS\0\0\0\0\0\0\xffS\0\0\0\0\0\0\xff" "4\0\0\0\0\0\0", 32)) {
+        extern const u8 *menu_share_atlas(u64 frame, u64 *version);
+        atlas = menu_share_atlas(gfx_stat_presented, &sh);
+        if (atlas) watch = 0;
+    }
+#endif
 #ifdef __linux__
     u64 guest_at = g;
     if (gpu_apart_on && !watch) gpu_apart_missed(g, size);
@@ -4130,6 +4140,14 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
         warn_texture(&d);
         return VK_NULL_HANDLE;
     }
+#ifdef _WIN32
+    if (atlas) {
+        d.width = 2048; d.height = 1728; levels = 1;
+        format = VK_FORMAT_R8G8B8A8_SRGB;
+        map = (VkComponentMapping){0};
+        d.bw = d.bh = 1; d.bytes = 4;
+    }
+#endif
     if (want1d) cube = 0;
     VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0,
                              is3d ? VK_IMAGE_TYPE_3D : want1d ? VK_IMAGE_TYPE_1D : VK_IMAGE_TYPE_2D, format,
@@ -4163,6 +4181,10 @@ static VkImageView get_texture(const u32 *tic, u32 shader_type, float *scale, Su
         return VK_NULL_HANDLE;
     }
     for (u32 i = 0; i < nregions; i++) {
+#ifdef _WIN32
+        if (atlas) memcpy(data, atlas, (size_t)d.width*d.height*4);
+        else
+#endif
         if (is3d) texture_read_3d(&d, TEX_FROM, data + regions[i].bufferOffset);
         else if (rgba) { memcpy(data + regions[i].bufferOffset, rgba[i], (size_t)regions[i].imageExtent.width * regions[i].imageExtent.height * 4); free(rgba[i]); }
         else texture_read(&d, TEX_FROM, i / levels, i % levels, data + regions[i].bufferOffset);
@@ -7034,9 +7056,10 @@ static void warm_noted(int careful) {
 }
 /* A group wanted after the warm threads ended (a pair: Fountain of Dreams picked late in a session): they start again.
  * (Threads still running take it themselves: the workers, or a resting one when no worker is left.) */
+static volatile LONG warm_swap_waits;   /* (warm_after_swap has not begun) */
 static void warm_wake(void) {
     if (!warm_ngroups || warm_running || warm_stopped || !warm_work_left()) return;
-    if (InterlockedCompareExchange(&warm_running, (LONG)warm_threads_all, 0) != 0) return;
+    if (warm_swap_waits || InterlockedCompareExchange(&warm_running, (LONG)warm_threads_all, 0) != 0) return;
     fprintf(stderr, "[vulkan] warm start: started again for a stage's pipelines\n");
     warm_threads_go(warm_threads_all, 0);
 }
@@ -7588,6 +7611,25 @@ void vk_match_wait(void) {
     memory_cleanup_start();   /* (never waited for) */
 }
 
+/* (A start behind a game being played, hle_swap.c: the driver's store of what it made is that game's, so the whole list would be made anew
+ * beside it, minutes of every processor, and held twice in memory. What the way to the menus draws is made as it is drawn, and the
+ * list is loaded once the other game is gone, behind the menus.) */
+static DWORD WINAPI warm_after_swap(void *tries) {
+    (void)tries;
+    swap_wait_turn();
+    if (pass_over_path[0]) suspects_open();
+    warm_bytes0 = private_bytes();
+    warm_t0 = rt_clock_ns();
+    fprintf(stderr, "[vulkan] warm start: begun now that the game before is gone\n");
+    InterlockedExchange(&warm_urgent, 1);   /* (every thread, for the seconds it takes: the player is at a menu) */
+    InterlockedExchange(&warm_running, (LONG)warm_threads_all);
+    InterlockedExchange(&warm_swap_waits, 0);
+    warm_threads_go(warm_threads_all, 1);
+    for (int i = 0; i < 400 && warm_running; i++) Sleep(50);
+    InterlockedExchange(&warm_urgent, 0);
+    return 0;
+}
+
 /* The start's last step (the makers run): the list opened, and the warm threads started on it. */
 static void warm_start(void) {
     char list[1100];
@@ -7724,7 +7766,14 @@ static void warm_start(void) {
     if (load_safe) load_safe_mark();
     if (pass_over_path[0]) {   /* (after warm_noted, which says 0 or 5 of them) */
         snprintf(at_driver_path, sizeof at_driver_path, "%s.at-driver%s", list, vk_warm_only() ? "-ahead" : "");
-        suspects_open();
+        if (!swap_waiting()) suspects_open();
+    }
+    if (swap_waiting()) {
+        warm_tries = tries;
+        InterlockedExchange(&warm_swap_waits, 1);
+        HANDLE t = CreateThread(NULL, 0, warm_after_swap, NULL, 0, NULL);
+        if (t) CloseHandle(t);
+        return;
     }
     InterlockedExchange(&warm_urgent, 1);   /* (until the first frame's shader loading: vk_warm_gate) */
     InterlockedExchange(&warm_running, (LONG)warm_threads_all);

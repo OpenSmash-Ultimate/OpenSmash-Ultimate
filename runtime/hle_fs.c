@@ -18,6 +18,9 @@
 #include <stdlib.h>
 
 #include "host.h"
+#include "links.h"
+#include "swap.h"
+#include "arc_settings.h"
 #include "language.h"     /* (the save's text language) */
 #include "mod_refresh.h"
 
@@ -627,6 +630,7 @@ typedef struct Handle {
     char texture_path[600];
     int system_save;          /* the game's system save (system_data.bin): its text language is the chosen one */
     int new_save_language;    /* no file: ARCropolis' question before there is a save (new_save_language), the answer + 1 */
+    int encrypted;            /* temporary session-only borrowed file: decrypt with session_crypt_xor on read */
     u64 offset, size;         /* rom file: data offset in the RomFS image and length */
     u64 accessor;             /* arc file: guest nn-fuse IFile */
     char **names; u8 *types; u64 *sizes; i64 count, next;   /* directory listing */
@@ -696,10 +700,124 @@ static u32 add_mount(const char *name, MountKind kind, const char *root, const c
     return R_MOUNT_EXISTS;
 }
 
+#ifdef _WIN32
+/* (fs_run_folder's own folders only: no link in them is followed) */
+static void run_folder_gone(const char *at, int deep) {
+    char path[1300];
+    WIN32_FIND_DATAA fd;
+    snprintf(path, sizeof path, "%s/*", at);
+    HANDLE h = deep < 32 ? FindFirstFileA(path, &fd) : INVALID_HANDLE_VALUE;
+    while (h != INVALID_HANDLE_VALUE) {
+        if (strcmp(fd.cFileName, ".") && strcmp(fd.cFileName, "..")) {
+            snprintf(path, sizeof path, "%s/%s", at, fd.cFileName);
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileA(path);
+            else if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) RemoveDirectoryA(path);
+            else run_folder_gone(path, deep + 1);
+        }
+        if (!FindNextFileA(h, &fd)) { FindClose(h); break; }
+    }
+    RemoveDirectoryA(at);
+}
+static int copy_folder(const char *from, const char *to, int deep) {
+    char path[1300], dest[1300];
+    WIN32_FIND_DATAA fd;
+    int ok = 1;
+    snprintf(path, sizeof path, "%s/*", from);
+    HANDLE h = deep < 32 ? FindFirstFileA(path, &fd) : INVALID_HANDLE_VALUE;
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    CreateDirectoryA(to, NULL);
+    do {
+        if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
+        snprintf(path, sizeof path, "%s/%s", from, fd.cFileName);
+        snprintf(dest, sizeof dest, "%s/%s", to, fd.cFileName);
+        ok &= fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? copy_folder(path, dest, deep + 1) : CopyFileA(path, dest, FALSE) != 0;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return ok;
+}
+#endif
+
 /* ARCropolis' mods: - every turned-on mod's files as one tree, a later mod's file over an earlier's
  * (<data dir>/../skyline/mods.txt: the mods' folders in order, which tools/skyline.py writes). */
 static char **mods_list;   /* (any number, any length: a big modpack has hundreds of folders) */
-static int mods_count = -1;
+static int mods_count = -1, mods_first;   /* (mods_first: as many as the game started with) */
+
+/* A folder of this game's own (its process's number is its name), for what must stay as it is while the game is open: gone with
+ * a later start, once the game is. NULL: none could be made. */
+const char *fs_run_folder(void) {
+#ifdef _WIN32
+    static char made[1100];
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    BOOL first = FALSE;
+    if (InitOnceBeginInitialize(&once, 0, &first, NULL) && first) {
+        char all[1024], path[1300], cmd[1400];
+        WIN32_FIND_DATAA fd;
+        snprintf(all, sizeof all, "%s/../skyline/run", rt_data_dir);
+        CreateDirectoryA(all, NULL);
+        snprintf(path, sizeof path, "%s/*", all);
+        HANDLE h = FindFirstFileA(path, &fd);
+        while (h != INVALID_HANDLE_VALUE) {
+            DWORD pid = strtoul(fd.cFileName, NULL, 10);
+            if (pid && strspn(fd.cFileName, "0123456789") == strlen(fd.cFileName) && fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY
+                && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid);
+                int runs = p ? WaitForSingleObject(p, 0) == WAIT_TIMEOUT : GetLastError() == ERROR_ACCESS_DENIED;
+                if (p) CloseHandle(p);
+                snprintf(cmd, sizeof cmd, "%s/%s/borrowed/handoff.json", all, fd.cFileName);   /* (for a game that starts now: tools/mod_share.py adopt) */
+                WIN32_FILE_ATTRIBUTE_DATA fresh;
+                FILETIME t;
+                GetSystemTimeAsFileTime(&t);
+                if (!runs && GetFileAttributesExA(cmd, GetFileExInfoStandard, &fresh) &&
+                    ((u64)t.dwHighDateTime << 32 | t.dwLowDateTime) - ((u64)fresh.ftLastWriteTime.dwHighDateTime << 32 | fresh.ftLastWriteTime.dwLowDateTime) < 6000000000ull) runs = 1;
+                snprintf(cmd, sizeof cmd, "%s/%s", all, fd.cFileName);
+                if (!runs || pid == GetCurrentProcessId()) run_folder_gone(cmd, 0);
+            }
+            if (!FindNextFileA(h, &fd)) { FindClose(h); break; }
+        }
+        snprintf(path, sizeof path, "%s/%lu", all, GetCurrentProcessId());
+        if (CreateDirectoryA(path, NULL)) snprintf(made, sizeof made, "%s", path);
+        InitOnceComplete(&once, 0, NULL);
+    }
+    return made[0] ? made : NULL;
+#else
+    return NULL;
+#endif
+}
+
+/* mods/.characters is made again whenever the mods change (tools/mods.py), also while the game is open, and ARCropolis took the
+ * sizes of its files as the game started: this game reads the copy it started with. */
+static char characters_at[1200];
+/* Write once, before publishing each newly mounted mod to the readers. */
+#include "session_crypt.h"
+static const char *session_mods[256];
+static int session_count;
+static int is_session_mod(const char *root) {
+    int count = __atomic_load_n(&session_count, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < count; i++) if (!strcmp(root, session_mods[i])) return 1;
+    return 0;
+}
+int fs_mod_session(const char *root) { return is_session_mod(root); }
+static const char *mod_place(char *out, size_t n, const char *root) {   /* (a mod's folder on the disk) */
+    if (characters_at[0] && !strcmp(root, ".characters")) snprintf(out, n, "%s", characters_at);
+    else {
+#ifdef _WIN32
+        if (is_session_mod(root)) return session_borrow_dir(out, n, fs_run_folder(), root);
+#endif
+        snprintf(out, n, "%s/../../mods/%s", rt_data_dir, root);
+    }
+    return out;
+}
+static void keep_characters(void) {
+#ifdef _WIN32
+    int live_game(void);
+    char from[1200], to[1200];
+    const char *run = live_game() ? fs_run_folder() : NULL;
+    if (!run) return;
+    snprintf(from, sizeof from, "%s/../../mods/.characters", rt_data_dir);
+    snprintf(to, sizeof to, "%s/characters", run);
+    if (copy_folder(from, to, 0)) snprintf(characters_at, sizeof characters_at, "%s", to);
+#endif
+}
 
 static void load_mods_list(void) {
     if (mods_count < 0) {
@@ -717,10 +835,33 @@ static void load_mods_list(void) {
                 mods_list = more;
             }
             if (!(mods_list[mods_count] = _strdup(line))) break;
+            if (!strcmp(line, ".characters")) keep_characters();
             mods_count++;
         }
         if (f) fclose(f);
+        mods_first = mods_count;
     }
+}
+const char *fs_mod_listed(int i, int *since) {   /* (hle_open_add.c, hle_mod_switch.c) */
+    load_mods_list();
+    if (since) *since = i >= mods_first;
+    return i >= 0 && i < mods_count ? mods_list[i] : NULL;
+}
+
+/* (hle_open_add.c) a mod added to the open game: its files are in mods: from now on, over the others'. (Other threads may be
+ * reading the list: they get the longer one, or the one before.) */
+void fs_mod_added(const char *folder, int temporary) {
+    load_mods_list();
+    char **more = malloc((mods_count + 1) * sizeof *more), *name = _strdup(folder);
+    if (!more || !name) return;
+    if (mods_count) memcpy(more, mods_list, mods_count * sizeof *more);
+    if (temporary && session_count < 256) {
+        session_mods[session_count] = name;
+        __atomic_store_n(&session_count, session_count + 1, __ATOMIC_RELEASE);
+    }
+    more[mods_count] = name;
+    __atomic_store_n(&mods_list, more, __ATOMIC_RELEASE);
+    __atomic_store_n(&mods_count, mods_count + 1, __ATOMIC_RELEASE);
 }
 
 /* sd:/ultimate/mods as ARCropolis sees it: the turned-on mods only (dump/skyline/mods.txt), each data
@@ -770,29 +911,149 @@ static int hidden_from_arcropolis(const char *dir, const char *name) {
     return 0;
 }
 
-static void mods_path(char *out, size_t n, const char *rest) {
+/* Which mods have a folder of the game's (fighter/kamui), looked up again every second: a mod's plugin may ask for a file of
+ * each fighter's every costume (Potemkin's: 24,000, most in no mod), and with 30 mods each such file was 30 questions to
+ * Windows - half a minute in which the plugins after it had not run, so their fighters missed the select screen. */
+enum { FOLDER_MODS = 512 };
+typedef struct { char name[60]; int mods; u64 when; u64 has[FOLDER_MODS / 64]; } ModFolder;
+static ModFolder mod_folders[512];
+static SRWLOCK mod_folders_lock = SRWLOCK_INIT;
+static int mods_with_folder(const char *rest, int mods, u64 *has) {   /* 0: not a path with two folders, every mod is to be asked */
+    ModFolder f = {0};
+    rest += strspn(rest, "/");
+    const char *end = strchr(rest, '/');
+    end = end ? strchr(end + 1, '/') : NULL;
+    if (!end || !end[1] || (size_t)(end - rest) >= sizeof f.name || strstr(rest, "..") || strstr(rest, "//")) return 0;
+    u32 h = 2166136261u;
+    for (int i = 0; i < end - rest; i++) h = (h ^ (u8)(f.name[i] = rest[i])) * 16777619u;
+    ModFolder *slot = &mod_folders[(h ^ h >> 16) % 512];
+    u64 now = GetTickCount64();
+    AcquireSRWLockShared(&mod_folders_lock);
+    int known = slot->mods == mods && now - slot->when < 1000 && !strcmp(slot->name, f.name);
+    if (known) memcpy(has, slot->has, sizeof f.has);
+    ReleaseSRWLockShared(&mod_folders_lock);
+    if (known) return 1;
+    for (int i = 0; i < mods && i < FOLDER_MODS; i++) {
+        if (is_session_mod(mods_list[i])) { f.has[i / 64] |= 1ull << i % 64; continue; }
+        char at[1300], path[1400];
+        snprintf(path, sizeof path, "%s/%s", mod_place(at, sizeof at, mods_list[i]), f.name);
+        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) f.has[i / 64] |= 1ull << i % 64;
+    }
+    f.mods = mods;
+    f.when = now;
+    memcpy(has, f.has, sizeof f.has);
+    AcquireSRWLockExclusive(&mod_folders_lock);
+    *slot = f;
+    ReleaseSRWLockExclusive(&mod_folders_lock);
+    return 1;
+}
+static void mods_path_ex(char *out, size_t n, const char *rest, int *encrypted) {
+    u64 has[FOLDER_MODS / 64];
     load_mods_list();
-    for (int i = mods_count; i-- > 0;) {
-        snprintf(out, n, "%s/../../mods/%s/%s", rt_data_dir, mods_list[i], rest);
+    int mods = __atomic_load_n(&mods_count, __ATOMIC_ACQUIRE), sure = mods_with_folder(rest, mods, has);
+    if (encrypted) *encrypted = 0;
+    for (int i = mods; i-- > 0;) {
+        char at[1300];
+        if (sure && i < FOLDER_MODS && !(has[i / 64] >> i % 64 & 1)) continue;
+#ifdef _WIN32
+        if (is_session_mod(mods_list[i])) {
+            session_borrow_file(out, n, fs_run_folder(), mods_list[i], rest);
+            if (GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES) {
+                if (encrypted) *encrypted = 1;
+                return;
+            }
+            continue;
+        }
+#endif
+        snprintf(out, n, "%s/%s", mod_place(at, sizeof at, mods_list[i]), rest);
         if (GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES) return;
     }
     snprintf(out, n, "%s/../skyline/sd/ultimate/no-mod/%s", rt_data_dir, rest);
 }
 
-static void host_path(char *out, size_t n, struct Mount *m, const char *rest) {
+/* ARCropolis keeps its settings - which mods are on - in a folder named by the user's id, and the id online is another one
+ * (hle_env.c user_id): a player's first online start had an empty list there, so no mod at all. One list for both, as with the
+ * save (account_save_id). */
+static const char *arcropolis_user(const char *rest, char *buf, size_t n) {
+    static const char AT[] = "ultimate/arcropolis/config/";
+    if (_strnicmp(rest, AT, sizeof AT - 1)) return rest;
+    unsigned long long a, b;
+    int end = 0;
+    if (sscanf(rest + sizeof AT - 1, "%llu/%llu%n", &a, &b, &end) != 2 || !end) return rest;
+    u64 id[2] = {a, b};
+    account_save_id(id);
+    snprintf(buf, n, "%s%llu/%llu%s", AT, (unsigned long long)id[0], (unsigned long long)id[1], rest + sizeof AT - 1 + end);
+    return buf;
+}
+
+/* (hle_skyline.c, before ARCropolis runs) the mods turned on since the last start put in ARCropolis' own list: arc_settings.h */
+void fs_arcropolis_mods(void) {
+    char base[1024], dir[1200], root[4200], flat[4200], path[1400];
+    u64 id[2];
+    save_user(id);
+    snprintf(base, sizeof base, "%s/../skyline/sd/ultimate/arcropolis", rt_data_dir);
+    snprintf(dir, sizeof dir, "%s/config/%llu/%llu", base, (unsigned long long)id[0], (unsigned long long)id[1]);
+    make_dirs(dir);
+    load_mods_list();
+    snprintf(path, sizeof path, "%s/../hdr/installed.json", rt_data_dir);
+    int hdr = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+    char **roots = calloc((size_t)mods_count + 1, sizeof *roots);
+    size_t n = 0;
+    for (int i = 0; roots && i < mods_count; i++) {
+        const char *m = mods_list[i];
+        size_t top = strcspn(m, "/");
+        static const char *const HDR[] = {"hdr", "hdr-assets", "hdr-stages", "hdr-motion", ".hdr-shares"};   /* (tools/mods.py HDR_FOLDERS: arc_workspace.py's) */
+        int skip = 0;
+        for (size_t k = 0; hdr && k < sizeof HDR / sizeof *HDR; k++) skip |= strlen(HDR[k]) == top && !strncmp(m, HDR[k], top);
+        if (skip) continue;
+        mod_folder_name(flat, sizeof flat, m);
+        snprintf(root, sizeof root, "sd:/ultimate/mods/%s", flat);
+        if ((roots[n] = _strdup(root))) n++;
+    }
+    int changed = 0, added = roots ? arc_mods_new(dir, (const char *const *)roots, n, &changed) : -1;
+    if (changed) {   /* (its saved scan is of the mods before) */
+        WIN32_FIND_DATAA fd;
+        snprintf(path, sizeof path, "%s/cache/*", base);
+        HANDLE h = FindFirstFileA(path, &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                snprintf(path, sizeof path, "%s/cache/%s/discovery.cache", base, fd.cFileName);
+                if (fd.cFileName[0] != '.') DeleteFileA(path);
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
+    }
+    if (added) fprintf(stderr, added > 0 ? "[arcropolis] %d new mod%s, on from this start\n" : "[arcropolis] its settings could not be read: a new mod may show later\n",
+                       added, added == 1 ? "" : "s");
+    for (size_t i = 0; i < n; i++) free(roots[i]);
+    free(roots);
+}
+
+static void host_path_ex(char *out, size_t n, struct Mount *m, const char *rest, int *encrypted) {
+    char user[1024];
+    if (encrypted) *encrypted = 0;
     while (*rest == '/') rest++;
-    if (!strcmp(m->name, "mods")) { mods_path(out, n, rest); return; }
+    if (!strcmp(m->name, "sd")) rest = arcropolis_user(rest, user, sizeof user);
+    if (!strcmp(m->name, "mods")) { mods_path_ex(out, n, rest, encrypted); return; }
     /* (Skyline plugins' SD card: its ultimate/mods is the mods folder, tools/mods.py's) */
     if (!strcmp(m->name, "sd") && !_strnicmp(rest, "ultimate/mods", 13) && (!rest[13] || rest[13] == '/')) {
         const char *sub = rest + 13 + (rest[13] == '/'), *end = strchr(sub, '/');
         size_t len = end ? (size_t)(end - sub) : strlen(sub);
         const char *root = len ? mod_root_named(sub, len) : NULL;
-        if (root) snprintf(out, n, "%s/../../mods/%s%s", rt_data_dir, root, end ? end : "");
+        char at[1300];
+#ifdef _WIN32
+        if (root && is_session_mod(root) && end && end[1]) {
+            session_borrow_file(out, n, fs_run_folder(), root, end + 1);
+            if (encrypted) *encrypted = 1;
+        } else
+#endif
+        if (root) snprintf(out, n, "%s%s", mod_place(at, sizeof at, root), end ? end : "");
         else snprintf(out, n, "%s/../../mods%s", rt_data_dir, rest + 13);
     } else
         snprintf(out, n, "%s/%s", m->root, rest);
     for (char *p = out; *p; p++) if (*p == '/') *p = '\\';
 }
+static void host_path(char *out, size_t n, struct Mount *m, const char *rest) { host_path_ex(out, n, m, rest, NULL); }
 
 /* (rollback netplay, SSBU_RB: hle_rb_state.c) A handle is host state the game names from guest memory: one opened
  * before a savestate and closed after it is gone (or its slot reused) once that state is loaded, and the game's next
@@ -1514,9 +1775,12 @@ static int marker_is_mine(const char *marker, const char *pid) {
     return mine;
 }
 
+static volatile LONG save_commits;
+long fs_save_commits(void) { return save_commits; }   /* (hle_swap.c) */
 static u32 journal_commit(struct Mount *m) {
     char journal[1024], marker[1024], pid[16];
     if (writer_open(m->id)) return R_WRITE_FILE_OPEN;   /* ([sdk] FileSystemAccessor::Commit refuses too) */
+    if (swap_waiting()) return 0;   /* (behind the game being played, whose save it is: with the first commit after its turn) */
     SaveLock l = lock_saves(m->root);
     if (!saves_go_on(l, m->root, "the commit is refused")) return R_HOST_FAILURE;
     if (journal_apply(m->root) < 0) { unlock_saves(l); return R_HOST_FAILURE; }   /* (a decided commit first, whichever process made it) */
@@ -1570,7 +1834,7 @@ static u32 journal_commit(struct Mount *m) {
     if (!synced) fprintf(stderr, "[fs] commit of %s decided, but its flush failed (error %lu); applied later\n", m->root, (unsigned long)GetLastError());
     else if (journal_apply(m->root) >= 0) journal_done(m);
     unlock_saves(l);
-    if (!m->pending) fprintf(stderr, "[fs] save committed (%d changes)\n", changes);
+    if (!m->pending) { InterlockedIncrement(&save_commits); fprintf(stderr, "[fs] save committed (%d changes)\n", changes); }
     return m->pending ? R_HOST_FAILURE : 0;   /* (pending: every call on the mount tries it again first; the next mount finishes it) */
 }
 
@@ -1682,6 +1946,7 @@ static int listing_host(Handle *h, const char *dir, int mode, struct Mount *m, c
         int isdir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         u64 size = (u64)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
         if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..") || !(mode & (isdir ? LIST_DIRS : LIST_FILES))) continue;
+        if (!link_followed(dir, &fd, &size)) continue;
         if (m) { join(sub, sizeof sub, rel, fd.cFileName); if (tomb_hides(m, sub)) continue; }
         i64 k = merge ? 0 : h->count;
         while (k < h->count && _stricmp(h->names[k], fd.cFileName)) k++;
@@ -1886,6 +2151,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         const char *leaf = rest;
         for (const char *s = rest; *s; s++) if (*s == '/' || *s == '\\' || *s == ':') leaf = s + 1;
         h.system_save = !(mode & OPEN_WRITE) && !_stricmp(leaf, "system_data.bin");
+        if (h.system_save) swap_save_turn();
         EnterCriticalSection(&jlock);   /* (held until the handle is in the table: Commit looks for writers there) */
         u32 r = save_open(m, rest, &h);
         if (r == R_PATH_NOT_FOUND && !h.host && h.system_save) {   /* (not there: save_open did not come to opening it) */
@@ -1902,9 +2168,15 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         return;
     } else {
         char path[1024];
-        host_path(path, sizeof path, m, rest);
+        int enc = 0;
+        host_path_ex(path, sizeof path, m, rest, &enc);
+        if (enc && (mode & OPEN_WRITE)) { c->x[0] = R_UNSUPPORTED; return; }
         h.host = open_for_game(path, GENERIC_READ | (mode & OPEN_WRITE ? GENERIC_WRITE : 0));
         if (h.host == INVALID_HANDLE_VALUE) { c->x[0] = R_PATH_NOT_FOUND; return; }
+        h.encrypted = enc;
+        static int mod_files = -1;   /* (SSBU_MOD_FILES_LOG=1, a test aid: every mod file the game opens) */
+        if (mod_files < 0) { const char *e = getenv("SSBU_MOD_FILES_LOG"); mod_files = e && *e == '1'; }
+        if (mod_files && strstr(path, "\\mods\\")) fprintf(stderr, "[modfile] %s\n", strstr(path, "\\mods\\") + 6);
         const char *extension = strrchr(path, '.');
         if (!(mode & OPEN_WRITE) && extension && !_stricmp(extension, ".nutexb"))
             snprintf(h.texture_path, sizeof h.texture_path, "%s", path);
@@ -1947,8 +2219,45 @@ static void system_save_language(u64 total, i64 offset, u8 *buf, u64 size) {
     *at = (u8)want;
 }
 
+/* A mod's files added while the game is open (hle_open_add.c): the file table has their data from OPEN_ADD_AT on, far past
+ * data.arc's end, and it is read from these files, each at the place after the one before. */
+#define OPEN_ADD_AT (1ll << 40)
+static struct { HANDLE file; u64 at, size; int encrypted; } open_added[64];
+static LONG open_added_n;
+u64 open_add_next(void) {
+    LONG n = open_added_n;
+    return n ? (open_added[n - 1].at + open_added[n - 1].size + 15) & ~15ull : (u64)OPEN_ADD_AT;
+}
+int open_add_data_enc(const char *path, int encrypted) {
+    LONG n = open_added_n;
+    if (n == (LONG)(sizeof open_added / sizeof *open_added)) return 0;
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
+    LARGE_INTEGER s;
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    GetFileSizeEx(f, &s);
+    open_added[n].file = f; open_added[n].at = open_add_next(); open_added[n].size = (u64)s.QuadPart;
+    open_added[n].encrypted = encrypted;
+    InterlockedIncrement(&open_added_n);
+    return 1;
+}
+int open_add_data(const char *path) { return open_add_data_enc(path, 0); }
+static u64 open_add_read(u64 at, void *buf, u64 size) {
+    for (LONG i = 0, n = open_added_n; i < n; i++)
+        if (at - open_added[i].at < open_added[i].size) {
+            u64 off = at - open_added[i].at;
+            u64 left = open_added[i].size - off;
+            if (size > left) size = left;
+            int ok = pread_all(open_added[i].file, off, buf, size);
+            if (ok && open_added[i].encrypted && !session_crypt_xor((u8 *)buf, size, off)) ok = 0;
+            rt_wrote(H2G(buf), size);
+            return ok ? size : ~0ull;
+        }
+    return ~0ull;
+}
+
 /* Read up to `size` bytes at `offset`; returns the count, or ~0 on a host error. */
 static u64 read_at(Handle *h, i64 offset, void *buf, u64 size) {
+    if (offset >= OPEN_ADD_AT && !h->host) return open_add_read((u64)offset, buf, size);
     u64 total = file_size(h);
     if (offset < 0 || (u64)offset > total) return ~0ull;
     if (size > total - (u64)offset) size = total - (u64)offset;
@@ -1961,6 +2270,9 @@ static u64 read_at(Handle *h, i64 offset, void *buf, u64 size) {
         return size;
     }
     int ok = h->host ? pread_all(h->host, (u64)offset, buf, size) : rom_read(h->offset + (u64)offset, buf, size);
+#ifdef _WIN32
+    if (ok && h->encrypted && !session_crypt_xor((u8 *)buf, size, (u64)offset)) ok = 0;
+#endif
     rt_wrote(H2G(buf), size);   /* (after it: a save may come while this reads) */
     if (ok && h->system_save) system_save_language(total, offset, buf, size);
     /* Costume inference reads headers, not pixels: only a full load needs a snapshot. */
@@ -2186,8 +2498,11 @@ HLE(_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci) {   /* (handle*, path,
         int found = 0;
         for (int i = 0; i < mods_count && !h.list_failed; i++) {
             char path[4400];
-            snprintf(path, sizeof path, "%s/../../mods/%s/%s", rt_data_dir, mods_list[i], rest + strspn(rest, "/"));
+            char at[1300];
+            snprintf(path, sizeof path, "%s/%s", mod_place(at, sizeof at, mods_list[i]), rest + strspn(rest, "/"));
             for (char *q = path; *q; q++) if (*q == '/') *q = '\\';
+            char folder[4400];
+            snprintf(folder, sizeof folder, "%s", path);
             strcat(path, "\\*");
             WIN32_FIND_DATAA fd;
             HANDLE fh = FindFirstFileA(path, &fd);
@@ -2198,6 +2513,7 @@ HLE(_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci) {   /* (handle*, path,
                 if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
                 if (!(mode & (dir ? LIST_DIRS : LIST_FILES))) continue;
                 u64 size = (u64)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
+                if (!link_followed(folder, &fd, &size)) continue;
                 i64 k = 0;
                 while (k < h.count && _stricmp(h.names[k], fd.cFileName)) k++;
                 if (k < h.count) { h.types[k] = dir ? DIR_ENTRY : FILE_ENTRY; h.sizes[k] = size; }

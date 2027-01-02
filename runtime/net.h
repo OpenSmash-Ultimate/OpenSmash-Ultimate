@@ -110,6 +110,8 @@ int net_region_save(int region);               /* -1 auto; written to NET_REGION
 const char *net_official_lobby(void);
 /* online_server.txt's first word means the official lobby: "auto", a region's lobby, or an older public lobby's. */
 int net_means_official_lobby(const char *host);
+void net_mods_changed(void);         /* mods went into this game while it is open (hle_swap.c) */
+long net_mods_change(void);          /* how often that was */
 void net_part_key(char *out, size_t n);   /* who may meet whom: build, lobby code, sim version, mods (net_relay.c) */
 int net_unreachable(void);           /* asked for, but the relay has not answered for a while: offline */
 /* The launcher's Host / Join, and what its notices need (net_relay.c). */
@@ -157,6 +159,7 @@ double net_link_heard_ms(void);
 /* (hle_net.c) Whether this player is in a local wireless network now, the player at ip one of its
  * nodes: only then do that player's direct packets reach the game. */
 int ldn_in_network(u32 ip);
+int ldn_room_peers(u32 *out, int max);
 int ldn_active(void);   /* (hle_net.c) this game is in Local Wireless: its room list, or a room */
 
 /* ---- rollback netplay's messages (SSBU_RB_NET=relay, runtime/hle_rb_relay.c) -----------------
@@ -178,6 +181,15 @@ int net_room_members(u32 *out, int max);
  * straight). Most recent first, those of the last `within_ms` only. */
 void net_note_peer(u32 ip);
 int net_recent_peers(u32 *out, int max, u32 within_ms);
+/* Mod sharing's messages (hle_mod_share.c), carried as the rollback's, on a port of their own. While a sink is set, and
+ * the players know each other (a private room, LAN, a lobby code: not the public lobby), this game's mods no longer say who
+ * it may meet: the room compares them itself, and offers the ones a player lacks. */
+#define NET_SHARE_PORT 7703   /* (7702: an older feature's, thrown away in net_relay.c) */
+void net_share_sink(NetRbSink sink);   /* (before the game goes online) */
+int net_share_on(void);                /* this start's rooms take players with other mods */
+int net_share_fast(u32 ip);            /* no server of others' carries what goes to this player (a private room's own relay, or a direct connection): no speed limit to keep to */
+void net_share_send(u32 dst_ip, const void *data, u32 len);   /* dst 0: every player of the room */
+u32 net_mod_folder_hash(const char *dir);   /* a mod's hash in the mod set: its files' names and sizes */
 typedef struct NetRbCounts { long long out_data, out_lobby, in_direct, in_relayed, in_lobby; } NetRbCounts;
 void net_rb_counts(NetRbCounts *out);
 /* (0.6.4, rooms and Battle Arenas on the official lobby) how the game's datagrams to other players went since the last call:

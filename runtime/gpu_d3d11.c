@@ -27,6 +27,7 @@
 #include "gpu_texture_keep.h"
 #include "gpu_watch.h"
 #include "gpu_window.h"
+#include "swap.h"
 #include "kernel_watch.h"   /* (kernel_write_watch) */
 #include <ctype.h>
 #include <math.h>
@@ -448,6 +449,7 @@ static const char DECODE_HLSL[] =
 
 static void start_compilers(void);                 /* (see "shaders") */
 static DWORD WINAPI prewarm_main(void *unused);
+static DWORD WINAPI prewarm_after_swap(void *unused) { swap_wait_turn(); return prewarm_main(unused); }   /* (hle_swap.c: the game before holds its own till then) */
 static volatile LONG prewarm_listed = 2;   /* 0 listing the cache (prewarm_main), 1 queued, 2 none: the first present waits for 0 and 1 (prewarm_gate) */
 static int warm_mode;                              /* (see "first draws") 0 off, 1 the warm after the game, 2 also at start */
 static LUID warm_adapter;
@@ -930,7 +932,7 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
         fprintf(stderr, "[gfx] render scale %.3g%s: the game's 1920x1080 drawn at %ux%u\n", render_scale,
                 display_render_scale() == 0 ? " (auto)" : "", pw, ph);
     start_compilers();
-    if (warm_mode) warm_start();
+    if (warm_mode && !swap_waiting()) warm_start();
     /* The prewarm is for a driver that compiles a shader when it is created (NVIDIA's Direct3D:
      * 190 ms at first use). DXVK makes a Vulkan pipeline library per shader on its own workers
      * instead: once, with the whole cache at once, they stayed busy for minutes and the first
@@ -940,8 +942,9 @@ static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
      * keeps it from making every program of a full cache (a third of the PC's memory). */
     const char *prewarm = getenv("SSBU_SHADER_PREWARM");
     if (prewarm ? atoi(prewarm) != 0 : 1) {   /* (on by default, DXVK included: see above) */
-        prewarm_listed = 0;
-        HANDLE t = CreateThread(NULL, 0, prewarm_main, NULL, 0, NULL);
+        int later = swap_waiting();   /* (the first present waits for none of it then) */
+        if (!later) prewarm_listed = 0;
+        HANDLE t = CreateThread(NULL, 0, later ? prewarm_after_swap : prewarm_main, NULL, 0, NULL);
         if (t) CloseHandle(t); else prewarm_listed = 2;
     }
     else if (!prewarm) fprintf(stderr, "[gfx] prewarm: off (SSBU_SHADER_PREWARM=1 turns it on)\n");
@@ -4963,6 +4966,15 @@ static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, fl
     u64 size = d.type == TIC_3D ? texture_3d_size(&d) : texture_layer_size(&d) * layers;
     int watch = watched(g, size);
     u64 sh = watch ? 0 : sample_hash(g, size);
+#ifdef _WIN32
+    const u8 *atlas = NULL;
+    if (d.width == 8 && d.height == 8 && layers == 1 && size >= 32 &&
+        !memcmp(P(u8,g), "\xffO\0\0\0\0\0\0\xffS\0\0\0\0\0\0\xffS\0\0\0\0\0\0\xff" "4\0\0\0\0\0\0", 32)) {
+        extern const u8 *menu_share_atlas(u64 frame, u64 *version);
+        atlas = menu_share_atlas(gfx_stat_presented, &sh);
+        if (atlas) watch = 0;
+    }
+#endif
     Texture *free_slot = NULL, *lru = NULL, *hit = texture_find(g, tic);
     if (hit) {
         if (watch) texture_ask(hit);
@@ -4987,6 +4999,19 @@ static ID3D11ShaderResourceView *get_texture(const u32 *tic, u32 shader_type, fl
     if (t != hit) { t->guest = g; memcpy(t->tic, tic, 32); texture_index_add(t); }
     t->dec = NULL;   /* (a slot's pending decode was cancelled above when it had one) */
     if (watch) watch_written(g, size, &t->seen);   /* (before reading: a write meanwhile is news next frame) */
+#ifdef _WIN32
+    if (atlas) {
+        D3D11_TEXTURE2D_DESC desc = {2048,1728,1,1,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,{1,0},D3D11_USAGE_IMMUTABLE,D3D11_BIND_SHADER_RESOURCE,0,0};
+        D3D11_SUBRESOURCE_DATA init = {atlas, 2048*4, 0};
+        if (FAILED(ID3D11Device_CreateTexture2D(dev,&desc,&init,&t->tex))) return NULL;
+        if (FAILED(ID3D11Device_CreateShaderResourceView(dev,(ID3D11Resource *)t->tex,NULL,&t->srv))) {
+            ID3D11Texture2D_Release(t->tex); t->tex=NULL; return NULL;
+        }
+        t->guest=g; t->size=size; t->bytes=2048*1728*4; t->watched=0; t->stale=0;
+        t->sample_hash=sh; t->used=++tick; t->asked=gfx_stat_presented;
+        return t->srv;
+    }
+#endif
     if (d.type == TIC_3D) {   /* level 0 only, which is all a lookup table has */
         D3D11_TEXTURE3D_DESC td = {d.width, d.height, d.depth, 1, d.dxgi, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
         u32 rowb = DIV_UP_(d.width, d.bw) * d.bytes, rows = DIV_UP_(d.height, d.bh);

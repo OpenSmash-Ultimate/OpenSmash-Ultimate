@@ -15,6 +15,7 @@
 #include "display.h"      /* (display_ini_path) */
 #include "fight_test.h"   /* (FIXED_TIME) */
 #include "language.h"
+#include "swap.h"
 #include "settings.h"
 
 #define CREATE_SYSTEM_EVENT "_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb"
@@ -254,6 +255,7 @@ static const u64 *user_id(void) {
 }
 #define USER (user_id())
 
+void save_user(u64 uid[2]) { uid[0] = SAVE_USER[0]; uid[1] = SAVE_USER[1]; }   /* (hle_fs.c fs_arcropolis_mods) */
 void account_save_id(u64 uid[2]) {   /* (hle_fs.c) the id a user's save folder is named by */
     if (uid[0] == USER[0] && uid[1] == USER[1]) { uid[0] = SAVE_USER[0]; uid[1] = SAVE_USER[1]; }
 }
@@ -408,11 +410,16 @@ void watchdog_pause(int on);   /* debug_watchdog.c */
 void *gfx_window_handle(void);
 void menu_toast(const char *text);   /* gpu_menu.h */
 int menu_lobby_refused(void);
+int menu_walk_on(void);        /* hle_menu_walk.c */
 static void error_dialog(u32 category, u32 number) {
     /* (2306: the game's online service - most often its login at the start, when the lobby's game server does not
      * answer. Players saw "Error Code: 2306-0103" as a box over the game at every start while offline play went on
      * fine (#195, a player's report 2026-11-11): a message at the bottom of the picture instead, the game not held.) */
     if ((category == 2306 || category == 2124) && menu_lobby_refused()) return;   /* (2124-0300: no network. The lobby did answer: update, or sign in) */
+    if (category == 2124 && menu_walk_on()) {   /* (on its way back to a room by itself: it tries again, and a box would hold it up) */
+        menu_toast("No answer from the lobby yet. Trying again...");
+        return;
+    }
     if (category == 2306) {
         char t[160];
         snprintf(t, sizeof t, "Online: the game server didn't answer (error %04u-%04u). Offline play works; online, check online_server.txt.",
@@ -427,7 +434,7 @@ static void error_dialog(u32 category, u32 number) {
 #ifdef _WIN32
     static LONG shown;
     const char *off = getenv("SSBU_ERROR_DIALOG"), *headless = getenv("SSBU_HEADLESS");
-    if ((off && off[0] == '0') || getenv("SSBU_SEQ") || (headless && headless[0] == '1')) return;
+    if ((off && off[0] == '0') || getenv("SSBU_SEQ") || (headless && headless[0] == '1') || swap_waiting()) return;   /* (behind another game: that one says it did not work) */
     if (InterlockedIncrement(&shown) > 3) return;
     wchar_t text[200];
     _snwprintf(text, 200, L"Error Code: %04u-%04u\n\nAn error has occurred.", category, number);

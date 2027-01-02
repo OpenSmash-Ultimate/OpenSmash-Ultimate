@@ -50,7 +50,11 @@ HLE(getRegionAddress) {
 
 /* Every hook target, "<module> <offset>" a line in <data dir>/../skyline/hooks.txt: the next build
  * makes the ones the game also calls directly reach their hooks too (tools/recomp.py hookable). */
+int live_game(void);   /* (hle_live.c: game functions that plugins change run live) */
 static void note_hook_target(u64 target) {
+#ifdef _WIN32
+    if (live_game()) return;   /* (what plugins hook runs live: no build has anything to add) */
+#endif
     char where[96], line[128], path[1200];
     rt_describe(target, where, sizeof where);
     char *plus = strchr(where, '+');
@@ -128,10 +132,51 @@ int skyline_plugin_built_for_1304(const char *name, size_t n) {
 
 /* A64HookFunction(symbol, replace, result): calls to `symbol` go to `replace`; *result reaches
  * the function as it was. */
+#ifdef _WIN32
+/* What a plugin that runs live sees where a hook was placed: Skyline writes a jump over the instruction there, and a plugin can
+ * read it back to know the hook took (Dionysus turns its item clones off when the instruction is still the game's). The first
+ * word of that jump goes into the guest's memory, as And64InlineHook writes it for a target out of a `b`'s reach: LDR X17, #8,
+ * or the NOP that aligns it. The word it covers is kept here, for the translator (hle_live.c code_at).
+ * Inline hooks only: a plugin that checks a function's first words before it hooks it too (boot_to_training, stage_config,
+ * Dionysus) turns itself off at another plugin's jump, and here both hooks run. */
+int live_game(void);
+const char *rt_code_offset(u64 addr, u64 *off);   /* (host.c) */
+static struct { volatile u64 at; u32 was, now; } covered[1 << 14];   /* (by address, open addressing; none is taken out) */
+static u32 covered_slot(u64 at) {
+    u32 i = (u32)(at >> 2) * 2654435761u >> 18;
+    while (covered[i].at && covered[i].at != at) i = (i + 1) & (sizeof covered / sizeof *covered - 1);
+    return i;
+}
+void rt_hook_cover(u64 at, u32 *word) {   /* (the word read at `at`: the one under the hook, if it is the hook's) */
+    u32 i = covered_slot(at);
+    if (covered[i].at && *word == covered[i].now) *word = covered[i].was;
+}
+static void cover(u64 at) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static u32 n;
+    u64 off;
+    if (!live_game() || at & 3 || !rt_code_offset(at, &off)) return;
+    u32 now = (at + 8) & 7 ? 0xD503201Fu : 0x58000051u, is = *P(u32, at);
+    AcquireSRWLockExclusive(&lock);
+    u32 i = covered_slot(at);
+    if (covered[i].at ? is != covered[i].now : n < sizeof covered / sizeof *covered / 2) {   /* (hooked twice: the game's word stays) */
+        if (!covered[i].at) n++;
+        covered[i].was = is; covered[i].now = now;
+        __atomic_store_n(&covered[i].at, at, __ATOMIC_RELEASE);
+        *PW(u32, at) = now;
+    }
+    ReleaseSRWLockExclusive(&lock);
+}
+#else
+static void cover(u64 at) { (void)at; }
+#endif
+
+static void csk_add_under(u64 target);
 HLE(A64HookFunction) {
     u64 asked = c->x[0], target = rt_moved_in_13_0_5(asked), replace = c->x[1], result = c->x[2];
     char a[96], b[96], m[96];
     note_hook_target(target);
+    csk_add_under(target);
     u64 original = rt_hook_function(target, replace);
     if (target != asked) LOG("A64HookFunction at %s: a 13.0.4 address, moved", rt_describe(asked, m, sizeof m));
     if (target != asked && plugin_version_warn()) {   /* (plugin_version.h: the plugin of the replacement, else the one calling) */
@@ -161,6 +206,18 @@ static u32 inline_n;
 static void note_inline_point(u64 at);
 static u64 cave_site(u64 at);
 
+#ifdef _WIN32
+int live_game(void);   /* (hle_live.c: game functions that plugins change run live) */
+int live_ranged(u64 guest);
+void live_forget(u64 start, u64 size);
+int rt_make_live(u64 at);   /* (host.c) */
+#endif
+/* (hle_live.c, as it translates an instruction) whether a hook runs before it */
+int rt_inline_hooked(u64 at) {
+    for (u32 i = 0, n = __atomic_load_n(&inline_n, __ATOMIC_ACQUIRE); i < n; i++) if (inline_hooks[i].at == at) return 1;
+    return 0;
+}
+
 static void add_inline_hook(u64 at, u64 callback, InlineNative *native, u64 arg) {
     if (inline_n < sizeof inline_hooks / sizeof *inline_hooks) {
         inline_hooks[inline_n].at = at; inline_hooks[inline_n].callback = callback;
@@ -170,6 +227,9 @@ static void add_inline_hook(u64 at, u64 callback, InlineNative *native, u64 arg)
         char a[96];
         LOG("inline hook table full (%u): the hook at %s is DROPPED", inline_n, rt_describe(at, a, sizeof a));
     }
+#ifdef _WIN32
+    if (live_ranged(at)) return;   /* (nothing for a build to do) */
+#endif
     note_inline_point(at);
 }
 
@@ -224,6 +284,14 @@ HLE(A64InlineHook) {
     u64 at = c->x[0], site = cave_site(at);
     LOG("A64InlineHook at %s -> %s%s%s", rt_describe(at, a, sizeof a), rt_describe(c->x[1], b, sizeof b),
         site ? ": a code cave, so at the call that branches to it, " : "", site ? rt_describe(site, s, sizeof s) : "");
+#ifdef _WIN32
+    if (live_game() && rt_make_live(at)) {   /* (the function runs live: the hook is where the plugin put it) */
+        add_inline_hook(at, c->x[1], NULL, 0);
+        cover(at);
+        live_forget(at, 4);
+        return;
+    }
+#endif
     if (!inline_point_built(site ? site : at)) {
         /* (0.6.4-rc.3: the Training Modpack added to an installed game, started without the update: its hook never
          * ran, what it makes was missing, and the log did not say why) */
@@ -271,6 +339,8 @@ static u64 csk_add_original;
 static void csk_adding(void);
 static int env_int(const char *name, int otherwise);
 static void csk_record_added(Cpu *c);   /* (the entry's color_start_index: the match's costume) */
+static void csk_keep(u64 entry);
+static u64 csk_add_inner;   /* (csk_add_under) */
 static void csk_add_traced(Cpu *c) {
     char who[96];
     static int delay = -1;
@@ -280,6 +350,7 @@ static void csk_add_traced(Cpu *c) {
     fprintf(stderr, "[skyline] t=%.3f thread %lu: a character added to the CSK Collection by %s\n", rt_now_ns() / 1e9,
             (unsigned long)GetCurrentThreadId(), rt_describe(c->x[30] - 4, who, sizeof who));
     csk_record_added(c);   /* (the real function keeps the entry; this notes which costume the match must use) */
+    if (!csk_add_inner) csk_keep(c->x[0]);
     rt_call(c, csk_add_original);
 }
 /* Whether a place rt_describe named ("module+0x...") is in the CSK Collection. A copy of it that a mod brings in
@@ -292,6 +363,25 @@ static int csk_place(const char *described) {
     if (strncmp(described, CSK_NAME, n)) return 0;
     while (described[n] == '_') n++;
     return described[n] == '+';
+}
+/* Every character on its way into the CSK Collection's list, as it ends up there: its add goes on in a function of its own,
+ * which Dionysus hooks as it loads. That gives a character without a base one, and adds the ones of its own mods (Blaziken's)
+ * straight to what it hooked, so none of the hooks on the export sees those. This one goes under Dionysus': before the first
+ * hook on anything in the CSK Collection (target), or as the plugins are loaded (0). */
+static void csk_add_kept(Cpu *c) {
+    csk_keep(c->x[0]);
+    rt_call(c, csk_add_inner);
+}
+static void csk_add_under(u64 target) {
+    static int done;
+    char where[96];
+    if (done || (target && !csk_place(rt_describe(target, where, sizeof where)))) return;
+    u64 add = rt_symbol("add_chara_db_entry_info");
+    if (!add) return;
+    done = 1;
+    u32 first = *P(u32, add);
+    if (first >> 26 == 5) add += (u64)(i64)((i32)(first << 6) >> 4);   /* (b: the export is one jump) */
+    csk_add_inner = rt_hook_function(add, rt_native(csk_add_kept, "csk add, under the other hooks"));
 }
 static void csk_trace_hook(u64 at, u64 callback) {   /* (rt_inline_hook: each CSK hook's first run) */
     static u64 seen[64];
@@ -405,9 +495,18 @@ void skyline_mods_gate(const char *what) {
 }
 
 /* (generated code, at an inline point) skyline-rs' InlineCtx: x0-x30, sp, then q0-q31. */
+#ifdef _WIN32
+#define TABLE_READ 0x71037528E4ull   /* the game has read data.arc's file table (ARCropolis' initial_loading hook) */
+#define PRC_READ 0x7103720D7Cull     /* ... has a prc's address (the CSK collection's hook changes it) */
+#define UI_TABLES 0x710326F0A4ull    /* ... reads the select screen's tables (characters, series ...): the first one */
+void open_add_table_read(Cpu *c);    /* (hle_open_add.c) */
+void open_add_ui_tables(u64 tables);
+u64 open_add_newest(u64 prc);
+#endif
 void rt_inline_hook(Cpu *c, u64 at) {
     debug_at(c, at);
     u32 n = __atomic_load_n(&inline_n, __ATOMIC_ACQUIRE);
+    u64 was = c->x[8];
     for (u32 i = 0; i < n; i++) {
         if (inline_hooks[i].at != at) continue;
         if (inline_hooks[i].native) { inline_hooks[i].native(c, inline_hooks[i].arg); continue; }
@@ -430,6 +529,11 @@ void rt_inline_hook(Cpu *c, u64 at) {
         for (int r = 0; r < 31; r++) c->x[r] = *P(u64, ctx + 8ull * r);
         memcpy(c->v, P(void, ctx + 0x100), 0x200);
     }
+#ifdef _WIN32
+    if (at == TABLE_READ) open_add_table_read(c);
+    if (at == UI_TABLES) open_add_ui_tables(c->x[19]);
+    if (at == PRC_READ && c->x[8] != was) c->x[8] = open_add_newest(c->x[8]);
+#endif
 }
 
 /* sky_memcpy(dest, src, n): plugins patch code and read-only data with it. Data changes work at
@@ -482,8 +586,19 @@ HLE(sky_memcpy) {
     char a[96];
     u64 to = c->x[0];
     LOG("sky_memcpy %#llx bytes to %s", (unsigned long long)c->x[2], rt_describe(to, a, sizeof a));
+#ifdef _WIN32
+    u64 off_;
+    if (live_game() && c->x[2] && c->x[2] < 1 << 24 && rt_code_offset(to, &off_)) {   /* (the functions it changes run live: nothing to build) */
+        u64 end = to + c->x[2];
+        if (memcmp(G2H(to), G2H(c->x[1]), c->x[2]))
+            for (u64 w = to & ~3ull; w < end; w += 4) if (!live_ranged(w)) rt_make_live(w);
+    } else
+#endif
     note_code_patch(to, c->x[1], c->x[2], c->x[30]);
     memcpy(G2W(to, c->x[2]), G2H(c->x[1]), c->x[2]);
+#ifdef _WIN32
+    live_forget(to & ~3ull, c->x[2] + 4);
+#endif
     c->x[0] = 0;
 }
 
@@ -580,12 +695,46 @@ static void sha256_hash(Cpu *c) {   /* (out, out size, data, size) */
     memcpy(G2W(c->x[0], c->x[1] < 32 ? c->x[1] : 32), digest, c->x[1] < 32 ? c->x[1] : 32);
 }
 static void unavailable(Cpu *c) { c->x[0] = RESULT(123, 1); }   /* (nn::ssl: no SSL here - update checks give up) */
+/* (nn::oe: a docked console's answers, as hle_env.c gives the ones the game asks) */
+static void default_display_resolution(Cpu *c) { *PW(u32, c->x[0]) = 1920; *PW(u32, c->x[1]) = 1080; }
+static void display_resolution_event(Cpu *c) {   /* (SystemEvent *: one that never fires) */
+    rt_callsym(c, "_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb", 3, c->x[0], 1, 0);
+}
+static void performance_mode(Cpu *c) { c->x[0] = 1; }   /* (docked: boost) */
 static void plugin_shims(void) {
     static const struct { const char *name; GuestFn *fn; } SHIMS[] = {
         {"_ZN2nn2oe17GetDisplayVersionEPNS0_14DisplayVersionE", display_version},
         {"_ZN2nn2oe17GetPseudoDeviceIdEPNS_4util4UuidE", pseudo_device_id},
         {"_ZN2nn3err20ShowApplicationErrorERKNS0_19ApplicationErrorArgE", show_application_error},
         {"_ZN2nn2oe15ExitApplicationEv", exit_application},
+        {"_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_", default_display_resolution},   /* (Project Starlight) */
+        {"_ZN2nn2oe38GetDefaultDisplayResolutionChangeEventEPNS_2os11SystemEventE", display_resolution_event},
+        {"_ZN2nn2oe18GetPerformanceModeEv", performance_mode},
+        {"_ZN2nn2oe38BeginHandlingCaptureButtonShortPressedEv", nothing},
+        {"_ZN2nn2oe36EndHandlingCaptureButtonShortPressedEv", nothing},
+        {"_ZN2nn2oe26GetHdcpAuthenticationStateEv", nothing},
+        {"_ZN2nn2oe38SetUserInactivityDetectionTimeExtendedEb", nothing},
+        {"_ZN2nn2oe44SetUserInactivityDetectionTimeExtendedUnsafeEb", nothing},
+        {"_ZN2nn2oe37IsUserInactivityDetectionTimeExtendedEv", nothing},
+        {"_ZN2nn2oe43GetUserInactivityDetectionTimeExtensionModeEv", nothing},
+        {"_ZN2nn2oe18ReportUserIsActiveEv", nothing},
+        {"_ZN2nn2oe26ReportUserIsActiveInternalEv", nothing},
+        {"_ZN2nn2oe25BeginMediaPlaybackSectionEv", nothing},
+        {"_ZN2nn2oe23EndMediaPlaybackSectionEv", nothing},
+        {"_ZN2nn2oe19IsAutoSleepDisabledEv", nothing},
+        {"_ZN2nn2oe22GetNotificationMessageEv", nothing},
+        {"_ZN2nn2oe22PopNotificationMessageEv", nothing},
+        {"_ZN2nn2oe28SetFocusHandlingModeForDebugEbbbb", nothing},
+        {"_ZN2nn2oe28SetResumeNotificationEnabledEb", nothing},
+        {"_ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb", nothing},
+        {"_ZN2nn2oe24SetAlbumImageOrientationENS_5album16ImageOrientationE", nothing},
+        {"_ZN2nn2oe29SetScreenShotImageOrientationENS_5album16ImageOrientationE", nothing},
+        {"_ZN2nn2oe33EnableAlbumImageTakenNotificationEv", nothing},
+        {"_ZN2nn2oe34DisableAlbumImageTakenNotificationEv", nothing},
+        {"_ZN2nn2oe30PerformHomeButtonShortPressingEv", nothing},
+        {"_ZN2nn2oe29PerformHomeButtonLongPressingEv", nothing},
+        {"_ZN2nn2oe33PerformCaptureButtonShortPressingEv", nothing},
+        {"_ZN2nn2oe32PerformCaptureButtonLongPressingEv", nothing},
         {"_ZN2nn3hid6detail22SetSupportedNpadIdTypeEPKji", nothing},
         {"_ZN2nn3ssl10InitializeEv", unavailable},
         {"_ZN2nn6crypto18GenerateSha256HashEPvmPKvm", sha256_hash},
@@ -1316,6 +1465,7 @@ int bench_on(void);                                      /* (hle_bench.c: the ch
 void bench_fighter_setup(u64 rec);
 void bench_fighter_frame(const char *name, int slot);
 void bench_note(const char *event);
+void bench_picture(u64 chara, u64 kind);
 static u64 line_status_original;
 
 static void line_status(Cpu *c) {
@@ -1526,7 +1676,8 @@ static void csk_publish(void) {
     if (!same) {
         FILE *out = fopen(csk_path, "wb");
         if (out) { fwrite(text, 1, got, out); fclose(out); }
-        fprintf(stderr, "[skyline] the plugins' character entries changed (%s): the mods need applying again for them to show\n", csk_path);
+        if (!live_game())   /* (live, the CSK Collection adds them itself) */
+            fprintf(stderr, "[skyline] the plugins' character entries changed (%s): the mods need applying again for them to show\n", csk_path);
     }
     free(text);
     ReleaseSRWLockExclusive(&csk_lock);
@@ -1557,10 +1708,24 @@ static DWORD WINAPI probe_timer(void *unused) {   /* (SSBU_SKYLINE_PROBE with th
     ExitProcess(0);
 }
 static u64 csk_current;   /* (the ui_chara_id of the entry being written) */
-typedef struct { u64 ui_chara, base; int start; } Redirect;   /* (base: the fighter's own ui_chara, found when needed) */
+static int csk_color_num; /* (the color_num of the entry being written; 0 if unset) */
+typedef struct { u64 ui_chara, base; int start, count; } Redirect;   /* (base: the fighter's own ui_chara, found when needed; count: color_num, 0 unknown) */
 static Redirect redirects[64];
 static u32 redirect_n;
 static int csk_items;
+static void redirect_record(u64 id, int start, int count) {
+    id &= 0xFFFFFFFFFFull;
+    if (!id || start < 1 || start > 255) return;
+    for (u32 r = 0; r < redirect_n; r++) {
+        if ((redirects[r].ui_chara & 0xFFFFFFFFFFull) != id) continue;
+        if (count > 0) redirects[r].count = count;
+        return;
+    }
+    if (redirect_n < 64) {
+        redirects[redirect_n++] = (Redirect){id, 0, start, count};
+        LOG("redirect recorded: character %#llx uses costumes from c%02d (count %d)", (unsigned long long)id, start, count);
+    }
+}
 
 static void json_str(FILE *f, const char *s) {
     fputc('"', f);
@@ -1615,8 +1780,9 @@ static void json_map(FILE *f, int type, u64 map, int *first) {
         u32 tag = *P(u32, v);
         u64 val = tag == 0 ? v + FTYPE[vtype].payload : tag == 1 ? option_value(vtype, v + FTYPE[vtype].payload) : 0;
         if (!val) continue;
-        if (key == 0x11895f00fcull && redirect_n < 64 && csk_current)   /* (color_start_index: csk redirect) */
-            redirects[redirect_n++] = (Redirect){csk_current, 0, *P(u8, val)};
+        if (type == F_U8MAP && (key & 0xFFFFFFFFFFull) == 0x11895f00fcull && csk_current)   /* (color_start_index: csk redirect) */
+            redirect_record(csk_current, *P(u8, val), csk_color_num);
+        if (!f) continue;
         fprintf(f, "%s\"%#llx\": [\"%s\", ", *first ? "" : ", ", (unsigned long long)key, FTYPE[vtype].prc);
         json_value(f, vtype, val);
         fputc(']', f);
@@ -1636,14 +1802,19 @@ static const char *caller_module(Cpu *c, char *buf, size_t n) {
     return buf;
 }
 static void json_entry(Cpu *c, const char *kind, const char *id_key, const Field *fields, u64 at) {
-    if (!csk) return;
-    char who[96];
-    csk_current = !strcmp(kind, "ui_chara_db") ? *P(u64, at) : 0;
-    fprintf(csk, "%s  {\"kind\": \"%s\", \"plugin\": \"%s\", \"%s\": \"%#llx\", \"clone_from\": ", csk_items++ ? ",\n" : "", kind,
-            caller_module(c, who, sizeof who), id_key, (unsigned long long)*P(u64, at));
-    if (*P(u8, at + 8) == 1) fprintf(csk, "\"%#llx\"", (unsigned long long)*P(u64, at + 16));
-    else fprintf(csk, "null");
-    fprintf(csk, ", \"set\": {");
+    /* Live additions still need costume redirects after the JSON stream closes.
+     * Decode the same typed fields once in both cases. */
+    csk_current = fields == CHARA_FIELDS ? *P(u64, at) : 0;
+    if (!csk && !csk_current) return;
+    csk_color_num = 0;
+    if (csk) {
+        char who[96];
+        fprintf(csk, "%s  {\"kind\": \"%s\", \"plugin\": \"%s\", \"%s\": \"%#llx\", \"clone_from\": ", csk_items++ ? ",\n" : "", kind,
+                caller_module(c, who, sizeof who), id_key, (unsigned long long)*P(u64, at));
+        if (*P(u8, at + 8) == 1) fprintf(csk, "\"%#llx\"", (unsigned long long)*P(u64, at + 16));
+        else fprintf(csk, "null");
+        fprintf(csk, ", \"set\": {");
+    }
     u64 o = 24;
     int first = 1;
     for (const Field *fl = fields; fl->name; fl++) {
@@ -1652,12 +1823,15 @@ static void json_entry(Cpu *c, const char *kind, const char *id_key, const Field
         u64 v = at + o, p = v + FTYPE[fl->type].payload;
         u32 tag = *P(u32, v);
         if (fl->type == F_U8MAP || fl->type == F_H40MAP) {
-            if (tag <= 1) json_map(csk, fl->type, p, &first);
+            if (tag <= 1 && (csk || fl->type == F_U8MAP)) json_map(csk, fl->type, p, &first);
         } else {
+            if (!csk && strcmp(fl->name, "color_num")) { o += FTYPE[fl->type].size; continue; }
             u64 val = tag == 0 ? p : tag == 1 ? option_value(fl->type, p) : 0;
             if (val && csk_current && !strcmp(fl->name, "fighter_kind") && csk_kind_n < 64)
                 csk_kinds[csk_kind_n][0] = csk_current, csk_kinds[csk_kind_n++][1] = *P(u64, val) & 0xFFFFFFFFFFull;
-            if (val) {
+            if (val && csk_current && !strcmp(fl->name, "color_num"))
+                csk_color_num = *P(u8, val);
+            if (csk && val) {
                 fprintf(csk, "%s\"%s\": [\"%s\", ", first ? "" : ", ", fl->name, FTYPE[fl->type].prc);
                 json_value(csk, fl->type, val);
                 fputc(']', csk);
@@ -1666,7 +1840,7 @@ static void json_entry(Cpu *c, const char *kind, const char *id_key, const Field
         }
         o += FTYPE[fl->type].size;
     }
-    fprintf(csk, "}}");
+    if (csk) fprintf(csk, "}}");
 }
 
 /* The mod plugins call the CSK Collection's own add, not the native one, so the costume a new
@@ -1677,24 +1851,75 @@ static void csk_record_added(Cpu *c) {
     json_entry(c, "ui_chara_db", "ui_chara_id", CHARA_FIELDS, c->x[0]);
     ReleaseSRWLockExclusive(&csk_lock);
     if (csk_loaded) csk_publish();
-    u64 at = c->x[0], id = *P(u64, at) & 0xFFFFFFFFFFull;
-    if (!id) return;
-    for (u32 r = 0; r < redirect_n; r++) if ((redirects[r].ui_chara & 0xFFFFFFFFFFull) == id) return;
-    for (u64 o = 0; o + 16 <= 0x600; o += 8) {
-        if ((*P(u64, at + o) & 0xFFFFFFFFFFull) != 0x11895f00fcull) continue;   /* hash40("color_start_index") */
-        int start = *P(u8, at + o + 12);   /* Overwrite's byte sits 4 bytes after the tag */
-        if (start < 8 || start > 200) {
-            start = 0;
-            for (int k = 8; k <= 20; k++) {
-                int b = *P(u8, at + o + k);
-                if (b >= 8 && b <= 200) { start = b; break; }
-            }
+}
+
+/* The characters as the plugins gave them, for a second read of the game's character table (hle_open_add.c): the CSK
+ * collection frees an entry's name as it puts it into the table, so before that read it is given them all again - an
+ * entry it has is replaced - with names of their own. */
+enum { CHARA_ENTRY = 0x210 };
+typedef struct { u64 at; u32 size; u8 *data; } KeptMap;
+typedef struct { u64 id; u8 entry[CHARA_ENTRY]; char *name; u32 name_at; KeptMap map[4]; int maps; } KeptChara;
+static KeptChara *kept_charas;
+static u32 kept_chara_n;
+u32 csk_characters(void) { return kept_chara_n; }
+static void csk_keep(u64 at) {
+    AcquireSRWLockExclusive(&csk_lock);
+    u32 k = 0;
+    while (k < kept_chara_n && kept_charas[k].id != *P(u64, at)) k++;
+    if (k == kept_chara_n) kept_charas = realloc(kept_charas, ++kept_chara_n * sizeof *kept_charas);
+    KeptChara *e = &kept_charas[k];   /* (one given again is a new one: the old copy's few bytes stay) */
+    memset(e, 0, sizeof *e);
+    e->id = *P(u64, at);
+    memcpy(e->entry, P(u8, at), CHARA_ENTRY);
+    u64 o = 24;
+    for (const Field *fl = CHARA_FIELDS; fl->name; o += FTYPE[fl++->type].size) {
+        u32 align = FTYPE[fl->type].payload;
+        o = (o + align - 1) & ~(u64)(align - 1);
+        u64 p = at + o + align;
+        u32 tag = *P(u32, at + o);
+        if (fl->type == F_STR) {
+            u64 val = tag == 0 ? p : tag == 1 ? option_value(F_STR, p) : 0;
+            if (val && *P(u64, val)) { e->name = _strdup(P(const char, *P(u64, val))); e->name_at = (u32)(val - at); }
+        } else if (fl->type == F_U8MAP || fl->type == F_H40MAP) {   /* {ctrl, bucket mask, ...}: the entries lie below ctrl */
+            u64 ctrl = *P(u64, p), mask = *P(u64, p + 8), each = fl->type == F_U8MAP ? 16 : 32;
+            if (tag > 1 || !guest_pointer(ctrl) || !mask || mask & (mask + 1) || mask > 4095 || e->maps == 4) continue;
+            KeptMap *m = &e->map[e->maps++];
+            m->at = p - at;
+            m->size = (u32)((mask + 1) * each + mask + 1 + 16);
+            memcpy(m->data = malloc(m->size), P(u8, ctrl - (mask + 1) * each), m->size);
         }
-        if (!start || redirect_n >= 64) return;
-        redirects[redirect_n++] = (Redirect){id, 0, start};
-        LOG("redirect recorded: character %#llx uses costumes from c%02d", (unsigned long long)id, start);
-        return;
     }
+    ReleaseSRWLockExclusive(&csk_lock);
+}
+void csk_give_again(Cpu *c) {
+    Cpu was = *c;
+    for (u32 k = 0; k < kept_chara_n; k++) {
+        KeptChara *e = &kept_charas[k];
+        u64 at = rt_callsym(c, "malloc", 1, (u64)CHARA_ENTRY), maps[4];
+        *c = was;
+        memcpy(G2W(at, CHARA_ENTRY), e->entry, CHARA_ENTRY);
+        if (e->name) {
+            u64 n = strlen(e->name) + 1, name = rt_callsym(c, "malloc", 1, n);
+            *c = was;
+            memcpy(G2W(name, n), e->name, n);
+            *PW(u64, at + e->name_at) = name;
+        }
+        for (int i = 0; i < e->maps; i++) {
+            KeptMap *m = &e->map[i];
+            u64 mask = *P(u64, at + m->at + 8);
+            maps[i] = rt_callsym(c, "malloc", 1, (u64)m->size);
+            *c = was;
+            memcpy(G2W(maps[i], m->size), m->data, m->size);
+            *PW(u64, at + m->at) = maps[i] + m->size - (mask + 1 + 16);
+        }
+        c->x[0] = at;
+        rt_call(c, csk_add_inner ? csk_add_inner : csk_add_original);
+        *c = was;
+        for (int i = 0; i < e->maps; i++) { rt_callsym(c, "free", 1, maps[i]); *c = was; }   /* (it copied them) */
+        rt_callsym(c, "free", 1, at);
+        *c = was;
+    }
+    LOG("%u characters given to the CSK Collection again", kept_chara_n);
 }
 
 HLE(add_chara_db_entry_info) {
@@ -1809,10 +2034,23 @@ static void ui_path(Cpu *c) {
     int color = (int)c->x[1];
     void shaders_picture(unsigned long long chara, unsigned colour, unsigned kind);   /* hle_fight_test.c */
     shaders_picture(h, (unsigned)color, (unsigned)c->x[2]);
+    if (c->x[2] == 1 && color >= 0) {   /* (hle_mod_share.c: whose mod it is; a plugin's own character by its fighter and costume slot) */
+        void mod_share_picture(unsigned long long chara, unsigned long long kind, unsigned slot);
+        u64 kind = 0;
+        int slot = color;
+        for (u32 r = 0; r < redirect_n; r++)
+            if ((redirects[r].ui_chara & 0xFFFFFFFFFFull) == h && color < redirects[r].start) slot = color + redirects[r].start;
+        for (u32 r = 0; r < csk_kind_n; r++) if ((csk_kinds[r][0] & 0xFFFFFFFFFFull) == h) kind = csk_kinds[r][1];
+        mod_share_picture(h, kind, (unsigned)slot);
+    }
     bench_note("portrait path asked");
+    bench_picture(h, c->x[2]);
+    u64 mod_card_path(u64 ui);   /* (hle_mod_card.c: another player's fighter that is not here) */
+    u64 card = c->x[2] == 1 ? mod_card_path(h) : 0;
     for (u32 i = 0; i < redirect_n; i++) {
         Redirect *r = &redirects[i];
-        if (color < r->start || color >= r->start + 64) continue;
+        int span = r->count > 0 ? r->count : 64;
+        if (color < r->start || color >= r->start + span) continue;
         if (h == r->ui_chara || (r->base && h == r->base)) {
             c->x[0] = (c->x[0] & ~0xFFFFFFFFFFull) | r->ui_chara;
             c->x[1] = (u64)(color - r->start);
@@ -1820,6 +2058,7 @@ static void ui_path(Cpu *c) {
         }
     }
     rt_call(c, ui_path_original);
+    if (card) c->x[0] = (c->x[0] & ~0xFFFFFFFFFFull) | card;
 }
 
 /* The CSK Collection's picture loads with an old loader. Its hook on main+0x323c4e0 (a UI layout's
@@ -1907,7 +2146,7 @@ static void load_prcxml_redirects(const char *path) {
         id &= 0xFFFFFFFFFFull;
         for (u32 r = 0; r < redirect_n; r++) known |= redirects[r].ui_chara == id;
         if (known) continue;
-        redirects[redirect_n++] = (Redirect){id, 0, start};
+        redirects[redirect_n++] = (Redirect){id, 0, start, 0};
         LOG("redirect recorded: character %#llx uses costumes from c%02d (.prcxml)", id, start);
     }
     fclose(f);
@@ -1950,9 +2189,13 @@ static void fighter_setup(Cpu *c) {
         if (n) { snprintf(ui, sizeof ui, "ui_chara_%s", n); r->base = hash40(ui, strlen(ui)); }
     }
     if (r && *P(u8, rec + 0x19) < r->start) {
-        LOG("redirect: entry %d (%#llx): costume c%02u -> c%02u", entry, (unsigned long long)r->ui_chara,
-            *P(u8, rec + 0x19), *P(u8, rec + 0x19) + r->start);
-        *PW(u8, rec + 0x19) += (u8)r->start;
+        u8 raw = *P(u8, rec + 0x19);
+        /* Waiting-room practice CPUs clone P1's ui_chara with vanilla costumes c00..c07.
+         * Wrap by color_num so fighters with fewer than 8 alts never request missing slots. */
+        u8 slot = r->count > 0 ? (u8)(raw % r->count) : raw;
+        LOG("redirect: entry %d (%#llx): costume c%02u -> c%02u%s", entry, (unsigned long long)r->ui_chara,
+            raw, slot + r->start, r->count > 0 && raw >= r->count ? " (wrapped)" : "");
+        *PW(u8, rec + 0x19) = (u8)(slot + r->start);
     } else if (getenv("SSBU_REDIRECT_PROBE")) {
         LOG("fighter set-up: entry %d kind %d costume %u: no redirect", entry, *P(i8, rec + 8), *P(u8, rec + 0x19));
     }
@@ -1970,7 +2213,9 @@ void skyline_load_plugins(Cpu *c) {
     static int done;
     if (done++) return;
     char path[1200], line[256];
-    snprintf(path, sizeof path, "%s/../skyline/plugins.txt", rt_data_dir);
+    const char *other = getenv("SSBU_LIVE_PLUGINS");   /* (a test's own list: host.c load_live_plugins. The names started are its first words) */
+    if (other && *other) snprintf(path, sizeof path, "%s", other);
+    else snprintf(path, sizeof path, "%s/../skyline/plugins.txt", rt_data_dir);
     FILE *f = fopen(path, "r");
     if (!f && bench_on()) {   /* (no plugins: the bench's own hooks) */
         fighter_setup_original = rt_hook_function(MAIN_BASE + FIGHTER_SETUP, rt_native(fighter_setup, "bench fighter set-up"));
@@ -1994,6 +2239,8 @@ void skyline_load_plugins(Cpu *c) {
         char config[1200];
         snprintf(config, sizeof config, "%s/../skyline/sd/ultimate/arcropolis/config", rt_data_dir);
         arc_settings_check(config);
+        void fs_arcropolis_mods(void);   /* (hle_fs.c) */
+        fs_arcropolis_mods();
     }
     void rtld_init(void);   /* (hle_rtld.c: nn::ro's module lists, LoadModuleInternal) */
     rtld_init();
@@ -2005,7 +2252,7 @@ void skyline_load_plugins(Cpu *c) {
      * native one would, so the native one stays out */
     int real_smashline = 0;
     while (fgets(line, sizeof line, f)) {   /* ("smashline_": the same one, placed a second time - tools/skyline.py shipped_name) */
-        line[strcspn(line, "\r\n#")] = 0;
+        line[strcspn(line, other && *other ? " \r\n#" : "\r\n#")] = 0;
         if (!strncmp(line, "smashline", 9) && !line[9 + strspn(line + 9, "_")]) real_smashline = 1;
     }
     rewind(f);
@@ -2051,7 +2298,7 @@ void skyline_load_plugins(Cpu *c) {
     static u64 bases[64];
     int count = 0, missing = 0;
     while (fgets(line, sizeof line, f) && count < 64) {
-        line[strcspn(line, "\r\n#")] = 0;
+        line[strcspn(line, other && *other ? " \r\n#" : "\r\n#")] = 0;
         if (!*line) continue;
         /* (HDR's console launcher and updater (hdr_launcher_react), there when HDR's package was put into mods by hand; known by the
          * name inside the plugin, not its file's or folder's: any hdr_launcher..., another version or a second copy too. It asks for a web page that only a console shows, and from the second
@@ -2073,6 +2320,11 @@ void skyline_load_plugins(Cpu *c) {
     }
     if (count > 0) __atomic_store_n(&plugin_patches_on, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < count; i++) {
+        int menu_walk_on(void);   /* (hle_menu_walk.c) */
+        if (!strncmp(names[i], "boot_to", 7) && menu_walk_on()) {   /* (loaded all the same: the modules after it keep their places) */
+            fprintf(stderr, "[skyline] plugin %s: not in this start, which goes back to a room\n", names[i]);
+            continue;
+        }
         u64 entry = rt_module_export(bases[i], "main");
         fprintf(stderr, "[skyline] plugin %s at %#llx: running main\n", names[i], (unsigned long long)bases[i]);
         if (entry) rt_call(c, entry);
@@ -2114,6 +2366,7 @@ void skyline_load_plugins(Cpu *c) {
         else { fprintf(stderr, "[skyline] probe done\n"); fflush(stderr); ExitProcess(0); }
     }
     fprintf(stderr, "[skyline] plugins installed %u acmd scripts, %u status scripts, %u line callbacks\n", acmd_n, status_n, line_n);
+    csk_add_under(0);
     u64 csk_add = rt_symbol("add_chara_db_entry_info");
     if (csk_add && !csk_add_original) csk_add_original = rt_hook_function(csk_add, rt_native(csk_add_traced, "csk add_chara_db_entry_info"));
     memcpy(c->x, saved, sizeof saved);

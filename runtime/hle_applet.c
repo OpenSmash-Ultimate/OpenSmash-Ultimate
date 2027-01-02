@@ -13,6 +13,7 @@
 #include <string.h>
 #include "gpu_menu.h"
 #include "hle_web_picks.h"
+#include "mod_share_ui.h"
 
 void watchdog_pause(int on);   /* debug_watchdog.c */
 int menu_osk_run(const char *title, const char *guide, const char *initial, int min_len, int max_len, char *out, size_t cap);   /* gpu_menu.c */
@@ -104,6 +105,7 @@ static volatile LONG css_running;              /* (inside the screen's loop: a p
 static volatile LONG css_online;               /* (that screen is an arena's or Local Wireless's: no modes there) */
 static volatile LONG css_seen, css_up;         /* GetTickCount of its last frame; 1 while it is up, for a match with modes */
 static volatile LONG css_hot;                  /* a bit for each controller whose hand is on the button */
+static int css_hdr;
 static volatile LONG modes_ask, modes_ask_at;  /* Minus is held for HDR until its page comes */
 static volatile LONG modes_listed;             /* the list is open over the character select */
 
@@ -168,11 +170,34 @@ static void modes_press(int ask) {
 
 static int css_pad_bit(u32 id) { return id < 8 ? 1 << id : id == 0x20 || id == 8 ? 1 << 8 : 0; }
 
+#ifdef _WIN32
+/* AppPopupManager::is_busy (main 13.0.5 +0x33678d0, singleton +0x532f820):
+ * non-zero whenever a native Smash modal dialog ("A challenger approaches!",
+ * "Leave this room?", etc.) is open over the character select screen. */
+static int native_popup_busy(Cpu *c) {
+    u64 mgr = ld64(0x710532f820ull);
+    u64 impl = mgr >= 0x6000000000ull && mgr < 0x8000000000ull ? ld64(mgr + 8) : 0;
+    if (impl < 0x6000000000ull || impl >= 0x8000000000ull) return 0;
+    if (ld32(impl + 0xf8) || ld8(impl + 0x142)) return 1;
+    u64 holder = ld64(impl + 0x110);
+    u64 sub = holder >= 0x6000000000ull && holder < 0x8000000000ull ? ld64(holder + 0x80) : 0;
+    if (sub < 0x6000000000ull || sub >= 0x8000000000ull) return 0;
+    Cpu saved = *c;
+    c->sp = (c->sp - 0x100) & ~0xFull;
+    c->x[0] = sub;
+    rt_call(c, 0x7101eefe30ull);
+    int idle = (int)(c->x[0] & 1);
+    *c = saved;
+    return !idle;
+}
+#endif
+
 static void css_loop(Cpu *c) {
     u64 css = c->x[0];
     u32 kind = ld32(css + 0x16c);
-    int online = kind == 0x13 || ld32(css + 0x170) == 1, has_modes = !online && (kind == 0 || kind == 0xb);   /* an arena, Local Wireless; Smash, Training */
-    if (online) modes_off(c, "an online character select");
+    int wireless = ld32(css + 0x170) == 1;
+    int online = kind == 0x13 || wireless, has_modes = css_hdr && !online && (kind == 0 || kind == 0xb);
+    if (online && css_hdr) modes_off(c, "an online character select");
     InterlockedExchange(&css_online, online);
     int hot = 0;
     u64 hands = ld64(css + 0xdf0), players = ld64(css + 0x250), end = ld64(css + 0x258);
@@ -197,6 +222,32 @@ static void css_loop(Cpu *c) {
     InterlockedExchange(&css_running, 1);
     rt_call(c, css_next);
     InterlockedExchange(&css_running, 0);
+#ifdef _WIN32
+    if (wireless && mod_room_enabled()) {
+        /* +0x200 is the displayed ui_chara even on a peer missing that fighter
+         * (where the native portrait resolves to Mario). Remote pad = -1. */
+        u64 ui[8] = {0};
+        int pads[8];
+        players = ld64(css + 0x250); end = ld64(css + 0x258);
+        for (int i = 0; i < 8; i++) {
+            u64 card = players && players + 16ull * i < end ? ld64(players + 16ull * i + 8) : 0;
+            pads[i] = card ? (int)ld32(card + 0x390) : -1;
+            if (card) ui[i] = ld64(card + 0x200) & 0xffffffffffull;
+        }
+        ShareHand at[8] = {0};
+        hands = ld64(css + 0xdf0);
+        for (int i = 0; hands && i < 8; i++) {
+            u64 hand = hands + 0x130ull * i;
+            if (!players || players + 16ull * i >= end || ld64(hand) != ld64(hands)) continue;
+            /* The remote card also has a hand record, but no visible glove. */
+            float y = *P(float, hand + 0xe4);
+            at[i] = (ShareHand){*P(float, hand + 0xe0), y, pads[i] >= 0 && pads[i] < 8, pads[i]};
+        }
+        mod_room_hands(at);
+        mod_room_cards(ui, pads);
+        mod_room_popup(native_popup_busy(c));
+    }
+#endif
 }
 
 /* From the game's pad reads (hle_hid.c): the hook, put in once HDR is loaded, and what the list was left with. */
@@ -206,8 +257,15 @@ void web_modes_poll(void) {
     if ((u32)(now - was) < 50 || InterlockedCompareExchange(&last, now, was) != was) return;
     if (!hooked) {
         static int skip;
-        if (skip++ % 20 || !rt_symbol("hdr__game_modes__is_custom_mode") || InterlockedExchange(&hooked, 1)) return;
-        if (!frame_hook_add(FRAME_HOOK_RECORD, FRAME_ORDER_ROLLBACK - 50, modes_set_up, NULL, NULL))
+        if (skip++ % 20) return;
+        int hdr = !!rt_symbol("hdr__game_modes__is_custom_mode");
+        int needed = hdr;
+#ifdef _WIN32
+        needed |= mod_room_enabled();
+#endif
+        if (!needed || InterlockedExchange(&hooked, 1)) return;
+        css_hdr = hdr;
+        if (hdr && !frame_hook_add(FRAME_HOOK_RECORD, FRAME_ORDER_ROLLBACK - 50, modes_set_up, NULL, NULL))
             fprintf(stderr, "[web] no room for the match set-up's hook: modes may stay on online\n");
         css_next = rt_hook_function(CSS_LOOP, rt_native(css_loop, "the character select's loop"));
         return;
@@ -234,6 +292,15 @@ void web_modes_poll(void) {
 /* A controller's buttons on their way to the game: A with the hand on the button opens the list instead (held from the
  * game until it is let go), and Minus goes down while HDR is to open its page. */
 void web_modes_pad(u32 id, u64 *buttons) {
+#ifdef _WIN32
+    if (mod_room_enabled()) {
+        u64 mgr = ld64(0x710532f820ull);
+        u64 impl = mgr >= 0x6000000000ull && mgr < 0x8000000000ull ? ld64(mgr + 8) : 0;
+        if (impl >= 0x6000000000ull && impl < 0x8000000000ull && (ld32(impl + 0xf8) || ld8(impl + 0x142)))
+            mod_room_popup(1);
+    }
+    mod_room_pad(id, buttons);
+#endif
     enum { A = 1 << 0, MINUS = 1 << 11 };
     static volatile LONG held, taken;
     int bit = css_pad_bit(id);

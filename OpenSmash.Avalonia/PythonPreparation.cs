@@ -15,12 +15,17 @@ public sealed partial class MainWindow
         string script=p.Installer;
         if(!File.Exists(script)||!File.ReadAllText(script).Contains("[switch]$PythonOnly"))return;
         string own=p.PathIn("deps","venv","Scripts","python.exe");
-        if(!force&&File.Exists(p.PathIn("deps","venv",".opensmash-ready"))&&File.Exists(own))return;
-        string bundled=p.PathIn("deps","python","python.exe");
-        if(!force&&File.Exists(bundled))
+        string selected=File.Exists(p.PathIn("deps","venv",".opensmash-ready"))&&File.Exists(own)
+            ? own : p.PathIn("deps","python","python.exe");
+        if(!force&&File.Exists(selected))
         {
-            int ready=await ProcessRunner.Run(new Command(bundled,["-c","import Cryptodome"],p.Root),_=>{},CancellationToken.None);
-            if(ready==0)return;
+            // Packages can go missing after the ready marker was written.
+            try
+            {
+                int ready=await ProcessRunner.Run(new Command(selected,["-c","from Cryptodome.Cipher import AES"],p.Root),_=>{},CancellationToken.None);
+                if(ready==0)return;
+            }
+            catch(System.ComponentModel.Win32Exception) { }  // Broken interpreter. Let setup repair it.
         }
         bool ownsBusy=!Surface.OperationRunning&&!quiet;   // (quiet: for a check that runs by itself; the page stays as it is, and a build that is asked for stops it)
         using var stop=new CancellationTokenSource();

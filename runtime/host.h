@@ -55,6 +55,7 @@ u64 rt_now_ns(void);                                   /* monotonic time since t
 u64 rt_clock_ns(void);                                 /* monotonic time on the system timer's time line, cheap to ask */
 u64 rt_guest_copy(const void *data, size_t size);      /* permanent guest-visible copy (e.g. a string) */
 u64 rt_native(GuestFn *fn, const char *name);          /* guest address for a native function */
+void rt_register_wrap(u64 addr, GuestFn **orig_slot);  /* keep an HLE_WRAP in front when rt_make_live runs in monolithic builds */
 u64 rt_symbol(const char *name);                       /* guest address of an exported symbol, or 0 */
 const char *rt_symbol_at(u64 addr, const char *prefix);   /* a name exported at that address starting so, or NULL */
 const char *rt_describe(u64 guest_addr, char *buf, size_t n);   /* "module+0x1234" */
@@ -80,6 +81,7 @@ u64 rt_module_export(u64 base, const char *symbol);     /* a loaded module's own
 u64 rt_resolve_weak(const char *name);                  /* export or native implementation, or 0 */
 u64 rt_hook_function(u64 target, u64 replace);          /* redirect calls; returns the original */
 GuestFn *rt_detour_entry(GuestFn *body, GuestFn *hook, int allow_new, u32 room); /* patch one function's direct calls */
+void save_user(u64 uid[2]);                             /* (hle_env.c) that id itself */
 void account_save_id(u64 uid[2]);                       /* (hle_env.c) the id naming a user's save folder */
 
 /* ---- kernel ---------------------------------------------------------------------- */

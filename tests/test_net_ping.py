@@ -133,7 +133,8 @@ class NetPingWiring(unittest.TestCase):
         self.assertIn('#define NET_PING_DIGITS 3 ', read('runtime/net_ping.h'))
         self.assertIn('net_ping_width(h, ping_steady() ? NET_PING_DIGITS : fp.tlen[i], fp.dlen)', ovl)
         self.assertIn('int rb_net_match_on(void) { return 0; }', core)   # (no rollback: none)
-        self.assertRegex(core, r'net_armed = c->x\[30\] == MATCH_SETUP_CALLER; net_armed_at = S\.fights;')
+        self.assertRegex(core, r'int is_setup = caller == MATCH_SETUP_CALLER;')
+        self.assertRegex(core, r'net_armed = is_setup; net_armed_at = S\.fights;')
 
     def test_measured_and_shown_only(self):
         """The rollback side feeds the overlay and its view, and the HELLO says how the delay was chosen."""

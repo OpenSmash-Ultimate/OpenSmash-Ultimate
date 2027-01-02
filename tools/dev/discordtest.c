@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "noswap.h"
 #include "../../runtime/net_discord.h"
 
 /* (the game's, which this program leaves out) */

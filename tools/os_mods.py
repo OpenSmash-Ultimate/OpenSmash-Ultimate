@@ -8,6 +8,8 @@
     os_mods.py install <gamebanana id> [file id]
     os_mods.py update <file id> <folder>...   the newer file of the GameBanana mod in these folders, in their place
     os_mods.py add <file|folder>...    mods that are on this PC: downloaded files as they are, or folders
+    os_mods.py share-add <folder>      a mod another player just sent (runtime/hle_mod_share.c) turned on, and the ones that
+                                       have the same costume slots turned off
     os_mods.py apply
     os_mods.py vanilla
     os_mods.py fetch [--again]
@@ -44,12 +46,14 @@ its own code. status lists them as a mod named ":code_patches", for the launcher
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import bigdir  # noqa: E402
 import hdr  # noqa: E402
 import https  # noqa: E402
 import mods  # noqa: E402
@@ -259,6 +263,38 @@ def annotate_groups(data):
     return keys, picks, titles
 
 
+SLOT = re.compile(r"(?:fighter/([a-z0-9_]+)/model/body/c(\d{2,3})/|ui/replace(?:_patch)?/chara/chara_\d+/chara_\d+_([a-z0-9_]+)_(\d{2,3})\.bntx$)")
+
+
+def costume_slots(folder):
+    """The (fighter, costume) pairs a mod brings the body or the pictures of."""
+    slots = set()
+    for base, _dirs, files in bigdir.walk_through(folder):
+        rel = os.path.relpath(base, folder).replace("\\", "/").lower() + "/"
+        for path in ([rel] if files else []) + [rel + f.lower() for f in files if f.lower().endswith(".bntx")]:
+            m = SLOT.search(path)
+            if m:
+                slots.add((m[1] or m[3], int(m[2] or m[4])))
+    return slots
+
+
+def share_add(tree, folder):
+    """Turn a shared mod on. Two mods with one costume slot can't both run: the one the player just asked for does."""
+    state = tree.load()
+    if folder not in state["mods"]:
+        raise mods.Error(f"no mod called {folder}")
+    mine = costume_slots(os.path.join(tree.mods, folder))
+    off = [n for n, m in state["mods"].items() if n != folder and m.get("enabled") and mine
+           and mine & costume_slots(os.path.join(tree.mods, n))]
+    if off:
+        set_switches(tree, off, False)
+        log("turned off, on the same costume: " + ", ".join(off))
+    set_switches(tree, [folder], True)
+    normalize_picks(tree, prefer=[folder])
+    mods.apply(tree, log, require_plugins=True)
+    return off
+
+
 def normalize_picks(tree, prefer=None):
     """Only one part of a pick group (UI color pack) stays on. prefer: names just turned on."""
     describe = _describe()
@@ -317,6 +353,7 @@ def status(tree, fetch=True):
         data["must_update"] = bool(data["needs_build"]) and skyline.hooks_need_update(tree.root)
     # (Play without mods asks only for this one: 30 mods turned on but not built don't hold up the plain game)
     data["needs_build_vanilla"] = data["needs_build"] and (skyline.game_link_reason(tree.root, mods=False) or "")
+    data["live"] = skyline.live(tree.root)   # (the plugins run from their own files: nothing to build, a new mod is on at once)
     data["needs_refresh"] = skyline.plugin_refresh_reason(tree.root) or ""
     plugins = []
     folder = std_plugins.folder(tree.root)
@@ -390,6 +427,9 @@ def fetch_plugins(tree, every, log, missing=True):
         have = os.path.exists(os.path.join(std_plugins.folder(tree.root), name))
         if name in old:
             log(f"{name}: an older release than OpenSmash's {plugin[0]}: fetching {plugin[0]}")
+        if every and name not in old and std_plugins.players_own(tree.root, name):
+            log(f"{name}: your own copy stays")
+            continue
         if every or missing and not have or name in old:
             try:
                 std_plugins.fetch(tree.root, name, log)
@@ -429,8 +469,12 @@ def main(argv):
                 apply_pending(tree)
             log(f"{', '.join(CODE_TITLE if n == CODE else n for n in argv[2:-1])}: {argv[-1]} (counts when the game starts)")
             return result(True)
+        if cmd == "share-add":
+            if len(argv) != 3:
+                raise mods.Error("name the mod's folder")
+            return result(True, off=share_add(tree, argv[2]))
         if cmd == "apply":
-            normalize_picks(tree)
+            normalize_picks(tree, prefer=mods.take_in(tree, log)[:1])
             mods.apply(tree, log)
             return result(True)
         if cmd == "vanilla":
@@ -541,6 +585,14 @@ def main(argv):
                 mods.apply(tree, log)
             if failed:
                 raise mods.Error("\n".join(failed))
+            return result(True, names=names)
+        if cmd == "link":   # (a mod kept elsewhere: the folder stays there)
+            if len(argv) != 3:
+                raise mods.Error("name the mod's folder")
+            names = mods.link(tree, argv[2])
+            log("linked: " + ", ".join(names))
+            normalize_picks(tree, prefer=names[:1])
+            mods.apply(tree, log)
             return result(True, names=names)
         if cmd == "remove":
             if len(argv) < 3:

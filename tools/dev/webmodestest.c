@@ -8,6 +8,10 @@ static u8 melee_info[16];
 #define MODES_MELEE_INFO ((u64)(uintptr_t)melee_info - RT_MEMBASE)
 #include "../../runtime/hle_applet.c"
 
+int mod_room_enabled(void) { return 0; }
+void mod_room_cards(const u64 ui[8], const int pads[8]) {}
+void mod_room_pad(u32 id, u64 *buttons) {}
+
 static int checks, failed;
 #define CHECK(ok, ...) do { checks++; if (!(ok)) { failed++; printf("FAILED line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
