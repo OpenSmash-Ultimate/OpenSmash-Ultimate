@@ -17,6 +17,7 @@
 
 #define SETS 256
 #define CHAIN 16
+#define SET_HOLDS (1u << 20)   /* (a preparation writes hundreds of MB; a process that only looked at the cards, 32 bytes) */
 
 typedef struct Set { char dir[MAX_PATH]; uint64_t number, size, time; } Set;
 
@@ -87,6 +88,12 @@ int nv_cache_in_use(const char *dir) {
     return used;
 }
 
+/* (By their time only when both hold something: a game that draws with another maker's card still loads NVIDIA's driver, which leaves an
+ * empty set, newer than the full one.) */
+static int set_better(const Set *a, const Set *b, int newest) {
+    return newest && a->size >= SET_HOLDS && b->size >= SET_HOLDS ? a->time > b->time : a->size > b->size;
+}
+
 uint32_t nv_cache_first(const char *dir, int newest) {
     Set *sets = calloc(SETS, sizeof *sets);
     int n = 0;
@@ -99,7 +106,7 @@ uint32_t nv_cache_first(const char *dir, int newest) {
         if (set_find(sets, n, first->dir, first->number - 1)) continue;   /* (one further on) */
         for (uint64_t k = 1; k < CHAIN && (next = set_find(sets, n, first->dir, first->number + k)) != NULL; k++) {
             free_all &= set_free(next);
-            if (newest ? next->time > most->time : next->size > most->size) most = next;
+            if (set_better(next, most, newest)) most = next;
         }
         if (most == first || !free_all || !set_free(first)) continue;   /* (in use: a later start does it) */
         char from[MAX_PATH], to[MAX_PATH];

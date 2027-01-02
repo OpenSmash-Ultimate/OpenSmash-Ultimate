@@ -73,7 +73,9 @@ preparation was without them.
 
 - **Mesa's and Intel's drivers get the listed pipelines alone, as before.** Elsewhere the driver keeps the computed ones itself; what these would keep of 84,000 is not known, and in
   our own file, read whole at each start, they would cost more than they save. `SSBU_VK_COMPUTED=1` tries it.
-- **AMD, Intel, Mesa and the Steam Deck were not run.** The fault of the second set is known of NVIDIA on Windows only.
+- **AMD on Windows was run once, by Piaka11** (PR #932): a PC with an RTX 5060 Ti and a Radeon iGPU (driver 2.0.353), prepared for each in turn. 64 of 64 there after
+  each. It found that an empty set of NVIDIA's, newer than the full one, took its place after a preparation for the other card; mended.
+- **Intel, Mesa and the Steam Deck were not run.** The fault of the second set is known of NVIDIA on Windows only.
 - Mods are not in the computed list. A mod's effect is missing for some frames at its first use, once.
 - A compute program on no list holds the game for up to 250 ms and is then skipped. None was met.
 - One lost file among many is not noticed by the question at the start: the game translates that program when it is drawn.

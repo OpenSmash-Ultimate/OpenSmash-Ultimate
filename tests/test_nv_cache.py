@@ -114,6 +114,13 @@ class NvCache(unittest.TestCase):
         self.assertEqual(self.first([4, 1], how='newest', ages=[600, 60]), ('first 1', {'fd0f': 1}, 1))
         self.assertEqual(self.first([1, 4], how='newest', ages=[60, 600]), ('first 0', {'fd0f': 1, 'fd10': 4}, 2))
 
+    def test_an_empty_set_is_never_what_was_prepared(self):
+        """A process that only looked at the cards leaves one of 32 bytes, newer than the 473 MB beside it: it took their place (two cards, the
+        game drawing with AMD's: PR #932)."""
+        self.assertEqual(self.first([4, 0], how='newest', ages=[600, 60]), ('first 0', {'fd0f': 4, 'fd10': 0}, 2))
+        self.assertEqual(self.first([0, 4], how='newest', ages=[60, 600]), ('first 1', {'fd0f': 4}, 1))
+        self.assertEqual(self.first([4, 1, 0], how='newest', ages=[600, 120, 60]), ('first 1', {'fd0f': 1, 'fd11': 0}, 2))   # (the prepared one is still found)
+
     def test_sets_that_a_process_has_open_stay(self):
         for held in ('bd1551256dd9fd0f.toc', 'bd1551256dd9fd10.bin'):
             self.assertEqual(self.first([1, 4], held), ('first 0', {'fd0f': 1, 'fd10': 4}, 2))

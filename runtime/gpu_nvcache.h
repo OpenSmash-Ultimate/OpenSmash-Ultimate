@@ -23,7 +23,7 @@ uint64_t nv_cache_trim(const char *dir, uint64_t cap, uint64_t keep_ms, uint32_t
 /* (nv_cache_vulkan_setup, Windows) The driver reads a program's first set of files alone, and fills the second when another process has the first
  * open: a fuller one further on takes the first one's place, when nobody has any of them open. How many programs' were moved.
  * newest: the one written last, not the fullest (a game that starts again after its own preparation: that is the set it just had made, and a
- * first one full of an older version's may be bigger). */
+ * first one full of an older version's may be bigger). An empty one is never it. */
 uint32_t nv_cache_first(const char *dir, int newest);
 
 /* (Windows) A process has a program's first set open: the driver gives the next one an empty set, whatever was prepared. */
