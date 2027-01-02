@@ -285,7 +285,7 @@ public sealed partial class ClassicSurface
         return id switch { "storage:save_disk" => SaveDiskOn, "community:shown" => Community.Shown, "update_prompt:dont" => _updateDontShow, _ => null };
     }
     string ChoicePlace => SoundPage + ":" + (_boardTab == "" ? _profTab : _boardTab) + ":" + InColumn + (IsInstaller ? _setupTab + ":" + _logTab : "");
-    static bool Inert(string id) => id.EndsWith(":block") || id.StartsWith("ps:mod:") || id is "modscroll" or "setscroll" or "comp:fighter:panel" or "replay:line" or "replay:bar" || id.StartsWith("comp:bar:");   // (the dark round a question, a bar that was dragged)
+    static bool Inert(string id) => id.EndsWith(":block") || id.StartsWith("ps:mod:") || id is "modscroll" or "setscroll" or "comp:fighter:panel" or "replay:line" or "replay:bar" or "prog:log" || id.StartsWith("comp:bar:");   // (the dark round a question, a bar that was dragged)
     void ChoiceSound(string id, bool elsewhere)
     {
         if (id is "close" or "min" or "max" || Inert(id)) return;

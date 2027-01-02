@@ -98,22 +98,27 @@ public sealed partial class MainWindow
                 Surface.Confirm("Remove mod?", OpenSmash.Launcher.UiLocale.Format("Remove {0} from your mods?", name), () => _ = MarketplaceMessage(message, true), "Remove");
                 return;
             }
-            Surface.SetOperationLabel(type=="remove"?"Removing mod":OpenSmash.Launcher.UiLocale.Format("Installing {0}",name));
+            string opLabel = type=="remove"?"Removing mod":OpenSmash.Launcher.UiLocale.Format("Installing {0}",name);
+            Surface.SetOperationLabel(opLabel);
             Surface.OperationRunning = true;
-            string outcome = ""; bool ok = false, over = false; if (installs) Surface.ModBegins(new(id, file, name, message));
+            string outcome = ""; bool ok = false, over = false, stopped = false; if (installs) Surface.ModBegins(new(id, file, name, message));
+            string jobKind = script == "std_plugins.py" ? "plugins" : "mods";
+            string? logPath = _project?.PathIn("build", "logs", jobKind == "plugins" ? "plugin_build.log" : "mods.log");
+            var stop = script == "os_mods.py" && type != "remove" ? ModStoppable(name) : default;
+            int trackedId = BeginTrackedJob(jobKind, name.Length > 0 ? name : opLabel, logPath, stop.CanBeCanceled ? StopMod : null, opLabel);
             try
             {
                 await MarketplaceStatus(id, "downloading", OpenSmash.Launcher.UiLocale.Format(type == "remove" ? "Removing {0}" : "Installing {0}", name), 0);
-                var stop = script == "os_mods.py" && type != "remove" ? ModStoppable(name) : default;
                 string result = await Python(script, arguments, line =>
                 {
-                    if (script == "os_mods.py" && type != "remove") ModProgress(line, name);
+                    ProgressLine(trackedId, line);
+                    if (script == "os_mods.py" && type != "remove") ModProgress(line, name, trackedId);
                     if (!line.StartsWith("LOG ")) return;
                     string text = line[4..].Trim();
                     var percent = Regex.Match(text, @"^percent (\d+)$");
                     int progress = percent.Success ? Math.Clamp(int.Parse(percent.Groups[1].Value), 0, 100) : 92;
                     Dispatcher.UIThread.Post(async () => { if (!over) await MarketplaceStatus(id, progress < 85 ? "downloading" : "installing", percent.Success ? OpenSmash.Launcher.UiLocale.Format("Installing {0}", name) : text, progress); });
-                }, stop);
+                }, stop, logPath: logPath);
                 over = true;   // (its last line may come only now: said after "done", the page would show it as going on for ever)
                 if (script == "os_mods.py")
                 {
@@ -127,6 +132,7 @@ public sealed partial class MainWindow
             }
             catch (Exception) when (_modStopped && !ok)
             {
+                stopped = true;
                 (outcome, ok, over) = ("Stopped", false, true); await ClearStoppedMod();
                 await MarketplaceStatus(id, "gone", "", 0);
             }
@@ -137,7 +143,7 @@ public sealed partial class MainWindow
                 if (!ok) outcome = why;   // (else it is installed, and only the list could not be read)
                 await MarketplaceStatus(id, "error", why, 0, name);
             }
-            finally { ModStoppableDone(); if (installs) Surface.ModEnds(outcome, ok); if (!_closingAnyway) Surface.OperationRunning = false; Surface.InvalidateVisual(); LookAtModQueue(NextMod); }
+            finally { EndTrackedJob(trackedId, ok ? ProgressStatus.Done : stopped ? ProgressStatus.Stopped : ProgressStatus.Failed, ok || stopped ? "" : outcome, recordUnseen: !installs); ModStoppableDone(); if (installs) Surface.ModEnds(outcome, ok); if (!_closingAnyway) Surface.OperationRunning = false; Surface.InvalidateVisual(); LookAtModQueue(NextMod); }
         }
         catch (JsonException) { /* Malformed web messages must not close the launcher. */ }
         catch (Exception error) { Surface.Alert("Mod browser", error.Message); }

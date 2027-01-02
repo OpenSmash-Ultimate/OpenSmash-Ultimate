@@ -32,9 +32,15 @@ public sealed partial class MainWindow
             string need = ""; ExceptionDispatchInfo stopped;
             var command = p.Platform != DesktopPlatform.Windows ? Commands.BuildAfterUpdate(p, more) : new Command("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", p.Installer, "-BuildAfterUpdate", .. more], p.Root)
                 { Environment = new Dictionary<string, string> { ["OPENSMASH_ASKS_LICENSE"] = asks } };
-            try { await RunUpdateStep(command, "update_game_build.log", BuildStoppable(), line => { need = BuildNeeds(line) ?? need; vulkan.Line(p, line); }); Avalonia.Threading.Dispatcher.UIThread.Post(() => Surface.SayNoVulkan(vulkan)); return; }
-            catch (InvalidOperationException error) when (ask < 3 && need != "" && !_closeAfterBuild) { stopped = ExceptionDispatchInfo.Capture(error); }
-            finally { BuildStoppableDone(); }
+            try
+            {
+                if (_activeUpdateJobId is int uId) { ProgressStep(uId, canCancel: true); lock (_progressGate) _jobCancels[uId] = StopBuildFromProgress; }
+                await RunUpdateStep(command, "update_game_build.log", BuildStoppable(), line => { need = BuildNeeds(line) ?? need; vulkan.Line(p, line); });
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => Surface.SayNoVulkan(vulkan)); return;
+            }
+            catch (InvalidOperationException error) when (ask < 3 && need != "" && !_closeAfterBuild && !_buildCancelledByUser) { stopped = ExceptionDispatchInfo.Capture(error); }
+            finally { if (_buildCancelledByUser && !_closeAfterBuild) _userStoppedBuild = true; if (_activeUpdateJobId is int uId) { ProgressStep(uId, canCancel: false); lock (_progressGate) _jobCancels.Remove(uId); } BuildStoppableDone(); }
+            ProgressRestart(_activeUpdateJobId, "missing " + need);
             if (need == "license")
             {   // (asked once: with a no the game is built with the compiler that is here, and the build says so)
                 if (await AskSource("Microsoft license terms", UiLocale.Format("This update needs a newer compiler, and with it Microsoft's C runtime and Windows SDK (about 570 MB, from Microsoft). Accept their license terms?\n\n{0}\n\nWithout it the old compiler builds the game, and mods may stop working.", "https://go.microsoft.com/fwlink/?LinkId=2327714"), "Accept", "Decline")) more.Add("-AcceptLicense");

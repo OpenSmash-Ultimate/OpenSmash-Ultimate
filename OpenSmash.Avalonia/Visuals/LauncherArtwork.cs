@@ -118,7 +118,7 @@ public sealed partial class ClassicSurface
                     PaintSign(g, before, x - off - l, cy, tall); PaintSign(g, after, x + navW + off, cy, tall); break;
                 }
             }
-            string active = _view switch { "play" => "nav:play", "news" => "nav:news", "settings" or "rooms" => "nav:settings", "profile" or "replay" => "", _ => "nav:mods" };
+            string active = SectionOf(_view) switch { "play" => "nav:play", "news" => "nav:news", "settings" => "nav:settings", "profile" => "", _ => "nav:mods" };
             for (int i = 0; i < ids.Length; i++)
             {
                 float w = ArtworkTheme.TextWidth(g, names[i], nf) + lead;
@@ -177,39 +177,44 @@ public sealed partial class ClassicSurface
                 job = (ShaderStrip ? _shaderDetail : _pluginDetail, ShaderStrip ? _shaderFrac : _pluginFrac, ShaderStrip ? _shaderEta : _pluginEta);
             else if (_loadOn && !_startOn && !StartingGame && !(HdrJob != "" && _view == "play"))   // (there the HDR panel and its menu show it: HdrArtwork.cs)
                 job = (_loadLabel, _loadProgress, OperationRunning ? WorkSays : "");
+            var (activeCount, primaryActive) = ProgressJobs.ActiveSummary();
+            bool clickable = !IsInstaller && !HasPrompt && !StartingGame && _folders == null && _board == null && _openDropdownKey == null && _view != ProgressPage;
+            if (job == null && clickable && HdrJob == "" && primaryActive is { } primary)
+                job = (string.IsNullOrEmpty(primary.Step) ? primary.Name : primary.Step, primary.Fraction, primary.Eta);
+            int extraJobs = Math.Max(0, activeCount - 1);
             if (JobStrip(job) is { } shown)   // (Feel.cs)
             {
                 var st = g.Save(); g.SetClip(new RectangleF(0, y, W, h)); g.TranslateTransform(0, h * (1 - shown.Up));
-                PaintJobStrip(g, W, y, h, s, shown.Detail, shown.Frac, shown.Eta, shown.Done); g.Restore(st);
+                PaintJobStrip(g, W, y, h, s, shown.Detail, shown.Frac, shown.Eta, shown.Done, extraJobs, clickable); g.Restore(st);
             }
+            else if (clickable && ProgressJobs.UnseenFailure() is { } failed)
+                PaintFailureStrip(g, W, y, h, s, failed);
             if (was != _ringWide) Avalonia.Threading.Dispatcher.UIThread.Post(InvalidateVisual);   // (the help line makes room)
         }
         float _ringWide;   // (what the ring takes of a short help bar)
 
         // Work that goes on while the launcher is used: a yellow line along the help bar, and at its right end a ring with what is
         // done and how long it takes. Only the ring and its number where the bar is short or ends in a page's button.
-        void PaintJobStrip(Graphics g, int W, float y, float h, float s, string detail, float frac, string eta, float ready = 0)
+        void PaintJobStrip(Graphics g, int W, float y, float h, float s, string detail, float frac, string eta, float ready = 0, int extraJobs = 0, bool clickable = false)
         {
             using var dark = OnBlack();
             float line = Math.Max(3, 4 * s), corner = CornerWidth(W), right = W - corner; bool small = W <= 1050 * s || corner > 0 || _view == "mods_downloads" && !IsInstaller;   // (Downloads names the job itself: its help line keeps the room)
             string step = string.IsNullOrEmpty(detail) ? OpenSmash.Launcher.UiLocale.Text("Working") : OpenSmash.Launcher.UiLocale.Text(detail);
             step = char.ToUpperInvariant(step[0]) + step[1..];
             eta = OpenSmash.Launcher.UiLocale.Message(eta);
-            string done = frac < 0 || ready > 0 && !small ? "" : $"{(int)Math.Round(frac * 100)}%", clock = small && frac < 0 && !ShaderStrip && !_pluginBuildUi && OperationRunning ? WorkClock : "", left = small ? done + clock : (done + "   " + eta).Trim();
+            string done = frac < 0 || ready > 0 && !small ? "" : $"{(int)Math.Round(frac * 100)}%", clock = small && frac < 0 && !ShaderStrip && !_pluginBuildUi && OperationRunning ? WorkClock : "";
+            string more = extraJobs > 0 ? $"+{extraJobs}" : "";
+            string left = small ? (done + clock + (more != "" ? " " + more : "")).Trim() : (done + "   " + eta + (more != "" ? "   " + more : "")).Trim();
             Font big = FB(15 * s, true), low = FB((small ? 16 : 13.5f) * s, small);
             float z = 30 * s, pad = 22 * s, room = W * .31f - z - 2 * pad;
             string name = small ? "" : ArtworkTheme.FitText(g, step, big, 0, room);
             float words = Math.Max(ArtworkTheme.TextWidth(g, name, big), left == "" ? 0 : ArtworkTheme.TextWidth(g, left, low));
             float wide = pad + z + (words > 0 ? 12 * s + words : 0) + pad, x = right - wide;
-            if (small) _ringWide = pad + z + 12 * s + Math.Max(ArtworkTheme.TextWidth(g, "100%", low), ArtworkTheme.TextWidth(g, new string([.. clock.Select(c => c == ':' ? c : '0')]), low));   // (one width all along: the help line stands still)
-            using (var b = new SolidBrush(Color.Black)) g.FillRectangle(b, x - 6 * s, y, wide + 6 * s, h);
-            var under = g.Save(); g.SetClip(new RectangleF(x - 6 * s, y, wide + 6 * s, h), CombineMode.Intersect); Hatch(g, 0, y, W, h, .07f); g.Restore(under);   // (the bar's own lines go on)
-
-            using (var track = new SolidBrush(ArtworkTheme.Fade(Color.White, .16f))) g.FillRectangle(track, 0, y, right, line);
-            if (!ShaderStrip || ready > 0 || frac < 0 && Life > 0) KeepsMoving();   // (the shaders take minutes, and all the PC has: their strip changes with its number)
+            if (small) _ringWide = pad + z + 12 * s + Math.Max(ArtworkTheme.TextWidth(g, "100%" + (more != "" ? " " + more : ""), low), ArtworkTheme.TextWidth(g, new string([.. clock.Select(c => c == ':' ? c : '0')]) + (more != "" ? " " + more : ""), low));   // (one width all along: the help line stands still)
+            if (!ShaderStrip || ready > 0 || frac < 0 && Life > 0) KeepsMoving();
             float turn = (float)(Now % 1.3 / 1.3), span = .28f * right, from = frac < 0 ? turn * (right + span) - span : 0, to = frac < 0 ? from + span : right * Clamp01(frac);
             (from, to) = (Math.Max(0, from), Math.Min(right, to));
-            if (to > from) using (var fill = new SolidBrush(FrameYellow)) g.FillRectangle(fill, from, y, to - from, line);
+            PaintStripFrame(g, W, x, y, wide, h, s, FrameYellow, from, to, clickable, hoverTint: FrameYellow);
 
             float cx = x + pad, cy = y + line + (h - line - z) / 2, thick = 5 * s;
             var ring = new RectangleF(cx + thick / 2, cy + thick / 2, z - thick, z - thick);
@@ -223,9 +228,53 @@ public sealed partial class ClassicSurface
                 using var tick = new Pen(Color.Black, 4 * k); g.DrawLines(tick, [new PointF(mx - 7 * k, my), new PointF(mx - 2 * k, my + 5.5f * k), new PointF(mx + 7.5f * k, my - 5 * k)]);
             }
             float tx = cx + z + 12 * s, top = y + line, tall = h - line;
+            if (clickable)
+            {
+                AddHit("job:strip", x - 6 * s, y, wide + 6 * s, h);
+                Says("job:strip", "Progress", extraJobs > 0 ? Joined(step, OpenSmash.Launcher.UiLocale.Format("+{0} more", extraJobs)) : step);
+                if (_hover == "job:strip") _help = OpenSmash.Launcher.UiLocale.Text("View task progress and logs (F9).");
+            }
             if (small) { if (left != "") ArtworkTheme.Label(g, left, low, Color.White, tx, top, tall); return; }
             ArtworkTheme.Label(g, name, big, Color.White, tx, top + (left == "" ? 0 : 1 * s), left == "" ? tall : tall * .54f);
             if (left != "") ArtworkTheme.Label(g, left, low, ArtworkTheme.Fade(Color.White, .72f), tx, top + tall * .5f, tall * .46f);
+        }
+
+        void PaintStripFrame(Graphics g, int W, float x, float y, float wide, float h, float s, Color barColor, float barFrom, float barTo, bool clickable, Color hoverTint)
+        {
+            float line = Math.Max(3, 4 * s), right = W - CornerWidth(W);
+            using (var b = new SolidBrush(Color.Black)) g.FillRectangle(b, x - 6 * s, y, wide + 6 * s, h);
+            var under = g.Save(); g.SetClip(new RectangleF(x - 6 * s, y, wide + 6 * s, h), CombineMode.Intersect); Hatch(g, 0, y, W, h, .07f); g.Restore(under);   // (the bar's own lines go on)
+            if (clickable && _hover == "job:strip")
+                using (var b = new SolidBrush(ArtworkTheme.Fade(hoverTint, .2f))) g.FillRectangle(b, x - 6 * s, y + line, wide + 6 * s, h - line);
+            using (var track = new SolidBrush(ArtworkTheme.Fade(Color.White, .16f))) g.FillRectangle(track, barFrom == 0 && barTo == wide ? x - 6 * s : 0, y, barFrom == 0 && barTo == wide ? wide + 6 * s : right, line);
+            if (barTo > barFrom) using (var fill = new SolidBrush(barColor)) g.FillRectangle(fill, barFrom, y, barTo - barFrom, line);
+        }
+
+        void PaintFailureStrip(Graphics g, int W, float y, float h, float s, OpenSmash.Core.ProgressSnapshot failed)
+        {
+            using var dark = OnBlack();
+            float line = Math.Max(3, 4 * s), corner = CornerWidth(W), right = W - corner; bool small = W <= 1050 * s || corner > 0 || _view == "mods_downloads";
+            string title = OpenSmash.Launcher.UiLocale.Text("Task failed"), sub = ArtworkTheme.FitText(g, OpenSmash.Launcher.UiLocale.Text("View log") + "  \u00B7  " + failed.Name, FB(13.5f * s), 0, W * .28f);
+            Font big = FB(15 * s, true), low = FB((small ? 15 : 13.5f) * s, small);
+            float z = 28 * s, pad = 20 * s, room = W * .30f - z - 2 * pad;
+            string name = small ? title : ArtworkTheme.FitText(g, title, big, 0, room);
+            float words = small ? ArtworkTheme.TextWidth(g, name, low) : Math.Max(ArtworkTheme.TextWidth(g, name, big), ArtworkTheme.TextWidth(g, sub, low));
+            float wide = pad + z + 12 * s + words + pad, x = right - wide;
+            if (small) _ringWide = wide;
+            PaintStripFrame(g, W, x, y, wide, h, s, SetupRed, x - 6 * s, x + wide, true, SetupRed);
+            if (_hover == "job:strip") _help = OpenSmash.Launcher.UiLocale.Text("A task stopped with an error. Click to inspect its log (F9).");
+            float cx = x + pad, cy = y + line + (h - line - z) / 2;
+            using (var b = new SolidBrush(SetupRed)) g.FillEllipse(b, cx, cy, z, z);
+            DrawMarkIn(g, "cancel", cx + z * .22f, cy + z * .22f, z * .56f, Color.White);
+            float tx = cx + z + 12 * s, top = y + line, tall = h - line;
+            if (small) ArtworkTheme.Label(g, name, low, Color.White, tx, top, tall);
+            else
+            {
+                ArtworkTheme.Label(g, name, big, Color.White, tx, top + 1 * s, tall * .54f);
+                ArtworkTheme.Label(g, sub, low, ArtworkTheme.Fade(Color.White, .78f), tx, top + tall * .5f, tall * .46f);
+            }
+            AddHit("job:strip", x - 6 * s, y, wide + 6 * s, h);
+            Says("job:strip", title, failed.Name);
         }
 
         Font Fnt(int kind, float px)
@@ -250,7 +299,7 @@ public sealed partial class ClassicSurface
 
         // A page's name. A page under another one (Plugins under Mods, Button layout under Settings) has a small Back button
         // over it; the others are left by the header's names and Esc.
-        static string Capital(string view) => view switch { ModsHome => "Mods", "settings" => "Settings", _ => "Play" };
+        static string Capital(string view) => PartOf(view) switch { "mods" => "Mods", "settings" => "Settings", "news" => "News", "profile" => "Profile", _ => "Play" };
         string _bandPage = "";
         void PaintSectionHead(Graphics g, string title, bool sub = false)
         {

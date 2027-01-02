@@ -135,6 +135,11 @@ public sealed partial class ClassicSurface
                 if (_fingerFrom.X * _pixelScale < _presetSplit) { int was = _presetFirst; float row = Row("ps:sel:"); return dy => _presetFirst = By(was, dy, row, int.MaxValue); }   // (the painting ends them)
                 else { int was = _presetModFirst; float row = Row("ps:mod:"); return dy => _presetModFirst = By(was, dy, row, int.MaxValue); }
             case DownloadsPage when _dlMost > 0: { float was = _dlScroll; return dy => _dlScroll = Math.Clamp(was - dy, 0, _dlMost); }
+            case ProgressPage:
+                if (_progWide ? _fingerFrom.X * _pixelScale < _progSplit : _fingerFrom.Y * _pixelScale < _progSplitY)
+                { if (_progMost <= 0) return null; float was = _progScroll; return dy => _progScroll = Math.Clamp(was - dy, 0, _progMost); }
+                if (_progLogOver <= 0) return null;
+                { int was = _progLogScroll; return dy => _progLogScroll = Math.Clamp(was + (int)MathF.Round(dy / (19 * _s)), 0, _progLogOver); }
             case "profile" when _fighterPickOpen:
                 { int was = _fighterFirst; float row = Row("comp:pick:"); return dy => { _fighterFirst = By(was, dy, row, FighterEntries().Count - _fighterShown); PickFighterLine(Math.Clamp(_fighterSel, _fighterFirst, _fighterFirst + _fighterShown - 1)); }; }
             case "profile" when ReplaysOpen && _replayLines.Count > _replayShown:

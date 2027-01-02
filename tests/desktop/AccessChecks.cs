@@ -106,7 +106,8 @@ static class AccessChecks
             s.SetMods("{\"mods\":[{\"name\":\"one\",\"title\":\"First mod\",\"enabled\":true},{\"name\":\"two\",\"title\":\"Second mod\",\"enabled\":false}]}");
             s.SetNews([new Notice { Id = "a", Title = "A post", Text = "Its words." }]);
             var pages = new List<(string Page, Action Open)>();
-            foreach (string view in new[] { "play", "mods_home", "mods", "setup_modding", "presets", "mods_downloads", "news", "profile", "rooms", "settings" }) pages.Add((view, () => s.Navigate(view)));
+            foreach (string view in new[] { "play", "mods_home", "mods", "setup_modding", "presets", "mods_downloads", "progress", "news", "profile", "rooms", "settings" }) pages.Add((view, () => s.Navigate(view)));
+            pages.Add(("progress with job", (Action)(() => { int j = s.ProgressJobs.Begin("build", "Build", Path.Combine(root, "a.log"), canCancel: true, step: "Compiling", fraction: .5f); s.ProgressJobs.Line(j, "line"); s.Navigate("progress"); })));
             foreach (string menu in new[] { "vanilla", "mods", "vanilla/room", "vanilla/room/code" }) pages.Add(("play " + menu, () => { s.Navigate("play"); s.OpenPlayMenu(menu); }));
             int tabs = ((Array)typeof(ClassicSurface).GetField("_settingsTabs", Any)!.GetValue(s)!).Length;
             for (int i = 0; i < tabs; i++) { int at = i; pages.Add(("settings " + at, () => { s.Navigate("settings"); s.Activate("tab:" + at); })); }

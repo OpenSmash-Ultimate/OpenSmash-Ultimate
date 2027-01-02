@@ -16,6 +16,9 @@ public sealed partial class ClassicSurface
         if (IsInstaller || id == "sticks:done") return "";   // (setup says it itself; the sticks: what to do is there)
         if (id.StartsWith("remap:") || id.StartsWith("sticks:")) return "Connect a controller.";
         if (id == "storage:shaders" && Project?.IsBuilt != true) return "Set up the game first";
+        if (id == "prog:copy") return "No log output yet.";
+        if (id == "prog:openlog") return "This task has not written a log file.";
+        if (id == "prog:stop") return "This task cannot be stopped right now.";
         return GameRunning || RoomGameRunning ? "Close the game first." : "OpenSmash is busy: wait for it to finish.";
     }
 

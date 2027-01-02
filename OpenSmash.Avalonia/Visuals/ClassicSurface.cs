@@ -267,7 +267,7 @@ public sealed partial class ClassicSurface : Control
         if(_view=="play"&&view!="play"&&!IsInstaller)_playWas=_playOpen!=""?"play:open:"+PanelOf(_playOpen):PlayChoices.ElementAtOrDefault(_sel)??"";   // (coming back starts where one left)
         if(_view=="mods"&&view!="mods")_modWas=_modBar==""&&_sel>=ModActionCount&&_modLines.ElementAtOrDefault(_sel-ModActionCount) is{Names.Length:>0} left?left.Names[0]:"";
         if(view!="mods")ModsFilterOff();
-        HomeLeft(view);PresetsEnter(view);   // (ModsMenu.cs, PresetsArtwork.cs)
+        HomeLeft(view);PresetsEnter(view);ProgressEnter(view);ProgressLeave(view);   // (ModsMenu.cs, PresetsArtwork.cs, ProgressArtwork.cs)
         _playOpen=_playFrom="";_roomAsking=null;ForgetPlayWay(view);   // (Play opens on its panels: PlayArtwork.cs)
         _openDropdownKey=null;   // (a list left open on one page kept the keys of the next)
         if(view=="setup")SetupFrom(_view);if(_view!=view)_sel=0;   // (a row picked on one page is not a row on the next: a Settings row index left on Mods counted as a picked mod)
@@ -486,6 +486,7 @@ public sealed partial class ClassicSurface : Control
         else if(_view=="profile")ReplaysWheel(WheelWhole(e.Delta.Y));   // (ReplaysArtwork.cs)
         else if(_view=="presets")PresetsWheel(WheelWhole(e.Delta.Y),e.GetPosition(this).X);   // (PresetsArtwork.cs)
         else if(_view==DownloadsPage)DownloadsWheel(WheelWhole(e.Delta.Y));   // (DownloadsArtwork.cs)
+        else if(_view==ProgressPage)ProgressWheel(e.Delta.Y,e.GetPosition(this).X*_pixelScale,e.GetPosition(this).Y*_pixelScale);   // (ProgressArtwork.cs)
         InvalidateVisual();base.OnPointerWheelChanged(e);
     }
     protected override void OnKeyDown(KeyEventArgs e)
@@ -531,6 +532,8 @@ public sealed partial class ClassicSurface : Control
         if(!IsInstaller&&_view is "mods" or "setup_modding"&&!HasPrompt&&HandleModsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}
         if(!IsInstaller&&_view=="presets"&&!HasPrompt&&HandlePresetsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (PresetsArtwork.cs)
         if(!IsInstaller&&_view==DownloadsPage&&!HasPrompt&&HandleDownloadsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (DownloadsArtwork.cs)
+        if(!IsInstaller&&_view==ProgressPage&&!HasPrompt&&HandleProgressKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (ProgressArtwork.cs)
+        if(!IsInstaller&&!HasPrompt&&!StartingGame&&_openDropdownKey==null&&e.Key==Key.F9){if(_view==ProgressPage)GoBack();else Navigate(ProgressPage);e.Handled=true;InvalidateVisual();return;}
         if(CodeOpen&&!HasPrompt&&(e.Key==Key.V&&(e.KeyModifiers&(KeyModifiers.Control|KeyModifiers.Meta))!=0||e.Key==Key.Insert&&e.KeyModifiers==KeyModifiers.Shift)){RoomPaste();e.Handled=true;return;}   // (PlayRoom.cs)
         if(!IsInstaller&&_view is "play" or ModsHome&&!HasPrompt&&HandlePlayKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (PlayArtwork.cs)
         if(!IsInstaller&&_view=="news"&&!HasPrompt&&HandleNewsKey(e.Key)){e.Handled=true;InvalidateVisual();return;}   // (NewsArtwork.cs)
@@ -553,6 +556,7 @@ public sealed partial class ClassicSurface : Control
         if(_modal==null&&ActivateRooms(id)) { UpdateNativeControls();InvalidateVisual();return; }   // rooms: RoomsArtwork.cs
         if(_modal==null&&ActivatePresets(id)) { UpdateNativeControls();InvalidateVisual();return; }   // (PresetsArtwork.cs)
         if(_modal==null&&ActivateDownloads(id)) { InvalidateVisual();return; }   // (DownloadsArtwork.cs)
+        if(_modal==null&&ActivateProgress(id)) { InvalidateVisual();return; }   // (ProgressArtwork.cs)
         if(ActivateDetails(id)) { InvalidateVisual();return; }
         if(id.StartsWith("modal:")) { var prompt=_modal;if(prompt!=null)prompt.Waits=false;_modal=id=="modal:no"?prompt?.Under:null;switch(id){case "modal:yes":prompt?.OnYes?.Invoke();break;case "modal:mid":prompt?.OnMid?.Invoke();break;case "modal:also":prompt?.OnAlso?.Invoke();break;case "modal:no":prompt?.OnNo?.Invoke();break;}TellLate(); }
         else if(id.StartsWith("opt:")) { switch(id){case "opt:shortcuts":_optShortcuts=!_optShortcuts;break;case "opt:firewall":_optFirewall=!_optFirewall;break;case "opt:updates":_optUpdates=!_optUpdates;break;case "opt:license":_optLicense=!_optLicense;break;} }
@@ -563,6 +567,7 @@ public sealed partial class ClassicSurface : Control
         else if(id=="nav:back"&&BackToPlay()){}   // (PlayReturn.cs)
         else if(id=="nav:back"&&_view=="settings"&&_settingsOpen)CloseSettingsPage();
         else if(id=="nav:back"&&_view=="settings")OpenPlayPage();
+        else if(id=="nav:back"&&_view==ProgressPage)GoBack();
         else if(id=="nav:back")Navigate(ParentView);
         else if(id=="nav:mods"){_playWay=null;Navigate(ModsHome);}
         else if(id=="hub:mods")Navigate("mods");   // (ModsMenu.cs)
@@ -645,14 +650,12 @@ public sealed partial class ClassicSurface : Control
         if(_halted){_errHint="";if(!_noContainer)_errMsg="";}else if(!_succeeded&&_errMsg=="")_errMsg=exit==ScriptGone?OpenSmash.Core.Antivirus.Advice.Replace("{0}","tools\\install_opensmash.ps1"):exit!=0?$"Setup stopped (exit {exit}). See the log, fix the problem, then resume.":Unfinished();
         _status=_succeeded?"The game is built. Press Continue to open the launcher.":_errMsg;InvalidateVisual();
     }
-    // the build prints its bar again and again ("[####----]  40%  about 25 min left  (...)"): the log keeps the newest, and the footer has only the words, as the page has a bar
-    static readonly System.Text.RegularExpressions.Regex ConsoleBar=new(@"^\s*\[[#-]{8,}\]\s*\d+%\s*");   // (not Compiled: that costs every start more than it saves in a build)
     static string WithoutBar(string line)
     {
-        string words=ConsoleBar.Replace(line,"");
+        string words=OpenSmash.Core.LauncherProgress.ConsoleBar.Replace(line,"");
         return words.Length>0&&words!=line?char.ToUpperInvariant(words[0])+words[1..]:line;
     }
-    void Log(string text) { _logAt++;if(_log.Count>0&&ConsoleBar.IsMatch(text)&&ConsoleBar.IsMatch(_log[^1]))_log.RemoveAt(_log.Count-1);_log.Add(text);if(_log.Count>3000)_log.RemoveRange(0,500); }
+    void Log(string text) { _logAt++;if(_log.Count>0&&OpenSmash.Core.LauncherProgress.ConsoleBar.IsMatch(text)&&OpenSmash.Core.LauncherProgress.ConsoleBar.IsMatch(_log[^1]))_log.RemoveAt(_log.Count-1);_log.Add(text);if(_log.Count>3000)_log.RemoveRange(0,500); }
     Step? GetStep(string id)=>_steps.FirstOrDefault(s=>s.Id==id);
     static string Str(JsonElement e,string name)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??"":"";
     static double? Num(JsonElement e,string name)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.Number&&v.TryGetDouble(out double n)?n:null;
@@ -673,5 +676,5 @@ public sealed partial class ClassicSurface : Control
     void AddHit(string id,float x,float y,float w,float h)=>_hits.Add((id,new(x,y,w,h)));
     void Hit(string id,float x,float y,float w,float h)=>AddHit(id,x,y,w,h);
     /// <summary>where Back and Esc go from a page</summary>
-    string ParentView=>_view switch{"mods" or "mods_browser" or "setup_modding" or "presets" or DownloadsPage=>ModsHome,"rooms"=>"settings","replay"=>"profile",_=>"play"};
+    string ParentView=>_view switch{"mods" or "mods_browser" or "setup_modding" or "presets" or DownloadsPage=>ModsHome,"rooms"=>"settings","replay"=>"profile",ProgressPage=>_progressParent,_=>"play"};
 }

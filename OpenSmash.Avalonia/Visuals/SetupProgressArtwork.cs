@@ -246,51 +246,76 @@ public sealed partial class ClassicSurface
 
     // The log's lines as they stand on the page: a long one goes on in the next row, a little further in, so that an error can be read to its end.
     int _logAt; (int At, int Wide, List<(string Text, string Whole)> Rows) _logRows = (-1, 0, []);
+    internal static List<(string Text, string Whole)> WrapLogLines(IReadOnlyList<string> source, int wide, Func<string, string>? transform = null)
+    {
+        wide = Math.Max(20, wide);
+        var rows = new List<(string Text, string Whole)>(source.Count);
+        foreach (string raw in source)
+        {
+            string whole = transform != null ? transform(raw) : raw, text = whole.TrimEnd();   // (the page has a bar of its own)
+            int indent = Math.Min(Math.Min(12, Math.Max(0, wide / 3 - 2)), Math.Max(0, text.Length - text.TrimStart().Length));
+            string further = new string(' ', indent + 2);
+            while (text.Length > wide)
+            {
+                int cut = text.LastIndexOf(' ', wide);
+                if (cut < wide / 2 || cut <= further.Length) cut = wide;
+                rows.Add((text[..cut], whole));
+                text = further + text[cut..].TrimStart();
+            }
+            rows.Add((text, whole));
+        }
+        return rows;
+    }
     List<(string Text, string Whole)> LogRows(int wide)
     {
         wide = Math.Max(20, wide);
         if (_logRows.At == _logAt && _logRows.Wide == wide) return _logRows.Rows;
-        var rows = new List<(string, string)>();
-        foreach (string raw in _log)
-        {
-            string whole = WithoutBar(raw), text = whole.TrimEnd();   // (the page has a bar of its own)
-            string further = new string(' ', Math.Min(12, text.Length - text.TrimStart().Length) + 2);
-            while (text.Length > wide)
-            {
-                int cut = text.LastIndexOf(' ', wide); if (cut < wide / 2) cut = wide;
-                rows.Add((text[..cut], whole)); text = further + text[cut..].TrimStart();
-            }
-            rows.Add((text, whole));
-        }
+        var rows = WrapLogLines(_log, wide, WithoutBar);
         if (_logScroll > 0 && _logRows.Wide == wide) _logScroll += Math.Max(0, rows.Count - _logRows.Rows.Count);   // (what is being read stays where it is while more comes in)
         _logRows = (_logAt, wide, rows);
         return rows;
     }
 
-    void PaintSetupLog(Graphics g, float x, float y, float w, float h)
+    static Color LogLineColor(string whole) =>
+        whole.StartsWith("ERROR", StringComparison.Ordinal) || whole.Contains("FAILED", StringComparison.Ordinal) || whole.Contains("error:", StringComparison.OrdinalIgnoreCase)
+            ? Color.FromArgb(255, 255, 138, 128)
+            : whole.StartsWith("  hint:", StringComparison.Ordinal) || whole.StartsWith("=== Attempt ", StringComparison.Ordinal)
+                ? Color.FromArgb(255, 255, 204, 64)
+                : Color.FromArgb(255, 208, 217, 225);
+
+    (int Over, int Rows) PaintConsoleBox(Graphics g, string hitId, float x, float y, float w, float h, string emptyText, int lineCount, Func<int, List<(string Text, string Whole)>> getRows, ref int scroll)
     {
-        float s = _s, pad = 18 * s, line = 19 * s; bool on = Sel("log"); var st = PushIn(g, 0);
-        if (on) OptFrame(g, x, y, w, h, OptSince("log")); else OptEdge(g, x, y, w, h);
+        float s = _s, pad = 18 * s, line = 19 * s; bool on = Sel(hitId); var st = PushIn(g, 0);
+        if (on) OptFrame(g, x, y, w, h, OptSince(hitId)); else OptEdge(g, x, y, w, h);
         using (var b = new SolidBrush(A(Color.FromArgb(255, 30, 38, 45)))) g.FillRectangle(b, x, y, w, h);
-        AddHit("log", x, y, w, h);
-        var f = FM(13.5f * s); float wide = w - 2 * pad - 16 * s;
-        var lines = LogRows((int)((wide - 4 * s) / (ArtworkTheme.TextWidth(g, new string('0', 100), f, 0, false) / 100)));
-        int rows = Math.Max(1, (int)((h - 2 * pad) / line)), over = _logOver = Math.Max(0, lines.Count - rows);
-        _logPage = rows; _logScroll = Math.Clamp(_logScroll, 0, over); int start = over - _logScroll;
+        AddHit(hitId, x, y, w, h);
+        var f = FM(13.5f * s); float wide = Math.Max(40 * s, w - 2 * pad - 16 * s);
+        float charW = Math.Max(1f, ArtworkTheme.TextWidth(g, new string('0', 100), f, 0, false) / 100f);
+        var lines = getRows((int)((wide - 4 * s) / charW));
+        int rows = Math.Max(1, (int)((h - 2 * pad) / line)), over = Math.Max(0, lines.Count - rows);
+        scroll = Math.Clamp(scroll, 0, over); int start = over - scroll;
+        var clip = g.Save(); g.SetClip(new RectangleF(x + pad - 2 * s, y + pad - 2 * s, wide + 6 * s, h - 2 * pad + 4 * s), CombineMode.Intersect);
         for (int i = 0; i < rows && start + i < lines.Count; i++)
         {
             var (text, whole) = lines[start + i];
-            Color c = whole.StartsWith("ERROR") || whole.Contains("FAILED") ? Color.FromArgb(255, 255, 138, 128) : whole.StartsWith("  hint:") ? Color.FromArgb(255, 255, 204, 64) : Color.FromArgb(255, 208, 217, 225);
-            ArtworkTheme.DrawText(g, text, f, A(c), x + pad, y + pad + i * line, wide, line, localize: false);
+            ArtworkTheme.DrawText(g, text, f, A(LogLineColor(whole)), x + pad, y + pad + i * line, wide, line, localize: false);
         }
-        if (_log.Count == 0) ArtworkTheme.DrawText(g, "Nothing yet.", FB(16 * s), A(Color.FromArgb(255, 150, 162, 172)), x + pad, y + pad, w, 24 * s);
+        g.Restore(clip);
+        if (lineCount == 0 && emptyText != "") ArtworkTheme.DrawText(g, emptyText, FB(16 * s), A(Color.FromArgb(255, 150, 162, 172)), x + pad, y + pad, Math.Max(40 * s, w - 2 * pad), 24 * s);
         if (over > 0)
         {
-            float th = h - 2 * pad, thumb = Math.Max(36 * s, th * rows / lines.Count), at = y + pad + (th - thumb) * start / over, tx = x + w - 17 * s;
+            float th = Math.Max(10 * s, h - 2 * pad), thumb = Math.Max(36 * s, th * rows / lines.Count), at = y + pad + (th - thumb) * start / over, tx = x + w - 17 * s;
             using (var p = ArtworkTheme.RoundRect(tx, y + pad, 7 * s, th, 3.5f * s)) using (var b = new SolidBrush(A(Color.FromArgb(40, 255, 255, 255)))) g.FillPath(b, p);
             using (var p = ArtworkTheme.RoundRect(tx, at, 7 * s, thumb, 3.5f * s)) using (var b = new SolidBrush(A(Color.FromArgb(255, 176, 188, 198)))) g.FillPath(b, p);
         }
-        if (on) _help = OpenSmash.Launcher.UiLocale.Text("Up and Down scroll the log.");
         PopFade(g, st);
+        return (over, rows);
+    }
+
+    void PaintSetupLog(Graphics g, float x, float y, float w, float h)
+    {
+        var (over, rows) = PaintConsoleBox(g, "log", x, y, w, h, "Nothing yet.", _log.Count, LogRows, ref _logScroll);
+        _logOver = over; _logPage = rows;
+        if (Sel("log")) _help = OpenSmash.Launcher.UiLocale.Text("Up and Down scroll the log.");
     }
 }

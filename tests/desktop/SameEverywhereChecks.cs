@@ -56,6 +56,26 @@ static class SameEverywhereChecks
             foreach (int i in Enumerable.Range(0, 20)) if (((LaunchPresets)Get("_presets")!).Presets[1] is var filled && !filled.Mods.Contains("Mod " + i)) filled.Mods.Add("Mod " + i);
             s.Activate("ps:sel:" + ((LaunchPresets)Get("_presets")!).Presets[1].Id);
         }
+        void Progress(int mode)
+        {
+            s.ModEnds("Stopped", false); s.ModQueue.Clear(); s.ModsDone.Clear();
+            foreach (var a in s.ProgressJobs.Snapshots().Active) s.ProgressJobs.Finish(a.Id, ProgressStatus.Stopped, recordUnseen: false);
+            foreach (var q in s.ProgressJobs.Snapshots().Queued) s.ProgressJobs.RemoveQueued(q.Id);
+            if (mode >= 1)
+            {
+                int id = s.ProgressJobs.Begin("build", "Build Game", Path.Combine(root, "b.log"), canCancel: true, step: "Compiling", fraction: .35f);
+                for (int i = 0; i < (mode == 2 ? 40 : 2); i++) s.ProgressJobs.Line(id, "log line " + i);
+            }
+            if (mode == 3)
+            {
+                s.ProgressJobs.Enqueue("mods", "Queued Mod", "Waiting");
+                s.Navigate("progress"); Step();
+                Press("dpdown");
+                return;
+            }
+            s.Navigate("progress");
+            if (mode == 2) { Step(); Press("dpright"); }
+        }
         void Downloads(int waiting)
         {
             s.ModEnds("Stopped", false); s.ModQueue.Clear(); s.ModsDone.Clear();
@@ -67,7 +87,7 @@ static class SameEverywhereChecks
         (string Name, Action Open)[] pages =
         [
             ("Play", () => s.Navigate("play")), .. new[] { "vanilla", "mods", "hdr", "arena", "vanilla/room" }.Select(m => ("Play's menu " + m, (Action)(() => { s.Navigate("play"); s.OpenPlayMenu(m); }))),
-            ("the Mods menu", () => s.Navigate("mods_home")), ("Mods", () => { s.Navigate("mods"); Set("_modBar", ""); Set("_sel", 4); }), ("Mods' tiles", () => { s.Navigate("mods"); Step(); Set("_modBar", ""); Set("_sel", 0); }), ("Plugins", () => s.Navigate("setup_modding")), ("Downloads with nothing in it", () => { Downloads(0); }), ("Downloads", () => { Downloads(3); }), ("a mod that waits", () => { Downloads(3); Step(); Press("dpdown"); }), ("a mod that is done", () => { Downloads(3); Step(); Press("dpup"); }), ("Presets", Presets), ("a preset's use", () => InPreset("ps:use")), ("a preset's Add mods", () => InPreset("ps:add")), ("a preset's mod", () => InPreset("ps:mod:3")), ("a preset's code patches", () => InPreset("ps:code")),
+            ("the Mods menu", () => s.Navigate("mods_home")), ("Mods", () => { s.Navigate("mods"); Set("_modBar", ""); Set("_sel", 4); }), ("Mods' tiles", () => { s.Navigate("mods"); Step(); Set("_modBar", ""); Set("_sel", 0); }), ("Plugins", () => s.Navigate("setup_modding")), ("Downloads with nothing in it", () => { Downloads(0); }), ("Downloads", () => { Downloads(3); }), ("a mod that waits", () => { Downloads(3); Step(); Press("dpdown"); }), ("a mod that is done", () => { Downloads(3); Step(); Press("dpup"); }), ("Progress empty", () => Progress(0)), ("Progress row", () => Progress(1)), ("Progress actions", () => Progress(2)), ("Progress queued", () => Progress(3)), ("Presets", Presets), ("a preset's use", () => InPreset("ps:use")), ("a preset's Add mods", () => InPreset("ps:add")), ("a preset's mod", () => InPreset("ps:mod:3")), ("a preset's code patches", () => InPreset("ps:code")),
             ("News", () => s.Navigate("news")), ("a post", () => { s.Navigate("news"); Step(); s.Activate("news:3"); }),
             ("Profile", () => { s.Navigate("profile"); s.Activate("comp:tab:mastery"); }), ("the list of fighters", () => { s.Navigate("profile"); s.Activate("comp:tab:mastery"); Step(); if (!(bool)Get("_fighterPickOpen")!) s.Activate("comp:fighter"); }),
             ("Yuzu room", () => s.Navigate("rooms")), .. new[] { "Game", "Controls", "Update" }.Select(t => ("Settings, " + t, (Action)(() => Settings(t, false)))), .. new[] { "Game", "Display & Graphics", "DLC", "Storage" }.Select(t => ("the rows of " + t, (Action)(() => Settings(t, true)))),
@@ -173,7 +193,7 @@ static class SameEverywhereChecks
             {   // (where it leads, what it asks for and how it sounds; a job of Downloads without its number, each opening has new ones)
                 heard.Clear(); asked = ""; s.FrozenTime += .5; window.KeyPressQwerty(key, 0); window.KeyReleaseQwerty(key, 0); Dispatcher.UIThread.RunJobs(); Step(.02); Step(.02); string sounds = string.Join("+", heard); Step(1);
                 string box = Get("_modalShown") is { } m ? (string)m.GetType().GetField("Title")!.GetValue(m)! : "";
-                return $"{Of("SoundPage")} {System.Text.RegularExpressions.Regex.Replace($"{Of("SoundAt")}", @"dl:(job|done):\d+", "dl:$1")} bar {Get("_modBar")} list {Get("_openDropdownKey")} {Get("_fighterPickOpen")} held {Get("_editRow")} box {box}{Get("_presetAsk")} {Get("_board") != null} {Get("_folders")?.GetType().GetField("At")!.GetValue(Get("_folders"))} asked {asked} heard {sounds}";
+                return $"{Of("SoundPage")} {System.Text.RegularExpressions.Regex.Replace(System.Text.RegularExpressions.Regex.Replace($"{Of("SoundAt")}", @"dl:(job|done):\d+", "dl:$1"), @"prog:(job|modwait|moddone):\d+", "prog:$1")} bar {Get("_modBar")} list {Get("_openDropdownKey")} {Get("_fighterPickOpen")} held {Get("_editRow")} box {box}{Get("_presetAsk")} {Get("_board") != null} {Get("_folders")?.GetType().GetField("At")!.GetValue(Get("_folders"))} asked {asked} heard {sounds}";
             }
             void Typing(string what, bool typed) { taken = null; window.KeyPressQwerty(PhysicalKey.Space, 0); window.KeyReleaseQwerty(PhysicalKey.Space, 0); if (taken != !typed) throw new Exception($"FAIL same everywhere: {what}: Space is {(typed ? "not left to the text" : "typed")}"); if (typed) window.KeyTextInput(" "); Step(); }
             void ToKeys() { s.Focus(); Set("_used", Enum.ToObject(typeof(ClassicSurface).GetNestedType("UsedLast", Any)!, 1)); Set("_keys", true); }

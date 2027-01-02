@@ -56,6 +56,8 @@ public sealed partial class ClassicSurface
         {
             _shaderFrac=gate!.Fraction;_shaderDetail="Preparing shaders";
             var (left,args)=gate.Left();_shaderEta=left==""?"":UiLocale.Format(left,args);
+            if(ActiveShaderProgressId is int jobId)
+                ProgressJobs.Step(jobId,gate.What!=""?gate.What:_shaderDetail,_shaderFrac,_shaderEta);
         }
         if(was._gateShown!=_gateShown||FrozenTime!=null)InvalidateVisual();
         else if(SetupBusy)SetupTold();

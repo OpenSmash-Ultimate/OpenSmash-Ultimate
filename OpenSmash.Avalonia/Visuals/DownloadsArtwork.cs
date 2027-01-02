@@ -112,10 +112,15 @@ public sealed partial class ClassicSurface
         if (DownloadActOf(row) == "Stop") AskModStop(row.Job);
         else if (row.Kind == DownloadKind.Waits)
         {
-            ModQueue.Remove(row.Job); Sound(MenuSound.Delete); DownloadPicked(DownloadRows()); _dlSlipped = -9;
-            _ = MarketplaceScript($"window.__osm && window.__osm.status({System.Text.Json.JsonSerializer.Serialize(new { modId = row.Job.Id, state = "gone" })});");
+            RemoveQueuedMod(row.Job); DownloadPicked(DownloadRows()); _dlSlipped = -9;
         }
         return true;
+    }
+    void RemoveQueuedMod(ModJob job)
+    {
+        ModQueue.Remove(job);
+        Sound(MenuSound.Delete);
+        _ = MarketplaceScript($"window.__osm && window.__osm.status({System.Text.Json.JsonSerializer.Serialize(new { modId = job.Id, state = "gone" })});");
     }
     void AskModStop(ModJob job)
     {

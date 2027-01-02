@@ -1918,6 +1918,7 @@ static class Program
         CompleteSaveChecks.Run(Check);   // (0.6.0: the complete save, CompleteSaveChecks.cs)
         ShaderGateChecks.Run(Check);   // (0.6.4: Play is shut until the shaders are prepared, ShaderGateChecks.cs)
         ShaderContractChecks.Run(Check);
+        LauncherProgressChecks.Run(Check);
         HdrQueueChecks.Run(Check);   // (0.6.0: the HDR card's Quickplay line, HdrQueueChecks.cs)
         WindowsPathChecks.Run(Check);   // (a PATH without Windows' own folders, WindowsPathChecks.cs)
         IniFileChecks.Run(Check);   // (the settings files' writer both launchers share, IniFileChecks.cs)

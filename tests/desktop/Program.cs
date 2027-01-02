@@ -231,6 +231,13 @@ if(args.Contains("--old-launcher"))
     try{OldLauncherChecks.Run(only);}finally{Directory.Delete(only,true);}
     return;
 }
+if(args.Contains("--progress"))
+{   // (only the Progress view and background task strip, ProgressChecks.cs)
+    string only=Directory.CreateTempSubdirectory("opensmash-progress-").FullName;
+    AppBuilder.Configure<App>().With(OpenSmash.Program.OwnFont).UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+    try{ProgressChecks.Run(only,args.Length>1&&args[^1]!="--progress"?args[^1]:Path.GetDirectoryName(Environment.GetEnvironmentVariable("OPENSMASH_TEST_SCREENSHOT")));}finally{Directory.Delete(only,true);}
+    return;
+}
 if(args.Contains("--access"))
 {   // (only less motion and what a screen reader is told, AccessChecks.cs)
     string only=Directory.CreateTempSubdirectory("opensmash-access-").FullName;
@@ -914,6 +921,7 @@ try
     SameEverywhereChecks.Run(root);
     BrowseChecks.Run(root,null);
     DownloadsChecks.Run(root,null);
+    ProgressChecks.Run(root,null);
     PlayPadChecks.Run(root);
     CardsEverywhereChecks.Run(root);
     ComfortChecks.Run(root);
