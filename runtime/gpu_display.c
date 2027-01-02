@@ -165,7 +165,7 @@ static const char DEFAULT_INI[] =
     ";   (0: hidden; SSBU_NET_PING=0/1 wins over it).\n"
     "net_ping = 1\n"
     "\n"
-    "; render_scale = 1 | auto | a number from 0.5 to 4\n"
+    "; render_scale = 1 | auto | a number from 0.25 to 4\n"
     ";   The game draws its pictures at 1920x1080. render_scale draws them this many times as wide and\n"
     ";   as tall: sharper on a bigger screen, more work for the graphics card (2 = four times the pixels).\n"
 #ifdef __APPLE__
@@ -253,13 +253,13 @@ static void parse_pacing(const char *v) {
     else fprintf(stderr, "[display] pacing is clock, vrr or display, not '%s'\n", v);
 }
 
-/* render_scale = auto, or a number from 0.5 to 4 (1: the game's own 1920x1080). */
+/* render_scale = auto, or a number from 0.25 to 4 (1: the game's own 1920x1080). */
 static void parse_render_scale(const char *v) {
     char *end;
     double x = strtod(v, &end);
     if (!_stricmp(v, "auto")) cfg.render_scale = 0;
-    else if (end != v && x >= 0.5 && x <= 4) cfg.render_scale = (float)x;
-    else { fprintf(stderr, "[display] render_scale is auto or a number from 0.5 to 4, not '%s': 1 it is\n", v); cfg.render_scale = 1; }
+    else if (end != v && x >= 0.25 && x <= 4) cfg.render_scale = (float)x;
+    else { fprintf(stderr, "[display] render_scale is auto or a number from 0.25 to 4, not '%s': 1 it is\n", v); cfg.render_scale = 1; }
 }
 
 /* view = wide | zoomed | hybrid */
@@ -1460,11 +1460,14 @@ int display_clipboard_copy(const char *text) {
 #endif
 }
 
+static void pb_present(void);   /* (perf_bench.c, end of this file: SSBU_BENCH_OUT) */
+
 /* (both renderers, just before each present: the loading animation stops at the first) */
 void display_before_present(void) {
 #ifdef _WIN32
     if (!g_la_first) la_stop();
 #endif
+    pb_present();
 }
 /* (a renderer with a frame of the game's but no window to show it in: the display off, a window with no size yet)
  * SSBU_LOADING_ANIM_STOP=1: the animation stops there too - the game is drawing; else it ran all game with the monitor
@@ -1474,3 +1477,5 @@ void display_frame_unshown(void) {
     if (!g_la_first && la_stop_unshown()) la_stop();
 #endif
 }
+
+#include "perf_bench.c"

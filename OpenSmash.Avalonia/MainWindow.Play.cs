@@ -38,8 +38,13 @@ public sealed partial class MainWindow
             if (stop.IsCancellationRequested || !Surface.ValidateSettingsForPlay()) return;
             if (Surface.OnOfficialServers && Surface.PrivatePlay == null)
             {
-                if (stop.IsCancellationRequested || !await RoomsAnswered(p.Root)) return;
-                if (_roomsJustAsked) { _roomsJustAsked = false; ArenaShareOne("rooms_relay"); }   // (SSBU Arena's too)
+                bool isPublicOfficial = Surface.GetSetting("lobby") == OpenSmash.Core.OnlineSettings.Official;
+                if (isPublicOfficial && (stop.IsCancellationRequested || !await OpenSmashBenchGate(p))) return;
+                if (!_playOfflineOnce)
+                {
+                    if (stop.IsCancellationRequested || !await RoomsAnswered(p.Root)) return;
+                    if (_roomsJustAsked) { _roomsJustAsked = false; ArenaShareOne("rooms_relay"); }   // (SSBU Arena's too)
+                }
             }
             if (stop.IsCancellationRequested || !await ShadersLetPlay()) return;   // (MainWindow.ShaderGate.cs)
             if (stop.IsCancellationRequested || !await GameSourceReady(p)) return;   // (the game's own file, moved: MainWindow.GameSource.cs)
@@ -79,11 +84,11 @@ public sealed partial class MainWindow
             Surface.GivePads();   // (Visuals/PadMenu.cs)
             try
             {
-                exit = await GameLaunch.Monitor(Commands.Play(p, true) with { Environment = WithShaderWord(WithHdr(WithPrivatePlay(ticket))) }, log,
+                exit = await GameLaunch.Monitor(Commands.Play(p, true) with { Environment = WithBenchOffline(WithShaderWord(WithHdr(WithPrivatePlay(ticket)))) }, log,
                     () => { opened = true; Surface.GameOpened(); _ = KeepTicket(); _ = HideForGame(); },
                     nativeLog: p.Platform == DesktopPlatform.MacOS ? p.PathIn("build", "play.log") : null, Surface.StartCanStop ? stop.Token : default, LooksForUnseen(p), id => pid = id);
             }
-            finally { AccountGameEnded(p.Root); }
+            finally { _playOfflineOnce = false; AccountGameEnded(p.Root); }
             if (_unseenEnded) exit = 0;   // (MainWindow.Unseen.cs: the player ended it, that is no crash)
             string said = p.Platform == DesktopPlatform.MacOS ? p.PathIn("build", "play.log") : log;
             // (v0.5.5: the report the game wrote, or one made from its exit code when it crashed without one; MainWindow.Account.cs)
@@ -149,6 +154,7 @@ public sealed partial class MainWindow
 
     void StartEnded()
     {
+        _playOfflineOnce = false;
         _startStop = null; Surface.UnseenOver(); Surface.GameUnseen = false; Surface.TakePadsBack(); Surface.StartingGame = false; Surface.StartStopping = false; Surface.StartCanStop = true; Surface.InvalidateVisual();
         if (_closeAfterStart && !_closed) { _closeAfterStart = false; Close(); }
     }

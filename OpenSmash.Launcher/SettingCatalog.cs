@@ -77,7 +77,7 @@ namespace OpenSmash.Launcher
             new() { Key = "aspect", Tab = "Display & Graphics", Section = "Window", Label = "Aspect ratio", GameLabel = "Aspect ratio",
                     Values = SettingDefaults.Choices["aspect"], Labels = new[] { "16:9", "Auto (match monitor)", "21:9", "32:9" } },
             new() { Key = "render_scale", Tab = "Display & Graphics", Section = "Graphics", Label = "Render scale", GameLabel = "Render scale",
-                    Values = SettingDefaults.Choices["render_scale"], Labels = new[] { "1× (1080p)", "Auto (match window)", "1.5× (1620p)", "2× (4K)", "3× (6K)" } },
+                    Values = SettingDefaults.Choices["render_scale"], Labels = new[] { "0.25× (270p)", "0.5× (540p)", "1× (1080p)", "Auto (match window)", "1.5× (1620p)", "2× (4K)", "3× (6K)" } },
             new() { Key = "pacing", Tab = "Display & Graphics", Section = "Graphics", Label = "Frame pacing", GameLabel = "Frame pacing",
                     Values = SettingDefaults.Choices["pacing"], Labels = new[] { "Steady 60", "G-Sync / FreeSync", "Match monitor refresh" } },
             new() { Key = "renderer", Tab = "Display & Graphics", Section = "Graphics", Label = "Renderer", GameLabel = "Renderer",
@@ -85,6 +85,7 @@ namespace OpenSmash.Launcher
             new() { Key = "gpu", Tab = "Display & Graphics", Section = "Graphics", Label = "Graphics card", GameLabel = "Graphics card",
                     Values = new[] { "auto", "warp" }, Labels = new[] { "Auto (fastest)", "WARP (no card, slow)" } },
             new() { Key = "preload_shaders", Tab = "Display & Graphics", Section = "Graphics", Label = "Preload shaders", Kind = SettingKind.Button, In = SettingLaunchers.Avalonia },
+            new() { Key = "benchmark", Tab = "Display & Graphics", Section = "Graphics", Label = "60 FPS benchmark", Kind = SettingKind.Button, In = SettingLaunchers.Avalonia },
             // (not "Frame rate": that is the game menu's 60/120/240 row)
             new() { Key = "overlay", Tab = "Display & Graphics", Section = "Interface", Label = "Show FPS", GameLabel = "Show FPS",
                     Values = new[] { "1", "0" }, Labels = new[] { "On", "Off" },

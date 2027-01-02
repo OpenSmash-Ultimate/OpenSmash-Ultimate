@@ -183,6 +183,16 @@ static void test_player(void) {
     CHECK(fight_get32(panel + 0x214) == 5, "player 4: tag not set, left alone");
     dm_player(&tag, 0, panel, 3, NULL);
     CHECK(fight_get32(panel + 0x214) == 5, "a player with no panel: no tag either");
+    DebugMatch rules;   /* forcing Stock mode + time limit from a non-Stock (Time) panel state */
+    uint8_t time_st[DM_STATE];
+    memset(time_st, 0, sizeof time_st);
+    time_st[5] = 0; time_st[0xa] = 3; fight_put16(time_st + 8, 150);
+    dm_init(&rules);
+    dm_parse(&rules, "p1=mario,stock=9,time=10");
+    dm_player(&rules, 0, time_st, 0, NULL);
+    uint16_t got_time = 0;
+    memcpy(&got_time, time_st + 8, 2);
+    CHECK(time_st[5] == 1 && time_st[0xa] == 9 && got_time == 600, "stock + time force Stock mode (kind 1, 9 stocks, 600 s)");
 }
 
 static void test_stage(void) {

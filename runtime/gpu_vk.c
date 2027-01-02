@@ -1236,7 +1236,7 @@ static float scale_wanted(void) {
             if (scale > 4) scale = 4;
         }
     }
-    if (scale < 0.5f || scale > 4) scale = 1;
+    if (scale < 0.25f || scale > 4) scale = 1;
     return scale;
 }
 

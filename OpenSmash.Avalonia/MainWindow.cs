@@ -238,6 +238,7 @@ public sealed partial class MainWindow : Window
                 case "room:over":PresenceStart();break;
                 case var hdr when hdr.StartsWith("hdr:"):await HdrAction(hdr);break;   // (the Play page's HDR card: MainWindow.Hdr.cs)
                 case "settings:shaders":if(ShadersByHand)await CompileShaders("medium");else RetryShaders();break;
+                case "settings:benchmark":await RunOpenSmashBenchmark(RequireProject());break;
                 case "settings:game":Surface.Navigate("setup");break;   // the build re-reads the game folder's DLC; finished steps are skipped
                 case "shaders:why":ShowShaderFailure();break;
                 case "pick:game":case "pick:keys":case "pick:firmware":

@@ -13,6 +13,7 @@
 #include <string.h>
 
 static inline uint32_t fight_get32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static inline void fight_put16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static inline void fight_put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static inline void fight_put64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
 
@@ -231,7 +232,8 @@ static inline void dm_chara(uint8_t *st, const char *name) {
     fight_put64(st + 0x88, 0xc100000000000000ull | fight_hash40(nm));
 }
 static inline uint32_t dm_player(const DebugMatch *m, int idx, uint8_t *st, uint32_t type_was, const uint8_t *p2) {
-    if (m->stock > 0 && type_was != 3 && st[5] == 1) st[0xa] = (uint8_t)m->stock;
+    if (m->stock > 0 && type_was != 3) { st[5] = 1; st[0xa] = (uint8_t)m->stock; }
+    if (m->time > 0 && type_was != 3) fight_put16(st + 8, (uint16_t)(m->time * 60));
     if ((idx == 2 || idx == 3) && m->name[idx][0] && p2) {
         if (type_was == 3 || fight_get32(st + 0x78) != 1) {
             memcpy(st, p2, DM_STATE);
@@ -239,7 +241,8 @@ static inline uint32_t dm_player(const DebugMatch *m, int idx, uint8_t *st, uint
         }
         dm_chara(st, m->name[idx]);
         st[0x90] = (uint8_t)idx;
-        if (m->stock > 0 && st[5] == 1) st[0xa] = (uint8_t)m->stock;
+        if (m->stock > 0) { st[5] = 1; st[0xa] = (uint8_t)m->stock; }
+        if (m->time > 0) fight_put16(st + 8, (uint16_t)(m->time * 60));
         if (m->cpu > 0) { st[0x91] = (uint8_t)m->cpu; fight_put32(st + 0x224, 0xffffffffu); }
         type_was = 1;
     }

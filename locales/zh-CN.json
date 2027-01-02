@@ -2837,6 +2837,14 @@
     "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "联机凭证被拒绝。请检查这台电脑的日期和时间后重试；如果再次出现，请重新登录。",
     "OpenSmash can't be found": "找不到 OpenSmash",
     "Install again": "重新安装",
-    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash 安装在 {0}，但现在找不到该文件夹。如果它在其他磁盘上，请连接后重新打开 OpenSmash。如果你移动过它，请选择它现在所在的文件夹。你也可以从头重新安装。"
+    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash 安装在 {0}，但现在找不到该文件夹。如果它在其他磁盘上，请连接后重新打开 OpenSmash。如果你移动过它，请选择它现在所在的文件夹。你也可以从头重新安装。",
+    "Online Ranked requires a passing 60 FPS benchmark on your current graphics settings.": "在线排位赛需要在当前画面设置下通过 60 FPS 基准测试。",
+    "Run Benchmark": "运行基准测试",
+    "Running 60 FPS benchmark": "正在运行 60 FPS 基准测试",
+    "Preparing benchmark save": "正在准备基准测试存档",
+    "Preparing stage backgrounds": "正在准备场地背景",
+    "60 FPS benchmark": "60 FPS 基准测试",
+    "0.25× (270p)": "0.25× (270p)",
+    "0.5× (540p)": "0.5× (540p)"
   }
 }

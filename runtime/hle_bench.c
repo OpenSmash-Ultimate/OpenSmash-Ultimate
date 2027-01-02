@@ -23,6 +23,9 @@
 #include "host.h"
 
 int skyline_fighter_kind(const char *name);   /* (hle_skyline.c) */
+void pb_match_start(void);                    /* (perf_bench.c via gpu_display.c) */
+int pb_check_fail_fast(void);
+void pb_finish(int ok, const char *err);
 
 #define LOG(...) do { fprintf(stderr, "[bench] t=%.1f ", now_s()); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); fflush(stderr); } while (0)
 
@@ -67,6 +70,12 @@ static void result(const char *what, const char *why) {
     double ran = match_at >= 0 ? last_frame - match_at : 0;
     LOG("RESULT %s %s; fighters: %s; %ld fighter frames in %.1f s (%.0f/s)", what, why, *list ? list : "(none)", frames, ran,
         ran > 0 ? frames / ran : 0.0);
+    if (!strcmp(what, "PASS")) pb_finish(1, NULL);
+    else {
+        char msg[256];
+        snprintf(msg, sizeof msg, "%s: %s", what, why);
+        pb_finish(0, msg);
+    }
     ExitProcess(0);
 }
 
@@ -79,6 +88,7 @@ static DWORD WINAPI bench_watch(void *unused) {
         if (setup_at < 0 && t > menu_timeout) result("MENUS", "no fighter was set up: the menus weren't got through");
         if (setup_at >= 0 && match_at < 0 && t - setup_at > 90) result("FREEZE-LOAD", "the fighters were set up but the match never ran");
         if (match_at >= 0 && t - last_frame > 10) result("FREEZE-MATCH", "the fighters' frames stopped");
+        if (match_at >= 0 && pb_check_fail_fast()) { pb_finish(0, NULL); ExitProcess(0); }
         if (match_at >= 0 && t - match_at >= seconds) result("PASS", "played");
     }
 }
@@ -103,7 +113,7 @@ void bench_fighter_setup(u64 rec) {
 void bench_fighter_frame(const char *name, int slot) {
     if (!bench_on()) return;
     double t = now_s();
-    if (match_at < 0) { match_at = t; LOG("the match runs"); }
+    if (match_at < 0) { match_at = t; LOG("the match runs"); pb_match_start(); }
     last_frame = t;
     frames++;
     char d[48];

@@ -2189,6 +2189,14 @@
     "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.": "Der Online-Pass wurde abgelehnt. Prüfe Datum und Uhrzeit dieses PCs und versuche es erneut; passiert es wieder, melde dich erneut an.",
     "OpenSmash can't be found": "OpenSmash wurde nicht gefunden",
     "Install again": "Neu installieren",
-    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash ist in {0} installiert, aber dieser Ordner wurde nicht gefunden. Liegt er auf einem anderen Laufwerk, schließe es an und öffne OpenSmash erneut. Hast du ihn verschoben, wähle den Ordner, in dem er jetzt ist. Du kannst OpenSmash auch ganz neu installieren."
+    "OpenSmash is installed in {0}, but that folder can't be found now. If it is on another drive, connect it and open OpenSmash again. If you moved it, choose the folder it is in now. You can also install it again from the start.": "OpenSmash ist in {0} installiert, aber dieser Ordner wurde nicht gefunden. Liegt er auf einem anderen Laufwerk, schließe es an und öffne OpenSmash erneut. Hast du ihn verschoben, wähle den Ordner, in dem er jetzt ist. Du kannst OpenSmash auch ganz neu installieren.",
+    "Online Ranked requires a passing 60 FPS benchmark on your current graphics settings.": "Online-Rangliste erfordert einen bestandenen 60-FPS-Benchmark mit deinen aktuellen Grafikeinstellungen.",
+    "Run Benchmark": "Benchmark starten",
+    "Running 60 FPS benchmark": "60-FPS-Benchmark läuft",
+    "Preparing benchmark save": "Benchmark-Spielstand wird vorbereitet",
+    "Preparing stage backgrounds": "Stage-Hintergründe werden vorbereitet",
+    "60 FPS benchmark": "60-FPS-Benchmark",
+    "0.25× (270p)": "0,25× (270p)",
+    "0.5× (540p)": "0,5× (540p)"
   }
 }

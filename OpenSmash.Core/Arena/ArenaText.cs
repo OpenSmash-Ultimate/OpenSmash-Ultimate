@@ -79,6 +79,10 @@ namespace OpenSmash.Core.Arena
                         case ArenaOffer.InstallCodecs: list.Add(("arena:fix", "Install codecs", true, true)); break;
                         case ArenaOffer.RepairCode: list.Add(("arena:fix", "Rebuild", true, true)); break;
                         case ArenaOffer.Setup: list.Add(("arena:setup", "Link again", true, true)); break;
+                        case ArenaOffer.RunBenchmark:
+                            list.Add(("arena:benchmark", "Run Benchmark", true, i.CanPlay));
+                            if (v2) list.Add(("arena:offline", "Play offline", false, i.CanPlay));
+                            break;
                         case ArenaOffer.SignIn:
                             list.Add(("arena:signin", "Sign in", true, !i.SignInBusy));
                             if (v2) list.Add(("arena:offline", "Play offline", false, i.CanPlay));
@@ -100,6 +104,7 @@ namespace OpenSmash.Core.Arena
         {
             ArenaOffer.InstallCodecs => "install-codecs",
             ArenaOffer.RepairCode => "repair-code",
+            ArenaOffer.RunBenchmark => "benchmark",
             _ => "repair-files",
         };
 
@@ -113,6 +118,9 @@ namespace OpenSmash.Core.Arena
             "finish" => "Finishing",
             "relink" => "Linking OpenSmash's game files",
             "shaders" => "Preparing shaders",
+            "save" => "Preparing benchmark save",
+            "stages" => "Preparing stage backgrounds",
+            "bench" => "Running 60 FPS benchmark",
             "stopping" => "Stopping\u2026",
             "ticket" => "Getting your online pass",
             "launch" => "Starting the game",
@@ -160,6 +168,7 @@ namespace OpenSmash.Core.Arena
             "arena_menu" => "SSBU Arena's menu is missing from its game files. Repair them, or play with the original menu.",
             "game_code" => "SSBU Arena's game code has to be built again (a few minutes).",
             "shared_data" => "OpenSmash's game files moved or changed: SSBU Arena has to link them again.",
+            "benchmark_required" => "Online Ranked requires a passing 60 FPS benchmark on your current graphics settings.",
             "no_pass" => PcDate.FarOff ? "The online pass was refused: this PC's date and time are wrong. Set them, then retry."
                                        : "The online pass was refused. Check this PC's date and time, then retry; if it happens again, sign in again.",
             _ => "Something went wrong in SSBU Arena. Retry, or send the logs.",
@@ -174,6 +183,7 @@ namespace OpenSmash.Core.Arena
             ("uninstall", "dry_run") => "",
             ("uninstall", _) => "SSBU Arena was removed.",
             ("action:" + ArenaCard.PrepareShaders, _) => "",
+            ("action:benchmark", _) => "",
             ({ } op, "up_to_date") when op.StartsWith("action:") => "Nothing to do: everything is in order.",
             ({ } op, _) when op.StartsWith("action:") => "Done.",
             _ => "",

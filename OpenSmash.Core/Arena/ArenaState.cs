@@ -88,6 +88,21 @@ namespace OpenSmash.Core.Arena
         public override string ToString() => $"{Phase} " + (Indeterminate ? "" : $"{Percent:0.#}% ") + Title + (EtaSeconds is double e ? $" ~{Math.Round(e / 60)} min" : "") + (Detail != null ? " " + Detail : "");
     }
 
+    /// <summary>structured result of SSBU Arena's --action benchmark</summary>
+    public sealed class ArenaBenchResult
+    {
+        public string Result;                // "passed" | "passed_fallback" | "failed"
+        public bool Eligible;
+        public bool FallbackUsed;
+        public string AppliedScale;          // e.g. "0.5" or "0.25", or null if unchanged
+        public bool AppliedBlackBg;
+        public string AppliedLabel;
+        public double? FpsAvg, FpsLow1, LatePct, RbMsAvg, RbOverPct;
+        public bool FailFast;
+        public string Reason, Summary;
+        public string[] Attempts = Array.Empty<string>();
+    }
+
     /// <summary>one state of the card. A new object for every change (never changed once given out).</summary>
     public sealed class ArenaState
     {
@@ -120,6 +135,13 @@ namespace OpenSmash.Core.Arena
         /// <summary>the shaders are prepared before Play is offered (RunActionAsync(ArenaCard.PrepareShaders)): a first start, an update, a new
         /// graphics driver, a deleted cache</summary>
         public bool NeedsShaders => Installed && Ready && Shaders == "needed";
+        /// <summary>(--os-status bench_ok) whether SSBU Arena's 60 FPS benchmark pass covers its current graphics settings (null: older Arena)</summary>
+        public bool? BenchOk { get; internal set; }
+        public string BenchCode { get; internal set; }
+        public string BenchReason { get; internal set; }
+        public bool NeedsBenchmark => Installed && Ready && BenchOk == false;
+        /// <summary>structured result of the last --action benchmark run</summary>
+        public ArenaBenchResult LastBenchmark { get; internal set; }
         /// <summary>(macOS, Linux) the SHA-256 of the archive this install was made from; null: not known</summary>
         internal string Archive { get; set; }
         /// <summary>an update to begin by itself when the launcher opens: there is one, and nothing of SSBU Arena runs</summary>
@@ -232,6 +254,7 @@ namespace OpenSmash.Core.Arena
             s.GameRunning = status.GameRunning == true; s.LauncherOpen = status.LauncherOpen == true;
             s.SetupRunning = status.SetupRunning == true; s.PlayRunning = status.PlayRunning == true; s.SettingsRev = status.SettingsRev;
             s.Shaders = status.ShadersState;
+            s.BenchOk = status.BenchOk; s.BenchCode = status.BenchCode; s.BenchReason = status.BenchReason;
             Settle(s);
             return s;
         }
@@ -383,7 +406,9 @@ namespace OpenSmash.Core.Arena
                 case "progress":
                 {
                     var n = s.Kind == ArenaStateKind.Installing ? s.Copy() : Begin(s, s.Operation ?? "install");
-                    n.Progress = Onward(s.Progress, new ArenaProgress
+                    n.Progress = l.Phase == "bench"
+                        ? new ArenaProgress { Phase = l.Phase, Step = l.Step, Title = l.Title ?? n.Progress?.Title, Percent = Math.Max(0, Math.Min(100, l.Percent ?? 0)), EtaSeconds = l.EtaSeconds, Detail = l.Detail }
+                        : Onward(s.Progress, new ArenaProgress
                     {
                         Phase = l.Phase, Step = l.Step, Title = l.Title ?? n.Progress?.Title, Percent = Math.Max(0, Math.Min(100, l.Percent ?? n.Progress?.Percent ?? 0)),
                         EtaSeconds = l.EtaSeconds, Detail = l.Detail,
@@ -409,6 +434,17 @@ namespace OpenSmash.Core.Arena
                     n.GameVersion = l.GameVersion ?? n.GameVersion; n.SharedFrom = l.SharedFrom ?? n.SharedFrom;
                     n.Result = l.Result;
                     n.Removed = l.Removed ?? l.Remove; n.Kept = l.Kept; n.Left = l.Left;
+                    if (l.BenchOk.HasValue) { n.BenchOk = l.BenchOk; n.BenchCode = l.BenchCode; n.BenchReason = l.BenchReason; }
+                    if (l.Eligible.HasValue)
+                    {
+                        n.LastBenchmark = new ArenaBenchResult
+                        {
+                            Result = l.Result, Eligible = l.Eligible == true, FallbackUsed = l.FallbackUsed == true,
+                            AppliedScale = l.AppliedScale, AppliedBlackBg = l.AppliedBlackBg == true, AppliedLabel = l.AppliedLabel,
+                            FpsAvg = l.FpsAvg, FpsLow1 = l.FpsLow1, LatePct = l.LatePct, RbMsAvg = l.RbMsAvg, RbOverPct = l.RbOverPct,
+                            FailFast = l.FailFast == true, Reason = l.Reason, Summary = l.Summary, Attempts = l.Attempts ?? Array.Empty<string>(),
+                        };
+                    }
                     n.Progress = new ArenaProgress { Phase = "finish", Title = n.Progress?.Title, Percent = 100 };
                     Settle(n);
                     return n;

@@ -222,6 +222,7 @@ public sealed partial class MainWindow
             case "arena:verify": Surface.Navigate("setup"); break;   // (its Check files; finished steps are skipped)
             case "arena:remove": await ArenaRemove(); break;
             case "arena:settings": Surface.OpenArenaSettings(); break;
+            case "arena:benchmark": case "arena:do:benchmark": await ArenaSend(); await ArenaBenchmark(thenPlay: false); break;
             case var action when action.StartsWith("arena:do:"): await ArenaSend(); await ArenaFix(action[9..], thenPlay: false); break;
             case "arena:logs": await ArenaOpenPage("settings:help"); break;
             case "arena:fix": await ArenaFix(ArenaText.FixAction(s), thenPlay: s.Operation == "play"); break;
@@ -292,6 +293,22 @@ public sealed partial class MainWindow
         _arenaStarting = true; _arenaStop = false;
         try
         {
+            if (!offline && AsksForBenchmark && IsVisible && _arena.State.NeedsBenchmark)
+            {
+                string why = _arena.State.BenchReason ?? "Online Ranked requires a passing 60 FPS benchmark on your current graphics settings.";
+                string ans = await Surface.RoomWarn(
+                    "60 FPS Benchmark Required",
+                    why + "\n\nThe game will open and automatically walk through the menus to run a short test match (your controller and keyboard input are disabled until it closes). If your PC falls short, SSBU Arena will automatically test lighter settings and let you apply them.",
+                    "Run Benchmark",
+                    "Play Offline",
+                    "Runs inside OpenSmash's launcher.",
+                    main: true);
+                if (ans == "no" || _closed) return;
+                if (ans == "alt") { _arenaStarting = false; await ArenaPlay(offline: true, originalMenu: originalMenu); return; }
+                _arenaStarting = false;
+                await ArenaBenchmark(thenPlay: true);
+                return;
+            }
             if (!offline && !await RoomsAnswered(_arenaRoot)) return;   // (MainWindow.Play.cs; the answer goes along with ArenaShareAll)
             _arenaSynced = _roomsJustAsked ? null : _arenaSynced; _roomsJustAsked = false;
             if (!await HdrLeave()) return;   // (Ranked is always without mods: nothing of HDR's workspace left on)

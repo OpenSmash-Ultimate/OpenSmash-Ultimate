@@ -28,7 +28,7 @@ static class SettingsAsGame
             case "ui_language": return value == "" || value.Equals("auto", StringComparison.OrdinalIgnoreCase) ? "auto" : UiLocale.Resolve(value);
             case "render_scale":
                 if (listed != null) return listed;
-                double scale = Number(value); return scale is >= .5 and <= 4 ? scale.ToString(CultureInfo.InvariantCulture) : "1";
+                double scale = Number(value); return scale is >= .25 and <= 4 ? scale.ToString(CultureInfo.InvariantCulture) : "1";
             case "aspect":
                 if (listed != null) return listed;
                 var parts = value.Split(':'); double height = parts.Length > 1 ? Number(parts[1]) : 1;   // ("24:10", or 2.4)

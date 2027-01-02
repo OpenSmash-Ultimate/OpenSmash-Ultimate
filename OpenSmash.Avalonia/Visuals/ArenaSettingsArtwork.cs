@@ -67,6 +67,7 @@ public sealed partial class ClassicSurface
         ("window", "Window", "Window mode", ""),
         ("window_size", "Window", "Window size", ""),
         ("aspect", "Window", "Aspect ratio", ""),
+        ("resolution_scale", "Window", "Resolution scale", "Lower to help weaker graphics cards hold 60 FPS."),
         ("fps", "Window", "Show FPS", ""),
         ("volume", "Game", "Volume", ""),
         ("stage_bg", "Game", "Stage background", "On the six competitive stages. Only you see it."),
@@ -83,6 +84,7 @@ public sealed partial class ClassicSurface
         ("invert_rx", "Controllers", "Invert right stick sideways", ""), ("invert_ry", "Controllers", "Invert right stick up/down", ""),
         ("repair_files", ArenaFiles, "Check and repair", "Missing or changed game files are made again."),
         ("delete_shaders", ArenaFiles, "Reset shaders", "For wrong pictures after a driver update. They are then prepared again."),
+        ("benchmark", ArenaFiles, "60 FPS benchmark", "Verify 60 FPS for Ranked and automatically test lighter settings if needed."),
     ];
     static readonly Dictionary<string, string[]> ArenaChoiceWords = new()
     {

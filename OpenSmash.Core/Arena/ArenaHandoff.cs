@@ -404,6 +404,7 @@ namespace OpenSmash.Core.Arena
                 {
                     look.Result = last.Result; look.Operation = done.Operation;
                     look.Removed = done.Removed; look.Kept = done.Kept; look.Left = done.Left;   // (--uninstall's lists)
+                    look.LastBenchmark = done.LastBenchmark;
                     Set(look);
                 }
                 else Set(done);
