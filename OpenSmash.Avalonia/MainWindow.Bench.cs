@@ -70,7 +70,7 @@ public sealed partial class MainWindow
             return false;
         }
         if (GameMissing(p)) return false;
-        if (!ExeSupportsBenchmark(p.GameExecutable))
+        if (!await Task.Run(() => ExeSupportsBenchmark(p.GameExecutable)))
         {
             Surface.Alert("60 FPS Benchmark", "This build of the game does not include the 60 FPS benchmark yet. Rebuild or update the game first.");
             return false;
@@ -166,15 +166,15 @@ public sealed partial class MainWindow
                 string lateTxt = m != null && !double.IsNaN(m.LatePct) ? m.LatePct.ToString("0.0", CultureInfo.InvariantCulture) + "% late" : "–";
                 attempts.Add($"Attempt {i + 1} ({ov.Label}): {fpsTxt}, {lateTxt} — {(v.Eligible ? "passed" : v.Reason)}");
 
-                if (m == null)
+                if (m == null || !string.IsNullOrEmpty(m.Error))
                 {
-                    // Game exited without writing result.json (closed early, crashed, or outdated binary): do not burn through fallback attempts.
+                    // Game exited without result.json or hit a non-performance error (MENUS/FREEZE-*): do not burn through fallback attempts.
                     break;
                 }
                 if (v.Eligible)
                 {
                     passedOverride = ov;
-                    string activeGpu = null;
+                    string? activeGpu = null;
                     try
                     {
                         if (File.Exists(logFile))
@@ -242,6 +242,17 @@ public sealed partial class MainWindow
                     Surface.ChangeSetting("renderer", passedOverride.Renderer);
                 return true;
             }
+            return false;
+        }
+
+        if (finalMetrics == null || !string.IsNullOrEmpty(finalMetrics.Error))
+        {
+            string why = !string.IsNullOrEmpty(finalMetrics?.Error)
+                ? finalMetrics!.Error
+                : (finalVerdict?.Reason ?? "the benchmark did not finish");
+            Surface.Alert(
+                "60 FPS Benchmark Stopped",
+                $"The benchmark stopped before the match could be measured ({why}). Your display.ini was not changed.{history}");
             return false;
         }
 
@@ -321,8 +332,19 @@ public sealed partial class MainWindow
         {
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
             byte[] needle = System.Text.Encoding.ASCII.GetBytes("SSBU_BENCH_OUT");
-            byte[] data = File.ReadAllBytes(exePath);
-            return data.AsSpan().IndexOf(needle) >= 0;
+            const int chunkSize = 64 * 1024;
+            byte[] buf = new byte[chunkSize + needle.Length];
+            int carry = 0;
+            using var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            while (true)
+            {
+                int read = fs.Read(buf, carry, chunkSize);
+                if (read <= 0) return false;
+                int total = carry + read;
+                if (buf.AsSpan(0, total).IndexOf(needle) >= 0) return true;
+                carry = Math.Min(needle.Length - 1, total);
+                if (carry > 0) Buffer.BlockCopy(buf, total - carry, buf, 0, carry);
+            }
         }
         catch { return false; }
     }

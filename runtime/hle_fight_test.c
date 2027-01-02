@@ -472,9 +472,9 @@ static void record_before(Cpu *c, const u64 args[8], void *ctx) {
         fprintf(stderr, "[fight] debug match: the screens' stage choice: ui_stage %llx form %u, hazards %u (blk %u); rule: kind %u stock %u time %u item appear %u\n",
                 (unsigned long long)ld64(sel), ld32(sel + 8), ld8(GAME_ADDR(STAGE_HAZARDS)), ld8(block + 0x430), ld8(block + 5), ld8(block + 0x4c), ld32(block + 0x48), ld32(block + 0x54));
         dm_stage(&match, G2W(sel, 12), PW(u8, GAME_ADDR(STAGE_HAZARDS)), G2W(block + 0x54, 4));
-        if (match.stock > 0) { st8(block + 5, 1); st32(block + 0x4c, (u32)match.stock); }
+        if (match.stock > 0) { st8(block + 5, 1); st8(block + 0x4c, (u8)match.stock); }
         if (match.time > 0) st32(block + 0x48, (u32)match.time * 3600);   /* (the time limit, in frames: 25200 is 7 minutes) */
-        if (match.hazards == 0) st8(block + 0x430, 0);
+        if (match.hazards >= 0) st8(block + 0x430, (u8)match.hazards);
     }
     /* A human player 2 plays on controller slot 2 when something drives it: SSBU_SEQ2's sequence, else a pad
      * connected there (a remap test's scripted pad, tools/dev/fakexi.c). Set as a controller that joined the
