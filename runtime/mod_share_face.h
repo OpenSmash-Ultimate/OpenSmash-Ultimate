@@ -49,9 +49,9 @@ static int thumbnail(const u8 *src, u32 n, u8 *out, const Framing *icon) {
     u8 *rgba = bntx_open(src, n, &t) ? bntx_rgba(src, &t) : NULL;
     u32 w = t.w, h = t.h;
     int ok = rgba != NULL;
-    if (ok && t.srgb) {   /* (the console reads such a texture's colours darker than they are written: the game's own are not such) */
+    if (ok && !t.srgb) {   /* (the sheet it is drawn from, mod_share_draw.h, is read as sRGB: only such a texture goes as it is) */
         u8 as[256];
-        for (int i = 0; i < 256; i++) as[i] = (u8)(255 * (i <= 10 ? i / 255.0f / 12.92f : powf((i / 255.0f + 0.055f) / 1.055f, 2.4f)) + 0.5f);
+        for (int i = 0; i < 256; i++) as[i] = (u8)(255 * (i == 0 ? 0 : 1.055f * powf(i / 255.0f, 1 / 2.4f) - 0.055f) + 0.5f);
         for (u32 i = 0; i < w * h * 4; i++) if (i % 4 < 3) rgba[i] = as[rgba[i]];
     }
     if (ok) {

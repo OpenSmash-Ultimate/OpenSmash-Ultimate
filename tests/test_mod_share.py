@@ -945,6 +945,13 @@ class Peers(unittest.TestCase):
                           (min(y for _, y in solid), top), (max(y for _, y in solid) + 1, bottom)):
             self.assertAlmostEqual(got, want, delta=1)
 
+        # The sheet tiles are drawn from is read as sRGB: an sRGB texture's colours go as they are, the others' are written so.
+        for form, grey in ((0x0b06, 7), (0x0b01, 11)):
+            struct.pack_into("<I", head, 0x9c, form)
+            source.write_bytes(bytes(head) + b"\x7f\x7f\x7f\xff" * (512 * 304))
+            subprocess.run([self.exe, "frame", source, "0", "0", "1", out], check=True)
+            self.assertEqual(struct.unpack("<30720H", out.read_bytes())[64 * 240 + 120], 0xf000 | grey * 0x111)
+
     def test_request_from_guest_tile_without_owner_picking(self):
         a = fixture(self.a, "1.0", b"new")
         write(a / "ui/replace/chara/chara_7/chara_7_custom_00.bntx", b"tile")

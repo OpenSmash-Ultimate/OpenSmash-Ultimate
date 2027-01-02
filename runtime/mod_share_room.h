@@ -480,7 +480,8 @@ static int extras_tick(void) {
         AcquireSRWLockExclusive(&lock);
         Extra *e = extra_ui(room.cards[seat]);
         u32 ip = 0;
-        if (e && e->named && !e->gone && e->card_received != FACE_ALL && !art_whole(e) && e->card_tries < 40) {
+        int real = e && art_whole(e) && (room.native[seat] || t < room.card_since[seat] + 300);   /* (the game shows the whole one itself: not without ARCropolis) */
+        if (e && e->named && !e->gone && e->card_received != FACE_ALL && !real && e->card_tries < 40) {
             /* Card and icon requests share one send queue. Allow time for the
              * portrait to arrive, without blocking icons on older clients. */
             if (t - e->card_asked >= 450) {
