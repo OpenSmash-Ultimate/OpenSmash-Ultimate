@@ -212,13 +212,13 @@ namespace OpenSmash.Core.Bench
             double passScale = ParseScale(pass.RenderScale.ToString("0.###", CultureInfo.InvariantCulture), out _);
             if (curAuto)
             {
-                if (!pass.RenderScaleAuto && passScale < 1.0 - 0.001)
+                if (!pass.RenderScaleAuto)
                     return new OpenSmashBenchGateCheck
                     {
                         Ok = false,
                         Code = "scale_raised",
-                        Reason = "Render scale (Auto) is higher than what passed the benchmark ("
-                                 + passScale.ToString("0.##", CultureInfo.InvariantCulture) + "x). Lower it back or re-run the benchmark.",
+                        Reason = "Render scale (Auto) can exceed what passed the benchmark ("
+                                 + passScale.ToString("0.##", CultureInfo.InvariantCulture) + "x). Pick a fixed scale or re-run the benchmark.",
                     };
             }
             else if (curScale > passScale + 0.001)

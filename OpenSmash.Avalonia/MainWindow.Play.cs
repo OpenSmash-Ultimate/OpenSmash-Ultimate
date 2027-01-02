@@ -38,7 +38,8 @@ public sealed partial class MainWindow
             if (stop.IsCancellationRequested || !Surface.ValidateSettingsForPlay()) return;
             if (Surface.OnOfficialServers && Surface.PrivatePlay == null)
             {
-                if (stop.IsCancellationRequested || !await OpenSmashBenchGate(p)) return;
+                bool isPublicOfficial = Surface.GetSetting("lobby") == OpenSmash.Core.OnlineSettings.Official;
+                if (isPublicOfficial && (stop.IsCancellationRequested || !await OpenSmashBenchGate(p))) return;
                 if (!_playOfflineOnce)
                 {
                     if (stop.IsCancellationRequested || !await RoomsAnswered(p.Root)) return;
@@ -153,6 +154,7 @@ public sealed partial class MainWindow
 
     void StartEnded()
     {
+        _playOfflineOnce = false;
         _startStop = null; Surface.UnseenOver(); Surface.GameUnseen = false; Surface.TakePadsBack(); Surface.StartingGame = false; Surface.StartStopping = false; Surface.StartCanStop = true; Surface.InvalidateVisual();
         if (_closeAfterStart && !_closed) { _closeAfterStart = false; Close(); }
     }

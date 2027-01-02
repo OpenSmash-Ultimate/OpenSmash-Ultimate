@@ -62,6 +62,11 @@ static class BenchChecks
         var pass1 = new OpenSmashBenchPassRecord { Eligible = true, RenderScale = 1.0, RenderScaleAuto = false, Renderer = "vulkan", Gpu = "NVIDIA GeForce RTX 4070", FpsAvg = 60.0, LatePct = 0.2 };
         check(OpenSmashBenchFallback.EvaluateGate(pass1, "1", "vulkan", new[] { "NVIDIA GeForce RTX 4070" }).Ok, "os bench gate: exact match passes");
         check(OpenSmashBenchFallback.EvaluateGate(pass1, "0.5", "vulkan", new[] { "NVIDIA GeForce RTX 4070" }).Ok, "os bench gate: lower scale stays valid");
+        g = OpenSmashBenchFallback.EvaluateGate(pass1, "auto", "vulkan", new[] { "NVIDIA GeForce RTX 4070" });
+        check(!g.Ok && g.Code == "scale_raised", "os bench gate: auto blocked when only fixed 1.0x passed (1440p/4K auto > 1x)");
+        var passAuto = new OpenSmashBenchPassRecord { Eligible = true, RenderScale = 1.0, RenderScaleAuto = true, Renderer = "vulkan", Gpu = "NVIDIA GeForce RTX 4070" };
+        check(OpenSmashBenchFallback.EvaluateGate(passAuto, "auto", "vulkan", new[] { "NVIDIA GeForce RTX 4070" }).Ok, "os bench gate: auto passes when auto passed");
+        check(OpenSmashBenchFallback.EvaluateGate(passAuto, "1", "vulkan", new[] { "NVIDIA GeForce RTX 4070" }).Ok, "os bench gate: fixed 1.0x stays valid when auto passed");
         g = OpenSmashBenchFallback.EvaluateGate(pass1, "1.5", "vulkan", new[] { "NVIDIA GeForce RTX 4070" });
         check(!g.Ok && g.Code == "scale_raised", "os bench gate: raising scale invalidates");
         g = OpenSmashBenchFallback.EvaluateGate(pass1, "1", "direct3d11", new[] { "NVIDIA GeForce RTX 4070" });

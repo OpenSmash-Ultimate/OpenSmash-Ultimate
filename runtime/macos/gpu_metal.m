@@ -4807,6 +4807,7 @@ void gfx_present(u64 guest, u32 width, u32 height) {
             save_bmp(back, "ps", path);   /* (through a draw: the drawable is BGRA) */
             fprintf(stderr, "[gfx] screenshot: %s\n", path);
         }
+        display_before_present();
         [command() presentDrawable:drawable];
     }
     capture_window[0] = 0;
@@ -4887,7 +4888,7 @@ static WINDOWS_BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c) {
                 if (scale > 4) scale = 4;
             }
         }
-        if (scale < 0.5f || scale > 4) scale = 1;
+        if (scale < 0.25f || scale > 4) scale = 1;
         render_scale = scale;
         u32 pw, ph;
         scaled_size(1920, 1080, &pw, &ph);

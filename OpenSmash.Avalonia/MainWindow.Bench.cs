@@ -115,6 +115,7 @@ public sealed partial class MainWindow
                     ["SSBU_BENCH_SECONDS"] = "60",
                     ["SSBU_BENCH_OUT"] = resultFile,
                     ["SSBU_BENCH_FAIL_FAST"] = "1",
+                    ["SSBU_FRAME_RATE"] = "60",
                     ["SSBU_NET_RELAY"] = "off",
                     ["SSBU_AUDIO_MUTE"] = "1",
                     ["SSBU_BENCH_GATE"] = "0",
@@ -271,14 +272,17 @@ public sealed partial class MainWindow
                 if (res.AppliedBlackBg) changes["stage_bg"] = "black";
                 if (changes.Count > 0)
                 {
+                    bool appliedOk;
                     await _arenaTurn.WaitAsync();
                     try
                     {
                         var setRes = await _arena.SetSettingsAsync(changes);
+                        appliedOk = setRes.Ok;
                         if (setRes.Ok) _arenaRead = null;   // re-read Arena rows so Settings > SSBU Arena reflects Applied values
                         else Surface.Alert("SSBU Arena", "Could not apply settings: " + setRes.Message);
                     }
                     finally { _arenaTurn.Release(); }
+                    if (!appliedOk) return;
                     await ArenaLook(force: true);
                     _ = ArenaReadRows();
                 }

@@ -26,6 +26,42 @@ static unsigned long long *g_pb_t;
 static volatile int g_pb_n;
 static int g_pb_fail_fast;
 
+static inline int pb_load_i32(volatile int *p) {
+#ifdef _WIN32
+    return (int)InterlockedCompareExchange((volatile LONG *)p, 0, 0);
+#else
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+#endif
+}
+static inline void pb_store_i32(volatile int *p, int v) {
+#ifdef _WIN32
+    InterlockedExchange((volatile LONG *)p, (LONG)v);
+#else
+    __atomic_store_n(p, v, __ATOMIC_RELEASE);
+#endif
+}
+static inline int pb_cas_i32(volatile int *p, int expected, int desired) {
+#ifdef _WIN32
+    return InterlockedCompareExchange((volatile LONG *)p, (LONG)desired, (LONG)expected) == (LONG)expected;
+#else
+    return __atomic_compare_exchange_n(p, &expected, desired, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+#endif
+}
+static inline unsigned long long pb_load_u64(volatile unsigned long long *p) {
+#ifdef _WIN32
+    return (unsigned long long)InterlockedCompareExchange64((volatile LONG64 *)p, 0, 0);
+#else
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+#endif
+}
+static inline void pb_store_u64(volatile unsigned long long *p, unsigned long long v) {
+#ifdef _WIN32
+    InterlockedExchange64((volatile LONG64 *)p, (LONG64)v);
+#else
+    __atomic_store_n(p, v, __ATOMIC_RELEASE);
+#endif
+}
+
 int pb_on(void) {
     if (g_pb_on < 0) {
         const char *e = getenv("SSBU_BENCH_OUT");
@@ -40,33 +76,34 @@ int pb_on(void) {
 }
 
 void pb_match_start(void) {
-    if (!pb_on() || g_pb_rec != 0) return;
+    if (!pb_on() || pb_load_i32(&g_pb_rec) != 0) return;
     if (!g_pb_t) g_pb_t = calloc(PB_MAXF, sizeof *g_pb_t);
-    g_pb_n = 0;
+    pb_store_i32(&g_pb_n, 0);
     g_pb_fail_fast = 0;
-    g_pb_match_ns = rt_now_ns();
-    g_pb_rec = 1;
+    pb_store_u64(&g_pb_match_ns, rt_now_ns());
+    pb_store_i32(&g_pb_rec, 1);
     fprintf(stderr, "[pbench] fight started: settling for 3s before measuring\n");
     fflush(stderr);
 }
 
 static void pb_present(void) {
     if (g_pb_on <= 0) { if (g_pb_on == 0 || !pb_on()) return; }
-    int st = g_pb_rec;
+    int st = pb_load_i32(&g_pb_rec);
     if (st != 1 && st != 2) return;
     unsigned long long now = rt_now_ns();
     if (st == 1) {
-        if (now - g_pb_match_ns < PB_SETTLE_NS) return;
-        g_pb_rec_t0_ns = now;
-        g_pb_rec = 2;
+        unsigned long long t0 = pb_load_u64(&g_pb_match_ns);
+        if (now <= t0 || now - t0 < PB_SETTLE_NS) return;
+        pb_store_u64(&g_pb_rec_t0_ns, now);
+        pb_store_i32(&g_pb_rec, 2);
         fprintf(stderr, "[pbench] measuring match frame times\n");
         fflush(stderr);
     }
     if (!g_pb_t) return;
-    int i = g_pb_n;
+    int i = pb_load_i32(&g_pb_n);
     if (i < PB_MAXF) {
         g_pb_t[i] = now;
-        g_pb_n = i + 1;
+        pb_store_i32(&g_pb_n, i + 1);
     }
 }
 
@@ -113,13 +150,15 @@ static void pb_compute_stats(int n, double *out_sec, double *out_fps, double *ou
 }
 
 int pb_check_fail_fast(void) {
-    if (!pb_on() || g_pb_rec != 2 || !g_pb_t) return 0;
+    if (!pb_on() || pb_load_i32(&g_pb_rec) != 2 || !g_pb_t) return 0;
     const char *ff = getenv("SSBU_BENCH_FAIL_FAST");
     if (ff && ff[0] == '0') return 0;
     unsigned long long now = rt_now_ns();
-    double elapsed = (double)(now - g_pb_rec_t0_ns) / 1e9;
+    unsigned long long t0 = pb_load_u64(&g_pb_rec_t0_ns);
+    if (now <= t0) return 0;
+    double elapsed = (double)(now - t0) / 1e9;
     if (elapsed < PB_FAIL_FAST_S) return 0;
-    int n = g_pb_n;
+    int n = pb_load_i32(&g_pb_n);
     if (n < 61) return 0;
     double fps = 0, late_pct = 0;
     pb_compute_stats(n, NULL, &fps, NULL, NULL, NULL, NULL, NULL, NULL, &late_pct, NULL);
@@ -134,9 +173,10 @@ int pb_check_fail_fast(void) {
 
 void pb_finish(int ok, const char *err) {
     if (!pb_on()) return;
-    if (g_pb_rec == 3) return;
-    g_pb_rec = 3;
-    int n = g_pb_n, m = n > 1 ? n - 1 : 0;
+    int prev = pb_load_i32(&g_pb_rec);
+    if (prev == 3) return;
+    if (!pb_cas_i32(&g_pb_rec, prev, 3)) return;
+    int n = pb_load_i32(&g_pb_n), m = n > 1 ? n - 1 : 0;
     double sec = 0, fps = 0, low1 = 0, avg = 0, p50 = 0, p95 = 0, p99 = 0, mx = 0, late = 0;
     long long stut = 0;
     pb_compute_stats(n, &sec, &fps, &low1, &avg, &p50, &p95, &p99, &mx, &late, &stut);
@@ -231,11 +271,15 @@ int pb_bench_gate_ok(char *why, size_t cap) {
     }
     double pass_scale = 1.0;
     int pass_auto = strstr(buf, "\"render_scale_auto\":true") || strstr(buf, "\"render_scale_auto\": true");
-    if (pb_json_num(buf, "\"render_scale\"", &pass_scale) && pass_scale < 0.25) pass_scale = 0.25;
+    if (!pb_json_num(buf, "\"render_scale\"", &pass_scale)) {
+        snprintf(why, cap, "benchmark pass missing render_scale");
+        return 0;
+    }
+    if (pass_scale < 0.25) pass_scale = 0.25;
     float cur_rs = display_render_scale();
     if (cur_rs <= 0) {
-        if (!pass_auto && pass_scale < 1.0 - 0.001) {
-            snprintf(why, cap, "render_scale auto exceeds benchmark pass %.2fx", pass_scale);
+        if (!pass_auto) {
+            snprintf(why, cap, "render_scale auto can exceed benchmark pass %.2fx", pass_scale);
             return 0;
         }
     } else if ((double)cur_rs > pass_scale + 0.001) {
@@ -245,8 +289,8 @@ int pb_bench_gate_ok(char *why, size_t cap) {
     char pass_ren[32] = "";
     if (pb_json_str(buf, "\"renderer\"", pass_ren, sizeof pass_ren) && pass_ren[0] && _stricmp(pass_ren, "auto")) {
         const char *cur_ren = renderer_name(display_renderer());
-        if (cur_ren && *cur_ren && _stricmp(cur_ren, "auto") && _stricmp(cur_ren, pass_ren)) {
-            snprintf(why, cap, "renderer %s differs from benchmark pass (%s)", cur_ren, pass_ren);
+        if (!cur_ren || !*cur_ren || _stricmp(cur_ren, pass_ren)) {
+            snprintf(why, cap, "renderer %s differs from benchmark pass (%s)", cur_ren && *cur_ren ? cur_ren : "auto", pass_ren);
             return 0;
         }
     }
