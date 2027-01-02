@@ -52,6 +52,7 @@ static class PadTourChecks
                 case "profile": return (bool)Get("_fighterPickOpen")! ? "comp:pick:" + (((System.Collections.IList)Call("FighterEntries")!)[(int)Get("_fighterSel")!] ?? "") : (string)Get("_profSel")!;
                 case "presets": return (string)Get("_presetFocus")! is { Length: > 0 } f ? f : (string)Get("_presetFramed")!;
                 case "mods_downloads": return (string)Get("_dlFocus")!;
+                case "progress": return (string)Get("_progFocus")!;
                 case "setup_modding": var ids = (string[])Of("PluginActionIds")!; return ids[Math.Clamp(sel, 0, ids.Length - 1)];
                 case "mods":
                     if ((string)Get("_modBar")! is { Length: > 0 } bar) return bar;
@@ -67,7 +68,7 @@ static class PadTourChecks
             }
         }
         // (the header is walked with the shoulders, the bars and the window's own buttons are the mouse's; a switch is its row)
-        bool Mine(string id) => !(id is "min" or "max" or "close" or "brand" or "log" or "modscroll" or "setscroll" or "play:back" or "modfind" or "modfind:clear" or "setup:tab:0" or "setup:tab:1" or "news:before" or "news:after" || id.StartsWith("nav:") || id.StartsWith("win:") || id.EndsWith(":block") || id.StartsWith("comp:bar:") || id == "comp:fighter:panel");
+        bool Mine(string id) => !(id is "min" or "max" or "close" or "brand" or "log" or "prog:log" or "job:strip" or "modscroll" or "setscroll" or "play:back" or "modfind" or "modfind:clear" or "setup:tab:0" or "setup:tab:1" or "news:before" or "news:after" || id.StartsWith("nav:") || id.StartsWith("win:") || id.EndsWith(":block") || id.StartsWith("comp:bar:") || id == "comp:fighter:panel");
         string Row(string id)
         {
             var words = id.Split(':');
@@ -124,6 +125,7 @@ static class PadTourChecks
         string list = JsonSerializer.Serialize(new { mods }), few = JsonSerializer.Serialize(new { mods = mods.Take(2) });
         Tour("mods menu", () => { s.SetMods(list); s.Navigate("mods_home"); });
         Tour("downloads", () => { s.ModQueue.Clear(); s.ModsDone.Clear(); for (int i = 0; i < 9; i++) { s.ModBegins(new("", "", "Mod " + i)); s.ModEnds(i % 3 == 0 ? "Stopped" : "Installed", i % 3 != 0); } s.ModBegins(new("", "", "Mod 9")); for (int i = 10; i < 14; i++) s.ModQueue.Add(new("", "", "Mod " + i)); s.Navigate("mods_downloads"); }); s.ModEnds("Stopped", false); s.ModQueue.Clear(); s.ModsDone.Clear();
+        Tour("progress", () => { s.ModQueue.Clear(); s.ModsDone.Clear(); int j1 = s.ProgressJobs.Begin("build", "Build", Path.Combine(root, "b.log"), canCancel: true, step: "Compiling", fraction: .5f); s.ProgressJobs.Line(j1, "step 1"); s.ProgressJobs.Enqueue("mods", "Wait Mod", "Waiting"); int j2 = s.ProgressJobs.Begin("shaders", "Shaders", step: "Done"); s.ProgressJobs.Finish(j2, ProgressStatus.Done); s.Navigate("progress"); }); s.ModQueue.Clear(); s.ModsDone.Clear(); foreach (var a in s.ProgressJobs.Snapshots().Active) s.ProgressJobs.Finish(a.Id, ProgressStatus.Stopped, recordUnseen: false); foreach (var q in s.ProgressJobs.Snapshots().Queued) s.ProgressJobs.RemoveQueued(q.Id);
         Tour("mods none", () => { s.SetMods("{\"mods\":[]}"); s.Navigate("mods"); });
         Tour("mods few", () => { s.SetMods(few); s.Navigate("mods"); });
         Tour("mods many", () => { s.SetMods(list); s.Navigate("mods"); });

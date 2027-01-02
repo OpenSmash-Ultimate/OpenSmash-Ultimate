@@ -15,6 +15,7 @@ public sealed partial class MainWindow
     const string HdrPage = "https://github.com/HDR-Development/HewDraw-Remix";
     CancellationTokenSource? _hdrCancel;
     bool _closeAfterHdr, _hdrPluginsChecked;
+    int? _activeHdrJobId;
 
     async Task HdrAction(string id)
     {
@@ -54,6 +55,7 @@ public sealed partial class MainWindow
         bool update = before.InstalledVersion != null && before.Phase != HdrPhase.Incomplete;
         await HdrJob(update ? "Updating HDR" : "Installing HDR", async cancel =>
         {
+            bool stopped = false;
             try
             {
                 if (before.Phase == HdrPhase.Incomplete && File.Exists(files.JournalPath))
@@ -63,7 +65,7 @@ public sealed partial class MainWindow
                     catch (InvalidOperationException e) { Updater.Log(p.Root, "HDR: repair of a stopped replace: " + e.Message); }
                     files.Forget();
                     var now = files.Look(null);
-                    if (now.Phase == HdrPhase.Ready) return;
+                    if (now.Phase == HdrPhase.Ready) return (ProgressStatus.Done, "");
                     update = now.InstalledVersion != null && now.Phase != HdrPhase.Incomplete;
                 }
                 // the download and unpacking are the bar's first 60%, HDR's plugins built into the game the rest
@@ -76,12 +78,13 @@ public sealed partial class MainWindow
                     Updater.Log(p.Root, "HDR: the plugin build after the install stopped: " + e.Message);
                 }
             }
-            catch (OperationCanceledException) { Updater.Log(p.Root, "HDR: " + (update ? "update" : "install") + " cancelled"); }
+            catch (OperationCanceledException) { stopped = true; Updater.Log(p.Root, "HDR: " + (update ? "update" : "install") + " cancelled"); }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 Surface.HdrError = e.Message;
                 Updater.Log(p.Root, "HDR: " + (update ? "update" : "install") + " failed: " + e.Message);
             }
+            return stopped ? (ProgressStatus.Stopped, "") : Surface.HdrError is { Length: > 0 } err ? (ProgressStatus.Failed, err) : (ProgressStatus.Done, "");
         });
         await HdrModsChanged();
         return Surface.HdrStatus().Phase == HdrPhase.Ready;
@@ -101,6 +104,7 @@ public sealed partial class MainWindow
                 await HdrTool("os_mods.py", ["apply"], CancellationToken.None);
             }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { failed = e.Message; }
+            return failed != "" ? (ProgressStatus.Failed, failed) : (ProgressStatus.Done, "");
         }, counted: false);
         await HdrModsChanged();
         if (failed != "" && !_closed) Surface.Alert("Could not uninstall HDR", failed);
@@ -117,16 +121,24 @@ public sealed partial class MainWindow
 
     // One job at a time, as for the other mod work: everything that would change the mods or start the game waits for it.
     // counted: it shows a percent and can be cancelled.
-    async Task HdrJob(string label, Func<CancellationToken, Task> work, bool counted = true)
+    async Task<bool> HdrJob(string label, Func<CancellationToken, Task<(ProgressStatus Status, string Error)>> work, bool counted = true)
     {
         _modMutationVersion++;
         var cancel = new CancellationTokenSource();
         if (counted) _hdrCancel = cancel;
         Surface.HdrJobStart(label, counted);
+        string? logPath = _project?.PathIn("build", "logs", "hdr.log");
+        int trackedId = BeginTrackedJob("hdr", label, logPath, counted ? HdrStop : null, label, counted ? 0 : -1);
+        _activeHdrJobId = trackedId;
         using var alone = counted ? WorksAlone() : null;   // (WindowsChrome.cs)
-        try { await work(cancel.Token); }
+        ProgressStatus status = ProgressStatus.Failed; string err = "";
+        try { (status, err) = await work(cancel.Token); return status == ProgressStatus.Done; }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { status = ProgressStatus.Stopped; throw; }
+        catch (Exception error) { err = error.Message; throw; }
         finally
         {
+            if (_activeHdrJobId == trackedId) _activeHdrJobId = null;
+            EndTrackedJob(trackedId, status, status == ProgressStatus.Failed ? err : "", recordUnseen: status == ProgressStatus.Failed);
             _hdrCancel = null;
             Surface.HdrJobEnd();
             if (_closeAfterHdr) Close();
@@ -156,11 +168,14 @@ public sealed partial class MainWindow
         if (BuildsGame(script, args.FirstOrDefault() ?? "")) await EndShaders();
         if (ShaderGate.ChangesMods(script, args.FirstOrDefault() ?? "")) await EndStoring();
         var output = new StringBuilder();
+        var trackedId = _activeHdrJobId;
+        string? logPath = p.PathIn("build", "logs", "hdr.log");
         int exit = await ProcessRunner.Run(new Command(p.Python, [p.PathIn("tools", script), .. args], p.Root), line =>
         {
+            ProgressLine(trackedId, line);
             output.AppendLine(line);
-            if (to > from && HdrInstall.Percent(line) is { } n) Dispatcher.UIThread.Post(() => Surface.HdrJobPercent(from + (to - from) * n / 100));
-        }, cancel);
+            if (to > from && HdrInstall.Percent(line) is { } n) Dispatcher.UIThread.Post(() => { int pct = from + (to - from) * n / 100; Surface.HdrJobPercent(pct); ProgressStep(trackedId, null, pct / 100f); });
+        }, cancel, logPath: logPath);
         string text = output.ToString();
         if (HdrFailure(script, exit, text) is { } why) throw new InvalidOperationException(why);
         return text;
@@ -279,13 +294,15 @@ public sealed partial class MainWindow
         Updater.Log(root, "HDR: its plugins aren't ready (" + why + "): updating them before the start");
         await InTheOpen(() => HdrJob("Updating HDR's plugins", async cancel =>
         {
+            bool stopped = false;
             try { await HdrTool("os_mods.py", ["build"], cancel, 0, 100); _hdrPluginsChecked = true; }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) { stopped = true; }
             catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
             {
                 failed = e.Message;
                 Updater.Log(root, "HDR: the plugin update before the start failed: " + e.Message);
             }
+            return stopped ? (ProgressStatus.Stopped, "") : failed != "" ? (ProgressStatus.Failed, failed) : (ProgressStatus.Done, "");
         }));
         if (failed != "" && !_closed) Surface.Alert("HDR couldn't start", UiLocale.Text("Its plugins couldn't be updated, and it doesn't run on the old ones.") + "\n\n" + why + "\n\n" + failed);
         return _hdrPluginsChecked && !_closed;

@@ -305,6 +305,8 @@ public sealed partial class MainWindow
         string launcherBefore=LauncherStamp();
         bool successor=false;   // (another launcher took this one's place and is starting: UpdateLauncher.cs)
         BetaStart(p,"update");   // (a pre-release's own data: MainWindow.BetaData.cs)
+        int updateJobId=BeginTrackedJob("update","Updating OpenSmash",p.PathIn("build","logs","source_update.log"),step:"Updating OpenSmash");
+        _activeUpdateJobId=updateJobId;_userStoppedBuild=false;
         using(WorksAlone())   // (WindowsChrome.cs; right before the try: it is held for all of it)
         try
         {
@@ -339,7 +341,7 @@ public sealed partial class MainWindow
                 // with the SDK or the newest release's - so it is not built a second time; it is used from the next start)
                 if(p.Platform==DesktopPlatform.Windows&&_releaseCommit==null&&fingerprint!=UpdateState.LauncherFingerprint(p)&&CanBuildSharedLauncher()&&await DotnetSdkAvailable())UpdateState.Mark(UpdateState.LauncherMarker(p),after);
                 launcherReplaced=LauncherStamp()!=launcherBefore;   // (Windows: only when this program is the folder's OpenSmash.exe)
-                Surface.SetWorkStep("Updating Python packages");stage="python packages";
+                Surface.SetWorkStep("Updating Python packages");stage="python packages";ProgressStep(updateJobId,"Updating Python packages");
                 if(p.Platform==DesktopPlatform.Windows)await EnsureToolsPython(force:true);
                 else await RunUpdateStep(Commands.PythonSetup(p),"python_setup.log");
             }
@@ -349,11 +351,18 @@ public sealed partial class MainWindow
             if(!restart&&!_updateHere&&_releaseCommit==null&&InstallsLauncher(p)&&!Updater.DevCopy(p.Root))successor=await TakeMainLauncher(p);
         }
         catch(Exception error){failure=error.Message;failureError=error;}
-        finally{_updateBusy=false;Surface.OperationRunning=false;Surface.InvalidateVisual();if(successor)Close();}
+        finally
+        {
+            if(_activeUpdateJobId==updateJobId)_activeUpdateJobId=null;
+            bool stopped=failureError is OperationCanceledException and not TaskCanceledException;
+            EndTrackedJob(updateJobId,successor||failure.Length==0?ProgressStatus.Done:stopped?ProgressStatus.Stopped:ProgressStatus.Failed,failure.Length==0||stopped?"":StepSays(failure,failureError),recordUnseen:!stopped&&failure.Length>0);
+            _updateBusy=false;Surface.OperationRunning=false;Surface.InvalidateVisual();if(successor)Close();
+        }
         if(!successor)UpdateOver(p,UpdateWrong(failureError),stage);
         if(_closed||successor)return;
         if(failure.Length>0)
         {
+            if(_userStoppedBuild&&failureError is OperationCanceledException){_userStoppedBuild=false;return;}
             string line=failureError!=null&&failureError is not OperationCanceledException?ReportUpdateStop(p,failureError,stage):"";   // (v0.5.5: MainWindow.SetupReports.cs)
             failure=StepSays(failure,failureError);
             Surface.SetUpdateResult("error","Update did not finish: "+failure);

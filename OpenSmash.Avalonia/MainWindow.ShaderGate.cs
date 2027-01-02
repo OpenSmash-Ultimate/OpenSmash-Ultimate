@@ -18,6 +18,7 @@ public sealed partial class MainWindow
     bool _gateAnew;           // (another renderer was chosen: asked again as soon as nothing runs)
     string? _drawnBy;         // (the renderer the last answer was for)
     bool _hoursSaid;          // (the game's own menu chose Direct3D 11: said once its preparation has begun)
+    bool _shaderInterruptedForBuild, _shaderCancelledForRenderer;
     DispatcherTimer? _gateTimer;
     static bool ShadersByHand=>Environment.GetEnvironmentVariable("OPENSMASH_SHADERS_AUTO")=="0";
 
@@ -74,6 +75,8 @@ public sealed partial class MainWindow
             var state=await ShaderAnswer(_project!);
             if(_closed||gate!=_gate||_shaderCancel!=null||_gateAnew)return;   // (_gateAnew: the answer is for the renderer of before)
             GateDo(gate.Answered(state,DateTime.UtcNow));
+            if(gate.Now==ShaderGate.Phase.Ready&&_activeShaderJobId!=null){EndTrackedJob(_activeShaderJobId,ProgressStatus.Done);_activeShaderJobId=null;Surface.ActiveShaderProgressId=null;}
+            else if(gate.Now==ShaderGate.Phase.Failed&&_activeShaderJobId!=null){EndTrackedJob(_activeShaderJobId,ProgressStatus.Failed,FormatShaderError(gate));_activeShaderJobId=null;Surface.ActiveShaderProgressId=null;}
             _hoursSaid=draws=="direct3d11"&&_drawnBy is { } before&&before!=draws&&gate.Now==ShaderGate.Phase.Preparing&&!ShaderGate.Off;_drawnBy=draws;
         }
     }
@@ -90,7 +93,7 @@ public sealed partial class MainWindow
     void ShadersOfAnotherRenderer()
     {
         if(Shaders()==null||RendererSet()==_drawnBy)return;
-        _drawnBy=RendererSet();_hoursSaid=false;_gateAnew=true;_shaderCancel?.Cancel();
+        _drawnBy=RendererSet();_hoursSaid=false;_gateAnew=true;_shaderCancelledForRenderer=true;_shaderCancel?.Cancel();
     }
 
     /// <summary>chosen in the game's own menu, where nothing asks: said here, with the way back</summary>
@@ -129,20 +132,69 @@ public sealed partial class MainWindow
     /// <summary>how far they are, at the bottom and on the setup's page: with the last one done, or stopped, the setup says so, in the taskbar too</summary>
     void ShadersShown(){bool stopped=Surface.ShadersStopped;Surface.ShowShaderProgress();if((Surface.SetupShaders()||Surface.ShadersStopped&&!stopped)&&!_closed)AskForAttention();}
 
+    static string FormatShaderError(ShaderGate gate)
+    {
+        string cause=OpenSmash.Launcher.UiLocale.Text(gate.Cause);
+        return gate.Why==""?cause:cause+"\n"+gate.Why;
+    }
+
     async Task CompileShaders(string priority)
     {
         if(_shaderCancel!=null||_closed||SaidBusy())return;
         if(_project?.IsBuilt!=true){Surface.Alert("Build the game first","Finish installing the game before compiling shaders.");return;}
-        var p=RequireProject();var gate=Shaders()??new ShaderGate(p.Root);using var cancel=new CancellationTokenSource();_shaderCancel=cancel;int? exit;
-        await EndStoring();
-        try{exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority],p.Root),_=>{},cancel.Token,logPath:p.PathIn("build","logs","shader_window.log"));}
-        catch(OperationCanceledException){exit=ShaderGate.Stopped;}
-        catch(Exception){exit=null;}   // (whatever kept it from running: said as a failure, never a Play that waits)
-        if(_shaderCancel!=cancel)return;   // (it hung and was given up: ShaderRunHangs)
-        _shaderCancel=null;bool byUs=cancel.IsCancellationRequested;
-        if(byUs)exit=ShaderGate.Stopped;   // (this launcher stopped it: no failure)
-        if(_closed||gate!=_gate)return;
-        GateDo(gate.Ended(exit,byUs));ShaderFailureSaid(p,gate);
+        var p=RequireProject();var gate=Shaders()??new ShaderGate(p.Root);using var cancel=new CancellationTokenSource();_shaderCancel=cancel;int? exit=null;
+        _shaderCancelledByUser=_shaderInterruptedForBuild=_shaderCancelledForRenderer=false;
+        string logPath=p.PathIn("build","logs","shader_window.log");
+        int jobId=BeginTrackedJob("shaders","Preparing shaders",logPath,StopShadersFromProgress,"Preparing shaders",resumeId:_activeShaderJobId);
+        _activeShaderJobId=jobId;Surface.ActiveShaderProgressId=jobId;
+        bool jobHandled=false;
+        try
+        {
+            await EndStoring();
+            try{exit=await ProcessRunner.Run(new Command(p.Python,[p.PathIn("tools","shader_aot.py"),"--priority",priority],p.Root),line=>ProgressLine(jobId,line),cancel.Token,logPath:logPath);}
+            catch(OperationCanceledException){exit=ShaderGate.Stopped;}
+            catch(Exception error){ProgressLine(jobId,"ERROR: "+error.Message);exit=null;}   // (whatever kept it from running: said as a failure, never a Play that waits)
+            if(_shaderCancel!=cancel)return;   // (it hung and was given up: ShaderRunHangs)
+            _shaderCancel=null;bool byUs=cancel.IsCancellationRequested;
+            if(byUs)exit=ShaderGate.Stopped;   // (this launcher stopped it: no failure)
+            if(_closed||gate!=_gate)return;
+            var next=gate.Ended(exit,byUs);
+            if(_shaderInterruptedForBuild)
+            {
+                EndTrackedJob(jobId,ProgressStatus.Stopped,"Paused for build",recordUnseen:false);
+                _activeShaderJobId=null;Surface.ActiveShaderProgressId=null;jobHandled=true;
+            }
+            else if(_shaderCancelledByUser||_shaderCancelledForRenderer)
+            {
+                EndTrackedJob(jobId,ProgressStatus.Stopped,"Stopped",recordUnseen:false);
+                _activeShaderJobId=null;Surface.ActiveShaderProgressId=null;jobHandled=true;
+            }
+            else if(next==ShaderGate.Next.Later&&gate.Now==ShaderGate.Phase.Preparing)
+            {
+                ProgressRestart(jobId,"exit "+(exit?.ToString()??"stopped"));
+                jobHandled=true;
+            }
+            else if(gate.Now==ShaderGate.Phase.Failed)
+            {
+                EndTrackedJob(jobId,ProgressStatus.Failed,FormatShaderError(gate));
+                _activeShaderJobId=null;Surface.ActiveShaderProgressId=null;jobHandled=true;
+            }
+            else if(gate.Now==ShaderGate.Phase.Ready)
+            {
+                EndTrackedJob(jobId,ProgressStatus.Done);
+                _activeShaderJobId=null;Surface.ActiveShaderProgressId=null;jobHandled=true;
+            }
+            GateDo(next);ShaderFailureSaid(p,gate);
+        }
+        finally
+        {
+            if(_shaderCancel==cancel)_shaderCancel=null;
+            if(!jobHandled)
+            {
+                EndTrackedJob(jobId,cancel.IsCancellationRequested?ProgressStatus.Stopped:ProgressStatus.Failed,"",recordUnseen:false);
+                if(_activeShaderJobId==jobId){_activeShaderJobId=null;Surface.ActiveShaderProgressId=null;}
+            }
+        }
     }
 
     /// <summary>before the game is built: the preparation runs build\ssbu.exe, with no window that could be asked to close, and an update
@@ -151,6 +203,7 @@ public sealed partial class MainWindow
     {
         if(_shaderCancel is not { } run||_project is not { } p)return;
         Updater.Log(p.Root,"the preparation of the shaders ended for a build (it goes on after it)");
+        _shaderInterruptedForBuild=true;
         await run.CancelAsync();
         for(int i=0;i<200&&_shaderCancel==run;i++)await Task.Delay(50);   // (until its processes are gone; one that hangs in the driver may never be)
     }
@@ -177,7 +230,13 @@ public sealed partial class MainWindow
         var cancel=_shaderCancel;_shaderCancel=null;
         try{cancel?.Cancel();}catch(ObjectDisposedException){}
         if(_project is not { } p||_gate is not { } gate)return;
-        GateDo(gate.Ended(ShaderGate.Hung));ShaderFailureSaid(p,gate);
+        var next=gate.Ended(ShaderGate.Hung);
+        if(_activeShaderJobId is int jobId)
+        {
+            EndTrackedJob(jobId,ProgressStatus.Failed,FormatShaderError(gate));
+            _activeShaderJobId=null;Surface.ActiveShaderProgressId=null;
+        }
+        GateDo(next);ShaderFailureSaid(p,gate);
     }
 
     void RetryShaders(){if(Shaders() is { } gate)GateDo(gate.Retry());}

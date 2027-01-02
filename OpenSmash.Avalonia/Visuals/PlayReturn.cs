@@ -14,7 +14,8 @@ public sealed partial class ClassicSurface
     }
     // A page and those under it: while one of them is shown the way back is kept.
     static string PartOf(string view) => view switch { ModsHome or "presets" or "mods_browser" or "setup_modding" or DownloadsPage => "mods", "rooms" => "settings", "replay" => "profile", _ => view };
-    void ForgetPlayWay(string view) { if (_playWay != null && PartOf(view) != PartOf(_playWay.View)) _playWay = null; }
+    string SectionOf(string view) => view == ProgressPage ? PartOf(_progressParent) : PartOf(view);
+    void ForgetPlayWay(string view) { if (_playWay != null && SectionOf(view) != SectionOf(_playWay.View)) _playWay = null; }
 
     // Where back leads now. In Settings only from the category that was opened, or from the list of categories.
     bool LeadsToPlay => _playWay is { } way && !IsInstaller && !HasPrompt && way.View == _view && (_view != "settings" || InColumn || !_settingsOpen || way.Tab == _settingsTab);
@@ -32,5 +33,11 @@ public sealed partial class ClassicSurface
         InvalidateVisual();
         return true;
     }
-    void GoBack() { if (!BackToPlay()) Navigate(ParentView); }
+    void GoBack()
+    {
+        if (BackToPlay()) return;
+        bool restorePlay = _view == ProgressPage && _progressParent == "play" && _progressPlayOpen != "";
+        Navigate(ParentView);
+        if (restorePlay) RestoreProgressPlayMenu();
+    }
 }

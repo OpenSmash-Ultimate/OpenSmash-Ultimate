@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
         Surface.ShadersPending=()=>_project?.IsBuilt==true&&(ShadersByHand||Shaders() is {Now:ShaderGate.Phase.Failed});
         Surface.ShadersAtWork=()=>_shaderCancel!=null;
         Surface.RendererChanged+=ShadersOfAnotherRenderer;Surface.SaveDiskChanged=SaveDiskTurned;
+        InitializeProgress();
         if(enableBackgroundActions)WatchShaders();   // (MainWindow.ShaderGate.cs)
         if(enableBackgroundActions)Surface.ActionRequested+=async id=>await Action(id);
         Surface.DragRequested+=e=>
@@ -72,7 +73,7 @@ public sealed partial class MainWindow : Window
             Surface.Focus();
             OpenAtSize();   // (MainWindow.Size.cs)
         };
-        Closed+=(_,_)=>{_closed=true;_modQueueLook?.Stop();KeepSize();_=_fileCheckCancel?.CancelAsync();ArenaClosed();CommunityStop();Surface.CancelChangePrompt();_shaderCancel?.Cancel();_store?.Cancel();};
+        Closed+=(_,_)=>{_closed=true;_modQueueLook?.Stop();DisposeProgress();KeepSize();_=_fileCheckCancel?.CancelAsync();ArenaClosed();CommunityStop();Surface.CancelChangePrompt();_shaderCancel?.Cancel();_store?.Cancel();};
         if(enableBackgroundActions)Activated+=(_,_)=>{if(_opened)_=CheckExternalChanges();};
         if(enableBackgroundActions){Surface.FilesChosen=()=>Dispatcher.UIThread.Post(()=>_=LookAtFiles());Activated+=(_,_)=>LookAgain();}   // (MainWindow.FileCheck.cs)
         if(enableBackgroundActions)Activated+=(_,_)=>_=ArenaLook();   // (installed, updated or started by SSBU Arena itself meanwhile)
@@ -304,6 +305,7 @@ public sealed partial class MainWindow : Window
                     break;
             }
         }
+        catch(OperationCanceledException) when(_userStoppedBuild&&!_closeAfterBuild){_userStoppedBuild=false;}
         catch(Exception error){Surface.Alert("Something went wrong",error.Message.Length<300?PlainCause(error.Message):error.Message);}
     }
 
@@ -368,12 +370,12 @@ public sealed partial class MainWindow : Window
         if(exit==0&&!_closeAfterInstall)OfferSignIn();   // (MainWindow.Account.cs)
     }
     Task<string> Python(string script,params string[] args)=>Python(script,args,null);
-    async Task<string> Python(string script,string[] args,Action<string>? observe,CancellationToken cancellation=default)
+    async Task<string> Python(string script,string[] args,Action<string>? observe,CancellationToken cancellation=default,string? logPath=null)
     {
         var p=RequireProject();var output=new StringBuilder();int exit;
         if(BuildsGame(script,args.FirstOrDefault()??""))await EndShaders();
         if(ShaderGate.ChangesMods(script,args.FirstOrDefault()??"")||script is "data_location.py"&&args.Contains("--move"))await EndStoring();
-        try{exit=await ProcessRunner.Run(new Command(p.Python,new[]{p.PathIn("tools",script)}.Concat(args).ToArray(),p.Root),line=>{output.AppendLine(line);observe?.Invoke(line);},cancellation);}
+        try{exit=await ProcessRunner.Run(new Command(p.Python,new[]{p.PathIn("tools",script)}.Concat(args).ToArray(),p.Root),line=>{output.AppendLine(line);observe?.Invoke(line);},cancellation,logPath:logPath);}
         finally{if(ShaderGate.ChangesMods(script,args.FirstOrDefault()??""))_gateBuild=true;}   // (however short it ran: MainWindow.ShaderGate.cs)
         if(exit!=0)throw new InvalidOperationException(output.Length>0?FetchError(output.ToString()):$"{script} failed (exit {exit}).");
         return output.ToString().Trim();
@@ -428,9 +430,9 @@ public sealed partial class MainWindow : Window
     // The game being built again, after an update or for its plugins, takes minutes: closing the launcher stops it, asked first. What is
     // waiting to be built stays written down, so the next start asks for it again and goes on.
     CancellationTokenSource? _buildStop;bool _closeAfterBuild;
-    CancellationToken BuildStoppable(){_buildStop=new();StopAskedNoMore();return _buildStop.Token;}
+    CancellationToken BuildStoppable(){_buildCancelledByUser=false;_userStoppedBuild=false;_buildStop=new();StopAskedNoMore();return _buildStop.Token;}
     void StopBuildAndClose(){_closeAfterBuild=true;_stopQuestion.Stop();_stopBuild.Stop();if(_buildStop is not{} stop){Close();return;}Surface.SetOperationLabel("Stopping");_=stop.CancelAsync();}
-    void BuildStoppableDone(){_buildStop?.Dispose();_buildStop=null;if(_closeAfterBuild&&!_closed)Close();}
+    void BuildStoppableDone(){if(_buildCancelledByUser&&!_closeAfterBuild)_userStoppedBuild=true;_buildStop?.Dispose();_buildStop=null;_buildCancelledByUser=false;if(_closeAfterBuild&&!_closed)Close();}
     CancellationToken ModStoppable(string name="")
     {
         // (what an earlier one left has to go first: a new note would take it for mods that were there before)
@@ -472,31 +474,37 @@ public sealed partial class MainWindow : Window
         if(cut!=null&&!_closed&&!Surface.HasPrompt)Surface.Alert("Not installed",cut==""?OpenSmash.Launcher.UiLocale.Text("A mod wasn't installed: the launcher closed before it was done. Install it again from Browse mods."):OpenSmash.Launcher.UiLocale.Format("{0} wasn't installed: the launcher closed before it was done. Install it again from Browse mods.",cut));
     }
     /// <summary>a line of os_mods.py while it installs: how far it is and at what, for the strip along the window's bottom</summary>
-    void ModProgress(string line,string name)
+    void ModProgress(string line,string name,int? trackedId)
     {
         if(System.Text.RegularExpressions.Regex.Match(line,@"^LOG percent (\d+)\s*$") is not{Success:true} said)return;
         int percent=Math.Clamp(int.Parse(said.Groups[1].Value),0,100);
         string step=OpenSmash.Launcher.UiLocale.Format(percent<85?"Downloading {0}":percent<92?"Unpacking {0}":"Adding {0} to the game",name);
         var job=Surface.ModNow;   // (a late line is not for the one that comes next)
-        Dispatcher.UIThread.Post(()=>{if(Surface.OperationRunning&&Equals(Surface.ModNow,job)&&!_closingAnyway&&!_modStopped)Surface.SetOperationProgress(step,percent/100f);});
+        Dispatcher.UIThread.Post(()=>{if(Surface.OperationRunning&&Equals(Surface.ModNow,job)&&!_closingAnyway&&!_modStopped){Surface.SetOperationProgress(step,percent/100f);ProgressStep(trackedId,step,percent/100f);}});
     }
     async Task ModCommand(string command,string[]? names=null,bool refresh=true,string? title=null)
     {
         if(Surface.ModsRunning)throw new InvalidOperationException("Close the mod manager before changing mods here.");
         if(Surface.OperationRunning)throw new InvalidOperationException("Wait for the current mod operation to finish.");
-        Surface.SetOperationLabel(command switch {"fetch"=>"Downloading plugins","install"=>"Installing mods","add"=>"Adding mod","update"=>"Updating mods","remove"=>"Removing mods","build"=>"Updating plugins","refresh"=>"Refreshing plugins","apply"=>"Preparing mods","vanilla"=>"Preparing vanilla","switch"=>"Switching mods",_=>"Updating mods"});
+        string opLabel=command switch {"fetch"=>"Downloading plugins","install"=>"Installing mods","add"=>"Adding mod","update"=>"Updating mods","remove"=>"Removing mods","build"=>"Updating plugins","refresh"=>"Refreshing plugins","apply"=>"Preparing mods","vanilla"=>"Preparing vanilla","switch"=>"Switching mods",_=>"Updating mods"};
+        Surface.SetOperationLabel(opLabel);
         _modMutationVersion++;
         _gateLooks=!ShaderGate.ChangesMods("os_mods.py",command);   // (a start's own apply)
         Surface.OperationRunning=true;Surface.InvalidateVisual();
         using var alone=!_updateBusy&&command is "enable" or "disable" or "refresh" or "build" or "fetch" or "install" or "add" or "update"?WorksAlone():null;   // (plugins take minutes to build: WindowsChrome.cs. An update has its own around it)
         bool pluginJob=command is "enable" or "disable" or "refresh" or "build";
         if(pluginJob)Surface.PluginBuildActivity(true);
-        bool installs=command is "install" or "add" or "update",ok=false;string outcome="";title??=OpenSmash.Launcher.UiLocale.Text("the mod");
+        bool installs=command is "install" or "add" or "update",ok=false,stopped=false;string outcome="";title??=OpenSmash.Launcher.UiLocale.Text("the mod");
         if(installs)Surface.ModBegins(new("","",char.ToUpper(title[0])+title[1..]));   // (the Downloads page shows it too)
+        string jobKind=pluginJob||command=="fetch"?"plugins":"mods";
+        string jobName=installs?char.ToUpper(title[0])+title[1..]:opLabel;
+        string? logPath=_project?.PathIn("build","logs",jobKind=="plugins"?"plugin_build.log":"mods.log");
+        var stop=installs?ModStoppable(jobName):command=="build"?BuildStoppable():default;
+        Action? cancel=stop.CanBeCanceled?(installs?StopMod:command=="build"?StopBuildFromProgress:null):null;
+        int trackedId=BeginTrackedJob(jobKind,jobName,logPath,cancel,opLabel);
         try
         {
-        var stop=command is "install" or "add" or "update"?ModStoppable():command=="build"?BuildStoppable():default;
-        var result=ModResult(await Python("os_mods.py",new[]{command}.Concat(names??[]).ToArray(),line=>{if(command is "install" or "update")ModProgress(line,title);if(line.StartsWith("LOG "))Dispatcher.UIThread.Post(()=>{if(command=="fetch")Surface.PluginActivity(true,line[4..]);if(pluginJob&&Surface.OperationRunning)Surface.PluginBuildActivity(true,line[4..]);});},stop));   // (ModLists.cs)
+        var result=ModResult(await Python("os_mods.py",new[]{command}.Concat(names??[]).ToArray(),line=>{ProgressLine(trackedId,line);if(command is "install" or "update")ModProgress(line,title,trackedId);if(line.StartsWith("LOG "))Dispatcher.UIThread.Post(()=>{string clean=line[4..];if(command=="fetch")Surface.PluginActivity(true,clean);if(pluginJob&&Surface.OperationRunning)Surface.PluginBuildActivity(true,clean);if(!installs&&!pluginJob&&!_closingAnyway&&!stop.IsCancellationRequested)ProgressStep(trackedId,clean);});},stop,logPath:logPath));   // (ModLists.cs)
         if(command=="enable"&&names!=null)new ModChanges(RequireProject()).Remember(names);
         if(command is "install" or "add" or "update"&&result.TryGetProperty("names",out var added))
             new ModChanges(RequireProject()).Remember(added.EnumerateArray().Select(n=>n.GetString()!).Where(n=>n!=null));
@@ -504,14 +512,16 @@ public sealed partial class MainWindow : Window
         if(refresh)await RefreshMods();
         if(command is "enable" or "install" or "add" or "update")_dismissedPluginState=PluginPromptState();
         }
-        catch(Exception) when(installs&&_modStopped&&!ok){outcome="Stopped";await ClearStoppedMod();throw new ModStoppedException();}
-        catch(Exception error) when(command is "add" or "install" or "update" or "remove" or "enable" or "disable")
-        {   // (part of it may be done: the list shows what is there now)
+        catch(Exception) when(installs&&_modStopped&&!ok){stopped=true;outcome="Stopped";await ClearStoppedMod();throw new ModStoppedException();}
+        catch(OperationCanceledException) when(command=="build"&&_buildCancelledByUser){stopped=true;outcome="Stopped";if(!_closeAfterBuild)_userStoppedBuild=true;throw;}
+        catch(Exception error)
+        {
             if(!ok)outcome=PlainCause(FetchError(error.Message));
-            try{await RefreshMods();}catch(Exception e) when(e is IOException or InvalidOperationException or JsonException){}
+            if(command is "add" or "install" or "update" or "remove" or "enable" or "disable")   // (part of it may be done: the list shows what is there now)
+                try{await RefreshMods();}catch(Exception e) when(e is IOException or InvalidOperationException or JsonException){}
             throw;
         }
-        finally{ModStoppableDone();if(installs)Surface.ModEnds(outcome,ok);if(pluginJob)Surface.PluginBuildActivity(false);if(!_closingAnyway)Surface.OperationRunning=false;_gateLooks=false;Surface.InvalidateVisual();if(command=="build")BuildStoppableDone();LookAtModQueue(NextMod);}
+        finally{EndTrackedJob(trackedId,ok?ProgressStatus.Done:stopped?ProgressStatus.Stopped:ProgressStatus.Failed,ok||stopped?"":outcome,recordUnseen:!installs);ModStoppableDone();if(installs)Surface.ModEnds(outcome,ok);if(pluginJob)Surface.PluginBuildActivity(false);if(!_closingAnyway)Surface.OperationRunning=false;_gateLooks=false;Surface.InvalidateVisual();if(command=="build")BuildStoppableDone();LookAtModQueue(NextMod);}
     }
     /// <summary>the player stopped it: nothing went wrong</summary>
     sealed class ModStoppedException:Exception;

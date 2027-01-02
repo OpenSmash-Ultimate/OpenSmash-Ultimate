@@ -37,7 +37,7 @@ static class StabilityChecks
             foreach (var (w, h) in new[] { (1080, 1920), (640, 1440), (400, 1500), (640, 360), (3000, 400) })
             {
                 (window.Width, window.Height) = (w, h);
-                foreach (string page in new[] { "play", "mods_home", "mods", "news", "settings", "remap", "profile", "presets", "mods_downloads", "rooms", "setup_modding", "setup" }) { s.Navigate(page); Frame(); Frame(); if (page == "news") { s.Activate("news:0"); Frame(); Frame(); } }
+                foreach (string page in new[] { "play", "mods_home", "mods", "news", "settings", "remap", "profile", "presets", "mods_downloads", "progress", "rooms", "setup_modding", "setup" }) { s.Navigate(page); Frame(); Frame(); if (page == "news") { s.Activate("news:0"); Frame(); Frame(); } }
                 Check(true, $"every page is drawn at {w}x{h}");
             }
             (window.Width, window.Height) = (960, 540);

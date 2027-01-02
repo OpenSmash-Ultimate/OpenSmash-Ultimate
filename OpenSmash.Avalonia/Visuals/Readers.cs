@@ -125,6 +125,7 @@ public sealed partial class ClassicSurface
             case "news": return _newsOpen ? _hover is "news:before" or "news:after" ? _hover : _newsOk || !NewsHasButton ? "news:ok" : "news:open" : "news:" + _newsSel;
             case "presets": return _presetFocus;
             case DownloadsPage: return _dlFocus;
+            case ProgressPage: return _progFocus;
             case "profile": return _fighterPickOpen ? _spots.Keys.FirstOrDefault(k => k == _hover && k.StartsWith("comp:pick:")) ?? "comp:pick:" + FighterEntries().ElementAtOrDefault(_fighterSel) : _profSel;
             case "replay": return _keys ? "replay:play" : _hover;
             case "setup_modding": return PluginActionIds[Math.Clamp(_sel, 0, PluginActionIds.Length - 1)];
@@ -159,7 +160,11 @@ public sealed partial class ClassicSurface
             case "nav:back" or "play:back": return (T("Back"), button, null);
             case "nav:profile": return (Joined(T("Profile"), Community.SignedIn ? Community.Me?.Username ?? "" : T("Sign in")), tab, _view is "profile" or "replay");
             case "brand": return ("OpenSmash", button, null);
-            case "log" or "setup_log": return (T("Log"), button, null);
+            case "log" or "setup_log" or "prog:log": return (T("Log"), button, null);
+            case "job:strip": return (_saysOf.GetValueOrDefault(id, T("Progress")), button, null);
+            case "prog:copy": return (_saysOf.GetValueOrDefault(id, T("Copy log")), button, null);
+            case "prog:openlog": return (_saysOf.GetValueOrDefault(id, T("Open log")), button, null);
+            case "prog:stop": return (_saysOf.GetValueOrDefault(id, T("Stop")), button, null);
             case "modfind": return (Joined(T("Search"), _modFind), AutomationControlType.Edit, null);
             case "modfind:clear": return (T("Clear"), button, null);
             case "act:open": return (T("Open folder"), button, null);
@@ -177,7 +182,7 @@ public sealed partial class ClassicSurface
         if (_folders != null && of[0] == "folder" && of[1] == "row" && n >= 0 && n < _folders.Rows.Count) return (_folders.Rows[n].Name, list, _folders.Files != null && _folders.Marked.Contains(_folders.Rows[n].Path) ? true : null);
         switch (of[0])
         {
-            case "nav": string page = of[1]; return (T(page switch { "play" => "Play", "mods" => "Mods", "news" => "News", _ => "Settings" }), tab, page == _view || page == "mods" && PartOf(_view) == page);
+            case "nav": string page = of[1]; return (T(page switch { "play" => "Play", "mods" => "Mods", "news" => "News", _ => "Settings" }), tab, page == SectionOf(_view));
             case "tab" when n >= 0 && n < _settingsTabs.Length: return (T(TabLabel(n)), tab, n == _settingsTab);
             case "tabg" when n >= 0 && n < _settingsTabs.Length: return (T(TabGroup(n)), button, null);
             case "news" when n >= 0 && n < _news.Count: return (Joined(_news[n].Title, _news[n].Subtitle), list, null);
@@ -228,7 +233,7 @@ public sealed partial class ClassicSurface
             }
         if (HomeShown && !HasPrompt && ModsHomeMenu().Items.FirstOrDefault(i => i.Id == id) is { Id.Length: > 0 } way) return (T(way.Label), button, null);
         bool? on = id.StartsWith("comp:tab:") ? (_boardTab == "" ? _profTab : _boardTab) == of[2] : id.StartsWith("setup:tab:") ? n == _setupTab : null;
-        if (id.StartsWith("ps:mod:") || id.StartsWith("dl:job:") || id.StartsWith("dl:done:")) return (_saysOf.GetValueOrDefault(id, ""), list, null);
+        if (id.StartsWith("ps:mod:") || id.StartsWith("dl:job:") || id.StartsWith("dl:done:") || id.StartsWith("prog:job:") || id.StartsWith("prog:mod")) return (_saysOf.GetValueOrDefault(id, ""), list, null);
         if (id.StartsWith(PickRow)) return (_saysOf.GetValueOrDefault(id, ""), tick, _saysOn.Contains(id));   // (PresetPicker.cs)
         return (_saysOf.GetValueOrDefault(id, ""), on != null ? tab : button, on);
     }
@@ -256,6 +261,7 @@ public sealed partial class ClassicSurface
             "replay" when _replay is { Frames.Count: > 0 } r => Sentences([T("Replay"), Joined([.. r.Players.Select((p, i) => Joined(ReplayName(r, i), FighterOf(p)))]), OpenSmash.Core.Arena.ReplayNames.Stage(r.Stage), _replayPlays ? "" : ReplayLength(ReplayFrameNow) + " / " + ReplayLength(r.Frames.Count)]),
             "replay" => Sentences([T("Replay"), T(_replayTrouble)]),
             "presets" => T("Presets"), "mods_browser" => T("Browse mods"), "setup_modding" => T("Plugins"), DownloadsPage => T("Downloads"),
+            ProgressPage => Sentences(SelectedProgressRow(out _) is { } cur ? [T("Progress"), cur.Snap.Name, T(StatusWords(cur.Snap)), cur.Snap.Attempts > 1 ? UiLocale.Format("Attempt {0}", cur.Snap.Attempts) : "", T(cur.Snap.Step), UiLocale.Message(cur.Snap.Error)] : [T("Progress"), T("No background tasks have run in this session yet.")]),
             ModsHome => T("Mods"),
             "mods" => Joined(T("Your mods"), _mods.Count == 1 ? T("1 mod") : UiLocale.Format("{0} mods", _mods.Count)),
             "profile" => Sentences(new[] { T("Profile"), Community.SignedIn ? Community.Me?.Username ?? "" : "", T(Community.Error) }.Concat(Leaders())),

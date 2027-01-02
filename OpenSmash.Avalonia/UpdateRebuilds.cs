@@ -24,29 +24,41 @@ public sealed partial class MainWindow
     async Task RunUpdateStep(Command command,string log,CancellationToken stop=default,Action<string>? said=null)
     {
         await EndShaders();await EndStoring();   // (MainWindow.ShaderGate.cs, MainWindow.UpdateBuild.cs)
+        var p=RequireProject();string fullLog=p.PathIn("build","logs",log);
+        bool ownsJob=_activeUpdateJobId==null;
+        int jobId=ownsJob?BeginTrackedJob("build",log.Contains("launcher")?"Updating OpenSmash":"Building the game",fullLog,stop.CanBeCanceled?StopBuildFromProgress:null,"Building the game"):_activeUpdateJobId!.Value;
+        if(!ownsJob)ProgressLogPath(jobId,fullLog);
         var lines=new List<string>();int exit;string step="";var far=new UpdateProgress();var cause=new StepError();
         // (Linux: the rebuild may ask about the container, ContainerPrompt.cs)
-        bool asks=RequireProject().Platform==DesktopPlatform.Linux;
+        bool asks=p.Platform==DesktopPlatform.Linux;
         void Line(string line)
         {
+            ProgressLine(jobId,line);
             if(asks&&line.StartsWith("CONTAINER? ",StringComparison.Ordinal)){Avalonia.Threading.Dispatcher.UIThread.Post(()=>Surface.AskContainer(line));return;}
             said?.Invoke(line);_beta?.Line(line);cause.Line(line);if(System.Text.RegularExpressions.Regex.Match(line,@"^\[\d{1,2}/\d{1,2}\] (.{1,70})") is{Success:true} at)step=at.Groups[1].Value.Trim();if(far.Line(line))Shown(far.Label,far.Share);if(lines.Count==20)lines.RemoveAt(0);lines.Add(line);
         }
         // (at the window's bottom: the step, how far it is and for how long the update has gone on, ClassicSurface.WorkSays)
-        void Shown(string label,float share)=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{if(Surface.OperationRunning&&!stop.IsCancellationRequested&&!_closingAnyway)Surface.SetWorkStep(label,share);});
-        var environment=await WithReleaseTag(RequireProject(),Commands.GuiEnvironment(RequireProject()));
-        if(TakesItself(RequireProject()))environment=new Dictionary<string,string>(environment){["OPENSMASH_LAUNCHER_REBUILDS"]="1"};   // (never on Windows, where GuiEnvironment says it: UpdateLauncher.cs)
+        void Shown(string label,float share)=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{if(Surface.OperationRunning&&!stop.IsCancellationRequested&&!_closingAnyway){Surface.SetWorkStep(label,share);ProgressStep(jobId,label,share);}});
+        bool ended=false,stopped=false;string err="";
         try
         {
-            exit=await ProcessRunner.Run(command,Line,stop,logPath:RequireProject().PathIn("build","logs",log),
+            var environment=await WithReleaseTag(p,Commands.GuiEnvironment(p));
+            if(TakesItself(p))environment=new Dictionary<string,string>(environment){["OPENSMASH_LAUNCHER_REBUILDS"]="1"};   // (never on Windows, where GuiEnvironment says it: UpdateLauncher.cs)
+            exit=await ProcessRunner.Run(command,Line,stop,logPath:fullLog,
                 inputReady:asks?writer=>_installerInput=writer:null,environment:environment);
         }
         // (the launcher closes as soon as the build has ended, before ApplyUpdate gets to its own end)
-        catch(OperationCanceledException) when(stop.IsCancellationRequested){if(_beta!=null)_beta.StoppedBy=StopSaid();UpdateOver(RequireProject(),"stopped","rebuild");throw;}
-        finally{if(asks){_installerInput=null;Surface.ContainerOver();}}
+        catch(OperationCanceledException) when(stop.IsCancellationRequested){stopped=true;if(_beta!=null)_beta.StoppedBy=StopSaid();UpdateOver(p,"stopped","rebuild");throw;}
+        catch(Exception error){err=error.Message;throw;}
+        finally
+        {
+            if(asks){_installerInput=null;Surface.ContainerOver();}
+            if(ownsJob&&!ended){EndTrackedJob(jobId,stopped?ProgressStatus.Stopped:ProgressStatus.Failed,stopped?"Stopped":err,recordUnseen:!stopped);ended=true;}
+        }
         if(asks&&exit==130&&_beta!=null)_beta.StoppedBy="the build ended with 130: the container was refused";
-        if(asks&&exit==130)throw new OperationCanceledException("Nothing was made. OpenSmash needs the container to be built on this system; the next rebuild asks again.");
-        if(exit!=0)throw new UpdateStepStopped(exit,step,lines){Cause=cause.Said};
+        if(asks&&exit==130){if(ownsJob&&!ended){EndTrackedJob(jobId,ProgressStatus.Stopped,"Cancelled",recordUnseen:false);ended=true;}throw new OperationCanceledException("Nothing was made. OpenSmash needs the container to be built on this system; the next rebuild asks again.");}
+        if(exit!=0){var ex=new UpdateStepStopped(exit,step,lines){Cause=cause.Said};if(ownsJob&&!ended){EndTrackedJob(jobId,ProgressStatus.Failed,ex.Why);ended=true;}throw ex;}
+        if(ownsJob&&!ended){EndTrackedJob(jobId,ProgressStatus.Done);ended=true;}
     }
     void UpdateOver(Project p,string wrong,string stage)=>BetaOver(p,wrong.Length==0,null,wrong,wrong.Length>0?stage:"",p.PathIn("build","logs","source_update.log"),p.PathIn("build","logs","update_game_build.log"));
     /// <summary>an update's error as the test data takes it: "stopped" by the player (a TaskCanceledException is a download that took too long)</summary>

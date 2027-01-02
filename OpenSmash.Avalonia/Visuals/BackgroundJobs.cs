@@ -1,7 +1,13 @@
 using System.Text.RegularExpressions;
+using OpenSmash.Core;
 namespace OpenSmash.Visuals;
 public sealed partial class ClassicSurface
 {
+    internal readonly LauncherProgress ProgressJobs = new();
+    internal event Action<int>? CancelTrackedJobRequested;
+    internal Func<string, Task<bool>>? CopyTextRequested;
+    internal int? ActiveShaderProgressId;
+
     bool _shaderUi,_pluginBuildUi;
     /// <summary>their preparation runs. It ends for an update's build and goes on after it: meanwhile the bar, and what a screen reader says, is the build's</summary>
     public Func<bool> ShadersAtWork {get;set;}=()=>true;
@@ -25,6 +31,8 @@ public sealed partial class ClassicSurface
             }
             else if (!text.Contains("recomp.py") && text.Length < 240)
                 _pluginDetail = text;
+            if (ProgressJobs.FindActiveId("plugins") is int id)
+                ProgressJobs.Step(id, _pluginDetail, _pluginFrac >= 0 ? _pluginFrac : null, _pluginEta);
             InvalidateVisual();
         }
 }

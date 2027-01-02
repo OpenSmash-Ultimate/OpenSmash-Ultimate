@@ -43,10 +43,12 @@ public sealed partial class MainWindow
         if(_updateBusy||Surface.OperationRunning||Surface.IsInstalling||_shaderCancel!=null){Surface.Alert("Not done yet","Wait until this is done, then try again.");return;}
         if(await GameElsewhere()||_updateBusy||Surface.OperationRunning||_shaderCancel!=null||_closed)return;
         Surface.SetOperationLabel("Moving game files");Surface.OperationRunning=true;Surface.MovingStorage(target);string where="",failure="";
+        var p=RequireProject();string moveLog=p.PathIn("build","logs","storage_move.log");
+        int trackedId=BeginTrackedJob("storage","Moving game files",moveLog,step:"Moving game files");
         using(WorksAlone())   // (WindowsChrome.cs)
-        try{where=await Python("data_location.py","--move",target);}
+        try{where=await Python("data_location.py",["--move",target],line=>ProgressLine(trackedId,line),logPath:moveLog);}
         catch(Exception error){failure=error.Message;try{where=await Python("data_location.py");}catch(Exception){where="";}}   // (the page says where they are now; read again when it says nothing)
-        finally{Surface.OperationRunning=false;Surface.SetStorageResult(where);}
+        finally{EndTrackedJob(trackedId,failure.Length==0?ProgressStatus.Done:ProgressStatus.Failed,failure);Surface.OperationRunning=false;Surface.SetStorageResult(where);}
         if(failure.Length>0&&!_closed)Surface.Alert("Move stopped",failure);
     }
 
@@ -67,6 +69,8 @@ public sealed partial class MainWindow
         if(!File.Exists(script)){Surface.Alert("Something went wrong",OpenSmash.Launcher.UiLocale.Format("This file is missing: {0}",script));return;}
         BeginUpdateWork();Surface.SetWorkStep("Building the game");Surface.OperationRunning=true;Surface.InvalidateVisual();
         string failure="";bool launcher=false;var vulkan=new VulkanPart();
+        int buildJobId=BeginTrackedJob("build","Building the game",p.PathIn("build","logs","rebuild_all.log"),step:"Building the game");
+        _activeUpdateJobId=buildJobId;
         using(WorksAlone())   // (WindowsChrome.cs)
         try
         {
@@ -78,7 +82,7 @@ public sealed partial class MainWindow
             launcher=CanBuildSharedLauncher()&&await DotnetSdkAvailable();
         }
         catch(Exception error){failure=error.Message;}
-        finally{_updateBusy=false;Surface.OperationRunning=false;Surface.InvalidateVisual();}
+        finally{if(_activeUpdateJobId==buildJobId)_activeUpdateJobId=null;EndTrackedJob(buildJobId,failure.Length==0?ProgressStatus.Done:ProgressStatus.Failed,failure);_updateBusy=false;Surface.OperationRunning=false;Surface.InvalidateVisual();}
         if(_closed)return;
         if(failure.Length>0){Surface.Alert("Build did not finish",StepSays(failure)+"\n\nThe log is build/logs/rebuild_all.log.");return;}
         if(launcher){try{ScheduleLauncherBuildAndRestart();}catch(Exception error){Surface.Alert("The launcher was not updated",error.Message);}return;}

@@ -80,21 +80,25 @@ public sealed partial class MainWindow
         Surface.Choose("Make my own copy", OpenSmash.Launcher.UiLocale.Format(GameSource.CopyAsk, bytes / 1e9), "OK", "Cancel", () => answer.TrySetResult(true), () => answer.TrySetResult(false), waits: true);
         if (!await answer.Task || _updateBusy || Surface.OperationRunning || Surface.GameRunning) return;
         _updateBusy = true; Surface.SetOperationLabel("Copying the update's data"); Surface.OperationRunning = true;
-        string said = "";
+        int trackedId = BeginTrackedJob("storage", "Copying the update's data", p.PathIn("build", "logs", "own_copy.log"), step: "Copying the update's data");
+        string said = ""; bool ok = false;
         try
         {
-            var work = Python("own_copy.py");
+            var work = Python("own_copy.py", Array.Empty<string>(), line => ProgressLine(trackedId, line), logPath: p.PathIn("build", "logs", "own_copy.log"));
             do
             {
                 int done = await Task.Run(() => GameSource.CopyPercent(p.Root, bytes));
-                Surface.SetStorageProgress(OpenSmash.Launcher.UiLocale.Text(GameSource.CopyRuns) + (done >= 0 ? " " + done + " %" : ""));
+                string step = OpenSmash.Launcher.UiLocale.Text(GameSource.CopyRuns) + (done >= 0 ? " " + done + " %" : "");
+                Surface.SetStorageProgress(step);
+                ProgressStep(trackedId, step, done >= 0 ? done / 100f : null);
             }
             while (await Task.WhenAny(work, Task.Delay(700)) != work);
             await work;
+            ok = true;
             said = GameSource.CopySaid(p.Root, file, OpenSmash.Launcher.UiLocale.Text);
         }
         catch (Exception e) { said = OpenSmash.Launcher.UiLocale.Text(GameSource.CopyFailed) + "\n" + (e.Message.Trim().Split('\n').LastOrDefault() ?? "").Trim(); }
-        finally { _updateBusy = false; Surface.OperationRunning = false; Surface.SetStorageResult(said); Surface.ReadSaveRow(); }
+        finally { EndTrackedJob(trackedId, ok ? ProgressStatus.Done : ProgressStatus.Failed, ok ? "" : said); _updateBusy = false; Surface.OperationRunning = false; Surface.SetStorageResult(said); Surface.ReadSaveRow(); }
         Updater.Log(p.Root, "own copy of the update's data: " + (GameSource.Update(p.Root) == "" ? "made" : "not made"));
     }
 }
