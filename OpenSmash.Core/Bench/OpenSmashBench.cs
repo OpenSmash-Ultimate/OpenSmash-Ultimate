@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace OpenSmash.Core.Bench
 {
@@ -270,6 +271,19 @@ namespace OpenSmash.Core.Bench
                     return true;
             }
             return false;
+        }
+
+        /// <summary>parses the actual active rendering GPU name from benchmark.log ([gfx]/[vulkan] drawing with ...).</summary>
+        public static string ParseActiveGpu(string logText)
+        {
+            if (string.IsNullOrEmpty(logText)) return null;
+            var matches = Regex.Matches(logText, @"\[(?:gfx|vulkan)\]\s+drawing with (.+?)\s+\((?:vendor|Vulkan)\b");
+            if (matches.Count > 0)
+            {
+                string name = matches[matches.Count - 1].Groups[1].Value.Trim();
+                if (!string.IsNullOrEmpty(name)) return name;
+            }
+            return null;
         }
 
         public static List<string> InstalledGpus()

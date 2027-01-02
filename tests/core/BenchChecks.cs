@@ -95,6 +95,15 @@ static class BenchChecks
         var parsed = OpenSmashBenchFallback.ParseResultJson("{\"format\":1,\"ok\":false,\"fail_fast\":true,\"renderer\":\"vulkan\",\"render_scale\":1.0,\"match\":{\"frames\":910,\"seconds\":20.2,\"fps_avg\":45.05,\"fps_low1\":34.1,\"ft_p99\":29.4,\"late_pct\":64.2,\"stutters\":3}}");
         check(parsed != null && !parsed.Ok && parsed.FailFast && parsed.Frames == 910 && Math.Abs(parsed.FpsAvg - 45.05) < 0.01 && Math.Abs(parsed.LatePct - 64.2) < 0.01, "os bench result JSON parse");
 
+        // Active GPU parsing from benchmark.log (handles names containing parentheses like Radeon(TM))
+        check(OpenSmashBenchFallback.ParseActiveGpu("[gfx] drawing with NVIDIA GeForce RTX 5060 Ti (vendor 0x10de, driver 32.0.16.2147)") == "NVIDIA GeForce RTX 5060 Ti",
+            "os bench gpu: D3D11 drawing with");
+        check(OpenSmashBenchFallback.ParseActiveGpu("[vulkan] drawing with AMD Radeon(TM) Graphics (Vulkan 1.3.280, driver AMD)") == "AMD Radeon(TM) Graphics",
+            "os bench gpu: Vulkan drawing with (with parens in name)");
+        check(OpenSmashBenchFallback.ParseActiveGpu("[vulkan] drawing with First GPU (Vulkan 1.3)\n[gfx] drawing with Second GPU (vendor 0x10de)") == "Second GPU",
+            "os bench gpu: picks latest drawing with line");
+        check(OpenSmashBenchFallback.ParseActiveGpu("no gpu line here") == null, "os bench gpu: missing returns null");
+
         // Arena v2 protocol benchmark extensions
         check(ArenaCodes.BenchmarkRequired == 58 && ArenaCodes.Name(ArenaCodes.BenchmarkRequired) == "benchmark_required" && ArenaCodes.OfferFor(58, "benchmark") == ArenaOffer.RunBenchmark,
             "arena v2: BenchmarkRequired code 58 -> RunBenchmark");

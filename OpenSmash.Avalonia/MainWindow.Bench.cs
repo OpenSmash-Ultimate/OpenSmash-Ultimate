@@ -120,6 +120,7 @@ public sealed partial class MainWindow
                     ["SSBU_BENCH_SECONDS"] = "60",
                     ["SSBU_BENCH_OUT"] = resultFile,
                     ["SSBU_BENCH_FAIL_FAST"] = "1",
+                    ["SSBU_DEBUG_MATCH"] = "p1=mario,p2=fox,stage=poke_stadium2,form=normal,hazards=off,items=off,stock=9,time=10",
                     ["SSBU_FRAME_RATE"] = "60",
                     ["SSBU_NET_RELAY"] = "off",
                     ["SSBU_AUDIO_MUTE"] = "1",
@@ -135,7 +136,7 @@ public sealed partial class MainWindow
                 try
                 {
                     await GameLaunch.Monitor(
-                        Commands.Play(p, true) with { Environment = env },
+                        Commands.Play(p, false) with { Environment = env },
                         logFile,
                         () => { },
                         nativeLog: p.Platform == DesktopPlatform.MacOS ? p.PathIn("build", "play.log") : null,
@@ -173,7 +174,15 @@ public sealed partial class MainWindow
                 if (v.Eligible)
                 {
                     passedOverride = ov;
-                    var gpus = OpenSmashBenchFallback.InstalledGpus();
+                    string activeGpu = null;
+                    try
+                    {
+                        if (File.Exists(logFile))
+                            activeGpu = OpenSmashBenchFallback.ParseActiveGpu(File.ReadAllText(logFile));
+                    }
+                    catch { }
+                    if (string.IsNullOrEmpty(activeGpu))
+                        activeGpu = OpenSmashBenchFallback.InstalledGpus().FirstOrDefault() ?? "";
                     string effScaleStr = ov.RenderScale.HasValue
                         ? ov.RenderScale.Value.ToString("0.##", CultureInfo.InvariantCulture)
                         : curScale;
@@ -188,7 +197,7 @@ public sealed partial class MainWindow
                         RenderScale = effScale,
                         RenderScaleAuto = effAuto,
                         Renderer = effRenderer,
-                        Gpu = gpus.FirstOrDefault() ?? "",
+                        Gpu = activeGpu,
                         FpsAvg = m?.FpsAvg ?? 60.0,
                         LatePct = m?.LatePct ?? 0.0,
                         When = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
