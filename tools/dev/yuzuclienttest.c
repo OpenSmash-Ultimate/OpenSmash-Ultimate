@@ -31,6 +31,8 @@ void rt_call(Cpu *c,u64 a){(void)c;(void)a;}
 u64 rt_symbol(const char *n){(void)n;return 0;}
 u64 rt_callsym(Cpu *c,const char *n,int a,...){(void)c;(void)n;(void)a;return 0;}
 void input_seq_mark(const char *s){(void)s;}
+int game_fight_on(void){return 0;}
+void game_scene(char name[32]){*name=0;}
 void rb_guest_writing(void *p,u64 n){(void)p;(void)n;}
 int kernel_rb_park_guest(void *p){(void)p;return 0;}
 void (*kernel_rb_wake_hook)(void);
