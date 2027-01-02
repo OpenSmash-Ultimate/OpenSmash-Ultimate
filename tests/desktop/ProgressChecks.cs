@@ -203,6 +203,16 @@ static class ProgressChecks
             string exeLog = Path.Combine(root, "build", "bad.exe"); File.WriteAllText(exeLog, "x");
             Check((bool)canOpen.Invoke(s, [logFile])! && !(bool)canOpen.Invoke(s, [outsideLog])! && !(bool)canOpen.Invoke(s, [exeLog])!,
                 "CanOpenLogFile permits build log files and rejects traversal or non-log extensions");
+
+            // 9. Preserve reflection signatures relied upon by ShaderGateDesktopChecks and ComfortChecks
+            var py4 = typeof(MainWindow).GetMethod("Python", Any, [typeof(string), typeof(string[]), typeof(Action<string>), typeof(CancellationToken)]);
+            var hdrJob = typeof(MainWindow).GetMethod("HdrJob", Any);
+            Check(py4 != null && hdrJob != null, "MainWindow preserves 4-arg Python and unambiguous HdrJob signatures");
+            var hdrTask = (Task)hdrJob!.Invoke(window, ["Syncing HDR", (Func<CancellationToken, Task>)(_ => Task.CompletedTask), false])!;
+            while (!hdrTask.IsCompleted) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(5); }
+            hdrTask.GetAwaiter().GetResult();
+            Check(s.ProgressJobs.Snapshots().History.Any(h => h.Kind == "hdr" && h.Name == "Syncing HDR" && h.Status == ProgressStatus.Done),
+                "HdrJob compatibility overload tracks completion in ProgressJobs");
         }
         finally
         {

@@ -53,7 +53,7 @@ public sealed partial class MainWindow
         var before = Surface.HdrStatus();
         if (before.Phase == HdrPhase.Ready) return true;
         bool update = before.InstalledVersion != null && before.Phase != HdrPhase.Incomplete;
-        await HdrJob(update ? "Updating HDR" : "Installing HDR", async cancel =>
+        await HdrJobOutcome(update ? "Updating HDR" : "Installing HDR", async cancel =>
         {
             bool stopped = false;
             try
@@ -96,7 +96,7 @@ public sealed partial class MainWindow
     {
         if (!HdrCanWork) return;
         string failed = "";
-        await HdrJob("Removing HDR", async _ =>
+        await HdrJobOutcome("Removing HDR", async _ =>
         {
             try
             {
@@ -121,7 +121,10 @@ public sealed partial class MainWindow
 
     // One job at a time, as for the other mod work: everything that would change the mods or start the game waits for it.
     // counted: it shows a percent and can be cancelled.
-    async Task<bool> HdrJob(string label, Func<CancellationToken, Task<(ProgressStatus Status, string Error)>> work, bool counted = true)
+    Task HdrJob(string label, Func<CancellationToken, Task> work, bool counted = true)
+        => HdrJobOutcome(label, async cancel => { await work(cancel); return (ProgressStatus.Done, ""); }, counted);
+
+    async Task<bool> HdrJobOutcome(string label, Func<CancellationToken, Task<(ProgressStatus Status, string Error)>> work, bool counted = true)
     {
         _modMutationVersion++;
         var cancel = new CancellationTokenSource();
@@ -292,7 +295,7 @@ public sealed partial class MainWindow
         catch (InvalidOperationException) { return true; }   // (the check itself did not run)
         string root = RequireProject().Root, failed = "";
         Updater.Log(root, "HDR: its plugins aren't ready (" + why + "): updating them before the start");
-        await InTheOpen(() => HdrJob("Updating HDR's plugins", async cancel =>
+        await InTheOpen(() => HdrJobOutcome("Updating HDR's plugins", async cancel =>
         {
             bool stopped = false;
             try { await HdrTool("os_mods.py", ["build"], cancel, 0, 100); _hdrPluginsChecked = true; }

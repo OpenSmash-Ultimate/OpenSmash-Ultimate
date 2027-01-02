@@ -370,6 +370,7 @@ public sealed partial class MainWindow : Window
         if(exit==0&&!_closeAfterInstall)OfferSignIn();   // (MainWindow.Account.cs)
     }
     Task<string> Python(string script,params string[] args)=>Python(script,args,null);
+    Task<string> Python(string script,string[] args,Action<string>? observe,CancellationToken cancellation)=>Python(script,args,observe,cancellation,null);
     async Task<string> Python(string script,string[] args,Action<string>? observe,CancellationToken cancellation=default,string? logPath=null)
     {
         var p=RequireProject();var output=new StringBuilder();int exit;
