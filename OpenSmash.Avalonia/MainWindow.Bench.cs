@@ -38,7 +38,7 @@ public sealed partial class MainWindow
         Surface.InvalidateVisual();
         string answer = await Surface.RoomWarn(
             "60 FPS Benchmark Required",
-            check.Reason + "\n\nPublic online play requires a steady 60 FPS. Run a quick benchmark now — if your PC falls short, OpenSmash will automatically test lighter settings and let you apply them.",
+            check.Reason + "\n\nPublic online play requires a steady 60 FPS. The game will open and automatically walk through the menus to run a short test match (your controller and keyboard input are disabled until it closes). If your PC falls short, OpenSmash will automatically test lighter settings and let you apply them.",
             "Run Benchmark",
             "Play Offline",
             "Private friend rooms and offline modes do not require a benchmark.",
@@ -70,6 +70,11 @@ public sealed partial class MainWindow
             return false;
         }
         if (GameMissing(p)) return false;
+        if (!ExeSupportsBenchmark(p.GameExecutable))
+        {
+            Surface.Alert("60 FPS Benchmark", "This build of the game does not include the 60 FPS benchmark yet. Rebuild or update the game first.");
+            return false;
+        }
 
         _benchRunning = true;
         Surface.SetOperationLabel("60 FPS Benchmark");
@@ -104,8 +109,8 @@ public sealed partial class MainWindow
                 try { File.Delete(resultFile); File.Delete(resultFile + ".tmp"); } catch { }
 
                 string stepLabel = i == 0
-                    ? "Running 60 FPS benchmark (current settings)..."
-                    : $"Retrying with {ov.Label} (attempt {i + 1}/{plan.Count})...";
+                    ? "Running automated 60 FPS benchmark (menus controlled automatically, input disabled)..."
+                    : $"Retrying with {ov.Label} (attempt {i + 1}/{plan.Count}, automated)...";
                 Surface.SetWorkStep(stepLabel);
                 Surface.InvalidateVisual();
 
@@ -160,6 +165,11 @@ public sealed partial class MainWindow
                 string lateTxt = m != null && !double.IsNaN(m.LatePct) ? m.LatePct.ToString("0.0", CultureInfo.InvariantCulture) + "% late" : "–";
                 attempts.Add($"Attempt {i + 1} ({ov.Label}): {fpsTxt}, {lateTxt} — {(v.Eligible ? "passed" : v.Reason)}");
 
+                if (m == null)
+                {
+                    // Game exited without writing result.json (closed early, crashed, or outdated binary): do not burn through fallback attempts.
+                    break;
+                }
                 if (v.Eligible)
                 {
                     passedOverride = ov;
@@ -294,5 +304,17 @@ public sealed partial class MainWindow
         Surface.Alert(
             "Ranked 60 FPS Benchmark Did Not Pass",
             $"SSBU Arena retried automatically with lighter temporary settings, but this PC still fell short of 60 FPS. Your Ranked settings were not changed.{history}");
+    }
+
+    static bool ExeSupportsBenchmark(string exePath)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
+            byte[] needle = System.Text.Encoding.ASCII.GetBytes("SSBU_BENCH_OUT");
+            byte[] data = File.ReadAllBytes(exePath);
+            return data.AsSpan().IndexOf(needle) >= 0;
+        }
+        catch { return false; }
     }
 }

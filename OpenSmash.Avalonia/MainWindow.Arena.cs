@@ -298,7 +298,7 @@ public sealed partial class MainWindow
                 string why = _arena.State.BenchReason ?? "Online Ranked requires a passing 60 FPS benchmark on your current graphics settings.";
                 string ans = await Surface.RoomWarn(
                     "60 FPS Benchmark Required",
-                    why + "\n\nRun the Ranked benchmark now — if your PC falls short, SSBU Arena will automatically test lighter settings and let you apply them.",
+                    why + "\n\nThe game will open and automatically walk through the menus to run a short test match (your controller and keyboard input are disabled until it closes). If your PC falls short, SSBU Arena will automatically test lighter settings and let you apply them.",
                     "Run Benchmark",
                     "Play Offline",
                     "Runs inside OpenSmash's launcher.",
