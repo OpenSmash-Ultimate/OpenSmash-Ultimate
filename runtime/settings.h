@@ -31,3 +31,5 @@ int settings_file_write(const char *path, const void *data, size_t size);
 /* Starts the game again, with the same command line and folder, and ends this one. With
  * --online, the SSBU_NET_* variables are dropped first, so the files' new values count. */
 void settings_restart(void);
+/* The same, for a restart that no setting asked for: Host and Join, which the launcher says in the environment, are kept. Returns only when it could not. */
+void settings_restart_as_is(void);

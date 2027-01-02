@@ -150,6 +150,10 @@ static void set_env(const char *name, const char *value) {
 
 #define NV_CACHE_KEEP_MS (10 * 60 * 1000)   /* (a set written in the last 10 minutes is a game's running now) */
 static char vk_dir[MAX_PATH];
+static int taken;
+#define NV_CACHE_WAIT_MS 2000   /* (a game that is still closing) */
+
+int nv_cache_taken(void) { return taken; }
 
 void nv_cache_vulkan_setup(const char *shader_cache_dir) {
     const char *on = getenv("SSBU_NV_CACHE");
@@ -157,16 +161,22 @@ void nv_cache_vulkan_setup(const char *shader_cache_dir) {
         fprintf(stderr, "[vulkan] NVIDIA's shader cache: left in %%LOCALAPPDATA%%\\NVIDIA\\GLCache (SSBU_NV_CACHE=0)\n");
         return;
     }
-    char have[8];
-    if (GetEnvironmentVariableA("__GL_SHADER_DISK_CACHE_PATH", have, sizeof have) ||
-        GetEnvironmentVariableA("__GL_SHADER_DISK_CACHE", have, sizeof have))
-        return;   /* (the player's own choice) */
-    char dir[MAX_PATH];
+    if (vk_dir[0]) return;   /* (done: this process has a set of its own open by now) */
+    char have[MAX_PATH], dir[MAX_PATH];
     DWORD n = GetFullPathNameA(shader_cache_dir, sizeof dir - 8, dir, NULL);
     if (!n || n >= sizeof dir - 8) return;
     strcat(dir, "\\nvidia");
     for (char *p = dir; *p; p++) if (*p == '/') *p = '\\';
+    /* (the player's own choice; but a game that starts itself again hands on what it had set itself, and that is no choice) */
+    DWORD set = GetEnvironmentVariableA("__GL_SHADER_DISK_CACHE_PATH", have, sizeof have);
+    if ((set && (set >= sizeof have || _stricmp(have, dir))) || GetEnvironmentVariableA("__GL_SHADER_DISK_CACHE", have, sizeof have)) return;
     if (!CreateDirectoryA(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) return;
+    const char *pass = getenv("SSBU_VK_WARM_ONLY");   /* (the preparation: it may run beside the game that asked for it, and fills a set of its own) */
+    if (!(pass && *pass == '1'))
+        for (int ms = 0; (taken = nv_cache_in_use(dir)) && ms < NV_CACHE_WAIT_MS; ms += 50) Sleep(50);
+    if (taken) fprintf(stderr, "[vulkan] NVIDIA's shader cache: another game has it open, so this one begins with an empty one\n");
+    const char *prepared = getenv("SSBU_SHADERS_PREPARED");   /* (gpu_vk.c start_again) */
+    if (nv_cache_first(dir, prepared && *prepared == '1')) fprintf(stderr, "[vulkan] NVIDIA's shader cache: what was prepared while another game was open is put where this one looks for it\n");
     uint64_t cap = 3072ull << 20;
     const char *mb = getenv("SSBU_NV_CACHE_MB");
     if (mb && *mb) cap = strtoull(mb, NULL, 10) << 20;
@@ -281,6 +291,7 @@ void nv_cache_check(int vulkan) {
 }
 
 #else   /* (Linux and macOS: no DXCache, no NvAPI) */
+int nv_cache_taken(void) { return 0; }
 
 #include <errno.h>
 #include <limits.h>

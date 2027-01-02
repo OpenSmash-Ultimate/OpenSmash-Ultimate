@@ -94,38 +94,18 @@ class WarmTests(unittest.TestCase):
     def test_a_game_that_may_draw_with_vulkan_starts_it(self):
         self.warm(False).assert_called_once()
 
-    def test_done_for_a_path_and_a_version_of_the_shaders(self):
-        """An update that made other shaders (AMD cards, 0.6.4) kept the marker of the version before: no pipelines were made."""
-        def starts(marker, spirv):
-            with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "LINUX", False), mock.patch.object(S, "SPIRV", spirv), \
-                    mock.patch.object(S, "renderer_is_d3d11", return_value=False), mock.patch.object(S, "game_running", return_value=False), \
-                    mock.patch.object(S.subprocess, "Popen", side_effect=OSError("not started in a test")) as popen, \
-                    mock.patch.object(S, "state_parts", return_value={"list": "a"}), mock.patch("builtins.print"):
-                with open(os.path.join(d, S.PIPELINE_DONE), "w", encoding="utf-8", newline="\n") as f:
-                    f.write(marker)
-                self.assertEqual(S.pipeline_warm(d, game=__file__), not popen.called)
-                return popen.called
-        path = os.path.normcase(os.path.abspath(__file__)) + "\n"
-        made_for = f"for {S.R.key_of({'list': 'a'})}\n"
-        self.assertFalse(starts(path + "spirv g1053.01100600\n" + made_for, "g1053.01100600"))
-        self.assertTrue(starts(path + "spirv g1053.01100600\n" + f"for {S.R.key_of({'list': 'b'})}\n", "g1053.01100600"))   # (a new list)
-        self.assertTrue(starts(path + "spirv g1053.01100600\n", "g1053.01100600"))   # (0.6.4-rc.4's: without the pairs)
-        self.assertTrue(starts(path + "spirv g1052.01100600\n", "g1053.01100600"))
-        self.assertTrue(starts(path, "g1053.01100600"))   # (0.6.3's marker)
-        self.assertTrue(starts("c:\\other\\ssbu.exe\nspirv g1053.01100600\n", "g1053.01100600"))
-
-    def test_the_marker_a_whole_pass_writes(self):
-        game = mock.Mock(returncode=0, stderr=iter(["[vulkan] warm only: 5 pipelines made in 1 s\n"]))
+    def test_the_driver_is_asked_each_time(self):
+        """No note of an earlier pass stands in for it: only the driver knows what it still has."""
+        games = [mock.Mock(returncode=0, stderr=iter(["[vulkan] warm only: 5 pipelines made in 1 s\n"])) for _ in range(2)]
         with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "ROOT", d), mock.patch.object(S, "LINUX", False), \
-                mock.patch.object(S, "SPIRV", "g1053.01100600"), mock.patch.object(S, "renderer_is_d3d11", return_value=False), \
-                mock.patch.object(S, "game_running", return_value=False), mock.patch.object(S.subprocess, "Popen", return_value=game) as popen, \
-                mock.patch("builtins.print"):
+                mock.patch.object(S, "renderer_is_d3d11", return_value=False), mock.patch.object(S, "game_running", return_value=False), \
+                mock.patch.object(S.subprocess, "Popen", side_effect=games) as popen, mock.patch("builtins.print"):
             self.assertTrue(S.pipeline_warm(d, game=__file__))
             self.assertTrue(S.pipeline_warm(d, game=__file__))
-            popen.assert_called_once()
+            self.assertEqual(popen.call_count, 2)
 
     def passes(self, codes, env=None, noted=True):
-        """pipeline_warm over windowless starts that end with these codes: its answer, the starts, the lines and the marker. noted: each
+        """pipeline_warm over windowless starts that end with these codes: its answer, the starts and the lines. noted: each
         got as far as its note of what was done before it. self.told: what each was told of the one before it."""
         left, self.told = list(codes), []
 
@@ -139,20 +119,20 @@ class WarmTests(unittest.TestCase):
                 mock.patch.object(S, "game_running", return_value=False), mock.patch.object(S.subprocess, "Popen", side_effect=start) as popen, \
                 mock.patch("builtins.print") as said:
             ok = S.pipeline_warm(d, game=__file__)
-            return ok, popen.call_count, [str(c.args[0]) for c in said.call_args_list], os.path.exists(os.path.join(d, S.PIPELINE_DONE))
+            return ok, popen.call_count, [str(c.args[0]) for c in said.call_args_list]
 
     def test_a_crash_of_the_driver_does_not_end_the_pass(self):
-        ok, starts, lines, marker = self.passes([0xC0000005, 3, S.PASS_AGAIN, 0])   # (a crash, a game played meanwhile, a process for what it was at, through)
-        self.assertEqual((ok, starts, marker, self.told), (True, 4, True, ["0", "1", "0", "0"]))
+        ok, starts, lines = self.passes([0xC0000005, 3, S.PASS_AGAIN, 0])   # (a crash, a game played meanwhile, a process for what it was at, through)
+        self.assertEqual((ok, starts, self.told), (True, 4, ["0", "1", "0", "0"]))
         self.assertEqual(sum("the pass crashed (code 0xc0000005)" in x for x in lines), 1)
 
     def test_crashes_without_end_do(self):
         for code in (0xC0000005, -11):   # (Windows, Linux)
-            ok, starts, lines, marker = self.passes([code] * 9, noted=False)
-            self.assertEqual((ok, starts, marker), (False, S.PASS_LOST, False))
+            ok, starts, lines = self.passes([code] * 9, noted=False)
+            self.assertEqual((ok, starts), (False, S.PASS_LOST))
             self.assertEqual(sum("the pass stopped" in x for x in lines), 1)
-        ok, starts, lines, marker = self.passes([code] * 8 + [S.PASS_GAVE_UP, 0])   # (each noted what it did: when to stop is theirs to say)
-        self.assertEqual((ok, starts, marker), (False, 9, False))
+        ok, starts, lines = self.passes([code] * 8 + [S.PASS_GAVE_UP, 0])   # (each noted what it did: when to stop is theirs to say)
+        self.assertEqual((ok, starts), (False, 9))
 
     def test_a_start_that_finishes_nothing_is_ended(self):
         stuck = mock.Mock(returncode=-9, stderr=iter([]))
@@ -203,20 +183,9 @@ class WarmTests(unittest.TestCase):
         self.assertLessEqual(seen, 5.0)
         self.assertEqual(still.of("another"), 0.0)
 
-    def test_what_the_game_left_behind_makes_the_pass_again(self):
-        for name, again in (("load-safe", True), ("passed-over", True), ("ready", False)):
-            game = lambda *a, **k: mock.Mock(returncode=0, stderr=iter(["[vulkan] warm only: 5 pipelines made in 1 s\n"]))
-            with tempfile.TemporaryDirectory() as d, mock.patch.object(S, "ROOT", d), mock.patch.object(S, "LINUX", False), \
-                    mock.patch.object(S, "renderer_is_d3d11", return_value=False), mock.patch.object(S, "game_running", return_value=False), \
-                    mock.patch.object(S.R, "cards", return_value=[("10de:2489", "1")]), mock.patch.object(S.subprocess, "Popen", side_effect=game) as popen, mock.patch("builtins.print"):
-                self.assertTrue(S.pipeline_warm(d, game=__file__))
-                open(os.path.join(d, "vulkan_10de_2489.warm." + name), "w").close()
-                self.assertTrue(S.pipeline_warm(d, game=__file__))
-                self.assertEqual(popen.call_count, 2 if again else 1, name)
-
     def test_switched_off_a_crash_ends_it_as_before(self):
-        ok, starts, lines, marker = self.passes([0xC0000005, 0], {"SSBU_VK_REST_OUTSIDE": "0"})
-        self.assertEqual((ok, starts, marker), (False, 1, False))
+        ok, starts, lines = self.passes([0xC0000005, 0], {"SSBU_VK_REST_OUTSIDE": "0"})
+        self.assertEqual((ok, starts), (False, 1))
 
     def test_switched_off_it_starts_as_before(self):
         self.warm(True, {"SSBU_WARM_STRICT": "0"}).assert_called_once()

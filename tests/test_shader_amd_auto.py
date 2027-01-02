@@ -1,6 +1,5 @@
-"""On a PC whose display adapters are all AMD's, the launcher's Prepare Shaders makes the Vulkan translation an AMD
-card's game reads (#353's exact-f32tof16 SPIR-V), not the plain one it never reads (tools/shader_aot.py amd_only_auto),
-and what says whether the shaders are prepared looks at that translation (shader_aot.py --state, which both launchers ask)."""
+"""Prepare Shaders on a PC that draws with Vulkan: the other translation's files go, and Direct3D 11's part is left out
+(tools/shader_aot.py). Which card's files are made: tests/test_shader_card.py."""
 from pathlib import Path
 import os
 import sys
@@ -12,70 +11,13 @@ sys.path.insert(0, str(ROOT / "tools"))
 import shader_aot as S  # noqa: E402
 
 
-class AmdAutoTests(unittest.TestCase):
-    def setUp(self):
-        self.env = mock.patch.dict(os.environ, {}, clear=False)
-        self.env.start()
-        os.environ.pop("SSBU_EXACT_F16", None)
-        os.environ.pop("SSBU_SHADER_AMD_AUTO", None)
-
-    def tearDown(self):
-        self.env.stop()
-
-    def test_all_amd(self):
-        self.assertEqual(S.amd_only_auto(["1002"]), not S.LINUX)
-        self.assertEqual(S.amd_only_auto(["1002", "1002"]), not S.LINUX)
-
-    def test_another_vendor_or_unknown_keeps_the_plain_one(self):
-        self.assertFalse(S.amd_only_auto(["1002", "10de"]))   # (an AMD APU beside an NVIDIA card)
-        self.assertFalse(S.amd_only_auto(["8086"]))
-        self.assertFalse(S.amd_only_auto([]))
-
-    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /sys/class/drm")
-    def test_an_intel_processors_own_graphics_beside_another_card(self):
-        import tempfile
-
-        def cards(*those):   # ((PCI address, vendor), ...)
-            with tempfile.TemporaryDirectory() as folder:
-                for i, (address, vendor) in enumerate(those):
-                    device = Path(folder, "pci", address)
-                    device.mkdir(parents=True)
-                    (device / "vendor").write_text(f"0x{vendor}\n")
-                    Path(folder, "drm", f"card{i}").mkdir(parents=True)
-                    Path(folder, "drm", f"card{i}", "device").symlink_to(device)
-                return S.display_vendors(os.path.join(folder, "drm"))
-        intel = ("0000:00:02.0", "8086")
-        self.assertEqual(cards(intel), ["8086"])
-        self.assertEqual(cards(intel, ("0000:03:00.0", "1002")), ["1002"])   # (the game draws with the AMD card)
-        self.assertEqual(cards(intel, ("0000:01:00.0", "10de")), ["10de"])
-        self.assertEqual(cards(("0000:03:00.0", "8086"), ("0000:0c:00.0", "1002")), ["8086", "1002"])   # (a separate Intel card)
-        self.assertEqual(cards(("0000:01:00.0", "10de"), ("0000:06:00.0", "1002")), ["10de", "1002"])
-
-    def test_by_hand_wins_and_the_switch(self):
-        os.environ["SSBU_EXACT_F16"] = "0"
-        self.assertFalse(S.amd_only_auto(["1002"]))
-        del os.environ["SSBU_EXACT_F16"]
-        os.environ["SSBU_SHADER_AMD_AUTO"] = "0"
-        self.assertFalse(S.amd_only_auto(["1002"]))
-
-    def test_prepared_is_asked_of_the_translation_the_card_reads(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as cache:
-            exact = lambda *makers: S.state_parts(str(ROOT), cache, [(m + ":0001", "1.0") for m in makers])["files"][2]
-            self.assertEqual(exact("1002"), not S.LINUX)
-            self.assertFalse(exact("10de"))
-            self.assertFalse(exact("1002", "10de"))
-        header = (ROOT / "runtime" / "gpu_shader_cache.h").read_text(encoding="utf-8")
-        self.assertIn("#define SHADER_CACHE_SPV_EXACT_F16 ", header)
-
-
 class DropUnusedTests(unittest.TestCase):
     def test_only_the_other_translations_spirv_goes(self):
         import tempfile
         expected = int(S.SPV_VERSION.search((ROOT / "runtime" / "gpu_shader_cache.h").read_text(encoding="utf-8")).group(1)) + 1000
         plain, amd = f"g{expected}.01100600", f"g{expected + 50}.01100600"
         exact = S.spirv_siblings(plain)
-        self.assertEqual(exact, {plain, amd})
+        self.assertEqual(exact, {plain, amd, f"g{expected + 20}.01100600", f"g{expected + 70}.01100600"})
         with tempfile.TemporaryDirectory() as cache:
             names = [f"{plain}_ps_a.spv", f"{amd}_ps_a.spv", f"{plain}_ps_a.dxbc", plain[:6] + "99999999_ps_a.spv",
                      "complete.txt"]

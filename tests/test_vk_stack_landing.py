@@ -249,7 +249,7 @@ int main(void) {
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(run.stdout.split(), ['0', '1', '1', '0', '0', '1', '0'])
         self.assertEqual(run.stderr.count('the draw is skipped'), 2)
-        for start, asked, given in (('static void pipe_make(Pipe *e) {', 'draw_guilty(e, sum)', 'vkCreateGraphicsPipelines('),
+        for start, asked, given in (('static int pipe_make_as(Pipe *e, int ask) {', 'draw_guilty(e, sum)', 'vkCreateGraphicsPipelines('),
                                     ('static void shader_make(VShader *s, const char *hlsl) {', 'compute_guilty(s->hash)', 'vkCreateComputePipelines(')):
             made = block(start, '\n}\n')
             self.assertLess(made.index(asked), made.index(given))

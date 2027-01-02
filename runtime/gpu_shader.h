@@ -221,8 +221,9 @@ int shader_uses_stacks(const u8 *program, u32 size);
  * names follow it (gpu_shader_cache.h shader_cache_spv_version). */
 void shader_set_exact_f16(int on);
 int shader_exact_f16(void);
-/* (Linux, Vulkan) glslang's HLSL of vertex programs without the vertex fetch: each attribute is an input the card fetches
- * itself (VK_EXT_vertex_input_dynamic_state: gpu_vk.c vertex_input). The game sets it for NVIDIA's cards that
- * have the extensions, SSBU_VK_VERTEX_INPUT=0 / 1 over that; the tools ask that variable alone (shader_aot.py vertices_by_card). As exact_f16: set before the first translation, its SPIR-V under names of its own. */
+/* (Vulkan) glslang's HLSL of vertex programs without the vertex fetch: each attribute is an input the card fetches
+ * itself (VK_EXT_vertex_input_dynamic_state: gpu_vk.c vertex_input). The game sets it where the card can
+ * (gpu_vk_card.h vk_card_fetches_vertices); the tools take SSBU_VK_VERTEX_INPUT, which shader_aot.py sets from what the game
+ * says. As exact_f16: set before the first translation, its SPIR-V under names of its own. */
 void shader_set_vertex_input(int on);
 int shader_vertex_input(void);

@@ -185,7 +185,8 @@ class OldVersions(unittest.TestCase):
                     except InterruptedError as e:
                         log(f"nothing: {e}")
                 with mock.patch.object(S.time, "time", lambda: now[0]), mock.patch.object(S.os, "remove", slow), mock.patch.object(S, "drop_unused_on", return_value=True), \
-                        mock.patch.object(compact, "run_from_env", store), mock.patch.object(compact, "chosen", return_value={"shaders"}):
+                        mock.patch.object(compact, "run_from_env", store), mock.patch.object(compact, "chosen", return_value={"shaders"}), \
+                        mock.patch.object(S, "stored_as", return_value=""):   # (the files are stored after them all; as they are made: below)
                     began = now[0]
                     self.assertTrue(S.store_shaders(tree, self.cache, said.append, lambda: False))
                 return now[0] - began, os.path.exists(os.path.join(tree, compact.LATER))
@@ -195,6 +196,38 @@ class OldVersions(unittest.TestCase):
             took, later = run(0.01, 5)
             self.assertEqual((round(took), later), (9, False))
             self.assertEqual(sorted(os.listdir(self.cache)), sorted(self.keep))
+
+    def test_files_stored_as_they_are_made_have_two_minutes_too(self):
+        """Only what was not stored as it was made is looked at, and it is noted as seen to only when all of it was: what the two
+        minutes cut short is looked at again the next time."""
+        import compact
+        from shaders import stored
+        now, said, given = [1000.0], [], []
+        Path(self.cache, "v1_ps_0000000000000001_00000000_0000000000000000.dxbc").write_bytes(b"x")
+        with tempfile.TemporaryDirectory() as tree:
+            Path(tree, "build").mkdir()
+            pack = Path(tree, "dump", "aot", "programs.pack")
+            pack.parent.mkdir(parents=True)
+            pack.write_bytes(b"x")
+
+            def run(takes, game=lambda: False):
+                def compress(files, how, busy):
+                    given.append([os.path.basename(f) for f in files])
+                    now[0] += takes
+                    busy()
+                with mock.patch.object(S.time, "time", lambda: now[0]), mock.patch.object(S, "drop_unused_on", return_value=False), \
+                        mock.patch.object(S, "stored_as", return_value="xpress16k"), mock.patch.object(compact, "compress", compress), mock.patch.object(S.sys, "platform", "win32"):
+                    worked = S.store_shaders(tree, self.cache, said.append, game)
+                return worked, os.path.exists(os.path.join(tree, compact.LATER)), os.path.exists(os.path.join(self.cache, stored.NOTE))
+            self.assertEqual(run(500), (True, True, False))
+            self.assertIn("programs.pack", given[-1])
+            self.assertIn("v1_ps_0000000000000001_00000000_0000000000000000.dxbc", given[-1])
+            os.remove(os.path.join(tree, compact.LATER))
+
+            def started():
+                raise InterruptedError("a game started")
+            self.assertEqual(run(1, started), (False, False, False))
+            self.assertEqual(run(1), (True, False, True))
 
     def test_the_names_are_the_games(self):
         # (runtime/gpu_shader_cache.h's formats: what this takes for a shader file)
